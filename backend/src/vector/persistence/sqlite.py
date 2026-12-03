@@ -33,6 +33,12 @@ from vector.persistence.models import (
     CoreTaskEvent,
     CoreTaskRecord,
     Message,
+    PlanApprovalRecord,
+    PlanEdgeRow,
+    PlanEventRow,
+    PlanRecord,
+    PlanTaskRow,
+    PlanVersionRecord,
     Project,
     ReasoningRecord,
     ReasoningStageRow,
@@ -52,7 +58,7 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
-def _dumps(value: dict[str, Any]) -> str:
+def _dumps(value: dict[str, Any] | list[Any]) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
@@ -719,6 +725,251 @@ class SqliteReasoning(_Repo):
         return [ReasoningStageRow(**{**dict(r), "output": json.loads(r["output"])}) for r in rows]
 
 
+def _ts(v: str | None) -> datetime | None:
+    return datetime.fromisoformat(v) if v else None
+
+
+class SqlitePlans(_Repo):
+    _COLS = (
+        "id, project_id, conversation_id, task_id, reasoning_id, status, current_version,"
+        " objective, strategy, revision, created_at, updated_at"
+    )
+    _VCOLS = (
+        "plan_id, version, digest, schema_version, status, origin, summary, actor, content,"
+        " validation, edits, created_at"
+    )
+    _ACOLS = (
+        "id, plan_id, version, digest, decision, actor, note, created_at, invalidated_at,"
+        " invalidated_by_version"
+    )
+
+    def insert(self, p: PlanRecord) -> None:
+        self.c.execute(
+            f"INSERT INTO plan ({self._COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608
+            (
+                p.id,
+                p.project_id,
+                p.conversation_id,
+                p.task_id,
+                p.reasoning_id,
+                p.status,
+                p.current_version,
+                p.objective,
+                p.strategy,
+                p.revision,
+                p.created_at.isoformat(),
+                p.updated_at.isoformat(),
+            ),
+        )
+
+    def update(self, p: PlanRecord, *, expected_revision: int) -> bool:
+        cur = self.c.execute(
+            "UPDATE plan SET status = ?, current_version = ?, strategy = ?, revision = ?,"
+            " updated_at = ? WHERE id = ? AND revision = ?",
+            (
+                p.status,
+                p.current_version,
+                p.strategy,
+                p.revision,
+                p.updated_at.isoformat(),
+                p.id,
+                expected_revision,
+            ),
+        )
+        return cur.rowcount == 1
+
+    def get(self, plan_id: str) -> PlanRecord | None:
+        r = self.c.execute(
+            f"SELECT {self._COLS} FROM plan WHERE id = ?",  # noqa: S608
+            (plan_id,),
+        ).fetchone()
+        return PlanRecord(**dict(r)) if r else None
+
+    def by_task(self, task_id: str) -> PlanRecord | None:
+        r = self.c.execute(
+            f"SELECT {self._COLS} FROM plan WHERE task_id = ?",  # noqa: S608
+            (task_id,),
+        ).fetchone()
+        return PlanRecord(**dict(r)) if r else None
+
+    def list(
+        self,
+        *,
+        conversation_id: str | None,
+        project_id: str | None,
+        status: str | None,
+        limit: int,
+        offset: int,
+    ) -> Sequence[PlanRecord]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM plan"  # noqa: S608
+            " WHERE (? IS NULL OR conversation_id = ?) AND (? IS NULL OR project_id = ?)"
+            " AND (? IS NULL OR status = ?)"
+            " ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (
+                conversation_id,
+                conversation_id,
+                project_id,
+                project_id,
+                status,
+                status,
+                limit,
+                offset,
+            ),
+        ).fetchall()
+        return [PlanRecord(**dict(r)) for r in rows]
+
+    def add_version(self, v: PlanVersionRecord) -> None:
+        self.c.execute(
+            f"INSERT INTO plan_version ({self._VCOLS})"  # noqa: S608
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                v.plan_id,
+                v.version,
+                v.digest,
+                v.schema_version,
+                v.status,
+                v.origin,
+                v.summary,
+                v.actor,
+                _dumps(v.content),
+                _dumps(v.validation),
+                _dumps(v.edits),
+                v.created_at.isoformat(),
+            ),
+        )
+
+    @staticmethod
+    def _version(r: sqlite3.Row) -> PlanVersionRecord:
+        data = dict(r)
+        for key in ("content", "validation", "edits"):
+            data[key] = json.loads(data[key])
+        return PlanVersionRecord(**data)
+
+    def version(self, plan_id: str, version: int) -> PlanVersionRecord | None:
+        r = self.c.execute(
+            f"SELECT {self._VCOLS} FROM plan_version WHERE plan_id = ? AND version = ?",  # noqa: S608
+            (plan_id, version),
+        ).fetchone()
+        return self._version(r) if r else None
+
+    def versions(self, plan_id: str) -> Sequence[PlanVersionRecord]:
+        rows = self.c.execute(
+            f"SELECT {self._VCOLS} FROM plan_version WHERE plan_id = ? ORDER BY version",  # noqa: S608
+            (plan_id,),
+        ).fetchall()
+        return [self._version(r) for r in rows]
+
+    def add_task(self, t: PlanTaskRow) -> None:
+        self.c.execute(
+            "INSERT INTO plan_task (plan_id, version, task_id, idx, title, status,"
+            " permission_level, risk, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                t.plan_id,
+                t.version,
+                t.task_id,
+                t.idx,
+                t.title,
+                t.status,
+                t.permission_level,
+                t.risk,
+                _dumps(t.content),
+            ),
+        )
+
+    def tasks(self, plan_id: str, version: int) -> Sequence[PlanTaskRow]:
+        rows = self.c.execute(
+            "SELECT plan_id, version, task_id, idx, title, status, permission_level, risk,"
+            " content FROM plan_task WHERE plan_id = ? AND version = ? ORDER BY idx",
+            (plan_id, version),
+        ).fetchall()
+        return [PlanTaskRow(**{**dict(r), "content": json.loads(r["content"])}) for r in rows]
+
+    def add_edge(self, e: PlanEdgeRow) -> None:
+        self.c.execute(
+            "INSERT INTO plan_edge (plan_id, version, from_task, to_task) VALUES (?, ?, ?, ?)",
+            (e.plan_id, e.version, e.from_task, e.to_task),
+        )
+
+    def edges(self, plan_id: str, version: int) -> Sequence[PlanEdgeRow]:
+        rows = self.c.execute(
+            "SELECT plan_id, version, from_task, to_task FROM plan_edge"
+            " WHERE plan_id = ? AND version = ? ORDER BY from_task, to_task",
+            (plan_id, version),
+        ).fetchall()
+        return [PlanEdgeRow(**dict(r)) for r in rows]
+
+    @staticmethod
+    def _approval(r: sqlite3.Row) -> PlanApprovalRecord:
+        data = dict(r)
+        data["invalidated_at"] = _ts(data["invalidated_at"])
+        return PlanApprovalRecord(**data)
+
+    def add_approval(self, a: PlanApprovalRecord) -> None:
+        self.c.execute(
+            f"INSERT INTO plan_approval ({self._ACOLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608
+            (
+                a.id,
+                a.plan_id,
+                a.version,
+                a.digest,
+                a.decision,
+                a.actor,
+                a.note,
+                a.created_at.isoformat(),
+                a.invalidated_at.isoformat() if a.invalidated_at else None,
+                a.invalidated_by_version,
+            ),
+        )
+
+    def update_approval(self, a: PlanApprovalRecord) -> None:
+        self.c.execute(
+            "UPDATE plan_approval SET invalidated_at = ?, invalidated_by_version = ? WHERE id = ?",
+            (
+                a.invalidated_at.isoformat() if a.invalidated_at else None,
+                a.invalidated_by_version,
+                a.id,
+            ),
+        )
+
+    def approvals(self, plan_id: str) -> Sequence[PlanApprovalRecord]:
+        rows = self.c.execute(
+            f"SELECT {self._ACOLS} FROM plan_approval WHERE plan_id = ?"  # noqa: S608
+            " ORDER BY created_at, id",
+            (plan_id,),
+        ).fetchall()
+        return [self._approval(r) for r in rows]
+
+    def add_event(self, e: PlanEventRow) -> None:
+        self.c.execute(
+            "INSERT INTO plan_event (plan_id, seq, kind, version, actor, detail, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                e.plan_id,
+                e.seq,
+                e.kind,
+                e.version,
+                e.actor,
+                _dumps(e.detail),
+                e.created_at.isoformat(),
+            ),
+        )
+
+    def events(self, plan_id: str) -> Sequence[PlanEventRow]:
+        rows = self.c.execute(
+            "SELECT plan_id, seq, kind, version, actor, detail, created_at FROM plan_event"
+            " WHERE plan_id = ? ORDER BY seq",
+            (plan_id,),
+        ).fetchall()
+        return [PlanEventRow(**{**dict(r), "detail": json.loads(r["detail"])}) for r in rows]
+
+    def next_event_seq(self, plan_id: str) -> int:
+        r = self.c.execute(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM plan_event WHERE plan_id = ?", (plan_id,)
+        ).fetchone()
+        return int(r[0])
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -732,10 +983,12 @@ class SqliteUnitOfWork:
     routing: SqliteRouting = field(init=False)
     tasks: SqliteTasks = field(init=False)
     reasoning: SqliteReasoning = field(init=False)
+    plans: SqlitePlans = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
         self.reasoning = SqliteReasoning(self.conn)
+        self.plans = SqlitePlans(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

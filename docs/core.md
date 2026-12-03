@@ -13,6 +13,8 @@ CoreEngine (vector.core.orchestrator)
   ├─ understand()      vector.core.understanding   (pure, deterministic rules)
   ├─ ContextManager    vector.core.context          (persisted history → fitted bundle)
   ├─ ReasoningEngine   vector.reasoning             (analysis-type problems; docs/reasoning.md)
+  ├─ PlanningEngine    vector.planning              (mode "plan"; proposes only; docs/planning.md)
+  ├─ PlanService       vector.core.plans            (plan versions, review, approval)
   ├─ ModelRouter       vector.router                (evaluate + stream, budget, fallback)
   │     └─ ModelClient vector.providers             (Guardian authorise → adapter → usage)
   ├─ verify_output()   vector.core.verification     (integrity checks only)
@@ -73,6 +75,7 @@ The full manifest is stored on the task and sent as `task.context`.
 ```
 received → understanding → context_loading → model_selection → executing → verifying → completed
                  │                │                 │   └→ reasoning ┘ (Reasoning Engine)
+                 │                │                 │   └→ (reasoning →) planning → verifying (mode "plan")
                  │                │                 │               │
                  └→ waiting_for_clarification       └→ blocked ←────┘   (also from context_loading)
 failed / cancelled: allowed from every non-terminal state
@@ -95,7 +98,7 @@ Client → server:
 
 | Frame | Fields |
 |---|---|
-| `chat.send` | `request_id` (`[A-Za-z0-9_-]{8,64}`, unique), `content`, optional `conversation_id`, `project_id`, `title`, `context`, `privacy`, `output_format`, `max_output_tokens`, `mode` (`auto` default, `chat`, `reason`) |
+| `chat.send` | `request_id` (`[A-Za-z0-9_-]{8,64}`, unique), `content`, optional `conversation_id`, `project_id`, `title`, `context`, `privacy`, `output_format`, `max_output_tokens`, `mode` (`auto` default: explicit plan requests go to the planner, analysis-type problems to the Reasoning Engine; `chat`, `reason`, `plan`) |
 | `chat.cancel` | `request_id` |
 | `ping` | — |
 
@@ -113,6 +116,7 @@ Server → client (task events carry `request_id`, `task_id`, `conversation_id`)
 | `task.route` | an attempt: `decision_id`, provider, model, reason, `fallback` |
 | `chat.delta` | incremental text (`index`, `text`) as the provider produces it (chat path only) |
 | `reasoning.stage` | one completed reasoning stage record (`reasoning_id`, `stage`) |
+| `plan.stage` / `plan.created` | planning draft summary; stored plan id, version, digest, status (docs/planning.md) |
 | `chat.complete` | stored answer refs, `stop_reason`, usage, verification |
 | `chat.incomplete` | stream failed after output; partial answer stored as incomplete |
 | `chat.blocked` / `chat.clarification` / `chat.failed` | terminal notices with text (AR/EN) |
@@ -169,6 +173,7 @@ answer is correct.**
 - No real model has been called; all tests use mock providers (in-process and a mock Ollama
   HTTP server).
 - Understanding is rules-based and not evaluated on a labelled corpus.
-- No long-term memory, retrieval, tools or planning. The Reasoning Engine (Day 7) is described
-  in [reasoning.md](reasoning.md).
+- No long-term memory, retrieval, tools or execution. The Reasoning Engine (Day 7) is described
+  in [reasoning.md](reasoning.md); the Planning Engine (Day 8, proposes plans, executes nothing)
+  in [planning.md](planning.md).
 - The HUD client (Day 6) is described in [hud-conversation.md](hud-conversation.md).

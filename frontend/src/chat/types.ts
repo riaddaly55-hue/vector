@@ -2,7 +2,7 @@
 
 export type TaskState =
   | "received" | "understanding" | "context_loading" | "model_selection" | "executing"
-  | "reasoning" | "verifying" | "completed" | "waiting_for_clarification" | "blocked" | "failed" | "cancelled";
+  | "reasoning" | "planning" | "verifying" | "completed" | "waiting_for_clarification" | "blocked" | "failed" | "cancelled";
 
 export const TERMINAL_STATES: ReadonlySet<string> = new Set([
   "completed", "waiting_for_clarification", "blocked", "failed", "cancelled",
@@ -70,7 +70,15 @@ export interface ServerEvent {
   max_concurrent?: number;
   /** `reasoning.stage` events and reasoning `chat.complete` (docs/reasoning.md). */
   reasoning_id?: string;
-  stage?: { index: number; name: string; status: string; [key: string]: unknown };
+  stage?: { index: number; name: string; status: string; [key: string]: unknown } | string;
+  /** `plan.stage` / `plan.created` events and plan `chat.complete` (docs/planning.md). */
+  plan_id?: string;
+  strategy?: string;
+  tasks?: number;
+  valid?: boolean;
+  version?: number;
+  digest?: string;
+  status?: string;
 }
 
 export interface Conversation {

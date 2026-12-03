@@ -355,7 +355,7 @@ describe("Energy Core mapping", () => {
   const live = (phase: ChatState["live"][number]["phase"], extra = {}) => ({ requestId: "r", conversationId: null, content: "x", phase, phases: [phase], text: "", ...extra });
   it.each([
     ["waiting", "thinking"], ["received", "thinking"], ["understanding", "thinking"], ["context_loading", "thinking"],
-    ["model_selection", "processing"], ["executing", "processing"], ["reasoning", "processing"], ["verifying", "processing"], ["generating", "responding"],
+    ["model_selection", "processing"], ["executing", "processing"], ["reasoning", "processing"], ["planning", "processing"], ["verifying", "processing"], ["generating", "responding"],
   ] as const)("%s -> %s", (phase, core) => {
     expect(chatCoreState({ ...base, live: [live(phase)] })).toBe(core);
   });
@@ -495,6 +495,43 @@ describe("HUD conversation", () => {
     expect(within(dialog).getByText(/Structured analysis · model output checked by rules · ollama\/mock-tiny/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/^Model answer/)).toBeNull();
     await waitFor(() => expect(screen.getByTestId("core-state-label")).toHaveTextContent("Ready and waiting"));
+  });
+
+  it("follows a planning lifecycle and labels a stored model plan as validated and not executed", async () => {
+    const db = emptyDb();
+    backend(db);
+    render(<App />);
+    const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
+    await waitFor(() => expect(input).toBeEnabled());
+    act(() => chatSock().ready());
+    fireEvent.change(input, { target: { value: "Plan the CSV export endpoint" } });
+    fireEvent.submit(input.closest("form")!);
+    const dialog = await screen.findByRole("dialog", { name: "Conversation" });
+    const id = String(chatSock().frames("chat.send")[0]!.request_id);
+    const ref = { request_id: id, task_id: `t-${id}`, conversation_id: "c11" };
+    act(() => {
+      for (const state of ["received", "understanding", "context_loading", "model_selection", "reasoning"]) chatSock().push({ type: "task.state", state, ...ref });
+      chatSock().push({ type: "task.state", state: "planning", ...ref });
+      chatSock().push({ type: "plan.stage", stage: "draft", strategy: "software_development", tasks: 6, valid: true, ...ref });
+    });
+    expect(within(dialog).getByText("Planning")).toBeInTheDocument();
+    expect(screen.getByTestId("core-state-label")).toHaveTextContent("Processing…");
+    db.conversations = [conv("c11", "Plan the CSV export endpoint", 2)];
+    db.messages.c11 = [
+      msg("c11", 1, "user", "Plan the CSV export endpoint", { request_id: id }),
+      msg("c11", 2, "assistant", "Proposed plan · version 1", { request_id: id, kind: "plan", status: "completed", provider: "ollama", model: "mock-tiny", plan_id: "p1" }),
+    ];
+    const passed = verification as unknown as VerificationResult;
+    db.tasks.c11 = [task("c11", id, "completed", { result_message_id: "c11-m2", verification: passed })];
+    act(() => {
+      chatSock().push({ type: "task.state", state: "verifying", ...ref });
+      chatSock().push({ type: "plan.created", plan_id: "p1", version: 1, digest: "a".repeat(64), status: "reviewable", ...ref });
+      chatSock().push({ type: "task.state", state: "completed", ...ref });
+      chatSock().push({ type: "chat.complete", state: "completed", plan_id: "p1", verification: passed, ...ref });
+    });
+    await waitFor(() => expect(dialog.querySelector("[data-live]")).toBeNull());
+    expect(within(dialog).getByText(/Proposed plan · model output validated by rules · not executed · ollama\/mock-tiny/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/^Model answer/)).toBeNull();
   });
 
   it("keeps the command bar disabled where conversation is off (preview)", async () => {

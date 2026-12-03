@@ -101,8 +101,18 @@ capabilities:
 - id: core.planning
   name: Planning engine (plan DAG)
   phase: 3
-  maturity: M1
-  notes: Day 14
+  maturity: M2
+  notes: Day 8 (ADR-0020). Planning Engine v0 - objective + ReasoningResult -> versioned plan.v0
+    task DAG (cycle detection, topological order, dependency-safe concurrency, blocking),
+    structured validation, user review with edits, approval bound to version + SHA-256 digest
+    and invalidated by any change, stored history (migration 0006). Permission levels come from
+    Guardian's catalogue; nothing is executed. Strategies - implemented sequential, parallel,
+    software development, troubleshooting; partial engineering design, scientific
+    investigation, data analysis, research-driven. Tested offline with mock providers only.
+  depends_on:
+  - core.reasoning
+  - router.routing
+  - kernel.persistence
 - id: core.execution
   name: Execution engine
   phase: 3

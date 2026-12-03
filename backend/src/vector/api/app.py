@@ -21,6 +21,7 @@ from vector import __version__
 from vector.api import chat as chat_routes
 from vector.api import data
 from vector.api import models as model_routes
+from vector.api import plans as plan_routes
 from vector.api import reasoning as reasoning_routes
 from vector.api import routing as routing_routes
 from vector.api.auth import load_or_create_token, tokens_match
@@ -36,12 +37,14 @@ from vector.guardian import (
     Guardian,
     PermissionDenied,
 )
+from vector.guardian.models import CAPABILITIES
 from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
 from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
 from vector.kernel.hardware import detect
 from vector.kernel.metrics import MetricsSampler
 from vector.persistence import DB_FILENAME, ConversationService, Database
+from vector.planning import ToolInfo
 from vector.providers import (
     Authorizer,
     ModelCatalog,
@@ -119,6 +122,21 @@ def guardian_authorizer(guardian: Guardian) -> Authorizer:
     return authorize
 
 
+def planning_tools() -> dict[str, ToolInfo]:
+    """Guardian's capability catalogue as plain data for the planner (which cannot import
+    Guardian). No executor implements any of these tools yet, so none is marked available."""
+    return {
+        name: ToolInfo(
+            name=name,
+            risk=int(spec.min_risk),
+            user_only=spec.user_only,
+            description=spec.description,
+            implemented=False,
+        )
+        for name, spec in CAPABILITIES.items()
+    }
+
+
 def build_context(settings: Settings) -> AppContext:
     settings.ensure_directories()
     bus = EventBus()
@@ -155,6 +173,7 @@ def build_context(settings: Settings) -> AppContext:
             history_messages=settings.core_history_messages,
         ),
         bus=bus,
+        tools=planning_tools(),
     )
     recovered = core.recover_interrupted()
     if recovered:
@@ -321,6 +340,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(routing_routes.build_router(API, [Depends(require_token)]))
     app.include_router(chat_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reasoning_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(plan_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 
     dist = settings.frontend_dist or _default_dist()

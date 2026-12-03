@@ -259,3 +259,78 @@ class ReasoningStageRow(_Record):
     summary: str = ""
     output: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class PlanRecord(_Record):
+    """A plan's head: its current version and review status. ``revision`` guards concurrent
+    edits (optimistic locking)."""
+
+    id: str
+    project_id: str | None = None
+    conversation_id: str | None = None
+    task_id: str | None = None
+    reasoning_id: str | None = None
+    status: str  # reviewable, needs_information, invalid, approved, rejected, revision_requested
+    current_version: int
+    objective: str
+    strategy: str
+    revision: int = 1
+    created_at: datetime
+    updated_at: datetime
+
+
+class PlanVersionRecord(_Record):
+    plan_id: str
+    version: int
+    digest: str
+    schema_version: str
+    status: str
+    origin: str  # rules_template, model_refined, user_edit
+    summary: str = ""
+    actor: str
+    content: dict[str, Any]
+    validation: dict[str, Any] = Field(default_factory=dict)
+    edits: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime
+
+
+class PlanTaskRow(_Record):
+    plan_id: str
+    version: int
+    task_id: str
+    idx: int
+    title: str
+    status: str
+    permission_level: str
+    risk: str
+    content: dict[str, Any]
+
+
+class PlanEdgeRow(_Record):
+    plan_id: str
+    version: int
+    from_task: str  # the dependency
+    to_task: str  # the task that depends on it
+
+
+class PlanApprovalRecord(_Record):
+    id: str
+    plan_id: str
+    version: int
+    digest: str
+    decision: str  # approved, rejected, revision_requested
+    actor: str
+    note: str = ""
+    created_at: datetime
+    invalidated_at: datetime | None = None
+    invalidated_by_version: int | None = None
+
+
+class PlanEventRow(_Record):
+    plan_id: str
+    seq: int
+    kind: str
+    version: int
+    actor: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

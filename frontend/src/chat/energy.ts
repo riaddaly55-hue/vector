@@ -8,8 +8,8 @@ import type { Phase } from "./types";
  * | Core lifecycle                                          | Energy Core |
  * |---------------------------------------------------------|-------------|
  * | sent (waiting), received, understanding, context_loading | thinking    |
- * | model_selection, executing (no token yet), reasoning,     | processing  |
- * | verifying                                                |             |
+ * | model_selection, executing (no token yet), reasoning,    | processing  |
+ * | planning, verifying                                      |             |
  * | executing with tokens arriving (generating)              | responding  |
  * | blocked / failed / incomplete, lost connection, bad token | alert       |
  * | nothing running (completed, cancelled, clarification)     | idle        |
@@ -25,6 +25,7 @@ const LEVEL: Record<Phase, { state: CoreState; rank: number }> = {
   model_selection: { state: "processing", rank: 2 },
   executing: { state: "processing", rank: 2 },
   reasoning: { state: "processing", rank: 2 },
+  planning: { state: "processing", rank: 2 },
   verifying: { state: "processing", rank: 2 },
   generating: { state: "responding", rank: 3 },
   completed: { state: "idle", rank: 0 },

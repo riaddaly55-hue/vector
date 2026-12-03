@@ -934,6 +934,29 @@ def test_shipped_catalog_claims_are_vendor_documented() -> None:
         assert m.claim(Role.EMBEDDINGS) is None and m.claim(Role.SPEECH) is None
 
 
+def test_shipped_catalog_reasoning_roles_and_default_eligibility(tmp_path: Path) -> None:
+    """Day 8 reconciliation: Fable declares reasoning_advanced 3; nobody declares math_science;
+    by default nothing is eligible because the provider is not configured and paid spending is
+    off with no sourced price (not because a declaration is missing)."""
+    catalog = ModelCatalog.load()
+    reasoning = [m for m in catalog.list() if m.claim(Role.REASONING_ADVANCED) is not None]
+    assert [(m.id, int(m.claim(Role.REASONING_ADVANCED).level)) for m in reasoning] == [  # type: ignore[union-attr]
+        ("claude-fable-5-2", 3)
+    ]
+    assert all(m.claim(Role.MATH_SCIENCE) is None for m in catalog.list())
+    from vector.api.app import build_context
+    from vector.kernel.config import load_settings
+
+    ctx = build_context(load_settings(profile="edge-lite", data_dir=str(tmp_path)))
+    ev = ctx.core.router.evaluate(
+        RouteRequest(task=TaskCategory.REASONING, complexity="high", privacy="public")
+    )
+    assert ev.selected is None
+    fable = next(r for r in ev.rejected if r.model == "claude-fable-5-2")
+    codes = {r.code for r in fable.reasons}
+    assert codes == {"not_configured", "paid_spending_disabled"}  # no capability rejection
+
+
 def test_local_catalog_declarations(tmp_path: Path) -> None:
     local = tmp_path / "models.local.yaml"
     local.write_text(

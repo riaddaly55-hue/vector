@@ -40,8 +40,8 @@ calls inside `ModelClient`. The engine is independent of any provider: it sees o
 | 11 | verification criteria | rules + model | how the conclusion should be checked |
 
 Classes: decision, comparison, causal, mathematical, scientific_hypothesis, design_constraint,
-explanation, planning, general_analysis. Planning problems are analysed only; no plan is
-generated (the Planning Engine is a later milestone).
+explanation, planning, general_analysis. Planning problems are analysed only here; a plan is
+produced by the Planning Engine when `mode` is `plan` ([planning.md](planning.md)).
 
 **Original request.** `problem.original_request` is the user's text byte for byte. The model
 receives it verbatim in a delimited block and is told not to substitute another question; its
@@ -64,6 +64,10 @@ written; the model is told to do the same.
   different currencies are never compared.
 - A bound's subject is the nearest content word before it; a bound with no subject in the same
   sentence inherits the previous one ("budget at most $500 but at least $800").
+- A negation just before a lower-bound marker caps the value ("must not take more than 2
+  seconds" is an upper bound; fixed on Day 8, it was read as a minimum), and the modal clause
+  is not stored a second time. An Arabic bound whose subject sits between the verb and عن
+  ("ألا تزيد المدة عن ٣ ساعات") is recognised, with that subject.
 - Contradictions: a lower bound above an upper bound for the same subject and dimension, or a
   must and a must-not about the same action. Questions are never read as constraints, and "I need
   to decide …" states the task, not a constraint.
@@ -101,6 +105,23 @@ written; the model is told to do the same.
   `no_eligible_model`, `budget_exhausted` …). The notice includes the rule structure and says
   that stages 6-11 were not performed. No model is consulted and nothing is implied.
 - Raw model output is never streamed to the user (`chat.delta` is not used) and never stored.
+
+### Which models can serve an analysis today
+
+Checked against the shipped catalog (`config/models.yaml`) and the default policy:
+
+| Need | Declared by | Eligible by default? |
+|---|---|---|
+| `reasoning_advanced` (level 3 for high complexity) | Claude Fable 5.2, level 3 (vendor wording, not benchmarked) | No: provider `anthropic` not configured (`not_configured`), and no sourced price with paid spending off (`paid_spending_disabled`) |
+| `math_science` | nobody (the vendor does not state it) | No: `missing_capability` |
+| `general` (low complexity) | Fable 3, Opus 3, Sonnet 2, Haiku 1 | No: same provider and price reasons |
+
+So the limitation is provider availability plus the budget policy, not a missing declaration for
+reasoning. Enabling one requires the owner to configure a provider with a sourced price and allow
+paid spending, or to declare an installed local model with roles and evidence in
+`<data_dir>/models.local.yaml`. Nothing is inferred from model names. `POST /api/v1/router/route` (dry run)
+shows the same rejections for any request. A test pins these facts
+(`test_shipped_catalog_reasoning_roles_and_default_eligibility`).
 
 ## Honest output
 
@@ -171,12 +192,13 @@ Every model call is authorised by Guardian inside `ModelClient`; a refusal block
 (`guardian_refused`) and the analysis is recorded as failed. Privacy is the strictest of the
 request and its context, and the Router enforces it (a confidential problem is never sent to a
 cloud model). Budgets and paid-spending rules apply to every attempt, including the repair.
-The engine has no tools and executes nothing; the Planner and Executor exist only as
-interfaces (`vector/reasoning/interfaces.py`).
+The engine has no tools and executes nothing. The Planner is implemented separately in
+`vector.planning` (Day 8); the Executor exists only as an interface
+(`vector/reasoning/interfaces.py`).
 
 ## Tests
 
-`backend/tests/test_reasoning.py` (36 tests) and one WebSocket test, all offline: English,
+`backend/tests/test_reasoning.py` (39 tests) and one WebSocket test, all offline: English,
 Arabic and mixed requests; complex decomposition and dependency cycles; missing information;
 contradictory constraints (EN, AR, units, must/must-not) and non-contradictions (different
 subjects, currencies, consistent bounds); strategy statuses; the arithmetic checker; parsing and

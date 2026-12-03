@@ -751,3 +751,24 @@ def test_reasoning_api(client: TestClient, auth: dict[str, str]) -> None:
     assert client.get("/api/v1/reasoning/nope", headers=auth).status_code == 404
     bad = client.post("/api/v1/reasoning/structure", headers=auth, json={"content": "x", "run": 1})
     assert bad.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("text", "kinds", "subject"),
+    [
+        ("It must not take more than 2 seconds.", [("upper_bound", "more than 2 seconds")], None),
+        ("The budget is more than 500 dollars.", [("lower_bound", "more than 500 dollars")], None),
+        ("يجب ألا تزيد المدة عن ٣ ساعات", [("upper_bound", "ألا تزيد المدة عن ٣ ساعات")], "مدة"),
+    ],
+)
+def test_negated_and_split_bounds(
+    text: str, kinds: list[tuple[str, str]], subject: str | None
+) -> None:
+    """Day 8 fix: "must not ... more than" caps a value (it was read as a minimum), and an
+    Arabic bound with its subject between the verb and عن is recognised."""
+    from vector.reasoning.constraints import extract
+
+    found, _ = extract(text)
+    assert [(c.kind, c.text) for c in found] == kinds
+    if subject is not None:
+        assert found[0].subject == subject

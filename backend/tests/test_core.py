@@ -211,6 +211,7 @@ def make_rig(
     policy: RoutingPolicy = POLICY,
     authorize: Callable[[str, str, str], None] = allow,
     config: CoreConfig | None = None,
+    tools: Any = None,
 ) -> Rig:
     db = Database.open(path)
     providers = providers if providers is not None else [Scripted("local")]
@@ -230,6 +231,7 @@ def make_rig(
         router=router,
         locality=LOCALITY,
         config=config or CoreConfig(stream_idle_timeout_s=5, task_timeout_s=10),
+        tools=tools,
     )
     return Rig(db, core, {p.id: p for p in providers})
 

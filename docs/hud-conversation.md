@@ -118,9 +118,10 @@ rejection codes and attempts (`vector/core/failures.py`), never from English tex
     (5–6 partial renders) → Energy Core thinking → responding → idle → verification shown; the
     busy second submission is blocked; cancel stores a partial; a dropped stream is marked
     incomplete; reload restores all messages; a second conversation; switching back;
-  - with no provider, 7 checks: honest notice, no model answer, Energy Core alert, token never in a
-    URL, and (Day 7) a reasoning-type request that shows only the rule structure with no invented
-    analysis.
+  - with no provider, 10 checks: honest notice, no model answer, Energy Core alert, token never in a
+    URL, (Day 7) a reasoning-type request that shows only the rule structure with no invented
+    analysis, and (Day 8) a plan request that shows a rules-template plan, says nothing was
+    executed, is not labelled as model output, and is stored as reviewable.
 
   ```bash
   cd frontend && pnpm build

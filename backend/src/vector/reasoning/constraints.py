@@ -58,13 +58,17 @@ _QTY = rf"{_CUR}{_NUM}\s?(?:({_UNIT_RE})(?![A-Za-zء-ي]))?"
 _UPPER_PRE = (
     r"at most|no more than|not more than|maximum(?: of)?|max\.?|under|less than|below|up to|"
     r"not (?:to )?exceed|cannot exceed|can't exceed|must not exceed|within|<=|≤|<|"
-    r"(?:و)?لا\s+(?:يزيد|تزيد|يتجاوز|تتجاوز|يتعدى|تتعدى)\s+(?:عن|على)?|بحد أقصى|كحد أقصى|"
+    r"(?:أ|و)?لا\s+(?:يزيد|تزيد|يتجاوز|تتجاوز|يتعدى|تتعدى)\s+(?:[\u0621-\u064A]+\s+)?(?:عن|على)|"
+    r"(?:و)?لا\s+(?:يزيد|تزيد|يتجاوز|تتجاوز|يتعدى|تتعدى)|بحد أقصى|كحد أقصى|"
     r"أقل من|اقل من|خلال|في غضون|حتى"
 )
 _LOWER_PRE = (
     r"at least|no less than|not less than|minimum(?: of)?|min\.?|more than|over|above|>=|≥|>|"
     r"(?:و)?لا\s+(?:يقل|تقل)\s+عن|بحد أدنى|كحد أدنى|على الأقل|أكثر من|اكثر من"
 )
+_INNER_SUBJECT = re.compile(r"لا\s+\S+\s+([\u0621-\u064A]+)\s+(?:عن|على)$")
+# a negation just before a lower-bound marker ("not take more than") turns it into a cap
+_NEGATED = re.compile(r"\b(?:not|never|n't)(?:\s+\w+){0,2}\s*$", re.IGNORECASE)
 _EXACT_PRE = r"exactly|precisely|بالضبط|تماما"
 _UPPER_POST = r"or less|or fewer|at most|max(?:imum)?|كحد أقصى|أو أقل|او أقل"
 _LOWER_POST = r"or more|at least|minimum|كحد أدنى|على الأقل|أو أكثر|او أكثر"
@@ -222,11 +226,18 @@ def extract(text: str) -> tuple[list[Constraint], list[Contradiction]]:
             if _UPPER_SET.match(marker):
                 kind = "upper_bound"
             elif _LOWER_SET.match(marker):
-                kind = "lower_bound"
+                # "must not take more than 2 s" / "should never be over 5 W" cap the value
+                negated = g["pre"] and _NEGATED.search(s[max(0, m.start() - 30) : m.start()])
+                kind = "upper_bound" if negated else "lower_bound"
             else:
                 kind = "exact"
             value, uname, dim, canonical = _qty(cur, num, unit)
-            subject = _subject(s[prev_end : m.start()]) or last_subject
+            inner = _INNER_SUBJECT.search(marker)  # "ألا تزيد المدة عن": the subject is inside
+            subject = (
+                (_subject(inner.group(1)) if inner else None)
+                or _subject(s[prev_end : m.start()])
+                or last_subject
+            )
             last_subject = subject
             prev_end = m.end()
             cid = f"C{len(found) + 1}"
@@ -251,7 +262,10 @@ def extract(text: str) -> tuple[list[Constraint], list[Contradiction]]:
             m2 = rx.search(s)
             if m2 is None:
                 continue
-            obj = _clause(m2.group(1) or m2.group(2) or "")
+            raw_obj = m2.group(1) or m2.group(2) or ""
+            obj = _clause(raw_obj)
+            if _BOUND.search(raw_obj) and len(_WORD.findall(obj)) <= 1:
+                break  # "must not take more than 2 s": the numeric bound already states it
             if obj and not _TASK_VERB.match(obj):
                 found.append(
                     Constraint(

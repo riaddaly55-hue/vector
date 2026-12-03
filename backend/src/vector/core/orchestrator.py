@@ -16,7 +16,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -33,6 +33,7 @@ from vector.core.context import (
 from vector.core.context import system_prompt as build_system_prompt
 from vector.core.failures import decision_cause, no_model_cause, provider_cause
 from vector.core.lifecycle import TERMINAL, TaskState, check_transition
+from vector.core.plans import PlanService
 from vector.core.understanding import (
     PRIVACY_ORDER,
     OutputFormat,
@@ -54,6 +55,8 @@ from vector.persistence.models import (
 )
 from vector.persistence.ports import Store
 from vector.persistence.service import ConversationService, insert_conversation, insert_message
+from vector.planning import InvalidPlanOutput, PlanDone, PlanningEngine, ToolInfo
+from vector.planning import render as render_plan
 from vector.providers.errors import ErrorKind, ProviderError
 from vector.providers.types import ChatMessage, GenerationResult, TextDelta
 from vector.reasoning import (
@@ -83,8 +86,9 @@ Emit = Callable[[dict[str, Any]], Awaitable[None]]
 RULES = "vector.core rules (not a model)"
 REQUEST_ID = r"^[A-Za-z0-9_-]{8,64}$"
 # auto: the Core decides (analysis-type problems go to the Reasoning Engine); chat: always a
-# plain answer; reason: always the Reasoning Engine.
-Mode = Literal["auto", "chat", "reason"]
+# plain answer; reason: always the Reasoning Engine; plan: Reasoning then the Planning Engine
+# (a reviewable plan is stored; nothing is executed).
+Mode = Literal["auto", "chat", "reason", "plan"]
 
 
 class ChatCommand(BaseModel):
@@ -108,6 +112,7 @@ class ChatCommand(BaseModel):
 class CoreConfig:
     max_output_tokens: int = 1024
     reasoning_max_output_tokens: int = 2048
+    planning_max_output_tokens: int = 4096
     stream_idle_timeout_s: float = 60.0
     task_timeout_s: float = 300.0
     history_messages: int = 40
@@ -150,6 +155,7 @@ class CoreEngine:
         config: CoreConfig | None = None,
         bus: EventBus | None = None,
         clock: Callable[[], datetime] | None = None,
+        tools: Mapping[str, ToolInfo] | None = None,
     ) -> None:
         self.store = store
         self.conversations = conversations
@@ -160,6 +166,12 @@ class CoreEngine:
         self._clock = clock or (lambda: datetime.now(UTC))
         self.context = ContextManager(store, history_limit=self.config.history_messages)
         self.reasoning = ReasoningEngine(router)
+        # Guardian's capability catalogue as plain data (injected: the Core cannot import
+        # Guardian). Without it the planner cannot assign permission levels, so plan mode is
+        # refused rather than guessing.
+        self.tools: Mapping[str, ToolInfo] | None = tools
+        self.planner = PlanningEngine(router, tools or {})
+        self.plans = PlanService(store, self.planner, clock=self._clock)
         # request_id -> set when that request reaches a terminal state (reconnect replay)
         self._active: dict[str, asyncio.Event] = {}
 
@@ -348,6 +360,12 @@ class CoreEngine:
                         len(g.history),
                     )
                 )
+                if cmd.mode == "plan" or (
+                    cmd.mode == "auto" and self.tools and _wants_plan(prepared)
+                ):
+                    return await self._plan(
+                        h, cmd, u, user_msg, g, prepared, privacy, raised, actor, started
+                    )
                 if cmd.mode == "reason" or _wants_reasoning(u, prepared):
                     return await self._reason(
                         h, cmd, u, user_msg, g, prepared, privacy, raised, actor, started
@@ -788,6 +806,30 @@ class CoreEngine:
         started: float,
     ) -> TaskOutcome:
         """Core -> Reasoning Engine -> Router. Stages 1-5 are rules; 6-11 need a model."""
+        out = await self._analysis(
+            h, cmd, u, user_msg, g, p, privacy, raised, actor, started, for_plan=False
+        )
+        assert isinstance(out, TaskOutcome)
+        return out
+
+    async def _analysis(
+        self,
+        h: _Handle,
+        cmd: ChatCommand,
+        u: Understanding,
+        user_msg: Message,
+        g: Gathered,
+        p: Prepared,
+        privacy: Privacy,
+        raised: bool,
+        actor: str,
+        started: float,
+        *,
+        for_plan: bool,
+    ) -> TaskOutcome | ReasoningResult:
+        """The reasoning step. For a plan, a missing model, an oversized context or invalid
+        model output leave a partial result (stages 1-5) that the planner is told about,
+        instead of ending the task; router and provider failures still end it."""
         rep = p.rep
         max_out = cmd.max_output_tokens or self.config.reasoning_max_output_tokens
         now = self._clock()
@@ -816,7 +858,7 @@ class CoreEngine:
             h,
             TaskState.MODEL_SELECTION,
             {
-                "mode": "reasoning",
+                "mode": "planning" if for_plan else "reasoning",
                 "reasoning_id": rid,
                 "problem_class": rep.classification.primary,
                 "strategy": p.strategy.id,
@@ -853,6 +895,8 @@ class CoreEngine:
             await self._reasoning_done(
                 h, result, error={"code": "no_eligible_model", "message": preview.reason}
             )
+            if for_plan:
+                return result
             return await self._no_model(
                 h,
                 u,
@@ -880,6 +924,8 @@ class CoreEngine:
             await self._reasoning_done(
                 h, result, error={"code": "context_overflow", "message": str(exc)}
             )
+            if for_plan:
+                return result
             return await self._notice(
                 h,
                 TaskState.BLOCKED,
@@ -924,6 +970,8 @@ class CoreEngine:
             await self._reasoning_done(
                 h, result, error={"code": "invalid_model_output", "errors": exc.errors[:12]}
             )
+            if for_plan:
+                return result
             ar = "لم يكن ناتج النموذج تحليلًا منظمًا صالحًا بعد محاولة الإصلاح؛ لم يُستخدم أي جزء منه."
             return await self._notice(
                 h,
@@ -960,6 +1008,10 @@ class CoreEngine:
         if done is None:
             await self._fail(h, "no_result", "the reasoning engine finished without a result")
             return self._outcome(h)
+        if for_plan:
+            await self._reasoning_done(h, done.result.model_copy(update={"status": "completed"}))
+            h.decisions = list(done.decision_ids)  # type: ignore[attr-defined]
+            return done.result
         return await self._verify_reasoning(h, done, started)
 
     async def _verify_reasoning(
@@ -1107,6 +1159,293 @@ class CoreEngine:
                     "stage": st.model_dump(mode="json"),
                 },
             )
+
+    # ---- planning ---------------------------------------------------------------------
+
+    async def _plan(
+        self,
+        h: _Handle,
+        cmd: ChatCommand,
+        u: Understanding,
+        user_msg: Message,
+        g: Gathered,
+        p: Prepared,
+        privacy: Privacy,
+        raised: bool,
+        actor: str,
+        started: float,
+    ) -> TaskOutcome:
+        """Core -> Reasoning -> Planning -> Router. The plan is stored for review; nothing in
+        it is executed, and approving it later grants no permission."""
+        if not self.tools:
+            await self._transition(h, TaskState.MODEL_SELECTION, {"mode": "planning"})
+            msg = "Planning is unavailable: Guardian's capability catalogue was not provided."
+            return await self._notice(
+                h,
+                TaskState.BLOCKED,
+                "notice",
+                _msg(u, msg, "التخطيط غير متاح: لم يُزوَّد فهرس قدرات Guardian."),
+                {"code": "planning_unavailable", "cause": "internal_error", "message": msg},
+            )
+        analysed = await self._analysis(
+            h, cmd, u, user_msg, g, p, privacy, raised, actor, started, for_plan=True
+        )
+        if isinstance(analysed, TaskOutcome):
+            return analysed
+        result: ReasoningResult = analysed
+        rid = h.reasoning.id  # type: ignore[attr-defined]
+        reasoning_decisions: list[str] = list(getattr(h, "decisions", []))
+        await self._transition(
+            h,
+            TaskState.PLANNING,
+            {"reasoning_id": rid, "reasoning_status": result.status},
+        )
+        roles = self.planner.roles(privacy)
+        drafted = self.planner.draft(result, roles=roles, reasoning_id=rid)
+        plan = drafted.plan.model_copy(
+            update={"generated_by": {**drafted.plan.generated_by, "privacy": privacy}}
+        )
+        validation = drafted.validation
+        await self._send(
+            h,
+            {
+                "type": "plan.stage",
+                "stage": "draft",
+                "strategy": drafted.strategy.id,
+                "strategy_status": drafted.strategy.status,
+                "tasks": len(plan.tasks),
+                "valid": validation.valid,
+            },
+        )
+
+        # optional model refinement (only with an eligible model; never assumed)
+        max_out = cmd.max_output_tokens or self.config.planning_max_output_tokens
+        now = self._clock()
+        system = self.planner.system_prompt(build_system_prompt(u, g, now), plan)
+        request_text = self.planner.request_message(plan, result)
+        required = token_bound(system) + token_bound(request_text)
+        route = self.planner.route_request(
+            complexity=p.complexity,
+            privacy=privacy,
+            input_tokens=required,
+            max_output_tokens=max_out,
+        )
+        preview = self.router.evaluate(route)
+        done: PlanDone | None = None
+        refinement: dict[str, Any] = {"performed": False}
+        if preview.selected is None:
+            refinement["reason"] = preview.reason
+            refinement["rejected"] = [r.model_dump(mode="json") for r in preview.rejected][:10]
+            plan = plan.model_copy(
+                update={
+                    "limitations": [
+                        *plan.limitations,
+                        f"No eligible model to refine the plan ({preview.reason}).",
+                    ]
+                }
+            )
+        else:
+            try:
+                async with asyncio.timeout(self.config.task_timeout_s):
+                    async for ev in self.planner.refine(
+                        drafted.__class__(plan, validation, drafted.strategy),
+                        result,
+                        route,
+                        roles=roles,
+                        system=system,
+                        actor=actor,
+                        conversation_id=h.record.conversation_id,
+                        idle_timeout_s=self.config.stream_idle_timeout_s,
+                    ):
+                        if isinstance(ev, RouteAttempt):
+                            await self._on_attempt(h, ev)
+                        else:
+                            done = ev
+            except InvalidPlanOutput as exc:
+                why = (
+                    f"The model's plan was rejected after {exc.attempts} attempt(s) "
+                    "(malformed output or failed validation); none of it was used and no plan "
+                    "was stored."
+                )
+                ar = (
+                    "رُفضت خطة النموذج بعد محاولة الإصلاح (ناتج غير صالح أو فشل التحقق)؛ "
+                    "لم يُستخدم شيء منها ولم تُحفظ خطة."
+                )
+                listed = "\n".join(f"- {e}" for e in exc.errors[:12])
+                return await self._notice(
+                    h,
+                    TaskState.FAILED,
+                    "notice",
+                    _msg(u, why, ar) + "\n\n" + listed,
+                    {
+                        "code": "invalid_model_output",
+                        "cause": "invalid_model_output",
+                        "message": str(exc),
+                        "errors": exc.errors[:12],
+                        "decision_id": exc.decision_ids[-1] if exc.decision_ids else None,
+                    },
+                )
+            except (RoutingError, ProviderError, StreamIncomplete, TimeoutError) as exc:
+                await self._route_failure(h, u, exc)
+                return self._outcome(h)
+            if done is None:
+                await self._fail(h, "no_result", "the planning engine finished without a plan")
+                return self._outcome(h)
+            plan = done.plan.model_copy(
+                update={"generated_by": {**done.plan.generated_by, "privacy": privacy}}
+            )
+            validation = done.validation
+            refinement = {
+                "performed": True,
+                "attempts": plan.generated_by.get("attempts"),
+                "ignored_fields": done.ignored,
+            }
+        return await self._verify_plan(
+            h, u, plan, validation, refinement, reasoning_decisions, done, actor, cmd, started
+        )
+
+    async def _verify_plan(
+        self,
+        h: _Handle,
+        u: Understanding,
+        plan: Any,
+        validation: Any,
+        refinement: dict[str, Any],
+        reasoning_decisions: list[str],
+        done: PlanDone | None,
+        actor: str,
+        cmd: ChatCommand,
+        started: float,
+    ) -> TaskOutcome:
+        await self._transition(h, TaskState.VERIFYING)
+        view = self.plans.create(
+            plan,
+            validation,
+            actor=actor,
+            origin="model_refined" if done else "rules_template",
+            conversation_id=h.record.conversation_id,
+            project_id=cmd.project_id,
+            task_id=h.record.id,
+            reasoning_id=h.reasoning.id,  # type: ignore[attr-defined]
+        )
+        stored = self.plans.get(view.record.id)
+        errors = [i for i in validation.issues if i.severity == "error"]
+        checks = [
+            Check(
+                name="plan_valid",
+                status="failed" if errors else "passed",
+                detail=f"{len(errors)} error(s), "
+                f"{sum(1 for i in validation.issues if i.severity == 'warning')} warning(s)",
+            ),
+            Check(
+                name="reasoning_used",
+                status="passed" if plan.reasoning.get("complete") else "warning",
+                detail=f"reasoning result {plan.reasoning.get('status')}"
+                + ("" if plan.reasoning.get("complete") else "; stages 6-11 missing, not assumed"),
+            ),
+            Check(
+                name="model_refinement",
+                status="passed" if refinement.get("performed") else "warning",
+                detail="model plan accepted after validation"
+                if refinement.get("performed")
+                else f"not performed: {refinement.get('reason', 'no eligible model')}",
+            ),
+            Check(
+                name="permissions_from_guardian_catalogue",
+                status="passed",
+                detail="permission levels recomputed from the capability catalogue"
+                + (
+                    f"; ignored model fields: {', '.join(refinement['ignored_fields'][:6])}"
+                    if refinement.get("ignored_fields")
+                    else ""
+                ),
+            ),
+            Check(
+                name="plan_not_executed",
+                status="passed",
+                detail="no task was executed; approval requires the user and grants nothing",
+            ),
+            Check(
+                name="plan_persisted",
+                status="passed"
+                if stored is not None and stored.version.digest == plan.digest()
+                else "failed",
+                detail=f"plan {view.record.id} version 1, sha256 {plan.digest()[:16]}",
+            ),
+        ]
+        no_model = not refinement.get("performed") and not plan.reasoning.get("complete")
+        header_en = (
+            "No AI model was available, so no model analysed the request or refined this plan. "
+            "It is a rules template built from the request's structure.\n\n"
+            if no_model
+            else ""
+        )
+        header_ar = (
+            "لم يتوفر أي نموذج ذكاء اصطناعي، لذلك لم يحلل أي نموذج الطلب ولم يحسّن هذه الخطة. "
+            "إنها قالب قواعد مبني على بنية الطلب.\n\n"
+            if no_model
+            else ""
+        )
+        text = _msg(u, header_en, header_ar) + render_plan(
+            plan,
+            validation,
+            status=view.record.status,
+            version=view.version.version,
+            digest=view.version.digest,
+        )
+        gen = done.generation if done else None
+        message = self._store_message(
+            h,
+            "assistant" if done else "system",
+            text,
+            {
+                "kind": "plan",
+                "task_id": h.record.id,
+                "request_id": h.record.request_id,
+                "plan_id": view.record.id,
+                "plan_version": view.version.version,
+                "plan_digest": view.version.digest,
+                "plan_status": view.record.status,
+                "reasoning_id": h.reasoning.id,  # type: ignore[attr-defined]
+                "provider": gen.provider if gen else None,
+                "model": gen.model if gen else None,
+                "generated_by": "model, validated by vector.planning rules"
+                if done
+                else "vector.planning rules template (not a model)",
+            },
+        )
+        checks.append(self._readback(h, message, text))
+        decisions = [*reasoning_decisions, *(done.decision_ids if done else [])]
+        if decisions:
+            checks.append(self._usage_check(h, decisions))
+        verification = Verification(status=summarize(checks), checks=checks)
+        final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
+        self._save(h, result_message_id=message.id, verification=verification.to_dict())
+        await self._send(
+            h,
+            {
+                "type": "plan.created",
+                "plan_id": view.record.id,
+                "version": view.version.version,
+                "digest": view.version.digest,
+                "status": view.record.status,
+                "tasks": len(plan.tasks),
+                "valid": validation.valid,
+            },
+        )
+        await self._finish_checks(h, verification, final, started)
+        if final is TaskState.COMPLETED:
+            await self._send(
+                h,
+                {
+                    "type": "chat.complete",
+                    **self._result_refs(h),
+                    "plan_id": view.record.id,
+                    "reasoning_id": h.reasoning.id,  # type: ignore[attr-defined]
+                    "verification": verification.to_dict(),
+                },
+            )
+        return self._outcome(h, text)
 
     # ---- terminal helpers -------------------------------------------------------------
 
@@ -1428,6 +1767,12 @@ def _history_without_objective(messages: list[ChatMessage], objective: str) -> l
         rest = out[-1].content[: -len(objective)].rstrip()
         out = out[:-1] + ([ChatMessage(role="user", content=rest)] if rest else [])
     return out
+
+
+def _wants_plan(p: Prepared) -> bool:
+    """``auto`` mode: an explicit request for a plan ("make a plan …", "ضع خطة …") goes to the
+    Planning Engine. Its output is a proposal for review; nothing is executed."""
+    return p.rep.classification.primary == "planning"
 
 
 def _wants_reasoning(u: Understanding, p: Prepared) -> bool:

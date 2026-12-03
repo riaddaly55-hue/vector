@@ -22,6 +22,9 @@ and controlled autonomous workflows. *Think beyond the known.*
 - **Reasoning Engine v0**: structured, persisted problem analysis with provenance labels and
   rule checks ([reasoning](docs/reasoning.md)). Tested offline with mock providers only; no real
   model has been called yet.
+- **Planning Engine v0**: reasoning-fed, validated task graphs (plan DAG) with versioned review,
+  edits and approval bound to an exact version and digest ([planning](docs/planning.md)). Plans
+  are proposals: nothing is executed, and approval grants no permission. Offline-tested only.
 - `vector doctor` environment checks
 
 ## Quick start (ChromeOS Linux / Debian / macOS)
@@ -39,4 +42,4 @@ Open the printed `http://localhost:8765/#token=…` link in Chrome.
 - [Guardian security model](docs/security/guardian.md)
 - [Roadmap & progress](docs/roadmap.md)
 - [Online preview (Codespaces)](docs/preview.md)
-- [Core](docs/core.md) · [Reasoning Engine](docs/reasoning.md) · [HUD conversation](docs/hud-conversation.md)
+- [Core](docs/core.md) · [Reasoning Engine](docs/reasoning.md) · [Planning Engine](docs/planning.md) · [HUD conversation](docs/hud-conversation.md)

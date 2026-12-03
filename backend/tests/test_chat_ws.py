@@ -491,4 +491,21 @@ def test_chat_disabled_in_preview_and_app_works_without_providers(tmp_path: Path
         rec = gw.get(f"/reasoning/{reasoning_id}")
         assert rec["status"] == "partial" and len(rec["stages"]) == 11
         assert rec["problem"]["original_request"].startswith("Should we use SQLite")
+        # a plan request with no model: a rules-template plan is stored for review, not run
+        ws.send(
+            {
+                "type": "chat.send",
+                "request_id": rid(),
+                "mode": "plan",
+                "content": "Implement a CSV export endpoint in Python with unit tests.",
+            }
+        )
+        events = ws.until("chat.blocked", "chat.complete", "chat.failed")
+        assert events[-1]["type"] == "chat.complete"
+        states = [e["state"] for e in events if e["type"] == "task.state"]
+        assert "planning" in states and "executing" not in states
+        created = next(e for e in events if e["type"] == "plan.created")
+        plan = gw.get(f"/plans/{created['plan_id']}")
+        assert plan["executed"] is False and plan["status"] == "reviewable"
+        assert plan["version"]["digest"] == created["digest"]
         ws.close()

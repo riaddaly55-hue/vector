@@ -42,8 +42,13 @@ hypotheses as results, or a model that was never consulted.
 - Analyses are slower than chat (one structured call, sometimes two) and are not streamed token
   by token; the user sees the lifecycle and stage events instead.
 - A reasoning task needs a model with the right role (`reasoning_advanced` or `math_science`).
-  With today's catalog (no such model declared), analyses end blocked with the rule structure and
-  a clear limitation, which is the intended honest behaviour.
+  The shipped catalog declares `reasoning_advanced` level 3 for Claude Fable 5.2 (vendor-documented,
+  ADR-0017) and no model declares `math_science`. Fable is still not eligible by default: the
+  Anthropic provider is not configured (no API key) and paid spending is off, with no sourced
+  price. So analyses end blocked with the rule structure and a clear limitation until the owner
+  configures a provider and price, or declares a local model, which is the intended honest
+  behaviour. (The Day 7 report said "no model declares a reasoning role"; that was wrong and is
+  corrected here and in docs/reasoning.md.)
 - Rule extraction is heuristic and untested on a corpus; it will need evaluation once real
   traffic exists.
 

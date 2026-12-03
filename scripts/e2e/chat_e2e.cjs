@@ -68,6 +68,15 @@ const recorded = (page) => page.evaluate(() => window.__rec);
     const notice = await dialog.locator('[data-role="notice"]').last().innerText();
     check(notice.includes("Structured analysis") && notice.includes("Assess option: SQLite"), "reasoning request shows the rule structure");
     check(!notice.includes("Candidate approaches") && (await dialog.getByText(/Model answer|model output checked/).count()) === 0, "no analysis is invented without a model");
+    // an explicit plan request: a rules-template plan is stored for review; nothing is executed
+    await composer.fill("Make a plan to build a CSV export endpoint in Python with unit tests.");
+    await composer.press("Enter");
+    await dialog.getByText(/No AI model was available, so no model analysed the request or refined this plan/).waitFor({ timeout: 15000 });
+    const planNotice = await dialog.locator('[data-role="notice"]').last().innerText();
+    check(planNotice.includes("Proposed plan") && planNotice.includes("Nothing has been executed"), "plan request shows a proposed plan that was not executed");
+    check((await dialog.getByText(/Proposed plan · model output validated/).count()) === 0, "a rules-only plan is not labelled as model output");
+    const plans = await page.evaluate(async (t) => (await (await fetch("/api/v1/plans", { headers: { Authorization: `Bearer ${t}` } })).json()).items, token);
+    check(plans.length === 1 && plans[0].status === "reviewable", "the plan is stored and reviewable over the API");
   } else {
     // 1. Arabic message from the command bar, real lifecycle, incremental stream
     await bar.fill("مرحبا، ما هو نظام أسماء النطاقات؟");

@@ -1,0 +1,10 @@
+DROP TABLE plan_event;
+DROP INDEX ix_plan_approval_plan;
+DROP TABLE plan_approval;
+DROP TABLE plan_edge;
+DROP TABLE plan_task;
+DROP TABLE plan_version;
+DROP INDEX ix_plan_status;
+DROP INDEX ix_plan_project;
+DROP INDEX ix_plan_conversation;
+DROP TABLE plan;

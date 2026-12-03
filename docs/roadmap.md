@@ -11,11 +11,11 @@ Target: **V.E.C.T.O.R. Alpha 1.0** in 20 working days. Full 20-phase roadmap: ar
 | 5 | Core v0: input understanding, context manager, lifecycle, routed streaming chat over WS, integrity verification (ADR-0018, docs/core.md) | ✅ Done offline (mock providers only; no real model called) |
 | 6 | HUD: command bar live, conversation stream, Energy Core state wiring (docs/hud-conversation.md) | ✅ Done offline (mock model server in tests only; no real model) |
 | 7 | Reasoning Engine v0: structured problem analysis, 11 inspectable stages, strategies with honest status (ADR-0019, docs/reasoning.md) | ✅ Done offline (mock providers only; no real model). The original Day 7 item, the Energy Core renderer, is built (M3); its on-device FPS measurement remains open (docs/hud-conversation.md) |
-| 8 | Memory v0 (short/long/project), extraction, inspect/delete | |
+| 8 | Planning Engine v0 (assigned instead of Memory v0): reasoning-fed plan DAG, validation, review/edit/approve bound to version + digest, persistence (ADR-0020, docs/planning.md) | ✅ Done offline (mock providers only; no real model; nothing executed). Memory v0 moves to a later day |
 | 9 | Hybrid retrieval (FTS5 + sqlite-vec + ONNX multilingual embeddings) | |
 | 10 | Tool registry + scoped file tools + web tools (Guardian-gated, taint) | |
 | 11 | Compute sandbox + scientific computing tool (SymPy/NumPy/SciPy, units) | |
-| 12 | Planning engine (plan DAG) + execution with approvals | |
+| 12 | Execution with approvals (the planning engine was built on Day 8) | |
 | 13 | Verification engine + epistemic status labels | |
 | 14 | Agent runtime + Coordinator/Research/Mathematics agents + task board | |
 | 15 | Research engine v0 (arXiv, OpenAlex, Semantic Scholar, citations) | |
@@ -32,15 +32,15 @@ evolution, voice, integrations, cross-platform) remain in the roadmap unchanged.
 ## Capability audit (2026-12-03)
 
 Evidence-based status from code, tests and execution paths (not from interfaces or docs).
-The registry is authoritative; counts: **20 × M3, 5 × M2, 43 × M1, none at M4** (M4 needs
+The registry is authoritative; counts: **20 × M3, 6 × M2, 42 × M1, none at M4** (M4 needs
 verification on the reference Chromebook, which has not been done for anything).
 
 | Status | Capabilities |
 |---|---|
 | Working, tested (M3) | config/profiles, event bus, hardware profiler, capability registry, logging + redaction, persistence, **provider adapters** (Day 3, offline-verified), **model catalog + Model Router v0** (Day 4, offline-verified), **input understanding + context manager** (Day 5, offline-verified, rules-based), **HUD conversation** (Day 6, offline-verified), Guardian policy/audit/approvals/API auth, gateway, HUD shell, Energy Core, AR/EN + RTL |
-| Partial (M2) | **reasoning engine v0** (Day 7: pipeline complete and offline-tested; 3 of 9 strategies implemented, 3 partial, 3 planned), verification v0 (execution-integrity checks only, not correctness), taint flag (honoured by policy, not propagated), sync foundation (op-log + HLC only), HUD graph panel (shows the capability graph; no knowledge graph exists) |
+| Partial (M2) | **reasoning engine v0** (Day 7: pipeline complete and offline-tested; 3 of 9 strategies implemented, 3 partial, 3 planned), **planning engine v0** (Day 8: plan DAG, validation, versioned review and approval, offline-tested; 4 of 8 strategies implemented, 4 partial; no executor, so plans cannot run), verification v0 (execution-integrity checks only, not correctness), taint flag (honoured by policy, not propagated), sync foundation (op-log + HLC only), HUD graph panel (shows the capability graph; no knowledge graph exists) |
 | UI-only (M1, controls disabled and labelled planned) | voice button, Explain-3D, Proactive, Models/Agents/Memory/Planner/Perception screens show real registry/system data but no engine behind them |
-| Missing (M1) | core planning/execution engines (interfaces only), memory, retrieval, tools, sandbox, secrets vault, agents, research, scicomp, simulation, engineering, programming, discovery, evolution, voice, integrations, cross-platform |
+| Missing (M1) | core execution engine (interface only), memory, retrieval, tools, sandbox, secrets vault, agents, research, scicomp, simulation, engineering, programming, discovery, evolution, voice, integrations, cross-platform |
 
 **Blockers:** the provider adapters (Day 3) are built and tested offline, but no real model
 has been called. A live call needs either a funded API key, which is the owner's decision
