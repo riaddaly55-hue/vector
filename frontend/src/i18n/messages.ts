@@ -1,3 +1,5 @@
+import { screenAr, screenEn } from "./screenMessages";
+
 export type Lang = "en" | "ar";
 
 export const messages = {
@@ -84,6 +86,7 @@ export const messages = {
     "lang.switch": "العربية",
     "loading": "Loading…",
     "error": "Error",
+    ...screenEn,
   },
   ar: {
     "app.subtitle": "المحرك الرؤيوي للنظرية الحسابية والعمليات والبحث",
@@ -168,6 +171,7 @@ export const messages = {
     "lang.switch": "English",
     "loading": "جارٍ التحميل…",
     "error": "خطأ",
+    ...screenAr,
   },
 } as const;
 

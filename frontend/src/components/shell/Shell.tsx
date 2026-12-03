@@ -17,31 +17,35 @@ import { maturityKey, ModulesPanel } from "../panels/ModulesPanel";
 import { SystemPanel } from "../panels/SystemPanel";
 import { ICON } from "../../theme/tokens";
 import { TasksPanel } from "../panels/TasksPanel";
+import { ScreenHost } from "../screens/ScreenHost";
+import type { ScreenActions, ScreenData, ScreenId } from "../screens/types";
+import { applyAccent, DEFAULT_ACCENT, saveCoreTier, storedAccent, storedCoreTier, type CoreTierSetting } from "../../theme/accent";
 import { Backdrop } from "./Backdrop";
 
 export const STAGE = { width: 1600, height: 900 };
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
 
-const RAIL: { key: MessageKey; Icon: Icon; y: number; x: number }[] = [
+// `to`: the design-sheet screen the item opens (null = the dashboard itself)
+const RAIL: { key: MessageKey; Icon: Icon; y: number; x: number; to: ScreenId | null }[] = [
   // icon centres measured on the reference (fit_icons.cjs); the active item is drawn 1 px left
-  { key: "dock.dash", Icon: IconHome, x: 100, y: 157.5 },
-  { key: "dock.research", Icon: IconLayers, x: 87, y: 229.5 },
-  { key: "dock.agents", Icon: IconNodes, x: 77.5, y: 300 },
-  { key: "dock.tools", Icon: IconTerminal, x: 76, y: 369 },
-  { key: "dock.projects", Icon: IconFolder, x: 76.5, y: 438 },
-  { key: "dock.memory", Icon: IconDatabase, x: 84, y: 509.5 },
-  { key: "rail.brain", Icon: IconBrain, x: 98, y: 579 },
+  { key: "dock.dash", Icon: IconHome, x: 100, y: 157.5, to: null },
+  { key: "dock.research", Icon: IconLayers, x: 87, y: 229.5, to: "research" },
+  { key: "dock.agents", Icon: IconNodes, x: 77.5, y: 300, to: "agents" },
+  { key: "dock.tools", Icon: IconTerminal, x: 76, y: 369, to: "device" },
+  { key: "dock.projects", Icon: IconFolder, x: 76.5, y: 438, to: "planner" },
+  { key: "dock.memory", Icon: IconDatabase, x: 84, y: 509.5, to: "memory" },
+  { key: "rail.brain", Icon: IconBrain, x: 98, y: 579, to: "models" },
 ];
 
 // x = icon centre measured on the reference (fit_icons.cjs)
-const DOCK: { key: MessageKey; Icon: Icon; x: number }[] = [
-  { key: "dock.dash", Icon: IconGrid, x: 275.7 },
-  { key: "dock.research", Icon: IconLayers, x: 464.2 },
-  { key: "dock.projects", Icon: IconFolder, x: 674.7 },
-  { key: "dock.agents", Icon: IconAgents, x: 882.2 },
-  { key: "dock.tools", Icon: IconTerminal, x: 1079.2 },
-  { key: "dock.memory", Icon: IconDatabase, x: 1264.2 },
+const DOCK: { key: MessageKey; Icon: Icon; x: number; to: ScreenId | null }[] = [
+  { key: "dock.dash", Icon: IconGrid, x: 275.7, to: null },
+  { key: "dock.research", Icon: IconLayers, x: 464.2, to: "research" },
+  { key: "dock.projects", Icon: IconFolder, x: 674.7, to: "planner" },
+  { key: "dock.agents", Icon: IconAgents, x: 882.2, to: "agents" },
+  { key: "dock.tools", Icon: IconTerminal, x: 1079.2, to: "device" },
+  { key: "dock.memory", Icon: IconDatabase, x: 1264.2, to: "memory" },
 ];
 const DOCK_DIVIDERS = [397, 609, 817, 1012, 1200];
 
@@ -71,7 +75,7 @@ function useStageScale(): number {
 type DrawerKind = "system" | "modules" | "guardian" | "graph" | null;
 
 export function Shell() {
-  const { t, lang, setLang } = useI18n();
+  const { t, lang } = useI18n();
   const status = usePolling<SystemStatus>("/system/status", 2000);
   const caps = usePolling<CapabilitiesResponse>("/capabilities", 60000);
   // pending requests plus approved ones that have not run yet (shown checked in Tasks)
@@ -80,7 +84,12 @@ export function Shell() {
   const now = useNow();
   const scale = useStageScale();
   const [drawer, setDrawer] = useState<DrawerKind>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [screenId, setScreenId] = useState<ScreenId | null>(null);
+  const [accent, setAccentState] = useState(storedAccent);
+  const [coreTier, setCoreTierState] = useState<CoreTierSetting>(storedCoreTier);
+
+  // Accent chosen in Settings > Appearance (stored per browser); the default leaves tokens.css alone.
+  useEffect(() => applyAccent(accent, false), [accent]);
 
   const s = status.data;
 
@@ -94,6 +103,27 @@ export function Shell() {
   const date = now.toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric", year: "numeric" }).toUpperCase();
   const time = now.toLocaleTimeString(locale, { hour12: false });
   const close = useCallback(() => setDrawer(null), []);
+  const screenActions: ScreenActions = {
+    open: setScreenId,
+    close: () => setScreenId(null),
+    openGuardian: () => {
+      setScreenId(null);
+      setDrawer("guardian");
+    },
+    accent,
+    setAccent: (hex) => {
+      applyAccent(hex);
+      setAccentState(hex.toLowerCase());
+    },
+    coreTier,
+    setCoreTier: (v) => {
+      saveCoreTier(v);
+      setCoreTierState(v);
+    },
+  };
+  const screenData: ScreenData = { status: s, caps: caps.data, approvals: openItems, coreState, canResolve, level };
+  const coreTierEffective = coreTier === "auto" ? s?.hardware.recommended_hud_tier : coreTier;
+  const go = (to: ScreenId | null) => setScreenId(to);
   const bigGraph = useMemo(() => (drawer === "graph" && caps.data ? layoutCapabilityGraph(caps.data.items, 320, 1.8) : null), [drawer, caps.data]);
 
   return (
@@ -116,22 +146,15 @@ export function Shell() {
           </span>
           </div>
           <div className="vx-top-icons">
-            <button className="vx-icon-btn" disabled title={`${t("dock.agents")} — ${t("planned")}`} aria-label={t("dock.agents")}><IconHierarchy size={ICON.top.size} strokeWidth={ICON.top.stroke} /></button>
-            <button className="vx-icon-btn" disabled title={`${t("top.explain3d")} — ${t("planned")}`} aria-label={t("top.explain3d")}><IconCube size={ICON.top.size} strokeWidth={ICON.top.stroke} /></button>
-            {/* The reference bell carries no badge: the pending count is in the label, the Tasks panel and the Guardian drawer. */}
-            <button className="vx-icon-btn" onClick={() => setDrawer("guardian")} title={`${t("panel.guardian")}: ${pending.length} ${t("guardian.pending").toLowerCase()}`} aria-label={`${t("top.notifications")} (${pending.length})`} data-pending={pending.length}>
+            <button className="vx-icon-btn" onClick={() => go("agents")} title={t("scr.agents.title")} aria-label={t("scr.agents.title")}><IconHierarchy size={ICON.top.size} strokeWidth={ICON.top.stroke} /></button>
+            <button className="vx-icon-btn" onClick={() => go("explain3d")} title={t("top.explain3d")} aria-label={t("top.explain3d")}><IconCube size={ICON.top.size} strokeWidth={ICON.top.stroke} /></button>
+            {/* The reference bell carries no badge: the pending count is in the label, Proactive, Tasks and the Guardian drawer. */}
+            <button className="vx-icon-btn" onClick={() => go("proactive")} title={`${t("scr.proactive.title")}: ${pending.length} ${t("guardian.pending").toLowerCase()}`} aria-label={`${t("top.notifications")} (${pending.length})`} data-pending={pending.length}>
               <IconBell size={ICON.top.size} strokeWidth={ICON.top.stroke} />
             </button>
-            <button className="vx-icon-btn" onClick={() => setSettingsOpen((o) => !o)} aria-expanded={settingsOpen} aria-label={t("top.settings")} title={t("top.settings")}>
+            <button className="vx-icon-btn" onClick={() => go("settings")} aria-label={t("top.settings")} title={t("top.settings")}>
               <IconGear size={ICON.top.size} strokeWidth={ICON.top.stroke} />
             </button>
-            {settingsOpen && (
-              <div className="vx-popover" role="menu">
-                <button role="menuitem" onClick={() => { setLang(lang === "en" ? "ar" : "en"); setSettingsOpen(false); }}>
-                  {t("lang.switch")}
-                </button>
-              </div>
-            )}
           </div>
           <span className="vx-top-sep r" />
           <span className="vx-date">{date}</span>
@@ -139,15 +162,15 @@ export function Shell() {
         </header>
 
         <nav className="vx-rail" aria-label="primary">
-          {RAIL.map(({ key, Icon, x, y }, i) => (
+          {RAIL.map(({ key, Icon, x, y, to }) => (
             <button
               key={key}
               className="vx-rail-item"
               style={{ left: x - 26, top: y - 26 }}
-              aria-current={i === 0 ? "page" : undefined}
+              aria-current={screenId === to ? "page" : undefined}
               aria-label={t(key)}
-              title={i === 0 ? t(key) : `${t(key)} — ${t("planned")}`}
-              disabled={i !== 0}
+              title={t(key)}
+              onClick={() => go(to)}
             >
               <Icon size={ICON.rail.size} strokeWidth={ICON.rail.stroke} />
             </button>
@@ -155,12 +178,12 @@ export function Shell() {
         </nav>
 
         <SystemPanel status={s} onMore={() => setDrawer("system")} />
-        <ActivityPanel samples={s?.cpu_history ?? []} />
+        <ActivityPanel samples={s?.cpu_history ?? []} onMore={() => go("performance")} />
         <ModulesPanel data={caps.data} onMore={() => setDrawer("modules")} />
 
-        <EnergyCore state={coreState} tier={s?.hardware.recommended_hud_tier} />
+        <EnergyCore state={coreState} tier={coreTierEffective} accent={accent === DEFAULT_ACCENT ? null : accent} onOpen={() => go("core")} />
 
-        <IntelligencePanel state={coreState} />
+        <IntelligencePanel state={coreState} onMore={() => go("models")} />
         <TasksPanel
           approvals={openItems}
           canResolve={canResolve}
@@ -177,13 +200,12 @@ export function Shell() {
         </form>
 
         <nav className="vx-dock" aria-label="sections">
-          {DOCK.map(({ key, Icon, x }, i) => (
+          {DOCK.map(({ key, Icon, x, to }) => (
             <button
               key={key}
               style={{ left: x - ICON.dock.size / 2 }}
-              aria-current={i === 0 ? "page" : undefined}
-              disabled={i !== 0}
-              title={i === 0 ? undefined : `${t(key)} — ${t("planned")}`}
+              aria-current={screenId === to ? "page" : undefined}
+              onClick={() => go(to)}
             >
               <Icon size={ICON.dock.size} strokeWidth={ICON.dock.stroke} />
               <span>{t(key)}</span>
@@ -192,6 +214,8 @@ export function Shell() {
           {DOCK_DIVIDERS.map((x) => <span key={x} className="vx-dock-sep" style={{ left: x }} />)}
           <span className="vx-link-dot" data-level={status.error ? "danger" : "ok"} title={status.error ? t("status.offline") : t("link.live")} />
         </nav>
+
+        <ScreenHost id={screenId} stageScale={scale} data={screenData} actions={screenActions} />
       </div>
 
       {drawer === "system" && s && (

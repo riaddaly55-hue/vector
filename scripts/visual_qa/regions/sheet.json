@@ -1,0 +1,19 @@
+{
+  "_comment": "Design-sheet tiles (sheet px, = SHEET_FRAMES in frontend/src/components/screens/types.ts) and comparison regions inside each tile (tile px).",
+  "reference": "docs/design/reference/hud-design-sheet-1536x1024.jpg",
+  "tiles": {
+    "core": { "box": [5, 46, 1531, 156], "regions": { "label": [0, 0, 262, 110], "states": [262, 0, 1526, 110] } },
+    "models": { "box": [694, 163, 1093, 312], "regions": { "header": [0, 0, 399, 26], "nav": [14, 28, 102, 140], "content": [117, 33, 315, 117], "footer": [117, 120, 340, 140], "illustration": [325, 30, 391, 116] } },
+    "agents": { "box": [1101, 164, 1531, 312], "regions": { "header": [0, 0, 430, 26], "nav": [14, 28, 97, 138], "content": [106, 29, 418, 138] } },
+    "memory": { "box": [694, 318, 1093, 453], "regions": { "header": [0, 0, 399, 26], "nav": [18, 27, 103, 125], "content": [122, 31, 313, 122], "illustration": [327, 29, 389, 113] } },
+    "planner": { "box": [1101, 319, 1531, 453], "regions": { "header": [0, 0, 430, 25], "nav": [14, 28, 102, 124], "content": [117, 30, 322, 122], "illustration": [330, 30, 414, 122] } },
+    "explain3d": { "box": [5, 502, 666, 837], "regions": { "header": [0, 0, 661, 32], "nav": [14, 39, 108, 178], "viewer": [122, 40, 500, 267], "side": [508, 37, 647, 258], "playbar": [40, 268, 628, 295], "chips": [25, 303, 640, 328] } },
+    "perception": { "box": [674, 502, 1086, 654], "regions": { "header": [0, 0, 412, 27], "nav": [13, 31, 99, 143], "illustration": [121, 36, 277, 138], "content": [288, 33, 402, 141] } },
+    "device": { "box": [1093, 502, 1531, 654], "regions": { "header": [0, 0, 438, 27], "nav": [12, 31, 105, 143], "illustration": [127, 35, 298, 139], "content": [312, 37, 429, 138] } },
+    "research": { "box": [674, 659, 1086, 837], "regions": { "header": [0, 0, 412, 26], "nav": [13, 33, 106, 135], "content": [115, 25, 403, 167] } },
+    "settings": { "box": [1093, 660, 1531, 837], "regions": { "header": [0, 0, 438, 24], "nav": [12, 27, 117, 159], "content": [127, 27, 340, 166], "illustration": [355, 60, 435, 141] } },
+    "platforms": { "box": [5, 849, 531, 1011], "regions": { "header": [0, 0, 526, 36], "illustration": [48, 36, 416, 152], "content": [422, 25, 516, 147] } },
+    "proactive": { "box": [539, 849, 1042, 1011], "regions": { "header": [0, 0, 503, 32], "nav": [10, 37, 103, 138], "content": [116, 32, 402, 139], "illustration": [421, 36, 489, 116] } },
+    "performance": { "box": [1049, 849, 1531, 1011], "regions": { "header": [0, 0, 482, 36], "ring": [18, 36, 118, 137], "bars": [132, 50, 262, 118], "chart": [269, 41, 468, 137] } }
+  }
+}

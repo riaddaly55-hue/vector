@@ -42,9 +42,9 @@ export function Panel({ title, box, children, testId, action, className }: Panel
 }
 
 /** The "•••" menu button. Disabled buttons carry a "planned" tooltip. */
-export function MoreButton({ label, onClick, disabled }: { label: string; onClick?: () => void; disabled?: boolean }) {
+export function MoreButton({ label, onClick, disabled, muted }: { label: string; onClick?: () => void; disabled?: boolean; muted?: boolean }) {
   return (
-    <button className="vx-more" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+    <button className="vx-more" data-muted={muted || undefined} aria-label={label} title={label} onClick={onClick} disabled={disabled}>
       <span />
       <span />
       <span />

@@ -110,10 +110,11 @@ export const STATE_LABEL: Record<CoreState, MessageKey> = {
   alert: "state.alert", error: "state.error",
 };
 
-export function IntelligencePanel({ state }: { state: CoreState }) {
+export function IntelligencePanel({ state, onMore }: { state: CoreState; onMore?: () => void }) {
   const { t } = useI18n();
+  const more = onMore ? <MoreButton label={t("scr.models.title")} onClick={onMore} /> : <MoreButton label={t("planned")} disabled />;
   return (
-    <Panel title={t("panel.intelligence")} box={BOX} testId="intelligence-panel" className="vx-panel-lit" action={<MoreButton label={t("planned")} disabled />}>
+    <Panel title={t("panel.intelligence")} box={BOX} testId="intelligence-panel" className="vx-panel-lit" action={more}>
       <Waveform state={state} />
       <p className="vx-intel-state" data-testid="core-state-label">{t(STATE_LABEL[state])}</p>
     </Panel>

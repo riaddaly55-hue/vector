@@ -42,6 +42,8 @@ const STYLES: Record<CoreState, StyleTarget> = {
 
 export interface CoreRenderer {
   setState(state: CoreState): void;
+  /** Tint for the non-alert states (Settings accent); null restores the default cyan. */
+  setAccent(hex: string | null): void;
   /** CSS size of the canvas in stage pixels and the device pixels per stage pixel. */
   resize(width: number, height: number, devicePxPerStagePx: number): void;
   dispose(): void;
@@ -97,6 +99,10 @@ export function createCoreRenderer(
   const motifs = buildMotifs(shared, 1, CYAN);
   scene.add(motifs.group);
 
+  // Accent tint used wherever a style asks for the default cyan.
+  const accent = CYAN.clone();
+  const accentEdge = WHITE.clone();
+  const tint = (c: Color) => (c === CYAN ? accent : c === WHITE ? accentEdge : c);
   let target: StyleTarget = style;
   let current = { ...style };
   let raf = 0;
@@ -117,8 +123,8 @@ export function createCoreRenderer(
       pulse: current.pulse + (target.pulse - current.pulse) * k,
       glow: current.glow + (target.glow - current.glow) * k,
     };
-    color.lerp(target.color, k);
-    edge.lerp(target.edge, k);
+    color.lerp(tint(target.color), k);
+    edge.lerp(tint(target.edge), k);
     t += dt * current.speed * speedScale;
     shared.uTime.value = t;
     shared.uEnergy.value = current.energy;
@@ -168,6 +174,17 @@ export function createCoreRenderer(
   return {
     setState(state) {
       target = STYLES[state];
+      if (!animate) step(0);
+    },
+    setAccent(hex) {
+      if (hex) {
+        // the orb is a pale tint of the accent; edges stay near white
+        accent.set(hex).lerp(new Color("#ffffff"), 0.45);
+        accentEdge.set(hex).lerp(new Color("#ffffff"), 0.85);
+      } else {
+        accent.copy(CYAN);
+        accentEdge.copy(WHITE);
+      }
       if (!animate) step(0);
     },
     resize(width, height, scale) {

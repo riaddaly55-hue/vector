@@ -47,7 +47,6 @@ describe("App", () => {
     expect(within(modules).getByRole("button", { name: /Reasoning/ })).toHaveTextContent("Planned");
     expect(screen.getByRole("textbox")).toBeDisabled();
     expect(screen.getByRole("button", { name: /Voice input/ })).toBeDisabled();
-    for (const b of screen.getAllByRole("button", { name: "Research" })) expect(b).toBeDisabled();
   });
 
   it("opens the system details and capability list from panel menus", async () => {
@@ -113,18 +112,137 @@ describe("App", () => {
   it("flags a tampered audit chain", async () => {
     boot({ "/api/v1/system/status": { ...status, guardian: { ...status.guardian, audit_ok: false } } });
     await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("Degraded"));
+    // the bell opens Proactive Intelligence, whose audit card reports the chain state
     fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
-    expect(await screen.findByText(/TAMPERED/)).toBeInTheDocument();
+    const proactive = await screen.findByRole("dialog", { name: "Proactive Intelligence" });
+    expect(within(proactive).getByText(/TAMPERED/)).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Core state: alert" })).toBeInTheDocument();
+    // Review hands over to the Guardian drawer
+    fireEvent.click(within(proactive).getByRole("button", { name: "Review" }));
+    const drawer = await screen.findByRole("dialog", { name: "Guardian" });
+    expect(within(drawer).getByText(/TAMPERED/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Proactive Intelligence" })).toBeNull();
   });
 
-  it("switches to Arabic with RTL layout from settings", async () => {
+  it("switches to Arabic with RTL layout from Settings > General", async () => {
     boot();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "العربية" })));
+    const settings = await screen.findByRole("dialog", { name: "Settings & Customization" });
+    fireEvent.click(within(settings).getByRole("button", { name: "General" }));
+    await act(async () => fireEvent.click(within(settings).getByRole("radio", { name: "العربية" })));
     expect(document.documentElement.dir).toBe("rtl");
     expect(document.documentElement.lang).toBe("ar");
     expect(screen.getByText("المهام")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "الإعدادات والتخصيص" })).toBeInTheDocument();
+  });
+});
+
+describe("Design-sheet screens", () => {
+  afterEach(() => {
+    localStorage.clear();
+    document.documentElement.removeAttribute("style");
+  });
+
+  const entry: [RegExp | string, string][] = [
+    [/^Research$/, "Research & Knowledge Graph"],
+    [/^Agents$/, "Agent Ecosystem"],
+    [/^Tools$/, "Computer & Device Control"],
+    [/^Projects$/, "Task Planner"],
+    [/^Memory$/, "Memory Architecture"],
+    [/^Intelligence$/, "Multi-Model Intelligence"],
+    ["3D explanations", "3D Interactive Explanation"],
+    [/^Notifications/, "Proactive Intelligence"],
+    ["Settings", "Settings & Customization"],
+    ["Agent Ecosystem", "Agent Ecosystem"],
+    ["System & Performance", "System & Performance"],
+    ["Multi-Model Intelligence", "Multi-Model Intelligence"],
+    ["Core States", "Core States"],
+  ];
+
+  it.each(entry)("opens the right screen from %s and closes with Esc", async (name, title) => {
+    boot();
+    await screen.findByTestId("core-load");
+    const buttons = screen.getAllByRole("button", { name });
+    fireEvent.click(buttons[0]!);
+    expect(await screen.findByRole("dialog", { name: title })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: title })).toBeNull());
+  });
+
+  it("reaches perception and platforms through other screens", async () => {
+    boot();
+    await screen.findByTestId("core-load");
+    fireEvent.click(screen.getAllByRole("button", { name: "Agent Ecosystem" })[0]!);
+    const agents = await screen.findByRole("dialog", { name: "Agent Ecosystem" });
+    fireEvent.click(within(agents).getByRole("button", { name: /Vision/ }));
+    expect(await screen.findByRole("dialog", { name: "Multimodal Perception" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settings = await screen.findByRole("dialog", { name: "Settings & Customization" });
+    fireEvent.click(within(settings).getByRole("button", { name: "Integrations" }));
+    expect(await screen.findByRole("dialog", { name: "Cross-Platform Ecosystem" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows real registry maturity, never illustrative model names", async () => {
+    const router = ["router.registry", "router.routing", "router.providers"].map((id) => ({ id, name: id, phase: 4, maturity: "M1", notes: "" }));
+    boot({ "/api/v1/capabilities": { ...caps, items: [...caps.items, ...router] } });
+    await screen.findByTestId("core-load");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Intelligence$/ })[0]!);
+    const models = await screen.findByRole("dialog", { name: "Multi-Model Intelligence" });
+    await waitFor(() => expect(within(models).getAllByText("Planned")).toHaveLength(3));
+    // runtime.hybrid is absent from this registry: unknown, not "planned"
+    expect(within(models).getByText("—")).toBeInTheDocument();
+    expect(within(models).queryByText(/GPT|Claude|Gemini|Llama/)).toBeNull();
+    // Auto routing is not implemented: shown off and disabled
+    expect(within(models).getByRole("switch")).toBeDisabled();
+    expect(within(models).getByRole("switch")).toHaveAttribute("aria-checked", "false");
+    // planned sections are marked, real links are enabled
+    expect(within(models).getByRole("button", { name: "Routing" })).toBeDisabled();
+    expect(within(models).getByRole("button", { name: "Settings" })).toBeEnabled();
+  });
+
+  it("lists Guardian items in the planner and the live state in Core States", async () => {
+    boot();
+    await screen.findByText("fetch arxiv");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Projects$/ })[0]!);
+    const planner = await screen.findByRole("dialog", { name: "Task Planner" });
+    expect(within(planner).getByText("fetch arxiv")).toBeInTheDocument();
+    expect(within(planner).getByRole("img", { name: "Waiting for your decision" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Core States" }));
+    const core = await screen.findByRole("dialog", { name: "Core States" });
+    const current = core.querySelector("[aria-current]");
+    expect(current).toHaveAttribute("data-state", "idle");
+    // jsdom has no WebGL: CSS orbs stand in for the rendered frames
+    await waitFor(() => expect(core.querySelectorAll(".vx-state-fallback")).toHaveLength(6));
+  });
+
+  it("applies and stores the accent and core style from Settings > Appearance", async () => {
+    boot();
+    await screen.findByTestId("core-load");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settings = await screen.findByRole("dialog", { name: "Settings & Customization" });
+    fireEvent.click(within(settings).getByRole("radio", { name: "Violet" }));
+    expect(document.documentElement.style.getPropertyValue("--vx-accent")).toBe("#a27bff");
+    expect(localStorage.getItem("vector.accent")).toBe("#a27bff");
+    expect(within(settings).getByRole("radio", { name: "Violet" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(settings).getByRole("radio", { name: "Cyan" }));
+    expect(document.documentElement.style.getPropertyValue("--vx-accent")).toBe("");
+    fireEvent.click(within(settings).getByRole("radio", { name: "Low quality" }));
+    expect(localStorage.getItem("vector.coreTier")).toBe("low");
+    expect(within(settings).getByRole("radio", { name: "Low quality" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("verifies the audit chain from Proactive through the API", async () => {
+    const spy = boot({ "/api/v1/guardian/audit/verify": { ok: true, records: 9 } });
+    await screen.findByTestId("core-load");
+    fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    const proactive = await screen.findByRole("dialog", { name: "Proactive Intelligence" });
+    fireEvent.click(within(proactive).getByRole("button", { name: "Verify" }));
+    await waitFor(() => expect(within(proactive).getByText(/^9 records in the audit chain: Intact$/)).toBeInTheDocument());
+    expect(spy.mock.calls.some(([url]) => String(url).endsWith("/guardian/audit/verify"))).toBe(true);
+    expect(within(proactive).getByRole("button", { name: "Verified" })).toBeInTheDocument();
   });
 });
 

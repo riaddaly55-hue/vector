@@ -2,9 +2,9 @@
    design tokens measured on the reference with scripts/visual_qa/fit_icons.cjs (see ICON in tokens.ts). */
 import type { SVGProps } from "react";
 
-type P = SVGProps<SVGSVGElement> & { size?: number };
+export type P = SVGProps<SVGSVGElement> & { size?: number };
 
-function Svg({ size = 24, children, ...rest }: P) {
+export function Svg({ size = 24, children, ...rest }: P) {
   return (
     <svg
       width={size}

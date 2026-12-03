@@ -22,7 +22,7 @@ export function toCoreState(value: unknown): CoreState {
   return typeof value === "string" && STATES.has(value) ? (value as CoreState) : "idle";
 }
 
-function webglAvailable(): boolean {
+export function webglAvailable(): boolean {
   if (typeof window === "undefined" || typeof WebGLRenderingContext === "undefined") return false;
   try {
     const c = document.createElement("canvas");
@@ -97,17 +97,22 @@ function CoreInstruments() {
 interface Props {
   state: CoreState;
   tier?: QualityTier;
+  /** Accent from Settings (null/undefined = default cyan). */
+  accent?: string | null;
+  /** Opens the Core States screen when the orb is activated. */
+  onOpen?: () => void;
 }
 
 /**
  * Energy Core. Renders the WebGL orb when WebGL is available (lazy-loaded chunk) and a
  * CSS fallback otherwise. The state contract is shared with the backend `core.state` event.
  */
-export function EnergyCore({ state, tier = "balanced" }: Props) {
+export function EnergyCore({ state, tier = "balanced", accent = null, onOpen }: Props) {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<CoreRenderer | null>(null);
   const stateRef = useRef(state);
+  const accentRef = useRef(accent);
   const [mode, setMode] = useState<"pending" | "webgl" | "fallback">(() =>
     webglAvailable() ? "pending" : "fallback",
   );
@@ -125,6 +130,7 @@ export function EnergyCore({ state, tier = "balanced" }: Props) {
         const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
         const r = createCoreRenderer(canvas, { tier, reducedMotion, still: STILL_TIME ?? undefined });
         rendererRef.current = r;
+        r.setAccent(accentRef.current);
         r.setState(stateRef.current);
         // The canvas covers the whole 1600×900 stage; the stage itself is CSS-scaled, so the
         // device pixels per stage pixel are the on-screen width ratio times devicePixelRatio.
@@ -158,6 +164,11 @@ export function EnergyCore({ state, tier = "balanced" }: Props) {
     rendererRef.current?.setState(state);
   }, [state]);
 
+  useEffect(() => {
+    accentRef.current = accent;
+    rendererRef.current?.setAccent(accent);
+  }, [accent]);
+
   return (
     <>
       {mode !== "fallback" && (
@@ -188,6 +199,16 @@ export function EnergyCore({ state, tier = "balanced" }: Props) {
           </>
         )}
       </div>
+      {onOpen && (
+        <button
+          type="button"
+          className="vx-core-open"
+          onClick={onOpen}
+          aria-label={t("scr.core.title")}
+          title={t("scr.core.title")}
+          style={{ left: 816 - 200, top: 378 - 200, width: 400, height: 400 }}
+        />
+      )}
     </>
   );
 }

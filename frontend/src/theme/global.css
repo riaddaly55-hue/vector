@@ -85,12 +85,6 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--vx-accent);
 .vx-top-icons .vx-icon-btn { width: 30px; height: 30px; color: #d6dbdd; position: relative; }
 .vx-icon-btn { display: inline-grid; place-items: center; color: #c9d0d3; border-radius: 6px; }
 .vx-icon-btn:not(:disabled):hover { color: var(--vx-accent-bright); }
-.vx-popover {
-  position: absolute; right: -6px; top: 38px; z-index: 30; min-width: 140px; padding: 6px;
-  background: rgba(10, 18, 22, 0.96); border: 1px solid var(--vx-panel-border-lit); border-radius: 10px;
-}
-.vx-popover button { display: block; width: 100%; padding: 8px 10px; text-align: start; border-radius: 6px; font-size: 14px; }
-.vx-popover button:hover { background: rgba(99, 232, 243, 0.1); }
 .vx-date { left: 1342px; font: var(--vx-t-date); letter-spacing: var(--vx-ls-date); color: #a2a9ac; }
 .vx-clock { left: 1487px; top: 25px; font: var(--vx-t-clock); letter-spacing: var(--vx-ls-clock); color: #f3f6f7; }
 
@@ -98,9 +92,9 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--vx-accent);
 .vx-rail { left: 0; top: 0; width: 160px; height: 900px; pointer-events: none; }
 .vx-rail-item {
   position: absolute; width: 52px; height: 52px; display: grid; place-items: center;
-  color: #cfd5d8; opacity: 0.88; pointer-events: auto; border-radius: 10px;
+  color: #cfd5d8; opacity: 0.82; pointer-events: auto; border-radius: 10px;
 }
-.vx-rail-item:disabled { opacity: 0.82; }
+.vx-rail-item:not(:disabled):hover, .vx-rail-item:focus-visible { opacity: 1; color: var(--vx-accent-bright); }
 .vx-rail-item[aria-current="page"] {
   color: var(--vx-accent-bright); opacity: 1;
   width: 54px; height: 70px; margin: -9px 0 0 -2px;
@@ -125,10 +119,11 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--vx-accent);
 }
 .vx-panel-head { position: absolute; z-index: 2; left: 24px; right: 20px; top: 12px; height: 23px; display: flex; align-items: center; justify-content: space-between; }
 .vx-panel-head h2 { margin: 0; font: var(--vx-t-title); letter-spacing: var(--vx-ls-title); color: #eef2f4; text-transform: uppercase; }
-.vx-more { display: inline-flex; gap: 4px; padding: 6px 2px; }
+.vx-more { display: inline-flex; gap: 4.5px; padding: 6px 2px; margin-inline-end: 1.5px; transform: translateY(-1px); }
 .vx-more span { width: 4px; height: 4px; border-radius: 50%; background: #dfe5e8; }
-.vx-more:disabled span { background: #5c6467; }
-.vx-more:not(:disabled):hover span { background: var(--vx-accent-bright); }
+/* the reference draws the Activity menu dimmer than the others ([data-muted]); it is still a live button */
+.vx-more:disabled span, .vx-more[data-muted] span { background: #5c6467; }
+.vx-more:not(:disabled):hover span, .vx-more:not(:disabled):focus-visible span { background: var(--vx-accent-bright); }
 
 /* system */
 .vx-sys { position: absolute; inset: 0; }

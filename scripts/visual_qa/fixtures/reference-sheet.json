@@ -1,0 +1,11 @@
+{
+  "_comment": "QA-ONLY fixture for the design-sheet harness (frontend/sheet-qa.html). Status and capabilities come from reference-dashboard.json / capabilities.json; this file adds the Guardian items that reproduce the Task Planner tile of docs/design/reference/hud-design-sheet-1536x1024.jpg. Injected by scripts/visual_qa/sheet.cjs through window.__VX_QA__; never bundled with or reachable from the application.",
+  "approvals": [
+    { "id": "qs1", "actor": "agent:research", "tool": "research.analyze", "summary": "Analyze project requirements", "risk": "R0", "reason": "", "status": "approved", "expires_at": 0 },
+    { "id": "qs2", "actor": "agent:research", "tool": "web.read", "summary": "Research best approaches", "risk": "R0", "reason": "", "status": "approved", "expires_at": 0 },
+    { "id": "qs3", "actor": "agent:programming", "tool": "files.write", "summary": "Build initial version", "risk": "R2", "reason": "", "status": "pending", "expires_at": 0 },
+    { "id": "qs4", "actor": "agent:programming", "tool": "system.run", "summary": "Test and validate", "risk": "R2", "reason": "", "status": "pending", "expires_at": 0 },
+    { "id": "qs5", "actor": "agent:research", "tool": "files.write", "summary": "Prepare final report", "risk": "R1", "reason": "", "status": "pending", "expires_at": 0 }
+  ],
+  "coreState": "idle"
+}

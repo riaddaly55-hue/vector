@@ -8,7 +8,7 @@
 //     --still 0           animation phase in seconds, frozen through the app's ?still= canonical mode
 //                         (default 0 = the fitted rest pose); "live" leaves the animation running
 //     --advance 100       ms of fake time to run after load (default 100)
-//     --screen <id>       open a secondary screen through its real entry point (see SCREEN_ENTRY)
+//     --screen <id>       open a design-sheet screen by clicking its real HUD entry point (SCREEN_ENTRY)
 //     --state <s>         core state pushed over the mocked event stream (default from fixture)
 //     --tier <t>          override the recommended HUD tier in the fixture (static|low|balanced|ultra)
 //
@@ -42,6 +42,22 @@ const SCREEN = opt("screen", "");
 const STATE = opt("state", "");
 const TIER = opt("tier", "");
 const dist = path.join(root, "frontend", "dist");
+// Real HUD entry points (language-independent selectors) that open each design-sheet screen.
+const SCREEN_ENTRY = {
+  research: [".vx-rail-item:nth-child(2)"],
+  agents: [".vx-top-icons button:nth-child(1)"],
+  device: [".vx-rail-item:nth-child(4)"],
+  planner: [".vx-rail-item:nth-child(5)"],
+  memory: [".vx-rail-item:nth-child(6)"],
+  models: [".vx-rail-item:nth-child(7)"],
+  explain3d: [".vx-top-icons button:nth-child(2)"],
+  proactive: [".vx-top-icons button:nth-child(3)"],
+  settings: [".vx-top-icons button:nth-child(4)"],
+  performance: ["[data-testid=activity-panel] .vx-more"],
+  core: [".vx-core-open"],
+  perception: [".vx-top-icons button:nth-child(1)", ".vx-tile[data-cap='tools.vision']"],
+  platforms: [".vx-top-icons button:nth-child(4)", ".vx-win[data-screen=settings] .vx-win-tab:nth-child(6)"],
+};
 
 const resolveBody = (v) => (typeof v === "string" && v.startsWith("@") ? JSON.parse(fs.readFileSync(path.join(fixtureDir, v.slice(1)), "utf8")) : v);
 const routes = Object.fromEntries(Object.entries(fixture.routes).map(([k, v]) => [k, resolveBody(v)]));
@@ -100,7 +116,11 @@ const server = http.createServer((req, res) => {
   await page.waitForFunction(() => document.querySelector(".vx-core-box")?.getAttribute("data-renderer") !== "pending", null, { timeout: 30000 });
   await page.evaluate(() => document.fonts.ready);
   if (SCREEN) {
-    await page.evaluate((id) => window.dispatchEvent(new CustomEvent("vector:open-screen", { detail: id })), SCREEN);
+    const steps = SCREEN_ENTRY[SCREEN];
+    if (!steps) throw new Error(`unknown screen ${SCREEN}; one of ${Object.keys(SCREEN_ENTRY).join(", ")}`);
+    for (const sel of steps) await page.click(sel);
+    await page.waitForSelector(`.vx-win[data-screen=${SCREEN}]`, { timeout: 10000 });
+    if (SCREEN === "core") await page.waitForFunction(() => document.querySelectorAll(".vx-state-orb img, .vx-state-fallback").length === 6, null, { timeout: 60000 });
   }
   // Let ResizeObservers / layout settle while fake time is paused, so every animation loop has
   // (re)started at exactly the fixture time before it is advanced.
