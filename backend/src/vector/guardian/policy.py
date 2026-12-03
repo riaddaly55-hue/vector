@@ -113,6 +113,18 @@ def evaluate(
             Verdict.ASK, f"risk {effective.name} always requires approval", "high_risk", effective
         )
 
+    # 5b. Anything derived from untrusted content (web pages, documents, tool output) that
+    #     writes, reaches the network or executes needs the user's approval when an agent or
+    #     the system asks for it (R3 is handled by rule 6). Untrusted content never grants
+    #     itself an action.
+    if request.tainted and actor.kind is not ActorKind.USER and Risk.R1 <= effective < Risk.R3:
+        return PolicyResult(
+            Verdict.ASK,
+            "an action derived from untrusted content requires approval",
+            "tainted_action",
+            effective,
+        )
+
     # 6. Code execution: auto only in sandbox, at L3, with untainted inputs.
     if effective == Risk.R3:
         if request.tainted:

@@ -1,0 +1,223 @@
+# Tools Ecosystem v0
+
+Day 11 (Phase 07). Decision record: [ADR-0023](adr/0023-tools-ecosystem-v0.md).
+
+The tools layer gives the Core, agents and the user a bounded, auditable way to read workspace
+files, read public web pages and extract documents. **Guardian decides every call.** Nothing
+here runs shell commands or arbitrary operating-system operations, and registering a tool
+grants no permission.
+
+## Package `vector.tools`
+
+| Module | Responsibility |
+|---|---|
+| `models.py` | `ToolDefinition` (schema `tool.definition.v0`), limits, statuses, `ToolError`, `Provenance`, argument digests |
+| `base.py` | `Tool` (definition + input/output models + handler + scope + source functions), `ToolContext`, `define()` |
+| `registry.py` | registration, validation, discovery, versions, enable/disable, health, agent descriptors |
+| `service.py` | the pipeline: proposal → schema → scope → Guardian → execute → output validation → envelope → taint → audit; approvals, cancellation, recovery, history |
+| `trust.py` | untrusted envelope, fenced wrapping, instruction-like text detection (EN/AR) |
+| `workspace.py` | workspace path resolution, symlink-safe open, atomic writes with optimistic concurrency |
+| `net.py` | SSRF-hardened HTTP client (stdlib `http.client`) |
+| `html.py` | bounded HTML-to-text parser (stdlib `html.parser`) |
+| `files.py`, `web.py`, `documents.py` | the tool implementations |
+| `summarize.py` | extractive summaries; model summaries only through the Router |
+
+Import contracts forbid `vector.tools` from importing the API, CLI, Core, agents, FastAPI,
+`subprocess`, `httpx` and provider adapters; agents may not import `vector.tools`. Agents reach
+tools only through the Coordinator's `ToolGateway` (the `ToolService`). No new dependency was
+added; PDF and DOCX parsing use the standard library.
+
+## Registry schema (`tool.definition.v0`)
+
+`id` (`category.name`), `name`, `version`, `description`, `category` (file/web/document),
+`input_schema` and `output_schema` (generated from strict pydantic models, extra fields
+forbidden), `capabilities` (Guardian capabilities), `risk` (R0–R5, never below the
+capabilities' own risk), `side_effect` (none/local_write/network_read), `timeout_s`,
+`limits` (`max_output_bytes`, `max_input_bytes`), `status` (implemented/partial/planned),
+`output_trust` (always `untrusted`), `documentation`, `note`, and a `digest()`.
+
+Registration rejects: duplicate registration (409 `duplicate_registration`), a different
+definition under an existing id+version (409 `version_conflict`), unknown or user-only
+capabilities, risk below the capability risk, schemas that do not match the models, and input
+schemas that allow extra fields (422 `invalid_definition`). Every version is persisted.
+
+Health: `available`, `disabled` (the user turned it off) or `unavailable` (for example
+`web.search` with no search backend configured, web tools when `web_tools_enabled` is false, or
+a `planned` tool). A tool is `operational` only when it is enabled, implemented or partial,
+and its own health check passes.
+
+## Initial tools
+
+| Tool | Status | Capability / risk | Notes |
+|---|---|---|---|
+| `file.read` | implemented | fs.read R0 | text types only, 1 MiB, line window |
+| `file.write` | implemented | fs.write R1 | create or overwrite with `expected_sha256`; atomic |
+| `file.list` | implemented | fs.read R0 | hidden and sensitive names excluded; symlinks not followed |
+| `file.search` | implemented | fs.read R0 | literal search, ≤ 2000 files, binaries skipped |
+| `file.create_directory` | implemented | fs.write R1 | |
+| `file.metadata` | implemented | fs.read R0 | size, times, sha256 |
+| `web.read` | implemented | net.fetch R2 | title, description, text, source reference |
+| `web.extract` | implemented | net.fetch R2 | selected fields: title, description, headings, links, text |
+| `web.summarize` | partial | net.fetch R2 (+ model.invoke) | extractive by default; `mode=model` only through the Router |
+| `web.search` | partial | net.fetch R2 | needs an owner-configured SearXNG URL (`search_backend_url`); otherwise unavailable |
+| `document.extract` | partial | fs.read R0 | TXT, Markdown, CSV, DOCX complete or partial; PDF always partial |
+| `document.summarize` | partial | fs.read R0 | extractive, labelled with the extraction status |
+
+## File security
+
+* One workspace root (the first configured workspace root). The application data directory
+  is denied when it sits inside the workspace.
+* Paths are relative. Absolute paths, `~`, drive letters, NUL bytes and `..` are refused
+  before any access; the path is resolved with `realpath` and must stay inside the root.
+* Sensitive names are refused at any depth: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`,
+  `.docker`, `.netrc`, `.npmrc`, `.pypirc`, `.git`, `.env`, `.env.*`, `*.pem`, `*.key`,
+  `*.p12`, `*.pfx`, `*.keystore`, `id_rsa*`/`id_ed25519*`/`id_ecdsa*`, `credentials*`,
+  `*.kdbx`, `secrets.*`, `token`, `*.token`, `cookies*` and `Login Data*` (browser stores).
+  Since only the workspace is reachable, home directories and OS configuration are outside
+  scope unless the owner makes one of them the workspace root.
+* Reads open with `O_NOFOLLOW` and then check the opened descriptor's real path, so a path
+  swapped for a symlink between check and open is detected. Only regular files are read.
+* Writes: never through a symlink; a per-path lock; a temporary file opened with
+  `O_EXCL|O_NOFOLLOW`, `fsync`, then `os.replace`. Overwrite requires the caller's
+  `expected_sha256`, and a mismatch fails with 409 `concurrent_modification` and the current
+  hash. Text suffixes only. Content that contains a credential (detected by the logging
+  redactor) is refused and never stored.
+* Size limits: 1 MiB per read or write; listing and search are bounded.
+
+## Web security
+
+* `http(s)` only; HTTPS required; no embedded credentials; ports 80/443 only.
+* Every host is resolved once and **every** address must be public: loopback, private,
+  link-local (including 169.254.169.254), CGNAT, multicast, reserved, unspecified and
+  IPv4-mapped private addresses are blocked; `localhost`, `*.local`, `*.internal` are refused.
+* The connection is made to the validated address (TLS still verifies the host name through
+  SNI), so a second DNS answer cannot redirect it (DNS rebinding).
+* Redirects are followed manually (at most 5) and each target is validated again.
+* Limits: 2 MB body (larger bodies are truncated and marked), 15 s overall deadline,
+  `Accept-Encoding: identity` (compressed bodies are refused), text content types only.
+* Failures are structured: `invalid_url`, `https_required`, `port_not_allowed`,
+  `blocked_address`, `dns_failure`, `too_many_redirects`, `http_error`, `timeout`,
+  `tls_error`, `malformed_response`, `unsupported_content_type`, `unsupported_encoding`,
+  `unreachable`.
+* Results keep the requested URL, final URL, redirect chain, retrieval timestamp, content
+  type, size and sha256. Summaries are separate objects marked `generated: true` with a
+  label, never mixed with retrieved text.
+* The only exception to the address rules is a host the owner configures explicitly (the
+  search backend). Web tools do not use an HTTP proxy (V0 limitation).
+
+## Documents
+
+| Format | Extraction | Status reported |
+|---|---|---|
+| TXT | full text | complete (or partial when cut at the character limit) |
+| Markdown | full text; `#` headings become sections | complete / partial |
+| CSV | header, row and column counts, 20-row sample | complete only when every row is in the sample |
+| DOCX | paragraph text, heading/Title styles as sections, core properties | complete; warnings for images and tables |
+| PDF | minimal parser: literal text strings in uncompressed and Flate streams, page count, Info title | always **partial**; failed when encrypted or no text was found |
+
+Bounds: 10 MiB file, 40 MiB total decompression, 2000 zip entries or PDF streams. XML with
+`DOCTYPE`/`ENTITY` is refused. A document is never described as fully analysed when the
+extraction was partial.
+
+## Untrusted content
+
+Every tool output is untrusted. The service, not the caller, does this:
+
+1. The result is wrapped in an envelope `{trust: "untrusted", provenance, suspicious_instructions, output}`.
+   Provenance records the source kind (web/document/file/tool), reference, retrieval time,
+   tool, execution id and content digest.
+2. Instruction-like text ("ignore previous instructions", "grant permission", Arabic
+   equivalents) is flagged; it is reported, never obeyed.
+3. A taint row is written for the run, assignment, conversation and request the call came
+   from, and for the execution itself.
+4. Any later proposal from the same scope, or that declares `derived_from` an earlier
+   execution, is tainted automatically. Guardian policy rule `tainted_action` then requires
+   approval for any R1–R2 action by a non-user actor (R3+ was already approval-gated or
+   refused).
+5. When results are given to an agent or a model they are fenced as
+   `<<<UNTRUSTED CONTENT …>>> … END UNTRUSTED CONTENT>>>` with a note that the content is not
+   an instruction; the fence marker cannot be forged from inside the content. Agent findings
+   built from tool results carry the epistemic label `external_untrusted`.
+
+## Guardian pipeline
+
+```
+proposal → schema validation → scope (paths/hosts) → Guardian.authorize
+   ├ deny  → refused (audited)
+   ├ ask   → awaiting_approval (approval id, bound to the request fingerprint)
+   └ allow → re-validate → Guardian.permit → execute (semaphore, timeout, cancel)
+             → output validation and size limit → envelope + taint → audit → result
+```
+
+* The Guardian request fingerprint covers the tool id and version, capabilities, risk, the
+  execution id, the argument digest and the taint flag. An approval is single-use, bound to
+  that fingerprint and actor, and cannot authorise another execution or changed arguments.
+* Before running an approved execution the service checks again that the tool version, the
+  argument digest and the resolved scope are unchanged (`tool_changed`, `arguments_changed`,
+  `scope_changed`), then calls `Guardian.permit`, which consumes the approval.
+* Agents start at autonomy L1: R0 reads run, R1 writes run unless tainted, R2 network reads
+  need the user's approval. The evolution engine is refused outright.
+* Approvals are kept in memory: after a restart pending executions become `expired`.
+* Every proposal, decision, approval, refusal and execution is audited with ids and digests
+  only, never with file contents, arguments or fetched text.
+
+## Execution control
+
+States: `proposed`, `awaiting_approval`, `running`, `completed`, `failed`, `refused`,
+`timed_out`, `cancelled`, `expired`, `interrupted`. At most 2 concurrent calls (cap 4),
+per-tool timeout, output size limit, cancellation by the user, idempotency keys
+(same key with different arguments: 409), maximum RSS sampled before and after each call.
+At startup, `running` records become `interrupted` and pending ones `expired`.
+
+## Agents
+
+* Agent definitions list the tools they may propose (research: web and document tools;
+  programming: read-only file tools; and so on). The Coordinator gives each assignment the
+  descriptors of those tools: id, version, input schema, required permissions, risk, side
+  effect, availability and restrictions.
+* Agents return `Proposal(tool_id, arguments)`. A proposal for a tool the assignment was
+  not offered is rejected (`tool_proposal_rejected`). Accepted proposals are submitted as
+  actor `agent:<id>`, with the run and assignment as origin, at most 3 per assignment.
+* Results that finish immediately are delivered as `tool_result` messages and the agent runs
+  once more with them. Results that need approval are listed in the run report; after the
+  user approves and executes, `POST /agents/runs/{run}/tool-results/{execution}` delivers the
+  result to a follow-up assignment of the same agent and verification runs again. Superseded
+  assignments are listed in the report.
+
+## Persistence (migration 0009)
+
+`tool_definition` (all versions), `tool_setting` (enabled), `tool_execution` (request,
+arguments, digest, status, Guardian decision, approval id, result envelope, provenance,
+error, metrics, taint sources, origin), `tool_event` (per-execution history) and
+`tool_taint` (scope → execution). Arguments of refused proposals are withheld. Credentials
+are refused before storage.
+
+## API (`/api/v1`, token required)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/tools` | definitions, health, `execution_enabled`, `max_concurrent` |
+| GET | `/tools/health` | per-tool health |
+| GET | `/tools/{tool_id}` | definition, versions, health |
+| GET | `/tools/executions` | history (no arguments or results) |
+| GET | `/tools/executions/{id}` | record and events |
+| POST | `/tools/proposals` | submit a proposal as the user (full pipeline) |
+| POST | `/tools/executions/{id}/execute` | run an execution after approving it via `/guardian/approvals/{id}` |
+| POST | `/tools/executions/{id}/cancel` | cancel |
+| PATCH | `/tools/{tool_id}/enabled` | enable/disable (needs `admin_actions_enabled`; audited) |
+| POST | `/agents/runs/{run}/tool-results/{execution}` | deliver a finished result to the run |
+
+`tools_enabled: false` (the preview profile) disables proposals and execution; reading stays
+available. There is no endpoint that runs a tool outside the pipeline.
+
+## Limitations
+
+* `web.search` needs a self-hosted SearXNG instance; none is bundled, so it is unavailable by
+  default. No paid search API is used.
+* The PDF parser is minimal: no font encodings, CMaps, hex strings, images or OCR; results
+  are always partial. DOCX tables and images are not extracted.
+* Web tools connect directly and do not support an HTTP proxy.
+* Approvals do not survive a restart.
+* Model summaries need a routable model; none is configured, so `mode=model` fails with
+  `no_model`. Tests use mock providers only.
+* Nothing has been measured on the reference Chromebook.

@@ -76,6 +76,7 @@ layers = [
     "vector.api",
     "vector.core",
     "vector.agents",
+    "vector.tools",
     "vector.planning",
     "vector.memory",
     "vector.reasoning",
@@ -163,6 +164,22 @@ type = "forbidden"
 source_modules = ["vector.agents"]
 forbidden_modules = [
     "vector.guardian", "vector.api", "vector.cli", "vector.core", "fastapi", "uvicorn",
+    "subprocess", "httpx", "vector.providers.adapters",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Agents only describe and propose tools: no tool implementation or service is imported"
+type = "forbidden"
+source_modules = ["vector.agents"]
+forbidden_modules = ["vector.tools"]
+
+[[tool.importlinter.contracts]]
+name = "Tools run only through Guardian: no web layer, Core, agents, processes or HTTP clients"
+type = "forbidden"
+source_modules = ["vector.tools"]
+forbidden_modules = [
+    "vector.api", "vector.cli", "vector.core", "vector.agents", "fastapi", "uvicorn",
     "subprocess", "httpx", "vector.providers.adapters",
 ]
 allow_indirect_imports = true

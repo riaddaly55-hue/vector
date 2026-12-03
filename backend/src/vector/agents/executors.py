@@ -32,6 +32,7 @@ from vector.agents.protocol import (
     FindingKind,
     Proposal,
 )
+from vector.agents.tooling import with_tools
 from vector.agents.verification import verify
 from vector.providers.errors import ErrorKind, ProviderError
 from vector.providers.types import ChatMessage, TextDelta
@@ -87,7 +88,8 @@ class RuleExecutor:
                 f"no rule-based behaviour is implemented for {definition.id}",
             )
         await asyncio.sleep(0)
-        return fn(a, upstream, ctx)
+        result = fn(a, upstream, ctx)
+        return with_tools(result, a) if definition.kind == "specialist" else result
 
 
 # ---- model-backed ------------------------------------------------------------------------
@@ -98,7 +100,7 @@ class _S(BaseModel):
 
 
 class _Ev(_S):
-    source_kind: Literal["objective", "memory", "agent_result"]
+    source_kind: Literal["objective", "memory", "agent_result", "tool"]
     ref: str = Field(min_length=1, max_length=200)
     quote: str = Field(default="", max_length=1000)
 
@@ -116,6 +118,8 @@ class _Finding(_S):
 class _Proposal(_S):
     description: str = Field(min_length=1, max_length=1000)
     requires_permission: str | None = None
+    tool_id: str | None = Field(default=None, pattern=r"^[a-z]+\.[a-z_]+$")
+    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 class ModelOutput(_S):
@@ -166,7 +170,13 @@ def system_prompt(d: AgentDefinition) -> str:
 def request_message(
     d: AgentDefinition, a: Assignment, upstream: Mapping[str, AgentResult]
 ) -> tuple[str, set[str]]:
-    allowed = {"objective", *(m.id for m in a.context.memories), *upstream}
+    tool_results = list(a.inputs.get("tool_results", []))
+    allowed = {
+        "objective",
+        *(m.id for m in a.context.memories),
+        *upstream,
+        *(str(t.get("execution_id")) for t in tool_results),
+    }
     body = {
         "assignment": {
             "objective": a.objective,
@@ -178,6 +188,11 @@ def request_message(
         "context": {
             "memories": [m.model_dump() for m in a.context.memories],
             "conversation_excerpt": list(a.context.conversation_excerpt),
+            "tools_you_may_propose": [
+                {k: t.get(k) for k in ("tool_id", "description", "input_schema", "available")}
+                for t in a.context.tools
+            ],
+            "tool_results_untrusted": [t.get("content", "") for t in tool_results],
         },
         "upstream": {
             aid: {
@@ -191,12 +206,13 @@ def request_message(
         "allowed_evidence": sorted(allowed),
         "schema": {
             "findings": "[{id:'F1', kind, statement, topic?, value?, confidence, "
-            "evidence:[{source_kind:'objective'|'memory'|'agent_result', ref, quote}]}]",
+            "evidence:[{source_kind:'objective'|'memory'|'agent_result'|'tool', ref, quote}]}]",
             "outputs": "{<required output name>: [finding ids]}",
             "assumptions": "[str]",
             "uncertainties": "[str]",
             "limitations": "[str]",
-            "proposals": "[{description, requires_permission?}]",
+            "proposals": "[{description, requires_permission?, tool_id?, arguments?}] "
+            "(a tool proposal is a request; Guardian and the user decide)",
             "summary": "str",
         },
     }
@@ -363,8 +379,14 @@ class ModelExecutor:
         missing = [o for o in a.required_outputs if not outputs.get(o)]
         if missing:
             limitations.append(f"missing required output(s): {', '.join(missing)}")
+        offered = {str(t.get("tool_id")) for t in a.context.tools}
         proposals = tuple(
-            Proposal(description=p.description, requires_permission=p.requires_permission)
+            Proposal(
+                description=p.description,
+                requires_permission=p.requires_permission,
+                tool_id=p.tool_id if p.tool_id in offered else None,
+                arguments=p.arguments if p.tool_id in offered else {},
+            )
             for p in out.proposals
         )
         return AgentResult(

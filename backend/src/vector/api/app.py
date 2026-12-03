@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.responses import JSONResponse
@@ -26,6 +27,7 @@ from vector.api import models as model_routes
 from vector.api import plans as plan_routes
 from vector.api import reasoning as reasoning_routes
 from vector.api import routing as routing_routes
+from vector.api import tools as tool_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
 from vector.core import CoreConfig, CoreEngine
@@ -55,6 +57,17 @@ from vector.providers import (
     ProviderRegistry,
 )
 from vector.router import LocalityConfig, ModelRouter, RoutingPolicy
+from vector.tools import (
+    NetPolicy,
+    SearchBackend,
+    Summarizer,
+    ToolContext,
+    ToolRegistry,
+    ToolService,
+    WebClient,
+    Workspace,
+    builtin_tools,
+)
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +90,7 @@ class AppContext:
     models: ModelClient
     router: ModelRouter
     core: CoreEngine
+    tools: ToolService
 
     def close(self) -> None:
         self.db.close()
@@ -139,6 +153,43 @@ def planning_tools() -> dict[str, ToolInfo]:
     }
 
 
+def build_tools(
+    settings: Settings, db: Database, guardian: Guardian, router: ModelRouter
+) -> ToolService:
+    """Tool registry + service. The workspace is Guardian's first workspace root; the data
+    directory (database, token, audit log) is excluded when it lies inside the workspace."""
+    root = settings.resolved_workspace_roots[0]
+    data = settings.data_dir.resolve()
+    deny = (data,) if data.is_relative_to(root) else ()
+    search = None
+    allowed: set[str] = set()
+    if settings.search_backend_url:
+        host = urlsplit(settings.search_backend_url).hostname
+        if host:
+            allowed.add(host.lower())
+    web = (
+        WebClient(NetPolicy(allowed_hosts=frozenset(allowed)))
+        if settings.web_tools_enabled
+        else None
+    )
+    if web is not None and settings.search_backend_url:
+        search = SearchBackend(settings.search_backend_url, web)
+    registry = ToolRegistry(db)
+    for tool in builtin_tools():
+        registry.register(tool)
+    return ToolService(
+        db,
+        registry,
+        guardian,
+        context=ToolContext(
+            workspace=Workspace(root, deny=deny),
+            web=web,
+            search=search,
+            summarizer=Summarizer(router),
+        ),
+    )
+
+
 def build_context(settings: Settings) -> AppContext:
     settings.ensure_directories()
     bus = EventBus()
@@ -180,6 +231,11 @@ def build_context(settings: Settings) -> AppContext:
     recovered = core.recover_interrupted()
     if recovered:
         log.warning("marked %d interrupted core task(s) as failed", recovered)
+    tools = build_tools(settings, db, guardian, router)
+    core.coordinator.tools = tools  # agents propose; the tool service + Guardian decide
+    recovered_tools = tools.recover()
+    if any(recovered_tools.values()):
+        log.warning("tool executions after restart: %s", recovered_tools)
     stale_runs = core.coordinator.recover_interrupted()
     if stale_runs:
         log.warning("marked %d interrupted agent run(s); they can be resumed", stale_runs)
@@ -199,6 +255,7 @@ def build_context(settings: Settings) -> AppContext:
         models=models,
         router=router,
         core=core,
+        tools=tools,
     )
 
 
@@ -351,6 +408,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(plan_routes.build_router(API, [Depends(require_token)]))
     app.include_router(memory_routes.build_router(API, [Depends(require_token)]))
     app.include_router(agent_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(tool_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 
     dist = settings.frontend_dist or _default_dist()

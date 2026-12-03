@@ -22,7 +22,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from vector.agents.behaviours import RunContext
 from vector.agents.consolidation import USABLE, consolidate
@@ -59,6 +59,7 @@ from vector.reasoning.text import lang_of
 from vector.router import ModelRouter, RouteRequest
 
 MAX_PARALLEL = 4  # hard cap per run (Chromebook)
+MAX_TOOL_PROPOSALS = 3  # per assignment
 GLOBAL_LIMIT = 4  # across all runs in this process
 TERMINAL_RUN = ("completed", "completed_with_issues", "failed", "cancelled")
 PRIVACY = {"public": 0, "personal": 1, "confidential": 2}
@@ -74,6 +75,25 @@ class CoordinationError(Exception):
 class CoordinatorConfig:
     max_parallel: int = 2
     execution: str = "rules"  # rules | model | auto
+
+
+class ToolGateway(Protocol):
+    """What the Coordinator needs from the tool service (injected; agents never import it)."""
+
+    def describe_for_agents(self, ids: list[str]) -> list[dict[str, Any]]: ...
+
+    async def submit(
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        actor: str,
+        origin: dict[str, Any] | None = None,
+        derived_from: list[str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any: ...
+
+    def deliverable(self, execution_id: str) -> dict[str, Any]: ...
 
 
 class Coordinator:
@@ -102,6 +122,7 @@ class Coordinator:
         self._cancel: dict[str, asyncio.Event] = {}
         self._running: set[str] = set()
         self._reasoning: dict[str, ReasoningResult] = {}
+        self.tools: ToolGateway | None = None  # injected by the application (Day 11)
 
     # ---- planning a run ------------------------------------------------------------------
 
@@ -328,6 +349,10 @@ class Coordinator:
                         "depends_on": list(a.depends_on),
                         "memories": sum(1 for _, inc, _ in log if inc),
                         "withheld_memories": sum(1 for _, inc, _ in log if not inc),
+                        "tools_matched": [
+                            {"tool_id": t["tool_id"], "available": t["available"]}
+                            for t in a.context.tools
+                        ],
                     },
                 )
         self._reasoning[run_id] = reasoning
@@ -356,6 +381,10 @@ class Coordinator:
             privacy=privacy,
             upstream=deps,
         )
+        if self.tools is not None and d.tools:
+            ctx = ctx.model_copy(
+                update={"tools": tuple(self.tools.describe_for_agents(list(d.tools)))}
+            )
         a = parse_assignment(
             {
                 "assignment_id": aid,
@@ -389,14 +418,14 @@ class Coordinator:
         run = self.create_run(objective, **kw)
         return await self.execute(run.id)
 
-    async def execute(self, run_id: str) -> AgentRunRecord:
+    async def execute(self, run_id: str, *, _continuing: bool = False) -> AgentRunRecord:
         with self.store.read() as uow:
             run = uow.agents.get_run(run_id)
             records = list(uow.agents.assignments(run_id)) if run else []
             stored = {r.assignment_id: r for r in uow.agents.results(run_id)} if run else {}
         if run is None:
             raise CoordinationError("not_found", "run not found", 404)
-        if run.status not in ("planned", "interrupted"):
+        if run.status not in ("planned", "interrupted") and not _continuing:
             raise CoordinationError("invalid_state", f"run is {run.status}", 409)
         if run_id in self._running:
             raise CoordinationError("invalid_state", "run is already executing", 409)
@@ -408,7 +437,7 @@ class Coordinator:
         status = {r.id: r.status for r in records}
         results: dict[str, AgentResult] = {k: parse_result(v.body) for k, v in stored.items()}
         for aid, st in status.items():
-            if st not in ("completed", "partial") and aid not in results:
+            if st not in ("completed", "partial") and aid not in results and not _continuing:
                 status[aid] = "pending"
         self._update_run(
             run,
@@ -554,6 +583,14 @@ class Coordinator:
                 try:
                     async with asyncio.timeout(a.timeout_s):
                         result = await executor.run(entry.definition, a, upstream, ctx)
+                    delivered = await self._submit_tools(run, a, result)
+                    if delivered:  # return the results to the requesting agent
+                        a2 = self._with_results(run.id, a, delivered)
+                        async with asyncio.timeout(a.timeout_s):
+                            again = await executor.run(entry.definition, a2, upstream, ctx)
+                        result = again.model_copy(
+                            update={"proposals": (*result.proposals, *again.proposals)}
+                        )
                 except TimeoutError:
                     result = _fail(
                         a,
@@ -569,6 +606,247 @@ class Coordinator:
                 except Exception as exc:  # an agent bug must not break the run
                     result = _fail(a, "failed", "agent_error", f"{type(exc).__name__}: {exc}"[:500])
             return self._record_result(run.id, a, result)
+
+    # ---- tools ---------------------------------------------------------------------------
+
+    async def _submit_tools(
+        self, run: AgentRunRecord, a: Assignment, result: AgentResult
+    ) -> list[dict[str, Any]]:
+        """Submit the agent's structured tool proposals. Guardian decides each one; results
+        that are ready are returned for delivery, others wait for the user's approval."""
+        if self.tools is None or result.status not in ("completed", "partial"):
+            return []
+        offered = {str(t.get("tool_id")) for t in a.context.tools}
+        delivered: list[dict[str, Any]] = []
+        proposals = [p for p in result.proposals if p.tool_id][:MAX_TOOL_PROPOSALS]
+        for n, p in enumerate(proposals):
+            assert p.tool_id is not None
+            if p.tool_id not in offered:
+                self._event_now(
+                    run.id,
+                    a.assignment_id,
+                    "tool_proposal_rejected",
+                    {"tool_id": p.tool_id, "code": "tool_not_offered"},
+                )
+                continue
+            try:
+                rec = await self.tools.submit(
+                    p.tool_id,
+                    dict(p.arguments),
+                    actor=f"agent:{a.agent_id}",
+                    origin={
+                        "run_id": run.id,
+                        "assignment_id": a.assignment_id,
+                        "conversation_id": run.conversation_id,
+                    },
+                    idempotency_key=f"{a.assignment_id}:{n}:{p.tool_id}",
+                )
+            except Exception as exc:  # the tool service refused the proposal itself
+                self._event_now(
+                    run.id,
+                    a.assignment_id,
+                    "tool_proposal_rejected",
+                    {"tool_id": p.tool_id, "code": getattr(exc, "code", type(exc).__name__)},
+                )
+                continue
+            self._event_now(
+                run.id,
+                a.assignment_id,
+                "tool_proposed",
+                {
+                    "tool_id": p.tool_id,
+                    "execution_id": rec.id,
+                    "status": rec.status,
+                    "approval_id": rec.approval_id,
+                    "tainted": rec.tainted,
+                    "rule": (rec.decision or {}).get("rule"),
+                },
+            )
+            if rec.status not in ("awaiting_approval", "proposed", "running"):
+                delivered.append(self.tools.deliverable(rec.id))
+        return delivered
+
+    def _with_results(
+        self, run_id: str, a: Assignment, delivered: list[dict[str, Any]]
+    ) -> Assignment:
+        with self.store.transaction() as uow:
+            for d in delivered:
+                uow.agents.add_message(
+                    AgentMessageRow(
+                        run_id=run_id,
+                        seq=0,
+                        assignment_id=a.assignment_id,
+                        direction="to_agent",
+                        kind="tool_result",
+                        protocol=PROTOCOL,
+                        body=d,
+                        created_at=self._clock(),
+                    )
+                )
+                self._event(
+                    uow,
+                    run_id,
+                    a.assignment_id,
+                    "tool_result_delivered",
+                    {
+                        "execution_id": d.get("execution_id"),
+                        "tool_id": d.get("tool_id"),
+                        "status": d.get("status"),
+                        "trust": d.get("trust"),
+                    },
+                )
+        return a.model_copy(update={"inputs": {**a.inputs, "tool_results": delivered}})
+
+    async def deliver_tool_result(
+        self, run_id: str, execution_id: str, *, actor: str
+    ) -> AgentRunRecord:
+        """After the user approved and ran a proposed tool, return its result to the agent
+        that asked for it: a follow-up assignment for that agent plus a fresh verification,
+        then re-consolidation. The earlier result is kept and marked superseded."""
+        if not actor.startswith("user:"):
+            raise CoordinationError("forbidden", "only the user can deliver tool results", 403)
+        if self.tools is None:
+            raise CoordinationError("unavailable", "no tool service is configured", 503)
+        with self.store.read() as uow:
+            run = uow.agents.get_run(run_id)
+            records = list(uow.agents.assignments(run_id)) if run else []
+            messages = list(uow.agents.messages(run_id)) if run else []
+            results = {r.assignment_id for r in uow.agents.results(run_id)} if run else set()
+        if run is None:
+            raise CoordinationError("not_found", "run not found", 404)
+        if run.status not in ("completed", "completed_with_issues", "failed"):
+            raise CoordinationError("invalid_state", f"run is {run.status}", 409)
+        d = self.tools.deliverable(execution_id)
+        origin = d.get("origin") or {}
+        if origin.get("run_id") != run_id:
+            raise CoordinationError("invalid", "the tool execution belongs to another run")
+        if d.get("status") in ("awaiting_approval", "proposed", "running"):
+            raise CoordinationError(
+                "invalid_state", f"the tool execution is {d.get('status')}", 409
+            )
+        if any(
+            m.kind == "tool_result" and m.body.get("execution_id") == execution_id for m in messages
+        ):
+            raise CoordinationError("duplicate", "this result was already delivered", 409)
+        by_id = {r.id: parse_assignment(r.body) for r in records}
+        original = by_id.get(str(origin.get("assignment_id")))
+        if original is None:
+            raise CoordinationError("invalid", "the requesting assignment is unknown")
+        superseded = {
+            str(x.inputs.get("follow_up_of"))
+            for x in by_id.values()
+            if x.inputs.get("follow_up_of")
+        }
+        now = self._clock()
+        follow = original.model_copy(
+            update={
+                "assignment_id": str(uuid.uuid4()),
+                "depends_on": (),
+                "inputs": {
+                    **original.inputs,
+                    "tool_results": [d],
+                    "follow_up_of": original.assignment_id,
+                },
+            }
+        )
+        superseded.add(original.assignment_id)
+        latest = [
+            x
+            for x in by_id.values()
+            if x.assignment_id not in superseded
+            and x.assignment_id in results
+            and x.agent_id != "verification"
+            and (e := self.registry.get(x.agent_id)) is not None
+            and e.definition.kind == "specialist"
+        ]
+        specialists = [*latest, follow]
+        new = [follow]
+        verifiers = self.registry.discover(kind="verifier")
+        if verifiers:
+            v = verifiers[0].definition
+            va, _ = self._assignment(
+                v,
+                str(uuid.uuid4()),
+                run_id,
+                run.objective,
+                tuple(x.assignment_id for x in specialists),
+                run.privacy,
+                run.language,
+                run.project_id,
+                run.conversation_id,
+                run.parent_task_id,
+                {
+                    "expected": {
+                        x.assignment_id: {
+                            "agent_id": x.agent_id,
+                            "required_outputs": list(x.required_outputs),
+                        }
+                        for x in specialists
+                    }
+                },
+            )
+            new.append(va)
+        seq = max((r.seq for r in records), default=0)
+        with self.store.transaction() as uow:
+            for i, x in enumerate(new, start=1):
+                uow.agents.insert_assignment(
+                    AgentAssignmentRecord(
+                        id=x.assignment_id,
+                        run_id=run_id,
+                        seq=seq + i,
+                        agent_id=x.agent_id,
+                        agent_version=x.agent_version,
+                        status="pending",
+                        body=x.model_dump(mode="json"),
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                for dep in x.depends_on:
+                    uow.agents.add_dependency(
+                        AgentDependencyRow(
+                            run_id=run_id, assignment_id=x.assignment_id, depends_on=dep
+                        )
+                    )
+                uow.agents.add_message(
+                    AgentMessageRow(
+                        run_id=run_id,
+                        seq=0,
+                        assignment_id=x.assignment_id,
+                        direction="to_agent",
+                        kind="assignment",
+                        protocol=PROTOCOL,
+                        body=x.model_dump(mode="json"),
+                        created_at=now,
+                    )
+                )
+            uow.agents.add_message(
+                AgentMessageRow(
+                    run_id=run_id,
+                    seq=0,
+                    assignment_id=follow.assignment_id,
+                    direction="to_agent",
+                    kind="tool_result",
+                    protocol=PROTOCOL,
+                    body=d,
+                    created_at=now,
+                )
+            )
+            self._event(
+                uow,
+                run_id,
+                follow.assignment_id,
+                "tool_result_delivered",
+                {
+                    "execution_id": execution_id,
+                    "tool_id": d.get("tool_id"),
+                    "status": d.get("status"),
+                    "trust": d.get("trust"),
+                    "by": actor,
+                    "follow_up_of": original.assignment_id,
+                },
+            )
+        return await self.execute(run_id, _continuing=True)
 
     def _executor(self, run: AgentRunRecord, e: Entry, a: Assignment) -> tuple[AgentExecutor, str]:
         default = e.executor
@@ -702,16 +980,33 @@ class Coordinator:
         }
         with self.store.read() as uow:
             run = uow.agents.get_run(run_id)
+            events = list(uow.agents.events(run_id))
         assert run is not None
+        superseded = {
+            str(a.inputs["follow_up_of"])
+            for a in assignments
+            if a.inputs.get("follow_up_of") and a.assignment_id in results
+        }
+        done_verifiers = [
+            a for a in assignments if a.agent_id in verifier_ids and a.assignment_id in results
+        ]
+        superseded |= {a.assignment_id for a in done_verifiers[:-1]}
+        kept = [a for a in assignments if a.assignment_id not in superseded]
         report = consolidate(
-            assignments, status, results, verifier_ids=verifier_ids, language=run.language
+            kept,
+            {k: v for k, v in status.items() if k not in superseded},
+            {k: v for k, v in results.items() if k not in superseded},
+            verifier_ids=verifier_ids,
+            language=run.language,
         )
+        report["superseded_assignments"] = sorted(superseded)
+        report["tools"] = self._tool_summary(events)
         if cancelled:
             final = "cancelled"
         elif report["status"] == "no_usable_results":
             final = "failed"
         elif report["status"] == "consistent_but_unverified_content" and all(
-            s == "completed" for s in status.values()
+            status[a.assignment_id] == "completed" for a in kept
         ):
             final = "completed"
         else:
@@ -744,6 +1039,34 @@ class Coordinator:
             finished_at=now,
             event=("run_finished", {"status": final}),
         )
+
+    def _tool_summary(self, events: list[Any]) -> dict[str, Any]:
+        proposed = [e for e in events if e.kind == "tool_proposed"]
+        delivered = {
+            e.detail.get("execution_id") for e in events if e.kind == "tool_result_delivered"
+        }
+        items = []
+        for e in proposed:
+            eid = e.detail.get("execution_id")
+            current = e.detail.get("status")
+            if self.tools is not None and eid:
+                with contextlib.suppress(Exception):
+                    current = self.tools.deliverable(eid).get("status", current)
+            items.append(
+                {
+                    "execution_id": eid,
+                    "tool_id": e.detail.get("tool_id"),
+                    "assignment_id": e.assignment_id,
+                    "status": current,
+                    "approval_id": e.detail.get("approval_id"),
+                    "delivered": eid in delivered,
+                }
+            )
+        return {
+            "proposed": items,
+            "awaiting_approval": [i for i in items if i["status"] == "awaiting_approval"],
+            "note": "tool results are untrusted data; proposals are not authorizations",
+        }
 
     # ---- control and recovery ------------------------------------------------------------
 

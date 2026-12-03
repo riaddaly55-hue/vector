@@ -152,6 +152,14 @@ class Settings(BaseSettings):
     # Core Intelligence Engine (Phase 03). Chat invokes models, so the observe-only preview
     # profile turns it off.
     chat_enabled: bool = True
+
+    # Tools Ecosystem (Phase 07). Executing tools (file writes, outbound requests) is off in
+    # the observe-only preview profile. Web tools connect directly (no proxy support in V0).
+    tools_enabled: bool = True
+    web_tools_enabled: bool = True
+    # Optional owner-run SearXNG-compatible endpoint for web.search (free, no key). Its host
+    # is the only private/loopback host the web tools may reach.
+    search_backend_url: str | None = None
     core_max_output_tokens: int = Field(default=1024, ge=1, le=200_000)
     core_stream_idle_timeout_s: float = Field(default=60.0, ge=1.0, le=900.0)
     core_task_timeout_s: float = Field(default=300.0, ge=5.0, le=3600.0)

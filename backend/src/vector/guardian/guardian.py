@@ -160,14 +160,7 @@ class Guardian:
         *,
         approval_id: str | None = None,
     ) -> T:
-        if approval_id is not None:
-            self._consume(approval_id, actor, request)
-        else:
-            decision = self.authorize(actor, request)
-            if decision.verdict is Verdict.DENY:
-                raise PermissionDenied(decision.reason, decision)
-            if decision.verdict is Verdict.ASK:
-                raise ApprovalRequired(decision.reason, decision)
+        self.permit(actor, request, approval_id=approval_id)
         try:
             result = operation()
         except Exception as exc:
@@ -175,6 +168,22 @@ class Guardian:
             raise
         self.audit.append(str(actor), f"execute:{request.tool}", "ok", {})
         return result
+
+    def permit(
+        self, actor: Actor, request: ActionRequest, *, approval_id: str | None = None
+    ) -> None:
+        """Gate for callers that run the operation themselves (e.g. async tools): returns only
+        after an ALLOW decision or after consuming a matching, approved, single-use approval.
+        Raises ``PermissionDenied`` or ``ApprovalRequired`` otherwise. Every outcome is audited.
+        The caller must audit the execution outcome (``execute:<tool>``)."""
+        if approval_id is not None:
+            self._consume(approval_id, actor, request)
+            return
+        decision = self.authorize(actor, request)
+        if decision.verdict is Verdict.DENY:
+            raise PermissionDenied(decision.reason, decision)
+        if decision.verdict is Verdict.ASK:
+            raise ApprovalRequired(decision.reason, decision)
 
     # ---- approvals -----------------------------------------------------
     def _create_approval(self, actor: Actor, request: ActionRequest, reason: str) -> Approval:

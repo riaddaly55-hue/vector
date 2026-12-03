@@ -1,0 +1,39 @@
+"""Tools Ecosystem v0 (Day 11): registry, workspace file tools, SSRF-safe web tools, bounded
+document tools, an untrusted-content boundary and a Guardian-gated execution service.
+See docs/tools.md."""
+
+from vector.tools.base import Tool, ToolContext
+from vector.tools.documents import document_tools
+from vector.tools.files import file_tools
+from vector.tools.models import Provenance, ToolDefinition, ToolError
+from vector.tools.net import NetPolicy, WebClient
+from vector.tools.registry import RegistryError, ToolRegistry
+from vector.tools.service import ToolService
+from vector.tools.summarize import Summarizer
+from vector.tools.web import SearchBackend, web_tools
+from vector.tools.workspace import Workspace
+
+
+def builtin_tools() -> list[Tool]:
+    return [*file_tools(), *web_tools(), *document_tools()]
+
+
+__all__ = [
+    "NetPolicy",
+    "Provenance",
+    "RegistryError",
+    "SearchBackend",
+    "Summarizer",
+    "Tool",
+    "ToolContext",
+    "ToolDefinition",
+    "ToolError",
+    "ToolRegistry",
+    "ToolService",
+    "WebClient",
+    "Workspace",
+    "builtin_tools",
+    "document_tools",
+    "file_tools",
+    "web_tools",
+]

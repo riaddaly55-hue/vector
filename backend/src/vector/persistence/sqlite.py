@@ -60,6 +60,11 @@ from vector.persistence.models import (
     ReasoningRecord,
     ReasoningStageRow,
     RoutingDecisionRecord,
+    ToolDefinitionRow,
+    ToolEventRow,
+    ToolExecutionRecord,
+    ToolSettingRow,
+    ToolTaintRow,
     UsageRecord,
 )
 
@@ -1504,6 +1509,139 @@ class SqliteAgents(_Repo):
         )
 
 
+class SqliteTools(SqliteAgents):
+    """Tool definitions, settings, executions, events and taint scopes (Day 11)."""
+
+    _JSON = frozenset(
+        {
+            "definition",
+            "arguments",
+            "capabilities",
+            "taint_sources",
+            "origin",
+            "decision",
+            "result",
+            "provenance",
+            "error",
+            "metrics",
+            "detail",
+        }
+    )
+    _BOOL = frozenset({"enabled", "tainted"})
+
+    def put_tool_definition(self, row: ToolDefinitionRow) -> bool:
+        exists = self.c.execute(
+            "SELECT 1 FROM tool_definition WHERE tool_id = ? AND version = ?",
+            (row.tool_id, row.version),
+        ).fetchone()
+        if exists is not None:
+            return False
+        self._insert("tool_definition", row)
+        return True
+
+    def tool_definition(self, tool_id: str, version: str) -> ToolDefinitionRow | None:
+        rows = self._all(
+            ToolDefinitionRow,
+            "SELECT * FROM tool_definition WHERE tool_id = ? AND version = ?",
+            (tool_id, version),
+        )
+        return rows[0] if rows else None
+
+    def tool_definitions(self, tool_id: str) -> Sequence[ToolDefinitionRow]:
+        return self._all(
+            ToolDefinitionRow,
+            "SELECT * FROM tool_definition WHERE tool_id = ? ORDER BY created_at, version",
+            (tool_id,),
+        )
+
+    def tool_setting(self, tool_id: str) -> ToolSettingRow | None:
+        rows = self._all(ToolSettingRow, "SELECT * FROM tool_setting WHERE tool_id = ?", (tool_id,))
+        return rows[0] if rows else None
+
+    def put_tool_setting(self, row: ToolSettingRow) -> None:
+        self.c.execute("DELETE FROM tool_setting WHERE tool_id = ?", (row.tool_id,))
+        self._insert("tool_setting", row)
+
+    def insert_execution(self, rec: ToolExecutionRecord) -> None:
+        self._insert("tool_execution", rec)
+
+    def update_execution(self, rec: ToolExecutionRecord) -> None:
+        data = rec.model_dump()
+        data.pop("id")
+        sets = ", ".join(f"{k} = ?" for k in data)
+        self.c.execute(
+            f"UPDATE tool_execution SET {sets} WHERE id = ?",  # noqa: S608
+            (*(_encode(v) for v in data.values()), rec.id),
+        )
+
+    def get_execution(self, execution_id: str) -> ToolExecutionRecord | None:
+        rows = self._all(
+            ToolExecutionRecord, "SELECT * FROM tool_execution WHERE id = ?", (execution_id,)
+        )
+        return rows[0] if rows else None
+
+    def find_idempotent(self, actor: str, tool_id: str, key: str) -> ToolExecutionRecord | None:
+        rows = self._all(
+            ToolExecutionRecord,
+            "SELECT * FROM tool_execution WHERE actor = ? AND tool_id = ? AND idempotency_key = ?",
+            (actor, tool_id, key),
+        )
+        return rows[0] if rows else None
+
+    def executions(
+        self,
+        *,
+        statuses: Sequence[str] | None = None,
+        tool_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Sequence[ToolExecutionRecord]:
+        where: list[str] = []
+        args: list[Any] = []
+        if statuses:
+            where.append(f"status IN ({', '.join('?' for _ in statuses)})")
+            args.extend(statuses)
+        if tool_id:
+            where.append("tool_id = ?")
+            args.append(tool_id)
+        sql = "SELECT * FROM tool_execution"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY created_at DESC, id LIMIT ? OFFSET ?"
+        return self._all(ToolExecutionRecord, sql, (*args, limit, offset))
+
+    def add_tool_event(self, e: ToolEventRow) -> ToolEventRow:
+        row = self.c.execute(
+            "SELECT MAX(seq) FROM tool_event WHERE execution_id = ?", (e.execution_id,)
+        ).fetchone()
+        e = e.model_copy(update={"seq": int(row[0] or 0) + 1})
+        self._insert("tool_event", e)
+        return e
+
+    def tool_events(self, execution_id: str) -> Sequence[ToolEventRow]:
+        return self._all(
+            ToolEventRow,
+            "SELECT * FROM tool_event WHERE execution_id = ? ORDER BY seq",
+            (execution_id,),
+        )
+
+    def add_taint(self, row: ToolTaintRow) -> None:
+        self.c.execute(
+            "INSERT OR IGNORE INTO tool_taint (scope, execution_id, created_at) VALUES (?, ?, ?)",
+            (row.scope, row.execution_id, row.created_at.isoformat()),
+        )
+
+    def taints(self, scopes: Sequence[str]) -> Sequence[ToolTaintRow]:
+        if not scopes:
+            return []
+        marks = ", ".join("?" for _ in scopes)
+        return self._all(
+            ToolTaintRow,
+            f"SELECT * FROM tool_taint WHERE scope IN ({marks}) ORDER BY created_at",  # noqa: S608
+            tuple(scopes),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -1520,6 +1658,7 @@ class SqliteUnitOfWork:
     plans: SqlitePlans = field(init=False)
     memory: SqliteMemory = field(init=False)
     agents: SqliteAgents = field(init=False)
+    tools: SqliteTools = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -1527,6 +1666,7 @@ class SqliteUnitOfWork:
         self.plans = SqlitePlans(self.conn)
         self.memory = SqliteMemory(self.conn)
         self.agents = SqliteAgents(self.conn)
+        self.tools = SqliteTools(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

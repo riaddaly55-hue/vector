@@ -17,6 +17,7 @@ what may be done; only the user can raise autonomy or approve high-risk actions.
 3. Evolution engine: anything above R1 or any user-only capability → **deny**.
 4. User-only capabilities (`secrets.read`, `guardian.modify`, `money.spend`, `system.config`) by a non-user → **deny**.
 5. R4/R5 → **ask** (always, for everyone including the user).
+5b. Tainted request (derived from untrusted content) by a non-user actor at R1–R2 → **ask** (rule `tainted_action`, Day 11).
 6. R3 (execution): tainted input → **ask**; sandboxed and autonomy L3 → allow; otherwise **ask**.
 7. R0–R2: allowed up to the actor's autonomy ceiling (L0→R0, L1→R1, L2→R2), else **ask**.
 
@@ -30,7 +31,7 @@ secret redaction. `GET /api/v1/guardian/audit/verify` and `vector doctor` detect
 and reordering.
 
 ## Known gaps (tracked)
-- Secrets vault (Day 4), sandbox (Day 13–15), taint propagation through tool results (Day 13).
+- Secrets vault (Day 4), sandbox (Day 13–15), taint for inputs other than tool results (uploads, chat). Tool results are tainted automatically since Day 11 ([tools](../tools.md)).
 - Approvals and autonomy grants are in memory (restart clears them — fail-safe direction); persistence later.
 - An attacker with write access to the data directory can rewrite the whole chain; off-device
   anchoring of the latest hash is planned with sync (Phase 16).

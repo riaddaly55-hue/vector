@@ -1,0 +1,701 @@
+"""ToolService: the only way a tool runs.
+
+    proposal -> schema validation -> permission evaluation (scopes, taint) -> Guardian
+    -> (approval, when Guardian asks) -> execution (bounded) -> output validation
+    -> untrusted envelope + provenance -> persistence + audit -> result
+
+* An approval is bound to the exact tool, version, arguments and execution id (they are all
+  in the Guardian request fingerprint); changing anything means a new execution and a new
+  approval. Stored arguments are re-validated and re-digested before use.
+* Taint is automatic: a proposal is tainted if its scope (run, assignment, conversation) has
+  received any tool result before, or if it names results it was derived from.
+* Every outcome is persisted with events and written to Guardian's audit log as ids and
+  digests only (never file contents, page text or credentials).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import resource
+import time
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from pydantic import ValidationError
+
+from vector.guardian import Guardian
+from vector.guardian.errors import ApprovalRequired, PermissionDenied
+from vector.guardian.guardian import ApprovalStatus
+from vector.guardian.models import ActionRequest, Actor, ActorKind, CapabilityRequest, Risk
+from vector.persistence.models import ToolEventRow, ToolExecutionRecord, ToolTaintRow
+from vector.persistence.ports import Store
+from vector.tools.base import Tool, ToolContext
+from vector.tools.models import TERMINAL, Provenance, ToolError, args_digest, canonical
+from vector.tools.registry import ToolRegistry
+from vector.tools.trust import envelope, wrap
+
+MAX_CONCURRENT = 2  # Chromebook: at most two tool calls at once
+
+
+def parse_actor(actor: str) -> Actor:
+    kind, _, ident = actor.partition(":")
+    try:
+        return Actor(ActorKind(kind), ident or "unknown")
+    except ValueError as exc:
+        raise ToolError("invalid_actor", f"unknown actor kind {kind!r}") from exc
+
+
+def scopes_of(origin: dict[str, Any]) -> list[str]:
+    out = []
+    for key in ("run_id", "assignment_id", "conversation_id", "request_id"):
+        if origin.get(key):
+            out.append(f"{key.removesuffix('_id')}:{origin[key]}")
+    return out
+
+
+def excerpt(out: dict[str, Any], limit: int = 3000) -> str:
+    """Readable text from a tool output for agents (bounded)."""
+    parts: list[str] = []
+    if out.get("title"):
+        parts.append(str(out["title"]))
+    if isinstance(out.get("summary"), dict):
+        parts.append(str(out["summary"].get("text", "")))
+    if out.get("text"):
+        parts.append(str(out["text"]))
+    for r in out.get("results", []) or []:
+        parts.append(f"- {r.get('title', '')} <{r.get('url', '')}> {r.get('snippet', '')}")
+    for m in out.get("matches", []) or []:
+        parts.append(f"{m.get('path')}:{m.get('line')}: {m.get('text')}")
+    for e in out.get("entries", []) or []:
+        parts.append(f"{e.get('type')} {e.get('path')}")
+    if not parts:
+        parts.append(canonical({k: v for k, v in out.items() if k != "source"}))
+    return "\n".join(p for p in parts if p)[:limit]
+
+
+class ToolService:
+    def __init__(
+        self,
+        store: Store,
+        registry: ToolRegistry,
+        guardian: Guardian,
+        *,
+        context: ToolContext | None = None,
+        clock: Callable[[], datetime] | None = None,
+        max_concurrent: int = MAX_CONCURRENT,
+    ) -> None:
+        self.store = store
+        self.registry = registry
+        self.guardian = guardian
+        self.base = context or ToolContext()
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._sem = asyncio.Semaphore(max(1, min(max_concurrent, 4)))
+        self._tasks: dict[str, asyncio.Task[Any]] = {}
+        self._cancels: dict[str, asyncio.Event] = {}
+        self.max_concurrent = max(1, min(max_concurrent, 4))
+
+    # ---- helpers ---------------------------------------------------------------------------
+
+    def _ctx(self, actor: str = "user:owner", execution_id: str = "") -> ToolContext:
+        b = self.base
+        return ToolContext(
+            workspace=b.workspace,
+            web=b.web,
+            search=b.search,
+            summarizer=b.summarizer,
+            actor=actor,
+            execution_id=execution_id,
+            cancel=self._cancels.setdefault(execution_id, asyncio.Event())
+            if execution_id
+            else asyncio.Event(),
+        )
+
+    def _event(self, uow: Any, eid: str, kind: str, detail: dict[str, Any]) -> None:
+        uow.tools.add_tool_event(
+            ToolEventRow(
+                execution_id=eid, seq=0, kind=kind, detail=detail, created_at=self._clock()
+            )
+        )
+
+    def _save(
+        self,
+        rec: ToolExecutionRecord,
+        event: tuple[str, dict[str, Any]] | None = None,
+        *,
+        insert: bool = False,
+    ) -> ToolExecutionRecord:
+        rec = rec.model_copy(update={"updated_at": self._clock()})
+        with self.store.transaction() as uow:
+            (uow.tools.insert_execution if insert else uow.tools.update_execution)(rec)
+            if event is not None:
+                self._event(uow, rec.id, *event)
+        return rec
+
+    def _audit(
+        self, actor: str, action: str, outcome: str, rec: ToolExecutionRecord, **extra: Any
+    ) -> None:
+        self.guardian.audit.append(
+            actor,
+            action,
+            outcome,
+            {
+                "execution_id": rec.id,
+                "tool": f"{rec.tool_id}@{rec.tool_version}",
+                "args_digest": rec.args_digest,
+                "tainted": rec.tainted,
+                **extra,
+            },
+        )
+
+    def _tool(self, tool_id: str) -> Tool:
+        t = self.registry.get(tool_id)
+        if t is None:
+            raise ToolError("unknown_tool", f"no tool {tool_id!r} is registered", status=404)
+        return t
+
+    def _request(self, rec: ToolExecutionRecord) -> ActionRequest:
+        return ActionRequest(
+            tool=f"tool:{rec.tool_id}@{rec.tool_version}"[:128],
+            capabilities=tuple(
+                CapabilityRequest(name=c["name"], scope=c.get("scope")) for c in rec.capabilities
+            ),
+            risk=Risk(rec.risk),
+            summary=f"{rec.tool_id} execution={rec.id} args={rec.args_digest}",
+            tainted=rec.tainted,
+        )
+
+    def _validate(
+        self, tool: Tool, arguments: dict[str, Any], actor: str
+    ) -> tuple[Any, list[dict[str, Any]]]:
+        if len(canonical(arguments).encode()) > tool.definition.limits.max_input_bytes * 20:
+            raise ToolError("input_too_large", "arguments exceed the size limit", status=413)
+        try:
+            args = tool.input_model.model_validate(arguments)
+        except ValidationError as exc:
+            raise ToolError(
+                "invalid_arguments",
+                "the arguments do not match the input schema",
+                status=422,
+                errors=[f"{'.'.join(str(x) for x in e['loc'])}: {e['msg']}" for e in exc.errors()][
+                    :20
+                ],
+            ) from exc
+        caps = [{"name": n, "scope": s} for n, s in tool.scopes(args, self._ctx(actor))]
+        return args, caps
+
+    # ---- proposals ---------------------------------------------------------------------------
+
+    async def submit(
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        actor: str,
+        origin: dict[str, Any] | None = None,
+        derived_from: list[str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> ToolExecutionRecord:
+        """Propose a tool call. Runs it now if Guardian allows it; otherwise the record says
+        ``awaiting_approval`` (with the Guardian approval id) or ``refused``."""
+        rec = self.propose(
+            tool_id,
+            arguments,
+            actor=actor,
+            origin=origin,
+            derived_from=derived_from,
+            idempotency_key=idempotency_key,
+        )
+        if rec.status == "proposed":
+            return await self._run(rec)
+        return rec
+
+    def propose(
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        actor: str,
+        origin: dict[str, Any] | None = None,
+        derived_from: list[str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> ToolExecutionRecord:
+        who = parse_actor(actor)
+        origin = {k: str(v) for k, v in (origin or {}).items() if v is not None}
+        tool = self._tool(tool_id)
+        d = tool.definition
+        digest = args_digest(d.id, d.version, arguments)
+        if idempotency_key:
+            with self.store.read() as uow:
+                prior = uow.tools.find_idempotent(actor, tool_id, idempotency_key)
+            if prior is not None:
+                if prior.args_digest != digest:
+                    raise ToolError(
+                        "idempotency_conflict",
+                        "this idempotency key was used with different arguments",
+                        status=409,
+                    )
+                return prior
+        now = self._clock()
+        eid = str(uuid.uuid4())
+        rec = ToolExecutionRecord(
+            id=eid,
+            tool_id=d.id,
+            tool_version=d.version,
+            actor=actor,
+            status="proposed",
+            arguments=arguments,
+            args_digest=digest,
+            fingerprint="",
+            risk=d.risk,
+            tainted=False,
+            origin=origin,
+            idempotency_key=idempotency_key,
+            created_at=now,
+            updated_at=now,
+        )
+        # 1. availability and schema / scope validation
+        problem: ToolError | None = None
+        if not self.registry.enabled(tool_id):
+            problem = ToolError("tool_disabled", f"{tool_id} is disabled", status=409)
+        else:
+            health = self.registry.health(tool_id, self._ctx(actor))
+            if not health["operational"]:
+                problem = ToolError(
+                    "tool_unavailable", "; ".join(health["reasons"]) or "unavailable", status=503
+                )
+        caps: list[dict[str, Any]] = []
+        if problem is None:
+            try:
+                _, caps = self._validate(tool, arguments, actor)
+            except ToolError as exc:
+                problem = exc
+        if problem is not None:
+            rec = rec.model_copy(
+                update={
+                    "status": "refused",
+                    "error": problem.to_dict(),
+                    "arguments": {"withheld": "invalid arguments"},
+                    "finished_at": now,
+                }
+            )
+            rec = self._save(
+                rec, ("refused", {"stage": "validation", **problem.to_dict()}), insert=True
+            )
+            self._audit(actor, f"tool.propose:{tool_id}", "refused", rec, code=problem.code)
+            return rec
+        # 2. taint: automatic, by scope and by declared derivation
+        sources: list[dict[str, Any]] = []
+        with self.store.read() as uow:
+            for t in uow.tools.taints(scopes_of(origin)):
+                sources.append({"scope": t.scope, "execution_id": t.execution_id})
+            for ref in derived_from or []:
+                prior = uow.tools.get_execution(ref)
+                if prior is None:
+                    raise ToolError(
+                        "unknown_source", f"derived_from {ref} does not exist", status=422
+                    )
+                sources.append({"derived_from": ref})
+        rec = rec.model_copy(
+            update={"capabilities": caps, "tainted": bool(sources), "taint_sources": sources[:50]}
+        )
+        rec = rec.model_copy(update={"fingerprint": self._request(rec).fingerprint()})
+        rec = self._save(
+            rec,
+            (
+                "proposed",
+                {"actor": actor, "origin": origin, "capabilities": caps, "tainted": rec.tainted},
+            ),
+            insert=True,
+        )
+        # 3. Guardian
+        decision = self.guardian.authorize(who, self._request(rec))
+        info = decision.model_dump(mode="json")
+        if decision.verdict.value == "allow":
+            return self._save(
+                rec.model_copy(update={"decision": info}), ("authorized", {"rule": decision.rule})
+            )
+        if decision.verdict.value == "ask":
+            return self._save(
+                rec.model_copy(
+                    update={
+                        "decision": info,
+                        "status": "awaiting_approval",
+                        "approval_id": decision.approval_id,
+                    }
+                ),
+                (
+                    "approval_requested",
+                    {
+                        "approval_id": decision.approval_id,
+                        "rule": decision.rule,
+                        "reason": decision.reason,
+                    },
+                ),
+            )
+        return self._save(
+            rec.model_copy(
+                update={
+                    "decision": info,
+                    "status": "refused",
+                    "finished_at": now,
+                    "error": {"code": "guardian_refused", "message": decision.reason},
+                }
+            ),
+            ("refused", {"stage": "guardian", "rule": decision.rule}),
+        )
+
+    # ---- approved execution ----------------------------------------------------------------
+
+    async def execute_approved(self, execution_id: str, *, by: str) -> ToolExecutionRecord:
+        """Run an execution whose Guardian approval the user granted. Only the user may
+        trigger it; the approval is consumed for the stored request exactly."""
+        if not by.startswith("user:"):
+            raise ToolError(
+                "forbidden", "only the user can trigger an approved execution", status=403
+            )
+        rec = self.get_record(execution_id)
+        if rec.status != "awaiting_approval" or not rec.approval_id:
+            raise ToolError("invalid_state", f"execution is {rec.status}", status=409)
+        approval = self.guardian.get_approval(rec.approval_id)
+        if approval is None or approval.status in (ApprovalStatus.EXPIRED,):
+            return self._save(
+                rec.model_copy(
+                    update={
+                        "status": "expired",
+                        "finished_at": self._clock(),
+                        "error": {
+                            "code": "approval_unavailable",
+                            "message": "the approval expired or was lost (approvals do not "
+                            "survive a restart); propose again",
+                        },
+                    }
+                ),
+                ("expired", {}),
+            )
+        if approval.status is ApprovalStatus.DENIED:
+            return self._save(
+                rec.model_copy(
+                    update={
+                        "status": "refused",
+                        "finished_at": self._clock(),
+                        "error": {
+                            "code": "approval_denied",
+                            "message": "the user denied the request",
+                        },
+                    }
+                ),
+                ("refused", {"stage": "approval"}),
+            )
+        if approval.status is ApprovalStatus.PENDING:
+            raise ToolError("approval_pending", "the approval has not been granted yet", status=409)
+        return await self._run(rec, approval_id=rec.approval_id, triggered_by=by)
+
+    async def _run(
+        self,
+        rec: ToolExecutionRecord,
+        *,
+        approval_id: str | None = None,
+        triggered_by: str | None = None,
+    ) -> ToolExecutionRecord:
+        tool = self._tool(rec.tool_id)
+        d = tool.definition
+        # re-validate what is stored: any material change invalidates the authorization
+        try:
+            if d.version != rec.tool_version:
+                raise ToolError("tool_changed", "the tool version changed since the proposal")
+            if args_digest(d.id, d.version, rec.arguments) != rec.args_digest:
+                raise ToolError("arguments_changed", "stored arguments do not match their digest")
+            args, caps = self._validate(tool, rec.arguments, rec.actor)
+            if caps != rec.capabilities:
+                raise ToolError(
+                    "scope_changed",
+                    "the resolved scope changed since the proposal "
+                    "(for example a path now resolves elsewhere)",
+                )
+            self.guardian.permit(
+                parse_actor(rec.actor), self._request(rec), approval_id=approval_id
+            )
+        except (ToolError, PermissionDenied, ApprovalRequired) as exc:
+            err = (
+                exc.to_dict()
+                if isinstance(exc, ToolError)
+                else {"code": "guardian_refused", "message": str(exc)}
+            )
+            self._audit(
+                triggered_by or rec.actor,
+                f"tool.execute:{rec.tool_id}",
+                "refused",
+                rec,
+                code=err["code"],
+            )
+            return self._save(
+                rec.model_copy(
+                    update={"status": "refused", "error": err, "finished_at": self._clock()}
+                ),
+                ("refused", {"stage": "pre_execution", **err}),
+            )
+        cancel = self._cancels.setdefault(rec.id, asyncio.Event())
+        task = asyncio.create_task(
+            self._execute(rec, tool, args, approval_id, triggered_by, cancel)
+        )
+        self._tasks[rec.id] = task
+        try:
+            return await asyncio.shield(task)
+        finally:
+            self._tasks.pop(rec.id, None)
+
+    async def _execute(
+        self,
+        rec: ToolExecutionRecord,
+        tool: Tool,
+        args: Any,
+        approval_id: str | None,
+        triggered_by: str | None,
+        cancel: asyncio.Event,
+    ) -> ToolExecutionRecord:
+        d = tool.definition
+        queued = time.monotonic()
+        async with self._sem:
+            started = self._clock()
+            rec = self._save(
+                rec.model_copy(update={"status": "running", "started_at": started}),
+                (
+                    "started",
+                    {
+                        "approval_id": approval_id,
+                        "triggered_by": triggered_by,
+                        "queued_ms": int((time.monotonic() - queued) * 1000),
+                    },
+                ),
+            )
+            ctx = self._ctx(rec.actor, rec.id)
+            ctx.cancel = cancel
+            rss0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            t0 = time.monotonic()
+            status, error, out = "completed", None, None
+            runner: asyncio.Future[Any] = asyncio.ensure_future(tool.handler(args, ctx))
+            waiter = asyncio.create_task(cancel.wait())
+            try:
+                async with asyncio.timeout(d.timeout_s):
+                    done, _ = await asyncio.wait(
+                        {runner, waiter}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                if runner in done:
+                    out = runner.result()
+                else:
+                    runner.cancel()
+                    status, error = (
+                        "cancelled",
+                        {"code": "cancelled", "message": "cancelled by the user"},
+                    )
+            except TimeoutError:
+                runner.cancel()
+                status, error = (
+                    "timed_out",
+                    {"code": "timeout", "message": f"no result within {d.timeout_s:g}s"},
+                )
+            except ToolError as exc:
+                status, error = "failed", exc.to_dict()
+            except Exception as exc:  # a tool bug must not leak or crash the service
+                status, error = "failed", {"code": "internal_error", "message": type(exc).__name__}
+            finally:
+                waiter.cancel()
+            metrics = {
+                "duration_ms": int((time.monotonic() - t0) * 1000),
+                "max_rss_kb_before": rss0,
+                "max_rss_kb_after": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            }
+            result: dict[str, Any] = {}
+            prov: dict[str, Any] = {}
+            if status == "completed" and out is not None:
+                try:
+                    validated = tool.output_model.model_validate(out.model_dump())
+                    data = validated.model_dump(mode="json")
+                    size = len(json.dumps(data, ensure_ascii=False).encode())
+                    metrics["output_bytes"] = size
+                    if size > d.limits.max_output_bytes:
+                        raise ToolError(
+                            "output_too_large",
+                            f"output is {size} bytes; limit {d.limits.max_output_bytes}",
+                        )
+                    kind, ref, digest, texts = tool.sources(args, validated)
+                    p = Provenance(
+                        source_kind=kind,
+                        ref=ref[:2048],
+                        retrieved_at=self._clock(),
+                        tool_id=d.id,
+                        execution_id=rec.id,
+                        digest=digest,
+                    )
+                    result = envelope(data, p, texts)
+                    prov = p.model_dump(mode="json")
+                except ValidationError:
+                    status, error = (
+                        "failed",
+                        {"code": "invalid_output", "message": "the tool output failed validation"},
+                    )
+                except ToolError as exc:
+                    status, error = "failed", exc.to_dict()
+            finished = self._clock()
+            rec = rec.model_copy(
+                update={
+                    "status": status,
+                    "result": result,
+                    "provenance": prov,
+                    "error": error or {},
+                    "metrics": metrics,
+                    "finished_at": finished,
+                }
+            )
+            with self.store.transaction() as uow:
+                uow.tools.update_execution(rec.model_copy(update={"updated_at": finished}))
+                self._event(
+                    uow,
+                    rec.id,
+                    status,
+                    {
+                        "duration_ms": metrics["duration_ms"],
+                        "output_bytes": metrics.get("output_bytes"),
+                        "suspicious_instructions": len(result.get("suspicious_instructions", [])),
+                        "error": (error or {}).get("code"),
+                    },
+                )
+                if status == "completed":
+                    for scope in [*scopes_of(rec.origin), f"execution:{rec.id}"]:
+                        uow.tools.add_taint(
+                            ToolTaintRow(scope=scope, execution_id=rec.id, created_at=finished)
+                        )
+            self._audit(
+                rec.actor,
+                f"execute:{rec.tool_id}",
+                "ok" if status == "completed" else status,
+                rec,
+                approval_id=approval_id,
+                triggered_by=triggered_by,
+                error=(error or {}).get("code"),
+            )
+            self._cancels.pop(rec.id, None)
+            return rec
+
+    # ---- control -------------------------------------------------------------------------
+
+    def cancel(self, execution_id: str, *, by: str) -> ToolExecutionRecord:
+        if not by.startswith("user:"):
+            raise ToolError("forbidden", "only the user can cancel tool executions", status=403)
+        rec = self.get_record(execution_id)
+        if rec.status in TERMINAL:
+            raise ToolError("invalid_state", f"execution is already {rec.status}", status=409)
+        if rec.status == "running" and execution_id in self._tasks:
+            self._cancels.setdefault(execution_id, asyncio.Event()).set()
+            with self.store.transaction() as uow:
+                self._event(uow, execution_id, "cancel_requested", {"by": by})
+            return rec
+        self._audit(by, f"tool.cancel:{rec.tool_id}", "ok", rec)
+        return self._save(
+            rec.model_copy(
+                update={
+                    "status": "cancelled",
+                    "finished_at": self._clock(),
+                    "error": {"code": "cancelled", "message": f"cancelled by {by}"},
+                }
+            ),
+            ("cancelled", {"by": by}),
+        )
+
+    def recover(self) -> dict[str, int]:
+        """At startup: running executions were interrupted; approvals live in memory, so
+        executions waiting for one cannot continue and are marked expired."""
+        counts = {"interrupted": 0, "expired": 0}
+        with self.store.read() as uow:
+            stale = list(
+                uow.tools.executions(
+                    statuses=["running", "awaiting_approval", "proposed"], limit=100_000
+                )
+            )
+        for rec in stale:
+            new = "interrupted" if rec.status == "running" else "expired"
+            counts[new] += 1
+            self._save(
+                rec.model_copy(
+                    update={
+                        "status": new,
+                        "finished_at": self._clock(),
+                        "error": {
+                            "code": new,
+                            "message": "the server restarted"
+                            + (
+                                ""
+                                if new == "interrupted"
+                                else "; approvals do not survive a restart"
+                            ),
+                        },
+                    }
+                ),
+                (new, {"reason": "restart"}),
+            )
+        return counts
+
+    # ---- inspection --------------------------------------------------------------------------
+
+    def get_record(self, execution_id: str) -> ToolExecutionRecord:
+        with self.store.read() as uow:
+            rec = uow.tools.get_execution(execution_id)
+        if rec is None:
+            raise ToolError("not_found", "execution not found", status=404)
+        return rec
+
+    def view(self, execution_id: str) -> dict[str, Any]:
+        rec = self.get_record(execution_id)
+        with self.store.read() as uow:
+            events = list(uow.tools.tool_events(execution_id))
+        return {
+            **rec.model_dump(mode="json"),
+            "events": [e.model_dump(mode="json") for e in events],
+        }
+
+    def history(
+        self,
+        *,
+        statuses: list[str] | None = None,
+        tool_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[ToolExecutionRecord]:
+        with self.store.read() as uow:
+            return list(
+                uow.tools.executions(statuses=statuses, tool_id=tool_id, limit=limit, offset=offset)
+            )
+
+    def deliverable(self, execution_id: str) -> dict[str, Any]:
+        """The form in which a result is handed to an agent: provenance, an excerpt and the
+        same excerpt fenced as untrusted data. Never trusted, never instructions."""
+        rec = self.get_record(execution_id)
+        prov = rec.provenance or {}
+        out = (rec.result or {}).get("output") or {}
+        text = excerpt(out) if rec.status == "completed" else ""
+        item: dict[str, Any] = {
+            "execution_id": rec.id,
+            "tool_id": rec.tool_id,
+            "status": rec.status,
+            "trust": "untrusted",
+            "origin": rec.origin,
+            "approval_id": rec.approval_id,
+            "ref": prov.get("ref"),
+            "retrieved_at": prov.get("retrieved_at"),
+            "excerpt": text,
+            "suspicious_instructions": (rec.result or {}).get("suspicious_instructions", []),
+            "error": rec.error or None,
+        }
+        if rec.status == "completed" and prov:
+            item["content"] = wrap(text, Provenance.model_validate(prov), limit=3000)
+        return item
+
+    def describe_for_agents(self, ids: list[str]) -> list[dict[str, Any]]:
+        return self.registry.for_agents(self._ctx(), ids)
+
+    def health(self) -> list[dict[str, Any]]:
+        ctx = self._ctx()
+        return [self.registry.health(t.definition.id, ctx) for t in self.registry.list()]

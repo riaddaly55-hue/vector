@@ -180,7 +180,8 @@ capabilities:
     versioned assignment and result protocol, Coordinator with specialist selection,
     dependency-ordered bounded execution, timeouts, cancellation, restart recovery,
     verification and consolidation, all persisted and inspectable read-only. Offline-tested
-    with deterministic and mock agents only. No task board UI; agents cannot run tools.
+    with deterministic and mock agents only. No task board UI. Since Day 11 agents propose
+    tools; Guardian decides and the tool service executes (ADR-0023).
 - id: agents.roster
   name: Specialist agents
   phase: 6
@@ -193,16 +194,26 @@ capabilities:
 - id: tools.registry
   name: Tool registry
   phase: 7
-  maturity: M1
-  notes: Day 13
+  maturity: M2
+  notes: Day 11 (ADR-0023, docs/tools.md). Validated, versioned definitions, discovery,
+    enable/disable, computed health, one Guardian pipeline with approvals bound to the exact
+    call, cancellation, timeouts, idempotency, persisted history and restart recovery.
+    Offline-tested; not measured on the reference device.
 - id: tools.web
   name: Web tools
   phase: 7
-  maturity: M1
+  maturity: M2
+  notes: Day 11. web.read and web.extract implemented with SSRF protection (resolve-once
+    pinning, private-address blocking, re-validated redirects, size/time/type limits);
+    web.summarize extractive (model mode needs a routable model); web.search needs a
+    self-hosted SearXNG and is unavailable otherwise. Tested against a local mock server only.
 - id: tools.files
   name: Scoped file tools
   phase: 7
-  maturity: M1
+  maturity: M2
+  notes: Day 11. read, write (atomic, optimistic concurrency), list, search, create_directory,
+    metadata, confined to the workspace with traversal, symlink and sensitive-name protection.
+    Document extraction (TXT, Markdown, CSV, DOCX; PDF partial) lives here too.
 - id: tools.system
   name: System integration tools
   phase: 7
@@ -276,7 +287,9 @@ capabilities:
   name: Untrusted-content taint propagation
   phase: 14
   maturity: M2
-  notes: Taint flag honoured by policy; propagation pending
+  notes: Taint honoured by policy; since Day 11 propagated automatically from every tool output
+    to its run, assignment, conversation and derived calls (rule tainted_action). Other input
+    channels (uploads, chat) are not yet tainted automatically.
 - id: evolution.engine
   name: Evolution engine (PR-only)
   phase: 15

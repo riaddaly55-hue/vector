@@ -527,3 +527,62 @@ class AgentMemoryAccessRow(_Record):
     included: bool
     reasons: list[str] = Field(default_factory=list)
     created_at: datetime
+
+
+# ---- tools (Day 11) ---------------------------------------------------------------------
+
+
+class ToolDefinitionRow(_Record):
+    tool_id: str
+    version: str
+    digest: str
+    definition: dict[str, Any]
+    created_at: datetime
+
+
+class ToolSettingRow(_Record):
+    tool_id: str
+    enabled: bool
+    updated_at: datetime
+    updated_by: str
+
+
+class ToolExecutionRecord(_Record):
+    id: str
+    tool_id: str
+    tool_version: str
+    actor: str
+    status: str
+    arguments: dict[str, Any]
+    args_digest: str
+    fingerprint: str
+    capabilities: list[Any] = Field(default_factory=list)
+    risk: int
+    tainted: bool
+    taint_sources: list[Any] = Field(default_factory=list)
+    origin: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str | None = None
+    decision: dict[str, Any] = Field(default_factory=dict)
+    approval_id: str | None = None
+    result: dict[str, Any] = Field(default_factory=dict)
+    provenance: dict[str, Any] = Field(default_factory=dict)
+    error: dict[str, Any] = Field(default_factory=dict)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class ToolEventRow(_Record):
+    execution_id: str
+    seq: int
+    kind: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ToolTaintRow(_Record):
+    scope: str
+    execution_id: str
+    created_at: datetime

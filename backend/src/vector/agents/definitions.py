@@ -62,7 +62,7 @@ class AgentDefinition(BaseModel):
     schema_version: Literal["agent.definition.v0"] = "agent.definition.v0"
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{1,40}$")
     name: str
-    version: str = "0.1.0"
+    version: str = "0.2.0"  # 0.2.0: tool proposals (Day 11)
     kind: Literal["specialist", "verifier", "coordinator"] = "specialist"
     description: str
     responsibilities: tuple[str, ...]
@@ -78,6 +78,7 @@ class AgentDefinition(BaseModel):
     status_note: str
     depends_on: tuple[str, ...] = ()  # internal components or other agents it relies on
     default_timeout_s: float = 60.0
+    tools: tuple[str, ...] = ()  # tool ids this agent may propose; proposing grants nothing
 
     def required_outputs(self) -> tuple[str, ...]:
         return tuple(o.name for o in self.outputs if o.required)
@@ -94,6 +95,7 @@ _NOTE = "Rule-based structural analysis only; the model-backed path is tested wi
 CATALOGUE: tuple[AgentDefinition, ...] = (
     AgentDefinition(
         id="research",
+        tools=("web.search", "web.read", "web.extract", "web.summarize", "document.extract"),
         name="Research Agent",
         description="Source-oriented analysis of what is known and what evidence is needed.",
         responsibilities=(
@@ -121,6 +123,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="scientific",
+        tools=("web.read", "document.extract"),
         name="Scientific Agent",
         description="Scientific problem analysis, theoretical interpretation, hypotheses.",
         responsibilities=(
@@ -172,6 +175,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="engineering",
+        tools=("file.read", "document.extract"),
         name="Engineering Agent",
         description="Requirements analysis, technical constraints, design evaluation.",
         responsibilities=(
@@ -197,6 +201,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="programming",
+        tools=("file.read", "file.search", "file.list", "file.metadata"),
         name="Programming Agent",
         description="Codebase analysis, implementation planning, debugging and test proposals.",
         responsibilities=(
@@ -224,6 +229,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="data_analysis",
+        tools=("document.extract", "file.read"),
         name="Data Analysis Agent",
         description="Dataset understanding, statistical requirements, pattern identification.",
         responsibilities=(

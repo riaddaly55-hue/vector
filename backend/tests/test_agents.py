@@ -206,8 +206,8 @@ def test_registry_discovery_matching_versions_and_extensibility(tmp_path: Path) 
     with pytest.raises(RegistryError) as conflict:
         reg.register(geo.model_copy(update={"description": "changed"}))
     assert conflict.value.code == "version_conflict" and conflict.value.status == 409
-    reg.register(geo.model_copy(update={"description": "changed", "version": "0.2.0"}))
-    assert [v.version for v in reg.versions("geology")] == ["0.1.0", "0.2.0"]
+    reg.register(geo.model_copy(update={"description": "changed", "version": "0.3.0"}))
+    assert [v.version for v in reg.versions("geology")] == ["0.2.0", "0.3.0"]
     # permissions beyond V0 (tools, shell, files) are refused at registration
     with pytest.raises(RegistryError) as perm:
         reg.register(geo.model_copy(update={"id": "shell", "permissions": ("proc.exec",)}))
@@ -906,7 +906,7 @@ def test_agent_api_is_protected_and_inspectable(
     listed = client.get("/api/v1/agents", headers=auth).json()["items"]
     assert len(listed) == 9 and all("health" in a for a in listed)
     one = client.get("/api/v1/agents/research", headers=auth).json()
-    assert one["versions"][0]["version"] == "0.1.0"
+    assert one["versions"][0]["version"] == "0.2.0"
     assert client.get("/api/v1/agents/nobody", headers=auth).status_code == 404
     off = client.patch(
         "/api/v1/agents/data_analysis/enabled", json={"enabled": False}, headers=auth

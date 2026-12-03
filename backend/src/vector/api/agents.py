@@ -145,6 +145,28 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         audit(c, "agents.run.resume", "allowed", {"run_id": run_id, "status": run.status})
         return coordinator(c).get(run_id)
 
+    @router.post("/runs/{run_id}/tool-results/{execution_id}")
+    async def deliver_tool_result(c: Ctx, run_id: str, execution_id: str) -> dict[str, Any]:
+        """Return a finished (approved) tool execution to the agent that proposed it."""
+        try:
+            run = await coordinator(c).deliver_tool_result(run_id, execution_id, actor=ACTOR)
+        except CoordinationError as exc:
+            raise refused(c, "agents.tool_result", exc, run_id=run_id) from exc
+        except Exception as exc:  # unknown execution id from the tool service
+            code = getattr(exc, "code", None)
+            if code is None:
+                raise
+            raise HTTPException(
+                status_code=getattr(exc, "status", 400), detail={"code": code}
+            ) from exc
+        audit(
+            c,
+            "agents.tool_result",
+            "allowed",
+            {"run_id": run_id, "execution_id": execution_id, "status": run.status},
+        )
+        return coordinator(c).get(run_id)
+
     @router.get("/{agent_id}")
     def get_agent(c: Ctx, agent_id: str) -> dict[str, Any]:
         e = registry(c).get(agent_id)

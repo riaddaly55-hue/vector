@@ -1,0 +1,291 @@
+"""Outbound HTTP for web tools, with SSRF protection (stdlib only, no new dependency).
+
+* URLs: http(s) only, no embedded credentials, ports 80/443 unless the owner allowed the host;
+  HTTPS required by default.
+* Every hostname is resolved once; **all** addresses must be public (not loopback, private,
+  link-local, CGNAT, multicast, reserved, unspecified, IPv4-mapped private). The connection
+  is then made to the validated address itself (TLS still verifies the hostname via SNI),
+  so a second DNS answer cannot redirect it (DNS rebinding).
+* Redirects are followed manually (at most 5), each target validated the same way.
+* Size, time and content-type limits; ``Accept-Encoding: identity`` (compressed bodies are
+  refused rather than inflated without bounds).
+
+No proxy is used: tools connect directly. Environments that require an HTTP proxy are not
+supported in V0.
+"""
+
+from __future__ import annotations
+
+import http.client
+import ipaddress
+import socket
+import ssl
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from urllib.parse import urljoin, urlsplit
+
+from vector.tools.models import ToolError
+
+Resolver = Callable[[str, int], list[str]]
+TEXT_TYPES = frozenset(
+    {
+        "text/html",
+        "application/xhtml+xml",
+        "text/plain",
+        "text/markdown",
+        "text/csv",
+        "application/json",
+        "application/xml",
+        "text/xml",
+    }
+)
+DOC_TYPES = frozenset(
+    {"application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+)
+USER_AGENT = "VECTOR-tools/0.1 (+local assistant; robots respected by the user)"
+
+
+def default_resolver(host: str, port: int) -> list[str]:
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return sorted({str(i[4][0]) for i in infos})
+
+
+@dataclass(frozen=True)
+class NetPolicy:
+    require_https: bool = True
+    allow_private: bool = False  # never true outside tests
+    allowed_hosts: frozenset[str] = frozenset()  # owner-configured exceptions (e.g. SearXNG)
+    allow_any_port: bool = False
+    max_bytes: int = 2_000_000
+    timeout_s: float = 15.0
+    max_redirects: int = 5
+
+
+def is_public(ip: str) -> bool:
+    addr = ipaddress.ip_address(ip.split("%", 1)[0])
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return bool(
+        addr.is_global
+        and not addr.is_multicast
+        and not addr.is_reserved
+        and not addr.is_loopback
+        and not addr.is_link_local
+        and not addr.is_private
+        and not addr.is_unspecified
+    )
+
+
+@dataclass
+class Target:
+    url: str
+    scheme: str
+    host: str
+    port: int
+    path: str
+    addresses: list[str]
+
+
+@dataclass
+class Fetched:
+    url: str
+    final_url: str
+    status: int
+    content_type: str
+    charset: str | None
+    body: bytes
+    truncated: bool
+    retrieved_at: datetime
+    redirects: list[str] = field(default_factory=list)
+    address: str = ""
+    elapsed_ms: int = 0
+
+    def text(self) -> str:
+        try:
+            return self.body.decode(self.charset or "utf-8", errors="replace")
+        except LookupError:
+            return self.body.decode("utf-8", errors="replace")
+
+
+class WebClient:
+    def __init__(
+        self,
+        policy: NetPolicy | None = None,
+        resolver: Resolver | None = None,
+        tls: ssl.SSLContext | None = None,
+    ) -> None:
+        self.policy = policy or NetPolicy()
+        self.resolver = resolver or default_resolver
+        self.tls = tls or ssl.create_default_context()
+
+    # ---- validation ------------------------------------------------------------------------
+
+    def validate(self, url: str) -> Target:
+        p = self.policy
+        if len(url) > 2048:
+            raise ToolError("invalid_url", "URL is too long")
+        parts = urlsplit(url.strip())
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https"):
+            raise ToolError("invalid_url", "only http(s) URLs are allowed")
+        if parts.username or parts.password:
+            raise ToolError("invalid_url", "URLs with embedded credentials are refused")
+        host = (parts.hostname or "").rstrip(".").lower()
+        if not host:
+            raise ToolError("invalid_url", "the URL has no host")
+        try:
+            host.encode("idna")
+            port = parts.port or (443 if scheme == "https" else 80)
+        except (UnicodeError, ValueError) as exc:
+            raise ToolError("invalid_url", "the URL host or port is invalid") from exc
+        allowed_host = host in p.allowed_hosts
+        if scheme == "http" and p.require_https and not allowed_host:
+            raise ToolError("https_required", "only HTTPS URLs are allowed")
+        if port not in (80, 443) and not (p.allow_any_port or allowed_host):
+            raise ToolError("port_not_allowed", f"port {port} is not allowed")
+        try:
+            literal = ipaddress.ip_address(host.strip("[]"))
+            addresses = [str(literal)]
+        except ValueError:
+            internal = host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
+            if internal and not (p.allow_private or allowed_host):
+                raise ToolError("blocked_address", "internal host names are blocked") from None
+            try:
+                addresses = self.resolver(host, port)
+            except OSError as exc:
+                raise ToolError("dns_failure", f"could not resolve {host}") from exc
+        if not addresses:
+            raise ToolError("dns_failure", f"no address for {host}")
+        if not (p.allow_private or allowed_host):
+            bad = [a for a in addresses if not is_public(a)]
+            if bad:
+                raise ToolError(
+                    "blocked_address",
+                    "the host resolves to a loopback, private, link-local or reserved address",
+                    addresses=bad[:4],
+                )
+        path = parts.path or "/"
+        if parts.query:
+            path += "?" + parts.query
+        return Target(url=url, scheme=scheme, host=host, port=port, path=path, addresses=addresses)
+
+    # ---- fetching (blocking; run in a thread) ----------------------------------------------
+
+    def _connection(self, t: Target, timeout: float) -> http.client.HTTPConnection:
+        ip = t.addresses[0]
+        if t.scheme == "https":
+            return _PinnedHTTPS(t.host, ip, t.port, timeout, self.tls)
+        return _PinnedHTTP(t.host, ip, t.port, timeout)
+
+    def fetch(
+        self, url: str, *, accept: frozenset[str] = TEXT_TYPES, max_bytes: int | None = None
+    ) -> Fetched:
+        p = self.policy
+        limit = min(max_bytes or p.max_bytes, p.max_bytes)
+        start = time.monotonic()
+        deadline = start + p.timeout_s
+        redirects: list[str] = []
+        current = url
+        for _ in range(p.max_redirects + 1):
+            t = self.validate(current)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ToolError("timeout", "the request timed out")
+            conn = self._connection(t, remaining)
+            try:
+                conn.request(
+                    "GET",
+                    t.path,
+                    headers={
+                        "User-Agent": USER_AGENT,
+                        "Accept": ", ".join(sorted(accept)),
+                        "Accept-Encoding": "identity",
+                        "Connection": "close",
+                    },
+                )
+                resp = conn.getresponse()
+                if resp.status in (301, 302, 303, 307, 308):
+                    loc = resp.getheader("Location")
+                    if not loc:
+                        raise ToolError("malformed_response", "redirect without a location")
+                    redirects.append(current)
+                    current = urljoin(current, loc)
+                    continue
+                if resp.status >= 400:
+                    raise ToolError(
+                        "http_error",
+                        f"the site answered HTTP {resp.status}",
+                        http_status=resp.status,
+                    )
+                if resp.status != 200:
+                    raise ToolError("unsupported_status", f"unexpected HTTP {resp.status}")
+                enc = (resp.getheader("Content-Encoding") or "identity").lower()
+                if enc not in ("identity", ""):
+                    raise ToolError("unsupported_encoding", f"content encoding {enc} refused")
+                ctype_raw = resp.getheader("Content-Type") or ""
+                ctype = ctype_raw.split(";", 1)[0].strip().lower()
+                if ctype not in accept:
+                    raise ToolError(
+                        "unsupported_content_type",
+                        f"content type {ctype or 'missing'} is not supported",
+                    )
+                charset = None
+                for part in ctype_raw.split(";")[1:]:
+                    k, _, v = part.strip().partition("=")
+                    if k.lower() == "charset":
+                        charset = v.strip('"').lower() or None
+                declared = resp.getheader("Content-Length")
+                if declared and declared.isdigit() and int(declared) > limit * 4:
+                    raise ToolError("response_too_large", "the response is too large")
+                body = resp.read(limit + 1)
+                truncated = len(body) > limit
+                return Fetched(
+                    url=url,
+                    final_url=current,
+                    status=resp.status,
+                    content_type=ctype,
+                    charset=charset,
+                    body=body[:limit],
+                    truncated=truncated,
+                    retrieved_at=datetime.now(UTC),
+                    redirects=redirects,
+                    address=t.addresses[0],
+                    elapsed_ms=int((time.monotonic() - start) * 1000),
+                )
+            except TimeoutError as exc:
+                raise ToolError("timeout", "the request timed out") from exc
+            except ssl.SSLError as exc:
+                raise ToolError("tls_error", f"TLS failure: {exc.reason}") from exc
+            except (http.client.HTTPException, ValueError) as exc:
+                raise ToolError(
+                    "malformed_response", f"invalid HTTP response: {type(exc).__name__}"
+                ) from exc
+            except ConnectionError as exc:
+                raise ToolError("unreachable", "the site could not be reached") from exc
+            except OSError as exc:
+                raise ToolError("unreachable", f"network error: {exc.strerror or exc}") from exc
+            finally:
+                conn.close()
+        raise ToolError("too_many_redirects", f"more than {p.max_redirects} redirects")
+
+
+class _PinnedHTTP(http.client.HTTPConnection):
+    def __init__(self, host: str, ip: str, port: int, timeout: float) -> None:
+        super().__init__(host, port, timeout=timeout)
+        self._ip = ip
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection((self._ip, self.port), self.timeout)
+
+
+class _PinnedHTTPS(http.client.HTTPSConnection):
+    def __init__(self, host: str, ip: str, port: int, timeout: float, ctx: ssl.SSLContext) -> None:
+        super().__init__(host, port, timeout=timeout, context=ctx)
+        self._ip = ip
+        self._ctx = ctx
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self._ip, self.port), self.timeout)
+        self.sock = self._ctx.wrap_socket(sock, server_hostname=self.host)
