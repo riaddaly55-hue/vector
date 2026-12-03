@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { CapabilitiesResponse } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
+import { ICON } from "../../theme/tokens";
 import { IconExpand } from "../icons";
 import { layoutCapabilityGraph, type GEdge, type GNode } from "./graphLayout";
 import { Panel } from "./Panel";
@@ -57,7 +58,7 @@ export function KnowledgeGraphPanel({ data, onExpand }: { data: CapabilitiesResp
       testId="knowledge-panel"
       action={
         <button className="vx-icon-btn" onClick={onExpand} aria-label={t("graph.expand")} title={t("graph.expand")} disabled={!graph}>
-          <IconExpand size={16} />
+          <IconExpand size={ICON.expand.size} strokeWidth={ICON.expand.stroke} />
         </button>
       }
     >

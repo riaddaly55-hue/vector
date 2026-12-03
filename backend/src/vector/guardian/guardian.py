@@ -208,6 +208,16 @@ class Guardian:
         with self._lock:
             return [a for a in self._approvals.values() if a.status is ApprovalStatus.PENDING]
 
+    def open_items(self) -> list[Approval]:
+        """Pending approvals plus approved ones not yet used (approved, waiting to run)."""
+        self._expire()
+        with self._lock:
+            return [
+                a
+                for a in self._approvals.values()
+                if a.status in (ApprovalStatus.PENDING, ApprovalStatus.APPROVED)
+            ]
+
     def get_approval(self, approval_id: str) -> Approval | None:
         self._expire()
         with self._lock:

@@ -35,7 +35,7 @@ export const caps: CapabilitiesResponse = {
 
 export function mockFetch(routes: Record<string, unknown>, statusCode = 200) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const url = String(input);
+    const url = String(input).split("?")[0] ?? "";
     const key = Object.keys(routes).find((k) => url.endsWith(k));
     const body = key ? routes[key] : { detail: "not found" };
     return new Response(JSON.stringify(body), {

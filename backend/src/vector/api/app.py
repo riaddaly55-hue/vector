@@ -9,7 +9,7 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.responses import JSONResponse
@@ -168,8 +168,11 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
         return c.guardian.audit.verify().__dict__
 
     @private.get("/guardian/approvals")
-    def approvals(c: Ctx) -> dict[str, Any]:
-        return {"items": [a.to_dict() for a in c.guardian.pending()]}
+    def approvals(c: Ctx, include: Literal["", "approved"] = "") -> dict[str, Any]:
+        # Default: pending requests only. include=approved also lists approved requests that
+        # have not been used yet, which the HUD shows as completed (checked) tasks.
+        items = c.guardian.open_items() if include == "approved" else c.guardian.pending()
+        return {"items": [a.to_dict() for a in items]}
 
     @private.post("/guardian/approvals/{approval_id}")
     def resolve(approval_id: str, body: ResolveBody, c: Ctx) -> dict[str, Any]:

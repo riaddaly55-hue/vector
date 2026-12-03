@@ -8,6 +8,7 @@ import { MoreButton, Panel } from "./Panel";
 const BOX = { left: 1152, top: 272, width: 405, height: 178 };
 
 interface Props {
+  /** Open Guardian requests: pending, plus approved ones that have not run yet. */
   approvals: ApprovalItem[];
   canResolve: boolean;
   /** Real Guardian audit state from /status, shown in the empty state (undefined = unknown). */
@@ -58,21 +59,27 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
         </div>
       )}
       <ul className="vx-tasks">
-        {approvals.slice(0, 4).map((a) => (
-          <li key={a.id} className="vx-task" title={`${a.actor} — ${a.summary || a.reason} (${a.risk})`}>
-            <span className="vx-check" data-on={done[a.id] === true}>{done[a.id] === true && <IconCheck size={14} />}</span>
-            <span className="vx-task-name">{a.tool}</span>
-            <span className="vx-task-risk">{a.risk}</span>
-            {canResolve && done[a.id] === undefined && (
-              <span className="vx-task-actions">
-                <button disabled={busy === a.id} onClick={() => void resolve(a.id, true)}>{t("guardian.approve")}</button>
-                <button disabled={busy === a.id} onClick={() => void resolve(a.id, false)}>{t("guardian.deny")}</button>
-              </span>
-            )}
-          </li>
-        ))}
+        {approvals.slice(0, 4).map((a) => {
+          // approved = approved by the user, waiting to run (from the API, or just now in this panel)
+          const approved = a.status === "approved" || done[a.id] === true;
+          const denied = done[a.id] === false;
+          return (
+            <li key={a.id} className="vx-task" data-done={approved} data-denied={denied} title={`${a.actor} — ${a.tool} (${a.risk})${a.reason ? `: ${a.reason}` : ""}`}>
+              <span className="vx-check" data-on={approved}>{approved && <IconCheck size={14} />}</span>
+              <span className="vx-task-name">{a.summary || a.tool}</span>
+              {/* Risk and the decision buttons appear on hover / keyboard focus, as the reference row shows only the task. */}
+              {canResolve && a.status === "pending" && done[a.id] === undefined && (
+                <span className="vx-task-actions">
+                  <span className="vx-task-risk">{a.risk}</span>
+                  <button disabled={busy === a.id} onClick={() => void resolve(a.id, true)}>{t("guardian.approve")}</button>
+                  <button disabled={busy === a.id} onClick={() => void resolve(a.id, false)}>{t("guardian.deny")}</button>
+                </span>
+              )}
+            </li>
+          );
+        })}
       </ul>
-      {!canResolve && approvals.length > 0 && <p className="vx-note">{t("guardian.readonly")}</p>}
+      {!canResolve && approvals.some((a) => a.status === "pending") && <p className="vx-note">{t("guardian.readonly")}</p>}
       {error && <p className="vx-error">{error}</p>}
     </Panel>
   );

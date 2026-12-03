@@ -69,7 +69,10 @@ describe("App", () => {
 
   it("lists Guardian approvals as tasks and approves through the API", async () => {
     const spy = boot();
-    expect(await screen.findByText("web_read")).toBeInTheDocument();
+    expect(await screen.findByText("fetch arxiv")).toBeInTheDocument();
+    expect(spy.mock.calls.some(([url]) => String(url).endsWith("/guardian/approvals?include=approved"))).toBe(true);
+    // the bell carries the pending count in its label (the reference shows no visual badge)
+    expect(screen.getByRole("button", { name: "Notifications (1)" })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     await waitFor(() =>
       expect(spy.mock.calls.some(([url, init]) => String(url).endsWith("/guardian/approvals/ap1") && init?.method === "POST")).toBe(true),
@@ -90,14 +93,27 @@ describe("App", () => {
   it("hides approval actions in read-only preview mode", async () => {
     boot({ "/api/v1/system/status": { ...status, admin_actions_enabled: false } });
     expect(await screen.findByText(/Read-only preview/)).toBeInTheDocument();
-    expect(screen.getByText("web_read")).toBeInTheDocument();
+    expect(screen.getByText("fetch arxiv")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  it("shows approved-but-unused requests as completed tasks without decision buttons", async () => {
+    boot({
+      "/api/v1/guardian/approvals": {
+        items: [{ id: "ap2", actor: "agent:research", tool: "web_read", summary: "Analyze data", risk: "R1", reason: "", status: "approved", expires_at: 0 }],
+      },
+    });
+    const row = (await screen.findByText("Analyze data")).closest(".vx-task");
+    expect(row).toHaveAttribute("data-done", "true");
+    expect(row?.querySelector(".vx-check")).toHaveAttribute("data-on", "true");
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Notifications (0)" })).toBeInTheDocument();
   });
 
   it("flags a tampered audit chain", async () => {
     boot({ "/api/v1/system/status": { ...status, guardian: { ...status.guardian, audit_ok: false } } });
     await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("Degraded"));
-    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
     expect(await screen.findByText(/TAMPERED/)).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Core state: alert" })).toBeInTheDocument();
   });

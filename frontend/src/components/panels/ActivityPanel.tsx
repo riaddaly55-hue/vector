@@ -2,7 +2,8 @@ import { useI18n } from "../../i18n/I18n";
 import { MoreButton, Panel } from "./Panel";
 
 const BOX = { left: 167, top: 307, width: 335, height: 131 };
-export const ACTIVITY_SAMPLES = 30;
+// The reference shows 29 bars (x 204-477, 9.75 px pitch, bottom at y 405, 35 px tall at the peak).
+export const ACTIVITY_SAMPLES = 29;
 
 /** CPU utilisation history (one bar per status sample, newest on the right). */
 export function ActivityPanel({ samples }: { samples: (number | null)[] }) {

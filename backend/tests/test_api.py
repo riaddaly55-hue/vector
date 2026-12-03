@@ -78,6 +78,11 @@ def test_approval_resolution_via_api(
         f"/api/v1/guardian/approvals/{decision.approval_id}", json={"approve": True}, headers=auth
     )
     assert r.status_code == 200 and r.json()["status"] == "approved"
+    # approved-but-unused requests leave the pending list, but stay visible on request
+    assert client.get("/api/v1/guardian/approvals", headers=auth).json()["items"] == []
+    listed = client.get("/api/v1/guardian/approvals?include=approved", headers=auth).json()["items"]
+    assert [(i["id"], i["status"]) for i in listed] == [(decision.approval_id, "approved")]
+    assert client.get("/api/v1/guardian/approvals?include=all", headers=auth).status_code == 422
     again = client.post(
         f"/api/v1/guardian/approvals/{decision.approval_id}", json={"approve": True}, headers=auth
     )

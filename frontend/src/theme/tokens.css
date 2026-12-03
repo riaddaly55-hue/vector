@@ -20,4 +20,26 @@
   --vx-radius: 14px;
   --vx-font: "Inter", "Noto Sans Arabic", "Segoe UI", system-ui, sans-serif;
   --vx-font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  /* Typography: one style per text role, measured on the reference with
+     scripts/visual_qa/fit_type.cjs (Inter; joint fit per role, reference softness sigma 0.62 px).
+     Format: weight size/line-height, plus tracking. Where the shape fit and the measured ink
+     amount disagreed (dock, ring value, system values, status), the weight follows the ink
+     amount, because correlation is blind to brightness. */
+  --vx-t-wordmark: 600 26.13px/32px var(--vx-font);    --vx-ls-wordmark: 0.195em;
+  --vx-t-profile: 500 14.23px/22px var(--vx-font);     --vx-ls-profile: -0.03em;
+  --vx-t-status: 500 14.08px/22px var(--vx-font);      --vx-ls-status: -0.03em;
+  --vx-t-date: 500 13.96px/22px var(--vx-font);        --vx-ls-date: -0.026em;
+  --vx-t-clock: 500 18.5px/22px var(--vx-font);        --vx-ls-clock: 0.02em;
+  --vx-t-title: 500 15.68px/23px var(--vx-font);       --vx-ls-title: 0.027em;
+  --vx-t-ring-value: 500 15.5px/20px var(--vx-font);   --vx-ls-ring-value: 0em;
+  --vx-t-ring-label: 600 8.87px/11px var(--vx-font);   --vx-ls-ring-label: -0.055em;
+  --vx-t-sys-label: 500 13.29px/20px var(--vx-font);   --vx-ls-sys-label: -0.025em;
+  --vx-t-sys-value: 400 12.5px/20px var(--vx-font);    --vx-ls-sys-value: 0em;
+  --vx-t-module-name: 500 13.82px/20px var(--vx-font); --vx-ls-module-name: 0em;
+  --vx-t-module-state: 500 11.59px/16px var(--vx-font); --vx-ls-module-state: -0.05em;
+  --vx-t-intel-state: 400 15.3px/22px var(--vx-font);  --vx-ls-intel-state: -0.014em;
+  --vx-t-task: 500 14.6px/20px var(--vx-font);         --vx-ls-task: -0.024em;
+  --vx-t-placeholder: 400 20px/40px var(--vx-font);    --vx-ls-placeholder: -0.025em;
+  --vx-t-dock: 500 12.91px/24px var(--vx-font);        --vx-ls-dock: 0.012em;
 }

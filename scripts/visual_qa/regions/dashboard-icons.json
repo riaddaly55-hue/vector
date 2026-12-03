@@ -1,0 +1,242 @@
+[
+{
+"id": "rail",
+"icon": "IconHome",
+"box": [
+80,
+140,
+117,
+175
+]
+},
+{
+"id": "rail",
+"icon": "IconLayers",
+"box": [
+68,
+211,
+105,
+247
+]
+},
+{
+"id": "rail",
+"icon": "IconNodes",
+"box": [
+59,
+283,
+95,
+317
+]
+},
+{
+"id": "rail",
+"icon": "IconTerminal",
+"box": [
+57,
+354,
+92,
+384
+]
+},
+{
+"id": "rail",
+"icon": "IconFolder",
+"box": [
+58,
+423,
+94,
+454
+]
+},
+{
+"id": "rail",
+"icon": "IconDatabase",
+"box": [
+67,
+491,
+101,
+526
+]
+},
+{
+"id": "rail",
+"icon": "IconBrain",
+"box": [
+79,
+561,
+116,
+597
+]
+},
+{
+"id": "top",
+"icon": "IconHierarchy",
+"box": [
+1096,
+20,
+1131,
+54
+]
+},
+{
+"id": "top",
+"icon": "IconCube",
+"box": [
+1148,
+20,
+1181,
+53
+]
+},
+{
+"id": "top",
+"icon": "IconBell",
+"box": [
+1199,
+20,
+1232,
+53
+]
+},
+{
+"id": "top",
+"icon": "IconGear",
+"box": [
+1249,
+20,
+1283,
+54
+]
+},
+{
+"id": "dock",
+"icon": "IconGrid",
+"box": [
+259,
+833,
+291,
+866
+]
+},
+{
+"id": "dock",
+"icon": "IconLayers",
+"box": [
+447,
+833,
+480,
+867
+]
+},
+{
+"id": "dock",
+"icon": "IconFolder",
+"box": [
+657,
+834,
+692,
+865
+]
+},
+{
+"id": "dock",
+"icon": "IconAgents",
+"box": [
+864,
+833,
+899,
+866
+]
+},
+{
+"id": "dock",
+"icon": "IconTerminal",
+"box": [
+1061,
+836,
+1095,
+863
+]
+},
+{
+"id": "dock",
+"icon": "IconDatabase",
+"box": [
+1248,
+833,
+1279,
+867
+]
+},
+{
+"id": "module",
+"icon": "IconBox",
+"box": [
+190,
+507,
+219,
+535
+]
+},
+{
+"id": "module",
+"icon": "IconEye",
+"box": [
+189,
+544,
+219,
+566
+]
+},
+{
+"id": "module",
+"icon": "IconTools",
+"box": [
+190,
+576,
+218,
+602
+]
+},
+{
+"id": "module",
+"icon": "IconLayers",
+"box": [
+190,
+609,
+218,
+635
+]
+},
+{
+"id": "mic",
+"icon": "IconMic",
+"box": [
+396,
+723,
+432,
+762
+]
+},
+{
+"id": "send",
+"icon": "IconSend",
+"box": [
+1194,
+727,
+1226,
+759
+]
+},
+{
+"id": "expand",
+"icon": "IconExpand",
+"box": [
+1522,
+479,
+1545,
+501
+]
+}
+]

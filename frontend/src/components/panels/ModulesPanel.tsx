@@ -2,12 +2,13 @@ import { useState, type ComponentType } from "react";
 import type { CapabilitiesResponse, Maturity } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
+import { ICON } from "../../theme/tokens";
 import { IconBox, IconEye, IconLayers, IconTools } from "../icons";
 import { MoreButton, Panel } from "./Panel";
 
 const BOX = { left: 167, top: 459, width: 335, height: 188 };
 
-const MODULES: { id: string; key: MessageKey; Icon: ComponentType<{ size?: number }> }[] = [
+const MODULES: { id: string; key: MessageKey; Icon: ComponentType<{ size?: number; strokeWidth?: number }> }[] = [
   { id: "core.reasoning", key: "module.reasoning", Icon: IconBox },
   { id: "tools.vision", key: "module.vision", Icon: IconEye },
   { id: "tools.registry", key: "module.tools", Icon: IconTools },
@@ -38,7 +39,7 @@ export function ModulesPanel({ data, onMore }: { data: CapabilitiesResponse | nu
                 onClick={() => setSelected(id)}
                 title={cap ? `${cap.name} · ${cap.maturity} · ${t("phase")} ${cap.phase}` : undefined}
               >
-                <Icon size={20} />
+                <Icon size={ICON.module.size} strokeWidth={ICON.module.stroke} />
                 <span className="vx-module-name">{t(key)}</span>
                 <span className="vx-module-state" data-built={cap ? maturityKey(cap.maturity) === "modules.built" : false}>
                   {t(maturityKey(cap?.maturity))}
