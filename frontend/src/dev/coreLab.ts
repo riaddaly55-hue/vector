@@ -98,8 +98,8 @@ declare global {
   interface Window {
     lab: {
       setReference(values: number[]): void;
-      evaluate(vectors: number[][], shade?: number[], shell?: number[]): { luma: number; grad: number; coarse: number; score: number; mean: number }[];
-      show(vector: number[], shade?: number[], shell?: number[]): void;
+      evaluate(vectors: number[][], look?: number[]): { luma: number; grad: number; coarse: number; score: number; mean: number }[];
+      show(vector: number[], look?: number[]): void;
     };
   }
 }
@@ -111,9 +111,8 @@ window.lab = {
     refGrad = grad(refBlur);
     refCoarse = blur(refBlur, 10);
   },
-  evaluate(vectors, shade, shell) {
-    if (shade) orb.silk.setShade(shade as [number, number, number, number]);
-    if (shell) orb.shell.value = shell as [number, number];
+  evaluate(vectors, look) {
+    if (look) orb.setLook(look);
     return vectors.map((v) => {
       orb.silk.setParams(fromVector(v));
       renderer.render(scene, camera);
@@ -126,9 +125,8 @@ window.lab = {
       return { luma: l, grad: g, coarse: c, score: 0.35 * l + 0.4 * g + 0.25 * c, mean: m / n };
     });
   },
-  show(vector, shade, shell) {
-    if (shade) orb.silk.setShade(shade as [number, number, number, number]);
-    if (shell) orb.shell.value = shell as [number, number];
+  show(vector, look) {
+    if (look) orb.setLook(look);
     orb.silk.setParams(fromVector(vector));
     renderer.render(scene, camera);
   },

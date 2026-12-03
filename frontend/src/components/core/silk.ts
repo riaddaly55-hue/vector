@@ -109,6 +109,7 @@ const SILK_FRAG = /* glsl */ `
   uniform vec3 uEdge;
   uniform float uGlow;
   uniform vec4 uShade;  // fresnel gain, fresnel power, edge gain, stipple gain
+  uniform vec4 uShade2; // halo gain (soft bloom around folds), stipple rows along u, along v, -
   varying vec3 vPos;
   varying vec3 vNormal;
   varying vec3 vView;
@@ -117,10 +118,11 @@ const SILK_FRAG = /* glsl */ `
     float facing = abs(dot(normalize(vNormal), vView));
     float fres = pow(1.0 - facing, uShade.y);
     float edge = exp(-pow(min(vUv.y, 1.0 - vUv.y) / 0.012, 2.0));     // cloth meets the shell
-    vec2 g = fract(vec2(vUv.x * 520.0, vUv.y * 60.0)) - 0.5;            // stipple rows
+    vec2 g = fract(vec2(vUv.x * uShade2.y, vUv.y * uShade2.z)) - 0.5;   // stipple rows
     float dots = smoothstep(0.26, 0.06, length(g)) * (0.35 + 0.65 * (1.0 - facing));
     float depth = 0.5 + 0.5 * smoothstep(-1.0, 0.7, vPos.z);
-    float a = (fres * uShade.x + edge * uShade.z + dots * uShade.w + 0.006) * uGlow * depth;
+    float halo = pow(1.0 - facing, uShade.y * 0.35);                    // wide, soft part of the fold glow
+    float a = (fres * uShade.x + halo * uShade2.x + edge * uShade.z + dots * uShade.w + 0.006) * uGlow * depth;
     vec3 col = mix(uColor, uEdge, clamp(fres * 1.5 + edge, 0.0, 1.0));
     gl_FragColor = vec4(col * a, a);
   }
@@ -128,8 +130,16 @@ const SILK_FRAG = /* glsl */ `
 
 // Shading fitted with fit_shade.cjs: fresnel gain, fresnel power, edge gain, stipple gain.
 export const DEFAULT_SHADE: [number, number, number, number] = [0.9, 2.6, 0.5, 0.22];
-// Glass shell: rim gain, body gain (fitted with the shading).
-export const FITTED_SHELL: [number, number] = [1.1, 0.07];
+// Halo gain, stipple density along u and along v.
+export const DEFAULT_SHADE2: [number, number, number] = [0, 520, 60];
+// Glass shell: rim gain, body gain, rim power, inner glow gain (fitted with the shading).
+export const FITTED_SHELL: [number, number, number, number] = [1.1, 0.07, 5, 0];
+// Surface point cloud gain.
+export const FITTED_POINTS = 1;
+
+/** Complete material state of the orb (12 numbers), fitted by fit_shade.cjs. */
+export type Look = number[];
+export const lookOf = (): Look => [...DEFAULT_SHADE, ...DEFAULT_SHADE2, ...FITTED_SHELL, FITTED_POINTS];
 
 function eulerMatrix(e: [number, number, number]): Matrix3 {
   return new Matrix3().setFromMatrix4(new Matrix4().makeRotationFromEuler(new Euler(e[0], e[1], e[2])));
@@ -138,7 +148,7 @@ function eulerMatrix(e: [number, number, number]): Matrix3 {
 export interface Silk {
   group: Group;
   setParams(params: SilkParams): void;
-  setShade(shade: [number, number, number, number]): void;
+  setShade(shade: number[]): void;
   dispose(): void;
 }
 
@@ -150,6 +160,7 @@ export function createSilk(
   const group = new Group();
   const geo = new PlaneGeometry(1, 1, segments.u, segments.v);
   const shade = { value: [...DEFAULT_SHADE] as number[] };
+  const shade2 = { value: [...DEFAULT_SHADE2, 0] as number[] };
   const mats: ShaderMaterial[] = [];
   const build = (p: SilkParams) => {
     while (mats.length < p.length) {
@@ -159,6 +170,7 @@ export function createSilk(
         uniforms: {
           ...shared,
           uShade: shade,
+          uShade2: shade2,
           uA: { value: new Matrix3() },
           uB: { value: new Matrix3() },
           uAP: { value: [0, 0, 2, 0] },
@@ -190,7 +202,8 @@ export function createSilk(
     group,
     setParams: build,
     setShade(s) {
-      shade.value = [...s];
+      shade.value = s.slice(0, 4);
+      if (s.length >= 7) shade2.value = [...s.slice(4, 7), 0];
     },
     dispose() {
       geo.dispose();

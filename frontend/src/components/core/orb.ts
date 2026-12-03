@@ -1,7 +1,7 @@
 /** The orb: glass shell, stippled surface points and the silk sheets. */
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Group, Mesh, Points, ShaderMaterial, SphereGeometry } from "three";
 import type { IUniform } from "three";
-import { createSilk, FITTED_SHELL, FITTED_SILK, type Silk } from "./silk";
+import { createSilk, FITTED_POINTS, FITTED_SHELL, FITTED_SILK, type Look, type Silk } from "./silk";
 
 export const SHELL_VERT = /* glsl */ `
   varying vec3 vNormal;
@@ -20,15 +20,16 @@ const SHELL_FRAG = /* glsl */ `
   uniform vec3 uColor;
   uniform vec3 uEdge;
   uniform float uGlow;
-  uniform vec2 uShell;   // rim gain, body gain
+  uniform vec4 uShell;   // rim gain, body gain, rim power, inner glow
   varying vec3 vNormal;
   varying vec3 vView;
   varying vec3 vPos;
   void main() {
     float f = 1.0 - abs(dot(normalize(vNormal), vView));
-    float rim = pow(f, 5.0);
+    float rim = pow(f, uShell.z);
     float lower = 0.65 + 0.55 * smoothstep(0.3, -0.9, vPos.y - vPos.x * 0.4);  // lower-left is brightest
-    float a = (rim * uShell.x + pow(f, 1.5) * uShell.y) * uGlow * lower;
+    float inner = pow(1.0 - f, 2.0);                                    // light held inside the glass
+    float a = (rim * uShell.x + pow(f, 1.5) * uShell.y + inner * uShell.w) * uGlow * lower;
     vec3 col = mix(uColor, uEdge, rim);
     gl_FragColor = vec4(col * a, a);
   }
@@ -79,7 +80,8 @@ function fibonacciSphere(n: number, radius: number): { pos: Float32Array; seed: 
 export interface Orb {
   group: Group;
   silk: Silk;
-  shell: { value: [number, number] };
+  /** Apply a complete material state (see `Look`). */
+  setLook(look: Look): void;
   dispose(): void;
 }
 
@@ -88,7 +90,8 @@ export function buildOrb(shared: Record<string, IUniform>, opts: { low: boolean;
   const silk = createSilk(shared, FITTED_SILK, opts.low ? { u: 220, v: 32 } : { u: 420, v: 56 });
   group.add(silk.group);
 
-  const shell = { value: [...FITTED_SHELL] as [number, number] };
+  const shell = { value: [...FITTED_SHELL] as number[] };
+  const pointGain = { value: FITTED_POINTS };
   const shellGeo = new SphereGeometry(1.0, 96, 64);
   const shellMat = new ShaderMaterial({
     vertexShader: SHELL_VERT,
@@ -106,8 +109,8 @@ export function buildOrb(shared: Record<string, IUniform>, opts: { low: boolean;
   pointGeo.setAttribute("aSeed", new BufferAttribute(seed, 1));
   const pointMat = new ShaderMaterial({
     vertexShader: POINT_VERT,
-    fragmentShader: POINT_FRAG,
-    uniforms: { ...shared, uSize: { value: 1.4 }, uPixelRatio: { value: opts.pixelRatio } },
+    fragmentShader: POINT_FRAG.replace("uniform float uGlow;", "uniform float uGlow;\n  uniform float uPointGain;").replace("* uGlow;", "* uGlow * uPointGain;"),
+    uniforms: { ...shared, uSize: { value: 1.4 }, uPixelRatio: { value: opts.pixelRatio }, uPointGain: pointGain },
     transparent: true,
     depthWrite: false,
     blending: AdditiveBlending,
@@ -117,7 +120,11 @@ export function buildOrb(shared: Record<string, IUniform>, opts: { low: boolean;
   return {
     group,
     silk,
-    shell,
+    setLook(look) {
+      silk.setShade(look.slice(0, 7));
+      shell.value = look.slice(7, 11);
+      pointGain.value = look[11] ?? FITTED_POINTS;
+    },
     dispose() {
       silk.dispose();
       for (const d of [shellGeo, shellMat, pointGeo, pointMat]) d.dispose();

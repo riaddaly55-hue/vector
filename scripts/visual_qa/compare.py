@@ -4,6 +4,10 @@ Outputs side-by-side, 50 % overlay and diff heat-map images plus a JSON report w
 per-region mean absolute error (0-255, lower is better) and a gradient-structure
 similarity (0-1, higher is better) that is less sensitive to small colour shifts.
 
+Energy Core split: "core_geometry" = gradient-structure inside the orb disc (where folds,
+cusps and edges sit); "core_material" = blurred luminance correlation (light distribution),
+brightness ratio, contrast ratio and fine-detail ratio (stipple / sparkle energy, 1.0 = same).
+
 Grouped results: "core" (orb disc), "pedestal", "lighting" (every stage pixel outside the
 panels, orb and pedestal: beams, haze, floor, reflections) and "layout" (area-weighted over
 the panel regions). Also writes a core close-up strip: reference | live | overlay | heat-map.
@@ -71,6 +75,22 @@ def masked(ref, shot, m):
             "structure": round(float((ga * gb).sum() / d) if d > 0 else 0.0, 3),
             "mean_luma_ref": round(float(ref.mean(2)[m].mean()), 1), "mean_luma_shot": round(float(shot.mean(2)[m].mean()), 1)}
 
+def core_split(ref, shot, m):
+    a, b = ref.mean(2), shot.mean(2)
+    ba, bb = blur(a, 2), blur(b, 2)
+    x, y = ba[m] - ba[m].mean(), bb[m] - bb[m].mean()
+    luma_corr = float((x * y).sum() / np.sqrt((x * x).sum() * (y * y).sum()))
+    fine = lambda g: float(np.abs(g - blur(g, 1))[m].mean())
+    return {
+        "core_geometry": {"structure": masked(ref, shot, m)["structure"]},
+        "core_material": {
+            "luma_corr": round(luma_corr, 3),
+            "brightness_ratio": round(float(b[m].mean() / a[m].mean()), 3),
+            "contrast_ratio": round(float(b[m].std() / a[m].std()), 3),
+            "fine_detail_ratio": round(fine(b) / fine(a), 3),
+        },
+    }
+
 def heatmap(diff):
     heat = np.clip(diff * 3, 0, 255).astype(np.uint8)
     return np.stack([heat, (heat * 0.4).astype(np.uint8), 255 - heat], 2)
@@ -83,7 +103,9 @@ def main(ref_p, shot_p, prefix):
         r, s = ref[y0:y1, x0:x1], shot[y0:y1, x0:x1]
         report["regions"][k] = {"mae": round(float(np.abs(r - s).mean()), 2), "structure": round(structure(r, s), 3),
                                  "mean_luma_ref": round(float(r.mean()), 1), "mean_luma_shot": round(float(s.mean()), 1)}
-    report["groups"] = {k: masked(ref, shot, m) for k, m in masks().items()}
+    ms = masks()
+    report["groups"] = {k: masked(ref, shot, m) for k, m in ms.items()}
+    report["groups"].update(core_split(ref, shot, ms["core"]))
     areas = {k: (REGIONS[k][2] - REGIONS[k][0]) * (REGIONS[k][3] - REGIONS[k][1]) for k in LAYOUT}
     tot = sum(areas.values())
     report["groups"]["layout"] = {m: round(sum(report["regions"][k][m] * areas[k] for k in LAYOUT) / tot, 3) for m in ("mae", "structure")}

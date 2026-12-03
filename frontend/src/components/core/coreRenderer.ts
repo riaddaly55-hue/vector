@@ -55,6 +55,8 @@ export function createCoreRenderer(
     still?: number;
     /** Render only this sub-rectangle of the stage (stage px); used by the dev gallery. */
     window?: { x: number; y: number; w: number; h: number };
+    /** Called after each drawn frame with its CPU-side render time (ms); used by the perf probe. */
+    onFrame?: (ms: number) => void;
   },
 ): CoreRenderer {
   const { tier } = opts;
@@ -124,7 +126,12 @@ export function createCoreRenderer(
     // The orb sways around its fitted rest pose instead of spinning away from it.
     orbRoot.rotation.set(Math.sin(t * 0.17) * current.sway * 0.4, Math.sin(t * 0.23) * current.sway, 0);
     motifs.update(dt, t, target.motif, k);
+    const t0 = opts.onFrame ? performance.now() : 0;
     renderer.render(scene, camera);
+    if (opts.onFrame) {
+      renderer.getContext().finish(); // include GPU work so tiers are comparable
+      opts.onFrame(performance.now() - t0);
+    }
   };
 
   const frame = (now: number) => {
