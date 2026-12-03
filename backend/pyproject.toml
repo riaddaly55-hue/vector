@@ -1,0 +1,91 @@
+[project]
+name = "vector-platform"
+version = "0.1.0.dev1"
+description = "V.E.C.T.O.R. — Visionary Engine for Computational Theory, Operations & Research (backend)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+# Kept deliberately small: every dependency costs RAM on the 4 GB reference Chromebook.
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.30,<1.0",
+    "wsproto>=1.2,<2.0",  # pure-Python WebSocket protocol; lighter than uvicorn[standard]
+    "pydantic>=2.8,<3.0",
+    "pydantic-settings>=2.4,<3.0",
+    "pyyaml>=6.0,<7.0",
+]
+
+[project.scripts]
+vector = "vector.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=5.0",
+    "httpx>=0.27",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "types-PyYAML>=6.0",
+    "import-linter>=2.1",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vector"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "ASYNC"]
+ignore = ["S101", "RUF001", "RUF002", "RUF003"]  # asserts are fine in tests; production code raises explicit errors
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S104", "S105", "S106", "S108", "E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["vector"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+filterwarnings = ["error::DeprecationWarning:vector.*"]
+
+[tool.coverage.run]
+source = ["vector"]
+branch = true
+
+[tool.importlinter]
+root_package = "vector"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture (dependencies point down only)"
+type = "layers"
+layers = [
+    "vector.cli : vector.doctor",
+    "vector.api",
+    "vector.guardian",
+    "vector.kernel",
+]
+
+[[tool.importlinter.contracts]]
+name = "Kernel is independent of every higher layer"
+type = "forbidden"
+source_modules = ["vector.kernel"]
+forbidden_modules = ["vector.guardian", "vector.api", "vector.cli", "fastapi", "uvicorn"]
+
+[[tool.importlinter.contracts]]
+name = "Guardian does not depend on the web layer"
+type = "forbidden"
+source_modules = ["vector.guardian"]
+forbidden_modules = ["vector.api", "vector.cli", "fastapi", "uvicorn"]

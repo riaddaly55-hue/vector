@@ -1,0 +1,25 @@
+/* Design tokens derived from the V.E.C.T.O.R. HUD reference. ThemeManager (Phase 02)
+   overrides these custom properties; components must only use tokens. */
+:root {
+  --vx-bg: #020507;
+  --vx-bg-elevated: rgba(10, 22, 28, 0.72);
+  --vx-panel-border: rgba(94, 234, 255, 0.18);
+  --vx-panel-border-strong: rgba(94, 234, 255, 0.55);
+  --vx-accent: #5eeaff;
+  --vx-accent-2: #2f8cff;
+  --vx-accent-glow: rgba(94, 234, 255, 0.35);
+  --vx-text: #e6f7fb;
+  --vx-text-dim: #8aa4ad;
+  --vx-ok: #36e7a0;
+  --vx-warn: #ffc857;
+  --vx-danger: #ff4d5e;
+  --vx-radius: 14px;
+  --vx-gap: 16px;
+  --vx-font: "Inter", "Segoe UI", "Noto Sans Arabic", "Noto Sans", system-ui, sans-serif;
+  --vx-font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
+  --vx-blur: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --vx-motion: 0; }
+}

@@ -1,0 +1,4 @@
+# Run from external storage. data_dir must be supplied (VECTOR_DATA_DIR) and point at
+# a natively mounted drive; do not run the live database over the Crostini USB share.
+environment: production
+max_heavy_jobs: 1

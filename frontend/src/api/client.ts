@@ -1,0 +1,95 @@
+/**
+ * Minimal API client for the V.E.C.T.O.R. gateway.
+ *
+ * The API token arrives once as a URL fragment (#token=...) printed by `vector serve`.
+ * It is moved into sessionStorage and the fragment is scrubbed from the address bar.
+ */
+
+const TOKEN_KEY = "vector.token";
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,}$/;
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export function captureTokenFromLocation(loc: Location = window.location): string | null {
+  const params = new URLSearchParams(loc.hash.replace(/^#/, ""));
+  const token = params.get("token");
+  if (token && TOKEN_PATTERN.test(token)) {
+    sessionStorage.setItem(TOKEN_KEY, token);
+    window.history.replaceState(null, "", loc.pathname + loc.search);
+    return token;
+  }
+  return getToken();
+}
+
+export function getToken(): string | null {
+  const token = sessionStorage.getItem(TOKEN_KEY);
+  return token && TOKEN_PATTERN.test(token) ? token : null;
+}
+
+export function clearToken(): void {
+  sessionStorage.removeItem(TOKEN_KEY);
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (init.body) headers.set("Content-Type", "application/json");
+  const res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "omit" });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      detail = ((await res.json()) as { detail?: string }).detail ?? detail;
+    } catch {
+      /* non-JSON error body */
+    }
+    if (res.status === 401) clearToken();
+    throw new ApiError(res.status, detail);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>(path),
+  post: <T>(path: string, body: unknown) =>
+    request<T>(path, { method: "POST", body: JSON.stringify(body) }),
+};
+
+export function openEventStream(onEvent: (raw: string) => void, topic = "*"): () => void {
+  const token = getToken();
+  if (!token) return () => undefined;
+  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+  const url = `${scheme}://${window.location.host}/api/v1/events?topic=${encodeURIComponent(topic)}`;
+  let closed = false;
+  let socket: WebSocket | null = null;
+  let retry = 1000;
+
+  const connect = () => {
+    // Token travels as a subprotocol so it never appears in URLs or server logs.
+    socket = new WebSocket(url, ["vector.v1", `token.${token}`]);
+    socket.onmessage = (msg) => onEvent(String(msg.data));
+    socket.onopen = () => {
+      retry = 1000;
+    };
+    socket.onclose = () => {
+      if (!closed) {
+        setTimeout(connect, retry);
+        retry = Math.min(retry * 2, 30000);
+      }
+    };
+  };
+  connect();
+  return () => {
+    closed = true;
+    socket?.close();
+  };
+}

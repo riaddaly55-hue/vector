@@ -1,0 +1,133 @@
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from vector.api.app import AppContext, create_app
+from vector.api.auth import load_or_create_token, token_file_is_private, tokens_match
+from vector.guardian import ActionRequest, Actor, ActorKind, CapabilityRequest
+from vector.kernel.config import Settings
+
+WS = "ws://127.0.0.1:8765/api/v1/events"
+
+
+def test_health_is_public(client: TestClient) -> None:
+    r = client.get("/api/v1/health")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert "default-src 'self'" in r.headers["content-security-policy"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/system/status",
+        "/api/v1/capabilities",
+        "/api/v1/guardian/audit",
+        "/api/v1/guardian/audit/verify",
+        "/api/v1/guardian/approvals",
+    ],
+)
+def test_private_endpoints_require_token(
+    client: TestClient, auth: dict[str, str], path: str
+) -> None:
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get(path, headers=auth).status_code == 200
+
+
+def test_status_payload(client: TestClient, auth: dict[str, str]) -> None:
+    body = client.get("/api/v1/system/status", headers=auth).json()
+    assert body["profile"] == "test"
+    assert body["guardian"]["audit_ok"] is True
+    assert body["guardian"]["audit_records"] >= 1  # startup record
+    assert "mem_total_mb" in body["hardware"]
+
+
+def test_capabilities_payload(client: TestClient, auth: dict[str, str]) -> None:
+    body = client.get("/api/v1/capabilities", headers=auth).json()
+    ids = {c["id"] for c in body["items"]}
+    assert "guardian.policy" in ids and body["labels"]["M3"] == "Implementation completed"
+
+
+def test_dns_rebinding_host_rejected(settings: Settings, ctx: AppContext) -> None:
+    with TestClient(create_app(settings, ctx), base_url="http://evil.example:8765") as c:
+        assert c.get("/api/v1/health").status_code == 403
+
+
+def test_cross_origin_rejected(client: TestClient, auth: dict[str, str]) -> None:
+    r = client.get("/api/v1/system/status", headers={**auth, "Origin": "https://evil.example"})
+    assert r.status_code == 403
+    ok = client.get("/api/v1/health", headers={"Origin": "http://localhost:8765"})
+    assert ok.status_code == 200
+
+
+def test_approval_resolution_via_api(
+    client: TestClient, auth: dict[str, str], ctx: AppContext
+) -> None:
+    agent = Actor(ActorKind.AGENT, "research")
+    request = ActionRequest(tool="web_read", capabilities=(CapabilityRequest(name="net.fetch"),))
+    decision = ctx.guardian.authorize(agent, request)
+    items = client.get("/api/v1/guardian/approvals", headers=auth).json()["items"]
+    assert [i["id"] for i in items] == [decision.approval_id]
+    r = client.post(
+        f"/api/v1/guardian/approvals/{decision.approval_id}", json={"approve": True}, headers=auth
+    )
+    assert r.status_code == 200 and r.json()["status"] == "approved"
+    again = client.post(
+        f"/api/v1/guardian/approvals/{decision.approval_id}", json={"approve": True}, headers=auth
+    )
+    assert again.status_code == 403
+    assert (
+        client.post(
+            "/api/v1/guardian/approvals/missing", json={"approve": True}, headers=auth
+        ).status_code
+        == 404
+    )
+    assert client.get("/api/v1/guardian/audit/verify", headers=auth).json()["ok"] is True
+
+
+def test_websocket_requires_token_subprotocol(client: TestClient, ctx: AppContext) -> None:
+    for protocols in ([], ["vector.v1", "token.wrong"], [f"token.{ctx.token}"]):
+        with (
+            pytest.raises(WebSocketDisconnect) as exc,
+            client.websocket_connect(WS, subprotocols=protocols) as ws,
+        ):
+            ws.receive_text()
+        assert exc.value.reason == "invalid token"
+    with client.websocket_connect(WS, subprotocols=["vector.v1", f"token.{ctx.token}"]) as ws:
+        first = json.loads(ws.receive_text())
+        assert first["topic"] == "core.state"
+        ctx.bus.emit("test.ping", {"n": 1})
+        assert json.loads(ws.receive_text())["topic"] == "test.ping"
+
+
+def test_websocket_bad_host_rejected(client: TestClient, ctx: AppContext) -> None:
+    with (
+        pytest.raises(WebSocketDisconnect) as exc,
+        client.websocket_connect(
+            "ws://evil.example:8765/api/v1/events", subprotocols=["vector.v1", f"token.{ctx.token}"]
+        ) as ws,
+    ):
+        ws.receive_text()
+    assert exc.value.reason == "host not allowed"
+
+
+def test_token_file_private_and_stable(tmp_path: Path) -> None:
+    t1 = load_or_create_token(tmp_path)
+    assert len(t1) >= 32 and token_file_is_private(tmp_path)
+    assert load_or_create_token(tmp_path) == t1
+    assert tokens_match(t1, t1) and not tokens_match(None, t1) and not tokens_match("x", t1)
+
+
+def test_static_hud_served_when_built(tmp_path: Path, settings: Settings, ctx: AppContext) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><title>HUD</title>")
+    s = settings.model_copy(update={"frontend_dist": dist})
+    with TestClient(create_app(s, ctx), base_url="http://127.0.0.1:8765") as c:
+        r = c.get("/")
+        assert r.status_code == 200 and "HUD" in r.text
+        assert c.get("/api/v1/health").status_code == 200

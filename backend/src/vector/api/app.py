@@ -1,0 +1,201 @@
+"""FastAPI application factory."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.websockets import WebSocketDisconnect
+
+from vector import __version__
+from vector.api.auth import load_or_create_token, tokens_match
+from vector.api.security import GatewaySecurityMiddleware
+from vector.guardian import USER, AuditLog, Guardian, PermissionDenied
+from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
+from vector.kernel.config import Settings
+from vector.kernel.events import EventBus
+from vector.kernel.hardware import detect
+
+log = logging.getLogger(__name__)
+
+API = "/api/v1"
+WS_PROTOCOL = "vector.v1"
+
+
+@dataclass
+class AppContext:
+    settings: Settings
+    bus: EventBus
+    guardian: Guardian
+    capabilities: CapabilityRegistry
+    token: str
+    started_at: float
+
+
+def get_ctx(request: Request) -> AppContext:
+    ctx: AppContext = request.app.state.ctx
+    return ctx
+
+
+Ctx = Annotated[AppContext, Depends(get_ctx)]
+
+
+def require_token(request: Request, ctx: Ctx) -> None:
+    header = request.headers.get("authorization", "")
+    scheme, _, supplied = header.partition(" ")
+    if scheme.lower() != "bearer" or not tokens_match(supplied.strip(), ctx.token):
+        raise HTTPException(status_code=401, detail="missing or invalid API token")
+
+
+class ResolveBody(BaseModel):
+    approve: bool
+
+
+def build_context(settings: Settings) -> AppContext:
+    settings.ensure_directories()
+    bus = EventBus()
+    audit = AuditLog(settings.data_dir / "audit.db")
+    guardian = Guardian(
+        audit, bus, settings.resolved_workspace_roots, settings.approval_ttl_seconds
+    )
+    return AppContext(
+        settings=settings,
+        bus=bus,
+        guardian=guardian,
+        capabilities=CapabilityRegistry.load(),
+        token=load_or_create_token(settings.data_dir),
+        started_at=time.time(),
+    )
+
+
+def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
+    ctx = ctx or build_context(settings)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        ctx.guardian.audit.append("system:gateway", "startup", "ok", {"version": __version__})
+        ctx.bus.emit("core.state", {"state": "idle"}, "gateway")
+        yield
+        ctx.guardian.audit.append("system:gateway", "shutdown", "ok", {})
+
+    app = FastAPI(
+        title="V.E.C.T.O.R.",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=f"{API}/docs" if settings.environment != "production" else None,
+        redoc_url=None,
+        openapi_url=f"{API}/openapi.json" if settings.environment != "production" else None,
+    )
+    app.state.ctx = ctx
+    app.add_middleware(
+        GatewaySecurityMiddleware,
+        allowed_hosts=settings.allowed_hosts,
+        allowed_origins=settings.allowed_origins,
+    )
+
+    @app.exception_handler(PermissionDenied)
+    async def _denied(_: Request, exc: PermissionDenied) -> JSONResponse:
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+    public = APIRouter(prefix=API)
+    private = APIRouter(prefix=API, dependencies=[Depends(require_token)])
+
+    @public.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    @private.get("/system/status")
+    def system_status(c: Ctx) -> dict[str, Any]:
+        hw = detect(c.settings.data_dir)
+        audit = c.guardian.audit.verify()
+        return {
+            "version": __version__,
+            "profile": c.settings.profile,
+            "environment": c.settings.environment,
+            "uptime_s": round(time.time() - c.started_at, 1),
+            "hardware": hw.to_dict(),
+            "guardian": {
+                "audit_ok": audit.ok,
+                "audit_records": audit.records,
+                "pending_approvals": len(c.guardian.pending()),
+            },
+            "events": {"subscribers": c.bus.subscriber_count},
+            "capabilities": c.capabilities.summary(),
+        }
+
+    @private.get("/capabilities")
+    def capabilities(c: Ctx) -> dict[str, Any]:
+        return {
+            "labels": {m.value: label for m, label in MATURITY_LABELS.items()},
+            "items": [cap.model_dump(mode="json") for cap in c.capabilities.all()],
+        }
+
+    @private.get("/guardian/audit")
+    def audit_recent(c: Ctx, limit: Annotated[int, Query(ge=1, le=500)] = 50) -> dict[str, Any]:
+        return {"items": [r.__dict__ for r in c.guardian.audit.recent(limit)]}
+
+    @private.get("/guardian/audit/verify")
+    def audit_verify(c: Ctx) -> dict[str, Any]:
+        return c.guardian.audit.verify().__dict__
+
+    @private.get("/guardian/approvals")
+    def approvals(c: Ctx) -> dict[str, Any]:
+        return {"items": [a.to_dict() for a in c.guardian.pending()]}
+
+    @private.post("/guardian/approvals/{approval_id}")
+    def resolve(approval_id: str, body: ResolveBody, c: Ctx) -> dict[str, Any]:
+        # Holding the local API token is what identifies the human user.
+        try:
+            return c.guardian.resolve(approval_id, body.approve, by=USER).to_dict()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="approval not found") from exc
+
+    @app.websocket(f"{API}/events")
+    async def events(ws: WebSocket, topic: str = "*") -> None:
+        # Browsers cannot set headers on WebSockets, and query strings end up in access
+        # logs, so the token travels as a subprotocol: ["vector.v1", "token.<token>"].
+        c: AppContext = ws.app.state.ctx
+        offered = ws.scope.get("subprotocols", [])
+        supplied = next((p[6:] for p in offered if p.startswith("token.")), None)
+        if WS_PROTOCOL not in offered or not tokens_match(supplied, c.token):
+            await ws.close(code=1008, reason="invalid token")
+            return
+        await ws.accept(subprotocol=WS_PROTOCOL)
+        sub = c.bus.subscribe(topic)
+        try:
+            for event in c.bus.history(topic, limit=20):
+                await ws.send_text(event.model_dump_json())
+            while True:
+                event = await sub.get()
+                await ws.send_text(event.model_dump_json())
+        except (WebSocketDisconnect, asyncio.CancelledError):
+            pass
+        finally:
+            sub.close()
+
+    app.include_router(public)
+    app.include_router(private)
+
+    dist = settings.frontend_dist or _default_dist()
+    if dist is not None and (dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=dist, html=True), name="hud")
+    else:
+        log.info("HUD build not found; serving API only")
+
+    return app
+
+
+def _default_dist() -> Path | None:
+    # backend/src/vector/api/app.py -> repo/frontend/dist
+    candidate = Path(__file__).resolve().parents[4] / "frontend" / "dist"
+    return candidate if candidate.exists() else None

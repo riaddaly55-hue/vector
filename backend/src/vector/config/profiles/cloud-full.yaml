@@ -1,0 +1,4 @@
+# Everything in the cloud; devices are thin clients (Phase 16).
+environment: production
+max_heavy_jobs: 8
+log_json: true

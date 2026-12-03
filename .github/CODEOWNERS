@@ -1,0 +1,7 @@
+# Security-critical paths require the owner's review (ADR-0008, Spec §15/§16).
+# The Evolution Engine and automated agents must never self-approve changes here.
+*                                   @riaddaly55-hue
+/backend/src/vector/guardian/       @riaddaly55-hue
+/backend/src/vector/api/security.py @riaddaly55-hue
+/backend/src/vector/api/auth.py     @riaddaly55-hue
+/.github/                           @riaddaly55-hue

@@ -1,0 +1,125 @@
+"""Guardian domain model: actors, capabilities, risk tiers, requests and decisions."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from enum import IntEnum, StrEnum
+
+from pydantic import BaseModel, Field
+
+
+class Risk(IntEnum):
+    R0 = 0  # read-only, local
+    R1 = 1  # local write inside the workspace
+    R2 = 2  # network egress / external read
+    R3 = 3  # execute code or shell commands
+    R4 = 4  # external side effects (push, send, post) or destructive local ops
+    R5 = 5  # irreversible, financial, security- or system-level
+
+
+class Autonomy(IntEnum):
+    L0 = 0  # suggest only
+    L1 = 1  # act on local workspace; approval for anything beyond
+    L2 = 2  # auto for low-risk incl. network reads
+    L3 = 3  # auto within an approved plan, incl. sandboxed execution
+
+
+class ActorKind(StrEnum):
+    USER = "user"
+    AGENT = "agent"
+    SYSTEM = "system"
+    EVOLUTION = "evolution"
+
+
+class Verdict(StrEnum):
+    ALLOW = "allow"
+    DENY = "deny"
+    ASK = "ask"
+
+
+@dataclass(frozen=True)
+class Actor:
+    kind: ActorKind
+    id: str
+
+    def __str__(self) -> str:
+        return f"{self.kind.value}:{self.id}"
+
+
+USER = Actor(ActorKind.USER, "owner")
+
+
+@dataclass(frozen=True)
+class CapabilitySpec:
+    name: str
+    min_risk: Risk
+    scoped_path: bool = False  # scope must be a path inside a workspace root
+    user_only: bool = False  # never grantable to agents/system/evolution
+    description: str = ""
+
+
+# Fail-closed catalogue: a request naming any capability not listed here is denied.
+CAPABILITIES: dict[str, CapabilitySpec] = {
+    spec.name: spec
+    for spec in (
+        CapabilitySpec("fs.read", Risk.R0, scoped_path=True, description="Read files"),
+        CapabilitySpec("fs.write", Risk.R1, scoped_path=True, description="Create/modify files"),
+        CapabilitySpec("fs.delete", Risk.R4, scoped_path=True, description="Delete files"),
+        CapabilitySpec("net.fetch", Risk.R2, description="Outbound HTTP read"),
+        CapabilitySpec("model.invoke", Risk.R2, description="Call an AI model provider"),
+        CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
+        CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
+        CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),
+        CapabilitySpec("desktop.control", Risk.R4, description="Control desktop input"),
+        CapabilitySpec("git.commit", Risk.R1, description="Commit to a local branch"),
+        CapabilitySpec("git.push", Risk.R4, description="Push to a remote"),
+        CapabilitySpec("msg.send", Risk.R4, description="Send a message/email/post"),
+        CapabilitySpec("money.spend", Risk.R5, user_only=True, description="Financial action"),
+        CapabilitySpec("system.config", Risk.R5, user_only=True, description="Change system"),
+        CapabilitySpec("secrets.read", Risk.R5, user_only=True, description="Read a secret"),
+        CapabilitySpec(
+            "guardian.modify", Risk.R5, user_only=True, description="Change Guardian policy"
+        ),
+    )
+}
+
+
+class CapabilityRequest(BaseModel):
+    model_config = {"frozen": True}
+
+    name: str = Field(pattern=r"^[a-z]+(\.[a-z_]+)+$", max_length=64)
+    scope: str | None = Field(default=None, max_length=4096)
+
+
+class ActionRequest(BaseModel):
+    """A single side-effecting operation that needs a Guardian decision."""
+
+    model_config = {"frozen": True}
+
+    tool: str = Field(min_length=1, max_length=128)
+    capabilities: tuple[CapabilityRequest, ...] = Field(min_length=1, max_length=16)
+    risk: Risk = Risk.R0  # declared; the effective risk is never lower than the catalogue
+    summary: str = Field(default="", max_length=500)
+    tainted: bool = False  # derived from untrusted content (web, documents, tool output)
+    sandboxed: bool = False  # executes inside an isolated sandbox
+
+    def fingerprint(self) -> str:
+        """Stable hash used to bind an approval to exactly this request."""
+        canonical = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+class Decision(BaseModel):
+    model_config = {"frozen": True}
+
+    verdict: Verdict
+    reason: str
+    rule: str
+    effective_risk: Risk
+    approval_id: str | None = None
+
+    @property
+    def allowed(self) -> bool:
+        return self.verdict is Verdict.ALLOW

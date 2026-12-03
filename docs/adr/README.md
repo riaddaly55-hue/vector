@@ -1,0 +1,22 @@
+# Architecture Decision Records
+
+Status values: Proposed · **Accepted** · Superseded. Decisions below were accepted on
+2026-12-03 when Day 1 execution started from the architecture assessment
+(`docs/architecture/VECTOR_Architecture_v0.1.md`).
+
+| ADR | Decision |
+|---|---|
+| [0001](0001-modular-monolith-hexagonal.md) | Modular monolith + workers, ports & adapters, event bus |
+| [0002](0002-stack-python-react.md) | Python 3.12/uv/FastAPI; React/TS/Vite/pnpm |
+| [0003](0003-local-job-queue.md) | SQLite-backed job queue locally; Redis+Celery in cloud profile |
+| [0004](0004-local-vector-search.md) | sqlite-vec + FTS5 locally; pgvector in cloud; Qdrant optional |
+| [0005](0005-agent-runtime-mcp.md) | Thin in-house agent runtime; MCP for tool interop |
+| [0006](0006-hud-in-host-browser.md) | HUD served by backend, rendered in ChromeOS host Chrome; PWA first |
+| [0007](0007-storage-layout.md) | Live DB/venv on internal disk; USB for models, packs, backups |
+| [0008](0008-guardian-first.md) | Guardian enforcement point built in the foundation, before any tool |
+| [0009](0009-status-ladders.md) | Maturity ladder M0–M5 and epistemic ladder E0–E6/U |
+| [0010](0010-canonical-name.md) | Canonical name from the Master Specification |
+| [0011](0011-federated-earth-twin.md) | Earth twin as federated orchestrator; FMI for coupling |
+| [0012](0012-first-providers.md) | Anthropic + Ollama + OpenAI-compatible adapters first |
+| [0013](0013-day1-defaults.md) | Day-1 defaults for non-critical open questions |
+| [0014](0014-local-api-security.md) | Local API: token, host/origin allow-lists, loopback-only |

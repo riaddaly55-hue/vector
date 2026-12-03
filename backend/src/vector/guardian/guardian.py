@@ -1,0 +1,263 @@
+"""Guardian: the single policy enforcement point for every side-effecting operation.
+
+Usage by tools/agents (later phases)::
+
+    result = guardian.execute(actor, request, lambda: do_the_thing(), approval_id=maybe)
+
+``execute`` runs the callable only after an ALLOW decision or a matching, approved,
+unexpired, unused approval. Every decision is audited and published as an event.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, TypeVar
+
+from vector.guardian.audit import AuditLog
+from vector.guardian.errors import ApprovalRequired, AutonomyChangeDenied, PermissionDenied
+from vector.guardian.models import (
+    ActionRequest,
+    Actor,
+    ActorKind,
+    Autonomy,
+    Decision,
+    Verdict,
+)
+from vector.guardian.policy import DEFAULT_AUTONOMY, evaluate
+from vector.kernel.events import EventBus
+
+T = TypeVar("T")
+
+
+class ApprovalStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    DENIED = "denied"
+    EXPIRED = "expired"
+    USED = "used"
+
+
+@dataclass
+class Approval:
+    id: str
+    actor: Actor
+    request: ActionRequest
+    fingerprint: str
+    reason: str
+    created_at: float
+    expires_at: float
+    status: ApprovalStatus = ApprovalStatus.PENDING
+    decided_by: str | None = None
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "actor": str(self.actor),
+            "tool": self.request.tool,
+            "summary": self.request.summary,
+            "capabilities": [c.model_dump() for c in self.request.capabilities],
+            "risk": self.request.risk.name,
+            "tainted": self.request.tainted,
+            "reason": self.reason,
+            "status": self.status.value,
+            "created_at": self.created_at,
+            "expires_at": self.expires_at,
+            "decided_by": self.decided_by,
+        }
+
+
+class Guardian:
+    def __init__(
+        self,
+        audit: AuditLog,
+        bus: EventBus,
+        workspace_roots: Sequence[Path],
+        approval_ttl_seconds: int = 900,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.audit = audit
+        self._bus = bus
+        self._roots = tuple(Path(r).resolve() for r in workspace_roots)
+        self._ttl = approval_ttl_seconds
+        self._clock = clock
+        self._lock = threading.RLock()
+        self._approvals: dict[str, Approval] = {}
+        self._autonomy: dict[str, Autonomy] = {}
+
+    # ---- autonomy ------------------------------------------------------
+    def autonomy_of(self, actor: Actor) -> Autonomy:
+        return self._autonomy.get(str(actor), DEFAULT_AUTONOMY[actor.kind])
+
+    def set_autonomy(self, target: Actor, level: Autonomy, *, by: Actor) -> None:
+        """Only the user may change autonomy; nobody may change their own (except the user)."""
+        if by.kind is not ActorKind.USER:
+            self.audit.append(str(by), "autonomy.change", "denied", {"target": str(target)})
+            raise AutonomyChangeDenied("only the user can change autonomy levels")
+        if target.kind is ActorKind.EVOLUTION and level > Autonomy.L0:
+            raise AutonomyChangeDenied("the evolution engine is fixed at L0")
+        with self._lock:
+            self._autonomy[str(target)] = level
+        self.audit.append(
+            str(by), "autonomy.change", "ok", {"target": str(target), "level": level.name}
+        )
+        self._bus.emit(
+            "guardian.autonomy", {"target": str(target), "level": level.name}, "guardian"
+        )
+
+    # ---- decisions -----------------------------------------------------
+    def authorize(self, actor: Actor, request: ActionRequest) -> Decision:
+        result = evaluate(request, actor, self.autonomy_of(actor), self._roots)
+        approval_id = None
+        if result.verdict is Verdict.ASK:
+            approval_id = self._create_approval(actor, request, result.reason).id
+        decision = Decision(
+            verdict=result.verdict,
+            reason=result.reason,
+            rule=result.rule,
+            effective_risk=result.effective_risk,
+            approval_id=approval_id,
+        )
+        self.audit.append(
+            str(actor),
+            f"authorize:{request.tool}",
+            decision.verdict.value,
+            {
+                "rule": decision.rule,
+                "reason": decision.reason,
+                "risk": decision.effective_risk.name,
+                "capabilities": [c.model_dump() for c in request.capabilities],
+                "summary": request.summary,
+                "tainted": request.tainted,
+                "approval_id": approval_id,
+            },
+        )
+        self._bus.emit(
+            "guardian.decision",
+            {
+                "actor": str(actor),
+                "tool": request.tool,
+                "verdict": decision.verdict.value,
+                "risk": decision.effective_risk.name,
+                "rule": decision.rule,
+                "approval_id": approval_id,
+            },
+            "guardian",
+        )
+        return decision
+
+    def execute(
+        self,
+        actor: Actor,
+        request: ActionRequest,
+        operation: Callable[[], T],
+        *,
+        approval_id: str | None = None,
+    ) -> T:
+        if approval_id is not None:
+            self._consume(approval_id, actor, request)
+        else:
+            decision = self.authorize(actor, request)
+            if decision.verdict is Verdict.DENY:
+                raise PermissionDenied(decision.reason, decision)
+            if decision.verdict is Verdict.ASK:
+                raise ApprovalRequired(decision.reason, decision)
+        try:
+            result = operation()
+        except Exception as exc:
+            self.audit.append(str(actor), f"execute:{request.tool}", "error", {"error": repr(exc)})
+            raise
+        self.audit.append(str(actor), f"execute:{request.tool}", "ok", {})
+        return result
+
+    # ---- approvals -----------------------------------------------------
+    def _create_approval(self, actor: Actor, request: ActionRequest, reason: str) -> Approval:
+        now = self._clock()
+        approval = Approval(
+            id=uuid.uuid4().hex,
+            actor=actor,
+            request=request,
+            fingerprint=request.fingerprint(),
+            reason=reason,
+            created_at=now,
+            expires_at=now + self._ttl,
+        )
+        with self._lock:
+            self._approvals[approval.id] = approval
+        self._bus.emit("guardian.approval.requested", approval.to_dict(), "guardian")
+        return approval
+
+    def _expire(self) -> None:
+        now = self._clock()
+        with self._lock:
+            for a in self._approvals.values():
+                if (
+                    a.status in (ApprovalStatus.PENDING, ApprovalStatus.APPROVED)
+                    and now > a.expires_at
+                ):
+                    a.status = ApprovalStatus.EXPIRED
+
+    def pending(self) -> list[Approval]:
+        self._expire()
+        with self._lock:
+            return [a for a in self._approvals.values() if a.status is ApprovalStatus.PENDING]
+
+    def get_approval(self, approval_id: str) -> Approval | None:
+        self._expire()
+        with self._lock:
+            return self._approvals.get(approval_id)
+
+    def resolve(self, approval_id: str, approve: bool, *, by: Actor) -> Approval:
+        if by.kind is not ActorKind.USER:
+            self.audit.append(str(by), "approval.resolve", "denied", {"approval_id": approval_id})
+            raise PermissionDenied("only the user can resolve approvals")
+        self._expire()
+        with self._lock:
+            approval = self._approvals.get(approval_id)
+            if approval is None:
+                raise KeyError(approval_id)
+            if approval.status is not ApprovalStatus.PENDING:
+                raise PermissionDenied(f"approval is {approval.status.value}, not pending")
+            approval.status = ApprovalStatus.APPROVED if approve else ApprovalStatus.DENIED
+            approval.decided_by = str(by)
+        self.audit.append(
+            str(by),
+            "approval.resolve",
+            approval.status.value,
+            {"approval_id": approval_id, "tool": approval.request.tool},
+        )
+        self._bus.emit("guardian.approval.resolved", approval.to_dict(), "guardian")
+        return approval
+
+    def _consume(self, approval_id: str, actor: Actor, request: ActionRequest) -> None:
+        self._expire()
+        with self._lock:
+            approval = self._approvals.get(approval_id)
+            problem = None
+            if approval is None:
+                problem = "unknown approval"
+            elif approval.status is not ApprovalStatus.APPROVED:
+                problem = f"approval is {approval.status.value}"
+            elif approval.actor != actor:
+                problem = "approval belongs to a different actor"
+            elif approval.fingerprint != request.fingerprint():
+                problem = "request differs from the approved request"
+            if problem is None and approval is not None:
+                approval.status = ApprovalStatus.USED  # single use
+        if problem is not None:
+            self.audit.append(
+                str(actor),
+                f"approval.consume:{request.tool}",
+                "denied",
+                {"approval_id": approval_id, "problem": problem},
+            )
+            raise PermissionDenied(problem)
+        self.audit.append(
+            str(actor), f"approval.consume:{request.tool}", "ok", {"approval_id": approval_id}
+        )

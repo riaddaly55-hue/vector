@@ -1,0 +1,247 @@
+# Capability maturity registry — single source of truth for what is built.
+# M0 Proposed | M1 Approved design | M2 Started | M3 Completed | M4 Tested & verified | M5 Production-ready
+# M4 requires passing tests in CI AND verification on the reference Chromebook.
+capabilities:
+  - id: kernel.config
+    name: "Configuration & profiles"
+    phase: 1
+    maturity: M3
+    notes: "Profiles + env + .env precedence; loopback-only by default"
+  - id: kernel.events
+    name: "Typed event bus"
+    phase: 1
+    maturity: M3
+    notes: "In-process pub/sub, bounded per-consumer queues"
+  - id: kernel.hardware
+    name: "Hardware profiler & recommendations"
+    phase: 1
+    maturity: M3
+    notes: "/proc based; not yet verified on reference Chromebook"
+  - id: kernel.capabilities
+    name: "Capability maturity registry"
+    phase: 1
+    maturity: M3
+  - id: kernel.logging
+    name: "Structured logging with redaction"
+    phase: 1
+    maturity: M3
+  - id: kernel.queue
+    name: "Job queue port (local SQLite / cloud Celery)"
+    phase: 1
+    maturity: M1
+    notes: "Day 18"
+  - id: kernel.sync
+    name: "Local-first sync engine"
+    phase: 16
+    maturity: M1
+  - id: identity.persona
+    name: "Persona, tone, language preferences"
+    phase: 2
+    maturity: M1
+  - id: hud.i18n
+    name: "Arabic/English UI with RTL"
+    phase: 2
+    maturity: M2
+    notes: "Shell strings only"
+  - id: core.understanding
+    name: "Input understanding -> Objective"
+    phase: 3
+    maturity: M1
+    notes: "Day 7"
+  - id: core.context
+    name: "Context manager"
+    phase: 3
+    maturity: M1
+    notes: "Day 7"
+  - id: core.reasoning
+    name: "Reasoning engine"
+    phase: 3
+    maturity: M1
+  - id: core.planning
+    name: "Planning engine (plan DAG)"
+    phase: 3
+    maturity: M1
+    notes: "Day 14"
+  - id: core.execution
+    name: "Execution engine"
+    phase: 3
+    maturity: M1
+    notes: "Day 14"
+  - id: core.verification
+    name: "Verification engine"
+    phase: 3
+    maturity: M1
+    notes: "Day 15"
+  - id: router.registry
+    name: "Model registry"
+    phase: 4
+    maturity: M1
+    notes: "Day 6"
+  - id: router.providers
+    name: "Provider adapters (Anthropic, Ollama, OpenAI-compatible)"
+    phase: 4
+    maturity: M1
+    notes: "Day 5"
+  - id: router.routing
+    name: "Routing, fallback, budget caps"
+    phase: 4
+    maturity: M1
+    notes: "Day 6"
+  - id: memory.short_long
+    name: "Short/long-term & project memory"
+    phase: 5
+    maturity: M1
+    notes: "Day 11"
+  - id: memory.retrieval
+    name: "Hybrid retrieval (FTS5 + sqlite-vec)"
+    phase: 5
+    maturity: M1
+    notes: "Day 12"
+  - id: memory.knowledge_graph
+    name: "Knowledge graph"
+    phase: 5
+    maturity: M1
+  - id: agents.runtime
+    name: "Agent runtime & task board"
+    phase: 6
+    maturity: M1
+    notes: "Day 16"
+  - id: agents.roster
+    name: "Specialist agents"
+    phase: 6
+    maturity: M1
+  - id: tools.registry
+    name: "Tool registry"
+    phase: 7
+    maturity: M1
+    notes: "Day 13"
+  - id: tools.web
+    name: "Web tools"
+    phase: 7
+    maturity: M1
+  - id: tools.files
+    name: "Scoped file tools"
+    phase: 7
+    maturity: M1
+  - id: tools.system
+    name: "System integration tools"
+    phase: 7
+    maturity: M1
+  - id: tools.vision
+    name: "Vision / OCR"
+    phase: 7
+    maturity: M1
+  - id: tools.mcp
+    name: "MCP interoperability"
+    phase: 7
+    maturity: M1
+  - id: research.engine
+    name: "Research engine"
+    phase: 8
+    maturity: M1
+    notes: "Day 17"
+  - id: scicomp.engine
+    name: "Scientific computing engine"
+    phase: 9
+    maturity: M1
+    notes: "Day 15"
+  - id: simulation.engine
+    name: "Simulation engine"
+    phase: 10
+    maturity: M1
+  - id: simulation.earth_twin
+    name: "Earth digital twin (federated, T1-T5)"
+    phase: 10
+    maturity: M1
+  - id: engineering.intelligence
+    name: "Engineering intelligence & invention pipelines"
+    phase: 11
+    maturity: M1
+  - id: programming.intelligence
+    name: "Programming intelligence"
+    phase: 12
+    maturity: M1
+  - id: discovery.engine
+    name: "Discovery engine"
+    phase: 13
+    maturity: M1
+  - id: guardian.policy
+    name: "Guardian policy enforcement point"
+    phase: 14
+    maturity: M3
+    notes: "Risk tiers R0-R5, autonomy L0-L3, fs scopes, fail-closed"
+  - id: guardian.audit
+    name: "Hash-chained append-only audit log"
+    phase: 14
+    maturity: M3
+  - id: guardian.approvals
+    name: "Approval queue (single-use, request-bound)"
+    phase: 14
+    maturity: M3
+  - id: guardian.api_auth
+    name: "Local API token auth, host & origin checks"
+    phase: 14
+    maturity: M3
+  - id: guardian.secrets
+    name: "Encrypted secrets vault"
+    phase: 14
+    maturity: M1
+    notes: "Day 4"
+  - id: guardian.sandbox
+    name: "Code execution sandbox"
+    phase: 14
+    maturity: M1
+  - id: guardian.taint
+    name: "Untrusted-content taint propagation"
+    phase: 14
+    maturity: M2
+    notes: "Taint flag honoured by policy; propagation pending"
+  - id: evolution.engine
+    name: "Evolution engine (PR-only)"
+    phase: 15
+    maturity: M1
+  - id: runtime.hybrid
+    name: "Local/cloud/hybrid placement"
+    phase: 16
+    maturity: M1
+  - id: voice.layer
+    name: "Voice (STT, TTS, wake word, AR/EN)"
+    phase: 17
+    maturity: M1
+  - id: integrations.adapters
+    name: "External integrations"
+    phase: 18
+    maturity: M1
+  - id: platform.cross
+    name: "Cross-platform shells & portable bundle"
+    phase: 19
+    maturity: M1
+  - id: api.gateway
+    name: "HTTP/WebSocket gateway"
+    phase: 1
+    maturity: M3
+    notes: "Health, status, capabilities, guardian, events"
+  - id: hud.shell
+    name: "HUD shell & dashboard panels"
+    phase: 1
+    maturity: M3
+    notes: "Real data only"
+  - id: hud.energy_core
+    name: "Energy Core (WebGL orb, state machine, tiers)"
+    phase: 1
+    maturity: M2
+    notes: "Static CSS tier only; WebGL Day 10"
+  - id: hud.knowledge_graph
+    name: "Knowledge graph visualisation"
+    phase: 5
+    maturity: M1
+  - id: hud.explain3d
+    name: "3D interactive explanation"
+    phase: 10
+    maturity: M1
+    notes: "HUD-derived"
+  - id: hud.proactive
+    name: "Proactive intelligence"
+    phase: 6
+    maturity: M1
+    notes: "HUD-derived"

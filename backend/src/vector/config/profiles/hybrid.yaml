@@ -1,0 +1,3 @@
+# Edge node + remote worker host for heavy research/simulation jobs (Phase 16).
+environment: development
+max_heavy_jobs: 2
