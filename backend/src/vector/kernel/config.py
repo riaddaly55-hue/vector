@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import os
+import re
 from functools import cached_property
 from importlib import resources
 from pathlib import Path
@@ -31,7 +32,7 @@ from pydantic_settings import (
 
 from vector.kernel.errors import ConfigError
 
-PROFILES = ("edge-lite", "edge-offline", "hybrid", "cloud-full", "portable", "test")
+PROFILES = ("edge-lite", "edge-offline", "hybrid", "cloud-full", "portable", "preview", "test")
 DEFAULT_PROFILE = "edge-lite"
 DEFAULT_PORT = 8765
 
@@ -103,6 +104,14 @@ class Settings(BaseSettings):
     workspace_roots: list[Path] = Field(default_factory=list)
     approval_ttl_seconds: int = Field(default=900, ge=30, le=86_400)
 
+    # Administrative operations over HTTP (resolving approvals, future config changes).
+    # Disabled in the `preview` profile so a forwarded preview is observe-only.
+    admin_actions_enabled: bool = True
+
+    # Accept the GitHub Codespaces port-forwarding hostname for this codespace only.
+    # Codespaces forwarded ports are private (GitHub login required) unless made public.
+    trust_codespaces_proxy: bool = False
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -154,11 +163,23 @@ class Settings(BaseSettings):
         roots = self.workspace_roots or [self.data_dir / "workspace"]
         return tuple(Path(r).expanduser().resolve() for r in roots)
 
+    def codespaces_host(self) -> str | None:
+        """``<codespace>-<port>.<domain>`` when running in Codespaces and trusted."""
+        if not self.trust_codespaces_proxy:
+            return None
+        name = os.environ.get("CODESPACE_NAME", "")
+        domain = os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "")
+        valid = re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", name) and re.fullmatch(
+            r"[a-z0-9.-]{3,253}", domain
+        )
+        return f"{name}-{self.port}.{domain}" if valid else None
+
     @cached_property
     def allowed_hosts(self) -> tuple[str, ...]:
         # penguin.linux.test is how ChromeOS reaches the default Crostini container.
         base = ["127.0.0.1", "localhost", "[::1]", "penguin.linux.test"]
-        return tuple(dict.fromkeys(base + self.extra_allowed_hosts))
+        cs = self.codespaces_host()
+        return tuple(dict.fromkeys(base + ([cs] if cs else []) + self.extra_allowed_hosts))
 
     @cached_property
     def allowed_origins(self) -> tuple[str, ...]:
@@ -166,6 +187,9 @@ class Settings(BaseSettings):
         for host in self.allowed_hosts:
             origins.append(f"http://{host}:{self.port}")
             origins.append(f"http://{host}:5173")  # Vite dev server (proxied)
+        cs = self.codespaces_host()
+        if cs:
+            origins.append(f"https://{cs}")
         return tuple(dict.fromkeys(origins + self.extra_allowed_origins))
 
     def ensure_directories(self) -> None:

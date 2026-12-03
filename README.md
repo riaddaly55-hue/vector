@@ -31,3 +31,4 @@ Open the printed `http://localhost:8765/#token=…` link in Chrome.
 - [Architecture](docs/architecture/VECTOR_Architecture_v0.1.md) · [ADRs](docs/adr/README.md)
 - [Guardian security model](docs/security/guardian.md)
 - [Roadmap & progress](docs/roadmap.md)
+- [Online preview (Codespaces)](docs/preview.md)

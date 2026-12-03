@@ -31,7 +31,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
     host = "127.0.0.1" if settings.host in ("localhost",) else settings.host
     # The fragment (#...) is never sent to the server nor written to logs.
     print(f"\n  V.E.C.T.O.R. {__version__}  profile={settings.profile}")
-    print(f"  Open the HUD: http://localhost:{settings.port}/#token={ctx.token}")
+    cs = settings.codespaces_host()
+    base = f"https://{cs}" if cs else f"http://localhost:{settings.port}"
+    print(f"  Open the HUD: {base}/#token={ctx.token}")
+    if not settings.admin_actions_enabled:
+        print("  Preview mode: administrative actions are disabled.")
     print("  (Treat this link like a password.)\n", flush=True)
     uvicorn.run(
         app,

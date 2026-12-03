@@ -1,0 +1,7 @@
+# Observe-only preview (e.g. forwarded from GitHub Codespaces).
+# - production mode: interactive API docs/OpenAPI disabled
+# - administrative HTTP actions disabled (approvals cannot be resolved remotely)
+# - Guardian remains fully active; the token is still required for every private endpoint
+environment: production
+admin_actions_enabled: false
+max_heavy_jobs: 1

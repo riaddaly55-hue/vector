@@ -79,3 +79,27 @@ def test_settings_are_immutable(tmp_path: Path) -> None:
     s = load_settings(data_dir=str(tmp_path))
     with pytest.raises(Exception):  # noqa: B017 - pydantic frozen error
         s.port = 9999  # type: ignore[misc]
+
+
+def test_codespaces_host_only_when_trusted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CODESPACE_NAME", "fuzzy-train-abc123")
+    monkeypatch.setenv("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "app.github.dev")
+    untrusted = load_settings(data_dir=str(tmp_path))
+    assert untrusted.codespaces_host() is None
+    assert not any("github.dev" in h for h in untrusted.allowed_hosts)
+    trusted = load_settings(data_dir=str(tmp_path), trust_codespaces_proxy=True)
+    host = "fuzzy-train-abc123-8765.app.github.dev"
+    assert trusted.codespaces_host() == host
+    assert host in trusted.allowed_hosts
+    assert f"https://{host}" in trusted.allowed_origins
+
+
+@pytest.mark.parametrize("name", ["evil.com/x", "a b", "UPPER", ""])
+def test_codespaces_host_rejects_malformed_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv("CODESPACE_NAME", name)
+    monkeypatch.setenv("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "app.github.dev")
+    assert (
+        load_settings(data_dir=str(tmp_path), trust_codespaces_proxy=True).codespaces_host() is None
+    )

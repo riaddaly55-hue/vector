@@ -6,6 +6,7 @@ export const status: SystemStatus = {
   version: "0.1.0.dev1",
   profile: "edge-lite",
   environment: "development",
+  admin_actions_enabled: true,
   uptime_s: 12,
   hardware: {
     os: "Linux", arch: "x86_64", python: "3.12.3", cpu_count: 2, cpu_model: "Intel Celeron N4020",

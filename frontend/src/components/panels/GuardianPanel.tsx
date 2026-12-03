@@ -29,6 +29,7 @@ export function GuardianPanel({ status, approvals, onResolved }: Props) {
   };
 
   const g = status?.guardian;
+  const canResolve = status?.admin_actions_enabled ?? false;
   return (
     <Panel title={t("panel.guardian")} testId="guardian-panel">
       {g && (
@@ -55,18 +56,19 @@ export function GuardianPanel({ status, approvals, onResolved }: Props) {
               <span className="vx-muted">
                 {a.actor} — {a.summary || a.reason}
               </span>
-              <div className="vx-actions">
+              {canResolve && <div className="vx-actions">
                 <button className="vx-btn-ghost" disabled={busy === a.id} onClick={() => void resolve(a.id, true)}>
                   {t("guardian.approve")}
                 </button>
                 <button className="vx-btn-ghost" disabled={busy === a.id} onClick={() => void resolve(a.id, false)}>
                   {t("guardian.deny")}
                 </button>
-              </div>
+              </div>}
             </li>
           ))}
         </ul>
       )}
+      {status && !canResolve && <p className="vx-muted">{t("guardian.readonly")}</p>}
       {error && <p className="vx-error">{error}</p>}
     </Panel>
   );

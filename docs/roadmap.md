@@ -28,3 +28,43 @@ Target: **V.E.C.T.O.R. Alpha 1.0** in 20 working days. Full 20-phase roadmap: ar
 The order was tightened from the assessment's plan because Day 1 delivered Guardian v0 and the
 gateway early; all long-term phases (simulation, Earth twin, engineering, programming, discovery,
 evolution, voice, integrations, cross-platform) remain in the roadmap unchanged.
+
+## Expanded capability roadmap (added 2026-12-03)
+
+Twelve capabilities were added to the official roadmap. **No existing requirement was removed**;
+where a new capability extends an existing one, the original entry stays and the new one depends
+on it. Full classification (including hardware and security text) lives in
+[`capabilities.yaml`](../backend/src/vector/config/capabilities.yaml) and is validated in CI
+(dependencies must exist, no cycles).
+
+Priority: **P1** = Beta (immediately after Alpha 1.0), **P2** = v1.x, **P3** = v2.
+Feasibility is judged for the full platform (edge + optional remote/cloud compute), not the
+Chromebook alone.
+
+| # | Capability (id) | Phase | Priority | Feasibility | Complexity | Key dependencies | Hardware | Security essentials |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Hand gesture control (`interaction.gestures`) | 17 | P3 | Medium | Medium | HUD shell, Guardian, advanced vision | Webcam; in-browser tracking ~15–25 FPS on Celeron (to be measured) | Camera consent; frames never leave the browser; gestures limited to R0–R1 UI actions |
+| 2 | Personality engine (`identity.personality_engine`) | 2 | **P1** | High | Medium | persona, input understanding, memory | None | Presentation-only; cannot touch reasoning, policy or epistemic labels; humor off in safety-critical contexts |
+| 3 | Proactive intelligence (`proactive.engine`) | 6 | P2 | High | High | memory, agent runtime, job queue, router, HUD proactive panel | Background worker, cheap models | Suggest-only by default; actions via Guardian; budget cap; quiet hours |
+| 4 | Advanced multimodal vision (`perception.vision_advanced`) | 7 | P2 | High | Medium | vision tools, provider adapters, tool registry | Cloud models; optional small local detector | Privacy class per image; no retention; text in images treated as untrusted |
+| 5 | Natural voice interaction (`voice.conversation`) | 17 | P2 | Medium | High | voice layer, input understanding, personality | Browser mic; local VAD/whisper/Piper or cloud STT/TTS | Visible listening indicator; local wake word; voice cannot approve R4/R5 |
+| 6 | Interactive 3D explanations (`explain.interactive3d`) | 10 | P2 | High | High | HUD 3D renderer, Energy Core WebGL, router, simulation | WebGL tiers; lazy glTF assets | Declarative, schema-validated scene specs only; allow-listed assets |
+| 7 | Interactive knowledge graph (`knowledge_graph.explorer`) | 5 | **P1** | High | Medium | knowledge graph, HUD graph panel | WebGL graph rendering | Read-only by default; respects memory scopes |
+| 8 | Research workspace (`research.workspace`) | 8 | **P1** | High | High | research engine, knowledge graph, verification, graph explorer | Local FTS/PDF; heavy parsing remote | Sources tainted; every claim traced with E-status |
+| 9 | Digital laboratory (`lab.digital`) | 10 | P2 | Medium | Very high | simulation, scientific computing, sandbox, 3D explanations, research workspace | Small runs local; FEM/CFD/sweeps remote/GPU | Sandboxed, resource-limited, no network; reproducible specs; E4 only after verification |
+| 10 | Project autopilot (`autopilot.project`) | 6 | P2 | Medium | Very high | planning, execution, verification, agents, job queue, approvals | Remote/hybrid worker for long runs | Per-project scope and budget; user-granted autonomy; R4/R5 always approved; kill switch |
+| 11 | Universal interface (`interface.universal`) | 18 | P3 | Medium | Very high | system/file tools, sandbox, integrations, advanced vision | Per-OS adapters; Chromebook limited to Linux apps + browser automation | App allow-list; desktop control is R4; consent for screen capture; replay log |
+| 12 | Learning & improvement engine (`learning.engine`) | 15 | P2 | High | High | evolution engine, verification, telemetry | Batched/off-peak evals | PR-only changes; cannot modify Guardian/secrets/CI security |
+
+### Placement in the delivery plan
+- **Alpha 1.0 (current 20-day plan, unchanged scope):** foundations every new capability needs
+  (memory, router, tools, planning, verification, agents, research v0) plus
+  `knowledge_graph.explorer` v0 on Day 17.
+- **Beta (P1):** personality engine, research workspace, full knowledge-graph explorer.
+- **v1.x (P2):** proactive engine, advanced vision, natural voice, interactive 3D explanations,
+  digital laboratory, project autopilot, learning engine.
+- **v2 (P3):** hand gesture control, universal interface (needs per-OS desktop adapters; most
+  valuable on Windows/macOS/Linux desktops rather than ChromeOS).
+
+All long-term capabilities (simulation, Earth digital twin, engineering, programming,
+discovery, evolution, integrations, cross-platform release) remain in the roadmap unchanged.

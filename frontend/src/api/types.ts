@@ -21,6 +21,7 @@ export interface SystemStatus {
   version: string;
   profile: string;
   environment: string;
+  admin_actions_enabled: boolean;
   uptime_s: number;
   hardware: HardwareProfile;
   guardian: { audit_ok: boolean; audit_records: number; pending_approvals: number };
@@ -34,6 +35,12 @@ export interface Capability {
   phase: number;
   maturity: Maturity;
   notes: string;
+  depends_on?: string[];
+  feasibility?: "high" | "medium" | "low" | null;
+  complexity?: "low" | "medium" | "high" | "very_high" | null;
+  priority?: "P0" | "P1" | "P2" | "P3" | null;
+  hardware?: string;
+  security?: string;
 }
 
 export interface CapabilitiesResponse {

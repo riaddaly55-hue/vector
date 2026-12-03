@@ -44,6 +44,15 @@ describe("App", () => {
     );
   });
 
+  it("hides approval actions in read-only preview mode", async () => {
+    sessionStorage.setItem("vector.token", TOKEN);
+    mockFetch({ ...routes, "/api/v1/system/status": { ...status, admin_actions_enabled: false } });
+    render(<App />);
+    expect(await screen.findByText(/Read-only preview/)).toBeInTheDocument();
+    expect(await screen.findByText("web_read")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
   it("flags a tampered audit chain", async () => {
     sessionStorage.setItem("vector.token", TOKEN);
     mockFetch({ ...routes, "/api/v1/system/status": { ...status, guardian: { ...status.guardian, audit_ok: false } } });

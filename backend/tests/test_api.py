@@ -131,3 +131,36 @@ def test_static_hud_served_when_built(tmp_path: Path, settings: Settings, ctx: A
         r = c.get("/")
         assert r.status_code == 200 and "HUD" in r.text
         assert c.get("/api/v1/health").status_code == 200
+
+
+def test_preview_profile_is_observe_only(tmp_path: Path) -> None:
+    from vector.api.app import build_context
+    from vector.kernel.config import load_settings
+
+    s = load_settings(
+        profile="preview", data_dir=str(tmp_path / "d"), frontend_dist=str(tmp_path / "x")
+    )
+    assert s.environment == "production" and s.admin_actions_enabled is False
+    pctx = build_context(s)
+    headers = {"Authorization": f"Bearer {pctx.token}"}
+    agent = Actor(ActorKind.AGENT, "research")
+    decision = pctx.guardian.authorize(
+        agent, ActionRequest(tool="web_read", capabilities=(CapabilityRequest(name="net.fetch"),))
+    )
+    with TestClient(create_app(s, pctx), base_url="http://127.0.0.1:8765") as c:
+        # Docs/OpenAPI are not exposed in production mode.
+        assert c.get("/api/v1/docs").status_code == 404
+        assert c.get("/api/v1/openapi.json").status_code == 404
+        # Reading still works with the token; administrative writes are refused.
+        assert (
+            c.get("/api/v1/system/status", headers=headers).json()["admin_actions_enabled"] is False
+        )
+        r = c.post(
+            f"/api/v1/guardian/approvals/{decision.approval_id}",
+            json={"approve": True},
+            headers=headers,
+        )
+        assert r.status_code == 403
+        assert pctx.guardian.get_approval(decision.approval_id or "").status.value == "pending"  # type: ignore[union-attr]
+        # Guardian still enforces token auth.
+        assert c.get("/api/v1/system/status").status_code == 401

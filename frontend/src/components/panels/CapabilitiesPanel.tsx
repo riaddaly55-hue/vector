@@ -14,7 +14,12 @@ export function CapabilitiesPanel({ data, error }: { data: CapabilitiesResponse 
       {data && (
         <ul className="vx-list">
           {data.items.map((cap) => (
-            <li key={cap.id} title={cap.notes || data.labels[cap.maturity]}>
+            <li
+              key={cap.id}
+              title={[`Phase ${cap.phase}`, cap.priority, data.labels[cap.maturity], cap.notes]
+                .filter(Boolean)
+                .join(" · ")}
+            >
               <span>{cap.name}</span>
               <span className="vx-tag" data-built={BUILT.has(cap.maturity)}>
                 {cap.maturity} ·{" "}

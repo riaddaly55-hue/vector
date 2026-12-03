@@ -165,3 +165,61 @@ def test_registry_rejects_duplicates_and_bad_data() -> None:
         )
     with pytest.raises(RegistryError):
         CapabilityRegistry.from_yaml_text("nothing: here\n")
+
+
+ROADMAP_ADDITIONS = [
+    "interaction.gestures",
+    "identity.personality_engine",
+    "proactive.engine",
+    "perception.vision_advanced",
+    "voice.conversation",
+    "explain.interactive3d",
+    "knowledge_graph.explorer",
+    "research.workspace",
+    "lab.digital",
+    "autopilot.project",
+    "interface.universal",
+    "learning.engine",
+]
+
+
+def test_roadmap_additions_fully_classified() -> None:
+    reg = CapabilityRegistry.load()
+    for cap_id in ROADMAP_ADDITIONS:
+        cap = reg.get(cap_id)
+        assert cap is not None, cap_id
+        assert cap.depends_on and cap.feasibility and cap.complexity and cap.priority
+        assert cap.hardware and cap.security and cap.notes
+    # Existing requirements were preserved, not replaced.
+    for cap_id in (
+        "tools.vision",
+        "voice.layer",
+        "evolution.engine",
+        "hud.proactive",
+        "identity.persona",
+    ):
+        assert reg.get(cap_id) is not None
+    assert "evolution.engine" in reg.dependencies("learning.engine")
+    assert reg.dependencies("lab.digital").index("research.engine") < reg.dependencies(
+        "lab.digital"
+    ).index("research.workspace")
+
+
+def test_registry_rejects_unknown_and_cyclic_dependencies() -> None:
+    unknown = "capabilities:\n- {id: a, name: A, phase: 1, maturity: M0, depends_on: [zz]}\n"
+    with pytest.raises(RegistryError, match="unknown"):
+        CapabilityRegistry.from_yaml_text(unknown)
+    cycle = (
+        "capabilities:\n- {id: a, name: A, phase: 1, maturity: M0, depends_on: [b]}\n"
+        "- {id: b, name: B, phase: 1, maturity: M0, depends_on: [a]}\n"
+    )
+    with pytest.raises(RegistryError, match="cycle"):
+        CapabilityRegistry.from_yaml_text(cycle)
+    with pytest.raises(RegistryError, match="itself"):
+        CapabilityRegistry.from_yaml_text(
+            "capabilities:\n- {id: a, name: A, phase: 1, maturity: M0, depends_on: [a]}\n"
+        )
+    with pytest.raises(RegistryError):
+        CapabilityRegistry.from_yaml_text(
+            "capabilities:\n- {id: a, name: A, phase: 1, maturity: M0, priority: P9}\n"
+        )

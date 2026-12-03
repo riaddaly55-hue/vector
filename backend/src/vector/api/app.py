@@ -122,6 +122,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
             "version": __version__,
             "profile": c.settings.profile,
             "environment": c.settings.environment,
+            "admin_actions_enabled": c.settings.admin_actions_enabled,
             "uptime_s": round(time.time() - c.started_at, 1),
             "hardware": hw.to_dict(),
             "guardian": {
@@ -155,6 +156,11 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     @private.post("/guardian/approvals/{approval_id}")
     def resolve(approval_id: str, body: ResolveBody, c: Ctx) -> dict[str, Any]:
         # Holding the local API token is what identifies the human user.
+        if not c.settings.admin_actions_enabled:
+            c.guardian.audit.append(
+                "user:owner", "approval.resolve", "denied", {"reason": "admin actions disabled"}
+            )
+            raise HTTPException(status_code=403, detail="administrative actions are disabled")
         try:
             return c.guardian.resolve(approval_id, body.approve, by=USER).to_dict()
         except KeyError as exc:
