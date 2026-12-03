@@ -1,0 +1,80 @@
+{
+ "overall": {
+  "mae": 20.21,
+  "structure": 0.011
+ },
+ "regions": {
+  "top_bar": {
+   "mae": 24.85,
+   "structure": 0.017,
+   "mean_luma_ref": 26.3,
+   "mean_luma_shot": 12.6
+  },
+  "rail": {
+   "mae": 22.32,
+   "structure": -0.07,
+   "mean_luma_ref": 11.2,
+   "mean_luma_shot": 20.1
+  },
+  "system": {
+   "mae": 24.39,
+   "structure": -0.113,
+   "mean_luma_ref": 22.6,
+   "mean_luma_shot": 24.3
+  },
+  "activity": {
+   "mae": 16.79,
+   "structure": 0.108,
+   "mean_luma_ref": 17.7,
+   "mean_luma_shot": 23.9
+  },
+  "modules": {
+   "mae": 23.53,
+   "structure": 0.062,
+   "mean_luma_ref": 22.8,
+   "mean_luma_shot": 28.7
+  },
+  "energy_core": {
+   "mae": 31.26,
+   "structure": 0.005,
+   "mean_luma_ref": 41.7,
+   "mean_luma_shot": 22.8
+  },
+  "pedestal": {
+   "mae": 54.73,
+   "structure": -0.061,
+   "mean_luma_ref": 63.3,
+   "mean_luma_shot": 8.7
+  },
+  "intelligence": {
+   "mae": 15.44,
+   "structure": -0.039,
+   "mean_luma_ref": 20.1,
+   "mean_luma_shot": 16.9
+  },
+  "tasks": {
+   "mae": 9.74,
+   "structure": 0.112,
+   "mean_luma_ref": 16.9,
+   "mean_luma_shot": 7.4
+  },
+  "knowledge_graph": {
+   "mae": 8.8,
+   "structure": 0.118,
+   "mean_luma_ref": 14.6,
+   "mean_luma_shot": 5.9
+  },
+  "command_bar": {
+   "mae": 26.28,
+   "structure": -0.053,
+   "mean_luma_ref": 32.0,
+   "mean_luma_shot": 5.7
+  },
+  "dock": {
+   "mae": 19.3,
+   "structure": -0.05,
+   "mean_luma_ref": 23.4,
+   "mean_luma_shot": 10.8
+  }
+ }
+}

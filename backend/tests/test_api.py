@@ -44,6 +44,8 @@ def test_status_payload(client: TestClient, auth: dict[str, str]) -> None:
     assert body["guardian"]["audit_ok"] is True
     assert body["guardian"]["audit_records"] >= 1  # startup record
     assert "mem_total_mb" in body["hardware"]
+    assert set(body["metrics"]) == {"cpu_percent", "mem_percent", "gpu_percent", "load_percent"}
+    assert isinstance(body["cpu_history"], list)
 
 
 def test_capabilities_payload(client: TestClient, auth: dict[str, str]) -> None:

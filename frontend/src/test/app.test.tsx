@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../App";
 import { EnergyCore, toCoreState } from "../components/core/EnergyCore";
+import { layoutCapabilityGraph } from "../components/panels/graphLayout";
 import { I18nProvider } from "../i18n/I18n";
 import { caps, mockFetch, status, TOKEN } from "./fixtures";
 
@@ -13,31 +14,62 @@ const routes = {
   "/api/v1/guardian/approvals/ap1": { status: "approved" },
 };
 
+function boot(overrides: Record<string, unknown> = {}) {
+  sessionStorage.setItem("vector.token", TOKEN);
+  const spy = mockFetch({ ...routes, ...overrides });
+  render(<App />);
+  return spy;
+}
+
 describe("App", () => {
   it("shows the connect screen without a token", () => {
     render(<App />);
     expect(screen.getByText("Connect to V.E.C.T.O.R.")).toBeInTheDocument();
   });
 
-  it("renders live backend data in the dashboard", async () => {
-    sessionStorage.setItem("vector.token", TOKEN);
-    mockFetch(routes);
-    render(<App />);
-    expect(await screen.findByText(/edge-lite · v0.1.0.dev1/)).toBeInTheDocument();
-    expect(screen.getByText(/Intel Celeron N4020/)).toBeInTheDocument();
-    expect(await screen.findByText(/M3 · Built/)).toBeInTheDocument();
-    expect(screen.getByText(/M1 · Planned/)).toBeInTheDocument();
-    expect(screen.getByText(/M2 · In progress/)).toBeInTheDocument();
-    expect(await screen.findByText(/Intact · 7 records/)).toBeInTheDocument();
+  it("renders live backend metrics in the dashboard", async () => {
+    boot();
+    expect(await screen.findByTestId("core-load")).toHaveTextContent("84%");
+    expect(screen.getByTestId("metric-system.cpu")).toHaveTextContent("34%");
+    expect(screen.getByTestId("metric-system.mem")).toHaveTextContent("57%");
+    // GPU has no source: shown as unavailable, never invented.
+    expect(screen.getByTestId("metric-system.gpu")).toHaveTextContent("—");
     expect(screen.getByTestId("status")).toHaveTextContent("Operational");
-    // The command bar must not pretend the engine exists yet.
-    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.getByText("EDGE-LITE")).toBeInTheDocument();
+    const bars = screen.getByTestId("activity-panel").querySelectorAll(".vx-activity-bar[data-empty=false]");
+    expect(bars).toHaveLength(3);
   });
 
-  it("approves a pending Guardian request through the API", async () => {
-    sessionStorage.setItem("vector.token", TOKEN);
-    const spy = mockFetch(routes);
-    render(<App />);
+  it("shows real module maturity and marks unbuilt controls", async () => {
+    boot();
+    const modules = await screen.findByTestId("modules-panel");
+    await waitFor(() => expect(within(modules).getByRole("button", { name: /Memory/ })).toHaveTextContent("Built"));
+    expect(within(modules).getByRole("button", { name: /Reasoning/ })).toHaveTextContent("Planned");
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Voice input/ })).toBeDisabled();
+    for (const b of screen.getAllByRole("button", { name: "Research" })) expect(b).toBeDisabled();
+  });
+
+  it("opens the system details and capability list from panel menus", async () => {
+    boot();
+    await screen.findByTestId("core-load");
+    fireEvent.click(screen.getByRole("button", { name: "System details" }));
+    const dialog = await screen.findByRole("dialog", { name: "System details" });
+    expect(within(dialog).getByText(/edge-lite · v0.1.0.dev1/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Intel Celeron N4020/)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.getByRole("button", { name: "All capabilities" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "All capabilities" }));
+    const list = await screen.findByRole("dialog", { name: "All capabilities" });
+    expect(within(list).getAllByText(/M3 · Built/).length).toBeGreaterThan(0);
+    expect(within(list).getAllByText(/M1 · Planned/).length).toBeGreaterThan(0);
+    expect(within(list).getByText(/M2 · In progress/)).toBeInTheDocument();
+  });
+
+  it("lists Guardian approvals as tasks and approves through the API", async () => {
+    const spy = boot();
+    expect(await screen.findByText("web_read")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     await waitFor(() =>
       expect(spy.mock.calls.some(([url, init]) => String(url).endsWith("/guardian/approvals/ap1") && init?.method === "POST")).toBe(true),
@@ -45,30 +77,27 @@ describe("App", () => {
   });
 
   it("hides approval actions in read-only preview mode", async () => {
-    sessionStorage.setItem("vector.token", TOKEN);
-    mockFetch({ ...routes, "/api/v1/system/status": { ...status, admin_actions_enabled: false } });
-    render(<App />);
+    boot({ "/api/v1/system/status": { ...status, admin_actions_enabled: false } });
     expect(await screen.findByText(/Read-only preview/)).toBeInTheDocument();
-    expect(await screen.findByText("web_read")).toBeInTheDocument();
+    expect(screen.getByText("web_read")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
   it("flags a tampered audit chain", async () => {
-    sessionStorage.setItem("vector.token", TOKEN);
-    mockFetch({ ...routes, "/api/v1/system/status": { ...status, guardian: { ...status.guardian, audit_ok: false } } });
-    render(<App />);
+    boot({ "/api/v1/system/status": { ...status, guardian: { ...status.guardian, audit_ok: false } } });
+    await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("Degraded"));
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
     expect(await screen.findByText(/TAMPERED/)).toBeInTheDocument();
-    expect(screen.getByTestId("status")).toHaveTextContent("Degraded");
+    expect(screen.getByRole("img", { name: "Core state: alert" })).toBeInTheDocument();
   });
 
-  it("switches to Arabic with RTL layout", async () => {
-    sessionStorage.setItem("vector.token", TOKEN);
-    mockFetch(routes);
-    render(<App />);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "العربية" })));
+  it("switches to Arabic with RTL layout from settings", async () => {
+    boot();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "العربية" })));
     expect(document.documentElement.dir).toBe("rtl");
     expect(document.documentElement.lang).toBe("ar");
-    expect(screen.getByText("الحارس")).toBeInTheDocument();
+    expect(screen.getByText("المهام")).toBeInTheDocument();
   });
 });
 
@@ -77,6 +106,23 @@ describe("EnergyCore", () => {
     expect(toCoreState("thinking")).toBe("thinking");
     expect(toCoreState("hacked")).toBe("idle");
     render(<I18nProvider initial="en"><EnergyCore state="alert" /></I18nProvider>);
-    expect(screen.getByRole("img", { name: "Core state: alert" })).toHaveAttribute("data-state", "alert");
+    const core = screen.getByRole("img", { name: "Core state: alert" });
+    expect(core).toHaveAttribute("data-state", "alert");
+    // jsdom has no WebGL: the CSS fallback must render instead of crashing.
+    expect(core).toHaveAttribute("data-renderer", "fallback");
+  });
+});
+
+describe("capability graph layout", () => {
+  it("is deterministic and normalised", () => {
+    const a = layoutCapabilityGraph(caps.items);
+    const b = layoutCapabilityGraph(caps.items);
+    expect(a.nodes.map((n) => n.id)).toEqual(["core.reasoning", "memory.short_long", "knowledge_graph.explorer"]);
+    expect(a.edges).toHaveLength(2);
+    expect(a.nodes).toEqual(b.nodes);
+    for (const n of a.nodes) {
+      expect(n.x).toBeGreaterThanOrEqual(0);
+      expect(n.x).toBeLessThanOrEqual(1);
+    }
   });
 });

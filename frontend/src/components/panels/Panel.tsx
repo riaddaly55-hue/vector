@@ -1,26 +1,53 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
-export function Panel({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export const boxStyle = (b: Box): CSSProperties => ({
+  left: b.left,
+  top: b.top,
+  width: b.width,
+  height: b.height,
+});
+
+interface PanelProps {
+  title: string;
+  box: Box;
+  children: ReactNode;
+  testId?: string;
+  action?: ReactNode;
+  className?: string;
+}
+
+/** Glass panel positioned in 1600×900 stage coordinates. */
+export function Panel({ title, box, children, testId, action, className }: PanelProps) {
   return (
-    <section className="vx-panel" aria-label={title} data-testid={testId}>
-      <h2>{title}</h2>
+    <section
+      className={`vx-panel${className ? ` ${className}` : ""}`}
+      style={boxStyle(box)}
+      aria-label={title}
+      data-testid={testId}
+    >
+      <header className="vx-panel-head">
+        <h2>{title}</h2>
+        {action}
+      </header>
       {children}
     </section>
   );
 }
 
-export function Row({ label, value, percent }: { label: string; value: ReactNode; percent?: number }) {
+/** The "•••" menu button. Disabled buttons carry a "planned" tooltip. */
+export function MoreButton({ label, onClick, disabled }: { label: string; onClick?: () => void; disabled?: boolean }) {
   return (
-    <div>
-      <div className="vx-row">
-        <span className="vx-label">{label}</span>
-        <span className="vx-value">{value}</span>
-      </div>
-      {percent !== undefined && (
-        <div className="vx-bar" role="presentation">
-          <span style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} />
-        </div>
-      )}
-    </div>
+    <button className="vx-more" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+      <span />
+      <span />
+      <span />
+    </button>
   );
 }

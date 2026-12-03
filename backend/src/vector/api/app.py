@@ -25,11 +25,13 @@ from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
 from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
 from vector.kernel.hardware import detect
+from vector.kernel.metrics import MetricsSampler
 
 log = logging.getLogger(__name__)
 
 API = "/api/v1"
 WS_PROTOCOL = "vector.v1"
+METRICS_INTERVAL_S = 2.0
 
 
 @dataclass
@@ -40,6 +42,7 @@ class AppContext:
     capabilities: CapabilityRegistry
     token: str
     started_at: float
+    metrics: MetricsSampler
 
 
 def get_ctx(request: Request) -> AppContext:
@@ -75,18 +78,31 @@ def build_context(settings: Settings) -> AppContext:
         capabilities=CapabilityRegistry.load(),
         token=load_or_create_token(settings.data_dir),
         started_at=time.time(),
+        metrics=MetricsSampler(),
     )
 
 
 def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     ctx = ctx or build_context(settings)
 
+    async def sample_metrics() -> None:
+        # One /proc read every 2 s (~0.1 ms); feeds the HUD activity chart.
+        while True:
+            ctx.metrics.record()
+            await asyncio.sleep(METRICS_INTERVAL_S)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ctx.guardian.audit.append("system:gateway", "startup", "ok", {"version": __version__})
         ctx.bus.emit("core.state", {"state": "idle"}, "gateway")
-        yield
-        ctx.guardian.audit.append("system:gateway", "shutdown", "ok", {})
+        sampler = asyncio.create_task(sample_metrics())
+        try:
+            yield
+        finally:
+            sampler.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sampler
+            ctx.guardian.audit.append("system:gateway", "shutdown", "ok", {})
 
     app = FastAPI(
         title="V.E.C.T.O.R.",
@@ -125,6 +141,8 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
             "admin_actions_enabled": c.settings.admin_actions_enabled,
             "uptime_s": round(time.time() - c.started_at, 1),
             "hardware": hw.to_dict(),
+            "metrics": c.metrics.latest().to_dict(),
+            "cpu_history": c.metrics.cpu_history(),
             "guardian": {
                 "audit_ok": audit.ok,
                 "audit_records": audit.records,

@@ -14,9 +14,10 @@ if (!token) { console.error("VECTOR_TOKEN is required"); process.exit(2); }
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok, detail }); };
 
-const browser = await chromium.launch();
+// SwiftShader gives headless Chromium a software WebGL implementation for the Energy Core.
+const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: shot ? 2 : 1 });
+  const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: shot ? 2 : 1 });
   const errors = [];
   const frames = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -24,16 +25,33 @@ try {
   page.on("websocket", (ws) => ws.on("framereceived", (f) => { try { frames.push(JSON.parse(f.payload).topic); } catch {} }));
 
   await page.goto(`${base}/#token=${token}`);
-  await page.waitForSelector("text=Intact", { timeout: 15000 });
-  await page.waitForTimeout(1500);
+  await page.waitForSelector("[data-testid=status] >> text=Operational", { timeout: 15000 });
+  await page.waitForSelector("[data-renderer=webgl], [data-renderer=fallback]", { timeout: 15000 });
+  await page.waitForTimeout(2500);
   check("token scrubbed from address bar", !page.url().includes("token="));
   check("status operational", (await page.textContent("[data-testid=status]"))?.includes("Operational") ?? false);
-  check("system panel shows live profile", (await page.locator("[data-testid=system-panel]").textContent())?.includes("v0.1.0") ?? false);
-  check("capabilities listed", (await page.locator("[data-testid=capabilities-panel] li").count()) > 10);
+  check("live CPU metric", /\d+%/.test((await page.textContent("[data-testid='metric-system.cpu']")) ?? ""));
+  check("activity chart has samples", (await page.locator(".vx-activity-bar[data-empty=false]").count()) > 0);
+  check("energy core uses WebGL", (await page.getAttribute("[data-renderer]", "data-renderer")) === "webgl");
+  check("core state rendered", await page.isVisible("[aria-label='Core state: idle']"));
+  check("intelligence shows core state", (await page.textContent("[data-testid=core-state-label]")) === "Ready and waiting");
+  check("modules show real maturity", ((await page.textContent("[data-testid=modules-panel]")) ?? "").includes("Planned"));
+  check("knowledge graph rendered", (await page.locator("[data-testid=knowledge-panel] circle").count()) > 10);
+  check("icons rendered", (await page.locator(".vx-rail svg path").count()) > 6);
+  check("unbuilt command bar is disabled", await page.isDisabled(".vx-command input"));
+  await page.click("[aria-label='System details']");
+  check("system details drawer shows profile", ((await page.textContent("[role=dialog]")) ?? "").includes("v0.1.0"));
+  await page.keyboard.press("Escape");
+  await page.click("[aria-label='All capabilities']");
+  check("capabilities listed", (await page.locator("[role=dialog] li").count()) > 10);
+  await page.keyboard.press("Escape");
+  await page.click("[aria-label='Notifications']");
+  check("guardian audit chain intact", ((await page.textContent("[role=dialog]")) ?? "").includes("Intact"));
+  await page.keyboard.press("Escape");
   check("websocket delivered core.state", frames.includes("core.state"), JSON.stringify(frames));
-  check("core state rendered", await page.isVisible("text=Core state: idle"));
   check("no browser console errors", errors.length === 0, JSON.stringify(errors));
   if (shot) await page.screenshot({ path: shot });
+  await page.click("[aria-label='Settings']");
   await page.click("text=العربية");
   check("RTL switch", (await page.evaluate(() => document.documentElement.dir)) === "rtl");
 

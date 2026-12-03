@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>V.E.C.T.O.R. — Energy Core state gallery (dev only)</title>
+    <style>
+      body { margin: 0; background: #04080b; color: #dfe6e9; font: 14px Inter, system-ui, sans-serif; }
+      .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; }
+      figure { margin: 0; text-align: center; }
+      canvas { width: 100%; aspect-ratio: 620 / 680; display: block; }
+      figcaption { padding: 4px 0 14px; letter-spacing: .04em; text-transform: uppercase; }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-server only (not part of the production build): renders every core state for visual QA. -->
+    <div class="grid" id="grid"></div>
+    <script type="module" src="/src/dev/coreGallery.ts"></script>
+  </body>
+</html>

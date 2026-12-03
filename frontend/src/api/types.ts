@@ -17,6 +17,13 @@ export interface HardwareProfile {
   local_llm_feasible: boolean;
 }
 
+export interface Metrics {
+  cpu_percent: number | null;
+  mem_percent: number | null;
+  gpu_percent: number | null;
+  load_percent: number | null;
+}
+
 export interface SystemStatus {
   version: string;
   profile: string;
@@ -24,6 +31,8 @@ export interface SystemStatus {
   admin_actions_enabled: boolean;
   uptime_s: number;
   hardware: HardwareProfile;
+  metrics?: Metrics;
+  cpu_history?: (number | null)[];
   guardian: { audit_ok: boolean; audit_records: number; pending_approvals: number };
   events: { subscribers: number };
   capabilities: Record<Maturity, number>;

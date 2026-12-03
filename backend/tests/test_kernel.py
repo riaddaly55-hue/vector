@@ -223,3 +223,38 @@ def test_registry_rejects_unknown_and_cyclic_dependencies() -> None:
         CapabilityRegistry.from_yaml_text(
             "capabilities:\n- {id: a, name: A, phase: 1, maturity: M0, priority: P9}\n"
         )
+
+
+def test_metrics_sampler_cpu_delta_and_memory(tmp_path):
+    from vector.kernel.metrics import MetricsSampler
+
+    proc = tmp_path
+    (proc / "meminfo").write_text("MemTotal: 1000 kB\nMemAvailable: 250 kB\n")
+    (proc / "stat").write_text("cpu  100 0 100 800 0 0 0 0 0 0\n")
+    sampler = MetricsSampler(proc)
+    # busy +150, idle +50 -> 75 %
+    (proc / "stat").write_text("cpu  200 0 150 850 0 0 0 0 0 0\n")
+    m = sampler.sample()
+    assert m.cpu_percent == 75.0
+    assert m.mem_percent == 75.0
+    assert m.gpu_percent is None  # never guessed
+
+
+def test_metrics_sampler_degrades_without_proc(tmp_path):
+    from vector.kernel.metrics import MetricsSampler
+
+    m = MetricsSampler(tmp_path / "missing").sample()
+    assert m.cpu_percent is None
+    assert m.mem_percent is None
+
+
+def test_metrics_history_is_bounded(tmp_path):
+    from vector.kernel.metrics import MetricsSampler
+
+    (tmp_path / "stat").write_text("cpu  100 0 100 800 0 0 0 0 0 0\n")
+    sampler = MetricsSampler(tmp_path, history=3)
+    for i in range(5):
+        (tmp_path / "stat").write_text(f"cpu  {200 + i * 100} 0 100 {800 + i * 100} 0 0 0 0 0 0\n")
+        sampler.record()
+    assert len(sampler.cpu_history()) == 3
+    assert sampler.latest().cpu_percent == 50.0

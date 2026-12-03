@@ -1,25 +1,23 @@
-/* Design tokens derived from the V.E.C.T.O.R. HUD reference. ThemeManager (Phase 02)
-   overrides these custom properties; components must only use tokens. */
+/* Design tokens measured from the V.E.C.T.O.R. reference HUD (1600×900).
+   ThemeManager (Phase 02) overrides these custom properties; components use tokens only. */
 :root {
-  --vx-bg: #020507;
-  --vx-bg-elevated: rgba(10, 22, 28, 0.72);
-  --vx-panel-border: rgba(94, 234, 255, 0.18);
-  --vx-panel-border-strong: rgba(94, 234, 255, 0.55);
-  --vx-accent: #5eeaff;
-  --vx-accent-2: #2f8cff;
-  --vx-accent-glow: rgba(94, 234, 255, 0.35);
-  --vx-text: #e6f7fb;
-  --vx-text-dim: #8aa4ad;
-  --vx-ok: #36e7a0;
+  --vx-bg: #04080b;
+  --vx-bg-deep: #010204;
+  --vx-panel-fill: rgba(16, 24, 28, 0.3);
+  --vx-panel-fill-2: rgba(6, 11, 14, 0.5);
+  --vx-panel-border: rgba(214, 232, 238, 0.075);
+  --vx-panel-border-lit: rgba(150, 236, 248, 0.2);
+  --vx-accent: #63e8f3;
+  --vx-accent-bright: #7ff6ff;
+  --vx-accent-glow: rgba(99, 232, 243, 0.45);
+  --vx-text: #eef3f5;
+  --vx-text-2: #c8cfd2;
+  --vx-text-dim: #8d9599;
+  --vx-text-faint: #5f676b;
+  --vx-ok: #63e8f3;
   --vx-warn: #ffc857;
   --vx-danger: #ff4d5e;
   --vx-radius: 14px;
-  --vx-gap: 16px;
-  --vx-font: "Inter", "Segoe UI", "Noto Sans Arabic", "Noto Sans", system-ui, sans-serif;
+  --vx-font: "Inter", "Noto Sans Arabic", "Segoe UI", system-ui, sans-serif;
   --vx-font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
-  --vx-blur: 10px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root { --vx-motion: 0; }
 }

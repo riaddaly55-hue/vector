@@ -18,7 +18,8 @@ export default defineConfig({
     outDir: "dist",
     target: "es2022",
     sourcemap: false,
-    chunkSizeWarningLimit: 400,
+    // The three.js Energy Core chunk (~500 kB, 127 kB gzip) is lazy-loaded after first paint.
+    chunkSizeWarningLimit: 560,
   },
   test: {
     environment: "jsdom",

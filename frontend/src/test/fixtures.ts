@@ -14,6 +14,8 @@ export const status: SystemStatus = {
     is_crostini: true, process_rss_mb: 61.5, recommended_hud_tier: "balanced",
     recommended_max_heavy_jobs: 1, local_llm_feasible: false,
   },
+  metrics: { cpu_percent: 34, mem_percent: 57, gpu_percent: null, load_percent: 84 },
+  cpu_history: [10, 20, 30],
   guardian: { audit_ok: true, audit_records: 7, pending_approvals: 1 },
   events: { subscribers: 1 },
   capabilities: { M0: 0, M1: 40, M2: 3, M3: 11, M4: 0, M5: 0 },
@@ -25,6 +27,9 @@ export const caps: CapabilitiesResponse = {
     { id: "guardian.policy", name: "Guardian policy enforcement point", phase: 14, maturity: "M3", notes: "" },
     { id: "simulation.engine", name: "Simulation engine", phase: 10, maturity: "M1", notes: "" },
     { id: "hud.energy_core", name: "Energy Core", phase: 1, maturity: "M2", notes: "" },
+    { id: "core.reasoning", name: "Reasoning engine", phase: 3, maturity: "M1", notes: "" },
+    { id: "memory.short_long", name: "Memory", phase: 5, maturity: "M3", notes: "", depends_on: [] },
+    { id: "knowledge_graph.explorer", name: "Interactive knowledge graph", phase: 5, maturity: "M1", notes: "", depends_on: ["memory.short_long", "core.reasoning"] },
   ],
 };
 

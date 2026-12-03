@@ -22,3 +22,6 @@ class FakeWebSocket {
 }
 vi.stubGlobal("WebSocket", FakeWebSocket);
 export { FakeWebSocket };
+
+// jsdom does not implement canvas; components must cope with a missing 2D/WebGL context.
+HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElement.prototype.getContext;
