@@ -27,6 +27,25 @@ capabilities:
   name: Structured logging with redaction
   phase: 1
   maturity: M3
+- id: kernel.persistence
+  name: Relational persistence (SQLite WAL, migrations, conversations, messages, projects)
+  phase: 1
+  maturity: M3
+  notes: ADR-0015. Portable-SQL migrations with up/down + checksums, repository ports,
+    services with optimistic versioning, op-log (HLC) in the same transaction, integrity check,
+    online backup/verified restore, `vector db` CLI, token-gated REST routes. Tested in CI and
+    end-to-end across a server restart; PostgreSQL adapter not written; not yet run on the
+    reference Chromebook (M4).
+  depends_on:
+  - kernel.config
+  feasibility: high
+  complexity: medium
+  priority: P1
+  hardware: stdlib sqlite3 only (no new dependency); one connection, WAL, 2 MB page cache; live
+    file on internal storage (ADR-0007), backups anywhere.
+  security: File and WAL created 0600 in the 0700 data dir; parameterised SQL only; deletes and
+    backups need admin actions (off in preview) and are audited; restore is CLI-only and never
+    deletes the replaced file.
 - id: kernel.queue
   name: Job queue port (local SQLite / cloud Celery)
   phase: 1
@@ -35,7 +54,9 @@ capabilities:
 - id: kernel.sync
   name: Local-first sync engine
   phase: 16
-  maturity: M1
+  maturity: M2
+  notes: Foundation only - every mutation writes a change_log row with a hybrid logical clock
+    and device id, plus an empty sync_state table. No exchange, merge or conflict handling yet.
 - id: identity.persona
   name: Persona, tone, language preferences
   phase: 2
@@ -43,8 +64,9 @@ capabilities:
 - id: hud.i18n
   name: Arabic/English UI with RTL
   phase: 2
-  maturity: M2
-  notes: Shell strings only
+  maturity: M3
+  notes: Full AR/EN string tables for the shell and all 13 screens; RTL mirroring verified by
+    scripts/visual_qa/rtl_check.cjs at 1366x768 and 1920x1080. Not checked on the Chromebook.
 - id: core.understanding
   name: Input understanding -> Objective
   phase: 3
@@ -93,7 +115,8 @@ capabilities:
   name: Short/long-term & project memory
   phase: 5
   maturity: M1
-  notes: Day 11
+  notes: Message/project storage exists (kernel.persistence) and is the substrate for STM;
+    no memory items, extraction, decay or inspect/delete pipeline yet.
 - id: memory.retrieval
   name: Hybrid retrieval (FTS5 + sqlite-vec)
   phase: 5
@@ -222,7 +245,8 @@ capabilities:
   name: HTTP/WebSocket gateway
   phase: 1
   maturity: M3
-  notes: Health, status, capabilities, guardian, events
+  notes: Health, status, capabilities, guardian, events, database status/backup, projects,
+    conversations and messages (persisted)
 - id: hud.shell
   name: HUD shell & dashboard panels
   phase: 1
@@ -237,17 +261,19 @@ capabilities:
 - id: hud.knowledge_graph
   name: Knowledge graph visualisation
   phase: 5
-  maturity: M1
+  maturity: M2
+  notes: Panel renders the real capability-dependency graph; no knowledge-graph backend exists
+    to visualise yet.
 - id: hud.explain3d
   name: 3D interactive explanation
   phase: 10
   maturity: M1
-  notes: HUD-derived
+  notes: UI-only screen with every control disabled and labelled planned; no backend.
 - id: hud.proactive
   name: Proactive intelligence
   phase: 6
   maturity: M1
-  notes: HUD-derived
+  notes: UI-only screen showing real capability status; suggestions engine not started.
 - id: interaction.gestures
   name: Hand gesture control
   phase: 17

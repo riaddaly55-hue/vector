@@ -51,8 +51,10 @@ def guardian(audit: AuditLog, bus: EventBus, workspace: Path) -> Guardian:
 
 
 @pytest.fixture
-def ctx(settings: Settings) -> AppContext:
-    return build_context(settings)
+def ctx(settings: Settings) -> Iterator[AppContext]:
+    context = build_context(settings)
+    yield context
+    context.close()
 
 
 @pytest.fixture

@@ -16,6 +16,7 @@ from vector.kernel.capabilities import CapabilityRegistry
 from vector.kernel.config import Settings
 from vector.kernel.errors import VectorError
 from vector.kernel.hardware import detect
+from vector.persistence import DB_FILENAME, Database, PersistenceError
 
 
 class Status(StrEnum):
@@ -83,6 +84,25 @@ def run_checks(settings: Settings) -> list[Check]:
         )
     finally:
         audit.close()
+
+    db_path = settings.data_dir / DB_FILENAME
+    if not db_path.exists():
+        add("database", Status.INFO, "not created yet (created on first `vector serve`)")
+    else:
+        try:
+            db = Database.open(db_path, migrate=False)
+            try:
+                report = db.check(full=False)
+            finally:
+                db.close()
+            add(
+                "database",
+                Status.PASS if report.ok else Status.FAIL,
+                f"schema {report.to_dict()['schema_version']}, {report.integrity}"
+                + (f"; {report.detail}" if report.detail else ""),
+            )
+        except PersistenceError as exc:
+            add("database", Status.FAIL, str(exc))
 
     try:
         reg = CapabilityRegistry.load()

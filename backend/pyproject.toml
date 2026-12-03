@@ -75,6 +75,7 @@ layers = [
     "vector.cli : vector.doctor",
     "vector.api",
     "vector.guardian",
+    "vector.persistence",
     "vector.kernel",
 ]
 
@@ -82,10 +83,16 @@ layers = [
 name = "Kernel is independent of every higher layer"
 type = "forbidden"
 source_modules = ["vector.kernel"]
-forbidden_modules = ["vector.guardian", "vector.api", "vector.cli", "fastapi", "uvicorn"]
+forbidden_modules = ["vector.guardian", "vector.persistence", "vector.api", "vector.cli", "fastapi", "uvicorn"]
 
 [[tool.importlinter.contracts]]
 name = "Guardian does not depend on the web layer"
 type = "forbidden"
 source_modules = ["vector.guardian"]
 forbidden_modules = ["vector.api", "vector.cli", "fastapi", "uvicorn"]
+
+[[tool.importlinter.contracts]]
+name = "Persistence depends only on the kernel"
+type = "forbidden"
+source_modules = ["vector.persistence"]
+forbidden_modules = ["vector.guardian", "vector.api", "vector.cli", "fastapi", "uvicorn"]

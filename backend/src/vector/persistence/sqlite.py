@@ -1,0 +1,556 @@
+"""SQLite adapter: connection management, repositories, integrity checks, backup/restore.
+
+One connection per process guarded by a lock (the gateway runs a single worker), WAL mode,
+explicit ``BEGIN IMMEDIATE`` transactions. Live databases belong on internal storage
+(ADR-0007); backups may go anywhere.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import threading
+import uuid
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from vector.kernel.storage import connect
+from vector.persistence.errors import DatabaseCorruptError, PersistenceError
+from vector.persistence.hlc import HybridClock
+from vector.persistence.migrator import MigrationStatus, Migrator
+from vector.persistence.models import Change, Conversation, Message, Project
+
+AUTO_BACKUPS_KEPT = 5
+_CORRUPT_MARKERS = ("malformed", "not a database", "file is encrypted", "disk image")
+
+
+def utcnow() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def _dumps(value: dict[str, Any]) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _translate(exc: sqlite3.DatabaseError, path: Path) -> PersistenceError:
+    text = str(exc).lower()
+    if any(marker in text for marker in _CORRUPT_MARKERS):
+        return DatabaseCorruptError(f"{path.name} is damaged ({exc}); run `vector db restore`")
+    return PersistenceError(f"database error: {exc}")
+
+
+# ---- repositories ------------------------------------------------------------------------
+
+
+class _Repo:
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.c = conn
+
+
+class SqliteProjects(_Repo):
+    _COLS = "id, name, description, status, metadata, created_at, updated_at, version"
+
+    @staticmethod
+    def _row(r: sqlite3.Row) -> Project:
+        return Project(**{**dict(r), "metadata": json.loads(r["metadata"])})
+
+    def insert(self, p: Project) -> None:
+        self.c.execute(
+            f"INSERT INTO project ({self._COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608
+            (
+                p.id,
+                p.name,
+                p.description,
+                p.status,
+                _dumps(p.metadata),
+                p.created_at.isoformat(),
+                p.updated_at.isoformat(),
+                p.version,
+            ),
+        )
+
+    def get(self, project_id: str) -> Project | None:
+        r = self.c.execute(
+            f"SELECT {self._COLS} FROM project WHERE id = ?",  # noqa: S608
+            (project_id,),
+        ).fetchone()
+        return self._row(r) if r else None
+
+    def list(self, *, status: str | None, limit: int, offset: int) -> Sequence[Project]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM project WHERE (? IS NULL OR status = ?)"  # noqa: S608
+            " ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+            (status, status, limit, offset),
+        ).fetchall()
+        return [self._row(r) for r in rows]
+
+    def update(self, p: Project, expected_version: int) -> bool:
+        cur = self.c.execute(
+            "UPDATE project SET name = ?, description = ?, status = ?, metadata = ?,"
+            " updated_at = ?, version = ? WHERE id = ? AND version = ?",
+            (
+                p.name,
+                p.description,
+                p.status,
+                _dumps(p.metadata),
+                p.updated_at.isoformat(),
+                p.version,
+                p.id,
+                expected_version,
+            ),
+        )
+        return cur.rowcount == 1
+
+    def delete(self, project_id: str) -> bool:
+        return self.c.execute("DELETE FROM project WHERE id = ?", (project_id,)).rowcount == 1
+
+
+class SqliteConversations(_Repo):
+    _SELECT = (
+        "SELECT c.id, c.project_id, c.title, c.status, c.metadata, c.created_at,"
+        " c.updated_at, c.version,"
+        " (SELECT count(*) FROM message m WHERE m.conversation_id = c.id) AS message_count"
+        " FROM conversation c"
+    )
+
+    @staticmethod
+    def _row(r: sqlite3.Row) -> Conversation:
+        return Conversation(**{**dict(r), "metadata": json.loads(r["metadata"])})
+
+    def insert(self, c: Conversation) -> None:
+        self.c.execute(
+            "INSERT INTO conversation (id, project_id, title, status, metadata, created_at,"
+            " updated_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                c.id,
+                c.project_id,
+                c.title,
+                c.status,
+                _dumps(c.metadata),
+                c.created_at.isoformat(),
+                c.updated_at.isoformat(),
+                c.version,
+            ),
+        )
+
+    def get(self, conversation_id: str) -> Conversation | None:
+        r = self.c.execute(f"{self._SELECT} WHERE c.id = ?", (conversation_id,)).fetchone()
+        return self._row(r) if r else None
+
+    def list(
+        self, *, project_id: str | None, status: str | None, limit: int, offset: int
+    ) -> Sequence[Conversation]:
+        rows = self.c.execute(
+            f"{self._SELECT} WHERE (? IS NULL OR c.project_id = ?) AND (? IS NULL OR c.status = ?)"
+            " ORDER BY c.updated_at DESC, c.id LIMIT ? OFFSET ?",
+            (project_id, project_id, status, status, limit, offset),
+        ).fetchall()
+        return [self._row(r) for r in rows]
+
+    def update(self, c: Conversation, expected_version: int) -> bool:
+        cur = self.c.execute(
+            "UPDATE conversation SET project_id = ?, title = ?, status = ?, metadata = ?,"
+            " updated_at = ?, version = ? WHERE id = ? AND version = ?",
+            (
+                c.project_id,
+                c.title,
+                c.status,
+                _dumps(c.metadata),
+                c.updated_at.isoformat(),
+                c.version,
+                c.id,
+                expected_version,
+            ),
+        )
+        return cur.rowcount == 1
+
+    def touch(self, conversation_id: str, updated_at: str) -> None:
+        self.c.execute(
+            "UPDATE conversation SET updated_at = ? WHERE id = ?", (updated_at, conversation_id)
+        )
+
+    def delete(self, conversation_id: str) -> bool:
+        cur = self.c.execute("DELETE FROM conversation WHERE id = ?", (conversation_id,))
+        return cur.rowcount == 1
+
+
+class SqliteMessages(_Repo):
+    _COLS = "id, conversation_id, seq, role, content, metadata, created_at"
+
+    def next_seq(self, conversation_id: str) -> int:
+        r = self.c.execute(
+            "SELECT coalesce(max(seq), 0) + 1 FROM message WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone()
+        return int(r[0])
+
+    def insert(self, m: Message) -> None:
+        self.c.execute(
+            f"INSERT INTO message ({self._COLS}) VALUES (?, ?, ?, ?, ?, ?, ?)",  # noqa: S608
+            (
+                m.id,
+                m.conversation_id,
+                m.seq,
+                m.role,
+                m.content,
+                _dumps(m.metadata),
+                m.created_at.isoformat(),
+            ),
+        )
+
+    def list(self, conversation_id: str, *, after_seq: int, limit: int) -> Sequence[Message]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM message WHERE conversation_id = ? AND seq > ?"  # noqa: S608
+            " ORDER BY seq LIMIT ?",
+            (conversation_id, after_seq, limit),
+        ).fetchall()
+        return [Message(**{**dict(r), "metadata": json.loads(r["metadata"])}) for r in rows]
+
+
+class SqliteChangeLog(_Repo):
+    def __init__(self, conn: sqlite3.Connection, clock: HybridClock) -> None:
+        super().__init__(conn)
+        self._clock = clock
+
+    def append(self, *, entity: str, entity_id: str, op: str, payload: dict[str, Any]) -> Change:
+        change = Change(
+            id=new_id(),
+            hlc=self._clock.now(),
+            device_id=self._clock.device_id,
+            entity=entity,
+            entity_id=entity_id,
+            op=op,
+            payload=payload,
+            created_at=datetime.now(UTC),
+        )
+        self.c.execute(
+            "INSERT INTO change_log (id, hlc, device_id, entity, entity_id, op, payload,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                change.id,
+                change.hlc,
+                change.device_id,
+                entity,
+                entity_id,
+                op,
+                _dumps(payload),
+                change.created_at.isoformat(),
+            ),
+        )
+        return change
+
+    def since(self, hlc: str, limit: int) -> Sequence[Change]:
+        rows = self.c.execute(
+            "SELECT id, hlc, device_id, entity, entity_id, op, payload, created_at"
+            " FROM change_log WHERE hlc > ? ORDER BY hlc LIMIT ?",
+            (hlc, limit),
+        ).fetchall()
+        return [Change(**{**dict(r), "payload": json.loads(r["payload"])}) for r in rows]
+
+
+@dataclass
+class SqliteUnitOfWork:
+    conn: sqlite3.Connection
+    clock: HybridClock
+    projects: SqliteProjects = field(init=False)
+    conversations: SqliteConversations = field(init=False)
+    messages: SqliteMessages = field(init=False)
+    changes: SqliteChangeLog = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.projects = SqliteProjects(self.conn)
+        self.conversations = SqliteConversations(self.conn)
+        self.messages = SqliteMessages(self.conn)
+        self.changes = SqliteChangeLog(self.conn, self.clock)
+
+
+# ---- database ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class IntegrityReport:
+    ok: bool
+    integrity: str
+    foreign_key_violations: int
+    schema: MigrationStatus | None
+    detail: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        schema = self.schema
+        return {
+            "ok": self.ok,
+            "integrity": self.integrity,
+            "foreign_key_violations": self.foreign_key_violations,
+            "schema_version": schema.current if schema else None,
+            "schema_latest": schema.latest if schema else None,
+            "pending_migrations": list(schema.pending) if schema else [],
+            "detail": self.detail,
+        }
+
+
+class Database:
+    """The relational store for one data directory (``<data_dir>/vector.db``)."""
+
+    def __init__(self, path: Path, *, backup_dir: Path | None = None) -> None:
+        self.path = path
+        self.backup_dir = backup_dir or path.parent / "backups"
+        self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+        self._clock: HybridClock | None = None
+
+    # -- lifecycle ------------------------------------------------------------------------
+
+    @classmethod
+    def open(cls, path: Path, *, migrate: bool = True, backup_dir: Path | None = None) -> Database:
+        """Open (creating if needed) and, by default, migrate to the latest schema.
+
+        Pending migrations on a database that already holds data are preceded by an
+        automatic backup, so a bad upgrade can always be undone with ``restore``.
+        """
+        db = cls(path, backup_dir=backup_dir)
+        db._connect()
+        if migrate:
+            status = db.migration_status()
+            if status.pending:
+                if status.current > 0:
+                    db.backup(reason=f"pre-migrate-{status.current}-to-{status.latest}")
+                db.migrate()
+            db._init_device()
+        return db
+
+    def _connect(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():
+            # Create 0600 *before* SQLite opens it; WAL/SHM files inherit these permissions.
+            os.close(os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600))
+        try:
+            conn = connect(self.path)
+            conn.isolation_level = None  # explicit transactions only
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        except sqlite3.DatabaseError as exc:
+            raise _translate(exc, self.path) from exc
+        self._conn = conn
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        if self._conn is None:
+            raise PersistenceError("database is closed")
+        return self._conn
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.execute("PRAGMA optimize")
+                self._conn.close()
+                self._conn = None
+
+    def _init_device(self) -> None:
+        with self._lock:
+            row = self.conn.execute("SELECT value FROM meta WHERE key = 'device_id'").fetchone()
+            if row is None:
+                device = secrets.token_hex(8)
+                self.conn.execute(
+                    "INSERT INTO meta (key, value) VALUES ('device_id', ?)", (device,)
+                )
+            else:
+                device = str(row[0])
+            self._clock = HybridClock(device)
+
+    @property
+    def device_id(self) -> str:
+        if self._clock is None:
+            raise PersistenceError("database is not migrated")
+        return self._clock.device_id
+
+    # -- transactions ---------------------------------------------------------------------
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[SqliteUnitOfWork]:
+        if self._clock is None:
+            raise PersistenceError("database is not migrated")
+        with self._lock:
+            conn = self.conn
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.DatabaseError as exc:
+                raise _translate(exc, self.path) from exc
+            try:
+                yield SqliteUnitOfWork(conn, self._clock)
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            try:
+                conn.execute("COMMIT")
+            except sqlite3.DatabaseError as exc:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.execute("ROLLBACK")
+                raise _translate(exc, self.path) from exc
+
+    @contextlib.contextmanager
+    def read(self) -> Iterator[SqliteUnitOfWork]:
+        if self._clock is None:
+            raise PersistenceError("database is not migrated")
+        with self._lock:
+            conn = self.conn
+            conn.execute("BEGIN")  # consistent snapshot across several SELECTs
+            try:
+                yield SqliteUnitOfWork(conn, self._clock)
+            except sqlite3.DatabaseError as exc:
+                conn.execute("ROLLBACK")
+                raise _translate(exc, self.path) from exc
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
+
+    # -- schema ---------------------------------------------------------------------------
+
+    def migration_status(self) -> MigrationStatus:
+        with self._lock:
+            return Migrator(self.conn).status()
+
+    def migrate(self, target: int | None = None) -> list[tuple[str, int]]:
+        with self._lock:
+            steps = Migrator(self.conn).migrate(target)
+            if self.migration_status().current == 0:
+                self._clock = None
+            elif self._clock is None:
+                self._init_device()
+            return steps
+
+    # -- integrity & recovery -------------------------------------------------------------
+
+    def check(self, *, full: bool = True) -> IntegrityReport:
+        """``integrity_check`` (or the faster ``quick_check``) + FK check + schema check."""
+        with self._lock:
+            try:
+                pragma = "integrity_check" if full else "quick_check"
+                rows = self.conn.execute(f"PRAGMA {pragma}").fetchall()
+                integrity = "; ".join(str(r[0]) for r in rows[:5])
+                fk = len(self.conn.execute("PRAGMA foreign_key_check").fetchall())
+            except sqlite3.DatabaseError as exc:
+                return IntegrityReport(False, str(exc), 0, None, "database unreadable")
+            try:
+                schema: MigrationStatus | None = self.migration_status()
+                detail = ""
+            except PersistenceError as exc:
+                schema, detail = None, str(exc)
+        ok = integrity == "ok" and fk == 0 and schema is not None and schema.up_to_date
+        if not detail and schema is not None and not schema.up_to_date:
+            detail = f"pending migrations: {list(schema.pending)}"
+        return IntegrityReport(ok, integrity, fk, schema, detail)
+
+    def backup(self, dest: Path | None = None, *, reason: str = "manual") -> Path:
+        """Online, consistent copy via SQLite's backup API (safe while in use)."""
+        if not re.fullmatch(r"[a-z0-9-]{1,48}", reason):
+            raise ValueError("reason must be lowercase letters, digits and dashes")
+        if dest is None:
+            self.backup_dir.mkdir(parents=True, exist_ok=True)
+            with contextlib.suppress(OSError):
+                self.backup_dir.chmod(0o700)
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+            dest = self.backup_dir / f"vector-{stamp}-{reason}.db"
+        if dest.exists():
+            raise PersistenceError(f"refusing to overwrite existing file {dest}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            target = sqlite3.connect(str(dest))
+            try:
+                self.conn.backup(target)
+            except sqlite3.DatabaseError as exc:
+                target.close()
+                dest.unlink(missing_ok=True)
+                raise _translate(exc, self.path) from exc
+            target.close()
+        with contextlib.suppress(OSError):
+            dest.chmod(0o600)
+        if reason.startswith("pre-"):
+            self._prune_auto_backups()
+        return dest
+
+    def _prune_auto_backups(self) -> None:
+        # Only automatic pre-operation backups rotate; manual backups are never deleted.
+        auto = sorted(self.backup_dir.glob("vector-*-pre-*.db"))
+        for old in auto[:-AUTO_BACKUPS_KEPT]:
+            old.unlink(missing_ok=True)
+
+    def list_backups(self) -> list[Path]:
+        if not self.backup_dir.is_dir():
+            return []
+        return sorted(self.backup_dir.glob("vector-*.db"), reverse=True)
+
+    @staticmethod
+    def verify_file(path: Path) -> IntegrityReport:
+        """Check a database file (e.g. a backup) without modifying it."""
+        if not path.is_file():
+            return IntegrityReport(False, "missing", 0, None, f"{path} does not exist")
+        try:
+            conn = connect(path, readonly=True)
+        except sqlite3.DatabaseError as exc:
+            return IntegrityReport(False, str(exc), 0, None, "not a readable database")
+        try:
+            rows = conn.execute("PRAGMA integrity_check").fetchall()
+            integrity = "; ".join(str(r[0]) for r in rows[:5])
+            fk = len(conn.execute("PRAGMA foreign_key_check").fetchall())
+            has_ledger = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+            ).fetchone()
+        except sqlite3.DatabaseError as exc:
+            return IntegrityReport(False, str(exc), 0, None, "not a readable database")
+        finally:
+            conn.close()
+        ok = integrity == "ok" and fk == 0 and has_ledger is not None
+        return IntegrityReport(
+            ok, integrity, fk, None, "" if has_ledger else "not a V.E.C.T.O.R. db"
+        )
+
+    def restore(self, source: Path) -> Path:
+        """Replace the live database with a verified backup.
+
+        Nothing is deleted: the current file (and its WAL/SHM) is moved aside to
+        ``<name>.replaced-<timestamp>`` so the operation itself can be undone.
+        Returns the path the previous database was moved to.
+        """
+        report = self.verify_file(source)
+        if not report.ok:
+            raise PersistenceError(
+                f"backup failed verification: {report.integrity} {report.detail}"
+            )
+        with self._lock:
+            if self._conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.close()
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+            aside = self.path.with_name(f"{self.path.name}.replaced-{stamp}")
+            if self.path.exists():
+                os.replace(self.path, aside)
+            for suffix in ("-wal", "-shm"):
+                side = Path(f"{self.path}{suffix}")
+                if side.exists():
+                    os.replace(side, Path(f"{aside}{suffix}"))
+            tmp = self.path.with_name(f"{self.path.name}.restoring")
+            shutil.copyfile(source, tmp)
+            with contextlib.suppress(OSError):
+                tmp.chmod(0o600)
+            os.replace(tmp, self.path)
+            self._connect()
+            self._clock = None
+            status = self.migration_status()
+            if status.pending:
+                self.migrate()
+            self._init_device()
+        return aside

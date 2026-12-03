@@ -1,0 +1,140 @@
+"""Domain records and validated inputs for the persistence layer."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+Role = Literal["user", "assistant", "system", "tool"]
+RecordStatus = Literal["active", "archived"]
+
+MAX_METADATA_BYTES = 16 * 1024
+MAX_MESSAGE_CHARS = 200_000
+
+
+def _check_metadata(value: dict[str, Any]) -> dict[str, Any]:
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"metadata must be JSON-serialisable: {exc}") from exc
+    if len(encoded.encode()) > MAX_METADATA_BYTES:
+        raise ValueError(f"metadata exceeds {MAX_METADATA_BYTES} bytes")
+    return value
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class Project(_Record):
+    id: str
+    name: str
+    description: str
+    status: RecordStatus
+    metadata: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+    version: int
+
+
+class Conversation(_Record):
+    id: str
+    project_id: str | None
+    title: str
+    status: RecordStatus
+    metadata: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+    version: int
+    message_count: int = 0
+
+
+class Message(_Record):
+    id: str
+    conversation_id: str
+    seq: int
+    role: Role
+    content: str
+    metadata: dict[str, Any]
+    created_at: datetime
+
+
+class Change(_Record):
+    id: str
+    hlc: str
+    device_id: str
+    entity: str
+    entity_id: str
+    op: Literal["insert", "update", "delete"]
+    payload: dict[str, Any]
+    created_at: datetime
+
+
+# ---- inputs -----------------------------------------------------------------------------
+
+
+class _Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class ProjectCreate(_Input):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    _meta = field_validator("metadata")(_check_metadata)
+
+
+class ProjectUpdate(_Input):
+    expected_version: int = Field(ge=1)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    status: RecordStatus | None = None
+    metadata: dict[str, Any] | None = None
+
+    @field_validator("metadata")
+    @classmethod
+    def _meta(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        return None if value is None else _check_metadata(value)
+
+
+class ConversationCreate(_Input):
+    title: str = Field(default="New conversation", min_length=1, max_length=200)
+    project_id: str | None = Field(default=None, max_length=64)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    _meta = field_validator("metadata")(_check_metadata)
+
+
+class ConversationUpdate(_Input):
+    expected_version: int = Field(ge=1)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    status: RecordStatus | None = None
+    # Explicit field set: {"project_id": null} detaches; omitting it leaves it unchanged.
+    project_id: str | None = Field(default=None, max_length=64)
+    metadata: dict[str, Any] | None = None
+
+    @field_validator("metadata")
+    @classmethod
+    def _meta(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        return None if value is None else _check_metadata(value)
+
+
+class MessageCreate(_Input):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+    role: Role
+    content: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    _meta = field_validator("metadata")(_check_metadata)
+
+    @field_validator("content")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("content must not be blank")
+        return value

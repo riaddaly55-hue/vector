@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
 from vector import __version__
+from vector.api import data
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
 from vector.guardian import USER, AuditLog, Guardian, PermissionDenied
@@ -26,6 +27,7 @@ from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
 from vector.kernel.hardware import detect
 from vector.kernel.metrics import MetricsSampler
+from vector.persistence import DB_FILENAME, ConversationService, Database
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +45,12 @@ class AppContext:
     token: str
     started_at: float
     metrics: MetricsSampler
+    db: Database
+    conversations: ConversationService
+
+    def close(self) -> None:
+        self.db.close()
+        self.guardian.audit.close()
 
 
 def get_ctx(request: Request) -> AppContext:
@@ -71,6 +79,8 @@ def build_context(settings: Settings) -> AppContext:
     guardian = Guardian(
         audit, bus, settings.resolved_workspace_roots, settings.approval_ttl_seconds
     )
+    # Opens (creating if needed) and migrates; a pre-migration backup is taken automatically.
+    db = Database.open(settings.data_dir / DB_FILENAME)
     return AppContext(
         settings=settings,
         bus=bus,
@@ -79,6 +89,8 @@ def build_context(settings: Settings) -> AppContext:
         token=load_or_create_token(settings.data_dir),
         started_at=time.time(),
         metrics=MetricsSampler(),
+        db=db,
+        conversations=ConversationService(db, bus),
     )
 
 
@@ -123,6 +135,8 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     async def _denied(_: Request, exc: PermissionDenied) -> JSONResponse:
         return JSONResponse(status_code=403, content={"detail": str(exc)})
 
+    data.install_error_handlers(app)
+
     public = APIRouter(prefix=API)
     private = APIRouter(prefix=API, dependencies=[Depends(require_token)])
 
@@ -148,6 +162,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
                 "audit_records": audit.records,
                 "pending_approvals": len(c.guardian.pending()),
             },
+            "database": _db_summary(c),
             "events": {"subscribers": c.bus.subscriber_count},
             "capabilities": c.capabilities.summary(),
         }
@@ -212,6 +227,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
 
     app.include_router(public)
     app.include_router(private)
+    app.include_router(data.build_router(API, [Depends(require_token)]))
 
     dist = settings.frontend_dist or _default_dist()
     if dist is not None and (dist / "index.html").is_file():
@@ -220,6 +236,15 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
         log.info("HUD build not found; serving API only")
 
     return app
+
+
+def _db_summary(c: AppContext) -> dict[str, Any]:
+    # quick_check would scan the file on every 2-s poll; full checks live on /database/status.
+    try:
+        status = c.db.migration_status()
+        return {"ok": status.up_to_date, "schema_version": status.current}
+    except Exception as exc:  # status must render even when the database is unhealthy
+        return {"ok": False, "schema_version": None, "detail": type(exc).__name__}
 
 
 def _default_dist() -> Path | None:
