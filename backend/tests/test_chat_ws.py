@@ -218,11 +218,27 @@ class WS:
         self.buffer: list[dict[str, Any]] = []
         self._text = ""
         while self.accepted is None:
-            for ev in self._read():
+            events = self._read()
+            for i, ev in enumerate(events):
                 if isinstance(ev, AcceptConnection):
                     self.accepted = ev
-                elif isinstance(ev, (RejectConnection, CloseConnection)):
+                    # frames sent right after the handshake can arrive in the same TCP read
+                    self._take(events[i + 1 :])
+                    break
+                if isinstance(ev, (RejectConnection, CloseConnection)):
                     raise Closed(type(ev).__name__)
+
+    def _take(self, events: list[Any]) -> None:
+        for ev in events:
+            if isinstance(ev, TextMessage):
+                self._text += ev.data
+                if ev.message_finished:
+                    self.buffer.append(json.loads(self._text))
+                    self._text = ""
+            elif isinstance(ev, Ping):
+                self.sock.sendall(self.conn.send(ev.response()))
+            elif isinstance(ev, CloseConnection):
+                raise Closed(str(ev.code))
 
     def _read(self) -> list[Any]:
         data = self.sock.recv(65536)
@@ -236,16 +252,7 @@ class WS:
 
     def recv(self) -> dict[str, Any]:
         while not self.buffer:
-            for ev in self._read():
-                if isinstance(ev, TextMessage):
-                    self._text += ev.data
-                    if ev.message_finished:
-                        self.buffer.append(json.loads(self._text))
-                        self._text = ""
-                elif isinstance(ev, Ping):
-                    self.sock.sendall(self.conn.send(ev.response()))
-                elif isinstance(ev, CloseConnection):
-                    raise Closed(str(ev.code))
+            self._take(self._read())
         return self.buffer.pop(0)
 
     def until(self, *types: str) -> list[dict[str, Any]]:
@@ -447,8 +454,10 @@ def test_chat_disabled_in_preview_and_app_works_without_providers(tmp_path: Path
         frontend_dist=str(tmp_path / "nd"),
         port=port,
     )
-    with Gateway(preview) as gw, pytest.raises(Closed):
-        WS(port, ["vector.chat.v1", f"token.{gw.token}"])
+    with Gateway(preview) as gw:
+        assert gw.get("/system/status")["chat_enabled"] is False  # the HUD keeps its bar disabled
+        with pytest.raises(Closed):
+            WS(port, ["vector.chat.v1", f"token.{gw.token}"])
     port = free_port()
     plain = load_settings(
         profile="test", data_dir=str(tmp_path / "n"), frontend_dist=str(tmp_path / "nd"), port=port
@@ -460,5 +469,7 @@ def test_chat_disabled_in_preview_and_app_works_without_providers(tmp_path: Path
         events = ws.until("chat.blocked", "chat.complete", "chat.failed")
         assert events[-1]["type"] == "chat.blocked"
         assert "No AI model is available" in events[-1]["text"]
+        assert events[-1]["error"]["cause"] == "no_model_configured"
+        assert gw.get("/system/status")["chat_enabled"] is True
         assert not any(e["type"] == "chat.delta" for e in events)
         ws.close()

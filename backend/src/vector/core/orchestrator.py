@@ -31,6 +31,7 @@ from vector.core.context import (
     token_bound,
 )
 from vector.core.context import system_prompt as build_system_prompt
+from vector.core.failures import decision_cause, no_model_cause, provider_cause
 from vector.core.lifecycle import TERMINAL, TaskState, check_transition
 from vector.core.understanding import (
     PRIVACY_ORDER,
@@ -141,7 +142,8 @@ class CoreEngine:
         self.bus = bus
         self._clock = clock or (lambda: datetime.now(UTC))
         self.context = ContextManager(store, history_limit=self.config.history_messages)
-        self._active: set[str] = set()
+        # request_id -> set when that request reaches a terminal state (reconnect replay)
+        self._active: dict[str, asyncio.Event] = {}
 
     # ---- public API -------------------------------------------------------------------
 
@@ -182,11 +184,12 @@ class CoreEngine:
             existing = uow.tasks.by_request(cmd.request_id)
         if existing is not None or cmd.request_id in self._active:
             return await self._replay(cmd, existing, emit)
-        self._active.add(cmd.request_id)
+        done = self._active[cmd.request_id] = asyncio.Event()
         try:
             return await self._run(cmd, emit, actor)
         finally:
-            self._active.discard(cmd.request_id)
+            done.set()
+            self._active.pop(cmd.request_id, None)
 
     def task(self, task_id: str) -> tuple[CoreTaskRecord, list[CoreTaskEvent]] | None:
         with self.store.read() as uow:
@@ -212,6 +215,7 @@ class CoreEngine:
             with self.store.transaction() as uow:
                 error = {
                     "code": "interrupted",
+                    "cause": "interrupted",
                     "message": "the server stopped before this "
                     "request finished; it was not completed",
                 }
@@ -330,7 +334,7 @@ class CoreEngine:
                     TaskState.BLOCKED,
                     "notice",
                     _msg(u, str(exc), str(exc)),
-                    {"code": "context_overflow", "message": str(exc)},
+                    {"code": "context_overflow", "cause": "context_exceeded", "message": str(exc)},
                 )
             self._save(h, context_manifest=bundle.manifest)
             await self._send(h, {"type": "task.context", "manifest": bundle.manifest})
@@ -488,7 +492,12 @@ class CoreEngine:
                         "No answer was generated.",
                         f"فشل الطلب: فشلت كل النماذج المؤهلة ({exc}). لم يتم توليد أي إجابة.",
                     ),
-                    {"code": exc.code, "message": str(exc), "decision_id": exc.decision_id},
+                    {
+                        "code": exc.code,
+                        "cause": self._decision_cause(exc.decision_id),
+                        "message": str(exc),
+                        "decision_id": exc.decision_id,
+                    },
                 )
             return None
         except ProviderError as exc:  # raised before any output was delivered
@@ -502,7 +511,11 @@ class CoreEngine:
                         f"Guardian did not authorize this model call: {exc.message}",
                         f"لم يسمح Guardian باستدعاء النموذج: {exc.message}",
                     ),
-                    {"code": "guardian_refused", "message": exc.message},
+                    {
+                        "code": "guardian_refused",
+                        "cause": "guardian_refused",
+                        "message": exc.message,
+                    },
                 )
             else:
                 await self._notice(
@@ -514,7 +527,11 @@ class CoreEngine:
                         f"The model request failed ({exc.kind.value}): {exc.message}",
                         f"فشل طلب النموذج ({exc.kind.value}): {exc.message}",
                     ),
-                    {"code": exc.kind.value, "message": exc.message},
+                    {
+                        "code": exc.kind.value,
+                        "cause": provider_cause(exc.kind.value),
+                        "message": exc.message,
+                    },
                 )
             return None
         except StreamIncomplete as exc:
@@ -660,6 +677,9 @@ class CoreEngine:
             _msg(u, en, ar),
             {
                 "code": "no_eligible_model",
+                "cause": no_model_cause(rejected)
+                if rejected is not None
+                else self._decision_cause(decision_id),
                 "message": reason,
                 "decision_id": decision_id,
                 "rejected": (rejected or [])[:20],
@@ -725,7 +745,12 @@ class CoreEngine:
         self._save(h, result_message_id=message.id)
 
     async def _fail(self, h: _Handle, code: str, message: str) -> None:
-        self._save(h, error={"code": code, "message": message})
+        cause = (
+            code
+            if code in ("stream_incomplete", "timeout", "verification_failed")
+            else "internal_error"
+        )
+        self._save(h, error={"code": code, "cause": cause, "message": message})
         await self._transition(h, TaskState.FAILED, {"code": code, "message": message})
         if code not in ("stream_incomplete",):
             await self._send(
@@ -737,14 +762,33 @@ class CoreEngine:
             return
         with contextlib.suppress(Exception):
             await self._partial(h, "cancelled", "cancelled by the user or a closed connection")
-        self._save(h, error={"code": "cancelled", "message": "cancelled before completion"})
+        self._save(
+            h,
+            error={
+                "code": "cancelled",
+                "cause": "cancelled",
+                "message": "cancelled before completion",
+            },
+        )
         await self._transition(h, TaskState.CANCELLED, {"code": "cancelled"})
         await self._send(h, {"type": "chat.cancelled", **self._result_refs(h)})
 
     async def _replay(
         self, cmd: ChatCommand, record: CoreTaskRecord | None, emit: Emit
     ) -> TaskOutcome:
-        """Same request_id again (reconnect/retry): report, never re-run or duplicate."""
+        """Same request_id again (reconnect/retry): report, never re-run or duplicate.
+
+        If the original is still in flight (e.g. a client reconnected while the server was
+        still cancelling or finishing it), wait for its terminal state, bounded by the task
+        timeout, so the client receives the real outcome rather than a stale snapshot.
+        """
+        done = self._active.get(cmd.request_id)
+        if done is not None and (record is None or record.state not in TERMINAL):
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(self.config.task_timeout_s + 5):
+                    await done.wait()
+            with self.store.read() as uow:
+                record = uow.tasks.by_request(cmd.request_id)
         if record is None:
             await _safe(
                 emit, {"type": "chat.duplicate", "request_id": cmd.request_id, "state": "running"}
@@ -794,6 +838,10 @@ class CoreEngine:
             )
         self.conversations.announce(message)
         return message
+
+    def _decision_cause(self, decision_id: str | None) -> str:
+        record = self.router.decision(decision_id) if decision_id else None
+        return decision_cause(record.detail) if record else "no_eligible_model"
 
     def _save(self, h: _Handle, **changes: Any) -> None:
         h.record = h.record.model_copy(update={**changes, "updated_at": self._clock()})

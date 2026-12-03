@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
 import type { ApprovalItem, CapabilitiesResponse, SystemStatus } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
+import { chatCoreState } from "../../chat/energy";
+import { ChatStore } from "../../chat/store";
+import { ChatContext } from "../../chat/useChat";
+import { ConversationDrawer } from "../chat/ConversationDrawer";
 import { EnergyCore, toCoreState } from "../core/EnergyCore";
 import {
   IconAgents, IconBell, IconBrain, IconCube, IconHierarchy, IconDatabase, IconFolder, IconGear, IconGrid,
@@ -72,7 +76,7 @@ function useStageScale(): number {
   return scale;
 }
 
-type DrawerKind = "system" | "modules" | "guardian" | "graph" | null;
+type DrawerKind = "system" | "modules" | "guardian" | "graph" | "chat" | null;
 
 export function Shell() {
   const { t, lang } = useI18n();
@@ -87,22 +91,39 @@ export function Shell() {
   const [screenId, setScreenId] = useState<ScreenId | null>(null);
   const [accent, setAccentState] = useState(storedAccent);
   const [coreTier, setCoreTierState] = useState<CoreTierSetting>(storedCoreTier);
+  const [command, setCommand] = useState("");
+  const chat = useMemo(() => new ChatStore(), []);
+  useEffect(() => () => chat.dispose(), [chat]);
+  const chatState = useSyncExternalStore(chat.subscribe, () => chatCoreState(chat.getState()));
+  const chatConnection = useSyncExternalStore(chat.subscribe, () => chat.getState().connection);
 
   // Accent chosen in Settings > Appearance (stored per browser); the default leaves tokens.css alone.
   useEffect(() => applyAccent(accent, false), [accent]);
 
   const s = status.data;
+  // Conversation is offered only when the backend says so (it is off in the preview profile).
+  useEffect(() => chat.setEnabled(s?.chat_enabled), [chat, s?.chat_enabled]);
+  const chatUsable = s?.chat_enabled === true && chatConnection !== "auth_failed" && chatConnection !== "disabled";
 
   const level = status.error ? "danger" : !s ? "warn" : s.guardian.audit_ok ? "ok" : "danger";
   const label = status.error ? t("status.offline") : s?.guardian.audit_ok === false ? t("status.degraded") : t("status.operational");
-  const coreState = status.error ? "error" : s && !s.guardian.audit_ok ? "alert" : toCoreState(coreEvent?.payload.state);
+  const coreState = status.error ? "error" : s && !s.guardian.audit_ok ? "alert" : (chatState ?? toCoreState(coreEvent?.payload.state));
   const openItems = approvals.data?.items ?? [];
   const pending = openItems.filter((a) => a.status === "pending");
   const canResolve = s?.admin_actions_enabled ?? false;
   const locale = lang === "ar" ? "ar" : "en-US";
   const date = now.toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric", year: "numeric" }).toUpperCase();
   const time = now.toLocaleTimeString(locale, { hour12: false });
-  const close = useCallback(() => setDrawer(null), []);
+  const close = useCallback(() => {
+    setDrawer(null);
+    chat.dismissAlert(); // the outcome has been seen in the conversation
+  }, [chat]);
+  const submitCommand = (e: FormEvent) => {
+    e.preventDefault();
+    if (!chatUsable) return;
+    if (command.trim() && chat.send(command).ok) setCommand("");
+    setDrawer("chat");
+  };
   const screenActions: ScreenActions = {
     open: setScreenId,
     close: () => setScreenId(null),
@@ -127,6 +148,7 @@ export function Shell() {
   const bigGraph = useMemo(() => (drawer === "graph" && caps.data ? layoutCapabilityGraph(caps.data.items, 320, 1.8) : null), [drawer, caps.data]);
 
   return (
+    <ChatContext.Provider value={chat}>
     <div className="vx-viewport">
       <div
         className="vx-stage"
@@ -192,11 +214,20 @@ export function Shell() {
         />
         <KnowledgeGraphPanel data={caps.data} onExpand={() => setDrawer("graph")} />
 
-        <form className="vx-command" onSubmit={(e) => e.preventDefault()} title={t("command.unavailable")}>
+        <form className="vx-command" onSubmit={submitCommand} title={chatUsable ? t("command.hint") : t("command.unavailable")}>
           <button type="button" className="vx-mic" disabled aria-label={`${t("command.voice")} — ${t("planned")}`}><IconMic size={ICON.mic.size} strokeWidth={ICON.mic.stroke} /></button>
-          <input placeholder={t("command.placeholder")} aria-label={t("command.placeholder")} aria-describedby="vx-cmd-note" disabled />
-          <span id="vx-cmd-note" className="vx-sr">{t("command.unavailable")}</span>
-          <button type="submit" className="vx-send" disabled aria-label={`${t("command.send")} — ${t("planned")}`}><IconSend size={ICON.send.size} strokeWidth={ICON.send.stroke} /></button>
+          <input
+            // typed text follows its own script; the empty bar keeps the page direction (frozen design)
+            dir={command ? "auto" : undefined}
+            value={command}
+            onChange={(e) => setCommand(e.target.value)}
+            placeholder={t("command.placeholder")}
+            aria-label={t("command.placeholder")}
+            aria-describedby="vx-cmd-note"
+            disabled={!chatUsable}
+          />
+          <span id="vx-cmd-note" className="vx-sr">{chatUsable ? t("command.hint") : t("command.unavailable")}</span>
+          <button type="submit" className="vx-send" disabled={!chatUsable} aria-label={chatUsable ? t("command.send") : `${t("command.send")} — ${t("command.unavailable")}`}><IconSend size={ICON.send.size} strokeWidth={ICON.send.stroke} /></button>
         </form>
 
         <nav className="vx-dock" aria-label="sections">
@@ -263,6 +294,7 @@ export function Shell() {
           {s && !canResolve && <p className="vx-note">{t("guardian.readonly")}</p>}
         </Drawer>
       )}
+      {drawer === "chat" && <ConversationDrawer onClose={close} />}
       {drawer === "graph" && bigGraph && (
         <Drawer title={t("graph.title")} onClose={close} wide>
           <p className="vx-note">{t("graph.hint")}</p>
@@ -270,5 +302,6 @@ export function Shell() {
         </Drawer>
       )}
     </div>
+    </ChatContext.Provider>
   );
 }

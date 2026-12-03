@@ -106,7 +106,7 @@ function Waveform({ state }: { state: CoreState }) {
 
 export const STATE_LABEL: Record<CoreState, MessageKey> = {
   startup: "state.startup", idle: "state.idle", listening: "state.listening", thinking: "state.thinking",
-  processing: "state.thinking", executing: "state.executing", responding: "state.responding",
+  processing: "state.processing", executing: "state.executing", responding: "state.responding",
   alert: "state.alert", error: "state.error",
 };
 

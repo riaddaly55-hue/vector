@@ -1,0 +1,565 @@
+/**
+ * Conversation client for the HUD: one authenticated `vector.chat.v1` WebSocket plus the REST
+ * conversation/task records. Everything shown comes from the backend:
+ *
+ * - live requests advance only on lifecycle events received from the Core (no timers);
+ * - response tokens are buffered and committed at most once per animation frame, so a fast
+ *   stream does not re-render the HUD on every token;
+ * - after a request ends, the conversation is re-read from the database and the live copy is
+ *   dropped, so what stays on screen is exactly what was persisted;
+ * - a request_id is generated once per submission and reused on reconnect, so retries are
+ *   replayed by the server instead of being run twice.
+ */
+
+import { api, ApiError, getToken } from "../api/client";
+import {
+  TERMINAL_STATES,
+  type Conversation,
+  type Phase,
+  type Project,
+  type ServerEvent,
+  type StoredMessage,
+  type TaskError,
+  type TaskRecord,
+  type Understanding,
+  type VerificationResult,
+} from "./types";
+
+export const CHAT_PROTOCOL = "vector.chat.v1";
+const ACTIVE_KEY = "vector.chat.active";
+const MAX_BACKOFF_MS = 30_000;
+
+export type Connection = "off" | "connecting" | "open" | "reconnecting" | "auth_failed" | "disabled";
+export type Outcome = "completed" | "incomplete" | "blocked" | "clarification" | "failed" | "cancelled";
+/** Outcomes that put the Energy Core in its alert state (errors and refusals, not user actions). */
+const ALERT_OUTCOMES: ReadonlySet<Outcome> = new Set(["incomplete", "blocked", "failed"]);
+
+export interface LiveRequest {
+  requestId: string;
+  conversationId: string | null;
+  content: string;
+  phase: Phase;
+  /** Lifecycle as received from the backend, in order (consecutive repeats collapsed). */
+  phases: Phase[];
+  text: string;
+  taskId?: string;
+  provider?: string | null;
+  model?: string | null;
+  fallback?: boolean;
+  understanding?: Understanding;
+  verification?: VerificationResult;
+  error?: TaskError | null;
+  notice?: string;
+  outcome?: Outcome;
+  /** The socket dropped while this request was in flight; it is re-sent on reconnect. */
+  interrupted?: boolean;
+  /** Found running on the server when a conversation was loaded (other tab or reload). */
+  reattached?: boolean;
+}
+
+export interface ChatState {
+  connection: Connection;
+  conversations: Conversation[];
+  projects: Project[];
+  activeId: string | null;
+  /** Project for the next new conversation. */
+  draftProjectId: string | null;
+  messages: Record<string, StoredMessage[]>;
+  tasks: Record<string, TaskRecord[]>;
+  live: LiveRequest[];
+  alert: { cause: string; requestId?: string } | null;
+  loadError: string | null;
+}
+
+export interface SocketLike {
+  readonly readyState: number;
+  send(data: string): void;
+  close(code?: number): void;
+  onopen: ((ev: unknown) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  onclose: ((ev: { code?: number }) => void) | null;
+  onerror: ((ev: unknown) => void) | null;
+}
+
+export interface ChatOptions {
+  socketFactory?: (url: string, protocols: string[]) => SocketLike;
+  url?: string;
+  /** Commit scheduler for buffered tokens (default: requestAnimationFrame). */
+  schedule?: (cb: () => void) => void;
+  newRequestId?: () => string;
+}
+
+export type SendResult = { ok: true; requestId: string } | { ok: false; reason: "empty" | "busy" | "unavailable" };
+
+type Outbound = { type: "chat.send"; request_id: string; content: string; conversation_id?: string; project_id?: string };
+
+const defaultUrl = () => {
+  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+  return `${scheme}://${window.location.host}/api/v1/chat`;
+};
+
+const randomId = () => {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return `hud-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+};
+
+/** Append a phase unless it repeats the last one. */
+const step = (phases: Phase[], next: Phase): Phase[] => (phases[phases.length - 1] === next ? phases : [...phases, next]);
+
+const OUTCOME_BY_STATE: Record<string, Outcome> = {
+  completed: "completed",
+  waiting_for_clarification: "clarification",
+  blocked: "blocked",
+  failed: "failed",
+  cancelled: "cancelled",
+};
+
+export class ChatStore {
+  private state: ChatState;
+  private listeners = new Set<() => void>();
+  private socket: SocketLike | null = null;
+  private ready = false;
+  private wanted = false;
+  private backoff = 1000;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private outbox: Outbound[] = [];
+  private pendingText = new Map<string, string>();
+  private flushScheduled = false;
+  private readonly factory: (url: string, protocols: string[]) => SocketLike;
+  private readonly url: () => string;
+  private readonly schedule: (cb: () => void) => void;
+  private readonly newRequestId: () => string;
+
+  constructor(opts: ChatOptions = {}) {
+    this.factory = opts.socketFactory ?? ((url, protocols) => new WebSocket(url, protocols) as unknown as SocketLike);
+    this.url = opts.url ? () => opts.url as string : defaultUrl;
+    this.schedule =
+      opts.schedule ??
+      ((cb) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => cb()) : setTimeout(cb, 16)));
+    this.newRequestId = opts.newRequestId ?? randomId;
+    let activeId: string | null = null;
+    try {
+      activeId = localStorage.getItem(ACTIVE_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+    this.state = {
+      connection: "off",
+      conversations: [],
+      projects: [],
+      activeId,
+      draftProjectId: null,
+      messages: {},
+      tasks: {},
+      live: [],
+      alert: null,
+      loadError: null,
+    };
+  }
+
+  // ---- external store protocol (useSyncExternalStore) --------------------------------
+
+  subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  getState = (): ChatState => this.state;
+
+  private set(patch: Partial<ChatState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const fn of this.listeners) fn();
+  }
+
+  private patchLive(requestId: string, patch: Partial<LiveRequest>): void {
+    this.set({ live: this.state.live.map((l) => (l.requestId === requestId ? { ...l, ...patch } : l)) });
+  }
+
+  private liveById(requestId: string | undefined): LiveRequest | undefined {
+    return requestId ? this.state.live.find((l) => l.requestId === requestId) : undefined;
+  }
+
+  // ---- connection ---------------------------------------------------------------------
+
+  /** Called with the server's `chat_enabled`; `undefined` = not known yet. */
+  setEnabled(enabled: boolean | undefined): void {
+    if (enabled === undefined) return;
+    if (!enabled) {
+      this.wanted = false;
+      this.teardown();
+      this.set({ connection: "disabled" });
+      return;
+    }
+    if (this.wanted) return;
+    this.wanted = true;
+    this.connect();
+    void this.init();
+  }
+
+  private connect(): void {
+    if (!this.wanted || this.socket) return;
+    const token = getToken();
+    if (!token) {
+      this.set({ connection: "auth_failed" });
+      return;
+    }
+    this.ready = false;
+    this.set({ connection: this.state.connection === "off" ? "connecting" : "reconnecting" });
+    // The token travels as a subprotocol: never in the URL, never in server logs.
+    const socket = this.factory(this.url(), [CHAT_PROTOCOL, `token.${token}`]);
+    this.socket = socket;
+    socket.onmessage = (msg) => {
+      try {
+        this.handle(JSON.parse(String(msg.data)) as ServerEvent);
+      } catch {
+        /* malformed frame: ignored */
+      }
+    };
+    socket.onclose = () => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      const wasReady = this.ready;
+      this.ready = false;
+      if (!this.wanted) return;
+      // Requests in flight lose their stream; the server records them as cancelled and they
+      // are re-sent (same request_id) on reconnect to obtain their stored outcome.
+      this.set({
+        connection: "reconnecting",
+        live: this.state.live.map((l) => (l.outcome ? l : { ...l, interrupted: true })),
+      });
+      if (wasReady) this.retry();
+      else void this.diagnose();
+    };
+    socket.onerror = () => undefined;
+  }
+
+  /** A handshake that never reached `ready`: find out whether it was auth, a disabled profile or the network. */
+  private async diagnose(): Promise<void> {
+    try {
+      const status = await api.get<{ chat_enabled?: boolean }>("/system/status");
+      if (status.chat_enabled === false) {
+        this.wanted = false;
+        this.set({ connection: "disabled" });
+        return;
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        this.wanted = false;
+        this.set({ connection: "auth_failed" });
+        this.failInterrupted("auth_failed");
+        return;
+      }
+    }
+    this.retry();
+  }
+
+  private retry(): void {
+    if (this.retryTimer || !this.wanted) return;
+    const delay = this.backoff;
+    this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, delay);
+  }
+
+  private onReady(): void {
+    this.ready = true;
+    this.backoff = 1000;
+    this.set({ connection: "open" });
+    const queued = this.outbox;
+    this.outbox = [];
+    const sent = new Set<string>();
+    for (const msg of queued) {
+      this.rawSend(msg);
+      sent.add(msg.request_id);
+    }
+    // Reconnect: ask again for every request that lost its stream (idempotent replay).
+    for (const l of this.state.live) {
+      if (l.outcome || sent.has(l.requestId) || !l.interrupted) continue;
+      this.rawSend(this.outbound(l));
+    }
+  }
+
+  private teardown(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    const socket = this.socket;
+    this.socket = null;
+    this.ready = false;
+    socket?.close(1000);
+  }
+
+  dispose(): void {
+    this.wanted = false;
+    this.teardown();
+    this.listeners.clear();
+  }
+
+  private rawSend(msg: object): void {
+    this.socket?.send(JSON.stringify(msg));
+  }
+
+  private transmit(msg: Outbound): void {
+    if (this.socket && this.ready) this.rawSend(msg);
+    else if (!this.outbox.some((m) => m.request_id === msg.request_id)) this.outbox.push(msg);
+  }
+
+  private outbound(l: LiveRequest): Outbound {
+    const msg: Outbound = { type: "chat.send", request_id: l.requestId, content: l.content };
+    if (l.conversationId) msg.conversation_id = l.conversationId;
+    return msg;
+  }
+
+  private failInterrupted(cause: string): void {
+    const live = this.state.live.map((l) =>
+      l.outcome ? l : { ...l, outcome: "failed" as const, phase: "failed" as const, error: { cause } },
+    );
+    this.set({ live, alert: live.some((l) => l.error?.cause === cause) ? { cause } : this.state.alert });
+  }
+
+  // ---- user actions -------------------------------------------------------------------
+
+  /** True when the given conversation (null = new) has a request still running. */
+  busy(conversationId: string | null = this.state.activeId): boolean {
+    return this.state.live.some((l) => !l.outcome && l.conversationId === conversationId);
+  }
+
+  send(content: string): SendResult {
+    const text = content.trim();
+    if (!text) return { ok: false, reason: "empty" };
+    const { connection, activeId } = this.state;
+    if (connection === "disabled" || connection === "auth_failed" || connection === "off") {
+      return { ok: false, reason: "unavailable" };
+    }
+    // One request at a time per conversation: a second Enter or click cannot submit twice.
+    if (this.busy(activeId)) return { ok: false, reason: "busy" };
+    const requestId = this.newRequestId();
+    const live: LiveRequest = { requestId, conversationId: activeId, content: text, phase: "waiting", phases: ["waiting"], text: "" };
+    this.set({ live: [...this.state.live, live], alert: null });
+    const msg = this.outbound(live);
+    if (!activeId && this.state.draftProjectId) msg.project_id = this.state.draftProjectId;
+    this.transmit(msg);
+    return { ok: true, requestId };
+  }
+
+  cancel(requestId: string): boolean {
+    const l = this.liveById(requestId);
+    if (!l || l.outcome || !this.socket || !this.ready) return false;
+    this.rawSend({ type: "chat.cancel", request_id: requestId });
+    return true;
+  }
+
+  newConversation(projectId: string | null = null): void {
+    this.setActive(null);
+    this.set({ draftProjectId: projectId });
+  }
+
+  select(conversationId: string): void {
+    this.setActive(conversationId);
+    void this.loadConversation(conversationId);
+  }
+
+  setDraftProject(projectId: string | null): void {
+    this.set({ draftProjectId: projectId });
+  }
+
+  dismissAlert(): void {
+    if (this.state.alert) this.set({ alert: null });
+  }
+
+  private setActive(id: string | null): void {
+    try {
+      if (id) localStorage.setItem(ACTIVE_KEY, id);
+      else localStorage.removeItem(ACTIVE_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+    this.set({ activeId: id });
+  }
+
+  // ---- REST loads ---------------------------------------------------------------------
+
+  async init(): Promise<void> {
+    const id = this.state.activeId; // restored from the previous session
+    await Promise.all([this.loadConversations(), this.loadProjects()]);
+    if (!id || this.state.activeId !== id) return;
+    if (this.state.conversations.some((c) => c.id === id)) await this.loadConversation(id);
+    else if (!this.state.loadError) this.setActive(null); // deleted meanwhile
+  }
+
+  async loadConversations(): Promise<void> {
+    try {
+      const res = await api.get<{ items: Conversation[] }>("/conversations?limit=100");
+      this.set({ conversations: res.items, loadError: null });
+    } catch (err) {
+      this.set({ loadError: (err as Error).message });
+    }
+  }
+
+  private async loadProjects(): Promise<void> {
+    try {
+      const res = await api.get<{ items: Project[] }>("/projects?limit=200");
+      this.set({ projects: res.items });
+    } catch {
+      /* projects are optional for chatting */
+    }
+  }
+
+  async loadConversation(id: string): Promise<boolean> {
+    try {
+      const messages: StoredMessage[] = [];
+      for (let after = 0; ; ) {
+        const page = await api.get<{ items: StoredMessage[] }>(
+          `/conversations/${encodeURIComponent(id)}/messages?after_seq=${after}&limit=200`,
+        );
+        messages.push(...page.items);
+        if (page.items.length < 200) break;
+        after = page.items[page.items.length - 1]!.seq;
+      }
+      const tasks = await api.get<{ items: TaskRecord[] }>(`/core/tasks?conversation_id=${encodeURIComponent(id)}&limit=200`);
+      this.set({
+        messages: { ...this.state.messages, [id]: messages },
+        tasks: { ...this.state.tasks, [id]: tasks.items },
+        loadError: null,
+      });
+      this.reattach(id, tasks.items, messages);
+      return true;
+    } catch (err) {
+      this.set({ loadError: (err as Error).message });
+      return false;
+    }
+  }
+
+  /** Tasks still running on the server (another tab, or a reload mid-request): follow them. */
+  private reattach(conversationId: string, tasks: TaskRecord[], messages: StoredMessage[]): void {
+    const running = tasks.filter((t) => !TERMINAL_STATES.has(t.state) && !this.liveById(t.request_id));
+    if (!running.length) return;
+    const added: LiveRequest[] = running.map((t) => ({
+      requestId: t.request_id,
+      conversationId,
+      content: messages.find((m) => m.id === t.user_message_id)?.content ?? "…",
+      phase: t.state,
+      phases: [t.state],
+      text: "",
+      taskId: t.id,
+      provider: t.provider,
+      model: t.model,
+      reattached: true,
+    }));
+    this.set({ live: [...this.state.live, ...added] });
+    for (const l of added) this.transmit(this.outbound(l));
+  }
+
+  // ---- server events ------------------------------------------------------------------
+
+  handle(ev: ServerEvent): void {
+    if (ev.type === "ready") return this.onReady();
+    if (ev.type === "pong") return;
+    const live = this.liveById(ev.request_id);
+    if (!live) return;
+    if (ev.conversation_id && live.conversationId !== ev.conversation_id) this.adopt(live, ev.conversation_id);
+    const id = live.requestId;
+    switch (ev.type) {
+      case "task.state": {
+        const state = ev.state as Phase;
+        const phase = state === "executing" && (live.text || this.pendingText.get(id)) ? "generating" : state;
+        this.patchLive(id, { phase, phases: step(live.phases, phase), taskId: ev.task_id ?? live.taskId, interrupted: false });
+        return;
+      }
+      case "task.understanding":
+        this.patchLive(id, { understanding: ev.understanding });
+        return;
+      case "task.route":
+        this.patchLive(id, { provider: ev.provider, model: ev.model, fallback: ev.fallback });
+        return;
+      case "chat.delta":
+        this.pendingText.set(id, (this.pendingText.get(id) ?? "") + (ev.text ?? ""));
+        this.scheduleFlush();
+        return;
+      case "chat.complete":
+        return this.finish(id, "completed", { verification: ev.verification, provider: ev.provider, model: ev.model });
+      case "chat.incomplete":
+        return this.finish(id, "incomplete", { error: ev.error ?? { cause: "stream_incomplete" } });
+      case "chat.blocked":
+        return this.finish(id, "blocked", { notice: ev.text, error: ev.error });
+      case "chat.clarification":
+        return this.finish(id, "clarification", { notice: ev.text });
+      case "chat.failed":
+        return this.finish(id, "failed", { notice: ev.text, error: ev.error });
+      case "chat.cancelled":
+        return this.finish(id, "cancelled", {});
+      case "chat.duplicate": {
+        const outcome = ev.state ? OUTCOME_BY_STATE[ev.state] : undefined;
+        if (!outcome) return; // still running on this connection: its events keep coming
+        const patch: Partial<LiveRequest> = { error: ev.error ?? null, taskId: ev.task_id ?? live.taskId };
+        if (outcome === "completed") patch.text = ev.text ?? "";
+        else patch.notice = ev.text || undefined;
+        return this.finish(id, outcome, patch);
+      }
+      case "error":
+        if (ev.code === "not_running") return;
+        return this.finish(id, "failed", { error: { code: ev.code, cause: ev.code } });
+      default:
+        return;
+    }
+  }
+
+  /** The server created (or confirmed) the conversation for a request. */
+  private adopt(live: LiveRequest, conversationId: string): void {
+    const wasNew = live.conversationId === null;
+    this.patchLive(live.requestId, { conversationId });
+    if (wasNew && this.state.activeId === null) {
+      this.setActive(conversationId);
+      this.set({ draftProjectId: null });
+      void this.loadConversations();
+    }
+  }
+
+  private scheduleFlush(): void {
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    this.schedule(() => this.flush());
+  }
+
+  /** Commit buffered tokens: one state update per frame, however many tokens arrived. */
+  flush(): void {
+    this.flushScheduled = false;
+    if (!this.pendingText.size) return;
+    const pending = this.pendingText;
+    this.pendingText = new Map();
+    this.set({
+      live: this.state.live.map((l) => {
+        const add = pending.get(l.requestId);
+        if (!add) return l;
+        if (l.outcome) return { ...l, text: l.text + add };
+        return { ...l, text: l.text + add, phase: "generating", phases: step(l.phases, "generating") };
+      }),
+    });
+  }
+
+  private finish(requestId: string, outcome: Outcome, patch: Partial<LiveRequest>): void {
+    this.flush();
+    const live = this.liveById(requestId);
+    if (!live || live.outcome) return;
+    const phase: Phase =
+      outcome === "clarification" ? "waiting_for_clarification" : outcome === "incomplete" ? "failed" : outcome;
+    const error = patch.error ?? live.error;
+    this.patchLive(requestId, { ...patch, outcome, phase, phases: step(live.phases, phase), interrupted: false });
+    if (ALERT_OUTCOMES.has(outcome)) {
+      this.set({ alert: { cause: String(error?.cause ?? error?.code ?? outcome), requestId } });
+    }
+    const conversationId = this.liveById(requestId)?.conversationId;
+    if (conversationId) void this.settle(requestId, conversationId);
+  }
+
+  /** Replace the live copy with what the database stored. */
+  private async settle(requestId: string, conversationId: string): Promise<void> {
+    const ok = await this.loadConversation(conversationId);
+    void this.loadConversations();
+    // Drop the live copy only once the database shows this request; otherwise keep it visible.
+    const stored = this.state.messages[conversationId]?.some((m) => m.metadata.request_id === requestId);
+    if (ok && stored) this.set({ live: this.state.live.filter((l) => l.requestId !== requestId) });
+  }
+}

@@ -1,3 +1,4 @@
+import { chatAr, chatEn } from "./chatMessages";
 import { screenAr, screenEn } from "./screenMessages";
 
 export type Lang = "en" | "ar";
@@ -72,7 +73,9 @@ export const messages = {
     "modules.planned": "Planned",
     "modules.progress": "In progress",
     "command.placeholder": "Ask V.E.C.T.O.R....",
-    "command.unavailable": "Planned — the intelligence engine is not built yet (Alpha, Day 7).",
+    "command.unavailable": "Conversation is not available in this profile.",
+    "command.hint": "Enter sends; Enter on an empty bar opens the conversation.",
+    "state.processing": "Processing…",
     "dock.dash": "Dash",
     "dock.research": "Research",
     "dock.projects": "Projects",
@@ -87,6 +90,7 @@ export const messages = {
     "loading": "Loading…",
     "error": "Error",
     ...screenEn,
+    ...chatEn,
   },
   ar: {
     "app.subtitle": "المحرك الرؤيوي للنظرية الحسابية والعمليات والبحث",
@@ -157,7 +161,9 @@ export const messages = {
     "modules.planned": "مخطط",
     "modules.progress": "قيد التنفيذ",
     "command.placeholder": "اسأل V.E.C.T.O.R.…",
-    "command.unavailable": "محرك الذكاء لم يُبنَ بعد (الإصدار ألفا، اليوم 7).",
+    "command.unavailable": "المحادثة غير متاحة في هذا الملف الشخصي.",
+    "command.hint": "Enter للإرسال؛ Enter على شريط فارغ يفتح المحادثة.",
+    "state.processing": "قيد المعالجة…",
     "dock.dash": "اللوحة",
     "dock.research": "البحث",
     "dock.projects": "المشاريع",
@@ -172,6 +178,7 @@ export const messages = {
     "loading": "جارٍ التحميل…",
     "error": "خطأ",
     ...screenAr,
+    ...chatAr,
   },
 } as const;
 

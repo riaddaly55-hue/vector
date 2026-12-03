@@ -118,6 +118,14 @@ Server → client (task events carry `request_id`, `task_id`, `conversation_id`)
 | `error` | `invalid_message`, `frame_too_large`, `not_running`, `too_many_requests` |
 | `pong` | reply to `ping` |
 
+Every failure event's `error` carries `code` and `cause` (`no_model_configured`,
+`no_eligible_model`, `budget_exhausted`, `provider_unavailable`, `guardian_refused`, `timeout`,
+`stream_incomplete`, `context_exceeded`, `cancelled`, `interrupted`, `provider_error`,
+`verification_failed`, `internal_error`). The cause is derived from the Router's recorded evidence
+(`vector.core.failures`). A replayed `request_id` whose original is still in flight waits for its
+terminal state before `chat.duplicate` is sent. The HUD client is described in
+[hud-conversation.md](hud-conversation.md).
+
 Timeouts: `core_stream_idle_timeout_s` between chunks (provider layer), `core_task_timeout_s`
 for the whole task. Disconnecting cancels the connection's running tasks; each is recorded as
 cancelled with its partial text and budget settled.
@@ -159,4 +167,4 @@ answer is correct.**
   HTTP server).
 - Understanding is rules-based and not evaluated on a labelled corpus.
 - No long-term memory, retrieval, tools, planning or reasoning engine.
-- The HUD command bar is not yet wired to this endpoint (Day 6).
+- The HUD client (Day 6) is described in [hud-conversation.md](hud-conversation.md).

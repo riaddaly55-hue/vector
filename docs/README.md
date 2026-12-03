@@ -10,4 +10,5 @@
 | `design/hud-fidelity.md` | HUD visual QA vs reference: scores, comparisons, deviations |
 | `providers.md`, `router.md` | Provider layer (Day 3) and Model Router (Day 4) |
 | `core.md` | Core engine v0: understanding, context, lifecycle, chat WebSocket protocol (Day 5) |
+| `hud-conversation.md` | HUD conversation integration: client, lifecycle display, Energy Core mapping, e2e (Day 6) |
 | `roadmap.md` | 20-day Alpha plan with live progress, and the long-term roadmap |

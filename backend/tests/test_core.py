@@ -470,6 +470,7 @@ def test_no_eligible_model_gives_an_explicit_message(tmp_path: Path) -> None:
     rig = make_rig(tmp_path / "none.db", providers=[], catalog=[local_model()])
     out = rig.send("What is DNS?", "req-none-001")
     assert out.state is TaskState.BLOCKED and out.error["code"] == "no_eligible_model"
+    assert out.error["cause"] == "no_model_configured"
     assert "No AI model is available" in out.text and "no answer was generated" in out.text
     assert "chat.delta" not in rig.types() and rig.types()[-1] == "chat.blocked"
     msgs = list(rig.core.conversations.list_messages(out.conversation_id))
@@ -491,6 +492,7 @@ def test_guardian_refusal_blocks_without_fallback(tmp_path: Path, guardian: Guar
         )
     )
     assert out.state is TaskState.BLOCKED and out.error["code"] == "guardian_refused"
+    assert out.error["cause"] == "guardian_refused"
     assert local.calls == [] and guardian.pending()
     ok = rig.send("What is DNS?", "req-user-001")  # the human owner is authorized
     assert ok.state is TaskState.COMPLETED
@@ -517,6 +519,7 @@ def test_budget_exhaustion_blocks(tmp_path: Path) -> None:
     )
     out = rig.send("What is DNS?", "req-budget-1", privacy="public")
     assert out.state is TaskState.BLOCKED and "daily_budget" in out.error["message"]
+    assert out.error["cause"] == "budget_exhausted"
     assert cloud.calls == []
     rig.db.close()
 
@@ -526,6 +529,7 @@ def test_personal_data_never_goes_to_an_untrusted_cloud(tmp_path: Path) -> None:
     rig = make_rig(tmp_path / "p.db", [cloud], [cloud_model()])
     out = rig.send("What is DNS?", "req-priv-001")  # default privacy: personal
     assert out.state is TaskState.BLOCKED and "privacy" in out.error["message"]
+    assert out.error["cause"] == "no_eligible_model"
     ok = rig.send("What is DNS?", "req-priv-002", privacy="public")
     assert ok.state is TaskState.COMPLETED
     # earlier personal content in the conversation keeps the whole context personal
@@ -554,6 +558,45 @@ def test_provider_failure_before_first_token_falls_back(tmp_path: Path) -> None:
     rig.db.close()
 
 
+def test_unreachable_provider_is_reported_as_unavailable(tmp_path: Path) -> None:
+    a = Scripted("local", Script(error_before=ErrorKind.UNAVAILABLE))
+    rig = make_rig(tmp_path / "down.db", [a])
+    out = rig.send("What is DNS?", "req-down-0001")
+    assert out.state is TaskState.FAILED
+    assert out.error["cause"] == "provider_unavailable"
+    assert "chat.delta" not in rig.types()
+    msgs = list(rig.core.conversations.list_messages(out.conversation_id))
+    assert [m.role for m in msgs] == ["user", "system"]  # no answer is shown as a model's
+    rig.db.close()
+
+
+def test_replay_of_a_running_request_waits_for_its_real_outcome(tmp_path: Path) -> None:
+    a = Scripted("local", Script(deltas=["one", "two"], hang_after=1))
+    rig = make_rig(tmp_path / "rp.db", [a])
+    replayed: list[dict[str, Any]] = []
+
+    async def collect(ev: dict[str, Any]) -> None:
+        replayed.append(ev)
+
+    async def go() -> None:
+        cmd = ChatCommand(request_id="req-replay-01", content="What is DNS?")
+        first = asyncio.create_task(rig.core.handle(cmd, rig.emit))
+        await a.hanging.wait()
+        second = asyncio.create_task(rig.core.handle(cmd, collect))  # a reconnecting client
+        await asyncio.sleep(0)
+        assert not second.done()  # it waits instead of reporting a stale "executing"
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        out = await second
+        assert out.duplicate and out.state is TaskState.CANCELLED
+
+    run(go())
+    assert [e["type"] for e in replayed] == ["chat.duplicate"]
+    assert replayed[0]["state"] == "cancelled" and replayed[0]["text"] == "one"
+    rig.db.close()
+
+
 def test_partial_stream_failure_is_incomplete_and_never_switches_model(tmp_path: Path) -> None:
     a = Scripted("local", Script(deltas=["Part", "ial", "!"], fail_after=2))
     rig = make_rig(
@@ -561,6 +604,7 @@ def test_partial_stream_failure_is_incomplete_and_never_switches_model(tmp_path:
     )
     out = rig.send("What is DNS?", "req-partial-1")
     assert out.state is TaskState.FAILED and out.error["code"] == "stream_incomplete"
+    assert out.error["cause"] == "stream_incomplete"
     assert len(a.calls) == 1  # no fallback after output was delivered
     assert [e["type"] for e in rig.events if e["type"].startswith("chat.")] == [
         "chat.delta",
@@ -615,6 +659,7 @@ def test_task_timeout(tmp_path: Path) -> None:
     rig.core.config = replace(rig.core.config, task_timeout_s=0.2)
     out = rig.send("What is DNS?", "req-timeout-1")
     assert out.state is TaskState.FAILED and out.error["code"] == "timeout"
+    assert out.error["cause"] == "timeout"
     msgs = list(rig.core.conversations.list_messages(out.conversation_id))
     assert msgs[-1].metadata["status"] == "incomplete"
     rig.db.close()
@@ -751,3 +796,33 @@ def test_context_manager_excludes_notices_and_unknown_privacy(tmp_path: Path) ->
     assert [m.content for m in g.history] == ["hi"]
     assert g.excluded and g.context_privacy == "personal"  # unclassified REST message
     db.close()
+
+
+@pytest.mark.parametrize(
+    ("rejected", "attempts", "cause"),
+    [
+        ([], [], "no_model_configured"),
+        ([{"reasons": [{"code": "not_configured"}]}], [], "no_model_configured"),
+        ([{"reasons": [{"code": "daily_budget"}]}], [], "budget_exhausted"),
+        ([{"reasons": [{"code": "provider_unavailable"}]}], [], "provider_unavailable"),
+        ([{"reasons": [{"code": "privacy"}, {"code": "daily_budget"}]}], [], "no_eligible_model"),
+        ([{"reasons": [{"code": "context_exceeded"}]}], [], "context_exceeded"),
+        ([], [{"status": "budget_refused"}], "budget_exhausted"),
+    ],
+)
+def test_failure_cause_comes_from_recorded_router_evidence(
+    rejected: list[dict[str, Any]], attempts: list[dict[str, Any]], cause: str
+) -> None:
+    from vector.core.failures import decision_cause, no_model_cause, provider_cause
+
+    assert no_model_cause(rejected, attempts) == cause
+    detail = {"evaluation": {"rejected": rejected}, "attempts": attempts, "fallbacks": []}
+    assert decision_cause(detail) == cause
+    down = {
+        "evaluation": {"rejected": []},
+        "attempts": [{"status": "error", "error_kind": "unavailable"}],
+    }
+    assert decision_cause(down) == "provider_unavailable"
+    assert provider_cause("forbidden") == "guardian_refused"
+    assert provider_cause("timeout") == "timeout"
+    assert provider_cause("invalid_request") == "provider_error"

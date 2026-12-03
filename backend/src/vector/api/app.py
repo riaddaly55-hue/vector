@@ -236,6 +236,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
             "profile": c.settings.profile,
             "environment": c.settings.environment,
             "admin_actions_enabled": c.settings.admin_actions_enabled,
+            "chat_enabled": c.settings.chat_enabled,
             "uptime_s": round(time.time() - c.started_at, 1),
             "hardware": hw.to_dict(),
             "metrics": c.metrics.latest().to_dict(),

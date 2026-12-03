@@ -272,6 +272,20 @@ capabilities:
   phase: 1
   maturity: M3
   notes: Real data only; layout matched to the 1600x900 reference (docs/design/hud-fidelity.md)
+- id: hud.conversation
+  name: HUD conversation (command bar, streaming, history)
+  phase: 1
+  maturity: M3
+  notes: Day 6. Command bar and conversation drawer on the authenticated chat WebSocket; real
+    lifecycle display, batched token rendering, cancel, reconnect replay by request_id,
+    history/selection/projects from the database, honest no-provider and failure states.
+    Tested offline (unit tests, real gateway + browser e2e with a mock model server);
+    no real model and not run on the Chromebook.
+  depends_on:
+  - hud.shell
+  - api.gateway
+  - core.understanding
+  - kernel.persistence
 - id: hud.energy_core
   name: Energy Core (WebGL orb, state machine, tiers)
   phase: 1

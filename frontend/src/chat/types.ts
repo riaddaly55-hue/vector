@@ -1,0 +1,110 @@
+/** Wire types of the `vector.chat.v1` WebSocket protocol and the stored records (docs/core.md). */
+
+export type TaskState =
+  | "received" | "understanding" | "context_loading" | "model_selection" | "executing"
+  | "verifying" | "completed" | "waiting_for_clarification" | "blocked" | "failed" | "cancelled";
+
+export const TERMINAL_STATES: ReadonlySet<string> = new Set([
+  "completed", "waiting_for_clarification", "blocked", "failed", "cancelled",
+]);
+
+/**
+ * What the HUD shows for a live request. `waiting` = sent, no lifecycle event yet;
+ * `generating` = executing and at least one response token has arrived. Every other phase is
+ * a backend lifecycle state received over the socket.
+ */
+export type Phase = "waiting" | "generating" | TaskState;
+
+export type Cause =
+  | "no_model_configured" | "no_eligible_model" | "budget_exhausted" | "provider_unavailable"
+  | "guardian_refused" | "timeout" | "stream_incomplete" | "context_exceeded" | "cancelled"
+  | "interrupted" | "provider_error" | "verification_failed" | "internal_error";
+
+export interface TaskError {
+  code?: string;
+  cause?: Cause | string;
+  message?: string;
+  decision_id?: string | null;
+}
+
+export interface Check {
+  name: string;
+  status: "passed" | "warning" | "failed" | "not_applicable";
+  detail: string;
+}
+
+export interface VerificationResult {
+  status: "passed" | "passed_with_warnings" | "failed";
+  checks: Check[];
+  note: string;
+}
+
+export interface Understanding {
+  language: string;
+  intent: string;
+  task: string;
+  complexity: string;
+  privacy: string;
+  uncertain: boolean;
+}
+
+/** Server -> client frames. Task events carry request_id, task_id and conversation_id. */
+export interface ServerEvent {
+  type: string;
+  request_id?: string;
+  task_id?: string;
+  conversation_id?: string;
+  state?: string;
+  detail?: Record<string, unknown>;
+  understanding?: Understanding;
+  index?: number;
+  text?: string;
+  provider?: string | null;
+  model?: string | null;
+  decision_id?: string | null;
+  fallback?: boolean;
+  verification?: VerificationResult;
+  error?: TaskError | null;
+  code?: string;
+  result_message_id?: string | null;
+  max_concurrent?: number;
+}
+
+export interface Conversation {
+  id: string;
+  project_id: string | null;
+  title: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface StoredMessage {
+  id: string;
+  conversation_id: string;
+  seq: number;
+  role: "user" | "assistant" | "system" | "tool";
+  content: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  conversation_id: string;
+  request_id: string;
+  state: TaskState;
+  user_message_id: string | null;
+  result_message_id: string | null;
+  routing_decision_id: string | null;
+  provider: string | null;
+  model: string | null;
+  verification: Partial<VerificationResult> | Record<string, never>;
+  error: TaskError | Record<string, never>;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+}

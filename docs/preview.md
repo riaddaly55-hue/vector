@@ -29,6 +29,13 @@
   The reference's illustrative numbers appear only in visual-QA captures, which use an isolated test
   fixture that is not part of the app.
 
+- **Conversation** is off in the preview profile: the command bar stays disabled and says so.
+  To try it in your private codespace, start the preview with
+  `VECTOR_CHAT_ENABLED=true ./scripts/preview.sh`. A codespace has no AI model, so every
+  message ends with the honest "No AI model is configured" notice and the Energy Core turns to
+  alert. That notice is the correct result. Streaming with a model is shown by the local browser
+  e2e ([docs/hud-conversation.md](hud-conversation.md#tests)), which uses a mock server.
+
 Security notes:
 - Keep port 8765 **Private** (the default). Never switch it to Public.
 - The link contains your session's API token in the URL fragment; treat it like a password.

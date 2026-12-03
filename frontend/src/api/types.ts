@@ -29,6 +29,8 @@ export interface SystemStatus {
   profile: string;
   environment: string;
   admin_actions_enabled: boolean;
+  /** Conversation WebSocket available (false in the preview profile). */
+  chat_enabled?: boolean;
   uptime_s: number;
   hardware: HardwareProfile;
   metrics?: Metrics;
