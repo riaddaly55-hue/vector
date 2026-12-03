@@ -7,7 +7,9 @@ Precedence (highest first):
   4. Profile YAML (``vector/config/profiles/<profile>.yaml``)
   5. Field defaults
 
-Secrets are never stored here; they belong to the Guardian secrets vault.
+Secrets are never read from profile YAML. Until the Guardian secrets vault exists (Phase 14),
+provider API keys come only from environment variables or the private ``.env`` file and are
+held as ``SecretStr`` (masked in repr, dumps and logs).
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
@@ -31,6 +33,9 @@ from pydantic_settings import (
 )
 
 from vector.kernel.errors import ConfigError
+
+# Credentials: accepted from environment / .env only, never from committed profile files.
+SECRET_FIELDS = frozenset({"anthropic_api_key", "openai_compat_api_key"})
 
 PROFILES = ("edge-lite", "edge-offline", "hybrid", "cloud-full", "portable", "preview", "test")
 DEFAULT_PROFILE = "edge-lite"
@@ -66,7 +71,11 @@ class _ProfileSource(PydanticBaseSettingsSource):
         return self._data.get(field_name), field_name, False
 
     def __call__(self) -> dict[str, Any]:
-        return {k: v for k, v in self._data.items() if k in self.settings_cls.model_fields}
+        return {
+            k: v
+            for k, v in self._data.items()
+            if k in self.settings_cls.model_fields and k not in SECRET_FIELDS
+        }
 
 
 class Settings(BaseSettings):
@@ -108,6 +117,17 @@ class Settings(BaseSettings):
     # Disabled in the `preview` profile so a forwarded preview is observe-only.
     admin_actions_enabled: bool = True
 
+    # AI providers (Phase 04 adapters). Nothing is contacted until a provider is configured
+    # AND a request or an explicit health check is made; startup never calls a provider.
+    anthropic_api_key: SecretStr | None = None
+    anthropic_base_url: str = "https://api.anthropic.com"
+    openai_compat_api_key: SecretStr | None = None
+    openai_compat_base_url: str | None = None  # e.g. https://openrouter.ai/api/v1
+    ollama_enabled: bool = False  # optional local provider; models are never auto-launched
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    provider_timeout_s: float = Field(default=120.0, ge=1.0, le=900.0)
+    provider_max_retries: int = Field(default=2, ge=0, le=5)
+
     # Accept the GitHub Codespaces port-forwarding hostname for this codespace only.
     # Codespaces forwarded ports are private (GitHub login required) unless made public.
     trust_codespaces_proxy: bool = False
@@ -145,6 +165,13 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value:
             return Path(os.path.expandvars(value)).expanduser()
         return value
+
+    @field_validator("anthropic_base_url", "openai_compat_base_url", "ollama_base_url")
+    @classmethod
+    def _safe_provider_url(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        return validate_provider_url(value)
 
     @model_validator(mode="after")
     def _network_safety(self) -> Settings:
@@ -199,6 +226,26 @@ class Settings(BaseSettings):
         # chmod can fail on exFAT USB drives (portable mode); that is tolerated.
         with contextlib.suppress(OSError):
             self.data_dir.chmod(0o700)
+
+
+def validate_provider_url(value: str) -> str:
+    """Credentials may only travel over HTTPS, except to this machine (e.g. Ollama)."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(value.strip())
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise ValueError(f"provider URL must be http(s)://host[...], got {value!r}")
+    if parts.username or parts.password:
+        raise ValueError("provider URL must not embed credentials")
+    if parts.query or parts.fragment:
+        raise ValueError("provider URL must not have a query or fragment")
+    if parts.scheme == "http" and not _is_loopback(parts.hostname):
+        raise ValueError("plain http is only allowed for loopback provider URLs; use https")
+    return value.strip().rstrip("/")
+
+
+def is_loopback_host(host: str) -> bool:
+    return _is_loopback(host)
 
 
 def _is_loopback(host: str) -> bool:

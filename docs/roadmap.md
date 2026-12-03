@@ -6,8 +6,8 @@ Target: **V.E.C.T.O.R. Alpha 1.0** in 20 working days. Full 20-phase roadmap: ar
 |---|---|---|
 | 1 | Foundation: repo, docs/ADRs, config, kernel, Guardian v0, gateway, HUD shell, CI | ✅ Done (pending CI run + on-device check) |
 | 2 | Persistence: SQLite WAL, migrations (up/down), conversations/messages/projects, op-log hook, integrity + backup/restore (ADR-0015) | ✅ Done (CI; not yet on device) |
-| 3 | Provider adapters (Anthropic, Ollama, OpenAI-compatible) + usage capture | ⏳ Next |
-| 4 | Secrets vault + Model Router v0 (registry, routing, fallback, budget caps) | |
+| 3 | Provider adapters (Anthropic, Ollama, OpenAI-compatible) + usage capture (ADR-0016, docs/providers.md) | ✅ Done offline (no live provider call; no key authorised) |
+| 4 | Secrets vault + Model Router v0 (registry, routing, fallback, budget caps) | ⏳ Next |
 | 5 | Core v0: input understanding, context manager, streaming chat over WS | |
 | 6 | HUD: command bar live, conversation stream, Energy Core state wiring | Visual shell done; wiring pending |
 | 7 | Energy Core WebGL renderer with quality tiers | Renderer done (M3); FPS on device unmeasured |
@@ -37,15 +37,17 @@ verification on the reference Chromebook, which has not been done for anything).
 
 | Status | Capabilities |
 |---|---|
-| Working, tested (M3) | config/profiles, event bus, hardware profiler, capability registry, logging + redaction, **persistence** (new), Guardian policy/audit/approvals/API auth, gateway, HUD shell, Energy Core, AR/EN + RTL |
-| Partial (M2) | taint flag (honoured by policy, not propagated), sync foundation (op-log + HLC only), HUD graph panel (shows the capability graph; no knowledge graph exists) |
+| Working, tested (M3) | config/profiles, event bus, hardware profiler, capability registry, logging + redaction, persistence, **provider adapters** (Day 3, offline-verified), Guardian policy/audit/approvals/API auth, gateway, HUD shell, Energy Core, AR/EN + RTL |
+| Partial (M2) | model catalog (no router roles yet), taint flag (honoured by policy, not propagated), sync foundation (op-log + HLC only), HUD graph panel (shows the capability graph; no knowledge graph exists) |
 | UI-only (M1, controls disabled and labelled planned) | command bar, voice button, Explain-3D, Proactive, Models/Agents/Memory/Planner/Perception screens show real registry/system data but no engine behind them |
-| Missing (M1) | providers, router, core (understanding → verification), memory, retrieval, tools, sandbox, secrets vault, agents, research, scicomp, simulation, engineering, programming, discovery, evolution, voice, integrations, cross-platform |
+| Missing (M1) | router (selection/fallback/budgets), core (understanding → verification), memory, retrieval, tools, sandbox, secrets vault, agents, research, scicomp, simulation, engineering, programming, discovery, evolution, voice, integrations, cross-platform |
 
-**Blockers:** the provider adapters (Day 3) need an API key for each cloud provider, which
-the owner must create and fund separately. A Claude Pro or ChatGPT subscription does **not**
-include API access. Ollama is free and runs locally, but only ≤1.5–3 B models are feasible
-on the Chromebook. Everything in Phase 03 (Core) depends on at least one working provider.
+**Blockers:** the provider adapters (Day 3) are built and tested offline, but no real model
+has been called. A live call needs either a funded API key, which is the owner's decision
+(a Claude Pro or ChatGPT subscription does **not** include API access), or a local Ollama
+install (free; only ≤1.5–3 B models are feasible on the Chromebook). Phase 03 (Core) can be
+built and tested offline against the same fixtures, but cannot be verified end-to-end
+without one of those.
 
 ## Expanded capability roadmap (added 2026-12-03)
 

@@ -99,18 +99,25 @@ capabilities:
 - id: router.registry
   name: Model registry
   phase: 4
-  maturity: M1
-  notes: Day 6
+  maturity: M2
+  notes: Model catalog exists (config/models.yaml + discovered models, capability metadata,
+    sourced-pricing slot). Router-facing model registry (models.yaml roles/tiers) not built.
 - id: router.providers
   name: Provider adapters (Anthropic, Ollama, OpenAI-compatible)
   phase: 4
-  maturity: M1
-  notes: Day 5
+  maturity: M3
+  notes: ADR-0016. Unified interface (generate, stream, list_models, health), error
+    normalisation, bounded retries, timeouts, cancellation, Guardian-checked ModelClient,
+    usage ledger. Verified offline only (mocked HTTP + loopback server); never called a real
+    provider (no key authorised) and not run with Ollama on the Chromebook.
+  depends_on:
+  - kernel.persistence
+  - guardian.policy
 - id: router.routing
   name: Routing, fallback, budget caps
   phase: 4
   maturity: M1
-  notes: Day 6
+  notes: Not started. The usage ledger it will enforce budgets from exists (router.providers).
 - id: memory.short_long
   name: Short/long-term & project memory
   phase: 5
@@ -211,7 +218,8 @@ capabilities:
   name: Encrypted secrets vault
   phase: 14
   maturity: M1
-  notes: Day 4
+  notes: Vault not started. Interim - provider keys only from env/.env as SecretStr, never
+    from profile files, scrubbed from errors and logs, never returned by the API.
 - id: guardian.sandbox
   name: Code execution sandbox
   phase: 14

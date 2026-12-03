@@ -51,12 +51,15 @@ def test_db_commands(
     monkeypatch.setenv("VECTOR_DATA_DIR", str(data))
     base = ["--profile", "test", "db"]
 
+    from vector.persistence.migrator import discover
+
+    latest = len(discover())
     assert main([*base, "status"]) == 0
-    assert json.loads(capsys.readouterr().out)["pending"] == [1]
+    assert json.loads(capsys.readouterr().out)["pending"] == list(range(1, latest + 1))
     assert main([*base, "check"]) == 1  # not migrated yet
     capsys.readouterr()
     assert main([*base, "migrate"]) == 0
-    assert "schema_version=1" in capsys.readouterr().out
+    assert f"schema_version={latest}" in capsys.readouterr().out
     assert main([*base, "check"]) == 0
     assert json.loads(capsys.readouterr().out)["ok"] is True
 

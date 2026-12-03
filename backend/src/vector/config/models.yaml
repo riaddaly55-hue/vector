@@ -1,0 +1,41 @@
+# Static model metadata (the "model catalog"). It describes models; it does not choose them -
+# choosing is the Model Router's job (Phase 04). Discovered models (Ollama tags, provider
+# model lists) are merged in at runtime and are not stored here.
+#
+# pricing: leave null unless copied from the provider's official price list, with the exact
+# source URL and the date it was read. A null price makes every cost "unknown"; V.E.C.T.O.R.
+# never fills in or guesses prices. Limits below are from Anthropic's model documentation
+# (read 2026-12-03) and can be refreshed from the Models API with a configured key.
+models:
+- provider: anthropic
+  id: claude-opus-5-5
+  display_name: Claude Opus 5.5
+  context_window: 1000000
+  max_output_tokens: 128000
+  vision: true
+  tools: true
+  pricing: null
+- provider: anthropic
+  id: claude-sonnet-5-5
+  display_name: Claude Sonnet 5.5
+  context_window: 1000000
+  max_output_tokens: 128000
+  vision: true
+  tools: true
+  pricing: null
+- provider: anthropic
+  id: claude-haiku-5-5
+  display_name: Claude Haiku 5.5
+  context_window: 1000000
+  max_output_tokens: 128000
+  vision: true
+  tools: true
+  pricing: null
+- provider: anthropic
+  id: claude-fable-5-2
+  display_name: Claude Fable 5.2
+  context_window: 1000000
+  max_output_tokens: 128000
+  vision: true
+  tools: true
+  pricing: null

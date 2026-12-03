@@ -26,7 +26,7 @@ from vector.kernel.storage import connect
 from vector.persistence.errors import DatabaseCorruptError, PersistenceError
 from vector.persistence.hlc import HybridClock
 from vector.persistence.migrator import MigrationStatus, Migrator
-from vector.persistence.models import Change, Conversation, Message, Project
+from vector.persistence.models import Change, Conversation, Message, Project, UsageRecord
 
 AUTO_BACKUPS_KEPT = 5
 _CORRUPT_MARKERS = ("malformed", "not a database", "file is encrypted", "disk image")
@@ -260,6 +260,64 @@ class SqliteChangeLog(_Repo):
         return [Change(**{**dict(r), "payload": json.loads(r["payload"])}) for r in rows]
 
 
+class SqliteUsage(_Repo):
+    _COLS = (
+        "id, provider, model, operation, status, error_kind, input_tokens, output_tokens,"
+        " usage_source, duration_ms, cost_status, cost_estimate_usd, pricing_source,"
+        " provider_request_id, conversation_id, created_at"
+    )
+
+    def insert(self, r: UsageRecord) -> None:
+        self.c.execute(
+            f"INSERT INTO usage_record ({self._COLS}) VALUES"  # noqa: S608
+            " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                r.id,
+                r.provider,
+                r.model,
+                r.operation,
+                r.status,
+                r.error_kind,
+                r.input_tokens,
+                r.output_tokens,
+                r.usage_source,
+                r.duration_ms,
+                r.cost_status,
+                r.cost_estimate_usd,
+                r.pricing_source,
+                r.provider_request_id,
+                r.conversation_id,
+                r.created_at.isoformat(),
+            ),
+        )
+
+    def list(self, *, provider: str | None, limit: int, offset: int) -> Sequence[UsageRecord]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM usage_record WHERE (? IS NULL OR provider = ?)"  # noqa: S608
+            " ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (provider, provider, limit, offset),
+        ).fetchall()
+        return [UsageRecord(**dict(r)) for r in rows]
+
+    def summary(self, *, since: str | None) -> Sequence[dict[str, Any]]:
+        # Token sums only count requests where the provider reported usage; requests without
+        # reported usage are counted separately so totals are never silently understated.
+        rows = self.c.execute(
+            "SELECT provider, model, count(*) AS requests,"
+            " sum(CASE WHEN status = 'ok' THEN 1 ELSE 0 END) AS ok,"
+            " sum(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,"
+            " sum(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,"
+            " coalesce(sum(input_tokens), 0) AS input_tokens,"
+            " coalesce(sum(output_tokens), 0) AS output_tokens,"
+            " sum(CASE WHEN usage_source = 'none' THEN 1 ELSE 0 END) AS without_usage,"
+            " sum(CASE WHEN cost_status = 'unknown' THEN 1 ELSE 0 END) AS cost_unknown"
+            " FROM usage_record WHERE (? IS NULL OR created_at >= ?)"
+            " GROUP BY provider, model ORDER BY provider, model",
+            (since, since),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -268,8 +326,10 @@ class SqliteUnitOfWork:
     conversations: SqliteConversations = field(init=False)
     messages: SqliteMessages = field(init=False)
     changes: SqliteChangeLog = field(init=False)
+    usage: SqliteUsage = field(init=False)
 
     def __post_init__(self) -> None:
+        self.usage = SqliteUsage(self.conn)
         self.projects = SqliteProjects(self.conn)
         self.conversations = SqliteConversations(self.conn)
         self.messages = SqliteMessages(self.conn)

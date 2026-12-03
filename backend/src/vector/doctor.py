@@ -104,6 +104,24 @@ def run_checks(settings: Settings) -> list[Check]:
         except PersistenceError as exc:
             add("database", Status.FAIL, str(exc))
 
+    # Providers: configuration only. The doctor never contacts a provider.
+    configured = [
+        name
+        for name, on in (
+            ("anthropic", settings.anthropic_api_key is not None),
+            ("openai_compat", bool(settings.openai_compat_base_url)),
+            ("ollama", settings.ollama_enabled),
+        )
+        if on
+    ]
+    add(
+        "ai_providers",
+        Status.INFO,
+        f"configured: {', '.join(configured)}"
+        if configured
+        else "none configured (V.E.C.T.O.R. runs without AI; see docs/providers.md)",
+    )
+
     try:
         reg = CapabilityRegistry.load()
         add("capability_registry", Status.PASS, json.dumps(reg.summary()))

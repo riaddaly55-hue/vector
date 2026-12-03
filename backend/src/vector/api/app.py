@@ -19,15 +19,32 @@ from starlette.websockets import WebSocketDisconnect
 
 from vector import __version__
 from vector.api import data
+from vector.api import models as model_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
-from vector.guardian import USER, AuditLog, Guardian, PermissionDenied
+from vector.guardian import (
+    USER,
+    ActionRequest,
+    Actor,
+    ActorKind,
+    AuditLog,
+    CapabilityRequest,
+    Guardian,
+    PermissionDenied,
+)
 from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
 from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
 from vector.kernel.hardware import detect
 from vector.kernel.metrics import MetricsSampler
 from vector.persistence import DB_FILENAME, ConversationService, Database
+from vector.providers import (
+    Authorizer,
+    ModelCatalog,
+    ModelClient,
+    PersistentUsageSink,
+    ProviderRegistry,
+)
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +64,7 @@ class AppContext:
     metrics: MetricsSampler
     db: Database
     conversations: ConversationService
+    models: ModelClient
 
     def close(self) -> None:
         self.db.close()
@@ -72,6 +90,28 @@ class ResolveBody(BaseModel):
     approve: bool
 
 
+def guardian_authorizer(guardian: Guardian) -> Authorizer:
+    """Every model call is an R2 action (data leaves the machine) decided by Guardian."""
+
+    def authorize(actor: str, provider_id: str, model: str) -> None:
+        kind, _, actor_id = actor.partition(":")
+        decision = guardian.authorize(
+            Actor(ActorKind(kind), actor_id or "unknown"),
+            ActionRequest(
+                tool=f"model:{provider_id}"[:128],
+                capabilities=(
+                    CapabilityRequest(name="model.invoke", scope=f"{provider_id}/{model}"),
+                ),
+                summary=f"invoke {provider_id}/{model}"[:500],
+            ),
+        )
+        if not decision.allowed:
+            suffix = f" (approval {decision.approval_id})" if decision.approval_id else ""
+            raise PermissionDenied(f"Guardian: {decision.reason}{suffix}")
+
+    return authorize
+
+
 def build_context(settings: Settings) -> AppContext:
     settings.ensure_directories()
     bus = EventBus()
@@ -91,6 +131,13 @@ def build_context(settings: Settings) -> AppContext:
         metrics=MetricsSampler(),
         db=db,
         conversations=ConversationService(db, bus),
+        # Builds adapters for configured providers only; no network call happens here.
+        models=ModelClient(
+            ProviderRegistry.from_settings(settings),
+            ModelCatalog.load(),
+            authorize=guardian_authorizer(guardian),
+            usage_sink=PersistentUsageSink(db),
+        ),
     )
 
 
@@ -114,6 +161,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
             sampler.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await sampler
+            await ctx.models.registry.aclose()
             ctx.guardian.audit.append("system:gateway", "shutdown", "ok", {})
 
     app = FastAPI(
@@ -136,6 +184,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
         return JSONResponse(status_code=403, content={"detail": str(exc)})
 
     data.install_error_handlers(app)
+    model_routes.install_error_handlers(app)
 
     public = APIRouter(prefix=API)
     private = APIRouter(prefix=API, dependencies=[Depends(require_token)])
@@ -163,6 +212,10 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
                 "pending_approvals": len(c.guardian.pending()),
             },
             "database": _db_summary(c),
+            "providers": {
+                "configured": c.models.registry.ids(),
+                "count": len(c.models.registry.ids()),
+            },
             "events": {"subscribers": c.bus.subscriber_count},
             "capabilities": c.capabilities.summary(),
         }
@@ -228,6 +281,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(public)
     app.include_router(private)
     app.include_router(data.build_router(API, [Depends(require_token)]))
+    app.include_router(model_routes.build_router(API, [Depends(require_token)]))
 
     dist = settings.frontend_dist or _default_dist()
     if dist is not None and (dist / "index.html").is_file():

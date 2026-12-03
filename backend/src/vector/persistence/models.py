@@ -138,3 +138,24 @@ class MessageCreate(_Input):
         if not value.strip():
             raise ValueError("content must not be blank")
         return value
+
+
+class UsageRecord(_Record):
+    """One model request. Token counts are provider-reported facts; cost is an estimate."""
+
+    id: str
+    provider: str
+    model: str
+    operation: Literal["generate", "stream"]
+    status: Literal["ok", "error", "cancelled"]
+    error_kind: str | None = None
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    usage_source: Literal["provider", "none"]
+    duration_ms: int = Field(ge=0)
+    cost_status: Literal["estimated", "unknown"] = "unknown"
+    cost_estimate_usd: str | None = None  # decimal string; never a float
+    pricing_source: str | None = None
+    provider_request_id: str | None = None
+    conversation_id: str | None = None
+    created_at: datetime

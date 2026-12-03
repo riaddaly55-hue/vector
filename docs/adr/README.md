@@ -21,3 +21,4 @@ Status values: Proposed · **Accepted** · Superseded. Decisions below were acce
 | [0013](0013-day1-defaults.md) | Day-1 defaults for non-critical open questions |
 | [0014](0014-local-api-security.md) | Local API: token, host/origin allow-lists, loopback-only |
 | [0015](0015-persistence-stdlib-sqlite.md) | Persistence on stdlib sqlite3 + portable-SQL migrations (amends §4.1) |
+| [0016](0016-provider-layer-raw-http.md) | Provider layer on raw HTTPS (httpx), no vendor SDKs; Guardian-checked ModelClient |

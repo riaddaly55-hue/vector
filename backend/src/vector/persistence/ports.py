@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
-from vector.persistence.models import Change, Conversation, Message, Project
+from vector.persistence.models import Change, Conversation, Message, Project, UsageRecord
 
 
 class ProjectRepository(Protocol):
@@ -45,6 +45,12 @@ class ChangeLogRepository(Protocol):
     def since(self, hlc: str, limit: int) -> Sequence[Change]: ...
 
 
+class UsageRepository(Protocol):
+    def insert(self, record: UsageRecord) -> None: ...
+    def list(self, *, provider: str | None, limit: int, offset: int) -> Sequence[UsageRecord]: ...
+    def summary(self, *, since: str | None) -> Sequence[dict[str, Any]]: ...
+
+
 class UnitOfWork(Protocol):
     """One atomic transaction. Every mutation and its op-log entry commit together."""
 
@@ -56,6 +62,8 @@ class UnitOfWork(Protocol):
     def messages(self) -> MessageRepository: ...
     @property
     def changes(self) -> ChangeLogRepository: ...
+    @property
+    def usage(self) -> UsageRepository: ...
 
 
 class Store(Protocol):
