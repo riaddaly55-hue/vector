@@ -12,6 +12,7 @@
 //     --state <s>         core state pushed over the mocked event stream (default from fixture)
 //     --tier <t>          override the recommended HUD tier in the fixture (static|low|balanced|ultra)
 //     --hide-scene        hide the WebGL scene canvas (backdrop plate for compositing lab renders)
+//     --boxes <file>      also write the layout boxes of the HUD elements in BOX_SELECTORS (rtl_check.cjs)
 //
 // What makes it deterministic:
 //   * API responses and WebSocket events come from the fixture through Playwright interception; the
@@ -59,6 +60,15 @@ const SCREEN_ENTRY = {
   perception: [".vx-top-icons button:nth-child(1)", ".vx-tile[data-cap='tools.vision']"],
   platforms: [".vx-top-icons button:nth-child(4)", ".vx-win[data-screen=settings] .vx-win-tab:nth-child(6)"],
 };
+
+// HUD elements whose layout rtl_check.cjs verifies (element box and the box of its text content).
+const BOX_SELECTORS = [
+  ".vx-panel", ".vx-rail-item", ".vx-dock > button", ".vx-dock-sep", ".vx-link-dot",
+  ".vx-logo-box", ".vx-logo", ".vx-top-meta", ".vx-top-icons", ".vx-top-sep", ".vx-date", ".vx-clock",
+  ".vx-core-box", ".vx-command", ".vx-command input", ".vx-mic", ".vx-send",
+  ".vx-panel-head h2", ".vx-sys-label", ".vx-meter", ".vx-sys-val", ".vx-module-name", ".vx-module-state", ".vx-task-name",
+];
+const BOXES = opt("boxes", "");
 
 const resolveBody = (v) => (typeof v === "string" && v.startsWith("@") ? JSON.parse(fs.readFileSync(path.join(fixtureDir, v.slice(1)), "utf8")) : v);
 const routes = Object.fromEntries(Object.entries(fixture.routes).map(([k, v]) => [k, resolveBody(v)]));
@@ -133,6 +143,18 @@ const server = http.createServer((req, res) => {
   await page.waitForTimeout(1300); // CSS transitions run on real time
   if (args.includes("--hide-scene")) await page.addStyleTag({ content: ".vx-scene-canvas{visibility:hidden!important}" });
   await page.screenshot({ path: out });
+  if (BOXES) {
+    const boxes = await page.evaluate((sels) => {
+      const r1 = (v) => Math.round(v * 10) / 10;
+      const rect = (b) => [r1(b.left), r1(b.top), r1(b.right), r1(b.bottom)];
+      return Object.fromEntries(sels.map((s) => [s, [...document.querySelectorAll(s)].map((e) => {
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        return { box: rect(e.getBoundingClientRect()), text: e.textContent ? rect(range.getBoundingClientRect()) : null };
+      })]));
+    }, BOX_SELECTORS);
+    fs.writeFileSync(BOXES, JSON.stringify({ size: [W, H], lang: LANG, screen: SCREEN || null, boxes }, null, 1));
+  }
   const renderer = await page.evaluate(() => document.querySelector(".vx-core-box")?.getAttribute("data-renderer"));
   console.log(JSON.stringify({ out, size: `${W}x${H}`, dpr: DPR, lang: LANG, still: STILL, screen: SCREEN || null, renderer, errors }));
   await browser.close();

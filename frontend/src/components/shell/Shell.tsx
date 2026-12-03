@@ -166,7 +166,7 @@ export function Shell() {
             <button
               key={key}
               className="vx-rail-item"
-              style={{ left: x - 26, top: y - 26 }}
+              style={{ insetInlineStart: x - 26, top: y - 26 }}
               aria-current={screenId === to ? "page" : undefined}
               aria-label={t(key)}
               title={t(key)}
@@ -203,7 +203,7 @@ export function Shell() {
           {DOCK.map(({ key, Icon, x, to }) => (
             <button
               key={key}
-              style={{ left: x - ICON.dock.size / 2 }}
+              style={{ insetInlineStart: x - ICON.dock.size / 2 }}
               aria-current={screenId === to ? "page" : undefined}
               onClick={() => go(to)}
             >
@@ -211,7 +211,7 @@ export function Shell() {
               <span>{t(key)}</span>
             </button>
           ))}
-          {DOCK_DIVIDERS.map((x) => <span key={x} className="vx-dock-sep" style={{ left: x }} />)}
+          {DOCK_DIVIDERS.map((x) => <span key={x} className="vx-dock-sep" style={{ insetInlineStart: x }} />)}
           <span className="vx-link-dot" data-level={status.error ? "danger" : "ok"} title={status.error ? t("status.offline") : t("link.live")} />
         </nav>
 

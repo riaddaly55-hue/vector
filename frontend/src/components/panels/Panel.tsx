@@ -8,7 +8,7 @@ export interface Box {
 }
 
 export const boxStyle = (b: Box): CSSProperties => ({
-  left: b.left,
+  insetInlineStart: b.left,
   top: b.top,
   width: b.width,
   height: b.height,

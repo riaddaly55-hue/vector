@@ -36,7 +36,7 @@
 .vx-win-head > * { position: absolute; }
 .vx-win-logo { display: grid; place-items: center; }
 /* typography measured on the sheet with scripts/visual_qa/fit_type.cjs (sigma 0.62) */
-.vx-win-brand { display: flex; align-items: center; font: 600 11.5px/1 var(--vx-font); letter-spacing: 0.098em; color: #edf3f5; white-space: nowrap; }
+.vx-win-brand { display: flex; align-items: center; font: 600 11.5px/1 var(--vx-font); letter-spacing: 0.098em; color: #edf3f5; white-space: nowrap; direction: ltr; unicode-bidi: isolate; }
 .vx-win-sep { background: rgba(190, 210, 215, 0.5); }
 .vx-win-title { margin: 0; display: flex; align-items: center; font: 500 10.78px/1 var(--vx-font); letter-spacing: -0.016em; color: #f1f6f8; white-space: nowrap; }
 .vx-win-icon { display: grid; place-items: center; padding: 0; border: 0; background: none; color: rgba(225, 235, 240, 0.9); cursor: pointer; }
@@ -161,7 +161,7 @@ button.vx-tile:hover, button.vx-tile:focus-visible { border-color: rgba(120, 220
 /* platforms */
 .vx-platforms .vx-mrow-icon { color: #e6eef1; }
 .vx-platforms .vx-mrow-name { font-size: 8.6px; font-weight: 500; }
-.vx-ill-mark { font-family: var(--vx-font); font-weight: 500; letter-spacing: 0.2em; fill: #e8f0f3; }
+.vx-ill-mark { font-family: var(--vx-font); font-weight: 500; letter-spacing: 0.2em; fill: #e8f0f3; direction: ltr; unicode-bidi: isolate; }
 
 /* proactive */
 .vx-cards > li { position: absolute; box-sizing: border-box; }
