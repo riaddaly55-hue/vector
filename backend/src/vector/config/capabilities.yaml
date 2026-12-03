@@ -175,12 +175,21 @@ capabilities:
 - id: agents.runtime
   name: Agent runtime & task board
   phase: 6
-  maturity: M1
-  notes: Day 16
+  maturity: M2
+  notes: Day 10 (ADR-0022, docs/agents.md). Agent registry with versioned definitions,
+    versioned assignment and result protocol, Coordinator with specialist selection,
+    dependency-ordered bounded execution, timeouts, cancellation, restart recovery,
+    verification and consolidation, all persisted and inspectable read-only. Offline-tested
+    with deterministic and mock agents only. No task board UI; agents cannot run tools.
 - id: agents.roster
   name: Specialist agents
   phase: 6
-  maturity: M1
+  maturity: M2
+  notes: Day 10. Nine agents defined (research, scientific, mathematics, engineering,
+    programming, data analysis, planning, verification, coordinator). Specialists run
+    deterministic rule behaviours (structure and requirements, not domain answers) or, when
+    the user asks, Router-mediated model calls authorised by Guardian. No real model has been
+    evaluated, so no specialist competence is claimed.
 - id: tools.registry
   name: Tool registry
   phase: 7

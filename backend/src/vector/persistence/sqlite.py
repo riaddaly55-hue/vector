@@ -20,13 +20,24 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
 
 from vector.kernel.storage import connect
 from vector.persistence.errors import DatabaseCorruptError, PersistenceError
 from vector.persistence.hlc import HybridClock
 from vector.persistence.migrator import MigrationStatus, Migrator
 from vector.persistence.models import (
+    AgentAssignmentRecord,
+    AgentDefinitionRow,
+    AgentDependencyRow,
+    AgentEventRow,
+    AgentMemoryAccessRow,
+    AgentMessageRow,
+    AgentResultRow,
+    AgentRunRecord,
+    AgentSettingRow,
     BudgetReservation,
     Change,
     Conversation,
@@ -1282,6 +1293,217 @@ class SqliteMemory(_Repo):
         ]
 
 
+def _encode(value: Any) -> Any:
+    if isinstance(value, dict | list):
+        return _dumps(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, bool):
+        return 1 if value else 0
+    return value
+
+
+R = TypeVar("R", bound=BaseModel)
+
+
+class SqliteAgents(_Repo):
+    """Agent network records. Rows are pydantic records stored column by column; dict/list
+    fields as JSON, datetimes as ISO text, booleans as INTEGER (portable SQL)."""
+
+    _JSON = frozenset(
+        {
+            "definition",
+            "config",
+            "categories",
+            "selection",
+            "report",
+            "error",
+            "body",
+            "detail",
+            "reasons",
+        }
+    )
+    _BOOL = frozenset({"enabled", "included"})
+
+    def _insert(self, table: str, rec: BaseModel) -> None:
+        data = rec.model_dump()
+        cols = ", ".join(data)
+        marks = ", ".join("?" for _ in data)
+        self.c.execute(
+            f"INSERT INTO {table} ({cols}) VALUES ({marks})",  # noqa: S608
+            tuple(_encode(v) for v in data.values()),
+        )
+
+    def _load(self, cls: type[R], row: sqlite3.Row) -> R:
+        data: dict[str, Any] = {}
+        for key in row.keys():  # noqa: SIM118 - sqlite3.Row is not a mapping
+            v = row[key]
+            if key in self._JSON and isinstance(v, str):
+                v = json.loads(v)
+            elif key in self._BOOL:
+                v = bool(v)
+            data[key] = v
+        return cls(**data)
+
+    def _all(self, cls: type[R], sql: str, args: tuple[Any, ...]) -> list[R]:
+        return [self._load(cls, r) for r in self.c.execute(sql, args).fetchall()]
+
+    # definitions and settings
+    def put_definition(self, row: AgentDefinitionRow) -> bool:
+        exists = self.c.execute(
+            "SELECT digest FROM agent_definition WHERE agent_id = ? AND version = ?",
+            (row.agent_id, row.version),
+        ).fetchone()
+        if exists is not None:
+            return False
+        self._insert("agent_definition", row)
+        return True
+
+    def definition(self, agent_id: str, version: str) -> AgentDefinitionRow | None:
+        rows = self._all(
+            AgentDefinitionRow,
+            "SELECT * FROM agent_definition WHERE agent_id = ? AND version = ?",
+            (agent_id, version),
+        )
+        return rows[0] if rows else None
+
+    def definitions(self, agent_id: str | None = None) -> Sequence[AgentDefinitionRow]:
+        return self._all(
+            AgentDefinitionRow,
+            "SELECT * FROM agent_definition WHERE (? IS NULL OR agent_id = ?)"
+            " ORDER BY agent_id, created_at",
+            (agent_id, agent_id),
+        )
+
+    def setting(self, agent_id: str) -> AgentSettingRow | None:
+        rows = self._all(
+            AgentSettingRow, "SELECT * FROM agent_setting WHERE agent_id = ?", (agent_id,)
+        )
+        return rows[0] if rows else None
+
+    def put_setting(self, row: AgentSettingRow) -> None:
+        self.c.execute("DELETE FROM agent_setting WHERE agent_id = ?", (row.agent_id,))
+        self._insert("agent_setting", row)
+
+    # runs
+    def insert_run(self, run: AgentRunRecord) -> None:
+        self._insert("agent_run", run)
+
+    def update_run(self, run: AgentRunRecord) -> None:
+        data = run.model_dump()
+        sets = ", ".join(f"{k} = ?" for k in data if k != "id")
+        self.c.execute(
+            f"UPDATE agent_run SET {sets} WHERE id = ?",  # noqa: S608
+            (*(_encode(v) for k, v in data.items() if k != "id"), run.id),
+        )
+
+    def get_run(self, run_id: str) -> AgentRunRecord | None:
+        rows = self._all(AgentRunRecord, "SELECT * FROM agent_run WHERE id = ?", (run_id,))
+        return rows[0] if rows else None
+
+    def runs(
+        self, *, statuses: Sequence[str] | None = None, limit: int = 50, offset: int = 0
+    ) -> Sequence[AgentRunRecord]:
+        if statuses is not None:
+            marks = ", ".join("?" for _ in statuses) or "NULL"
+            return self._all(
+                AgentRunRecord,
+                f"SELECT * FROM agent_run WHERE status IN ({marks})"  # noqa: S608
+                " ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (*statuses, limit, offset),
+            )
+        return self._all(
+            AgentRunRecord,
+            "SELECT * FROM agent_run ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+
+    # assignments and dependencies
+    def insert_assignment(self, a: AgentAssignmentRecord) -> None:
+        self._insert("agent_assignment", a)
+
+    def update_assignment(self, a: AgentAssignmentRecord) -> None:
+        self.c.execute(
+            "UPDATE agent_assignment SET status = ?, attempt = ?, error = ?, updated_at = ?,"
+            " started_at = ?, finished_at = ? WHERE id = ?",
+            (
+                a.status,
+                a.attempt,
+                _dumps(a.error),
+                a.updated_at.isoformat(),
+                _encode(a.started_at),
+                _encode(a.finished_at),
+                a.id,
+            ),
+        )
+
+    def assignments(self, run_id: str) -> Sequence[AgentAssignmentRecord]:
+        return self._all(
+            AgentAssignmentRecord,
+            "SELECT * FROM agent_assignment WHERE run_id = ? ORDER BY seq",
+            (run_id,),
+        )
+
+    def add_dependency(self, d: AgentDependencyRow) -> None:
+        self._insert("agent_dependency", d)
+
+    def dependencies(self, run_id: str) -> Sequence[AgentDependencyRow]:
+        return self._all(
+            AgentDependencyRow,
+            "SELECT * FROM agent_dependency WHERE run_id = ? ORDER BY assignment_id, depends_on",
+            (run_id,),
+        )
+
+    # messages, results, events, memory access
+    def _next(self, table: str, run_id: str) -> int:
+        row = self.c.execute(
+            f"SELECT MAX(seq) FROM {table} WHERE run_id = ?",  # noqa: S608
+            (run_id,),
+        ).fetchone()
+        return int(row[0] or 0) + 1
+
+    def add_message(self, m: AgentMessageRow) -> AgentMessageRow:
+        m = m.model_copy(update={"seq": self._next("agent_message", m.run_id)})
+        self._insert("agent_message", m)
+        return m
+
+    def messages(self, run_id: str) -> Sequence[AgentMessageRow]:
+        return self._all(
+            AgentMessageRow, "SELECT * FROM agent_message WHERE run_id = ? ORDER BY seq", (run_id,)
+        )
+
+    def insert_result(self, r: AgentResultRow) -> None:
+        """Insert-only: a second result for the same assignment is an integrity error."""
+        self._insert("agent_result", r)
+
+    def results(self, run_id: str) -> Sequence[AgentResultRow]:
+        return self._all(
+            AgentResultRow,
+            "SELECT * FROM agent_result WHERE run_id = ? ORDER BY created_at, assignment_id",
+            (run_id,),
+        )
+
+    def add_event(self, e: AgentEventRow) -> AgentEventRow:
+        e = e.model_copy(update={"seq": self._next("agent_event", e.run_id)})
+        self._insert("agent_event", e)
+        return e
+
+    def events(self, run_id: str) -> Sequence[AgentEventRow]:
+        return self._all(
+            AgentEventRow, "SELECT * FROM agent_event WHERE run_id = ? ORDER BY seq", (run_id,)
+        )
+
+    def add_memory_access(self, a: AgentMemoryAccessRow) -> None:
+        self._insert("agent_memory_access", a)
+
+    def memory_accesses(self, run_id: str) -> Sequence[AgentMemoryAccessRow]:
+        return self._all(
+            AgentMemoryAccessRow,
+            "SELECT * FROM agent_memory_access WHERE run_id = ? ORDER BY assignment_id, rank",
+            (run_id,),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -1297,12 +1519,14 @@ class SqliteUnitOfWork:
     reasoning: SqliteReasoning = field(init=False)
     plans: SqlitePlans = field(init=False)
     memory: SqliteMemory = field(init=False)
+    agents: SqliteAgents = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
         self.reasoning = SqliteReasoning(self.conn)
         self.plans = SqlitePlans(self.conn)
         self.memory = SqliteMemory(self.conn)
+        self.agents = SqliteAgents(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

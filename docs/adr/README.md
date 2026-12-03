@@ -27,3 +27,4 @@ Status values: Proposed · **Accepted** · Superseded. Decisions below were acce
 | [0019](0019-reasoning-engine-v0.md) | Reasoning Engine v0: rule stages 1-5, validated model stages 6-11, honest strategy status, provenance labels, no execution |
 | [0020](0020-planning-engine-v0.md) | Planning Engine v0: reasoning-fed plan DAG, Guardian-derived permissions, version+digest-bound approval, no execution |
 | [0021](0021-memory-engine-v0.md) | Memory Engine v0: five categories with provenance, rule-based extraction, conservative classification, lexical retrieval, explicit conflicts, user-controlled auditable deletion, privacy-gated context |
+| [0022](0022-agent-network-v0.md) | Agent Network v0: registry as the only source of agent knowledge, versioned assignment/result protocol, Coordinator with bounded dependency-ordered execution, rule agents by default, model calls as `agent:<id>` through the Router and Guardian, disagreement reported never merged |

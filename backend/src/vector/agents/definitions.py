@@ -1,0 +1,319 @@
+"""Agent definition schema (``agent.definition.v0``) and the initial catalogue.
+
+A definition is data: the Coordinator never hardcodes which agents exist. It asks the
+registry which enabled agents declare the task categories an objective needs.
+
+Status is reported honestly per behaviour:
+* ``implemented`` - deterministic behaviour that does what it says, tested offline;
+* ``partial`` - structural, rule-based output only (no specialised competence is claimed);
+* ``planned`` - declared, not built (typically because it needs tools that do not exist yet).
+A model-backed path exists for every specialist but has only been exercised with mock
+providers, so no definition claims model-level competence.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from vector.router.types import TaskCategory
+
+Status = Literal["implemented", "partial", "planned"]
+CATEGORIES = (
+    "research",
+    "science",
+    "mathematics",
+    "engineering",
+    "programming",
+    "data_analysis",
+    "planning",
+    "verification",
+    "coordination",
+)
+# Permissions an agent may hold in V0. Tools (fs.*, net.*, proc.*, ...) are not available
+# until the Tools Ecosystem milestone, so any request for them is refused.
+V0_PERMISSIONS = frozenset({"model.invoke", "memory.read"})
+
+
+class MemoryScope(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    categories: tuple[str, ...] = ("long_term", "project", "semantic", "episodic")
+    project_scoped: bool = True  # only the run's project (and global) memories
+    conversation: bool = True  # recent turns of the run's conversation
+    limit: int = Field(default=6, ge=0, le=20)
+    write: Literal[False] = False  # agents never modify persistent memory
+
+
+class IOField(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    description: str
+    required: bool = True
+
+
+class AgentDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["agent.definition.v0"] = "agent.definition.v0"
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{1,40}$")
+    name: str
+    version: str = "0.1.0"
+    kind: Literal["specialist", "verifier", "coordinator"] = "specialist"
+    description: str
+    responsibilities: tuple[str, ...]
+    task_categories: tuple[str, ...]
+    model_task: TaskCategory  # the Router task (and so the model role) the agent needs
+    required_context: tuple[str, ...]
+    inputs: tuple[IOField, ...]
+    outputs: tuple[IOField, ...]
+    permissions: tuple[str, ...] = ("model.invoke", "memory.read")
+    memory_scope: MemoryScope = MemoryScope()
+    behaviours: dict[str, Status]
+    status: Status
+    status_note: str
+    depends_on: tuple[str, ...] = ()  # internal components or other agents it relies on
+    default_timeout_s: float = 60.0
+
+    def required_outputs(self) -> tuple[str, ...]:
+        return tuple(o.name for o in self.outputs if o.required)
+
+    def digest(self) -> str:
+        body = json.dumps(self.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(body.encode()).hexdigest()
+
+
+_OBJ = IOField(name="objective", description="the objective text, verbatim")
+_UP = IOField(name="upstream_results", description="results of dependencies", required=False)
+_NOTE = "Rule-based structural analysis only; the model-backed path is tested with mock providers. "
+
+CATALOGUE: tuple[AgentDefinition, ...] = (
+    AgentDefinition(
+        id="research",
+        name="Research Agent",
+        description="Source-oriented analysis of what is known and what evidence is needed.",
+        responsibilities=(
+            "Identify the questions that need sources",
+            "Extract evidence from material it is given (memories, upstream results)",
+            "Report source quality honestly, including when no source was consulted",
+        ),
+        task_categories=("research",),
+        model_task=TaskCategory.REASONING,
+        required_context=("objective", "project_memory"),
+        inputs=(_OBJ, _UP),
+        outputs=(
+            IOField(name="research_questions", description="questions needing evidence"),
+            IOField(name="evidence", description="evidence found in the given material"),
+            IOField(name="source_quality", description="what sources were (not) consulted"),
+        ),
+        behaviours={
+            "source_oriented_analysis": "partial",
+            "evidence_extraction": "partial",
+            "source_quality_reporting": "implemented",
+            "external_source_search": "planned",
+        },
+        status="partial",
+        status_note=_NOTE + "No web/literature search until the Tools Ecosystem milestone.",
+    ),
+    AgentDefinition(
+        id="scientific",
+        name="Scientific Agent",
+        description="Scientific problem analysis, theoretical interpretation, hypotheses.",
+        responsibilities=(
+            "Frame the scientific question and its variables",
+            "State hypotheses as hypotheses with what would test them",
+            "Interpret upstream evidence without claiming results",
+        ),
+        task_categories=("science",),
+        model_task=TaskCategory.MATH_SCIENCE,
+        required_context=("objective", "upstream_results"),
+        inputs=(_OBJ, _UP),
+        outputs=(
+            IOField(name="problem_analysis", description="question, variables, scope"),
+            IOField(name="hypotheses", description="testable hypotheses (never established)"),
+        ),
+        behaviours={
+            "scientific_problem_analysis": "partial",
+            "theoretical_interpretation": "partial",
+            "hypothesis_evaluation": "partial",
+        },
+        status="partial",
+        status_note=_NOTE + "No scientific competence is claimed without model evaluation.",
+    ),
+    AgentDefinition(
+        id="mathematics",
+        name="Mathematics Agent",
+        description="Mathematical formulation, equation analysis, computational requirements.",
+        responsibilities=(
+            "Extract expressions, variables and given quantities verbatim",
+            "Formulate what must be solved or proved",
+            "State computational requirements (symbolic/numeric) without solving",
+        ),
+        task_categories=("mathematics",),
+        model_task=TaskCategory.MATH_SCIENCE,
+        required_context=("objective",),
+        inputs=(_OBJ, _UP),
+        outputs=(
+            IOField(name="formulation", description="what is to be solved, with expressions"),
+            IOField(name="computational_requirements", description="methods/tools needed"),
+        ),
+        behaviours={
+            "mathematical_formulation": "partial",
+            "equation_analysis": "partial",
+            "computational_requirements": "partial",
+            "symbolic_computation": "planned",
+        },
+        status="partial",
+        status_note=_NOTE + "Nothing is solved or computed; a sandbox arrives with tools.",
+    ),
+    AgentDefinition(
+        id="engineering",
+        name="Engineering Agent",
+        description="Requirements analysis, technical constraints, design evaluation.",
+        responsibilities=(
+            "List requirements (must/should) and quantified constraints",
+            "Evaluate design options against the constraints",
+            "Flag risks and missing requirements",
+        ),
+        task_categories=("engineering",),
+        model_task=TaskCategory.REASONING,
+        required_context=("objective", "project_memory", "upstream_results"),
+        inputs=(_OBJ, _UP),
+        outputs=(
+            IOField(name="requirements", description="requirements and constraints"),
+            IOField(name="design_evaluation", description="criteria and option assessment"),
+        ),
+        behaviours={
+            "requirements_analysis": "partial",
+            "technical_constraints": "partial",
+            "design_evaluation": "partial",
+        },
+        status="partial",
+        status_note=_NOTE,
+    ),
+    AgentDefinition(
+        id="programming",
+        name="Programming Agent",
+        description="Codebase analysis, implementation planning, debugging and test proposals.",
+        responsibilities=(
+            "Identify files, components, errors and languages mentioned",
+            "Propose implementation steps (never applied)",
+            "Propose debugging and testing steps",
+        ),
+        task_categories=("programming",),
+        model_task=TaskCategory.PROGRAMMING,
+        required_context=("objective", "project_memory"),
+        inputs=(_OBJ, _UP),
+        outputs=(
+            IOField(name="code_analysis", description="what the request touches"),
+            IOField(name="implementation_plan", description="proposed steps, not executed"),
+            IOField(name="test_proposals", description="how to verify the change"),
+        ),
+        behaviours={
+            "codebase_analysis": "partial",
+            "implementation_planning": "partial",
+            "debugging_and_testing_proposals": "partial",
+            "code_reading": "planned",
+        },
+        status="partial",
+        status_note=_NOTE + "Files are not read: file tools arrive with the Tools Ecosystem.",
+    ),
+    AgentDefinition(
+        id="data_analysis",
+        name="Data Analysis Agent",
+        description="Dataset understanding, statistical requirements, pattern identification.",
+        responsibilities=(
+            "Identify datasets, variables and measures mentioned",
+            "State the statistical analyses that would answer the question",
+            "Describe patterns to look for, without inventing data",
+        ),
+        task_categories=("data_analysis",),
+        model_task=TaskCategory.REASONING,
+        required_context=("objective",),
+        inputs=(_OBJ, _UP),
+        outputs=(
+            IOField(name="dataset_understanding", description="data and variables involved"),
+            IOField(name="analysis_requirements", description="statistics needed"),
+        ),
+        behaviours={
+            "dataset_understanding": "partial",
+            "statistical_analysis_requirements": "partial",
+            "pattern_identification": "planned",
+        },
+        status="partial",
+        status_note=_NOTE + "No data is loaded or computed.",
+    ),
+    AgentDefinition(
+        id="planning",
+        name="Planning Agent",
+        description="Structured task planning through the existing Planning Engine.",
+        responsibilities=("Produce a validated plan DAG proposal via the Planning Engine",),
+        task_categories=("planning",),
+        model_task=TaskCategory.REASONING,
+        required_context=("objective", "reasoning_result", "upstream_results"),
+        inputs=(_OBJ, _UP),
+        outputs=(IOField(name="plan", description="plan.v0 proposal (never executed)"),),
+        behaviours={"structured_task_planning": "implemented"},
+        status="partial",
+        status_note="Uses the Planning Engine's rules templates (Day 8); plans are proposals.",
+        depends_on=("vector.planning",),
+    ),
+    AgentDefinition(
+        id="verification",
+        name="Verification Agent",
+        kind="verifier",
+        description="Checks results for consistency, evidence, constraints and gaps.",
+        responsibilities=(
+            "Check required outputs and acceptance criteria",
+            "Validate that claims carry evidence",
+            "Check findings against the objective's stated constraints",
+            "Detect missing information and contradictions",
+        ),
+        task_categories=("verification",),
+        model_task=TaskCategory.REASONING,
+        required_context=("objective", "upstream_results"),
+        inputs=(_OBJ, IOField(name="upstream_results", description="results to verify")),
+        outputs=(
+            IOField(name="verdict", description="accepted, needs_review or rejected"),
+            IOField(name="issues", description="problems found", required=False),
+        ),
+        permissions=("memory.read",),
+        behaviours={
+            "result_consistency": "implemented",
+            "evidence_validation": "implemented",
+            "constraint_checking": "partial",
+            "missing_information_detection": "implemented",
+        },
+        status="partial",
+        status_note="Deterministic checks of structure, evidence and agreement; it does not "
+        "judge whether a claim is true.",
+    ),
+    AgentDefinition(
+        id="coordinator",
+        name="Coordinator Agent",
+        kind="coordinator",
+        description="Delegation, dependency management and result consolidation.",
+        responsibilities=(
+            "Select only the relevant specialists from the registry",
+            "Create assignments and dependencies, enforce order and limits",
+            "Collect results, request verification, consolidate without manufacturing consensus",
+        ),
+        task_categories=("coordination",),
+        model_task=TaskCategory.REASONING,
+        required_context=("objective", "registry"),
+        inputs=(_OBJ,),
+        outputs=(IOField(name="report", description="consolidation report"),),
+        permissions=("memory.read",),
+        behaviours={
+            "delegation": "implemented",
+            "dependency_management": "implemented",
+            "result_consolidation": "implemented",
+        },
+        status="implemented",
+        status_note="Deterministic coordination; it never calls a model itself.",
+    ),
+)

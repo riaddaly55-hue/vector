@@ -75,6 +75,7 @@ layers = [
     "vector.cli : vector.doctor",
     "vector.api",
     "vector.core",
+    "vector.agents",
     "vector.planning",
     "vector.memory",
     "vector.reasoning",
@@ -157,11 +158,22 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "Agents propose only: models via the Router, no Guardian bypass, web layer or processes"
+type = "forbidden"
+source_modules = ["vector.agents"]
+forbidden_modules = [
+    "vector.guardian", "vector.api", "vector.cli", "vector.core", "fastapi", "uvicorn",
+    "subprocess", "httpx", "vector.providers.adapters",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 name = "No vendor adapter or HTTP client leaks outside vector.providers"
 type = "forbidden"
 source_modules = [
     "vector.kernel", "vector.persistence", "vector.guardian", "vector.router", "vector.core",
-    "vector.reasoning", "vector.planning", "vector.memory", "vector.api", "vector.cli", "vector.doctor",
+    "vector.reasoning", "vector.planning", "vector.memory", "vector.agents", "vector.api",
+    "vector.cli", "vector.doctor",
 ]
 forbidden_modules = ["vector.providers.adapters", "httpx"]
 allow_indirect_imports = true

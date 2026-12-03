@@ -1,0 +1,12 @@
+DROP TABLE agent_memory_access;
+DROP TABLE agent_event;
+DROP INDEX ix_agent_result_run;
+DROP TABLE agent_result;
+DROP TABLE agent_message;
+DROP TABLE agent_dependency;
+DROP INDEX ix_agent_assignment_run;
+DROP TABLE agent_assignment;
+DROP INDEX ix_agent_run_status;
+DROP TABLE agent_run;
+DROP TABLE agent_setting;
+DROP TABLE agent_definition;

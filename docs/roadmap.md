@@ -13,7 +13,7 @@ Target: **V.E.C.T.O.R. Alpha 1.0** in 20 working days. Full 20-phase roadmap: ar
 | 7 | Reasoning Engine v0: structured problem analysis, 11 inspectable stages, strategies with honest status (ADR-0019, docs/reasoning.md) | ✅ Done offline (mock providers only; no real model). The original Day 7 item, the Energy Core renderer, is built (M3); its on-device FPS measurement remains open (docs/hud-conversation.md) |
 | 8 | Planning Engine v0 (assigned instead of Memory v0): reasoning-fed plan DAG, validation, review/edit/approve bound to version + digest, persistence (ADR-0020, docs/planning.md) | ✅ Done offline (mock providers only; no real model; nothing executed). Memory v0 moves to a later day |
 | 9 | Memory & Knowledge Engine v0 (original Phase 05): five memory categories, extraction, classification, lexical/metadata retrieval, dedup, conflicts, user control, Core integration (ADR-0021, docs/memory.md) | ✅ Done offline (rules only, no model, no embeddings; semantic vector search reported unavailable). Hybrid retrieval (FTS5 + sqlite-vec + embeddings) moves to a later day |
-| 10 | Tool registry + scoped file tools + web tools (Guardian-gated, taint) | |
+| 10 | Multi-Agent Intelligence Network v0 (original Phase 06, kept before Tools): agent registry, versioned protocol, nine agent definitions, Coordinator with bounded dependency-ordered execution, verification, consolidation, persistence and recovery (ADR-0022, docs/agents.md) | ✅ Done offline (deterministic rule agents and mock agents/providers; no real model; nothing executed). The Day 10 tools item moves to the next day |
 | 11 | Compute sandbox + scientific computing tool (SymPy/NumPy/SciPy, units) | |
 | 12 | Execution with approvals (the planning engine was built on Day 8) | |
 | 13 | Verification engine + epistemic status labels | |
@@ -32,15 +32,15 @@ evolution, voice, integrations, cross-platform) remain in the roadmap unchanged.
 ## Capability audit (2026-12-03)
 
 Evidence-based status from code, tests and execution paths (not from interfaces or docs).
-The registry is authoritative; counts: **20 × M3, 7 × M2, 41 × M1, none at M4** (M4 needs
+The registry is authoritative; counts: **20 × M3, 9 × M2, 39 × M1, none at M4** (M4 needs
 verification on the reference Chromebook, which has not been done for anything).
 
 | Status | Capabilities |
 |---|---|
 | Working, tested (M3) | config/profiles, event bus, hardware profiler, capability registry, logging + redaction, persistence, **provider adapters** (Day 3, offline-verified), **model catalog + Model Router v0** (Day 4, offline-verified), **input understanding + context manager** (Day 5, offline-verified, rules-based), **HUD conversation** (Day 6, offline-verified), Guardian policy/audit/approvals/API auth, gateway, HUD shell, Energy Core, AR/EN + RTL |
-| Partial (M2) | **reasoning engine v0** (Day 7: pipeline complete and offline-tested; 3 of 9 strategies implemented, 3 partial, 3 planned), **planning engine v0** (Day 8: plan DAG, validation, versioned review and approval, offline-tested; 4 of 8 strategies implemented, 4 partial; no executor, so plans cannot run), **memory v0** (Day 9: five categories with provenance, rule-based EN/AR extraction, lexical/metadata retrieval, dedup, conflicts, user control, project isolation, offline-tested; no embeddings), verification v0 (execution-integrity checks only, not correctness), taint flag (honoured by policy, not propagated), sync foundation (op-log + HLC only), HUD graph panel (shows the capability graph; no knowledge graph exists) |
-| UI-only (M1, controls disabled and labelled planned) | voice button, Explain-3D, Proactive, Models/Agents/Memory/Planner/Perception screens show real registry/system data but no engine behind them |
-| Missing (M1) | core execution engine (interface only), hybrid/semantic retrieval (no embedding model), tools, sandbox, secrets vault, agents, research, scicomp, simulation, engineering, programming, discovery, evolution, voice, integrations, cross-platform |
+| Partial (M2) | **reasoning engine v0** (Day 7: pipeline complete and offline-tested; 3 of 9 strategies implemented, 3 partial, 3 planned), **planning engine v0** (Day 8: plan DAG, validation, versioned review and approval, offline-tested; 4 of 8 strategies implemented, 4 partial; no executor, so plans cannot run), **memory v0** (Day 9: five categories with provenance, rule-based EN/AR extraction, lexical/metadata retrieval, dedup, conflicts, user control, project isolation, offline-tested; no embeddings), **agent runtime + roster v0** (Day 10: registry, protocol, Coordinator, nine agents with deterministic behaviours, offline-tested; no evaluated model competence), verification v0 (execution-integrity checks only, not correctness), taint flag (honoured by policy, not propagated), sync foundation (op-log + HLC only), HUD graph panel (shows the capability graph; no knowledge graph exists) |
+| UI-only (M1, controls disabled and labelled planned) | voice button, Explain-3D, Proactive, Models/Agents/Memory/Planner/Perception screens (the HUD is frozen; the Day 10 agent API is not shown in it yet) show real registry/system data but no engine behind them |
+| Missing (M1) | core execution engine (interface only), hybrid/semantic retrieval (no embedding model), tools, sandbox, secrets vault, research, scicomp, simulation, engineering, programming, discovery, evolution, voice, integrations, cross-platform |
 
 **Blockers:** the provider adapters (Day 3) are built and tested offline, but no real model
 has been called. A live call needs either a funded API key, which is the owner's decision

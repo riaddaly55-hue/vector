@@ -29,6 +29,12 @@ and controlled autonomous workflows. *Think beyond the known.*
   with provenance, rule-based Arabic/English extraction, lexical retrieval, conflict handling
   and user-controlled, auditable deletion ([memory](docs/memory.md)). No embedding model:
   semantic vector search is reported as unavailable. Offline-tested only.
+- **Multi-Agent Intelligence Network v0**: a registry of nine versioned agents and a
+  Coordinator that selects only the specialists an objective needs, runs them in dependency
+  order with bounded concurrency, has a Verification agent review the results and reports
+  disagreements instead of merging them ([agents](docs/agents.md)). Agents only propose; no
+  tool or action runs. Offline-tested with deterministic agents; no specialist competence is
+  claimed.
 - `vector doctor` environment checks
 
 ## Quick start (ChromeOS Linux / Debian / macOS)
@@ -46,4 +52,4 @@ Open the printed `http://localhost:8765/#token=…` link in Chrome.
 - [Guardian security model](docs/security/guardian.md)
 - [Roadmap & progress](docs/roadmap.md)
 - [Online preview (Codespaces)](docs/preview.md)
-- [Core](docs/core.md) · [Reasoning Engine](docs/reasoning.md) · [Planning Engine](docs/planning.md) · [Memory](docs/memory.md) · [HUD conversation](docs/hud-conversation.md)
+- [Core](docs/core.md) · [Reasoning Engine](docs/reasoning.md) · [Planning Engine](docs/planning.md) · [Memory](docs/memory.md) · [Agents](docs/agents.md) · [HUD conversation](docs/hud-conversation.md)

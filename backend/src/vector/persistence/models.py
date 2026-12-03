@@ -420,3 +420,110 @@ class MemoryAccessRow(_Record):
     included: bool
     reasons: list[str] = Field(default_factory=list)
     created_at: datetime
+
+
+# ---- multi-agent network (Day 10) -------------------------------------------------------
+
+
+class AgentDefinitionRow(_Record):
+    agent_id: str
+    version: str
+    digest: str
+    definition: dict[str, Any]
+    created_at: datetime
+
+
+class AgentSettingRow(_Record):
+    agent_id: str
+    enabled: bool = True
+    config: dict[str, Any] = Field(default_factory=dict)
+    updated_at: datetime
+    updated_by: str
+
+
+class AgentRunRecord(_Record):
+    id: str
+    objective: str
+    language: str
+    status: (
+        str  # planned, running, completed, completed_with_issues, failed, cancelled, interrupted
+    )
+    strategy: str
+    categories: list[str] = Field(default_factory=list)
+    selection: dict[str, Any] = Field(default_factory=dict)
+    project_id: str | None = None
+    conversation_id: str | None = None
+    parent_task_id: str | None = None
+    actor: str
+    privacy: str
+    execution: str
+    max_parallel: int
+    report: dict[str, Any] = Field(default_factory=dict)
+    error: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+    finished_at: datetime | None = None
+
+
+class AgentAssignmentRecord(_Record):
+    id: str
+    run_id: str
+    seq: int
+    agent_id: str
+    agent_version: str
+    status: str  # pending, running, completed, partial, failed, timed_out, cancelled, skipped, ...
+    attempt: int = 0
+    body: dict[str, Any]
+    error: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class AgentDependencyRow(_Record):
+    run_id: str
+    assignment_id: str
+    depends_on: str
+
+
+class AgentMessageRow(_Record):
+    run_id: str
+    seq: int
+    assignment_id: str | None = None
+    direction: str  # to_agent, from_agent, coordinator
+    kind: str
+    protocol: str
+    body: dict[str, Any]
+    created_at: datetime
+
+
+class AgentResultRow(_Record):
+    """Immutable: written once per assignment and never updated."""
+
+    assignment_id: str
+    run_id: str
+    agent_id: str
+    status: str
+    digest: str
+    body: dict[str, Any]
+    created_at: datetime
+
+
+class AgentEventRow(_Record):
+    run_id: str
+    seq: int
+    assignment_id: str | None = None
+    kind: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class AgentMemoryAccessRow(_Record):
+    run_id: str
+    assignment_id: str
+    memory_id: str
+    rank: int
+    included: bool
+    reasons: list[str] = Field(default_factory=list)
+    created_at: datetime

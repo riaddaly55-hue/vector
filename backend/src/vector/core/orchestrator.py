@@ -19,10 +19,11 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from vector.agents import CATALOGUE, AgentRegistry, Coordinator, RuleExecutor
 from vector.core.context import (
     ContextBundle,
     ContextManager,
@@ -79,7 +80,7 @@ from vector.router import (
     RoutingError,
     StreamIncomplete,
 )
-from vector.router.types import Privacy
+from vector.router.types import Privacy, TaskCategory
 
 log = logging.getLogger(__name__)
 
@@ -178,8 +179,22 @@ class CoreEngine:
         self.tools: Mapping[str, ToolInfo] | None = tools
         self.planner = PlanningEngine(router, tools or {})
         self.plans = PlanService(store, self.planner, clock=self._clock)
+        # Agent network (Day 10): the registry is the only source of agent knowledge; the
+        # deterministic rule executor is attached by default (model execution is opt-in per
+        # run and still goes through the Router and Guardian).
+        self.agents = AgentRegistry(store, clock=self._clock, model_probe=self._agent_probe)
+        self.agents.register_all(CATALOGUE, RuleExecutor())
+        self.coordinator = Coordinator(
+            store, self.agents, router, memory=self.memory, planner=self.planner, clock=self._clock
+        )
         # request_id -> set when that request reaches a terminal state (reconnect replay)
         self._active: dict[str, asyncio.Event] = {}
+
+    def _agent_probe(self, task: TaskCategory, privacy: str) -> str | None:
+        """None when a model is eligible for an agent's task (side-effect-free evaluation)."""
+        level = cast(Privacy, privacy if privacy in ("public", "personal") else "confidential")
+        ev = self.router.evaluate(RouteRequest(task=task, privacy=level))
+        return None if ev.selected is not None else f"no eligible model: {ev.reason}"
 
     # ---- public API -------------------------------------------------------------------
 
