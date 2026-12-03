@@ -1,0 +1,265 @@
+{
+ "reference": "hud-dashboard-1600x900.jpg",
+ "live": "canonical capture of commit 1a082b4 (not stored)",
+ "size": [
+  1600,
+  900
+ ],
+ "overall": {
+  "mae": 13.07,
+  "ssim": 0.724,
+  "edge_f1": 0.701,
+  "edge_precision": 0.707,
+  "edge_recall": 0.695,
+  "structure": 0.797,
+  "luma_ref": 23.5,
+  "luma_live": 23.4
+ },
+ "regions": {
+  "top_bar": {
+   "mae": 16.35,
+   "ssim": 0.725,
+   "edge_f1": 0.91,
+   "edge_precision": 0.906,
+   "edge_recall": 0.914,
+   "structure": 0.924,
+   "luma_ref": 25.8,
+   "luma_live": 26.6
+  },
+  "rail": {
+   "mae": 9.02,
+   "ssim": 0.653,
+   "edge_f1": 0.646,
+   "edge_precision": 0.611,
+   "edge_recall": 0.687,
+   "structure": 0.835,
+   "luma_ref": 10.8,
+   "luma_live": 12.6
+  },
+  "system": {
+   "mae": 9.88,
+   "ssim": 0.813,
+   "edge_f1": 0.944,
+   "edge_precision": 0.983,
+   "edge_recall": 0.908,
+   "structure": 0.883,
+   "luma_ref": 22.3,
+   "luma_live": 21.8
+  },
+  "activity": {
+   "mae": 9.56,
+   "ssim": 0.778,
+   "edge_f1": 0.743,
+   "edge_precision": 0.871,
+   "edge_recall": 0.648,
+   "structure": 0.794,
+   "luma_ref": 17.3,
+   "luma_live": 17.8
+  },
+  "modules": {
+   "mae": 13.84,
+   "ssim": 0.686,
+   "edge_f1": 0.958,
+   "edge_precision": 0.941,
+   "edge_recall": 0.975,
+   "structure": 0.859,
+   "luma_ref": 22.4,
+   "luma_live": 26.5
+  },
+  "energy_core": {
+   "mae": 22.98,
+   "ssim": 0.533,
+   "edge_f1": 0.494,
+   "edge_precision": 0.565,
+   "edge_recall": 0.439,
+   "structure": 0.466,
+   "luma_ref": 40.9,
+   "luma_live": 41.6
+  },
+  "pedestal": {
+   "mae": 36.38,
+   "ssim": 0.407,
+   "edge_f1": 0.701,
+   "edge_precision": 0.599,
+   "edge_recall": 0.845,
+   "structure": 0.609,
+   "luma_ref": 62.2,
+   "luma_live": 50.2
+  },
+  "intelligence": {
+   "mae": 11.48,
+   "ssim": 0.745,
+   "edge_f1": 0.578,
+   "edge_precision": 0.463,
+   "edge_recall": 0.77,
+   "structure": 0.743,
+   "luma_ref": 19.7,
+   "luma_live": 19.1
+  },
+  "tasks": {
+   "mae": 6.53,
+   "ssim": 0.87,
+   "edge_f1": 0.985,
+   "edge_precision": 0.995,
+   "edge_recall": 0.974,
+   "structure": 0.951,
+   "luma_ref": 16.4,
+   "luma_live": 16.3
+  },
+  "knowledge_graph": {
+   "mae": 11.45,
+   "ssim": 0.745,
+   "edge_f1": 0.525,
+   "edge_precision": 0.431,
+   "edge_recall": 0.671,
+   "structure": 0.748,
+   "luma_ref": 14.1,
+   "luma_live": 18.4
+  },
+  "command_bar": {
+   "mae": 15.67,
+   "ssim": 0.762,
+   "edge_f1": 0.963,
+   "edge_precision": 0.961,
+   "edge_recall": 0.966,
+   "structure": 0.847,
+   "luma_ref": 31.5,
+   "luma_live": 26.2
+  },
+  "dock": {
+   "mae": 10.79,
+   "ssim": 0.837,
+   "edge_f1": 0.98,
+   "edge_precision": 0.996,
+   "edge_recall": 0.965,
+   "structure": 0.952,
+   "luma_ref": 22.9,
+   "luma_live": 21.2
+  }
+ },
+ "groups": {
+  "layout": {
+   "mae": 11.67,
+   "ssim": 0.76,
+   "edge_f1": 0.828,
+   "structure": 0.858
+  },
+  "panels": {
+   "mae": 10.43,
+   "ssim": 0.774,
+   "edge_f1": 0.809,
+   "edge_precision": 0.764,
+   "edge_recall": 0.86,
+   "structure": 0.838,
+   "luma_ref": 18.5,
+   "luma_live": 19.9
+  },
+  "typography": {
+   "mae": 31.48,
+   "ssim": 0.502,
+   "edge_f1": 0.974,
+   "edge_precision": 0.968,
+   "edge_recall": 0.981,
+   "structure": 0.858,
+   "luma_ref": 41.7,
+   "luma_live": 42.3
+  },
+  "icons": {
+   "mae": 31.04,
+   "ssim": 0.54,
+   "edge_f1": 0.969,
+   "edge_precision": 0.971,
+   "edge_recall": 0.968,
+   "structure": 0.832,
+   "luma_ref": 45.6,
+   "luma_live": 52.0
+  },
+  "navigation": {
+   "mae": 9.88,
+   "ssim": 0.742,
+   "edge_f1": 0.815,
+   "edge_precision": 0.798,
+   "edge_recall": 0.833,
+   "structure": 0.909,
+   "luma_ref": 16.7,
+   "luma_live": 16.8
+  },
+  "command_bar": {
+   "mae": 15.67,
+   "ssim": 0.762,
+   "edge_f1": 0.963,
+   "edge_precision": 0.961,
+   "edge_recall": 0.966,
+   "structure": 0.847,
+   "luma_ref": 31.5,
+   "luma_live": 26.2
+  },
+  "background": {
+   "mae": 6.14,
+   "ssim": 0.814,
+   "edge_f1": 0.471,
+   "edge_precision": 0.435,
+   "edge_recall": 0.512,
+   "structure": 0.712,
+   "luma_ref": 12.8,
+   "luma_live": 13.4
+  },
+  "environment_lighting": {
+   "mae": 10.55,
+   "ssim": 0.802,
+   "edge_f1": 0.156,
+   "edge_precision": 0.287,
+   "edge_recall": 0.107,
+   "structure": 0.255,
+   "luma_ref": 22.1,
+   "luma_live": 23.0
+  },
+  "pedestal": {
+   "mae": 36.38,
+   "ssim": 0.407,
+   "edge_f1": 0.701,
+   "edge_precision": 0.599,
+   "edge_recall": 0.845,
+   "structure": 0.609,
+   "luma_ref": 62.2,
+   "luma_live": 50.2
+  },
+  "core": {
+   "mae": 32.23,
+   "ssim": 0.354,
+   "edge_f1": 0.483,
+   "edge_precision": 0.575,
+   "edge_recall": 0.417,
+   "structure": 0.337,
+   "luma_ref": 51.9,
+   "luma_live": 52.6
+  },
+  "lighting_r2": {
+   "mae": 7.5,
+   "ssim": 0.809,
+   "edge_f1": 0.357,
+   "edge_precision": 0.397,
+   "edge_recall": 0.325,
+   "structure": 0.595,
+   "luma_ref": 15.9,
+   "luma_live": 16.2
+  },
+  "core_geometry": {
+   "structure": 0.337,
+   "ssim": 0.354,
+   "edge_f1": 0.483,
+   "mae": 32.23
+  },
+  "core_material": {
+   "luma_corr": 0.519,
+   "brightness_ratio": 1.014,
+   "contrast_ratio": 0.593,
+   "fine_detail_ratio": 1.075
+  },
+  "core_lighting": {
+   "disc_lowfreq_corr": 0.636,
+   "halo_lowfreq_corr": 0.799,
+   "halo_brightness_ratio": 0.929
+  }
+ }
+}

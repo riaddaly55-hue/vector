@@ -14,7 +14,9 @@ and controlled autonomous workflows. *Think beyond the known.*
 - **Guardian**: fail-closed policy engine (risk R0–R5, autonomy L0–L3, workspace scoping),
   single-use approvals, hash-chained append-only audit log
 - Gateway: token-protected REST + WebSocket API with host/origin checks
-- HUD shell (React): live system, capability and Guardian panels; AR/EN with RTL
+- HUD (React + three.js): dashboard reconstructed from the reference design with a real-time 3D
+  Energy Core, all 13 design-sheet screens on real data, AR/EN with full RTL mirroring
+  ([fidelity report](docs/design/hud-fidelity.md))
 - `vector doctor` environment checks
 
 ## Quick start (ChromeOS Linux / Debian / macOS)

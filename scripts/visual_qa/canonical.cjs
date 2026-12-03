@@ -13,6 +13,8 @@
 //     --tier <t>          override the recommended HUD tier in the fixture (static|low|balanced|ultra)
 //     --hide-scene        hide the WebGL scene canvas (backdrop plate for compositing lab renders)
 //     --boxes <file>      also write the layout boxes of the HUD elements in BOX_SELECTORS (rtl_check.cjs)
+//     --resize-from WxH   load at this viewport, then resize the live page to --size before capturing
+//                         (checks the resize path against a fresh load at --size)
 //
 // What makes it deterministic:
 //   * API responses and WebSocket events come from the fixture through Playwright interception; the
@@ -36,6 +38,8 @@ const root = path.resolve(__dirname, "../..");
 const fixtureDir = path.join(__dirname, "fixtures");
 const fixture = JSON.parse(fs.readFileSync(path.join(fixtureDir, opt("fixture", "reference-dashboard.json")), "utf8"));
 const [W, H] = opt("size", "1600x900").split("x").map(Number);
+const FROM = opt("resize-from", "");
+const [W0, H0] = FROM ? FROM.split("x").map(Number) : [W, H];
 const DPR = Number(opt("dpr", "1"));
 const LANG = opt("lang", "en");
 const ADVANCE = Number(opt("advance", "100"));
@@ -89,7 +93,7 @@ const server = http.createServer((req, res) => {
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--font-render-hinting=none"] });
   const context = await browser.newContext({
-    viewport: { width: W, height: H },
+    viewport: { width: W0, height: H0 },
     deviceScaleFactor: DPR,
     timezoneId: fixture.timezone,
     locale: LANG === "ar" ? "ar" : "en-US",
@@ -126,6 +130,10 @@ const server = http.createServer((req, res) => {
   await page.waitForSelector("[data-testid=core-load]", { timeout: 30000 });
   await page.waitForFunction(() => document.querySelector(".vx-core-box")?.getAttribute("data-renderer") !== "pending", null, { timeout: 30000 });
   await page.evaluate(() => document.fonts.ready);
+  if (FROM) {
+    await page.waitForTimeout(500);
+    await page.setViewportSize({ width: W, height: H });
+  }
   if (SCREEN) {
     const steps = SCREEN_ENTRY[SCREEN];
     if (!steps) throw new Error(`unknown screen ${SCREEN}; one of ${Object.keys(SCREEN_ENTRY).join(", ")}`);
@@ -156,7 +164,7 @@ const server = http.createServer((req, res) => {
     fs.writeFileSync(BOXES, JSON.stringify({ size: [W, H], lang: LANG, screen: SCREEN || null, boxes }, null, 1));
   }
   const renderer = await page.evaluate(() => document.querySelector(".vx-core-box")?.getAttribute("data-renderer"));
-  console.log(JSON.stringify({ out, size: `${W}x${H}`, dpr: DPR, lang: LANG, still: STILL, screen: SCREEN || null, renderer, errors }));
+  console.log(JSON.stringify({ out, size: `${W}x${H}`, resizedFrom: FROM || null, dpr: DPR, lang: LANG, still: STILL, screen: SCREEN || null, renderer, errors }));
   await browser.close();
   server.close();
 })().catch((e) => {

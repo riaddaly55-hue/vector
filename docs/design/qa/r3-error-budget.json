@@ -1,0 +1,153 @@
+{
+ "method": "per-pixel mean absolute RGB error vs the reference; each pixel counted once, in this priority: orb disc (centre 816,378 r 222), pedestal, panels/bars, rest of the core frame box, background",
+ "round3_core_pass_start": {
+  "mean_abs_error": 13.07,
+  "areas": {
+   "orb_disc": {
+    "share_pct": 26.5,
+    "mae": 32.23,
+    "pixels": 154793
+   },
+   "background_rest": {
+    "share_pct": 18.2,
+    "mae": 7.25,
+    "pixels": 471509
+   },
+   "pedestal": {
+    "share_pct": 9.6,
+    "mae": 36.38,
+    "pixels": 49600
+   },
+   "top_bar": {
+    "share_pct": 7.3,
+    "mae": 16.35,
+    "pixels": 84000
+   },
+   "command_bar": {
+    "share_pct": 6.4,
+    "mae": 15.67,
+    "pixels": 76970
+   },
+   "modules": {
+    "share_pct": 4.6,
+    "mae": 13.84,
+    "pixels": 62926
+   },
+   "knowledge_graph": {
+    "share_pct": 4.6,
+    "mae": 11.45,
+    "pixels": 75030
+   },
+   "core_frame": {
+    "share_pct": 4.6,
+    "mae": 8.66,
+    "pixels": 100007
+   },
+   "dock": {
+    "share_pct": 3.8,
+    "mae": 10.79,
+    "pixels": 67100
+   },
+   "rail": {
+    "share_pct": 3.4,
+    "mae": 9.02,
+    "pixels": 71400
+   },
+   "intelligence": {
+    "share_pct": 3.4,
+    "mae": 11.48,
+    "pixels": 55080
+   },
+   "system": {
+    "share_pct": 2.9,
+    "mae": 9.88,
+    "pixels": 55610
+   },
+   "tasks": {
+    "share_pct": 2.5,
+    "mae": 6.53,
+    "pixels": 72090
+   },
+   "activity": {
+    "share_pct": 2.2,
+    "mae": 9.56,
+    "pixels": 43885
+   }
+  }
+ },
+ "round3_end": {
+  "mean_abs_error": 12.35,
+  "areas": {
+   "orb_disc": {
+    "share_pct": 25.7,
+    "mae": 29.51,
+    "pixels": 154793
+   },
+   "background_rest": {
+    "share_pct": 19.2,
+    "mae": 7.25,
+    "pixels": 471509
+   },
+   "top_bar": {
+    "share_pct": 7.7,
+    "mae": 16.35,
+    "pixels": 84000
+   },
+   "pedestal": {
+    "share_pct": 7.0,
+    "mae": 25.14,
+    "pixels": 49600
+   },
+   "command_bar": {
+    "share_pct": 6.8,
+    "mae": 15.65,
+    "pixels": 76970
+   },
+   "modules": {
+    "share_pct": 4.9,
+    "mae": 13.75,
+    "pixels": 62926
+   },
+   "knowledge_graph": {
+    "share_pct": 4.8,
+    "mae": 11.39,
+    "pixels": 75030
+   },
+   "core_frame": {
+    "share_pct": 4.6,
+    "mae": 8.18,
+    "pixels": 100007
+   },
+   "dock": {
+    "share_pct": 4.1,
+    "mae": 10.79,
+    "pixels": 67100
+   },
+   "rail": {
+    "share_pct": 3.6,
+    "mae": 9.02,
+    "pixels": 71400
+   },
+   "intelligence": {
+    "share_pct": 3.6,
+    "mae": 11.48,
+    "pixels": 55080
+   },
+   "system": {
+    "share_pct": 3.1,
+    "mae": 9.88,
+    "pixels": 55610
+   },
+   "tasks": {
+    "share_pct": 2.6,
+    "mae": 6.53,
+    "pixels": 72090
+   },
+   "activity": {
+    "share_pct": 2.4,
+    "mae": 9.56,
+    "pixels": 43885
+   }
+  }
+ }
+}

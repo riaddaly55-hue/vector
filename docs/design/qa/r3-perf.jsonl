@@ -1,0 +1,16 @@
+{"tier": "static", "frames": 2, "fps": 0.3, "msAvg": 0, "msP95": 0, "errors": [], "build": "round-2 end (8edac98)", "run": "back-to-back, same machine"}
+{"tier": "low", "frames": 53, "fps": 8.7, "msAvg": 101.2, "msP95": 122.3, "errors": [], "build": "round-2 end (8edac98)", "run": "back-to-back, same machine"}
+{"tier": "balanced", "frames": 22, "fps": 3.7, "msAvg": 247.97, "msP95": 315.9, "errors": [], "build": "round-2 end (8edac98)", "run": "back-to-back, same machine"}
+{"tier": "ultra", "frames": 24, "fps": 3.7, "msAvg": 233.96, "msP95": 292.9, "errors": [], "build": "round-2 end (8edac98)", "run": "back-to-back, same machine"}
+{"tier": "static", "frames": 2, "fps": 0.3, "msAvg": 0, "msP95": 0, "errors": [], "build": "before glass/haze (1a082b4)", "run": "back-to-back, same machine"}
+{"tier": "low", "frames": 58, "fps": 9.4, "msAvg": 95.16, "msP95": 118.5, "errors": [], "build": "before glass/haze (1a082b4)", "run": "back-to-back, same machine"}
+{"tier": "balanced", "frames": 24, "fps": 4, "msAvg": 233.33, "msP95": 294.5, "errors": [], "build": "before glass/haze (1a082b4)", "run": "back-to-back, same machine"}
+{"tier": "ultra", "frames": 25, "fps": 4.1, "msAvg": 223.53, "msP95": 266.1, "errors": [], "build": "before glass/haze (1a082b4)", "run": "back-to-back, same machine"}
+{"tier": "static", "frames": 2, "fps": 0.3, "msAvg": 0, "msP95": 0, "errors": [], "build": "current (d11d430 core)", "run": "back-to-back, same machine"}
+{"tier": "low", "frames": 48, "fps": 7.8, "msAvg": 113.73, "msP95": 142.7, "errors": [], "build": "current (d11d430 core)", "run": "back-to-back, same machine"}
+{"tier": "balanced", "frames": 21, "fps": 3.4, "msAvg": 256.4, "msP95": 320.7, "errors": [], "build": "current (d11d430 core)", "run": "back-to-back, same machine"}
+{"tier": "ultra", "frames": 20, "fps": 3.2, "msAvg": 286.99, "msP95": 379.7, "errors": [], "build": "current (d11d430 core)", "run": "back-to-back, same machine"}
+{"tier": "static", "frames": 2, "fps": 0.3, "msAvg": 0, "msP95": 0, "errors": [], "build": "current (d11d430 core)", "run": "earlier run, same machine"}
+{"tier": "low", "frames": 53, "fps": 8.5, "msAvg": 106, "msP95": 129.5, "errors": [], "build": "current (d11d430 core)", "run": "earlier run, same machine"}
+{"tier": "balanced", "frames": 25, "fps": 4.1, "msAvg": 214.46, "msP95": 231.7, "errors": [], "build": "current (d11d430 core)", "run": "earlier run, same machine"}
+{"tier": "ultra", "frames": 25, "fps": 3.9, "msAvg": 235.04, "msP95": 306.4, "errors": [], "build": "current (d11d430 core)", "run": "earlier run, same machine"}

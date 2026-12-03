@@ -12,9 +12,14 @@ if [[ -n "${CODESPACE_NAME:-}" ]]; then
   export VECTOR_TRUST_CODESPACES_PROXY=true
 fi
 
-if [[ ! -f "$ROOT/frontend/dist/index.html" ]]; then
-  echo "==> Building HUD"
+# Rebuild the HUD when the checked-out commit differs from the last build (e.g. after `git pull`
+# in an existing codespace), so the preview never serves a stale frontend/dist.
+REV="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+STAMP="$VECTOR_DATA_DIR/hud-build-rev"
+if [[ ! -f "$ROOT/frontend/dist/index.html" || "$(cat "$STAMP" 2>/dev/null)" != "$REV" ]]; then
+  echo "==> Building HUD ($REV)"
   (cd "$ROOT/frontend" && pnpm install --frozen-lockfile && pnpm build)
+  mkdir -p "$VECTOR_DATA_DIR" && echo "$REV" > "$STAMP"
 fi
 
 cd "$ROOT/backend"

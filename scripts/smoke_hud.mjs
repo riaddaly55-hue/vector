@@ -11,6 +11,23 @@ const shot = process.argv[3];
 const token = process.env.VECTOR_TOKEN;
 if (!token) { console.error("VECTOR_TOKEN is required"); process.exit(2); }
 
+// Real HUD entry points of the 13 design-sheet screens (same map as scripts/visual_qa/canonical.cjs).
+const SCREEN_ENTRY = {
+  core: [".vx-core-open"],
+  research: [".vx-rail-item:nth-child(2)"],
+  agents: [".vx-top-icons button:nth-child(1)"],
+  device: [".vx-rail-item:nth-child(4)"],
+  planner: [".vx-rail-item:nth-child(5)"],
+  memory: [".vx-rail-item:nth-child(6)"],
+  models: [".vx-rail-item:nth-child(7)"],
+  explain3d: [".vx-top-icons button:nth-child(2)"],
+  proactive: [".vx-top-icons button:nth-child(3)"],
+  settings: [".vx-top-icons button:nth-child(4)"],
+  performance: ["[data-testid=activity-panel] .vx-more"],
+  perception: [".vx-top-icons button:nth-child(1)", ".vx-tile[data-cap='tools.vision']"],
+  platforms: [".vx-top-icons button:nth-child(4)", ".vx-win[data-screen=settings] .vx-win-tab:nth-child(6)"],
+};
+
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok, detail }); };
 
@@ -45,20 +62,44 @@ try {
   await page.click("[aria-label='All capabilities']");
   check("capabilities listed", (await page.locator("[role=dialog] li").count()) > 10);
   await page.keyboard.press("Escape");
-  await page.click("[aria-label='Notifications']");
+  await page.click("[aria-label='Guardian']");
   check("guardian audit chain intact", ((await page.textContent("[role=dialog]")) ?? "").includes("Intact"));
   await page.keyboard.press("Escape");
+  // Every design-sheet screen opens from its real HUD entry point and closes again. Timeouts are
+  // generous: with software WebGL (SwiftShader) a frame takes ~250 ms, so Playwright's actionability
+  // checks alone take seconds per click.
+  for (const [id, steps] of Object.entries(SCREEN_ENTRY)) {
+    let ok = false;
+    try {
+      for (const sel of steps) await page.click(sel, { timeout: 30000 });
+      await page.waitForSelector(`.vx-win[data-screen=${id}]`, { timeout: 30000 });
+      await page.click(".vx-win-close", { timeout: 30000 });
+      await page.waitForSelector(".vx-win", { state: "detached", timeout: 30000 });
+      ok = true;
+    } catch (e) {
+      check(`screen ${id} opens and closes`, false, String(e).split("\n")[0]);
+      await page.keyboard.press("Escape");
+      continue;
+    }
+    check(`screen ${id} opens and closes`, ok);
+  }
   check("websocket delivered core.state", frames.includes("core.state"), JSON.stringify(frames));
   check("no browser console errors", errors.length === 0, JSON.stringify(errors));
   if (shot) await page.screenshot({ path: shot });
   await page.click("[aria-label='Settings']");
+  await page.click(".vx-win[data-screen=settings] .vx-win-tab:nth-child(1)"); // General
   await page.click("text=العربية");
   check("RTL switch", (await page.evaluate(() => document.documentElement.dir)) === "rtl");
+  await page.click(".vx-win-close");
+  const sys = await page.locator("[data-testid=system-panel]").boundingBox();
+  check("RTL mirrors the panels (System panel on the right)", (sys?.x ?? 0) > 800, JSON.stringify(sys));
 
   // Without a token the app must not reach private data.
   const anon = await browser.newPage();
   const res = await anon.request.get(`${base}/api/v1/system/status`);
   check("private API rejects anonymous", res.status() === 401, String(res.status()));
+} catch (e) {
+  check("smoke run completed", false, String(e).split("\n")[0]);
 } finally {
   await browser.close();
 }
