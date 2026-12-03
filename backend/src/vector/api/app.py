@@ -18,11 +18,13 @@ from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
 from vector import __version__
+from vector.api import chat as chat_routes
 from vector.api import data
 from vector.api import models as model_routes
 from vector.api import routing as routing_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
+from vector.core import CoreConfig, CoreEngine
 from vector.guardian import (
     USER,
     ActionRequest,
@@ -68,6 +70,7 @@ class AppContext:
     conversations: ConversationService
     models: ModelClient
     router: ModelRouter
+    core: CoreEngine
 
     def close(self) -> None:
         self.db.close()
@@ -131,6 +134,30 @@ def build_context(settings: Settings) -> AppContext:
         authorize=guardian_authorizer(guardian),
         usage_sink=PersistentUsageSink(db),
     )
+    locality = LocalityConfig.from_settings(settings)
+    conversations = ConversationService(db, bus)
+    router = ModelRouter(
+        client=models,
+        store=db,
+        policy=RoutingPolicy.from_settings(settings, detect(settings.data_dir)),
+        locality=locality,
+    )
+    core = CoreEngine(
+        store=db,
+        conversations=conversations,
+        router=router,
+        locality=locality,
+        config=CoreConfig(
+            max_output_tokens=settings.core_max_output_tokens,
+            stream_idle_timeout_s=settings.core_stream_idle_timeout_s,
+            task_timeout_s=settings.core_task_timeout_s,
+            history_messages=settings.core_history_messages,
+        ),
+        bus=bus,
+    )
+    recovered = core.recover_interrupted()
+    if recovered:
+        log.warning("marked %d interrupted core task(s) as failed", recovered)
     return AppContext(
         settings=settings,
         bus=bus,
@@ -140,14 +167,10 @@ def build_context(settings: Settings) -> AppContext:
         started_at=time.time(),
         metrics=MetricsSampler(),
         db=db,
-        conversations=ConversationService(db, bus),
+        conversations=conversations,
         models=models,
-        router=ModelRouter(
-            client=models,
-            store=db,
-            policy=RoutingPolicy.from_settings(settings, detect(settings.data_dir)),
-            locality=LocalityConfig.from_settings(settings),
-        ),
+        router=router,
+        core=core,
     )
 
 
@@ -294,6 +317,8 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(data.build_router(API, [Depends(require_token)]))
     app.include_router(model_routes.build_router(API, [Depends(require_token)]))
     app.include_router(routing_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(chat_routes.build_router(API, [Depends(require_token)]))
+    app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 
     dist = settings.frontend_dist or _default_dist()
     if dist is not None and (dist / "index.html").is_file():

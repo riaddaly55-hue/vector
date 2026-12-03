@@ -63,6 +63,7 @@ class ModelClient:
         request_id: str | None = None,
         conversation_id: str | None = None,
         model: str | None = None,
+        routing_decision_id: str | None = None,
     ) -> None:
         if self._sink is None:
             return
@@ -79,6 +80,7 @@ class ModelClient:
                 error_kind=error_kind,
                 request_id=request_id,
                 conversation_id=conversation_id,
+                routing_decision_id=routing_decision_id,
             )
         )
 
@@ -89,6 +91,7 @@ class ModelClient:
         *,
         actor: str = "user:owner",
         conversation_id: str | None = None,
+        routing_decision_id: str | None = None,
     ) -> GenerationResult:
         self._check(actor, provider_id, request)
         provider = self.registry.get(provider_id)
@@ -107,6 +110,7 @@ class ModelClient:
                 TokenUsage(),
                 error_kind=ErrorKind.TIMEOUT.value,
                 conversation_id=conversation_id,
+                routing_decision_id=routing_decision_id,
             )
             raise ProviderError(
                 ErrorKind.TIMEOUT, f"no response within {deadline:.0f}s", provider=provider_id
@@ -121,6 +125,7 @@ class ModelClient:
                 TokenUsage(),
                 error_kind=exc.kind.value,
                 conversation_id=conversation_id,
+                routing_decision_id=routing_decision_id,
             )
             raise
         except asyncio.CancelledError:
@@ -133,6 +138,7 @@ class ModelClient:
                 TokenUsage(),
                 error_kind=ErrorKind.CANCELLED.value,
                 conversation_id=conversation_id,
+                routing_decision_id=routing_decision_id,
             )
             raise
         self._record(
@@ -145,6 +151,7 @@ class ModelClient:
             request_id=result.request_id,
             conversation_id=conversation_id,
             model=result.model,
+            routing_decision_id=routing_decision_id,
         )
         return result
 
@@ -155,6 +162,7 @@ class ModelClient:
         *,
         actor: str = "user:owner",
         conversation_id: str | None = None,
+        routing_decision_id: str | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """Stream text deltas then one ``StreamEnd``.
 
@@ -192,6 +200,7 @@ class ModelClient:
                 request_id=end.request_id if end else None,
                 conversation_id=conversation_id,
                 model=end.model if end else None,
+                routing_decision_id=routing_decision_id,
             )
 
     async def refresh_models(self, provider_id: str) -> int:

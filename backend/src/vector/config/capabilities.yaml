@@ -70,13 +70,20 @@ capabilities:
 - id: core.understanding
   name: Input understanding -> Objective
   phase: 3
-  maturity: M1
-  notes: Day 7
+  maturity: M3
+  notes: Day 5 (ADR-0018). Deterministic rules (script ratios, normalised AR/EN lexicons,
+    structural cues, PII/secret detectors) producing an inspectable understanding.v0 record
+    with evidence signals; privacy can only be raised. Not model-based and not evaluated on
+    a labelled corpus; tested offline only.
 - id: core.context
   name: Context manager
   phase: 3
-  maturity: M1
-  notes: Day 7
+  maturity: M3
+  notes: Day 5 (ADR-0018). Recent persisted history + project + supplied context fitted to the
+    selected model's declared window with a conservative byte bound; every inclusion,
+    exclusion and drop is listed in a manifest. No semantic long-term memory (Day 8).
+  depends_on:
+  - kernel.persistence
 - id: core.reasoning
   name: Reasoning engine
   phase: 3
@@ -94,8 +101,10 @@ capabilities:
 - id: core.verification
   name: Verification engine
   phase: 3
-  maturity: M1
-  notes: Day 15
+  maturity: M2
+  notes: Day 5 v0 = execution-integrity checks only (delivery, completion, UTF-8, stated
+    constraints, usage and persistence read-back). It does not check correctness; the
+    verification engine with epistemic labels is Day 13.
 - id: router.registry
   name: Model registry
   phase: 4

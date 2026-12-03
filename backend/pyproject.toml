@@ -74,6 +74,7 @@ type = "layers"
 layers = [
     "vector.cli : vector.doctor",
     "vector.api",
+    "vector.core",
     "vector.guardian",
     "vector.router",
     "vector.providers",
@@ -118,11 +119,17 @@ source_modules = ["vector.router"]
 forbidden_modules = ["vector.guardian", "vector.api", "vector.cli", "fastapi", "uvicorn"]
 
 [[tool.importlinter.contracts]]
+name = "Core reaches models only through the Router (no Guardian bypass, no web layer)"
+type = "forbidden"
+source_modules = ["vector.core"]
+forbidden_modules = ["vector.guardian", "vector.api", "vector.cli", "fastapi", "uvicorn"]
+
+[[tool.importlinter.contracts]]
 name = "No vendor adapter or HTTP client leaks outside vector.providers"
 type = "forbidden"
 source_modules = [
-    "vector.kernel", "vector.persistence", "vector.guardian", "vector.router", "vector.api",
-    "vector.cli", "vector.doctor",
+    "vector.kernel", "vector.persistence", "vector.guardian", "vector.router", "vector.core",
+    "vector.api", "vector.cli", "vector.doctor",
 ]
 forbidden_modules = ["vector.providers.adapters", "httpx"]
 allow_indirect_imports = true

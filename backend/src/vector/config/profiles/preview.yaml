@@ -4,4 +4,5 @@
 # - Guardian remains fully active; the token is still required for every private endpoint
 environment: production
 admin_actions_enabled: false
+chat_enabled: false  # chat invokes models (possible cost); not exposed in a preview
 max_heavy_jobs: 1

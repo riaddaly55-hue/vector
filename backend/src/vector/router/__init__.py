@@ -9,7 +9,15 @@ from vector.router.budget import BudgetExceeded, BudgetManager
 from vector.router.candidates import Candidate, LocalityConfig, build_candidates
 from vector.router.engine import evaluate
 from vector.router.policy import RoutingPolicy
-from vector.router.service import ModelRouter, RoutedResult, RoutingError
+from vector.router.service import (
+    ModelRouter,
+    RouteAttempt,
+    RoutedResult,
+    RoutedStreamEnd,
+    RoutingError,
+    StreamIncomplete,
+    input_token_bound,
+)
 from vector.router.types import (
     TASK_ROLES,
     BudgetView,
@@ -35,11 +43,15 @@ __all__ = [
     "ModelRouter",
     "Privacy",
     "Rejection",
+    "RouteAttempt",
     "RouteRequest",
     "RoutedResult",
+    "RoutedStreamEnd",
     "RoutingError",
     "RoutingPolicy",
+    "StreamIncomplete",
     "TaskCategory",
     "build_candidates",
     "evaluate",
+    "input_token_bound",
 ]

@@ -8,4 +8,6 @@
 | `development.md` | Setup, commands, workflow, Chromebook notes |
 | `preview.md` | Online preview via GitHub Codespaces, smoke test |
 | `design/hud-fidelity.md` | HUD visual QA vs reference: scores, comparisons, deviations |
+| `providers.md`, `router.md` | Provider layer (Day 3) and Model Router (Day 4) |
+| `core.md` | Core engine v0: understanding, context, lifecycle, chat WebSocket protocol (Day 5) |
 | `roadmap.md` | 20-day Alpha plan with live progress, and the long-term roadmap |

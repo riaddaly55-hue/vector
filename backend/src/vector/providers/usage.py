@@ -41,6 +41,7 @@ def build_record(
     error_kind: str | None = None,
     request_id: str | None = None,
     conversation_id: str | None = None,
+    routing_decision_id: str | None = None,
 ) -> UsageRecord:
     cost_status, amount = estimate_cost(usage, pricing)
     return UsageRecord(
@@ -59,6 +60,7 @@ def build_record(
         pricing_source=pricing.source if (pricing and amount is not None) else None,
         provider_request_id=request_id,
         conversation_id=conversation_id,
+        routing_decision_id=routing_decision_id,
         created_at=datetime.now(UTC),
     )
 

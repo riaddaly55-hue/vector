@@ -158,6 +158,7 @@ class UsageRecord(_Record):
     pricing_source: str | None = None
     provider_request_id: str | None = None
     conversation_id: str | None = None
+    routing_decision_id: str | None = None
     created_at: datetime
 
 
@@ -197,3 +198,31 @@ class RoutingDecisionRecord(_Record):
     reason: str
     outcome: str  # "dry_run" | "pending" | "succeeded" | "failed" | "refused"
     detail: dict[str, Any]
+
+
+class CoreTaskRecord(_Record):
+    """One user request handled by the Core. ``state`` follows the Core lifecycle."""
+
+    id: str
+    conversation_id: str
+    request_id: str
+    state: str
+    user_message_id: str | None = None
+    result_message_id: str | None = None
+    routing_decision_id: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    understanding: dict[str, Any] = Field(default_factory=dict)
+    context_manifest: dict[str, Any] = Field(default_factory=dict)
+    verification: dict[str, Any] = Field(default_factory=dict)
+    error: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class CoreTaskEvent(_Record):
+    task_id: str
+    seq: int
+    state: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

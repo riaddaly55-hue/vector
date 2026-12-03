@@ -149,6 +149,15 @@ class Settings(BaseSettings):
     provider_timeout_s: float = Field(default=120.0, ge=1.0, le=900.0)
     provider_max_retries: int = Field(default=2, ge=0, le=5)
 
+    # Core Intelligence Engine (Phase 03). Chat invokes models, so the observe-only preview
+    # profile turns it off.
+    chat_enabled: bool = True
+    core_max_output_tokens: int = Field(default=1024, ge=1, le=200_000)
+    core_stream_idle_timeout_s: float = Field(default=60.0, ge=1.0, le=900.0)
+    core_task_timeout_s: float = Field(default=300.0, ge=5.0, le=3600.0)
+    core_history_messages: int = Field(default=40, ge=0, le=500)
+    chat_max_concurrent_per_connection: int = Field(default=4, ge=1, le=32)
+
     # Accept the GitHub Codespaces port-forwarding hostname for this codespace only.
     # Codespaces forwarded ports are private (GitHub login required) unless made public.
     trust_codespaces_proxy: bool = False

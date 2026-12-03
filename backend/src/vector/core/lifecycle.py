@@ -1,0 +1,43 @@
+"""Core task lifecycle. Every transition is validated and persisted (``core_task_event``)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class TaskState(StrEnum):
+    RECEIVED = "received"
+    UNDERSTANDING = "understanding"
+    CONTEXT_LOADING = "context_loading"
+    MODEL_SELECTION = "model_selection"
+    EXECUTING = "executing"
+    VERIFYING = "verifying"
+    COMPLETED = "completed"
+    WAITING_FOR_CLARIFICATION = "waiting_for_clarification"
+    BLOCKED = "blocked"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+S = TaskState
+TERMINAL = frozenset({S.COMPLETED, S.WAITING_FOR_CLARIFICATION, S.BLOCKED, S.FAILED, S.CANCELLED})
+_ABORT = {S.FAILED, S.CANCELLED}
+
+TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
+    S.RECEIVED: frozenset({S.UNDERSTANDING, *_ABORT}),
+    S.UNDERSTANDING: frozenset({S.CONTEXT_LOADING, S.WAITING_FOR_CLARIFICATION, *_ABORT}),
+    S.CONTEXT_LOADING: frozenset({S.MODEL_SELECTION, S.BLOCKED, *_ABORT}),
+    S.MODEL_SELECTION: frozenset({S.EXECUTING, S.BLOCKED, *_ABORT}),
+    S.EXECUTING: frozenset({S.VERIFYING, S.BLOCKED, *_ABORT}),
+    S.VERIFYING: frozenset({S.COMPLETED, *_ABORT}),
+    **{t: frozenset() for t in TERMINAL},
+}
+
+
+class InvalidTransition(RuntimeError):
+    pass
+
+
+def check_transition(current: TaskState, target: TaskState) -> None:
+    if target not in TRANSITIONS[current]:
+        raise InvalidTransition(f"{current.value} -> {target.value} is not allowed")

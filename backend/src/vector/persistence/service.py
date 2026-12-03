@@ -113,26 +113,8 @@ class ConversationService:
     # ---- conversations --------------------------------------------------------------
 
     def create_conversation(self, data: ConversationCreate) -> Conversation:
-        now = datetime.now(UTC)
-        conversation = Conversation(
-            id=new_id(),
-            project_id=data.project_id,
-            title=data.title,
-            status="active",
-            metadata=data.metadata,
-            created_at=now,
-            updated_at=now,
-            version=1,
-        )
         with self._store.transaction() as uow:
-            self._require_project(uow, data.project_id)
-            uow.conversations.insert(conversation)
-            uow.changes.append(
-                entity="conversation",
-                entity_id=conversation.id,
-                op="insert",
-                payload=conversation.model_dump(mode="json", exclude={"message_count"}),
-            )
+            conversation = insert_conversation(uow, data)
         self._emit("data.conversation", {"op": "insert", "id": conversation.id})
         return conversation
 
@@ -195,40 +177,22 @@ class ConversationService:
 
     def append_message(self, conversation_id: str, data: MessageCreate) -> Message:
         with self._store.transaction() as uow:
-            conversation = uow.conversations.get(conversation_id)
-            if conversation is None:
-                raise NotFoundError(f"conversation {conversation_id} not found")
-            if conversation.status == "archived":
-                raise ConflictError("conversation is archived; unarchive it to add messages")
-            now = datetime.now(UTC)
-            message = Message(
-                id=new_id(),
-                conversation_id=conversation_id,
-                seq=uow.messages.next_seq(conversation_id),
-                role=data.role,
-                content=data.content,
-                metadata=data.metadata,
-                created_at=now,
-            )
-            uow.messages.insert(message)
-            uow.conversations.touch(conversation_id, now.isoformat())
-            uow.changes.append(
-                entity="message",
-                entity_id=message.id,
-                op="insert",
-                payload=message.model_dump(mode="json"),
-            )
+            message = insert_message(uow, conversation_id, data)
+        self.announce(message)
+        return message
+
+    def announce(self, message: Message) -> None:
+        """Publish a committed message on the event bus (ids and role only, no content)."""
         self._emit(
             "data.message",
             {
                 "op": "insert",
                 "id": message.id,
-                "conversation_id": conversation_id,
+                "conversation_id": message.conversation_id,
                 "seq": message.seq,
                 "role": message.role,
             },
         )
-        return message
 
     def list_messages(
         self, conversation_id: str, *, after_seq: int = 0, limit: int = 100
@@ -250,3 +214,54 @@ class ConversationService:
     def _require_project(uow: UnitOfWork, project_id: str | None) -> None:
         if project_id is not None and uow.projects.get(project_id) is None:
             raise NotFoundError(f"project {project_id} not found")
+
+
+def insert_message(uow: UnitOfWork, conversation_id: str, data: MessageCreate) -> Message:
+    """Insert a message (and its op-log entry) inside the caller's transaction."""
+    conversation = uow.conversations.get(conversation_id)
+    if conversation is None:
+        raise NotFoundError(f"conversation {conversation_id} not found")
+    if conversation.status == "archived":
+        raise ConflictError("conversation is archived; unarchive it to add messages")
+    now = datetime.now(UTC)
+    message = Message(
+        id=new_id(),
+        conversation_id=conversation_id,
+        seq=uow.messages.next_seq(conversation_id),
+        role=data.role,
+        content=data.content,
+        metadata=data.metadata,
+        created_at=now,
+    )
+    uow.messages.insert(message)
+    uow.conversations.touch(conversation_id, now.isoformat())
+    uow.changes.append(
+        entity="message",
+        entity_id=message.id,
+        op="insert",
+        payload=message.model_dump(mode="json"),
+    )
+    return message
+
+
+def insert_conversation(uow: UnitOfWork, data: ConversationCreate) -> Conversation:
+    now = datetime.now(UTC)
+    conversation = Conversation(
+        id=new_id(),
+        project_id=data.project_id,
+        title=data.title,
+        status="active",
+        metadata=data.metadata,
+        created_at=now,
+        updated_at=now,
+        version=1,
+    )
+    ConversationService._require_project(uow, data.project_id)
+    uow.conversations.insert(conversation)
+    uow.changes.append(
+        entity="conversation",
+        entity_id=conversation.id,
+        op="insert",
+        payload=conversation.model_dump(mode="json", exclude={"message_count"}),
+    )
+    return conversation

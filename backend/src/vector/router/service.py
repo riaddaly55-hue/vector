@@ -14,24 +14,24 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING
 from typing import Any
 
-from vector.persistence.models import RoutingDecisionRecord
+from vector.persistence.models import BudgetReservation, RoutingDecisionRecord
 from vector.persistence.ports import Store
 from vector.providers.capabilities import Role
 from vector.providers.client import ModelClient
 from vector.providers.errors import ErrorKind, ProviderError
-from vector.providers.types import ChatMessage, GenerationRequest, GenerationResult
+from vector.providers.types import ChatMessage, GenerationRequest, GenerationResult, TextDelta
 from vector.providers.usage import estimate_cost
 from vector.router.budget import BudgetExceeded, BudgetManager
 from vector.router.candidates import Candidate, LocalityConfig, build_candidates
 from vector.router.engine import evaluate, worst_case_micros
 from vector.router.policy import RoutingPolicy, micros_to_usd
-from vector.router.types import TASK_ROLES, Evaluation, RouteRequest
+from vector.router.types import TASK_ROLES, CandidateView, Evaluation, RouteRequest
 
 # The router must not retry around these: the request itself is not acceptable.
 NO_FALLBACK = frozenset({ErrorKind.FORBIDDEN, ErrorKind.INVALID_REQUEST, ErrorKind.CANCELLED})
@@ -84,6 +84,74 @@ class RoutedResult:
     provider: str
     model: str
     attempts: list[dict[str, Any]] = field(default_factory=list)
+
+
+class StreamIncomplete(Exception):
+    """A stream failed after output was delivered. ``partial_text`` is what the user saw."""
+
+    def __init__(
+        self, partial_text: str, decision_id: str, provider: str, model: str, error_kind: str
+    ) -> None:
+        super().__init__(f"stream from {provider}/{model} ended early ({error_kind})")
+        self.partial_text = partial_text
+        self.decision_id = decision_id
+        self.provider = provider
+        self.model = model
+        self.error_kind = error_kind
+
+
+@dataclass(frozen=True)
+class RouteAttempt:
+    """Emitted before each attempt starts streaming (never after output began)."""
+
+    decision_id: str
+    attempt: int
+    provider: str
+    model: str
+    reason: str
+    fallback: bool
+
+
+@dataclass(frozen=True)
+class RoutedStreamEnd:
+    routed: RoutedResult
+
+
+@dataclass
+class _Run:
+    request: RouteRequest
+    record: RoutingDecisionRecord
+    first: Evaluation
+    exclude: set[str] = field(default_factory=set)
+    origin: str | None = None
+
+    @property
+    def detail(self) -> dict[str, Any]:
+        return self.record.detail
+
+    @property
+    def attempts(self) -> list[dict[str, Any]]:
+        return self.detail["attempts"]  # type: ignore[no-any-return]
+
+    @property
+    def fallbacks(self) -> list[dict[str, Any]]:
+        return self.detail["fallbacks"]  # type: ignore[no-any-return]
+
+
+def _generation(
+    model: str,
+    messages: Sequence[ChatMessage],
+    system: str | None,
+    request: RouteRequest,
+    timeout_s: float | None,
+) -> GenerationRequest:
+    return GenerationRequest(
+        model=model,
+        messages=tuple(messages),
+        system=system,
+        max_tokens=request.max_output_tokens,
+        timeout_s=timeout_s,
+    )
 
 
 def input_token_bound(messages: Sequence[ChatMessage], system: str | None) -> int:
@@ -192,6 +260,159 @@ class ModelRouter:
             uow.routing.update(updated)
         return updated
 
+    def _start(
+        self, request: RouteRequest, messages: Sequence[ChatMessage], system: str | None
+    ) -> _Run:
+        # Size limits come from the actual content, never from an optimistic caller estimate.
+        bound = input_token_bound(messages, system)
+        request = request.model_copy(update={"input_tokens": max(request.input_tokens, bound)})
+        ev = self.evaluate(request)
+        record = self._record(request, ev, dry_run=False, outcome="pending")
+        with self.store.transaction() as uow:
+            uow.routing.insert(record)
+        return _Run(request=request, record=record, first=ev)
+
+    def _select(self, run: _Run, attempt: int) -> tuple[CandidateView, Candidate, dict[str, Any]]:
+        """Steps 2-6 of the fallback chain: re-evaluate under the original requirements."""
+        if attempt == 0:
+            ev = run.first
+        else:
+            ev = self.evaluate(
+                run.request, origin_provider=run.origin, exclude=frozenset(run.exclude)
+            )
+            run.fallbacks.append(
+                {
+                    "after": run.attempts[-1],
+                    "status": ev.status,
+                    "selected": ev.selected.model_dump(mode="json") if ev.selected else None,
+                    "reason": ev.reason,
+                    "rejected": [r.model_dump(mode="json") for r in ev.rejected],
+                }
+            )
+        sel = ev.selected
+        if sel is None:
+            run.record = self._save(
+                run.record, outcome="failed", reason=ev.reason, detail=run.detail
+            )
+            code = "no_eligible_model" if not run.attempts else "fallback_exhausted"
+            raise RoutingError(code, ev.reason, run.record.id)
+        key = f"{sel.provider}/{sel.model}"
+        candidate = next(c for c in self.candidates() if c.key == key)
+        entry: dict[str, Any] = {"provider": sel.provider, "model": sel.model}
+        run.attempts.append(entry)
+        return sel, candidate, entry
+
+    def _reserve(
+        self, run: _Run, sel: CandidateView, candidate: Candidate, entry: dict[str, Any]
+    ) -> tuple[bool, BudgetReservation | None]:
+        try:
+            hold = self.budget.reserve(
+                decision_id=run.record.id,
+                provider=sel.provider,
+                model=sel.model,
+                eligibility=sel.cost_eligibility,
+                amount_micros=worst_case_micros(candidate, run.request),
+            )
+        except BudgetExceeded as exc:
+            entry.update(status="budget_refused", code=exc.code, detail=exc.detail)
+            run.exclude.add(candidate.key)
+            return False, None
+        entry["reservation"] = hold.id if hold else None
+        entry["reserved_usd"] = (
+            micros_to_usd(hold.amount_micros) if hold and hold.amount_micros else None
+        )
+        return True, hold
+
+    def _failed_before_output(
+        self,
+        run: _Run,
+        sel: CandidateView,
+        candidate: Candidate,
+        entry: dict[str, Any],
+        hold: BudgetReservation | None,
+        exc: ProviderError,
+    ) -> None:
+        """Step 1: classify. Raises when the request must not fall back."""
+        entry.update(status="error", error_kind=exc.kind.value, detail=str(exc)[:300])
+        if hold is not None:
+            s = (
+                self.budget.release(hold, basis=exc.kind.value)
+                if exc.kind in NOT_BILLED
+                else self.budget.settle(hold, actual_micros=None, basis=exc.kind.value)
+            )
+            entry["budget"] = s.reservation.status
+        if exc.kind in NO_FALLBACK:
+            outcome = "refused" if exc.kind is ErrorKind.FORBIDDEN else "failed"
+            run.record = self._save(run.record, outcome=outcome, detail=run.detail)
+            raise exc
+        if exc.kind in PROVIDER_DOWN:
+            self._mark_failed(sel.provider, exc.kind)
+        run.exclude.add(candidate.key)
+
+    def _interrupted(
+        self,
+        run: _Run,
+        entry: dict[str, Any],
+        hold: BudgetReservation | None,
+        *,
+        status: str,
+        outcome: str,
+        detail: str,
+    ) -> None:
+        """The request may have been processed (and billed): charge the full hold."""
+        entry.update(status=status, detail=detail[:300])
+        if hold is not None:
+            s = self.budget.settle(hold, actual_micros=None, basis=f"{status}: {detail}"[:200])
+            entry["budget"] = s.reservation.status
+        run.record = self._save(run.record, outcome=outcome, detail=run.detail)
+
+    def _succeeded(
+        self,
+        run: _Run,
+        sel: CandidateView,
+        candidate: Candidate,
+        entry: dict[str, Any],
+        hold: BudgetReservation | None,
+        result: GenerationResult,
+    ) -> RoutedResult:
+        status, amount = estimate_cost(result.usage, candidate.model.pricing)
+        actual = (
+            int((amount * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
+            if amount is not None
+            else (0 if candidate.local else None)
+        )
+        entry.update(
+            status="ok",
+            usage=result.usage.model_dump(mode="json"),
+            stop_reason=result.stop_reason,
+            cost_status="free_local" if candidate.local else status,
+            cost_usd=micros_to_usd(actual) if actual is not None else None,
+        )
+        if hold is not None:
+            s = self.budget.settle(
+                hold,
+                actual_micros=actual,
+                basis="provider-reported tokens x sourced price"
+                if actual is not None
+                else "usage or price unknown",
+            )
+            entry["budget"] = s.reservation.status
+            entry["overage_usd"] = micros_to_usd(s.overage_micros) if s.overage_micros else None
+        run.record = self._save(
+            run.record,
+            outcome="succeeded",
+            selected_provider=sel.provider,
+            selected_model=sel.model,
+            detail=run.detail,
+        )
+        return RoutedResult(result, run.record.id, sel.provider, sel.model, run.attempts)
+
+    def _exhausted(self, run: _Run) -> RoutingError:
+        run.record = self._save(run.record, outcome="failed", detail=run.detail)
+        return RoutingError(
+            "attempts_exhausted", f"gave up after {MAX_ATTEMPTS} attempts", run.record.id
+        )
+
     async def generate(
         self,
         request: RouteRequest,
@@ -202,129 +423,136 @@ class ModelRouter:
         conversation_id: str | None = None,
         timeout_s: float | None = None,
     ) -> RoutedResult:
-        # Size limits come from the actual content, never from an optimistic caller estimate.
-        bound = input_token_bound(messages, system)
-        request = request.model_copy(update={"input_tokens": max(request.input_tokens, bound)})
-        ev = self.evaluate(request)
-        record = self._record(request, ev, dry_run=False, outcome="pending")
-        with self.store.transaction() as uow:
-            uow.routing.insert(record)
-        detail = record.detail
-        attempts: list[dict[str, Any]] = detail["attempts"]
-        fallbacks: list[dict[str, Any]] = detail["fallbacks"]
-        exclude: set[str] = set()
-        origin: str | None = None
-
+        run = self._start(request, messages, system)
         for attempt in range(MAX_ATTEMPTS):
-            if attempt:
-                ev = self.evaluate(request, origin_provider=origin, exclude=frozenset(exclude))
-                fallbacks.append(
-                    {
-                        "after": attempts[-1],
-                        "status": ev.status,
-                        "selected": ev.selected.model_dump(mode="json") if ev.selected else None,
-                        "reason": ev.reason,
-                        "rejected": [r.model_dump(mode="json") for r in ev.rejected],
-                    }
-                )
-            sel = ev.selected
-            if sel is None:
-                record = self._save(record, outcome="failed", reason=ev.reason, detail=detail)
-                code = "no_eligible_model" if not attempts else "fallback_exhausted"
-                raise RoutingError(code, ev.reason, record.id)
-            key = f"{sel.provider}/{sel.model}"
-            candidate = next(c for c in self.candidates() if c.key == key)
-            entry: dict[str, Any] = {"provider": sel.provider, "model": sel.model}
-            attempts.append(entry)
-
-            try:
-                hold = self.budget.reserve(
-                    decision_id=record.id,
-                    provider=sel.provider,
-                    model=sel.model,
-                    eligibility=sel.cost_eligibility,
-                    amount_micros=worst_case_micros(candidate, request),
-                )
-            except BudgetExceeded as exc:
-                entry.update(status="budget_refused", code=exc.code, detail=exc.detail)
-                exclude.add(key)
+            sel, candidate, entry = self._select(run, attempt)
+            reserved, hold = self._reserve(run, sel, candidate, entry)
+            if not reserved:
                 continue
-            entry["reservation"] = hold.id if hold else None
-            entry["reserved_usd"] = (
-                micros_to_usd(hold.amount_micros) if hold and hold.amount_micros else None
-            )
-
-            gen = GenerationRequest(
-                model=sel.model,
-                messages=tuple(messages),
-                system=system,
-                max_tokens=request.max_output_tokens,
-                timeout_s=timeout_s,
-            )
-            origin = origin or sel.provider  # data is about to be sent to this provider
+            gen = _generation(sel.model, messages, system, run.request, timeout_s)
+            run.origin = run.origin or sel.provider  # data is about to be sent to it
             try:
                 result = await self.client.generate(
-                    sel.provider, gen, actor=actor, conversation_id=conversation_id
+                    sel.provider,
+                    gen,
+                    actor=actor,
+                    conversation_id=conversation_id,
+                    routing_decision_id=run.record.id,
                 )
             except ProviderError as exc:
-                entry.update(status="error", error_kind=exc.kind.value, detail=str(exc)[:300])
-                if hold is not None:
-                    s = (
-                        self.budget.release(hold, basis=exc.kind.value)
-                        if exc.kind in NOT_BILLED
-                        else self.budget.settle(hold, actual_micros=None, basis=exc.kind.value)
-                    )
-                    entry["budget"] = s.reservation.status
-                if exc.kind in NO_FALLBACK:
-                    outcome = "refused" if exc.kind is ErrorKind.FORBIDDEN else "failed"
-                    record = self._save(record, outcome=outcome, detail=detail)
-                    raise
-                if exc.kind in PROVIDER_DOWN:
-                    self._mark_failed(sel.provider, exc.kind)
-                exclude.add(key)
+                self._failed_before_output(run, sel, candidate, entry, hold, exc)
                 continue
             except (asyncio.CancelledError, Exception) as exc:
-                entry.update(status="cancelled", detail=type(exc).__name__)
-                if hold is not None:
-                    self.budget.settle(hold, actual_micros=None, basis="cancelled or crashed")
-                self._save(record, outcome="failed", detail=detail)
-                raise
-
-            status, amount = estimate_cost(result.usage, candidate.model.pricing)
-            actual = (
-                int((amount * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
-                if amount is not None
-                else (0 if candidate.local else None)
-            )
-            entry.update(
-                status="ok",
-                usage=result.usage.model_dump(mode="json"),
-                cost_status="free_local" if candidate.local else status,
-                cost_usd=micros_to_usd(actual) if actual is not None else None,
-            )
-            if hold is not None:
-                s = self.budget.settle(
+                self._interrupted(
+                    run,
+                    entry,
                     hold,
-                    actual_micros=actual,
-                    basis="provider-reported tokens x sourced price"
-                    if actual is not None
-                    else "usage or price unknown",
+                    status="cancelled",
+                    outcome="failed",
+                    detail=type(exc).__name__,
                 )
-                entry["budget"] = s.reservation.status
-                entry["overage_usd"] = micros_to_usd(s.overage_micros) if s.overage_micros else None
-            record = self._save(
-                record,
-                outcome="succeeded",
-                selected_provider=sel.provider,
-                selected_model=sel.model,
-                detail=detail,
-            )
-            return RoutedResult(result, record.id, sel.provider, sel.model, attempts)
+                raise
+            return self._succeeded(run, sel, candidate, entry, hold, result)
+        raise self._exhausted(run)
 
-        record = self._save(record, outcome="failed", detail=detail)
-        raise RoutingError(
-            "attempts_exhausted", f"gave up after {MAX_ATTEMPTS} attempts", record.id
-        )
+    async def stream(
+        self,
+        request: RouteRequest,
+        messages: Sequence[ChatMessage],
+        *,
+        system: str | None = None,
+        actor: str = "user:owner",
+        conversation_id: str | None = None,
+        timeout_s: float | None = None,
+    ) -> AsyncIterator[RouteAttempt | TextDelta | RoutedStreamEnd]:
+        """Stream a routed request.
+
+        Fallback is allowed only until the first non-empty text delta has been yielded.
+        After that, a failure ends the stream with ``StreamIncomplete`` (carrying the partial
+        text); the router never switches models and appends a second model's answer.
+        """
+        run = self._start(request, messages, system)
+        for attempt in range(MAX_ATTEMPTS):
+            sel, candidate, entry = self._select(run, attempt)
+            reserved, hold = self._reserve(run, sel, candidate, entry)
+            if not reserved:
+                continue
+            yield RouteAttempt(
+                decision_id=run.record.id,
+                attempt=attempt + 1,
+                provider=sel.provider,
+                model=sel.model,
+                reason=run.first.reason if attempt == 0 else run.fallbacks[-1]["reason"],
+                fallback=attempt > 0,
+            )
+            gen = _generation(sel.model, messages, system, run.request, timeout_s)
+            run.origin = run.origin or sel.provider
+            parts: list[str] = []
+            end: GenerationResult | None = None
+            upstream = self.client.stream(
+                sel.provider,
+                gen,
+                actor=actor,
+                conversation_id=conversation_id,
+                routing_decision_id=run.record.id,
+            )
+            try:
+                async for event in upstream:
+                    if isinstance(event, TextDelta):
+                        if event.text:
+                            parts.append(event.text)
+                            yield event
+                    else:
+                        end = event.result
+                if end is None:
+                    raise ProviderError(
+                        ErrorKind.PROTOCOL,
+                        "stream ended without a final event",
+                        provider=sel.provider,
+                    )
+            except ProviderError as exc:
+                if parts:
+                    entry["delivered_chars"] = sum(len(p) for p in parts)
+                    self._interrupted(
+                        run,
+                        entry,
+                        hold,
+                        status="incomplete",
+                        outcome="incomplete",
+                        detail=f"{exc.kind.value}: {exc}",
+                    )
+                    raise StreamIncomplete(
+                        "".join(parts), run.record.id, sel.provider, sel.model, exc.kind.value
+                    ) from exc
+                self._failed_before_output(run, sel, candidate, entry, hold, exc)
+                continue
+            except (asyncio.CancelledError, GeneratorExit) as exc:
+                entry["delivered_chars"] = sum(len(p) for p in parts)
+                self._interrupted(
+                    run,
+                    entry,
+                    hold,
+                    status="cancelled",
+                    outcome="cancelled",
+                    detail=type(exc).__name__,
+                )
+                raise
+            except Exception as exc:
+                self._interrupted(
+                    run,
+                    entry,
+                    hold,
+                    status="crashed",
+                    outcome="failed",
+                    detail=type(exc).__name__,
+                )
+                raise
+            finally:
+                await upstream.aclose()  # type: ignore[attr-defined]
+            routed = self._succeeded(run, sel, candidate, entry, hold, end)
+            yield RoutedStreamEnd(routed)
+            return
+        raise self._exhausted(run)
 
     # ---- transparency -----------------------------------------------------------------
 
@@ -370,4 +598,12 @@ class ModelRouter:
         }
 
 
-__all__ = ["ModelRouter", "RoutedResult", "RoutingError", "input_token_bound"]
+__all__ = [
+    "ModelRouter",
+    "RouteAttempt",
+    "RoutedResult",
+    "RoutedStreamEnd",
+    "RoutingError",
+    "StreamIncomplete",
+    "input_token_bound",
+]

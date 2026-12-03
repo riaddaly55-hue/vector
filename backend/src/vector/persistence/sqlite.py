@@ -30,6 +30,8 @@ from vector.persistence.models import (
     BudgetReservation,
     Change,
     Conversation,
+    CoreTaskEvent,
+    CoreTaskRecord,
     Message,
     Project,
     RoutingDecisionRecord,
@@ -278,13 +280,13 @@ class SqliteUsage(_Repo):
     _COLS = (
         "id, provider, model, operation, status, error_kind, input_tokens, output_tokens,"
         " usage_source, duration_ms, cost_status, cost_estimate_usd, pricing_source,"
-        " provider_request_id, conversation_id, created_at"
+        " provider_request_id, conversation_id, routing_decision_id, created_at"
     )
 
     def insert(self, r: UsageRecord) -> None:
         self.c.execute(
             f"INSERT INTO usage_record ({self._COLS}) VALUES"  # noqa: S608
-            " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 r.id,
                 r.provider,
@@ -301,9 +303,18 @@ class SqliteUsage(_Repo):
                 r.pricing_source,
                 r.provider_request_id,
                 r.conversation_id,
+                r.routing_decision_id,
                 r.created_at.isoformat(),
             ),
         )
+
+    def by_decision(self, decision_id: str) -> Sequence[UsageRecord]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM usage_record WHERE routing_decision_id = ?"  # noqa: S608
+            " ORDER BY created_at, id",
+            (decision_id,),
+        ).fetchall()
+        return [UsageRecord(**dict(r)) for r in rows]
 
     def list(self, *, provider: str | None, limit: int, offset: int) -> Sequence[UsageRecord]:
         rows = self.c.execute(
@@ -415,6 +426,14 @@ class SqliteBudget(_Repo):
         )
         return cur.rowcount == 1
 
+    def held_for_decision(self, decision_id: str) -> Sequence[BudgetReservation]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM budget_reservation"  # noqa: S608
+            " WHERE decision_id = ? AND status = 'held'",
+            (decision_id,),
+        ).fetchall()
+        return [BudgetReservation(**dict(r)) for r in rows]
+
     def list(self, *, limit: int, offset: int) -> Sequence[BudgetReservation]:
         rows = self.c.execute(
             f"SELECT {self._COLS} FROM budget_reservation"  # noqa: S608
@@ -422,6 +441,110 @@ class SqliteBudget(_Repo):
             (limit, offset),
         ).fetchall()
         return [BudgetReservation(**dict(r)) for r in rows]
+
+
+class SqliteTasks(_Repo):
+    _COLS = (
+        "id, conversation_id, request_id, state, user_message_id, result_message_id,"
+        " routing_decision_id, provider, model, understanding, context_manifest, verification,"
+        " error, created_at, updated_at"
+    )
+    _JSON = ("understanding", "context_manifest", "verification", "error")
+
+    def _row(self, r: sqlite3.Row) -> CoreTaskRecord:
+        data = dict(r)
+        for key in self._JSON:
+            data[key] = json.loads(data[key])
+        return CoreTaskRecord(**data)
+
+    def _values(self, t: CoreTaskRecord) -> tuple[Any, ...]:
+        return (
+            t.conversation_id,
+            t.request_id,
+            t.state,
+            t.user_message_id,
+            t.result_message_id,
+            t.routing_decision_id,
+            t.provider,
+            t.model,
+            _dumps(t.understanding),
+            _dumps(t.context_manifest),
+            _dumps(t.verification),
+            _dumps(t.error),
+            t.created_at.isoformat(),
+            t.updated_at.isoformat(),
+        )
+
+    def insert(self, t: CoreTaskRecord) -> None:
+        self.c.execute(
+            f"INSERT INTO core_task ({self._COLS}) VALUES"  # noqa: S608
+            " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (t.id, *self._values(t)),
+        )
+
+    def get(self, task_id: str) -> CoreTaskRecord | None:
+        row = self.c.execute(
+            f"SELECT {self._COLS} FROM core_task WHERE id = ?",  # noqa: S608
+            (task_id,),
+        ).fetchone()
+        return self._row(row) if row else None
+
+    def by_request(self, request_id: str) -> CoreTaskRecord | None:
+        row = self.c.execute(
+            f"SELECT {self._COLS} FROM core_task"  # noqa: S608
+            " WHERE request_id = ?",
+            (request_id,),
+        ).fetchone()
+        return self._row(row) if row else None
+
+    def update(self, t: CoreTaskRecord) -> None:
+        self.c.execute(
+            "UPDATE core_task SET conversation_id = ?, request_id = ?, state = ?,"
+            " user_message_id = ?, result_message_id = ?, routing_decision_id = ?, provider = ?,"
+            " model = ?, understanding = ?, context_manifest = ?, verification = ?, error = ?,"
+            " created_at = ?, updated_at = ? WHERE id = ?",
+            (*self._values(t), t.id),
+        )
+
+    def list(
+        self, *, conversation_id: str | None, limit: int, offset: int
+    ) -> Sequence[CoreTaskRecord]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM core_task"  # noqa: S608
+            " WHERE (? IS NULL OR conversation_id = ?)"
+            " ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (conversation_id, conversation_id, limit, offset),
+        ).fetchall()
+        return [self._row(r) for r in rows]
+
+    def unfinished(self, states: Sequence[str]) -> Sequence[CoreTaskRecord]:
+        marks = ", ".join("?" for _ in states)
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM core_task WHERE state IN ({marks})",  # noqa: S608
+            tuple(states),
+        ).fetchall()
+        return [self._row(r) for r in rows]
+
+    def next_event_seq(self, task_id: str) -> int:
+        row = self.c.execute(
+            "SELECT coalesce(max(seq), 0) + 1 FROM core_task_event WHERE task_id = ?", (task_id,)
+        ).fetchone()
+        return int(row[0])
+
+    def add_event(self, e: CoreTaskEvent) -> None:
+        self.c.execute(
+            "INSERT INTO core_task_event (task_id, seq, state, detail, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (e.task_id, e.seq, e.state, _dumps(e.detail), e.created_at.isoformat()),
+        )
+
+    def events(self, task_id: str) -> Sequence[CoreTaskEvent]:
+        rows = self.c.execute(
+            "SELECT task_id, seq, state, detail, created_at FROM core_task_event"
+            " WHERE task_id = ? ORDER BY seq",
+            (task_id,),
+        ).fetchall()
+        return [CoreTaskEvent(**{**dict(r), "detail": json.loads(r["detail"])}) for r in rows]
 
 
 class SqliteRouting(_Repo):
@@ -496,8 +619,10 @@ class SqliteUnitOfWork:
     usage: SqliteUsage = field(init=False)
     budget: SqliteBudget = field(init=False)
     routing: SqliteRouting = field(init=False)
+    tasks: SqliteTasks = field(init=False)
 
     def __post_init__(self) -> None:
+        self.tasks = SqliteTasks(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

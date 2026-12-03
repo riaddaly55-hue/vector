@@ -8,8 +8,8 @@ Target: **V.E.C.T.O.R. Alpha 1.0** in 20 working days. Full 20-phase roadmap: ar
 | 2 | Persistence: SQLite WAL, migrations (up/down), conversations/messages/projects, op-log hook, integrity + backup/restore (ADR-0015) | ✅ Done (CI; not yet on device) |
 | 3 | Provider adapters (Anthropic, Ollama, OpenAI-compatible) + usage capture (ADR-0016, docs/providers.md) | ✅ Done offline (no live provider call; no key authorised) |
 | 4 | Model Router v0: evidenced capabilities, deterministic routing, fallback, atomic budget reservations (ADR-0017, docs/router.md). Secrets vault deferred to Phase 14 | ✅ Done offline (fake providers; nothing routable until prices/local models are configured) |
-| 5 | Core v0: input understanding, context manager, streaming chat over WS | ⏳ Next |
-| 6 | HUD: command bar live, conversation stream, Energy Core state wiring | Visual shell done; wiring pending |
+| 5 | Core v0: input understanding, context manager, lifecycle, routed streaming chat over WS, integrity verification (ADR-0018, docs/core.md) | ✅ Done offline (mock providers only; no real model called) |
+| 6 | HUD: command bar live, conversation stream, Energy Core state wiring | ⏳ Next (visual shell done; wiring pending) |
 | 7 | Energy Core WebGL renderer with quality tiers | Renderer done (M3); FPS on device unmeasured |
 | 8 | Memory v0 (short/long/project), extraction, inspect/delete | |
 | 9 | Hybrid retrieval (FTS5 + sqlite-vec + ONNX multilingual embeddings) | |
@@ -32,22 +32,22 @@ evolution, voice, integrations, cross-platform) remain in the roadmap unchanged.
 ## Capability audit (2026-12-03)
 
 Evidence-based status from code, tests and execution paths (not from interfaces or docs).
-The registry is authoritative; counts: **17 × M3, 3 × M2, 47 × M1, none at M4** (M4 needs
+The registry is authoritative; counts: **19 × M3, 4 × M2, 44 × M1, none at M4** (M4 needs
 verification on the reference Chromebook, which has not been done for anything).
 
 | Status | Capabilities |
 |---|---|
-| Working, tested (M3) | config/profiles, event bus, hardware profiler, capability registry, logging + redaction, persistence, **provider adapters** (Day 3, offline-verified), **model catalog + Model Router v0** (Day 4, offline-verified), Guardian policy/audit/approvals/API auth, gateway, HUD shell, Energy Core, AR/EN + RTL |
-| Partial (M2) | taint flag (honoured by policy, not propagated), sync foundation (op-log + HLC only), HUD graph panel (shows the capability graph; no knowledge graph exists) |
+| Working, tested (M3) | config/profiles, event bus, hardware profiler, capability registry, logging + redaction, persistence, **provider adapters** (Day 3, offline-verified), **model catalog + Model Router v0** (Day 4, offline-verified), **input understanding + context manager** (Day 5, offline-verified, rules-based), Guardian policy/audit/approvals/API auth, gateway, HUD shell, Energy Core, AR/EN + RTL |
+| Partial (M2) | verification v0 (execution-integrity checks only, not correctness), taint flag (honoured by policy, not propagated), sync foundation (op-log + HLC only), HUD graph panel (shows the capability graph; no knowledge graph exists) |
 | UI-only (M1, controls disabled and labelled planned) | command bar, voice button, Explain-3D, Proactive, Models/Agents/Memory/Planner/Perception screens show real registry/system data but no engine behind them |
-| Missing (M1) | core (understanding → verification), memory, retrieval, tools, sandbox, secrets vault, agents, research, scicomp, simulation, engineering, programming, discovery, evolution, voice, integrations, cross-platform |
+| Missing (M1) | core reasoning/planning/execution engines, memory, retrieval, tools, sandbox, secrets vault, agents, research, scicomp, simulation, engineering, programming, discovery, evolution, voice, integrations, cross-platform |
 
 **Blockers:** the provider adapters (Day 3) are built and tested offline, but no real model
 has been called. A live call needs either a funded API key, which is the owner's decision
 (a Claude Pro or ChatGPT subscription does **not** include API access), or a local Ollama
-install (free; only ≤1.5–3 B models are feasible on the Chromebook). Phase 03 (Core) can be
-built and tested offline against the same fixtures, but cannot be verified end-to-end
-without one of those.
+install (free; only ≤1.5–3 B models are feasible on the Chromebook). Core v0 (Day 5) is built and
+tested end-to-end offline against mock providers (including a mock Ollama server over real
+sockets), but has not answered with a real model; that needs one of those.
 
 ## Expanded capability roadmap (added 2026-12-03)
 

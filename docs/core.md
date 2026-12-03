@@ -1,0 +1,162 @@
+# Core Intelligence Engine v0
+
+Day 5 milestone ([ADR-0018](adr/0018-core-engine-v0.md)). Status: **tested offline with mock
+providers only.** No real model has answered through this pipeline yet.
+
+## Architecture
+
+```
+WebSocket /api/v1/chat (vector.api.chat)       REST /api/v1/core/* (read-only)
+        │ ChatCommand
+        ▼
+CoreEngine (vector.core.orchestrator)
+  ├─ understand()      vector.core.understanding   (pure, deterministic rules)
+  ├─ ContextManager    vector.core.context          (persisted history → fitted bundle)
+  ├─ ModelRouter       vector.router                (evaluate + stream, budget, fallback)
+  │     └─ ModelClient vector.providers             (Guardian authorise → adapter → usage)
+  ├─ verify_output()   vector.core.verification     (integrity checks only)
+  └─ Persistence       vector.persistence           (messages, core_task, core_task_event)
+```
+
+Layer order (import-linter): `api → core → guardian → router → providers → persistence →
+kernel`. A separate contract stops `vector.core` from importing Guardian, any adapter, httpx,
+FastAPI or uvicorn: the Core reaches models only through the Router, which reaches them only
+through the Guardian-checked `ModelClient`.
+
+Flow for one request: receive (conversation, user message and task written in one transaction)
+→ understand → clarify or continue → load context → preview route (to learn the model's window)
+→ fit context → stream through the Router → verify → store answer → read back → complete.
+
+## Understanding schema (`understanding.v0`)
+
+| Field | Meaning |
+|---|---|
+| `language`, `language_share` | `ar` / `en` / `mixed` / `unknown` from letter-script ratios (code excluded) |
+| `intent` | greeting, question, instruction, creation, analysis, translation, unknown |
+| `task`, `task_confidence` | Router task category (general, programming, mathematics, …) and rule confidence |
+| `requested_outcome` | short phrase describing what the user asked for |
+| `complexity` | low / medium / high from length, structure and enumeration |
+| `required_capabilities` | Router roles needed (e.g. `programming`, `reasoning`) |
+| `constraints` | max words/sentences/items/lines, answer language, brief/detailed, accuracy |
+| `available_resources` | what is actually available (providers, history, project); no invented tools |
+| `privacy`, `privacy_requested`, `privacy_note` | final level (default `personal`, never lowered) |
+| `missing_information`, `needs_clarification` | blocking gaps, with questions in AR and EN |
+| `output_format` | text, markdown, code, list, table, json |
+| `uncertain`, `signals` | low-confidence flag and the evidence behind each field |
+| `method` | `deterministic_rules` (no model is used) |
+
+`POST /api/v1/core/understand` runs this stage alone: nothing is stored, no model is called.
+
+## Context design
+
+Sources: system instructions, the current objective, project metadata, earlier messages in the
+conversation (up to `core_history_messages`), and context supplied with the request. Long-term
+memory is listed in the manifest as *not available in V0*.
+
+- Included: user messages and completed assistant answers. Excluded (and listed): system
+  notices, incomplete or cancelled answers.
+- Priority: system + objective are mandatory; if they do not fit, the task is **blocked**
+  (`context_exceeded`), never truncated. History is added newest first until the selected
+  model's declared `context_window − max_output_tokens` is reached; dropped turns are listed.
+- Token bound: UTF-8 bytes + 8 per message (an over-estimate for every tokenizer).
+- Project and supplied context go into the system prompt inside tagged blocks marked as data,
+  not instructions. The system prompt states that there are no tools, internet or memory and
+  that proposed actions are never executed.
+- History privacy = strictest stored judgement of the included turns; it can raise the task's
+  privacy (`privacy_raised_by_context`).
+
+The full manifest is stored on the task and sent as `task.context`.
+
+## Lifecycle
+
+```
+received → understanding → context_loading → model_selection → executing → verifying → completed
+                 │                │                 │               │
+                 └→ waiting_for_clarification       └→ blocked ←────┘   (also from context_loading)
+failed / cancelled: allowed from every non-terminal state
+```
+
+Transitions are checked against a table (`InvalidTransition` otherwise) and every transition is
+persisted as a `core_task_event` (`GET /api/v1/core/tasks/{id}` returns them). Terminal states:
+completed, waiting_for_clarification, blocked, failed, cancelled. On start-up, tasks left in a
+non-terminal state are failed with code `interrupted`, their routing decisions marked
+interrupted and their budget holds settled in full.
+
+## WebSocket protocol (`vector.chat.v1`)
+
+Connect to `/api/v1/chat` offering two subprotocols: `vector.chat.v1` and `token.<api token>`.
+The token never appears in the URL. Host/Origin are checked by the gateway middleware and the
+token before `accept`; failures close with 1008. The server selects `vector.chat.v1`. Chat is
+disabled in the `preview` profile.
+
+Client → server:
+
+| Frame | Fields |
+|---|---|
+| `chat.send` | `request_id` (`[A-Za-z0-9_-]{8,64}`, unique), `content`, optional `conversation_id`, `project_id`, `title`, `context`, `privacy`, `output_format`, `max_output_tokens` |
+| `chat.cancel` | `request_id` |
+| `ping` | — |
+
+Unknown fields are rejected (`invalid_message`), so a client cannot send a role or forge an
+assistant message.
+
+Server → client (task events carry `request_id`, `task_id`, `conversation_id`):
+
+| Event | Meaning |
+|---|---|
+| `ready` | connection accepted; `max_concurrent` per connection |
+| `task.state` | lifecycle transition with detail |
+| `task.understanding` | the understanding record |
+| `task.context` | the context manifest |
+| `task.route` | an attempt: `decision_id`, provider, model, reason, `fallback` |
+| `chat.delta` | incremental text (`index`, `text`) as the provider produces it |
+| `chat.complete` | stored answer refs, `stop_reason`, usage, verification |
+| `chat.incomplete` | stream failed after output; partial answer stored as incomplete |
+| `chat.blocked` / `chat.clarification` / `chat.failed` | terminal notices with text (AR/EN) |
+| `chat.cancelled` | cancelled by the client or by disconnect |
+| `chat.duplicate` | `request_id` already running or finished; stored outcome replayed |
+| `error` | `invalid_message`, `frame_too_large`, `not_running`, `too_many_requests` |
+| `pong` | reply to `ping` |
+
+Timeouts: `core_stream_idle_timeout_s` between chunks (provider layer), `core_task_timeout_s`
+for the whole task. Disconnecting cancels the connection's running tasks; each is recorded as
+cancelled with its partial text and budget settled.
+
+**Fallback rule.** The Router may switch model only before the first delta. After a delta, a
+provider failure ends the task as `failed` / `stream_incomplete`, the partial text is stored
+with status `incomplete`, and no second model is called.
+
+## Persistence (migration 0004)
+
+- `core_task`: request id (unique → idempotency), state, user/result message ids, routing
+  decision, provider, model, understanding, context manifest, verification, error.
+- `core_task_event`: ordered transitions per task.
+- `usage_record.routing_decision_id`: every provider attempt's usage is linked to its decision.
+- Assistant messages store `kind`, `status` (completed, failed_verification, incomplete,
+  cancelled), `task_id`, `request_id`, `routing_decision_id`, provider, model, stop reason,
+  usage and `generated_by: model`. Rule notices are `system` messages.
+
+## Guardian integration
+
+Every model attempt goes through `ModelClient`, which asks Guardian to authorise
+`model:<provider>` and audits the result. A refusal (or an approval requirement) ends the task
+`blocked` with `guardian_refused`; the Core cannot override it. Privacy, provider restrictions
+and spending are enforced by the Router before Guardian is asked. The Core has no tools and
+executes nothing; tool-use blocks in model output are reported and ignored.
+
+## Verification v0
+
+Checks: `response_received`, `stream_completed`, `stream_consistency`, `valid_utf8`, stated
+constraints (`constraint_max_words`, `_sentences`, `_items`, `format_code`, `format_json`,
+`answer_language`), `proposed_actions_not_executed`, `persistence` (read-back + SHA-256),
+`usage_recorded` and `final_state`. Status is passed / passed_with_warnings / failed; a failed
+check ends the task `failed` (`verification_failed`). **These checks do not establish that an
+answer is correct.**
+
+## Limitations
+
+- No real model has been called; all tests use mock providers (in-process and a mock Ollama
+  HTTP server).
+- Understanding is rules-based and not evaluated on a labelled corpus.
+- No long-term memory, retrieval, tools, planning or reasoning engine.
+- The HUD command bar is not yet wired to this endpoint (Day 6).
