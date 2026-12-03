@@ -159,3 +159,41 @@ class UsageRecord(_Record):
     provider_request_id: str | None = None
     conversation_id: str | None = None
     created_at: datetime
+
+
+class BudgetReservation(_Record):
+    """Money set aside before a model request; settled against reported usage afterwards.
+
+    Amounts are integer micro-USD. ``amount_micros`` is NULL for an ``unknown_price``
+    reservation (only possible when an explicit spending policy allows unknown prices).
+    """
+
+    id: str
+    decision_id: str
+    provider: str
+    model: str
+    kind: Literal["priced", "unknown_price"]
+    amount_micros: int | None = Field(default=None, ge=0)
+    status: Literal["held", "settled", "released"]
+    settled_micros: int | None = Field(default=None, ge=0)
+    overage_micros: int = Field(default=0, ge=0)
+    settle_basis: str | None = None
+    period_day: str
+    period_month: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class RoutingDecisionRecord(_Record):
+    """One routing decision and, once executed, its outcome (attempts, fallbacks, usage)."""
+
+    id: str
+    created_at: datetime
+    dry_run: bool
+    task_category: str
+    status: str
+    selected_provider: str | None = None
+    selected_model: str | None = None
+    reason: str
+    outcome: str  # "dry_run" | "pending" | "succeeded" | "failed" | "refused"
+    detail: dict[str, Any]

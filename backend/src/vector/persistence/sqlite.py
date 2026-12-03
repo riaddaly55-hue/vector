@@ -26,7 +26,15 @@ from vector.kernel.storage import connect
 from vector.persistence.errors import DatabaseCorruptError, PersistenceError
 from vector.persistence.hlc import HybridClock
 from vector.persistence.migrator import MigrationStatus, Migrator
-from vector.persistence.models import Change, Conversation, Message, Project, UsageRecord
+from vector.persistence.models import (
+    BudgetReservation,
+    Change,
+    Conversation,
+    Message,
+    Project,
+    RoutingDecisionRecord,
+    UsageRecord,
+)
 
 AUTO_BACKUPS_KEPT = 5
 _CORRUPT_MARKERS = ("malformed", "not a database", "file is encrypted", "disk image")
@@ -225,6 +233,12 @@ class SqliteChangeLog(_Repo):
         self._clock = clock
 
     def append(self, *, entity: str, entity_id: str, op: str, payload: dict[str, Any]) -> Change:
+        # Several connections (the gateway, the CLI, another process) may write to the same
+        # file with the same device id. Appends run inside the write transaction, so merging
+        # the newest stored stamp first keeps HLCs unique and ordered across all of them.
+        latest = self.c.execute("SELECT max(hlc) FROM change_log").fetchone()[0]
+        if latest:
+            self._clock.observe(str(latest))
         change = Change(
             id=new_id(),
             hlc=self._clock.now(),
@@ -318,6 +332,159 @@ class SqliteUsage(_Repo):
         return [dict(r) for r in rows]
 
 
+class SqliteBudget(_Repo):
+    _COLS = (
+        "id, decision_id, provider, model, kind, amount_micros, status, settled_micros,"
+        " overage_micros, settle_basis, period_day, period_month, created_at, updated_at"
+    )
+
+    def insert(self, r: BudgetReservation) -> None:
+        self.c.execute(
+            f"INSERT INTO budget_reservation ({self._COLS}) VALUES"  # noqa: S608
+            " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                r.id,
+                r.decision_id,
+                r.provider,
+                r.model,
+                r.kind,
+                r.amount_micros,
+                r.status,
+                r.settled_micros,
+                r.overage_micros,
+                r.settle_basis,
+                r.period_day,
+                r.period_month,
+                r.created_at.isoformat(),
+                r.updated_at.isoformat(),
+            ),
+        )
+
+    def get(self, reservation_id: str) -> BudgetReservation | None:
+        row = self.c.execute(
+            f"SELECT {self._COLS} FROM budget_reservation WHERE id = ?",  # noqa: S608
+            (reservation_id,),
+        ).fetchone()
+        return BudgetReservation(**dict(row)) if row else None
+
+    def totals(self, *, day: str, month: str) -> dict[str, int]:
+        # A held reservation counts at its full amount; a settled one at what it really cost
+        # (which may exceed the hold); a released one not at all.
+        charged = (
+            "coalesce(sum(CASE WHEN status = 'held' THEN coalesce(amount_micros, 0)"
+            " WHEN status = 'settled' THEN coalesce(settled_micros, 0) ELSE 0 END), 0)"
+        )
+        unknown = (
+            "coalesce(sum(CASE WHEN kind = 'unknown_price' AND status <> 'released'"
+            " THEN 1 ELSE 0 END), 0)"
+        )
+        held = "coalesce(sum(CASE WHEN status = 'held' THEN 1 ELSE 0 END), 0)"
+        day_row = self.c.execute(
+            f"SELECT {charged}, {unknown}, {held} FROM budget_reservation"  # noqa: S608
+            " WHERE period_day = ?",
+            (day,),
+        ).fetchone()
+        month_row = self.c.execute(
+            f"SELECT {charged}, {unknown}, {held} FROM budget_reservation"  # noqa: S608
+            " WHERE period_month = ?",
+            (month,),
+        ).fetchone()
+        return {
+            "day_micros": int(day_row[0]),
+            "day_unknown_price_requests": int(day_row[1]),
+            "day_held": int(day_row[2]),
+            "month_micros": int(month_row[0]),
+            "month_unknown_price_requests": int(month_row[1]),
+            "month_held": int(month_row[2]),
+        }
+
+    def settle(
+        self,
+        reservation_id: str,
+        *,
+        status: str,
+        settled_micros: int | None,
+        overage_micros: int,
+        basis: str,
+        updated_at: str,
+    ) -> bool:
+        cur = self.c.execute(
+            "UPDATE budget_reservation SET status = ?, settled_micros = ?, overage_micros = ?,"
+            " settle_basis = ?, updated_at = ? WHERE id = ? AND status = 'held'",
+            (status, settled_micros, overage_micros, basis, updated_at, reservation_id),
+        )
+        return cur.rowcount == 1
+
+    def list(self, *, limit: int, offset: int) -> Sequence[BudgetReservation]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM budget_reservation"  # noqa: S608
+            " ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (limit, offset),
+        ).fetchall()
+        return [BudgetReservation(**dict(r)) for r in rows]
+
+
+class SqliteRouting(_Repo):
+    _COLS = (
+        "id, created_at, dry_run, task_category, status, selected_provider, selected_model,"
+        " reason, outcome, detail"
+    )
+
+    @staticmethod
+    def _row(r: sqlite3.Row) -> RoutingDecisionRecord:
+        return RoutingDecisionRecord(
+            **{**dict(r), "dry_run": bool(r["dry_run"]), "detail": json.loads(r["detail"])}
+        )
+
+    def insert(self, d: RoutingDecisionRecord) -> None:
+        self.c.execute(
+            f"INSERT INTO routing_decision ({self._COLS}) VALUES"  # noqa: S608
+            " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                d.id,
+                d.created_at.isoformat(),
+                1 if d.dry_run else 0,
+                d.task_category,
+                d.status,
+                d.selected_provider,
+                d.selected_model,
+                d.reason,
+                d.outcome,
+                _dumps(d.detail),
+            ),
+        )
+
+    def get(self, decision_id: str) -> RoutingDecisionRecord | None:
+        row = self.c.execute(
+            f"SELECT {self._COLS} FROM routing_decision WHERE id = ?",  # noqa: S608
+            (decision_id,),
+        ).fetchone()
+        return self._row(row) if row else None
+
+    def update(self, d: RoutingDecisionRecord) -> None:
+        self.c.execute(
+            "UPDATE routing_decision SET status = ?, selected_provider = ?, selected_model = ?,"
+            " reason = ?, outcome = ?, detail = ? WHERE id = ?",
+            (
+                d.status,
+                d.selected_provider,
+                d.selected_model,
+                d.reason,
+                d.outcome,
+                _dumps(d.detail),
+                d.id,
+            ),
+        )
+
+    def list(self, *, limit: int, offset: int) -> Sequence[RoutingDecisionRecord]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM routing_decision"  # noqa: S608
+            " ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (limit, offset),
+        ).fetchall()
+        return [self._row(r) for r in rows]
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -327,9 +494,13 @@ class SqliteUnitOfWork:
     messages: SqliteMessages = field(init=False)
     changes: SqliteChangeLog = field(init=False)
     usage: SqliteUsage = field(init=False)
+    budget: SqliteBudget = field(init=False)
+    routing: SqliteRouting = field(init=False)
 
     def __post_init__(self) -> None:
         self.usage = SqliteUsage(self.conn)
+        self.budget = SqliteBudget(self.conn)
+        self.routing = SqliteRouting(self.conn)
         self.projects = SqliteProjects(self.conn)
         self.conversations = SqliteConversations(self.conn)
         self.messages = SqliteMessages(self.conn)

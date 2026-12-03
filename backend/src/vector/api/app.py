@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from vector import __version__
 from vector.api import data
 from vector.api import models as model_routes
+from vector.api import routing as routing_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
 from vector.guardian import (
@@ -45,6 +46,7 @@ from vector.providers import (
     PersistentUsageSink,
     ProviderRegistry,
 )
+from vector.router import LocalityConfig, ModelRouter, RoutingPolicy
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +67,7 @@ class AppContext:
     db: Database
     conversations: ConversationService
     models: ModelClient
+    router: ModelRouter
 
     def close(self) -> None:
         self.db.close()
@@ -121,6 +124,13 @@ def build_context(settings: Settings) -> AppContext:
     )
     # Opens (creating if needed) and migrates; a pre-migration backup is taken automatically.
     db = Database.open(settings.data_dir / DB_FILENAME)
+    # Builds adapters for configured providers only; no network call happens here.
+    models = ModelClient(
+        ProviderRegistry.from_settings(settings),
+        ModelCatalog.load(local_path=settings.data_dir / "models.local.yaml"),
+        authorize=guardian_authorizer(guardian),
+        usage_sink=PersistentUsageSink(db),
+    )
     return AppContext(
         settings=settings,
         bus=bus,
@@ -131,12 +141,12 @@ def build_context(settings: Settings) -> AppContext:
         metrics=MetricsSampler(),
         db=db,
         conversations=ConversationService(db, bus),
-        # Builds adapters for configured providers only; no network call happens here.
-        models=ModelClient(
-            ProviderRegistry.from_settings(settings),
-            ModelCatalog.load(),
-            authorize=guardian_authorizer(guardian),
-            usage_sink=PersistentUsageSink(db),
+        models=models,
+        router=ModelRouter(
+            client=models,
+            store=db,
+            policy=RoutingPolicy.from_settings(settings, detect(settings.data_dir)),
+            locality=LocalityConfig.from_settings(settings),
         ),
     )
 
@@ -185,6 +195,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
 
     data.install_error_handlers(app)
     model_routes.install_error_handlers(app)
+    routing_routes.install_error_handlers(app)
 
     public = APIRouter(prefix=API)
     private = APIRouter(prefix=API, dependencies=[Depends(require_token)])
@@ -282,6 +293,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(private)
     app.include_router(data.build_router(API, [Depends(require_token)]))
     app.include_router(model_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(routing_routes.build_router(API, [Depends(require_token)]))
 
     dist = settings.frontend_dist or _default_dist()
     if dist is not None and (dist / "index.html").is_file():

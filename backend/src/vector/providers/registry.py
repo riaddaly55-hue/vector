@@ -109,6 +109,11 @@ class ProviderRegistry:
         with self._lock:
             return sorted(self._providers)
 
+    def last_health(self, provider_id: str) -> HealthStatus | None:
+        """The result of the last explicit health check (no network call)."""
+        with self._lock:
+            return self._health.get(provider_id)
+
     async def check(self, provider_id: str) -> HealthStatus:
         status = await self.get(provider_id).health()
         with self._lock:

@@ -10,7 +10,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from vector.providers.capabilities import CapabilityClaim, Role
 
 StopReason = Literal["end_turn", "max_tokens", "stop_sequence", "refusal", "tool_use", "other"]
 
@@ -80,6 +82,7 @@ class Pricing(_Frozen):
     currency: Literal["USD"] = "USD"
     source: str = Field(min_length=8)
     as_of: date
+    conditions: str | None = Field(default=None, max_length=500)  # e.g. "prompts <= 200K"
 
 
 class ModelInfo(_Frozen):
@@ -95,6 +98,18 @@ class ModelInfo(_Frozen):
     source: Literal["catalog", "discovered"] = "catalog"
     details: dict[str, str] = Field(default_factory=dict)
     pricing: Pricing | None = None
+    capabilities: tuple[CapabilityClaim, ...] = ()
+
+    @field_validator("capabilities")
+    @classmethod
+    def _one_claim_per_role(cls, value: tuple[CapabilityClaim, ...]) -> tuple[CapabilityClaim, ...]:
+        roles = [c.role for c in value]
+        if len(roles) != len(set(roles)):
+            raise ValueError("a model may declare each role once")
+        return value
+
+    def claim(self, role: Role) -> CapabilityClaim | None:
+        return next((c for c in self.capabilities if c.role is role), None)
 
 
 HealthState = Literal["available", "unavailable", "error", "unconfigured", "unknown"]

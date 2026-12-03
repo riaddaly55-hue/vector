@@ -86,7 +86,8 @@ provider** (`NULL` = not reported, never 0), `usage_source`, duration, timestamp
 request id, optional conversation id.
 
 Cost is separate: `cost_status` is `unknown` unless `config/models.yaml` has a `pricing`
-entry for that model **with the official source URL and the date it was read**. The shipped
+entry for that model **with the official source URL and the date it was read**. The Model
+Router enforces budgets from these prices before every request (see [router.md](router.md)). The shipped
 catalog has no prices, so every cost is currently `unknown`. Prices are never guessed.
 
 ## Tool calls

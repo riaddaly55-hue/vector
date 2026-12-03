@@ -99,9 +99,10 @@ capabilities:
 - id: router.registry
   name: Model registry
   phase: 4
-  maturity: M2
-  notes: Model catalog exists (config/models.yaml + discovered models, capability metadata,
-    sourced-pricing slot). Router-facing model registry (models.yaml roles/tiers) not built.
+  maturity: M3
+  notes: Catalog with evidenced role declarations (vendor_documented / user_declared;
+    nothing inferred from names), owner overrides in models.local.yaml, discovered models,
+    sourced-pricing slot (no prices shipped). Levels are maintainer judgements, not evals.
 - id: router.providers
   name: Provider adapters (Anthropic, Ollama, OpenAI-compatible)
   phase: 4
@@ -116,8 +117,10 @@ capabilities:
 - id: router.routing
   name: Routing, fallback, budget caps
   phase: 4
-  maturity: M1
-  notes: Not started. The usage ledger it will enforce budgets from exists (router.providers).
+  maturity: M3
+  notes: ADR-0017. Deterministic rules engine, fallback that keeps requirements and privacy,
+    atomic budget reservations + reconciliation, decision log and API. Verified offline with
+    fake providers only; no real model routed (no sourced prices, paid spending off, no key).
 - id: memory.short_long
   name: Short/long-term & project memory
   phase: 5

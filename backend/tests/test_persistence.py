@@ -454,3 +454,22 @@ def test_hlc_observe_moves_past_remote() -> None:
     assert decode(clock.now())[:2] == (5_000, 5)
     with pytest.raises(ValueError):
         HybridClock("bad-id")
+
+
+def test_change_log_stamps_stay_unique_across_connections(tmp_path: Path) -> None:
+    # Two handles on one file (e.g. gateway + CLI) share a device id; their op-log stamps
+    # must never collide and must keep increasing in commit order.
+    path = tmp_path / "two.db"
+    first, second = Database.open(path), Database.open(path)
+    try:
+        stamps = []
+        for i in range(50):
+            db = first if i % 2 else second
+            with db.transaction() as uow:
+                stamps.append(
+                    uow.changes.append(entity="t", entity_id=str(i), op="insert", payload={}).hlc
+                )
+        assert len(set(stamps)) == 50 and stamps == sorted(stamps)
+    finally:
+        first.close()
+        second.close()

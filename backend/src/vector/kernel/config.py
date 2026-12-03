@@ -105,9 +105,27 @@ class Settings(BaseSettings):
     # Resource governance (Chromebook-first defaults).
     max_heavy_jobs: int = Field(default=1, ge=1, le=64)
 
-    # Cost governance — enforced by the Model Router (Phase 04).
+    # Cost governance — enforced by the Model Router before every request (ADR-0017).
+    # Paid spending is OFF until the owner turns it on; budgets only matter once it is.
+    paid_spending_enabled: bool = False
     budget_monthly_usd: float = Field(default=30.0, ge=0)
     budget_daily_usd: float = Field(default=2.0, ge=0)
+    budget_per_request_usd: float = Field(default=0.25, ge=0)
+    max_output_tokens_cap: int = Field(default=8192, ge=1, le=200_000)
+    # A model without a sourced price is never treated as free. "block" (default) refuses
+    # it; "allow" needs paid spending on AND a daily request quota for such requests.
+    unknown_pricing_policy: Literal["block", "allow"] = "block"
+    unknown_pricing_daily_requests: int = Field(default=0, ge=0, le=10_000)
+
+    # Model Router preferences. Personal data only leaves the machine for providers listed
+    # in router_personal_providers (default: none, so personal data stays local).
+    router_preferred_providers: list[str] = Field(default_factory=list)
+    router_personal_providers: list[str] = Field(default_factory=list)
+    router_excluded_models: list[str] = Field(default_factory=list)  # "provider/model"
+    router_failure_ttl_s: int = Field(default=120, ge=0, le=3600)
+    # Local inference: largest local model (billions of parameters) the router may pick.
+    # None -> derived from detected hardware (0 when local inference is not feasible).
+    local_model_max_params_b: float | None = Field(default=None, ge=0, le=1000)
 
     # Guardian file-system scopes. Empty -> <data_dir>/workspace.
     workspace_roots: list[Path] = Field(default_factory=list)
@@ -125,6 +143,9 @@ class Settings(BaseSettings):
     openai_compat_base_url: str | None = None  # e.g. https://openrouter.ai/api/v1
     ollama_enabled: bool = False  # optional local provider; models are never auto-launched
     ollama_base_url: str = "http://127.0.0.1:11434"
+    # An OpenAI-compatible endpoint is only treated as local (free, private) when the owner
+    # says so AND its URL is a loopback address. It is never assumed.
+    openai_compat_is_local: bool = False
     provider_timeout_s: float = Field(default=120.0, ge=1.0, le=900.0)
     provider_max_retries: int = Field(default=2, ge=0, le=5)
 
@@ -182,6 +203,18 @@ class Settings(BaseSettings):
             )
         if self.budget_daily_usd > self.budget_monthly_usd:
             raise ValueError("budget_daily_usd cannot exceed budget_monthly_usd")
+        if self.budget_per_request_usd > self.budget_daily_usd:
+            raise ValueError("budget_per_request_usd cannot exceed budget_daily_usd")
+        if self.unknown_pricing_policy == "allow" and self.unknown_pricing_daily_requests < 1:
+            raise ValueError(
+                "unknown_pricing_policy=allow needs unknown_pricing_daily_requests >= 1"
+            )
+        if self.openai_compat_is_local:
+            from urllib.parse import urlsplit
+
+            host = urlsplit(self.openai_compat_base_url or "").hostname or ""
+            if not _is_loopback(host):
+                raise ValueError("openai_compat_is_local requires a loopback base URL")
         return self
 
     # ---- derived values -------------------------------------------------

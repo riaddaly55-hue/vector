@@ -131,17 +131,22 @@ class OllamaProvider(HTTPProvider):
                 continue
             raw_details = item.get("details")
             details: dict[str, Any] = raw_details if isinstance(raw_details, dict) else {}
+            info = {
+                k: str(details[k])
+                for k in ("family", "parameter_size", "quantization_level")
+                if details.get(k)
+            }
+            # Ollama can proxy hosted ("cloud") models; those are not local inference.
+            remote = item.get("remote_host") or item.get("remote_model")
+            if remote:
+                info["remote"] = str(remote)[:200]
             models.append(
                 ModelInfo(
                     provider=self.id,
                     id=str(item["name"]),
-                    local=True,
+                    local=not remote,
                     source="discovered",
-                    details={
-                        k: str(details[k])
-                        for k in ("family", "parameter_size", "quantization_level")
-                        if details.get(k)
-                    },
+                    details=info,
                 )
             )
         return models

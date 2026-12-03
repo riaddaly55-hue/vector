@@ -10,7 +10,15 @@ from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
-from vector.persistence.models import Change, Conversation, Message, Project, UsageRecord
+from vector.persistence.models import (
+    BudgetReservation,
+    Change,
+    Conversation,
+    Message,
+    Project,
+    RoutingDecisionRecord,
+    UsageRecord,
+)
 
 
 class ProjectRepository(Protocol):
@@ -51,6 +59,30 @@ class UsageRepository(Protocol):
     def summary(self, *, since: str | None) -> Sequence[dict[str, Any]]: ...
 
 
+class BudgetRepository(Protocol):
+    def insert(self, reservation: BudgetReservation) -> None: ...
+    def get(self, reservation_id: str) -> BudgetReservation | None: ...
+    def totals(self, *, day: str, month: str) -> dict[str, int]: ...
+    def settle(
+        self,
+        reservation_id: str,
+        *,
+        status: str,
+        settled_micros: int | None,
+        overage_micros: int,
+        basis: str,
+        updated_at: str,
+    ) -> bool: ...
+    def list(self, *, limit: int, offset: int) -> Sequence[BudgetReservation]: ...
+
+
+class RoutingDecisionRepository(Protocol):
+    def insert(self, record: RoutingDecisionRecord) -> None: ...
+    def get(self, decision_id: str) -> RoutingDecisionRecord | None: ...
+    def update(self, record: RoutingDecisionRecord) -> None: ...
+    def list(self, *, limit: int, offset: int) -> Sequence[RoutingDecisionRecord]: ...
+
+
 class UnitOfWork(Protocol):
     """One atomic transaction. Every mutation and its op-log entry commit together."""
 
@@ -64,6 +96,10 @@ class UnitOfWork(Protocol):
     def changes(self) -> ChangeLogRepository: ...
     @property
     def usage(self) -> UsageRepository: ...
+    @property
+    def budget(self) -> BudgetRepository: ...
+    @property
+    def routing(self) -> RoutingDecisionRepository: ...
 
 
 class Store(Protocol):

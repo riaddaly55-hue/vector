@@ -1,36 +1,24 @@
 # Static model metadata (the "model catalog"). It describes models; it does not choose them -
-# choosing is the Model Router's job (Phase 04). Discovered models (Ollama tags, provider
-# model lists) are merged in at runtime and are not stored here.
+# that is the Model Router's job. Discovered models (Ollama tags, provider model lists) are
+# merged in at runtime; the owner's own declarations live in <data_dir>/models.local.yaml.
+#
+# capabilities: a model has a role ONLY if it declares it here with evidence. Nothing is
+# inferred from model names. Levels: 1 basic, 2 standard, 3 advanced. The levels below were
+# set by V.E.C.T.O.R. maintainers from the vendor's own wording (quoted); they are not
+# benchmark results. Roles the vendor does not state (e.g. math_science) are not declared.
 #
 # pricing: leave null unless copied from the provider's official price list, with the exact
-# source URL and the date it was read. A null price makes every cost "unknown"; V.E.C.T.O.R.
-# never fills in or guesses prices. Limits below are from Anthropic's model documentation
-# (read 2026-12-03) and can be refreshed from the Models API with a configured key.
+# source URL, the date it was read and any conditions. A null price is "unknown", which the
+# budget policy blocks by default. V.E.C.T.O.R. never fills in or guesses prices.
+
+x-overview: &overview
+  kind: vendor_documented
+  source: https://platform.claude.com/docs/en/about-claude/models/overview
+  verified_on: 2026-12-03
+x-all-models: &all_models "All current models support text and image input, text output, multilingual capabilities, vision, and tool use."
+x-level-note: &level_note level set by maintainers from the quoted vendor wording; not benchmarked
+
 models:
-- provider: anthropic
-  id: claude-opus-5-5
-  display_name: Claude Opus 5.5
-  context_window: 1000000
-  max_output_tokens: 128000
-  vision: true
-  tools: true
-  pricing: null
-- provider: anthropic
-  id: claude-sonnet-5-5
-  display_name: Claude Sonnet 5.5
-  context_window: 1000000
-  max_output_tokens: 128000
-  vision: true
-  tools: true
-  pricing: null
-- provider: anthropic
-  id: claude-haiku-5-5
-  display_name: Claude Haiku 5.5
-  context_window: 1000000
-  max_output_tokens: 128000
-  vision: true
-  tools: true
-  pricing: null
 - provider: anthropic
   id: claude-fable-5-2
   display_name: Claude Fable 5.2
@@ -39,3 +27,67 @@ models:
   vision: true
   tools: true
   pricing: null
+  capabilities:
+  - role: reasoning_advanced
+    level: 3
+    evidence: {<<: *overview, quote: "For demanding reasoning and long-horizon agentic work", note: *level_note}
+  - role: general
+    level: 3
+    evidence: {<<: *overview, quote: "For demanding reasoning and long-horizon agentic work", note: *level_note}
+  - role: vision
+    level: 2
+    evidence: {<<: *overview, quote: *all_models, note: *level_note}
+- provider: anthropic
+  id: claude-opus-5-5
+  display_name: Claude Opus 5.5
+  context_window: 1000000
+  max_output_tokens: 128000
+  vision: true
+  tools: true
+  pricing: null
+  capabilities:
+  - role: programming
+    level: 3
+    evidence: {<<: *overview, quote: "For long-running agentic coding and knowledge work", note: *level_note}
+  - role: general
+    level: 3
+    evidence: {<<: *overview, quote: "For long-running agentic coding and knowledge work", note: *level_note}
+  - role: vision
+    level: 2
+    evidence: {<<: *overview, quote: *all_models, note: *level_note}
+- provider: anthropic
+  id: claude-sonnet-5-5
+  display_name: Claude Sonnet 5.5
+  context_window: 1000000
+  max_output_tokens: 128000
+  vision: true
+  tools: true
+  pricing: null
+  capabilities:
+  - role: general
+    level: 2
+    evidence: {<<: *overview, quote: "The best combination of speed and intelligence", note: *level_note}
+  - role: fast
+    level: 2
+    evidence: {<<: *overview, quote: "Comparative latency: Fast", note: *level_note}
+  - role: vision
+    level: 2
+    evidence: {<<: *overview, quote: *all_models, note: *level_note}
+- provider: anthropic
+  id: claude-haiku-5-5
+  display_name: Claude Haiku 5.5
+  context_window: 1000000
+  max_output_tokens: 128000
+  vision: true
+  tools: true
+  pricing: null
+  capabilities:
+  - role: fast
+    level: 3
+    evidence: {<<: *overview, quote: "Comparative latency: Fastest", note: *level_note}
+  - role: general
+    level: 1
+    evidence: {<<: *overview, quote: "For high-volume, latency-sensitive tasks such as classification, extraction, and routing", note: *level_note}
+  - role: vision
+    level: 2
+    evidence: {<<: *overview, quote: *all_models, note: *level_note}
