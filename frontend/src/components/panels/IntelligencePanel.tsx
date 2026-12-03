@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
+import { STILL_TIME } from "../../render/canonical";
 import type { CoreState } from "../core/EnergyCore";
 import { MoreButton, Panel } from "./Panel";
 
@@ -32,8 +33,8 @@ function Waveform({ state }: { state: CoreState }) {
     let raf = 0;
     let t0 = performance.now();
     const draw = (now: number) => {
-      const t = ((now - t0) / 1000) * (reduce ? 0.1 : 1);
-      amp.current += (target.current - amp.current) * 0.05;
+      const t = STILL_TIME ?? ((now - t0) / 1000) * (reduce ? 0.1 : 1);
+      amp.current = STILL_TIME === null ? amp.current + (target.current - amp.current) * 0.05 : target.current;
       ctx.clearRect(0, 0, W, H);
       const mid = H / 2;
       // Envelope measured on the reference: a tall central lobe (±13.5 px), smaller side lobes

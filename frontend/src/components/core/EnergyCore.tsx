@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n/I18n";
+import { STILL_TIME } from "../../render/canonical";
 import type { CoreRenderer, QualityTier } from "./coreRenderer";
 
 export type CoreState =
@@ -122,7 +123,7 @@ export function EnergyCore({ state, tier = "balanced" }: Props) {
       .then(({ createCoreRenderer }) => {
         if (cancelled) return;
         const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-        const r = createCoreRenderer(canvas, { tier, reducedMotion });
+        const r = createCoreRenderer(canvas, { tier, reducedMotion, still: STILL_TIME ?? undefined });
         rendererRef.current = r;
         r.setState(stateRef.current);
         // The canvas covers the whole 1600×900 stage; the stage itself is CSS-scaled, so the

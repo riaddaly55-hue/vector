@@ -1,0 +1,121 @@
+// Deterministic capture of the REAL production build (frontend/dist) in its canonical reference state.
+//
+//   node scripts/visual_qa/canonical.cjs <out.png> [options]
+//     --fixture <file>    QA fixture in scripts/visual_qa/fixtures (default reference-dashboard.json)
+//     --size 1600x900     viewport in CSS px (default 1600x900)
+//     --dpr 1             device scale factor (default 1)
+//     --lang en|ar        UI language (default en)
+//     --still 0           animation phase in seconds, frozen through the app's ?still= canonical mode
+//                         (default 0 = the fitted rest pose); "live" leaves the animation running
+//     --advance 100       ms of fake time to run after load (default 100)
+//     --screen <id>       open a secondary screen through its real entry point (see SCREEN_ENTRY)
+//     --state <s>         core state pushed over the mocked event stream (default from fixture)
+//     --tier <t>          override the recommended HUD tier in the fixture (static|low|balanced|ultra)
+//
+// What makes it deterministic:
+//   * API responses and WebSocket events come from the fixture through Playwright interception; the
+//     fixture data never ships with the app, and the app code is unchanged.
+//   * The app's ?still=<t> canonical mode freezes the Energy Core and waveform at animation time t
+//     (it changes rendering only). Date, timers and requestAnimationFrame are faked (Playwright
+//     clock), so the clock text and polling are identical on every run.
+//   * Fixed viewport, device scale, timezone, locale, colour scheme and the same Chromium/SwiftShader.
+const { chromium } = require("playwright");
+const fs = require("fs");
+const http = require("http");
+const path = require("path");
+
+const args = process.argv.slice(2);
+const out = args[0];
+const opt = (name, def) => {
+  const i = args.indexOf(`--${name}`);
+  return i > 0 ? args[i + 1] : def;
+};
+const root = path.resolve(__dirname, "../..");
+const fixtureDir = path.join(__dirname, "fixtures");
+const fixture = JSON.parse(fs.readFileSync(path.join(fixtureDir, opt("fixture", "reference-dashboard.json")), "utf8"));
+const [W, H] = opt("size", "1600x900").split("x").map(Number);
+const DPR = Number(opt("dpr", "1"));
+const LANG = opt("lang", "en");
+const ADVANCE = Number(opt("advance", "100"));
+const STILL = opt("still", "0");
+const SCREEN = opt("screen", "");
+const STATE = opt("state", "");
+const TIER = opt("tier", "");
+const dist = path.join(root, "frontend", "dist");
+
+const resolveBody = (v) => (typeof v === "string" && v.startsWith("@") ? JSON.parse(fs.readFileSync(path.join(fixtureDir, v.slice(1)), "utf8")) : v);
+const routes = Object.fromEntries(Object.entries(fixture.routes).map(([k, v]) => [k, resolveBody(v)]));
+if (TIER && routes["/system/status"]) routes["/system/status"].hardware.recommended_hud_tier = TIER;
+const events = STATE ? fixture.events.map((e) => (e.topic === "core.state" ? { ...e, payload: { state: STATE } } : e)) : fixture.events;
+
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff": "font/woff", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg" };
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, "http://x");
+  let file = path.join(dist, decodeURIComponent(url.pathname));
+  if (!file.startsWith(dist) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, "index.html");
+  res.writeHead(200, { "Content-Type": MIME[path.extname(file)] ?? "application/octet-stream" });
+  fs.createReadStream(file).pipe(res);
+});
+
+(async () => {
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--font-render-hinting=none"] });
+  const context = await browser.newContext({
+    viewport: { width: W, height: H },
+    deviceScaleFactor: DPR,
+    timezoneId: fixture.timezone,
+    locale: LANG === "ar" ? "ar" : "en-US",
+    colorScheme: "dark",
+    reducedMotion: "no-preference",
+  });
+  // Install slightly before the fixture time, then pause exactly on it: time only moves on runFor().
+  const t0 = new Date(fixture.clock);
+  await context.clock.install({ time: new Date(t0.getTime() - 1000) });
+  await context.clock.pauseAt(t0);
+  await context.addInitScript((lang) => localStorage.setItem("vector.lang", lang), LANG);
+  if (process.env.QA_DEBUG) {
+    await context.addInitScript(() => {
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => raf((t) => { window.__qaFrames = (window.__qaFrames ?? 0) + 1; cb(t); });
+    });
+  }
+  await context.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    const p = url.pathname.replace(/^\/api\/v1/, "");
+    if (route.request().method() === "POST") return route.fulfill({ json: { status: "approved" } });
+    if (p in routes) return route.fulfill({ json: routes[p] });
+    return route.fulfill({ status: 404, json: { detail: "not in QA fixture" } });
+  });
+  await context.routeWebSocket(/\/api\/v1\/events/, (ws) => {
+    ws.onMessage(() => undefined);
+    for (const e of events) ws.send(JSON.stringify(e));
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && !/GPU stall|ReadPixels/.test(m.text()) && errors.push(m.text()));
+  await page.goto(`${base}/${STILL === "live" ? "" : `?still=${STILL}`}#token=${fixture.token}`);
+  await page.waitForSelector("[data-testid=core-load]", { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelector(".vx-core-box")?.getAttribute("data-renderer") !== "pending", null, { timeout: 30000 });
+  await page.evaluate(() => document.fonts.ready);
+  if (SCREEN) {
+    await page.evaluate((id) => window.dispatchEvent(new CustomEvent("vector:open-screen", { detail: id })), SCREEN);
+  }
+  // Let ResizeObservers / layout settle while fake time is paused, so every animation loop has
+  // (re)started at exactly the fixture time before it is advanced.
+  await page.waitForTimeout(800);
+  const before = await page.evaluate(() => ({ now: performance.now(), frames: window.__qaFrames ?? 0 }));
+  await page.clock.runFor(ADVANCE);
+  const after = await page.evaluate(() => ({ now: performance.now(), frames: window.__qaFrames ?? 0 }));
+  if (process.env.QA_DEBUG) console.error(JSON.stringify({ before, after }));
+  await page.waitForTimeout(1300); // CSS transitions run on real time
+  await page.screenshot({ path: out });
+  const renderer = await page.evaluate(() => document.querySelector(".vx-core-box")?.getAttribute("data-renderer"));
+  console.log(JSON.stringify({ out, size: `${W}x${H}`, dpr: DPR, lang: LANG, still: STILL, screen: SCREEN || null, renderer, errors }));
+  await browser.close();
+  server.close();
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

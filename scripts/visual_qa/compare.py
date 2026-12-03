@@ -1,126 +1,221 @@
-"""Compare a HUD screenshot with the reference at 1600x900.
+"""Compare a live screenshot with its reference image (dashboard, design-sheet tile or close-up).
 
-Outputs side-by-side, 50 % overlay and diff heat-map images plus a JSON report with
-per-region mean absolute error (0-255, lower is better) and a gradient-structure
-similarity (0-1, higher is better) that is less sensitive to small colour shifts.
+    python3 scripts/visual_qa/compare.py <reference> <live> <out-prefix> [region-spec.json]
 
-Energy Core split: "core_geometry" = gradient-structure inside the orb disc (where folds,
-cusps and edges sit); "core_material" = blurred luminance correlation (light distribution),
-brightness ratio, contrast ratio and fine-detail ratio (stipple / sparkle energy, 1.0 = same).
+The region spec (default regions/dashboard.json; "-" for none) lists boxes in reference pixels.
+Without a spec the whole image is one region. The live image must have the reference size; it is resized
+(and a warning is printed) only when it does not.
 
-Grouped results: "core" (orb disc), "pedestal", "lighting" (every stage pixel outside the
-panels, orb and pedestal: beams, haze, floor, reflections) and "layout" (area-weighted over
-the panel regions). Also writes a core close-up strip: reference | live | overlay | heat-map.
+Per region: MAE (0-255, lower is better), SSIM (luma, 11-tap Gaussian window, standard
+constants; 1 = identical), edge F1 (edges = non-maximum-suppressed luma gradients above a fixed
+threshold; a live edge matches if a reference edge lies within 2 px and vice versa; 1 = same edge
+set) and gradient-structure correlation (blurred gradient magnitude, 0-1, the Round-2 metric that
+is kept so results stay comparable with earlier reports).
+
+Groups (dashboard spec): layout (area-weighted panels), panels, typography (text boxes), icons,
+navigation (rail + dock), command bar, background, environment lighting (beams + floor),
+pedestal, and the Energy Core split into core_geometry (structure, SSIM, edges in the orb disc),
+core_material (luma correlation, brightness / contrast / fine-detail ratios, 1.0 = same) and
+core_lighting (low-frequency light distribution inside the disc and in the halo ring around it).
+
+None of these numbers is a "percentage of pixel-perfect": each one measures only what is stated.
+
+Writes <prefix>-side.png, -overlay.png (50 %), -diff.png (heat-map with region boxes),
+-edges.png (reference edges red, live green, coincident yellow), -ssim.png (dark = dissimilar),
+-core.png (orb close-up strip, dashboard only) and -report.json.
 """
-import json, sys
+import json, os, sys
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
-REGIONS = {
-    "top_bar": (100, 10, 1600, 66),
-    "rail": (20, 110, 160, 620),
-    "system": (167, 119, 502, 285),
-    "activity": (167, 307, 502, 438),
-    "modules": (167, 459, 502, 647),
-    "energy_core": (560, 130, 1080, 620),
-    "pedestal": (500, 620, 1120, 700),
-    "intelligence": (1152, 119, 1557, 255),
-    "tasks": (1152, 272, 1557, 450),
-    "knowledge_graph": (1152, 467, 1562, 650),
-    "command_bar": (360, 700, 1255, 786),
-    "dock": (240, 825, 1460, 880),
-}
+HERE = os.path.dirname(os.path.abspath(__file__))
 
-def load(p):
-    return np.asarray(Image.open(p).convert("RGB").resize((1600, 900), Image.LANCZOS)).astype(np.float32)
+def load(p, size=None):
+    im = Image.open(p).convert("RGB")
+    if size and im.size != tuple(size):
+        print(f"warning: {p} is {im.size}, resized to {tuple(size)}", file=sys.stderr)
+        im = im.resize(tuple(size), Image.LANCZOS)
+    return np.asarray(im).astype(np.float32)
+
+def luma(a):
+    return a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114
+
+def conv1(a, w, axis):
+    r = len(w) // 2
+    pad = [(0, 0)] * a.ndim; pad[axis] = (r, r)
+    p = np.pad(a, pad, mode="reflect")
+    n = a.shape[axis]
+    return sum(wi * np.take(p, np.arange(i, i + n), axis=axis) for i, wi in enumerate(w))
+
+GAUSS = np.exp(-0.5 * (np.arange(-5, 6) / 1.5) ** 2); GAUSS /= GAUSS.sum()
+
+def gblur(a):
+    return conv1(conv1(a, GAUSS, 0), GAUSS, 1)
+
+def ssim_map(a, b):
+    c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
+    ma, mb = gblur(a), gblur(b)
+    va, vb, cov = gblur(a * a) - ma * ma, gblur(b * b) - mb * mb, gblur(a * b) - ma * mb
+    return ((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma * ma + mb * mb + c1) * (va + vb + c2))
 
 def grad(g):
     gx = np.zeros_like(g); gy = np.zeros_like(g)
     gx[:, 1:-1] = g[:, 2:] - g[:, :-2]
     gy[1:-1, :] = g[2:, :] - g[:-2, :]
-    return np.hypot(gx, gy)
+    return gx, gy
 
-def blur(a, k=3):
+def box(a, k=3):
     out = a.copy()
     for _ in range(k):
         out = (out + np.roll(out, 1, 0) + np.roll(out, -1, 0) + np.roll(out, 1, 1) + np.roll(out, -1, 1)) / 5
     return out
 
-def structure(a, b):
-    ga = blur(grad(a.mean(2))); gb = blur(grad(b.mean(2)))
-    ga -= ga.mean(); gb -= gb.mean()
-    d = np.sqrt((ga * ga).sum() * (gb * gb).sum())
-    return float((ga * gb).sum() / d) if d > 0 else 0.0
+def edges(g, thr=18.0):
+    """Thin edges: gradient magnitude above thr that is a local maximum across the edge."""
+    gx, gy = grad(conv1(conv1(g, [0.25, 0.5, 0.25], 0), [0.25, 0.5, 0.25], 1))
+    m = np.hypot(gx, gy)
+    ang = (np.round(np.arctan2(gy, gx) / (np.pi / 4)) % 4).astype(int)
+    keep = np.zeros_like(m, bool)
+    for d, (dy, dx) in enumerate([(0, 1), (1, 1), (1, 0), (1, -1)]):
+        n1 = np.roll(m, (dy, dx), (0, 1)); n2 = np.roll(m, (-dy, -dx), (0, 1))
+        keep |= (ang == d) & (m >= n1) & (m >= n2)
+    return keep & (m > thr)
 
-ORB = (816, 378, 222)
-CORE_WINDOW = (586, 148, 1046, 608)
-LAYOUT = ["top_bar", "rail", "system", "activity", "modules", "intelligence", "tasks", "knowledge_graph", "command_bar", "dock"]
+def dilate(e, r=2):
+    out = e.copy()
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            if dy * dy + dx * dx <= r * r:
+                out |= np.roll(e, (dy, dx), (0, 1))
+    return out
 
-def masks():
-    yy, xx = np.mgrid[0:900, 0:1600]
-    core = np.hypot(xx - ORB[0], yy - ORB[1]) < ORB[2]
-    x0, y0, x1, y1 = REGIONS["pedestal"]
-    ped = (xx >= x0) & (xx < x1) & (yy >= y0) & (yy < y1)
-    panels = np.zeros_like(core)
-    for k in LAYOUT:
-        x0, y0, x1, y1 = REGIONS[k]
-        panels |= (xx >= x0) & (xx < x1) & (yy >= y0) & (yy < y1)
-    return {"core": core, "pedestal": ped, "lighting": ~(core | ped | panels)}
+class Pair:
+    def __init__(self, ref, shot):
+        self.ref, self.shot = ref, shot
+        self.la, self.lb = luma(ref), luma(shot)
+        self.ssim = ssim_map(self.la, self.lb)
+        self.ea, self.eb = edges(self.la), edges(self.lb)
+        self.da, self.db = dilate(self.ea), dilate(self.eb)
+        ga, gb = grad(self.la), grad(self.lb)
+        self.sa, self.sb = box(np.hypot(*ga)), box(np.hypot(*gb))
+        self.diff = np.abs(ref - shot).mean(2)
 
-def masked(ref, shot, m):
-    ga = blur(grad(ref.mean(2)))[m]; gb = blur(grad(shot.mean(2)))[m]
-    ga = ga - ga.mean(); gb = gb - gb.mean()
-    d = np.sqrt((ga * ga).sum() * (gb * gb).sum())
-    return {"mae": round(float(np.abs(ref - shot).mean(2)[m].mean()), 2),
-            "structure": round(float((ga * gb).sum() / d) if d > 0 else 0.0, 3),
-            "mean_luma_ref": round(float(ref.mean(2)[m].mean()), 1), "mean_luma_shot": round(float(shot.mean(2)[m].mean()), 1)}
+    def metrics(self, m):
+        if not m.any():
+            return None
+        x, y = self.sa[m] - self.sa[m].mean(), self.sb[m] - self.sb[m].mean()
+        d = np.sqrt((x * x).sum() * (y * y).sum())
+        na, nb = int(self.ea[m].sum()), int(self.eb[m].sum())
+        prec = float((self.eb & self.da)[m].sum() / nb) if nb else 0.0
+        rec = float((self.ea & self.db)[m].sum() / na) if na else 0.0
+        return {
+            "mae": round(float(self.diff[m].mean()), 2),
+            "ssim": round(float(self.ssim[m].mean()), 3),
+            "edge_f1": round(2 * prec * rec / (prec + rec), 3) if prec + rec else 0.0,
+            "edge_precision": round(prec, 3), "edge_recall": round(rec, 3),
+            "structure": round(float((x * y).sum() / d) if d > 0 else 0.0, 3),
+            "luma_ref": round(float(self.la[m].mean()), 1), "luma_live": round(float(self.lb[m].mean()), 1),
+        }
 
-def core_split(ref, shot, m):
-    a, b = ref.mean(2), shot.mean(2)
-    ba, bb = blur(a, 2), blur(b, 2)
-    x, y = ba[m] - ba[m].mean(), bb[m] - bb[m].mean()
-    luma_corr = float((x * y).sum() / np.sqrt((x * x).sum() * (y * y).sum()))
-    fine = lambda g: float(np.abs(g - blur(g, 1))[m].mean())
-    return {
-        "core_geometry": {"structure": masked(ref, shot, m)["structure"]},
+def rect_mask(shape, boxes):
+    m = np.zeros(shape, bool)
+    for x0, y0, x1, y1 in boxes:
+        m[max(0, y0):y1, max(0, x0):x1] = True
+    return m
+
+def corr(a, b):
+    x, y = a - a.mean(), b - b.mean()
+    d = np.sqrt((x * x).sum() * (y * y).sum())
+    return round(float((x * y).sum() / d), 3) if d > 0 else 0.0
+
+def core_groups(p, spec, shape):
+    cx, cy, r = spec["orb"]
+    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
+    rr = np.hypot(xx - cx, yy - cy)
+    disc = rr < r
+    panels = rect_mask(shape, [spec["regions"][k] for k in spec["layout"]])
+    halo = (rr >= r) & (rr < r * 1.35) & ~panels
+    a, b = p.la, p.lb
+    ba, bb = box(a, 2), box(b, 2)
+    fine = lambda g: float(np.abs(g - box(g, 1))[disc].mean())
+    lo_a, lo_b = box(a, 40), box(b, 40)
+    g = p.metrics(disc)
+    return disc, halo, {
+        "core_geometry": {"structure": g["structure"], "ssim": g["ssim"], "edge_f1": g["edge_f1"], "mae": g["mae"]},
         "core_material": {
-            "luma_corr": round(luma_corr, 3),
-            "brightness_ratio": round(float(b[m].mean() / a[m].mean()), 3),
-            "contrast_ratio": round(float(b[m].std() / a[m].std()), 3),
+            "luma_corr": corr(ba[disc], bb[disc]),
+            "brightness_ratio": round(float(b[disc].mean() / a[disc].mean()), 3),
+            "contrast_ratio": round(float(b[disc].std() / a[disc].std()), 3),
             "fine_detail_ratio": round(fine(b) / fine(a), 3),
+        },
+        "core_lighting": {
+            "disc_lowfreq_corr": corr(lo_a[disc], lo_b[disc]),
+            "halo_lowfreq_corr": corr(lo_a[halo], lo_b[halo]),
+            "halo_brightness_ratio": round(float(b[halo].mean() / a[halo].mean()), 3),
         },
     }
 
-def heatmap(diff):
-    heat = np.clip(diff * 3, 0, 255).astype(np.uint8)
-    return np.stack([heat, (heat * 0.4).astype(np.uint8), 255 - heat], 2)
+def heat(diff):
+    h = np.clip(diff * 3, 0, 255).astype(np.uint8)
+    return np.stack([h, (h * 0.4).astype(np.uint8), 255 - h], 2)
 
-def main(ref_p, shot_p, prefix):
-    ref, shot = load(ref_p), load(shot_p)
-    diff = np.abs(ref - shot).mean(2)
-    report = {"overall": {"mae": round(float(diff.mean()), 2), "structure": round(structure(ref, shot), 3)}, "regions": {}}
-    for k, (x0, y0, x1, y1) in REGIONS.items():
+def main(ref_p, shot_p, prefix, spec_p=None):
+    spec = json.load(open(spec_p)) if spec_p else None
+    ref = load(ref_p)
+    shot = load(shot_p, (ref.shape[1], ref.shape[0]))
+    shape = ref.shape[:2]
+    p = Pair(ref, shot)
+    full = np.ones(shape, bool)
+    report = {"reference": os.path.basename(ref_p), "live": os.path.basename(shot_p), "size": [shape[1], shape[0]],
+              "overall": p.metrics(full), "regions": {}, "groups": {}}
+    regions = spec["regions"] if spec else {}
+    for k, bx in regions.items():
+        report["regions"][k] = p.metrics(rect_mask(shape, [bx]))
+    if spec and "orb" in spec:
+        disc, halo, cg = core_groups(p, spec, shape)
+        R = lambda names: rect_mask(shape, [regions[n] for n in names])
+        panels = R(spec["layout"])
+        env = rect_mask(shape, spec["environment"]) & ~R(spec["exclude_from_environment"]) & ~disc
+        ped = R(["pedestal"])
+        g = report["groups"]
+        areas = {k: (regions[k][2] - regions[k][0]) * (regions[k][3] - regions[k][1]) for k in spec["layout"]}
+        tot = sum(areas.values())
+        g["layout"] = {m: round(sum(report["regions"][k][m] * areas[k] for k in spec["layout"]) / tot, 3) for m in ("mae", "ssim", "edge_f1", "structure")}
+        g["panels"] = p.metrics(R(spec["panels"]))
+        g["typography"] = p.metrics(rect_mask(shape, spec["text"]))
+        g["icons"] = p.metrics(rect_mask(shape, spec["icons"]))
+        g["navigation"] = p.metrics(R(spec["navigation"]))
+        g["command_bar"] = report["regions"]["command_bar"]
+        g["background"] = p.metrics(~(panels | disc | ped | env))
+        g["environment_lighting"] = p.metrics(env)
+        g["pedestal"] = report["regions"]["pedestal"]
+        g["core"] = p.metrics(disc)
+        g["lighting_r2"] = p.metrics(~(disc | ped | panels))  # Round-2 "lighting" group, kept for history
+        g.update(cg)
+        x0, y0, x1, y1 = spec["core_window"]
         r, s = ref[y0:y1, x0:x1], shot[y0:y1, x0:x1]
-        report["regions"][k] = {"mae": round(float(np.abs(r - s).mean()), 2), "structure": round(structure(r, s), 3),
-                                 "mean_luma_ref": round(float(r.mean()), 1), "mean_luma_shot": round(float(s.mean()), 1)}
-    ms = masks()
-    report["groups"] = {k: masked(ref, shot, m) for k, m in ms.items()}
-    report["groups"].update(core_split(ref, shot, ms["core"]))
-    areas = {k: (REGIONS[k][2] - REGIONS[k][0]) * (REGIONS[k][3] - REGIONS[k][1]) for k in LAYOUT}
-    tot = sum(areas.values())
-    report["groups"]["layout"] = {m: round(sum(report["regions"][k][m] * areas[k] for k in LAYOUT) / tot, 3) for m in ("mae", "structure")}
-    x0, y0, x1, y1 = CORE_WINDOW
-    r, sh = ref[y0:y1, x0:x1], shot[y0:y1, x0:x1]
-    strip = np.concatenate([r, sh, (r + sh) / 2, heatmap(np.abs(r - sh).mean(2))], 1).astype(np.uint8)
-    Image.fromarray(strip).save(f"{prefix}-core.png")
+        Image.fromarray(np.concatenate([r, s, (r + s) / 2, heat(np.abs(r - s).mean(2))], 1).astype(np.uint8)).save(f"{prefix}-core.png")
     Image.fromarray(np.concatenate([ref, shot], 1).astype(np.uint8)).save(f"{prefix}-side.png")
     Image.fromarray(((ref + shot) / 2).astype(np.uint8)).save(f"{prefix}-overlay.png")
-    im = Image.fromarray(heatmap(diff)); d = ImageDraw.Draw(im)
-    for k, (x0, y0, x1, y1) in REGIONS.items():
+    im = Image.fromarray(heat(p.diff)); d = ImageDraw.Draw(im)
+    for k, (x0, y0, x1, y1) in regions.items():
         d.rectangle([x0, y0, x1, y1], outline=(255, 255, 255)); d.text((x0 + 4, y0 + 2), f"{k} {report['regions'][k]['mae']}", fill=(255, 255, 255))
     im.save(f"{prefix}-diff.png")
+    e = np.zeros(ref.shape, np.uint8)
+    e[p.ea] = (255, 60, 60); e[p.eb] = (60, 255, 90); e[p.ea & p.db] = (255, 230, 60); e[p.eb & p.da] = (255, 230, 60)
+    Image.fromarray(e).save(f"{prefix}-edges.png")
+    Image.fromarray((np.clip(p.ssim, 0, 1) * 255).astype(np.uint8)).save(f"{prefix}-ssim.png")
     json.dump(report, open(f"{prefix}-report.json", "w"), indent=1)
-    print(json.dumps(report["overall"]), *(f"\n  [{k}] {json.dumps(v)}" for k, v in report["groups"].items()), *(f"\n  {k:16s} mae={v['mae']:6.2f} struct={v['structure']:.3f} luma ref/shot={v['mean_luma_ref']}/{v['mean_luma_shot']}" for k, v in report["regions"].items()))
+    fmt = lambda v: " ".join(f"{m}={v[m]}" for m in ("mae", "ssim", "edge_f1", "structure") if m in v) if "mae" in v else json.dumps(v)
+    print("overall", fmt(report["overall"]))
+    for k, v in report["groups"].items():
+        print(f"  [{k}] {fmt(v)}")
+    for k, v in report["regions"].items():
+        print(f"  {k:16s} {fmt(v)}  luma ref/live {v['luma_ref']}/{v['luma_live']}")
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    a = sys.argv[1:]
+    if len(a) < 3:
+        sys.exit(__doc__)
+    spec = a[3] if len(a) > 3 else os.path.join(HERE, "regions", "dashboard.json")
+    main(a[0], a[1], a[2], None if spec == "-" else spec)

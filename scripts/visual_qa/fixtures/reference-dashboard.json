@@ -1,0 +1,41 @@
+{
+  "_comment": "QA-ONLY fixture. Reproduces the illustrative values shown in docs/design/reference/hud-dashboard-1600x900.jpg so the real production build can be compared pixel-for-pixel. Served only by scripts/visual_qa/canonical.cjs through Playwright request interception; it is never bundled with, or reachable from, the application.",
+  "token": "qa-fixture-token-000000000000000000000000",
+  "clock": "2026-11-20T22:17:08Z",
+  "timezone": "UTC",
+  "routes": {
+    "/system/status": {
+      "version": "0.1.0.dev1",
+      "profile": "L3 Core",
+      "environment": "qa-fixture",
+      "admin_actions_enabled": true,
+      "uptime_s": 3600,
+      "hardware": {
+        "os": "linux", "arch": "x86_64", "python": "3.12", "cpu_count": 2,
+        "cpu_model": "QA fixture CPU", "has_avx2": false, "mem_total_mb": 3840,
+        "mem_available_mb": 1650, "disk_free_mb": 20000, "is_crostini": true,
+        "process_rss_mb": 120, "recommended_hud_tier": "balanced",
+        "recommended_max_heavy_jobs": 1, "local_llm_feasible": false
+      },
+      "metrics": { "cpu_percent": 34, "mem_percent": 57, "gpu_percent": 28, "load_percent": 84 },
+      "cpu_history": [10, 10, 14, 12, 24, 26, 40, 26, 18, 16, 20, 26, 28, 28, 46, 70, 58, 48, 34, 26, 26, 38, 34, 20, 22, 12, 16, 10, 14],
+      "guardian": { "audit_ok": true, "audit_records": 128, "pending_approvals": 4 },
+      "events": { "subscribers": 1 },
+      "capabilities": { "M0": 0, "M1": 48, "M2": 3, "M3": 15, "M4": 0, "M5": 0 }
+    },
+    "/capabilities": "@capabilities.json",
+    "/guardian/approvals": {
+      "items": [
+        { "id": "qa1", "actor": "agent:research", "tool": "research.analyze", "summary": "Analyze data", "risk": "R1", "reason": "", "status": "pending", "expires_at": 0 },
+        { "id": "qa2", "actor": "agent:research", "tool": "files.write", "summary": "Prepare report", "risk": "R2", "reason": "", "status": "pending", "expires_at": 0 },
+        { "id": "qa3", "actor": "agent:science", "tool": "simulation.run", "summary": "Run simulation", "risk": "R1", "reason": "", "status": "pending", "expires_at": 0 },
+        { "id": "qa4", "actor": "agent:research", "tool": "memory.sync", "summary": "Sync research", "risk": "R1", "reason": "", "status": "pending", "expires_at": 0 }
+      ]
+    },
+    "/guardian/audit": { "items": [] },
+    "/guardian/audit/verify": { "ok": true, "records": 128 }
+  },
+  "events": [
+    { "id": "qa-e1", "topic": "core.state", "ts": "2026-11-20T22:17:00Z", "source": "qa-fixture", "payload": { "state": "idle" } }
+  ]
+}
