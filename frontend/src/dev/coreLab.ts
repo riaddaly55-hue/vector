@@ -4,7 +4,9 @@
  */
 import { Color, Scene, WebGLRenderer } from "three";
 import { buildEnvironment } from "../components/core/environment";
+import { FOLD_LOOK, REFERENCE_FOLDS } from "../components/core/foldData";
 import { buildOrb } from "../components/core/orb";
+import { createFoldSilk, type Fold } from "../components/core/folds";
 import { fromVector } from "../components/core/silk";
 import { createStageCamera, ORB_X, ORB_Y } from "../components/core/stageCamera";
 
@@ -14,7 +16,8 @@ const canvas = document.getElementById("c") as HTMLCanvasElement;
 const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1);
 renderer.setSize(SIZE, SIZE, false);
-renderer.setClearColor(0x000000, 1);
+// ?bg=0: transparent clear, so a render can be composited over the production backdrop.
+renderer.setClearColor(0x000000, new URLSearchParams(location.search).get("bg") === "0" ? 0 : 1);
 const scene = new Scene();
 const camera = createStageCamera({ x: ORB_X - SIZE / 2, y: ORB_Y - SIZE / 2, w: SIZE, h: SIZE });
 const shared = {
@@ -24,14 +27,21 @@ const shared = {
   uColor: { value: new Color("#9fe9ff") },
   uEdge: { value: new Color("#f2fbff") },
 };
-const orb = buildOrb(shared, { low: false, pixelRatio: 1 });
+const params = new URLSearchParams(location.search);
+// Default: the production orb (parametric silk, measured glass). ?silk=folds: the traced fold
+// sheets (scripts/visual_qa/core_design). ?glass=unit: the unit glass sphere the parametric silk's
+// material was first fitted in (to reproduce the earlier fits).
+const orb = buildOrb(shared, {
+  low: false,
+  pixelRatio: 1,
+  folds: params.get("silk") === "folds" ? { silk: createFoldSilk(shared, REFERENCE_FOLDS, { low: false }), look: FOLD_LOOK } : undefined,
+  glass: params.get("glass") === "unit" ? "unit" : "measured",
+});
 scene.add(orb.group);
 // Same atmosphere layer (beams, haze) that production draws behind the orb, so the fit does
 // not compensate for missing background light. ?env=0 renders the orb alone (Round A/B lab).
-if (new URLSearchParams(location.search).get("env") !== "0") {
-  const env = buildEnvironment({ ...shared, uGlow: { value: 1 } }, { x: ORB_X - SIZE / 2, y: ORB_Y - SIZE / 2, w: SIZE, h: SIZE });
-  scene.add(env.atmosphere);
-}
+const env = params.get("env") !== "0" ? buildEnvironment({ ...shared, uGlow: { value: 1 } }, { x: ORB_X - SIZE / 2, y: ORB_Y - SIZE / 2, w: SIZE, h: SIZE }) : null;
+if (env) scene.add(env.atmosphere);
 
 const gl = renderer.getContext();
 const raw = new Uint8Array(SIZE * SIZE * 4);
@@ -43,7 +53,7 @@ let refCoarse: Float32Array | null = null;
 // including its glass rim, matching the "core" disc of compare.py. ?mask=101 restores the
 // interior-only disc used by the Round-B geometry search.
 const mask = new Uint8Array(N * N);
-const MASK_R = Number(new URLSearchParams(location.search).get("mask") ?? 114);
+const MASK_R = Number(params.get("mask") ?? 114);
 for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) mask[y * N + x] = Math.hypot(x - N / 2 + 0.5, y - N / 2 + 0.5) < MASK_R ? 1 : 0;
 
 function blur(a: Float32Array, passes = 2): Float32Array {
@@ -113,6 +123,14 @@ declare global {
       show(vector: number[], look?: number[]): void;
       /** Animation pose used for the robustness check: orb sway (rad) and shader time (s). */
       setPose(yaw: number, pitch: number, time: number): void;
+      /** Replace the fold sheets (design loop) and/or their shade, then render. */
+      showFolds(folds: Fold[] | null, shade?: number[]): void;
+      /** Show or hide the layers (the silk, then the glass: shell, absorbing body, points; env = atmosphere). */
+      layers(v: { silk?: boolean; shell?: boolean; points?: boolean; env?: boolean; body?: boolean }): void;
+      /** Glass body opacity. */
+      absorb(v: number): void;
+      /** Render and return the raw drawing buffer (premultiplied RGBA, top row first) as base64. */
+      readRGBA(): string;
     };
   }
 }
@@ -127,7 +145,7 @@ window.lab = {
   evaluate(vectors, look) {
     if (look) orb.setLook(look);
     return vectors.map((v) => {
-      orb.silk.setParams(fromVector(v));
+      orb.silk?.setParams(fromVector(v));
       renderer.render(scene, camera);
       const img = blur(capture());
       const l = corr(img, refBlur!);
@@ -142,9 +160,38 @@ window.lab = {
     orb.group.rotation.set(pitch, yaw, 0);
     shared.uTime.value = time;
   },
+  layers(v) {
+    const [silk, glass] = orb.group.children;
+    const [shell, body, points] = glass?.children ?? [];
+    if (silk && v.silk !== undefined) silk.visible = v.silk;
+    if (shell && v.shell !== undefined) shell.visible = v.shell;
+    if (body && v.body !== undefined) body.visible = v.body;
+    if (points && v.points !== undefined) points.visible = v.points;
+    if (env && v.env !== undefined) env.atmosphere.visible = v.env;
+    renderer.render(scene, camera);
+  },
+  readRGBA() {
+    renderer.render(scene, camera);
+    gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    const flipped = new Uint8Array(raw.length);
+    const row = SIZE * 4;
+    for (let y = 0; y < SIZE; y++) flipped.set(raw.subarray((SIZE - 1 - y) * row, (SIZE - y) * row), y * row);
+    let bin = "";
+    for (let i = 0; i < flipped.length; i += 0x8000) bin += String.fromCharCode(...flipped.subarray(i, i + 0x8000));
+    return btoa(bin);
+  },
+  absorb(v) {
+    orb.setAbsorb(v);
+    renderer.render(scene, camera);
+  },
+  showFolds(folds, shade) {
+    if (folds) orb.folds?.setFolds(folds);
+    if (shade) orb.folds?.setShade(shade);
+    renderer.render(scene, camera);
+  },
   show(vector, look) {
     if (look) orb.setLook(look);
-    orb.silk.setParams(fromVector(vector));
+    orb.silk?.setParams(fromVector(vector));
     renderer.render(scene, camera);
   },
 };

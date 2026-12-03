@@ -6,15 +6,18 @@
  */
 import {
   AdditiveBlending,
+  CustomBlending,
   CylinderGeometry,
   DoubleSide,
   Group,
   Mesh,
   NormalBlending,
+  OneFactor,
   PlaneGeometry,
   RingGeometry,
   ShaderMaterial,
   TorusGeometry,
+  ZeroFactor,
 } from "three";
 import type { IUniform } from "three";
 
@@ -67,6 +70,25 @@ const ATMO_FRAG = /* glsl */ `
     float a = (b * haze + top + floorGlow + underGlow + orbHaze * haze) * uGlow;
     vec3 col = mix(vec3(0.62, 0.72, 0.78), vec3(0.85, 0.93, 0.97), clamp(b * 2.0, 0.0, 1.0));
     gl_FragColor = vec4(col * a, a);
+  }
+`;
+
+// Light hanging in the air over the pedestal, drawn over the floor and the pedestal: it rises
+// from the lit top surface and fades upwards towards the orb, strongest under the orb's centre.
+// Shape measured on the reference (light added over y 600-670 relative to the bare backdrop):
+// ~86 at (816, 632), e-folding 25 px upwards, half width ~120 px with a wide tail.
+const HAZE_FRAG = /* glsl */ `
+  uniform float uGlow;
+  uniform vec3 uColor;
+  varying vec2 vStage;
+  void main() {
+    vec2 p = vStage;
+    float dx = p.x - 816.0;
+    float across = 0.75 * exp(-pow(dx / 120.0, 2.0)) + 0.25 * exp(-pow(dx / 300.0, 2.0));
+    float rise = p.y < 640.0 ? exp(-(640.0 - p.y) / 25.0) : 0.55;   // over the top surface: dimmer
+    float end = 1.0 - smoothstep(660.0, 672.0, p.y);                 // nothing below the top tier
+    float a = 0.49 * across * rise * end * uGlow;
+    gl_FragColor = vec4(mix(uColor, vec3(1.0), 0.6) * a, 0.0);
   }
 `;
 
@@ -148,7 +170,9 @@ const METAL_FRAG = /* glsl */ `
   }
 `;
 
-// Thin emissive rim: brighter at the front, a travelling cyan highlight on 'uArc'.
+// Thin emissive rim: brightest at the sides, where it is seen along its length, and dim at the
+// front (measured on the reference: ~250 at the sides, ~95 at the front); a travelling cyan
+// highlight on 'uArc'.
 const RIM_FRAG = /* glsl */ `
   uniform float uGlow;
   uniform vec3 uColor;
@@ -160,8 +184,8 @@ const RIM_FRAG = /* glsl */ `
   varying vec3 vLocal;
   void main() {
     float ang = atan(vWorld.x, vWorld.z);
-    float front = 0.35 + 0.65 * pow(max(cos(ang), 0.0), 1.5);
-    float glare = exp(-pow(ang / 0.09, 2.0)) * 0.8;
+    float front = 0.35 + 0.65 * pow(abs(sin(ang)), 2.0);
+    float glare = exp(-pow(ang / 0.02, 2.0)) * 0.8;
     float arc = uArc * exp(-pow((ang - 0.62 - 0.08 * sin(uTime * 0.25)) / 0.16, 2.0));
     vec3 cyan = vec3(0.35, 0.92, 1.0);
     vec3 col = mix(uColor, vec3(1.0), 0.65) * (front + glare) * uGain * uGlow + cyan * arc * 1.6;
@@ -187,7 +211,7 @@ const BAND_FRAG = /* glsl */ `
   void main() {
     float r = length(vWorld.xz);
     float ang = atan(vWorld.x, vWorld.z);
-    float front = 0.55 + 0.45 * pow(max(cos(ang), 0.0), 1.2) + 0.35 * exp(-pow((ang + 1.35) / 0.45, 2.0));
+    float front = 0.5 + 0.5 * pow(abs(sin(ang)), 1.5) + 0.35 * exp(-pow((ang + 1.35) / 0.45, 2.0));
     // Seen almost edge-on the band is thinner than a pixel vertically; widen it to at least
     // ~1.3 px in screen space (and dim it to keep the energy) so it does not break into dashes.
     float px = fwidth(r) * 1.3;
@@ -275,7 +299,7 @@ export function buildEnvironment(
     const cap = new Mesh(track(new RingGeometry(i === 0 ? 0 : tiers[i - 1]![0], r, 160, 1)), topMat);
     cap.rotation.x = -Math.PI / 2;
     cap.position.y = y;
-    const rim = new Mesh(track(new TorusGeometry(r, i === 1 ? 0.009 : 0.0065, 6, 220)), rimMat(i === 0 ? 0.9 : 0.45, i === 1 ? 1.4 : 0));
+    const rim = new Mesh(track(new TorusGeometry(r, i === 1 ? 0.009 : 0.0065, 6, 220)), rimMat([0.9, 0.2, 0.3][i]!, i === 1 ? 1.4 : 0));
     rim.rotation.x = Math.PI / 2;
     rim.position.y = y;
     pedestal.add(side, cap, rim);
@@ -299,6 +323,26 @@ export function buildEnvironment(
     return m;
   };
   pedestal.add(band(0.865, 0.007, 0.05, 1.7, 0.004), band(1.0, 0.005, 0.025, 0.22, 0.002), band(0.62, 0.005, 0.03, 0.12, 0.002));
+
+  const haze = new Mesh(
+    track(new PlaneGeometry(2, 2)),
+    track(new ShaderMaterial({
+      vertexShader: ATMO_VERT,
+      fragmentShader: HAZE_FRAG,
+      uniforms: { ...shared, uWindow: { value: [window.x, window.y, window.w, window.h] } },
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      blending: CustomBlending,
+      blendSrc: OneFactor,
+      blendDst: OneFactor,
+      blendSrcAlpha: ZeroFactor,
+      blendDstAlpha: OneFactor,
+    })),
+  );
+  haze.frustumCulled = false;
+  haze.renderOrder = 1; // over the floor and the pedestal, under the glowing bands
+  pedestal.add(haze);
 
   return {
     atmosphere,

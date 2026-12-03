@@ -11,6 +11,7 @@
 //     --screen <id>       open a design-sheet screen by clicking its real HUD entry point (SCREEN_ENTRY)
 //     --state <s>         core state pushed over the mocked event stream (default from fixture)
 //     --tier <t>          override the recommended HUD tier in the fixture (static|low|balanced|ultra)
+//     --hide-scene        hide the WebGL scene canvas (backdrop plate for compositing lab renders)
 //
 // What makes it deterministic:
 //   * API responses and WebSocket events come from the fixture through Playwright interception; the
@@ -130,6 +131,7 @@ const server = http.createServer((req, res) => {
   const after = await page.evaluate(() => ({ now: performance.now(), frames: window.__qaFrames ?? 0 }));
   if (process.env.QA_DEBUG) console.error(JSON.stringify({ before, after }));
   await page.waitForTimeout(1300); // CSS transitions run on real time
+  if (args.includes("--hide-scene")) await page.addStyleTag({ content: ".vx-scene-canvas{visibility:hidden!important}" });
   await page.screenshot({ path: out });
   const renderer = await page.evaluate(() => document.querySelector(".vx-core-box")?.getAttribute("data-renderer"));
   console.log(JSON.stringify({ out, size: `${W}x${H}`, dpr: DPR, lang: LANG, still: STILL, screen: SCREEN || null, renderer, errors }));
