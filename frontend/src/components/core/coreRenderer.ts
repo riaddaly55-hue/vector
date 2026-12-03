@@ -30,7 +30,7 @@ const RED_EDGE = new Color("#ffb0b0");
 
 const STYLES: Record<CoreState, StyleTarget> = {
   startup: { color: CYAN, edge: WHITE, energy: 0.6, speed: 0.6, sway: 0.08, pulse: 0.3, glow: 0.6, motif: {} },
-  idle: { color: CYAN, edge: WHITE, energy: 1.0, speed: 1.0, sway: 0.1, pulse: 0.04, glow: 1.0, motif: {} },
+  idle: { color: CYAN, edge: WHITE, energy: 1.0, speed: 1.0, sway: 0.06, pulse: 0.04, glow: 1.0, motif: {} },
   listening: { color: CYAN, edge: WHITE, energy: 0.8, speed: 1.6, sway: 0.12, pulse: 0.1, glow: 0.8, motif: { wave: 1 } },
   thinking: { color: CYAN, edge: WHITE, energy: 0.9, speed: 2.4, sway: 0.25, pulse: 0.1, glow: 0.65, motif: { geo: 1 } },
   processing: { color: CYAN, edge: WHITE, energy: 0.9, speed: 2.4, sway: 0.25, pulse: 0.1, glow: 0.65, motif: { geo: 1 } },
@@ -88,7 +88,7 @@ export function createCoreRenderer(
   const envGlow = { value: 1 };
   const envShared = { ...shared, uGlow: envGlow };
 
-  const env = buildEnvironment(envShared);
+  const env = buildEnvironment(envShared, opts.window);
   scene.add(env.atmosphere, env.floor, env.pedestal);
   const orbRoot = new Group();
   const orb = buildOrb(shared, { low, pixelRatio: 1 });
@@ -106,6 +106,7 @@ export function createCoreRenderer(
   let disposed = false;
   const speedScale = opts.reducedMotion ? 0.15 : 1;
 
+  const probePixel = new Uint8Array(4);
   const step = (dt: number) => {
     const k = dt <= 0 ? 1 : 1 - Math.exp(-dt * 4);
     current = {
@@ -129,7 +130,10 @@ export function createCoreRenderer(
     const t0 = opts.onFrame ? performance.now() : 0;
     renderer.render(scene, camera);
     if (opts.onFrame) {
-      renderer.getContext().finish(); // include GPU work so tiers are comparable
+      // A 1-pixel readback forces the frame to complete (gl.finish() may return early), so
+      // the measured time includes GPU/rasteriser work and tiers are comparable.
+      const gl = renderer.getContext();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, probePixel);
       opts.onFrame(performance.now() - t0);
     }
   };

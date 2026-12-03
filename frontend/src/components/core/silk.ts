@@ -52,10 +52,11 @@ export function fromVector(v: number[]): SilkParams {
   return out;
 }
 
-// Fitted to docs/design/reference/hud-dashboard-1600x900.jpg (see fidelity report).
+// Fitted to docs/design/reference/hud-dashboard-1600x900.jpg (see fidelity report): Round-B
+// geometry search, then material fit with the production atmosphere behind the orb (Round D).
 export const FITTED_SILK: SilkParams = fromVector([
-  -3.0634, 2.6992, -2.8431, 0.4716, 4.3562, 0.2291, 1.4897, 0.8209, 0.6653, 5.269, 0.4501, 0.0248, 0.0492, 2.0922, 2.2666,
-  -0.9056, -0.3549, 1.1889, 0.6523, 0.8073, -1.5475, 2.4892, -1.9577, 0.0226, 2.1189, -0.4513, 0.3414, -0.4078, 2.2498, 3.4431,
+  1.4305, 1.0873, -2.3495, 0.2946, 1.0539, -2.8382, -3.088, 0.3766, 0.2949, 4.4953, -0.1571, 0.7413, 0.2089, 5.129, 2.1771,
+  3.1419, -2.9715, -1.6559, 0.0384, 1.7727, 2.9053, -1.2576, -1.2378, 0.3318, 6.2409, 0.3146, 0.1104, 0.0107, 0.3548, 2.4436,
 ]);
 
 const SILK_VERT = /* glsl */ `
@@ -78,9 +79,9 @@ const SILK_VERT = /* glsl */ `
   }
 
   vec3 surf(float u, float v) {
-    float wob = 0.06 * uEnergy * sin(uTime * 0.7 + u * TAU) * min(uTime, 1.0);
-    vec3 a = curve(uA, u, uAP.x, uAP.y + 0.45 * sin(uTime * 0.31) + wob, uAP.z);
-    vec3 b = curve(uB, u + uBP.z, uBP.x, uBP.y - 0.4 * sin(uTime * 0.23 + 1.0) + 0.4 * sin(1.0) - wob, uAP.z);
+    float wob = 0.04 * uEnergy * sin(uTime * 0.7 + u * TAU) * min(uTime, 1.0);
+    vec3 a = curve(uA, u, uAP.x, uAP.y + 0.25 * sin(uTime * 0.31) + wob, uAP.z);
+    vec3 b = curve(uB, u + uBP.z, uBP.x, uBP.y - 0.22 * sin(uTime * 0.23 + 1.0) + 0.22 * sin(1.0) - wob, uAP.z);
     vec3 m = mix(a, b, v);
     float len = max(length(m), 1e-3);
     float bulge = clamp(uBulge.x + uBulge.y * sin(TAU * u + uBulge.z + 0.3 * sin(uTime * 0.2)), 0.0, 0.92);
@@ -129,13 +130,15 @@ const SILK_FRAG = /* glsl */ `
 `;
 
 // Shading fitted with fit_shade.cjs: fresnel gain, fresnel power, edge gain, stipple gain.
-export const DEFAULT_SHADE: [number, number, number, number] = [0.9, 2.6, 0.5, 0.22];
+// All emissive gains were then scaled by 0.6 so the orb's mean brightness in the live HUD
+// matches the reference (the correlation metric used for fitting is brightness-invariant).
+export const DEFAULT_SHADE: [number, number, number, number] = [0.4434, 1.448, 0.669, 0.2142];
 // Halo gain, stipple density along u and along v.
-export const DEFAULT_SHADE2: [number, number, number] = [0, 520, 60];
+export const DEFAULT_SHADE2: [number, number, number] = [0.0054, 342.299, 62.17];
 // Glass shell: rim gain, body gain, rim power, inner glow gain (fitted with the shading).
-export const FITTED_SHELL: [number, number, number, number] = [1.1, 0.07, 5, 0];
+export const FITTED_SHELL: [number, number, number, number] = [0.4758, 0.0288, 2.011, 0.039];
 // Surface point cloud gain.
-export const FITTED_POINTS = 1;
+export const FITTED_POINTS = 0.7698;
 
 /** Complete material state of the orb (12 numbers), fitted by fit_shade.cjs. */
 export type Look = number[];

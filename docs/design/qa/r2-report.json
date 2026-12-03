@@ -1,0 +1,113 @@
+{
+ "overall": {
+  "mae": 13.95,
+  "structure": 0.665
+ },
+ "regions": {
+  "top_bar": {
+   "mae": 20.11,
+   "structure": 0.696,
+   "mean_luma_ref": 26.3,
+   "mean_luma_shot": 25.7
+  },
+  "rail": {
+   "mae": 9.43,
+   "structure": 0.797,
+   "mean_luma_ref": 11.2,
+   "mean_luma_shot": 11.5
+  },
+  "system": {
+   "mae": 12.83,
+   "structure": 0.762,
+   "mean_luma_ref": 22.6,
+   "mean_luma_shot": 17.6
+  },
+  "activity": {
+   "mae": 12.45,
+   "structure": 0.554,
+   "mean_luma_ref": 17.7,
+   "mean_luma_shot": 20.8
+  },
+  "modules": {
+   "mae": 15.51,
+   "structure": 0.749,
+   "mean_luma_ref": 22.8,
+   "mean_luma_shot": 27.1
+  },
+  "energy_core": {
+   "mae": 22.91,
+   "structure": 0.472,
+   "mean_luma_ref": 41.7,
+   "mean_luma_shot": 42.4
+  },
+  "pedestal": {
+   "mae": 36.34,
+   "structure": 0.615,
+   "mean_luma_ref": 63.3,
+   "mean_luma_shot": 50.7
+  },
+  "intelligence": {
+   "mae": 13.22,
+   "structure": 0.64,
+   "mean_luma_ref": 20.1,
+   "mean_luma_shot": 20.4
+  },
+  "tasks": {
+   "mae": 9.38,
+   "structure": 0.341,
+   "mean_luma_ref": 16.9,
+   "mean_luma_shot": 15.5
+  },
+  "knowledge_graph": {
+   "mae": 11.51,
+   "structure": 0.693,
+   "mean_luma_ref": 14.6,
+   "mean_luma_shot": 19.3
+  },
+  "command_bar": {
+   "mae": 16.81,
+   "structure": 0.746,
+   "mean_luma_ref": 32.0,
+   "mean_luma_shot": 26.2
+  },
+  "dock": {
+   "mae": 12.98,
+   "structure": 0.858,
+   "mean_luma_ref": 23.4,
+   "mean_luma_shot": 20.7
+  }
+ },
+ "groups": {
+  "core": {
+   "mae": 32.11,
+   "structure": 0.343,
+   "mean_luma_ref": 52.9,
+   "mean_luma_shot": 53.6
+  },
+  "pedestal": {
+   "mae": 36.34,
+   "structure": 0.606,
+   "mean_luma_ref": 63.3,
+   "mean_luma_shot": 50.7
+  },
+  "lighting": {
+   "mae": 7.49,
+   "structure": 0.595,
+   "mean_luma_ref": 16.4,
+   "mean_luma_shot": 16.6
+  },
+  "core_geometry": {
+   "structure": 0.343
+  },
+  "core_material": {
+   "luma_corr": 0.523,
+   "brightness_ratio": 1.013,
+   "contrast_ratio": 0.587,
+   "fine_detail_ratio": 1.083
+  },
+  "layout": {
+   "mae": 13.599,
+   "structure": 0.687
+  }
+ }
+}

@@ -13,7 +13,113 @@ device scale 1, WebGL via SwiftShader, then compared with the reference by
 The result is **not pixel-perfect**. Layout, typography, colour and component geometry match closely;
 the Energy Core and pedestal match in composition and brightness but not stroke-for-stroke (reasons below).
 
-## Scores (before = Day 1 HUD, after = this implementation)
+## Round 2: Energy Core and environment reconstruction
+
+**Verdict: not pixel-perfect.** The Energy Core is now a real-time 3D silk surface fitted to the reference. It
+reproduces the diagonal S-fold, the stippled sheets and the overall light level. It does not yet reproduce
+the reference's luminous cusps at the lower left and centre right, its curled left-side folds, or its bloom.
+Core contrast is 0.59× the reference's.
+
+### Same-metric results (`compare.py`, 1600×900, reference vs. live production HUD)
+Round 1 = the committed turn-4 HUD, re-scored with exactly the same comparator.
+
+| Group | Metric | Round 1 | Round 2 |
+|---|---|---|---|
+| **Core geometry** | gradient structure in orb disc (↑) | 0.041 | **0.343** |
+| **Core material** | luminance correlation (↑) | −0.008 | **0.523** |
+| | brightness ratio (1 = same) | 1.04 | **1.01** |
+| | contrast ratio (1 = same) | 0.73 | 0.59 |
+| | fine-detail / stipple ratio (1 = same) | 2.50 | **1.08** |
+| | MAE (↓) | 45.7 | **32.1** |
+| **Pedestal** | structure (↑) / MAE (↓) | 0.331 / 31.4 | **0.606** / 36.3 |
+| **Lighting** (all stage pixels outside panels, orb, pedestal) | structure (↑) / MAE (↓) | 0.451 / 7.69 | **0.595 / 7.49** |
+| **Dashboard layout** (area-weighted panels) | structure (↑) / MAE (↓) | 0.699 / 13.09 | 0.687 / 13.60 |
+| **Total** | structure (↑) / MAE (↓) | 0.626 / 15.09 | **0.665 / 13.95** |
+
+Pedestal MAE got worse: the reconstructed metal is darker than the reference (mean luma 50.7 vs 63.3), even
+though its edges and rings now sit in the right places. The layout scores moved slightly because the real
+Tasks empty state and real CPU/MEM values differ from the reference's illustrative numbers (see "Data honesty").
+
+Images: [reference vs live](qa/r2-reference-vs-live.jpg) · [core close-up: reference | live | overlay | heat-map](qa/r2-core-closeup.jpg) ·
+[50 % overlay](qa/r2-overlay-50.jpg) · [difference heat-map](qa/r2-diff-heatmap.jpg) · [core states](qa/r2-core-states.jpg) ·
+[animated poses](qa/r2-core-poses.jpg) · [no-WebGL fallback](qa/r2-fallback-no-webgl.jpg) · raw: [report](qa/r2-report.json),
+[round-1 report, same metric](qa/r1-report-same-metric.json), [fitted parameters](qa/r2-core-fit.json), [perf](qa/r2-perf.jsonl).
+
+### How the core was fitted (no image shortcuts)
+The orb is pure geometry and shaders: ruled silk sheets between closed curves on the sphere, a fresnel glass
+shell and a point cloud. No reference pixels are used as a texture, overlay or background. The reference is
+only a scoring target. Tools: `scripts/visual_qa/fit_core.cjs` (geometry), `fit_shade.cjs` (material),
+`eval_fits.cjs` (re-scoring), `check_robust.cjs` (animated poses), with the `core-lab.html` page.
+
+1. **Geometry search** (2 and 3 sheets × 15 parameters; random search followed by evolution strategy, 6–7k renders each).
+2. **Material fit**: 12 parameters (fresnel gain/power, fold edge, stipple gain and density along both axes, halo,
+   shell rim gain/body/power, inner glow, point-cloud gain), followed by a small joint geometry+material polish.
+3. **Brightness calibration**: correlation scores ignore absolute brightness, so after fitting, all emissive
+   gains were scaled by one factor (0.6) to bring the live orb's mean brightness to the reference's (ratio 1.01).
+
+**Metric changes during the process.** The fitting score moved three times, so scores from different rounds are
+*not* comparable:
+* Round A: luminance and gradient correlation inside a disc that included the shell rim.
+* Round B: interior-only disc (radius 101/115) plus coarse-light correlation. This let the rim parameters
+  drift to an over-bright glow, because the metric no longer saw the rim.
+* Final: full orb disc (radius 114/115), rendered with the production atmosphere behind the orb. The lab had
+  been comparing on black, so the fit was compensating for the missing background light.
+
+Every candidate was re-scored with the final metric (`eval_fits.cjs`):
+
+| Candidate | Final-metric score |
+|---|---|
+| placeholder geometry (pre-fit) | 0.211 |
+| Round A, 2 sheets | 0.552 |
+| Round B, 2 sheets | 0.527 |
+| Round B, 3 sheets | 0.569 |
+| Round B + material (rim-blind), 2 / 3 sheets | 0.563 / 0.584 |
+| **Final material fit, 2 sheets (selected)** | **0.609** |
+| Final material fit, 3 sheets | 0.588 |
+
+**Overfitting check.** Each finalist was scored at six poses the live renderer passes through (sway up to ±0.1 rad
+yaw, ±0.04 pitch, silk animation time 0–20 s):
+
+| Finalist | Canonical | Mean over poses | Worst pose |
+|---|---|---|---|
+| 2 sheets (selected) | 0.609 | 0.529 | 0.471 |
+| 3 sheets | 0.588 | 0.462 | 0.386 |
+
+The 3-sheet version scored higher before material fitting, but it degraded when animated, so the 2-sheet
+version was selected. The idle animation amplitude was also reduced (silk phase ±0.25 rad, sway 0.06 rad) so
+the live orb stays close to the fitted pose. The other states (listening, thinking, responding, executing,
+alert) keep the same silk and pedestal and add their motifs on top ([core states](qa/r2-core-states.jpg)).
+
+### Remaining differences (largest first)
+1. **Core folds**: the reference's bright lower-left cusp, centre-right cusp, left-side curled folds and the
+   broad sheet covering the upper half are missing or weaker. The heat-map shows the error concentrated there.
+2. **Core contrast and bloom**: 0.59× the reference contrast. The reference has bright hot-spots with soft bloom,
+   which the additive shading without a post-process bloom pass does not reach.
+3. **Pedestal material**: too dark overall (luma 50.7 vs 63.3), and the top surface lacks the reference's grey
+   reflective sheen. The ring, rim and cyan arc positions match.
+4. **Floor**: the reference's glossy side reflections (left and right of the pedestal) are weaker.
+5. **Intended differences**: real data in the panels (Tasks empty state, live CPU/MEM, GPU "—", module maturity).
+
+### Performance (`scripts/visual_qa/perf_core.cjs`, full 1600×900 stage, idle state)
+Measured in headless Chromium with **SwiftShader (CPU software rendering, 4 vCPU)**. These are not GPU numbers.
+
+| Tier | fps | frame ms (avg / p95) | Notes |
+|---|---|---|---|
+| static | single frame | — | renders once, no animation loop |
+| low | 15.3 | 58 / 63 | 220×32 silk, 3k points, DPR ≤ 0.85, no MSAA |
+| balanced | 6.5 | 143 / 185 | 420×56 silk, 8k points, DPR ≤ 1.25, 30 fps cap |
+| ultra | 6.6 | 141 / 168 | uncapped, DPR ≤ 2 (equal to balanced at DPR 1) |
+
+No WebGL → CSS fallback, verified in Chromium with 3D APIs disabled: no canvas, fallback orb shown, live
+metrics and core state still update, no console errors. The renderer pauses when the tab is hidden and slows
+to ~15 % under `prefers-reduced-motion`.
+
+**Not tested on the physical Chromebook (Celeron N4020, Intel UHD 600):** real GPU frame rate per tier,
+thermals and battery, and the automatic tier choice on that hardware. The software-rendering numbers above
+are not a substitute. If the low tier does not hold 30 fps on the device, the next steps are lowering the
+low-tier DPR or switching that device to the static tier.
+
+## Round 1 scores (before = Day 1 HUD, after = turn-4 implementation)
 
 | | MAE before | MAE after | Structure before | Structure after |
 |---|---|---|---|---|

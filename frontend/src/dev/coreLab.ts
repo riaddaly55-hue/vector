@@ -3,6 +3,7 @@
  * orb centre and scores it against a reference luminance map (see fit_core.cjs).
  */
 import { Color, Scene, WebGLRenderer } from "three";
+import { buildEnvironment } from "../components/core/environment";
 import { buildOrb } from "../components/core/orb";
 import { fromVector } from "../components/core/silk";
 import { createStageCamera, ORB_X, ORB_Y } from "../components/core/stageCamera";
@@ -25,6 +26,12 @@ const shared = {
 };
 const orb = buildOrb(shared, { low: false, pixelRatio: 1 });
 scene.add(orb.group);
+// Same atmosphere layer (beams, haze) that production draws behind the orb, so the fit does
+// not compensate for missing background light. ?env=0 renders the orb alone (Round A/B lab).
+if (new URLSearchParams(location.search).get("env") !== "0") {
+  const env = buildEnvironment({ ...shared, uGlow: { value: 1 } }, { x: ORB_X - SIZE / 2, y: ORB_Y - SIZE / 2, w: SIZE, h: SIZE });
+  scene.add(env.atmosphere);
+}
 
 const gl = renderer.getContext();
 const raw = new Uint8Array(SIZE * SIZE * 4);
@@ -32,8 +39,12 @@ let ref: Float32Array | null = null;
 let refBlur: Float32Array | null = null;
 let refGrad: Float32Array | null = null;
 let refCoarse: Float32Array | null = null;
+// Scoring disc (in 230-px units; the orb radius is ~111). The default covers the whole orb
+// including its glass rim, matching the "core" disc of compare.py. ?mask=101 restores the
+// interior-only disc used by the Round-B geometry search.
 const mask = new Uint8Array(N * N);
-for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) mask[y * N + x] = Math.hypot(x - N / 2 + 0.5, y - N / 2 + 0.5) < 101 ? 1 : 0;
+const MASK_R = Number(new URLSearchParams(location.search).get("mask") ?? 114);
+for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) mask[y * N + x] = Math.hypot(x - N / 2 + 0.5, y - N / 2 + 0.5) < MASK_R ? 1 : 0;
 
 function blur(a: Float32Array, passes = 2): Float32Array {
   let cur = a;
@@ -100,6 +111,8 @@ declare global {
       setReference(values: number[]): void;
       evaluate(vectors: number[][], look?: number[]): { luma: number; grad: number; coarse: number; score: number; mean: number }[];
       show(vector: number[], look?: number[]): void;
+      /** Animation pose used for the robustness check: orb sway (rad) and shader time (s). */
+      setPose(yaw: number, pitch: number, time: number): void;
     };
   }
 }
@@ -124,6 +137,10 @@ window.lab = {
       for (let i = 0; i < img.length; i++) if (mask[i]) { m += img[i]!; n++; }
       return { luma: l, grad: g, coarse: c, score: 0.35 * l + 0.4 * g + 0.25 * c, mean: m / n };
     });
+  },
+  setPose(yaw, pitch, time) {
+    orb.group.rotation.set(pitch, yaw, 0);
+    shared.uTime.value = time;
   },
   show(vector, look) {
     if (look) orb.setLook(look);

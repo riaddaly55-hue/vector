@@ -1,0 +1,4 @@
+{"tier":"static","frames":2,"fps":0.3,"msAvg":0,"msP95":0,"errors":[]}
+{"tier":"low","frames":93,"fps":15.3,"msAvg":57.87,"msP95":62.5,"errors":[]}
+{"tier":"balanced","frames":40,"fps":6.5,"msAvg":142.96,"msP95":185.4,"errors":[]}
+{"tier":"ultra","frames":41,"fps":6.6,"msAvg":140.81,"msP95":167.9,"errors":[]}

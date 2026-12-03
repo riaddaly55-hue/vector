@@ -22,9 +22,10 @@ export const PEDESTAL_TOP = -1.218;
 
 // ---------------------------------------------------------------- atmosphere (beams)
 const ATMO_VERT = /* glsl */ `
+  uniform vec4 uWindow;  // visible stage rectangle (x, y, w, h) in stage px
   varying vec2 vStage;
   void main() {
-    vStage = vec2(uv.x * 1600.0, (1.0 - uv.y) * 900.0);
+    vStage = uWindow.xy + vec2(uv.x, 1.0 - uv.y) * uWindow.zw;
     gl_Position = vec4(position.xy, 0.999, 1.0);
   }
 `;
@@ -206,7 +207,10 @@ export interface Environment {
   dispose(): void;
 }
 
-export function buildEnvironment(shared: Record<string, IUniform>): Environment {
+export function buildEnvironment(
+  shared: Record<string, IUniform>,
+  window: { x: number; y: number; w: number; h: number } = { x: 0, y: 0, w: 1600, h: 900 },
+): Environment {
   const disposables: { dispose(): void }[] = [];
   const track = <T extends { dispose(): void }>(x: T) => (disposables.push(x), x);
 
@@ -215,7 +219,7 @@ export function buildEnvironment(shared: Record<string, IUniform>): Environment 
     track(new ShaderMaterial({
       vertexShader: ATMO_VERT,
       fragmentShader: ATMO_FRAG,
-      uniforms: shared,
+      uniforms: { ...shared, uWindow: { value: [window.x, window.y, window.w, window.h] } },
       transparent: true,
       depthWrite: false,
       depthTest: false,
