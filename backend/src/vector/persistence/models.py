@@ -334,3 +334,89 @@ class PlanEventRow(_Record):
     actor: str
     detail: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class MemoryRecord(_Record):
+    """One memory item (Day 9). ``content`` is wiped when the memory is deleted; the record,
+    its digest and its history stay for audit. Deleting a memory never deletes its source
+    message, and deleting a source message only clears the reference."""
+
+    id: str
+    category: str  # short_term, long_term, project, semantic, episodic
+    kind: str
+    content: str
+    terms: str = ""
+    digest: str
+    subject: str | None = None
+    value: str | None = None
+    epistemic: str  # user_confirmed, user_stated, model_claim, inference, hypothesis, ...
+    confidence: str
+    status: str  # active, candidate, archived, superseded, expired, rejected, deleted
+    importance: int
+    privacy: str
+    project_id: str | None = None
+    conversation_id: str | None = None
+    source_message_id: str | None = None
+    source_task_id: str | None = None
+    source_kind: str
+    provenance: dict[str, Any] = Field(default_factory=dict)
+    expiration: str = "none"
+    expires_at: datetime | None = None
+    group_id: str | None = None
+    superseded_by: str | None = None
+    seen_count: int = 1
+    version: int = 1
+    created_at: datetime
+    updated_at: datetime
+    last_seen_at: datetime
+
+
+class MemoryVersionRow(_Record):
+    memory_id: str
+    version: int
+    change: str
+    actor: str
+    reason: str = ""
+    snapshot: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class MemorySourceRow(_Record):
+    memory_id: str
+    seq: int
+    source_kind: str
+    conversation_id: str | None = None
+    message_id: str | None = None
+    task_id: str | None = None
+    quote: str = ""
+    created_at: datetime
+
+
+class MemoryLinkRow(_Record):
+    from_id: str
+    to_id: str
+    relation: str
+    created_at: datetime
+
+
+class MemoryConflictRecord(_Record):
+    id: str
+    memory_a: str
+    memory_b: str
+    subject: str
+    status: str  # unresolved, resolved
+    resolution: str | None = None  # keep_both, prefer_a, prefer_b
+    note: str = ""
+    created_at: datetime
+    resolved_at: datetime | None = None
+    resolved_by: str | None = None
+
+
+class MemoryAccessRow(_Record):
+    task_id: str
+    memory_id: str
+    rank: int
+    score: str
+    included: bool
+    reasons: list[str] = Field(default_factory=list)
+    created_at: datetime

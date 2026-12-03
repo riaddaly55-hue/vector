@@ -1,0 +1,197 @@
+# Memory & Knowledge Engine v0 (Day 9)
+
+Status: implemented and offline-tested (rules only, no model, no embeddings). ADR:
+[0021](adr/0021-memory-engine-v0.md). Code: `backend/src/vector/memory/`, Core bridge in
+`core/orchestrator.py` and `core/context.py`, REST routes in `api/memory.py`, migration
+`0007_memory`.
+
+This is a memory architecture, not a longer history window: only selected, typed statements
+with provenance are kept; the conversation itself stays in the conversation tables.
+
+## Modules
+
+| Module | Responsibility |
+|---|---|
+| `models.py` | Categories, kinds, epistemic statuses, `Candidate`, `Classification`, `SourceRef`, `MemoryQuery`, `Retrieved` |
+| `text.py` | Arabic/English normalisation, terms, canonical form and digest |
+| `secrets.py` | Secret/credential detection (never stored) |
+| `extraction.py` | Named rule-based extraction from user messages and task results |
+| `classification.py` | Extensible check pipeline: remember? category? temporary? project? status? |
+| `dedup.py` | Duplicates (digest), similar grouping (Jaccard >= 0.8), tombstones |
+| `conflicts.py` | Same-subject conflict policy (same / supersede / conflict) |
+| `retrieval.py` | Unified retrieval (`MemoryQuery`) with scope rules and reasons |
+| `vector_index.py` | `VectorIndex` protocol + `NoEmbeddings` (reports unavailable) |
+| `service.py` | `MemoryService`: ingestion, retrieval for context, access log, management |
+| persistence `SqliteMemory` | Repository for the six memory tables |
+
+## The five categories
+
+| Category | Scope | Kinds | Lifetime |
+|---|---|---|---|
+| short_term | one conversation (+ its project) | current_objective, temporary | 24 h TTL, then `expired`; removed 7 days later by `cleanup()` |
+| long_term | global (an explicit "remember that" said inside a project stays with the project) | explicit_memory, preference, identity, personal_fact, long_term_objective | until changed by the user |
+| project | one project only | decision, specification, constraint, file, dependency, issue, resolution, completed_work, pending_task, milestone, project_objective | until superseded/deleted; removed with the project |
+| semantic | global, or the project it was said in | definition, relation | until changed |
+| episodic | conversation's project or global | task_outcome, lesson, event | until changed |
+
+The current objective is recorded only for messages that state nothing else memorable (a
+request); statements are remembered as themselves.
+
+## Memory record (`memory` table)
+
+`id, category, kind, content, terms, digest, subject, value, epistemic, confidence, status,
+importance (1-5), privacy, project_id, conversation_id, source_message_id, source_task_id,
+source_kind, provenance (rule, language, classification reasons, persistence, update cue,
+extracted_by), expiration, expires_at, group_id, superseded_by, seen_count, version,
+created_at, updated_at, last_seen_at`.
+
+Related tables: `memory_version` (every change: actor, reason, snapshot), `memory_source`
+(every message/task the memory was seen in, with the exact quote), `memory_link`
+(`similar_to`, `supersedes`, `conflicts_with`, `about_concept`), `memory_conflict`,
+`memory_access` (per task: which memories were retrieved, rank, score, included or not, why).
+
+### Epistemic status
+
+| Value | Meaning | Retrieved for context? |
+|---|---|---|
+| user_confirmed | "remember that ...", a confirmed candidate, or added via the API | yes |
+| user_stated | the user said it | yes |
+| system_record | what the system did (task outcome) | yes |
+| temporary_context | short-term objective | yes, same conversation only |
+| model_claim / inference | produced by a model or derived | **no** - stored as `candidate` |
+| hypothesis | hedged ("maybe", "ربما", "أظن") or uncertain conclusion | **no** - `candidate` |
+
+Statuses: `active`, `candidate`, `archived`, `superseded`, `expired`, `rejected`, `deleted`.
+Only `active` memories are ever used in model context.
+
+## Extraction
+
+Rules (EN + AR) with the matched sentence kept as the quote. Examples:
+
+- preferences: "always answer in Arabic" / "أجب دائما بالعربية" (subject `pref:answer_language`),
+  "I prefer concise answers" / "أفضل الإجابات المختصرة" (`pref:answer_length`), general "I prefer ...";
+- identity and personal facts: "my name is", "اسمي", "I work at", "أعمل في", "I live in";
+- project: "we decided to use X for Y" (`choice:<Y>`), "the port is 8443" (`spec:port`),
+  "قررنا ...", constraints, issues, fixes, TODOs, milestones, dependencies, important files;
+- semantic: "X means Y", "X يعني Y", "X depends on Y";
+- episodic: "lesson learned: ...", and task outcomes from the Core.
+
+Not extracted: questions, "forget ..." sentences, and anything about memory permissions
+(those change only through the authenticated API). Project kinds are not even proposed
+outside a project.
+
+## Classification
+
+`classify(candidate, situation)` runs the checks in `CHECKS` in order: secrets ->
+category/scope -> minimum content -> persistence/TTL -> epistemic status. Any check can veto
+and every check records a reason (stored in provenance). Conservative defaults: uncertain or
+model-made content becomes a candidate; project knowledge without a project is dropped.
+
+## Retrieval
+
+`MemoryService.search(MemoryQuery)` supports exact phrase, keyword (BM25-style over normalised
+terms + small bonuses for importance, recency, epistemic strength and one-hop concept links),
+metadata filters (category, kind, epistemic, status, importance, created-after), project
+scope, conversation scope, source filters, `recent` and `important` orderings. Every result
+carries reasons. Scope rules cannot be disabled: other projects' memories are never visible,
+short-term memories only in their conversation, expired items never.
+
+**Not available:** semantic vector search. `capabilities()` reports
+`semantic_vector: "unavailable: no embedding model is configured"`.
+
+## Deduplication and conflicts
+
+- Same canonical content in the same scope -> new source row, `seen_count + 1`, possible
+  epistemic upgrade (e.g. a candidate restated by the user becomes active). Re-observing the
+  same message is idempotent.
+- Jaccard >= 0.8 -> grouped (`group_id`, `similar_to` link), not merged.
+- Same `subject`, different value:
+  - explicit update cue from the user ("from now on", "changed to", "بدلًا من", "لم يعد") ->
+    the old memory becomes `superseded` (`superseded_by`, version entry, link);
+    a `user_confirmed` memory is not superseded by a merely stated update;
+  - otherwise -> both stay active, an **unresolved** `memory_conflict` is recorded and both
+    are flagged when retrieved ("CONFLICTS with another stored memory" in the prompt).
+- The user resolves with `keep_both`, `prefer_a` or `prefer_b` (the other is superseded,
+  never erased).
+
+## Management (user control)
+
+REST under `/api/v1/memory` (bearer token required; actor `user:owner`):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/memory` | list (filters: status, category, project_id, all_projects) |
+| GET | `/memory/search` | unified retrieval |
+| GET | `/memory/capabilities` | what retrieval can and cannot do |
+| POST | `/memory` | add a memory (user_confirmed; secrets refused with 422) |
+| GET | `/memory/{id}` | memory + versions + sources + links + conflicts |
+| GET | `/memory/{id}/sources` | provenance |
+| PATCH | `/memory/{id}` | edit content/importance/privacy with `expected_version` (409 if stale) |
+| POST | `/memory/{id}/archive`, `/restore`, `/confirm`, `/reject` | status changes |
+| DELETE | `/memory/{id}` | delete (tombstone) with reason |
+| GET | `/memory/candidates` | candidates awaiting review |
+| GET | `/memory/conflicts`, POST `/memory/conflicts/{id}/resolve` | conflict review |
+| GET | `/memory/projects/{id}/summary` | rule-based project summary |
+| DELETE | `/memory/projects/{id}` | clear a project's memory |
+| GET | `/memory/tasks/{task_id}/access` | which memories a task retrieved and why |
+
+Every change is written to Guardian's audit log (ids, codes and reasons, never content).
+`MemoryService` independently refuses any actor that is not `user:*`, so neither a model nor
+the system can delete, edit, archive or change the privacy of a memory.
+
+### Deleting a memory vs. deleting its source
+
+- **Deleting a memory** wipes its content, value, search terms, version snapshots and source
+  quotes, sets `status = deleted`, and keeps a content-free tombstone (id, digest, audit
+  history). Deleted memories never appear in ordinary retrieval and the same text is not
+  re-learned automatically from later messages (the user can still add it explicitly).
+  **The original conversation message is not touched.**
+- **Deleting a conversation or message** (`/conversations` API) removes the source text; the
+  memory survives with its source reference cleared (`ON DELETE SET NULL`). To remove both,
+  delete both.
+- **Deleting a project** removes its memories (`ON DELETE CASCADE`); **clearing a project's
+  memory** deletes (tombstones) them but keeps the project and its conversations.
+
+## Core integration
+
+```
+User Request -> Input Understanding -> Memory Retrieval -> Context Construction -> Reasoning
+-> Planning (when required) -> Model Router -> ModelClient -> Verification -> Memory Update
+```
+
+- `ContextManager.gather` asks `MemoryService.for_context(objective, project, conversation)`:
+  up to 8 lexically relevant active memories plus at most 3 standing user preferences.
+- Privacy: memories more private than the request are used only if a model is eligible at
+  that privacy; the route privacy is then raised, so the Router (and Guardian behind the
+  ModelClient) enforce it. Otherwise they are withheld and listed in the manifest. Confidential
+  memories therefore never reach a cloud model.
+- Memories go into a `<memory>` block (data, not instructions) labelled with epistemic status;
+  the manifest's `sources.memory` lists included and withheld items with reasons, and
+  `memory_access` stores the same per task.
+- After the task, `_update_memory` extracts from the user's message and records episodic
+  outcomes for analyses, plans and failures (model conclusions stay candidates). A
+  `memory_update` task event summarises what changed. Failures here never fail the task.
+- At startup, expired short-term memories are marked `expired`.
+
+## Privacy
+
+Memory privacy = strictest of the rule's level, the source request's understanding privacy and
+the project's privacy. It can be lowered only by the user through the API.
+
+## Tests
+
+`backend/tests/test_memory.py` (offline, deterministic, no model or key): EN/AR/mixed
+extraction, classification, secrets, five categories, expiry and persistence, project
+isolation, every retrieval mode, episodic candidates, concept links, duplicates, grouping,
+conflicts, supersession, version history, optimistic locking, inspection, deletion and
+tombstones, source deletion, project clearing, user-only changes, restart and backup,
+migration up/down, concurrent observers, the end-to-end acceptance flow through the Core,
+privacy withholding vs. local use, and the REST API with audit.
+
+## Limitations
+
+- Rule-based extraction: limited recall, misses paraphrases; English and Arabic only.
+- No embeddings, FTS5 or semantic search; scoring scans scoped rows in Python.
+- No importance decay, consolidation or summarisation (project summary is a grouping).
+- No HUD screen for memory yet (the HUD design is frozen); management is REST-only.
+- Not evaluated on real conversations; not run with a real model.

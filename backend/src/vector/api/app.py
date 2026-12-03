@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from vector import __version__
 from vector.api import chat as chat_routes
 from vector.api import data
+from vector.api import memory as memory_routes
 from vector.api import models as model_routes
 from vector.api import plans as plan_routes
 from vector.api import reasoning as reasoning_routes
@@ -178,6 +179,9 @@ def build_context(settings: Settings) -> AppContext:
     recovered = core.recover_interrupted()
     if recovered:
         log.warning("marked %d interrupted core task(s) as failed", recovered)
+    expired = core.memory.expire()
+    if expired:
+        log.info("expired %d short-term memory item(s)", expired)
     return AppContext(
         settings=settings,
         bus=bus,
@@ -341,6 +345,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(chat_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reasoning_routes.build_router(API, [Depends(require_token)]))
     app.include_router(plan_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(memory_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 
     dist = settings.frontend_dist or _default_dist()

@@ -76,6 +76,7 @@ layers = [
     "vector.api",
     "vector.core",
     "vector.planning",
+    "vector.memory",
     "vector.reasoning",
     "vector.guardian",
     "vector.router",
@@ -147,11 +148,20 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "Memory stores through persistence ports only: no models, Guardian, web layer or processes"
+type = "forbidden"
+source_modules = ["vector.memory"]
+forbidden_modules = [
+    "vector.guardian", "vector.router", "vector.providers", "vector.reasoning", "vector.api",
+    "vector.cli", "vector.core", "fastapi", "uvicorn", "subprocess", "httpx",
+]
+
+[[tool.importlinter.contracts]]
 name = "No vendor adapter or HTTP client leaks outside vector.providers"
 type = "forbidden"
 source_modules = [
     "vector.kernel", "vector.persistence", "vector.guardian", "vector.router", "vector.core",
-    "vector.reasoning", "vector.planning", "vector.api", "vector.cli", "vector.doctor",
+    "vector.reasoning", "vector.planning", "vector.memory", "vector.api", "vector.cli", "vector.doctor",
 ]
 forbidden_modules = ["vector.providers.adapters", "httpx"]
 allow_indirect_imports = true

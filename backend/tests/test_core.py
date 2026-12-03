@@ -411,7 +411,7 @@ def test_arabic_request_and_context_carry_over(tmp_path: Path) -> None:
     assert [m.role for m in sent.messages] == ["user", "assistant", "user"]
     assert sent.messages[0].content == "مرحبا، كيف حالك؟" and sent.messages[1].content == "مرحبا بك"
     assert "Answer in Arabic." in (sent.system or "")
-    assert "no long-term memory" in (sent.system or "")
+    assert "you cannot store, change or delete memories yourself" in (sent.system or "")
     manifest = rig.core.task(second.task_id)[0].context_manifest  # type: ignore[index]
     assert (
         manifest["history"]["included"] == 2 and manifest["sources"]["previous_task_results"] == 1

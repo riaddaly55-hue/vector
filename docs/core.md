@@ -53,8 +53,9 @@ Flow for one request: receive (conversation, user message and task written in on
 ## Context design
 
 Sources: system instructions, the current objective, project metadata, earlier messages in the
-conversation (up to `core_history_messages`), and context supplied with the request. Long-term
-memory is listed in the manifest as *not available in V0*.
+conversation (up to `core_history_messages`), context supplied with the request and, since
+Day 9, memories retrieved for the objective by the Memory engine ([memory.md](memory.md)).
+The manifest's `sources.memory` lists every included and withheld memory with its reasons.
 
 - Included: user messages and completed assistant answers. Excluded (and listed): system
   notices, incomplete or cancelled answers.
@@ -63,8 +64,9 @@ memory is listed in the manifest as *not available in V0*.
   model's declared `context_window − max_output_tokens` is reached; dropped turns are listed.
 - Token bound: UTF-8 bytes + 8 per message (an over-estimate for every tokenizer).
 - Project and supplied context go into the system prompt inside tagged blocks marked as data,
-  not instructions. The system prompt states that there are no tools, internet or memory and
-  that proposed actions are never executed.
+  not instructions; retrieved memories go into a `<memory>` block labelled with each item's
+  epistemic status. The system prompt states that there are no tools or internet, that the
+  model cannot change memory, and that proposed actions are never executed.
 - History privacy = strictest stored judgement of the included turns; it can raise the task's
   privacy (`privacy_raised_by_context`).
 
@@ -173,7 +175,8 @@ answer is correct.**
 - No real model has been called; all tests use mock providers (in-process and a mock Ollama
   HTTP server).
 - Understanding is rules-based and not evaluated on a labelled corpus.
-- No long-term memory, retrieval, tools or execution. The Reasoning Engine (Day 7) is described
+- No tools or execution, and no semantic (embedding) retrieval; memory (Day 9) is described in
+  [memory.md](memory.md). The Reasoning Engine (Day 7) is described
   in [reasoning.md](reasoning.md); the Planning Engine (Day 8, proposes plans, executes nothing)
   in [planning.md](planning.md).
 - The HUD client (Day 6) is described in [hud-conversation.md](hud-conversation.md).

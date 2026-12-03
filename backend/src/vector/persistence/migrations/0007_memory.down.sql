@@ -1,0 +1,11 @@
+DROP TABLE memory_access;
+DROP INDEX ix_memory_conflict_status;
+DROP TABLE memory_conflict;
+DROP TABLE memory_link;
+DROP TABLE memory_source;
+DROP TABLE memory_version;
+DROP INDEX ix_memory_digest;
+DROP INDEX ix_memory_subject;
+DROP INDEX ix_memory_conversation;
+DROP INDEX ix_memory_scope;
+DROP TABLE memory;

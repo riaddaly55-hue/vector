@@ -1,0 +1,598 @@
+"""Rule-based memory extraction from user messages and task results (Arabic and English).
+
+Extraction proposes *candidates*; it decides nothing about storage (see ``classification``).
+Each rule is named and the exact sentence it matched is kept as the quote, so every memory
+can be traced back to the words it came from.
+
+What is deliberately not extracted:
+* questions (a question asserts nothing about the user or project);
+* sentences asking to forget something (``forget``, ``don't remember``, ``انسَ``);
+* anything containing a secret (checked again by the classifier);
+* instructions about memory permissions or privacy: those are only changed through the
+  authenticated management API, never by message content.
+
+Epistemic status is assigned by who said it: the user's own sentences are ``user_stated``
+(``user_confirmed`` inside an explicit "remember that ..."), hedged user sentences are
+``hypothesis``, and anything a model produced is ``model_claim``/``inference``/``hypothesis``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+
+from vector.memory.models import Candidate, Epistemic, Kind, Privacy
+from vector.memory.text import language, normalise, terms
+
+MAX_QUOTE = 500
+_SPLIT = re.compile(r"(?<=[.!?؟؛;])\s+|\n+")
+_QUESTION_START = re.compile(
+    r"^(?:what|why|how|when|where|who|which|is|are|do|does|did|can|could|should|would|"
+    r"هل|ما|ماذا|لماذا|كيف|متى|اين|أين|من هو|من هي)\b",
+    re.I,
+)
+_FORGET = re.compile(
+    r"(?i)\b(?:forget|don'?t remember|do not remember|stop remembering)\b|انس|لا تتذكر"
+)
+_HEDGE = re.compile(
+    r"(?i)\b(?:maybe|perhaps|probably|i think|i guess|i'?m not sure|might|possibly)\b|"
+    r"ربما|اظن|أظن|اعتقد|أعتقد|لست متاكد|لست متأكد|قد يكون"
+)
+_UPDATE = re.compile(
+    r"(?i)\b(?:from now on|changed? (?:it )?to|switch(?:ed)? to|instead(?: of)?|no longer|"
+    r"not anymore|anymore|actually|now (?:it'?s|we|i|use)|update:|correction:|moved to)\b|"
+    r"بدلا|بدلًا|بدلاً|من الآن|الآن|لم يعد|لم نعد|غيرنا|تغير|تصحيح"
+)
+_REMEMBER = re.compile(
+    r"(?i)^(?:please\s+)?(?:remember|note|keep in mind)(?: that)?\s*[:,]?\s+(.+)$|"
+    r"^(?:من فضلك\s+)?(?:تذكر|تذكري|احفظ|خذ في الاعتبار)\s+(?:ان|أن|أنّ)?\s*[:،]?\s*(.+)$"
+)
+_SPEC_KEYS = (
+    r"port|version|database|db|framework|language|runtime|python version|node version|"
+    r"deadline|budget|timeout|limit|max(?:imum)? [\w ]{1,20}|min(?:imum)? [\w ]{1,20}|"
+    r"api (?:base )?url|endpoint|host|target platform|platform|license|build tool|"
+    r"package manager|test framework|orm|frontend|backend|stack|architecture"
+)
+_PATH = re.compile(
+    r"(?<![\w/])((?:[\w.-]+/)+[\w.-]+\.\w{1,6}|[\w-]+\.(?:py|ts|tsx|js|jsx|md|sql|ya?ml|toml|"
+    r"json|rs|go|java|kt|swift|c|cpp|h|sh|cfg|ini|env\.example))\b"
+)
+_LANG_PREF = re.compile(
+    r"(?i)\b(?:always\s+)?(?:answer|reply|respond|write|talk)(?: to me)?(?: always)? in "
+    r"(arabic|english)\b|\bi prefer (arabic|english)\b|"
+    r"(?:اجب|أجب|اجبني|أجبني|رد|ردّ|تحدث|اكتب)(?:\s+علي)?(?:\s+دائما)?\s+(?:ب|باللغه |باللغة )"
+    r"(العربيه|العربية|الانجليزيه|الإنجليزية|الانجليزية)"
+)
+_LENGTH_PREF = re.compile(
+    r"(?i)\bi prefer (short|brief|concise|detailed|long|thorough) (?:answers|replies|responses)\b|"
+    r"\bkeep (?:your )?answers (short|brief|concise)\b|"
+    r"(?:افضل|أفضل|احب|أحب) (?:ال)?(?:اجابات|إجابات|ردود) (?:ال)?(مختصره|مختصرة|قصيره|قصيرة|مفصله|"
+    r"مفصلة)"
+)
+
+
+@dataclass(frozen=True)
+class Rule:
+    name: str
+    kind: Kind
+    pattern: re.Pattern[str]
+    project_only: bool = False
+    privacy: Privacy = "personal"
+    importance: int = 3
+    build: Callable[[re.Match[str], str], tuple[str | None, str | None]] | None = None
+
+
+def _g(m: re.Match[str]) -> str:
+    return next((x for x in m.groups() if x), "").strip(" .,;:!؟،\"'«»")
+
+
+def _subject(prefix: str) -> Callable[[re.Match[str], str], tuple[str | None, str | None]]:
+    def build(m: re.Match[str], _s: str) -> tuple[str | None, str | None]:
+        value = _g(m)
+        return (prefix, value) if value else (None, None)
+
+    return build
+
+
+def _lang_value(m: re.Match[str], _s: str) -> tuple[str | None, str | None]:
+    v = normalise(_g(m))
+    return "pref:answer_language", ("ar" if v.startswith(("arab", "الع")) else "en")
+
+
+def _length_value(m: re.Match[str], _s: str) -> tuple[str | None, str | None]:
+    v = normalise(_g(m))
+    brief = v.startswith(("short", "brief", "concise", "مختصر", "قصير"))
+    return "pref:answer_length", ("brief" if brief else "detailed")
+
+
+def _choice(m: re.Match[str], _s: str) -> tuple[str | None, str | None]:
+    tool, purpose = m.group("tool"), m.group("purpose")
+    key = " ".join(terms(purpose)[:3])
+    return (f"choice:{key}", tool.strip(" .,")) if key else (None, None)
+
+
+def _spec(m: re.Match[str], _s: str) -> tuple[str | None, str | None]:
+    key = " ".join(terms(m.group("key"))[:3])
+    value = m.group("value").strip(" .,;")
+    return (f"spec:{key}", value) if key and value else (None, None)
+
+
+def _concept(m: re.Match[str], _s: str) -> tuple[str | None, str | None]:
+    key = " ".join(terms(m.group("term"))[:4])
+    return (f"concept:{key}", m.group("meaning").strip(" .,;")) if key else (None, None)
+
+
+I = re.I  # noqa: E741
+RULES: tuple[Rule, ...] = (
+    # ---- long-term: preferences and stable personal facts ------------------------------
+    Rule("answer_language", "preference", _LANG_PREF, importance=4, build=_lang_value),
+    Rule("answer_length", "preference", _LENGTH_PREF, importance=3, build=_length_value),
+    Rule(
+        "name",
+        "identity",
+        re.compile(
+            r"(?i)\b(?:my name is|call me)\s+([A-Z][\w'-]+(?: [A-Z][\w'-]+){0,2})|"
+            r"(?:اسمي|ناديني)\s+([^\s.,،]+(?:\s+(?!و)[^\s.,،]+)?)"
+        ),
+        importance=4,
+        build=_subject("identity:name"),
+    ),
+    Rule(
+        "workplace",
+        "personal_fact",
+        re.compile(
+            r"(?i)\bi (?:work|am working) (?:at|for)\s+(.{2,60})|"
+            r"(?:اعمل|أعمل) (?:في|لدى|لدي)\s+(.{2,60})"
+        ),
+        build=_subject("personal:workplace"),
+    ),
+    Rule(
+        "location",
+        "personal_fact",
+        re.compile(
+            r"(?i)\bi (?:live|am based) in\s+(.{2,60})|"
+            r"(?:اسكن|أسكن|اعيش|أعيش|اقيم|أقيم) في\s+(.{2,60})"
+        ),
+        build=_subject("personal:location"),
+    ),
+    Rule(
+        "timezone",
+        "preference",
+        re.compile(r"(?i)\bmy time ?zone is\s+(\S{2,40})|منطقتي الزمنية (?:هي)?\s*(\S{2,40})"),
+        build=_subject("pref:timezone"),
+    ),
+    Rule(
+        "preference",
+        "preference",
+        re.compile(
+            r"(?i)\bi (?:prefer|always want|like it when|don'?t like|do not like|dislike|"
+            r"hate)\s+(.{3,})|"
+            r""
+            r"(?:افضل|أفضل|أفضّل|لا احب|لا أحب|اكره|أكره)\s+(.{3,})"
+        ),
+    ),
+    Rule(
+        "long_term_objective",
+        "long_term_objective",
+        re.compile(
+            r"(?i)\bmy (?:long[- ]term )?(?:goal|objective|aim) is\s+(.{3,})|"
+            r"(?:هدفي|غايتي) (?:هو|هي)?\s*(.{3,})"
+        ),
+        importance=4,
+    ),
+    # ---- project knowledge (only inside a project) -------------------------------------
+    Rule(
+        "project_objective",
+        "project_objective",
+        re.compile(
+            r"(?i)\b(?:the|this|our) project(?:'s)? (?:goal|objective|aim|purpose) is\s+(.{3,})|"
+            r"هدف (?:ال)?مشروع (?:هو)?\s*(.{3,})"
+        ),
+        project_only=True,
+        importance=5,
+    ),
+    Rule(
+        "choice",
+        "decision",
+        re.compile(
+            r"(?i)\b(?:we(?:'ll| will| have)? (?:decided to |chose to |agreed to )?|decision:\s*)"
+            r"(?:use|go with|adopt|switch to)\s+(?P<tool>[\w.+#-]+(?: [\w.+#-]+)?) "
+            r"(?:for|as) (?:the |our )?(?P<purpose>[\w -]{2,40})"
+        ),
+        project_only=True,
+        importance=4,
+        build=_choice,
+    ),
+    Rule(
+        "decision",
+        "decision",
+        re.compile(
+            r"(?i)\bwe (?:have )?(?:decided|agreed|chose)\b(.*)|\bdecision:\s*(.+)|"
+            r"(?:قررنا|اتفقنا|القرار)\s*[:]?\s*(.+)"
+        ),
+        project_only=True,
+        importance=4,
+    ),
+    Rule(
+        "specification",
+        "specification",
+        re.compile(
+            rf"(?i)\b(?:the |our )?(?P<key>{_SPEC_KEYS}) (?:is|will be|should be|must be|=|:)\s+"
+            r"(?P<value>[^.;]{1,80})"
+        ),
+        project_only=True,
+        importance=4,
+        build=_spec,
+    ),
+    Rule(
+        "ar_specification",
+        "specification",
+        re.compile(
+            r"(?P<key>المنفذ|الاصدار|الإصدار|قاعده البيانات|قاعدة البيانات|الموعد النهائي|"
+            r"الميزانيه|"
+            r"الميزانية|اطار العمل|إطار العمل|لغه البرمجه|لغة البرمجة|المنصه|المنصة)\s+(?:هو|هي|"
+            r":)?\s*"
+            r"(?P<value>[^.؛]{1,80})"
+        ),
+        project_only=True,
+        importance=4,
+        build=_spec,
+    ),
+    Rule(
+        "constraint",
+        "constraint",
+        re.compile(
+            r"(?i)\b(?:must not|must never|should never|cannot exceed|must stay|must remain|"
+            r"is not allowed)\b(.*)|"
+            r"(?:يجب ان لا|يجب ألا|لا يجوز|يمنع|ممنوع)\s*(.+)"
+        ),
+        project_only=True,
+        importance=4,
+    ),
+    Rule(
+        "resolution",
+        "resolution",
+        re.compile(
+            r"(?i)\b(?:fixed|resolved|solved|the fix (?:was|is)|workaround)\b(.*)|"
+            r"(?:تم اصلاح|تم إصلاح|تم حل|حللنا|اصلحنا|أصلحنا)\s*(.+)"
+        ),
+        project_only=True,
+    ),
+    Rule(
+        "issue",
+        "issue",
+        re.compile(
+            r"(?i)\b(?:bug|issue|problem|error|crash(?:es)?|fails?|failing|broken|"
+            r"regression)\b(.*)|"
+            r"(?:مشكله|مشكلة|خطا|خطأ|عطل|يفشل|لا يعمل)\s*(.*)"
+        ),
+        project_only=True,
+    ),
+    Rule(
+        "completed",
+        "completed_work",
+        re.compile(
+            r"(?i)\b(?:we|i) (?:have )?(?:finished|completed|implemented|shipped|merged|"
+            r"deployed)\b(.*)|"
+            r"(?:انهينا|أنهينا|اكملنا|أكملنا|انتهينا من|نفذنا)\s*(.+)"
+        ),
+        project_only=True,
+    ),
+    Rule(
+        "pending",
+        "pending_task",
+        re.compile(
+            r"(?i)\b(?:todo|to do|still need to|we need to|next step(?: is)?|pending|"
+            r"remaining work)\b\s*:?\s*(.*)|"
+            r"(?:لا يزال علينا|ما زال علينا|علينا لاحقا|الخطوه التاليه|الخطوة التالية|متبقي)\s*(.+)"
+        ),
+        project_only=True,
+    ),
+    Rule(
+        "milestone",
+        "milestone",
+        re.compile(
+            r"(?i)\b(?:milestone|release date|launch date|due (?:on|by))\b\s*:?\s*(.+)|"
+            r"(?:المرحله|المرحلة|موعد الاطلاق|موعد الإطلاق|موعد التسليم)\s*(.+)"
+        ),
+        project_only=True,
+        importance=4,
+    ),
+    Rule(
+        "dependency",
+        "dependency",
+        re.compile(
+            r"(?i)\b(?:depends on|requires|dependency|we use|built (?:with|on))\s+(.{2,})|"
+            r"(?:يعتمد على|نستخدم|مبني على)\s+(.{2,})"
+        ),
+        project_only=True,
+    ),
+    Rule(
+        "file",
+        "file",
+        re.compile(
+            rf"(?i)(?:(?:important|main|key|entry[- ]point|config(?:uration)?|core) file|file|"
+            rf"الملف)\b.*?{_PATH.pattern}|"
+            rf"{_PATH.pattern}.*?\b(?:is|contains|holds|defines|يحتوي|هو)\b"
+        ),
+        project_only=True,
+    ),
+    # ---- semantic: definitions and relations -------------------------------------------
+    Rule(
+        "definition",
+        "definition",
+        re.compile(
+            r"(?i)^(?:in this project,?\s*)?(?P<term>[\w؀-ۿ][\w؀-ۿ .+#-]{1,40}?) "
+            r"(?:means|refers to|stands for|is defined as|is short for)\s+(?P<meaning>.{3,})|"
+            r"^(?:define|definition of)\s+(?P<term2>.{2,40}?)\s*[:=]\s*(?P<meaning2>.{3,})"
+        ),
+        privacy="public",
+        build=lambda m, s: _concept_any(m),
+    ),
+    Rule(
+        "ar_definition",
+        "definition",
+        re.compile(
+            r"^(?:المقصود ب|يقصد ب)?(?P<term>[؀-ۿ\w][؀-ۿ\w .-]{1,40}?)\s+"
+            r"(?:يعني|تعني|هو عباره عن|هو عبارة عن|هي عبارة عن|هي عباره عن|اختصار ل|"
+            r"اختصار لـ)\s+(?P<meaning>.{3,})"
+        ),
+        privacy="public",
+        build=_concept,
+    ),
+    Rule(
+        "relation",
+        "relation",
+        re.compile(
+            r"(?i)^(?P<a>[\w][\w .+#-]{1,40}?) (?P<rel>depends on|is part of|is a type of|"
+            r"is a kind of|"
+            r"extends|uses|implements) (?P<b>[\w][\w .+#-]{1,40})$|"
+            r"^(?P<a2>[؀-ۿ\w][؀-ۿ\w .-]{1,40}?) (?P<rel2>جزء من|نوع من|يستخدم|يعتمد على) "
+            r"(?P<b2>.{2,40})$"
+        ),
+        privacy="public",
+    ),
+    # ---- episodic: lessons the user states -------------------------------------------
+    Rule(
+        "lesson",
+        "lesson",
+        re.compile(
+            r"(?i)\blesson(?:s)? learned\s*:?\s*(.+)|\bnext time,?\s+(.+)|"
+            r"(?:الدرس المستفاد|الدرس)\s*[:]?\s*(.+)"
+        ),
+        importance=4,
+    ),
+)
+
+
+def _concept_any(m: re.Match[str]) -> tuple[str | None, str | None]:
+    gd = m.groupdict()
+    term = gd.get("term") or gd.get("term2") or ""
+    meaning = gd.get("meaning") or gd.get("meaning2") or ""
+    key = " ".join(terms(term)[:4])
+    return (f"concept:{key}", meaning.strip(" .,;")) if key and meaning else (None, None)
+
+
+EPISODIC_KINDS = frozenset({"lesson"})
+SEMANTIC_KINDS = frozenset({"definition", "relation"})
+
+
+def sentences(text: str) -> list[str]:
+    return [s.strip() for s in _SPLIT.split(text) if s and s.strip()]
+
+
+def is_question(sentence: str) -> bool:
+    s = sentence.strip()
+    return s.endswith(("?", "؟")) or bool(_QUESTION_START.match(normalise(s)) and len(s) < 160)
+
+
+def extract_user(text: str, *, in_project: bool) -> list[Candidate]:
+    """Candidates from one user message, sentence by sentence."""
+    out: list[Candidate] = []
+    for sentence in sentences(text):
+        if is_question(sentence) or _FORGET.search(sentence):
+            continue
+        body, confirmed = sentence, False
+        m = _REMEMBER.match(sentence)
+        if m:
+            body, confirmed = _g(m), True
+        found = _rules(body, sentence, in_project=in_project, confirmed=confirmed)
+        if not found and confirmed and len(terms(body)) >= 2:
+            found = [
+                _make(
+                    "explicit_memory",
+                    body,
+                    sentence,
+                    rule="remember",
+                    subject=None,
+                    value=None,
+                    epistemic="user_confirmed",
+                    importance=4,
+                    privacy="personal",
+                )
+            ]
+        out.extend(found)
+    return out
+
+
+def _rules(body: str, sentence: str, *, in_project: bool, confirmed: bool) -> list[Candidate]:
+    """The first matching rule wins. Further *keyed* rules (with a subject, e.g. the user's
+    name and workplace in one sentence) may add candidates after a keyed first match."""
+    found: list[Candidate] = []
+    for rule in RULES:
+        if found and rule.build is None:
+            continue
+        cand = _apply(
+            rule, body, sentence, in_project=in_project, confirmed=confirmed, span=bool(found)
+        )
+        if cand is None or any(f.subject == cand.subject for f in found):
+            continue
+        found.append(cand)
+        if cand.subject is None or rule.kind in ("definition", "relation", "decision"):
+            break
+    return found
+
+
+def _apply(
+    rule: Rule, body: str, sentence: str, *, in_project: bool, confirmed: bool, span: bool
+) -> Candidate | None:
+    norm_body = body.strip()
+    if rule.project_only and not in_project:
+        return None
+    m = rule.pattern.search(norm_body) or rule.pattern.search(normalise(norm_body))
+    if m is None:
+        return None
+    subject, value = rule.build(m, norm_body) if rule.build else (None, None)
+    if rule.build and subject is None:
+        return None
+    links: list[str] = []
+    if rule.kind == "relation":
+        gd = m.groupdict()
+        a = (gd.get("a") or gd.get("a2") or "").strip()
+        b = (gd.get("b") or gd.get("b2") or "").strip()
+        rel = (gd.get("rel") or gd.get("rel2") or "").strip()
+        links = [x for x in (a, b) if x]
+        subject = f"relation:{' '.join(terms(a)[:3])}:{rel}:{' '.join(terms(b)[:3])}"
+    elif rule.kind == "definition" and subject:
+        links = [subject.split(":", 1)[1]]
+    epistemic: Epistemic = "user_confirmed" if confirmed else "user_stated"
+    if _HEDGE.search(sentence) and not confirmed:
+        epistemic = "hypothesis"
+    return _make(
+        rule.kind,
+        m.group(0).strip(" .,;،") if span else norm_body,
+        sentence,
+        rule=rule.name,
+        subject=subject,
+        value=value,
+        epistemic=epistemic,
+        importance=rule.importance + (1 if confirmed else 0),
+        privacy=rule.privacy,
+        links=links,
+        update=bool(_UPDATE.search(sentence)),
+    )
+    return None
+
+
+def _make(
+    kind: Kind,
+    content: str,
+    quote: str,
+    *,
+    rule: str,
+    subject: str | None,
+    value: str | None,
+    epistemic: Epistemic,
+    importance: int,
+    privacy: Privacy,
+    links: Iterable[str] = (),
+    update: bool = False,
+) -> Candidate:
+    content = content.strip()
+    if content and content[0].islower() and kind not in ("file",):
+        content = content[0].upper() + content[1:]
+    return Candidate(
+        kind=kind,
+        content=content[:MAX_QUOTE],
+        subject=subject,
+        value=(value or None) and value[:200],
+        epistemic=epistemic,
+        importance=max(1, min(5, importance)),
+        privacy=privacy,
+        rule=rule,
+        quote=quote[:MAX_QUOTE],
+        update_cue=update,
+        link_to=list(links),
+        language=language(content),
+    )
+
+
+def objective_candidate(text: str) -> Candidate | None:
+    """The current request as short-term context (expires; never long-term)."""
+    first = sentences(text)[:1]
+    if not first or len(terms(text)) < 2:
+        return None
+    summary = text.strip().replace("\n", " ")
+    summary = summary[:300] + ("…" if len(summary) > 300 else "")
+    return _make(
+        "current_objective",
+        summary,
+        first[0],
+        rule="current_objective",
+        subject="objective",
+        value=None,
+        epistemic="temporary_context",
+        importance=2,
+        privacy="personal",
+    )
+
+
+def task_outcome_candidates(
+    *,
+    objective: str,
+    mode: str,
+    state: str,
+    error_code: str | None,
+    conclusion: str | None,
+    conclusion_status: str | None,
+    plan_title: str | None,
+    plan_status: str | None,
+) -> list[Candidate]:
+    """Episodic records of what happened. The system's own record of a task outcome is a
+    ``system_record`` (it did happen); what a model concluded stays a ``model_claim`` or
+    ``hypothesis`` candidate that the user has to confirm before it is used as knowledge."""
+    title = objective.strip().replace("\n", " ")[:120]
+    out: list[Candidate] = []
+    if state == "completed":
+        what = {"plan": "planned", "reason": "analysed", "reasoning": "analysed"}.get(
+            mode, "answered"
+        )
+        text = f"Request '{title}' was {what} successfully."
+    else:
+        text = f"Request '{title}' ended as {state}" + (f" ({error_code})." if error_code else ".")
+    out.append(
+        _make(
+            "task_outcome",
+            text,
+            title,
+            rule=f"task_{state}",
+            subject=None,
+            value=state,
+            epistemic="system_record",
+            importance=3 if state == "completed" else 2,
+            privacy="personal",
+        )
+    )
+    if plan_title:
+        out.append(
+            _make(
+                "event",
+                f"Plan '{plan_title[:120]}' was drafted (status {plan_status}).",
+                title,
+                rule="plan_created",
+                subject=None,
+                value=plan_status,
+                epistemic="system_record",
+                importance=3,
+                privacy="personal",
+            )
+        )
+    if conclusion:
+        epistemic: Epistemic = (
+            "hypothesis" if conclusion_status in ("hypothesis", "uncertain") else "model_claim"
+        )
+        out.append(
+            _make(
+                "task_outcome",
+                f"Model conclusion for '{title}': {conclusion[:400]}",
+                conclusion[:MAX_QUOTE],
+                rule="reasoning_conclusion",
+                subject=None,
+                value=None,
+                epistemic=epistemic,
+                importance=3,
+                privacy="personal",
+            )
+        )
+    return out

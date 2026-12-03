@@ -1,0 +1,871 @@
+"""Memory management service: ingestion, retrieval for context and user-controlled
+management (inspect, search, sources, update, archive, delete, project clear, conflict and
+candidate review). All writes are transactional (``BEGIN IMMEDIATE``), so concurrent
+observers serialise and deduplication cannot race.
+
+Deletion vs. sources: deleting a *memory* wipes its content, value, search terms, version
+snapshots and source quotes, keeps a content-free tombstone (id, digest, status, audit
+history) so the same text is not re-learned automatically, and never touches the original
+conversation message. Deleting a *conversation message* (or a project) is a separate
+operation: the memory then loses its source reference (``ON DELETE SET NULL``), or - for
+a deleted project - the project's memories are removed with it (``ON DELETE CASCADE``).
+"""
+
+from __future__ import annotations
+
+import builtins
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from vector.memory.classification import Situation, category_of, classify
+from vector.memory.conflicts import RESOLUTIONS, decide
+from vector.memory.dedup import duplicate_of, same_scope, similar_to, tombstoned
+from vector.memory.extraction import (
+    extract_user,
+    objective_candidate,
+    task_outcome_candidates,
+)
+from vector.memory.models import (
+    PRIVACY_ORDER,
+    USER_EPISTEMIC,
+    Candidate,
+    MemoryQuery,
+    Retrieved,
+    SourceRef,
+    strictest,
+)
+from vector.memory.retrieval import Retriever
+from vector.memory.secrets import secret_reasons
+from vector.memory.text import digest, language, term_string, terms
+from vector.memory.vector_index import VectorIndex
+from vector.persistence.models import (
+    MemoryAccessRow,
+    MemoryConflictRecord,
+    MemoryLinkRow,
+    MemoryRecord,
+    MemorySourceRow,
+    MemoryVersionRow,
+)
+from vector.persistence.ports import Store, UnitOfWork
+
+SYSTEM_ACTOR = "system:memory"
+EPISTEMIC_RANK = {
+    "hypothesis": 0,
+    "model_claim": 1,
+    "inference": 1,
+    "temporary_context": 2,
+    "system_record": 3,
+    "user_stated": 4,
+    "user_confirmed": 5,
+}
+MAX_STANDING = 3
+
+
+class MemoryServiceError(Exception):
+    def __init__(self, code: str, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.code, self.message, self.status = code, message, status
+
+
+@dataclass
+class ObserveReport:
+    created: list[str] = field(default_factory=list)
+    candidates: list[str] = field(default_factory=list)
+    reinforced: list[str] = field(default_factory=list)
+    superseded: list[str] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+    grouped: list[str] = field(default_factory=list)
+    skipped: list[dict[str, Any]] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {k: v for k, v in self.__dict__.items()}
+
+
+def _snapshot(r: MemoryRecord) -> dict[str, Any]:
+    return {
+        "content": r.content,
+        "value": r.value,
+        "status": r.status,
+        "category": r.category,
+        "kind": r.kind,
+        "importance": r.importance,
+        "privacy": r.privacy,
+        "epistemic": r.epistemic,
+        "superseded_by": r.superseded_by,
+    }
+
+
+def require_user(actor: str) -> None:
+    """Only an authenticated user may change memory; model output never can."""
+    if not actor.startswith("user:"):
+        raise MemoryServiceError("forbidden", "memory can only be changed by the user", 403)
+
+
+class MemoryService:
+    def __init__(
+        self,
+        store: Store,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        index: VectorIndex | None = None,
+    ) -> None:
+        self.store = store
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self.retriever = Retriever(index)
+
+    def capabilities(self) -> dict[str, Any]:
+        return {
+            "categories": ["short_term", "long_term", "project", "semantic", "episodic"],
+            "retrieval": self.retriever.capabilities(),
+            "extraction": "rule-based (Arabic and English); no model is used to extract",
+        }
+
+    # ---- ingestion -------------------------------------------------------------------
+
+    def observe_message(self, text: str, src: SourceRef) -> ObserveReport:
+        report = ObserveReport()
+        cands = extract_user(text, in_project=src.project_id is not None)
+        # A message that states nothing memorable is a request: its objective becomes
+        # short-term context. Statements are remembered as themselves instead.
+        objective = None if cands else objective_candidate(text)
+        if objective is not None:
+            cands.append(objective)
+        with self.store.transaction() as uow:
+            for c in cands:
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+        return report
+
+    def observe_task(
+        self,
+        src: SourceRef,
+        *,
+        objective: str,
+        mode: str,
+        state: str,
+        error_code: str | None = None,
+        conclusion: str | None = None,
+        conclusion_status: str | None = None,
+        plan_title: str | None = None,
+        plan_status: str | None = None,
+    ) -> ObserveReport:
+        report = ObserveReport()
+        cands = task_outcome_candidates(
+            objective=objective,
+            mode=mode,
+            state=state,
+            error_code=error_code,
+            conclusion=conclusion,
+            conclusion_status=conclusion_status,
+            plan_title=plan_title,
+            plan_status=plan_status,
+        )
+        with self.store.transaction() as uow:
+            for c in cands:
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+        return report
+
+    def remember(
+        self,
+        content: str,
+        *,
+        actor: str,
+        kind: str = "explicit_memory",
+        project_id: str | None = None,
+        privacy: str = "personal",
+        importance: int = 4,
+        subject: str | None = None,
+        value: str | None = None,
+    ) -> ObserveReport:
+        """A memory the user adds directly (management API): user-confirmed."""
+        require_user(actor)
+        if category_of(kind) is None:
+            raise MemoryServiceError("invalid_kind", f"unknown memory kind {kind!r}")
+        if privacy not in PRIVACY_ORDER:
+            raise MemoryServiceError("invalid_privacy", f"unknown privacy {privacy!r}")
+        why = secret_reasons(content)
+        if why:
+            raise MemoryServiceError("secret_rejected", "not stored: " + "; ".join(why), 422)
+        cand = Candidate(
+            kind=kind,
+            content=content.strip()[:500],
+            subject=subject,
+            value=value,
+            epistemic="user_confirmed",
+            importance=max(1, min(5, importance)),
+            privacy=privacy,
+            rule="user_api",
+            quote=content.strip()[:500],
+            update_cue=True,
+            language=language(content),
+        )
+        report = ObserveReport()
+        src = SourceRef(source_kind="user_api", project_id=project_id, privacy="public")
+        with self.store.transaction() as uow:
+            if project_id is not None and uow.projects.get(project_id) is None:
+                raise MemoryServiceError("not_found", "project not found", 404)
+            self._ingest(uow, cand, src, report, actor=actor)
+        return report
+
+    def _ingest(
+        self, uow: UnitOfWork, c: Candidate, src: SourceRef, report: ObserveReport, *, actor: str
+    ) -> None:
+        d = classify(c, Situation(src.project_id, src.conversation_id))
+        if not d.remember or d.category is None:
+            report.skipped.append({"rule": c.rule, "kind": c.kind, "reasons": d.reasons})
+            return
+        repo = uow.memory
+        now = self._clock()
+        project_id = src.project_id if d.project_scoped else None
+        conv = src.conversation_id
+        dg = digest(f"{c.subject}={c.value}" if c.subject and c.value else c.content)
+        if src.source_kind != "user_api" and tombstoned(
+            repo, digest=dg, category=d.category, project_id=project_id
+        ):
+            report.skipped.append(
+                {
+                    "rule": c.rule,
+                    "kind": c.kind,
+                    "reasons": ["the user deleted or rejected this memory before; not re-learned"],
+                }
+            )
+            return
+        dup = duplicate_of(
+            repo, digest=dg, category=d.category, project_id=project_id, conversation_id=conv
+        )
+        if dup is not None:
+            self._reinforce(uow, dup, c, src, d.status, now, actor, report)
+            return
+        supersede: list[MemoryRecord] = []
+        conflicting: list[MemoryRecord] = []
+        if c.subject:
+            for e in same_scope(
+                repo,
+                category=d.category,
+                project_id=project_id,
+                conversation_id=conv,
+                statuses=("active", "candidate"),
+                subject=c.subject,
+            ):
+                verdict = decide(c, e)
+                if verdict == "same":
+                    self._reinforce(uow, e, c, src, d.status, now, actor, report)
+                    return
+                (
+                    supersede if verdict == "supersede" and d.status == "active" else conflicting
+                ).append(e)
+        mid = str(uuid.uuid4())
+        expires = now + timedelta(hours=d.ttl_hours) if d.ttl_hours else None
+        record = MemoryRecord(
+            id=mid,
+            category=d.category,
+            kind=c.kind,
+            content=c.content,
+            terms=term_string(c.content),
+            digest=dg,
+            subject=c.subject,
+            value=c.value,
+            epistemic=c.epistemic,
+            confidence=d.confidence,
+            status=d.status,
+            importance=c.importance,
+            privacy=strictest(c.privacy, src.privacy),
+            project_id=project_id,
+            conversation_id=conv,
+            source_message_id=src.message_id,
+            source_task_id=src.task_id,
+            source_kind=src.source_kind,
+            provenance={
+                "rule": c.rule,
+                "language": c.language,
+                "classification": d.reasons,
+                "persistence": d.persistence,
+                "update_cue": c.update_cue,
+                "extracted_by": "rules" if src.source_kind != "user_api" else "user",
+            },
+            expiration=d.expiration,
+            expires_at=expires,
+            created_at=now,
+            updated_at=now,
+            last_seen_at=now,
+        )
+        sim = similar_to(
+            repo,
+            term_set=set(terms(c.content)),
+            category=d.category,
+            project_id=project_id,
+            conversation_id=conv,
+        )
+        if sim is not None:
+            record = record.model_copy(update={"group_id": sim.group_id or sim.id})
+        repo.insert(record)
+        repo.add_version(
+            MemoryVersionRow(
+                memory_id=mid,
+                version=1,
+                change="created",
+                actor=actor,
+                reason="; ".join(d.reasons)[:500],
+                snapshot=_snapshot(record),
+                created_at=now,
+            )
+        )
+        repo.add_source(
+            MemorySourceRow(
+                memory_id=mid,
+                seq=1,
+                source_kind=src.source_kind,
+                conversation_id=src.conversation_id,
+                message_id=src.message_id,
+                task_id=src.task_id,
+                quote=c.quote,
+                created_at=now,
+            )
+        )
+        (report.created if d.status == "active" else report.candidates).append(mid)
+        if sim is not None:
+            if sim.group_id is None:
+                self._write(uow, sim, {"group_id": sim.id}, "grouped", actor, f"similar to {mid}")
+            repo.add_link(
+                MemoryLinkRow(from_id=mid, to_id=sim.id, relation="similar_to", created_at=now)
+            )
+            report.grouped.append(mid)
+        for old in supersede:
+            self._write(
+                uow,
+                old,
+                {"status": "superseded", "superseded_by": mid},
+                "superseded",
+                actor,
+                f"replaced by {mid} (explicit update)",
+            )
+            repo.add_link(
+                MemoryLinkRow(from_id=mid, to_id=old.id, relation="supersedes", created_at=now)
+            )
+            report.superseded.append(old.id)
+            for cf in repo.conflicts(status="unresolved", memory_id=old.id):
+                repo.update_conflict(
+                    cf.model_copy(
+                        update={
+                            "status": "resolved",
+                            "note": f"{cf.note}; closed: superseded by an explicit update {mid}",
+                            "resolved_at": now,
+                            "resolved_by": actor,
+                        }
+                    )
+                )
+        for other in conflicting:
+            cid = str(uuid.uuid4())
+            repo.add_conflict(
+                MemoryConflictRecord(
+                    id=cid,
+                    memory_a=other.id,
+                    memory_b=mid,
+                    subject=c.subject or "",
+                    status="unresolved",
+                    note=f"different values for {c.subject}: {other.value!r} vs {c.value!r}",
+                    created_at=now,
+                )
+            )
+            repo.add_link(
+                MemoryLinkRow(
+                    from_id=mid, to_id=other.id, relation="conflicts_with", created_at=now
+                )
+            )
+            report.conflicts.append(cid)
+        self._link_concepts(uow, record, c, now)
+        if record.status == "active":
+            self.retriever.index.upsert(mid, record.content)
+
+    def _link_concepts(self, uow: UnitOfWork, r: MemoryRecord, c: Candidate, now: datetime) -> None:
+        """Concept linking: a memory that mentions a defined concept links to its definition;
+        a relation links the concepts it names."""
+        mine = set(r.terms.split())
+        defs = uow.memory.find(
+            statuses=["active"],
+            categories=["semantic"],
+            kinds=["definition"],
+            projects=[None, r.project_id] if r.project_id else [None],
+            limit=500,
+        )
+        names = {" ".join(terms(n)[:4]) for n in c.link_to}
+        for d in defs:
+            if d.id == r.id or not d.subject:
+                continue
+            key = d.subject.split(":", 1)[1]
+            key_terms = set(key.split())
+            if key in names or (key_terms and key_terms <= mine and r.kind != "definition"):
+                uow.memory.add_link(
+                    MemoryLinkRow(
+                        from_id=r.id, to_id=d.id, relation="about_concept", created_at=now
+                    )
+                )
+
+    def _reinforce(
+        self,
+        uow: UnitOfWork,
+        existing: MemoryRecord,
+        c: Candidate,
+        src: SourceRef,
+        status: str,
+        now: datetime,
+        actor: str,
+        report: ObserveReport,
+    ) -> None:
+        sources = uow.memory.sources(existing.id)
+        if src.message_id and any(s.message_id == src.message_id for s in sources):
+            report.skipped.append(
+                {"rule": c.rule, "kind": c.kind, "reasons": ["already recorded from this message"]}
+            )
+            return
+        uow.memory.add_source(
+            MemorySourceRow(
+                memory_id=existing.id,
+                seq=len(sources) + 1,
+                source_kind=src.source_kind,
+                conversation_id=src.conversation_id,
+                message_id=src.message_id,
+                task_id=src.task_id,
+                quote=c.quote,
+                created_at=now,
+            )
+        )
+        changes: dict[str, Any] = {"seen_count": existing.seen_count + 1, "last_seen_at": now}
+        reason = "seen again"
+        if EPISTEMIC_RANK.get(c.epistemic, 0) > EPISTEMIC_RANK.get(existing.epistemic, 0):
+            changes["epistemic"] = c.epistemic
+            reason = f"seen again; now {c.epistemic.replace('_', ' ')}"
+            if (
+                existing.status == "candidate"
+                and status == "active"
+                and c.epistemic in USER_EPISTEMIC
+            ):
+                changes["status"] = "active"
+                reason += "; activated"
+        if existing.status == "archived" and c.epistemic in USER_EPISTEMIC:
+            changes["status"] = "active"
+            reason += "; restored from archive"
+        changes["privacy"] = strictest(existing.privacy, c.privacy, src.privacy)
+        if existing.expires_at is not None and existing.category == "short_term":
+            changes["expires_at"] = now + timedelta(hours=24)
+        self._write(uow, existing, changes, "reinforced", actor, reason)
+        report.reinforced.append(existing.id)
+
+    def _write(
+        self,
+        uow: UnitOfWork,
+        r: MemoryRecord,
+        changes: dict[str, Any],
+        change: str,
+        actor: str,
+        reason: str,
+        *,
+        expected_version: int | None = None,
+    ) -> MemoryRecord:
+        now = self._clock()
+        expected = r.version if expected_version is None else expected_version
+        new = r.model_copy(update={**changes, "version": r.version + 1, "updated_at": now})
+        if not uow.memory.update(new, expected_version=expected):
+            raise MemoryServiceError(
+                "version_conflict",
+                f"memory {r.id} changed since version {expected}; reload and retry",
+                409,
+            )
+        uow.memory.add_version(
+            MemoryVersionRow(
+                memory_id=r.id,
+                version=new.version,
+                change=change,
+                actor=actor,
+                reason=reason[:500],
+                snapshot=_snapshot(new),
+                created_at=now,
+            )
+        )
+        return new
+
+    # ---- retrieval -------------------------------------------------------------------
+
+    def search(self, q: MemoryQuery) -> builtins.list[Retrieved]:
+        with self.store.read() as uow:
+            items = self.retriever.search(uow.memory, q, now=self._clock())
+            flagged = {
+                mid
+                for c in uow.memory.conflicts(status="unresolved")
+                for mid in (c.memory_a, c.memory_b)
+            }
+        for it in items:
+            if it.id in flagged:
+                it.conflicted = True
+                it.reasons.append("has an unresolved conflict")
+        return items
+
+    def for_context(
+        self,
+        objective: str,
+        *,
+        project_id: str | None,
+        conversation_id: str | None,
+        limit: int = 8,
+    ) -> builtins.list[Retrieved]:
+        """Memories relevant to the current objective (lexical match required), plus at most
+        ``MAX_STANDING`` standing user preferences. Only active memories, never candidates."""
+        relevant = self.search(
+            MemoryQuery(
+                text=objective,
+                mode="keyword",
+                project_id=project_id,
+                conversation_id=conversation_id,
+                limit=limit,
+            )
+        )
+        standing = self.search(
+            MemoryQuery(
+                mode="important",
+                categories=["long_term"],
+                kinds=["preference", "identity"],
+                epistemic=sorted(USER_EPISTEMIC),
+                project_id=project_id,
+                conversation_id=conversation_id,
+                limit=MAX_STANDING,
+            )
+        )
+        seen = {r.id for r in relevant}
+        for s in standing:
+            if s.id not in seen:
+                s.reasons.append("standing user preference (always considered)")
+                relevant.append(s)
+        return relevant
+
+    def log_access(self, task_id: str, entries: Sequence[tuple[Retrieved, bool, str]]) -> None:
+        now = self._clock()
+        with self.store.transaction() as uow:
+            for rank, (item, included, note) in enumerate(entries, start=1):
+                uow.memory.add_access(
+                    MemoryAccessRow(
+                        task_id=task_id,
+                        memory_id=item.id,
+                        rank=rank,
+                        score=str(item.score),
+                        included=included,
+                        reasons=[*item.reasons, note],
+                        created_at=now,
+                    )
+                )
+
+    def accesses(self, task_id: str) -> builtins.list[MemoryAccessRow]:
+        with self.store.read() as uow:
+            return builtins.list(uow.memory.accesses(task_id))
+
+    # ---- management ------------------------------------------------------------------
+
+    def get(self, memory_id: str) -> MemoryRecord:
+        with self.store.read() as uow:
+            r = uow.memory.get(memory_id)
+        if r is None:
+            raise MemoryServiceError("not_found", "memory not found", 404)
+        return r
+
+    def detail(self, memory_id: str) -> dict[str, Any]:
+        with self.store.read() as uow:
+            r = uow.memory.get(memory_id)
+            if r is None:
+                raise MemoryServiceError("not_found", "memory not found", 404)
+            return {
+                "memory": r.model_dump(mode="json"),
+                "versions": [v.model_dump(mode="json") for v in uow.memory.versions(memory_id)],
+                "sources": [s.model_dump(mode="json") for s in uow.memory.sources(memory_id)],
+                "links": [x.model_dump(mode="json") for x in uow.memory.links(memory_id)],
+                "conflicts": [
+                    c.model_dump(mode="json") for c in uow.memory.conflicts(memory_id=memory_id)
+                ],
+            }
+
+    def list(
+        self,
+        *,
+        statuses: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        project_id: str | None = None,
+        all_projects: bool = False,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> builtins.list[MemoryRecord]:
+        with self.store.read() as uow:
+            return builtins.list(
+                uow.memory.find(
+                    statuses=statuses,
+                    categories=categories,
+                    projects=None if all_projects else [project_id],
+                    limit=limit,
+                    offset=offset,
+                )
+            )
+
+    def update(
+        self,
+        memory_id: str,
+        *,
+        actor: str,
+        expected_version: int,
+        content: str | None = None,
+        importance: int | None = None,
+        privacy: str | None = None,
+        reason: str = "",
+    ) -> MemoryRecord:
+        require_user(actor)
+        changes: dict[str, Any] = {}
+        if content is not None:
+            why = secret_reasons(content)
+            if why:
+                raise MemoryServiceError("secret_rejected", "not stored: " + "; ".join(why), 422)
+            content = content.strip()[:500]
+            if not content:
+                raise MemoryServiceError("invalid", "content cannot be empty")
+            changes.update(
+                content=content,
+                terms=term_string(content),
+                digest=digest(content),
+                value=None,  # the user's wording replaces the extracted value
+                epistemic="user_confirmed",
+            )
+        if importance is not None:
+            changes["importance"] = max(1, min(5, importance))
+        if privacy is not None:
+            if privacy not in PRIVACY_ORDER:
+                raise MemoryServiceError("invalid_privacy", f"unknown privacy {privacy!r}")
+            changes["privacy"] = privacy
+        if not changes:
+            raise MemoryServiceError("invalid", "nothing to update")
+        with self.store.transaction() as uow:
+            r = self._live(uow, memory_id)
+            return self._write(
+                uow,
+                r,
+                changes,
+                "updated",
+                actor,
+                reason or "edited by the user",
+                expected_version=expected_version,
+            )
+
+    def set_status(
+        self, memory_id: str, status: str, *, actor: str, reason: str = ""
+    ) -> MemoryRecord:
+        """archive / restore (active) / confirm (candidate -> active) / reject."""
+        require_user(actor)
+        allowed = {
+            "archived": ("active", "candidate"),
+            "active": ("archived", "candidate"),
+            "rejected": ("candidate",),
+        }
+        if status not in allowed:
+            raise MemoryServiceError("invalid", f"cannot set status {status!r} here")
+        with self.store.transaction() as uow:
+            r = self._live(uow, memory_id)
+            if r.status not in allowed[status]:
+                raise MemoryServiceError(
+                    "invalid_state", f"a {r.status} memory cannot become {status}", 409
+                )
+            changes: dict[str, Any] = {"status": status}
+            change = {"archived": "archived", "rejected": "rejected"}.get(status, "restored")
+            if r.status == "candidate" and status == "active":
+                changes["epistemic"] = "user_confirmed"
+                changes["confidence"] = "high"
+                change = "confirmed"
+            if status == "rejected":
+                changes.update(content="", terms="", value=None)
+            new = self._write(uow, r, changes, change, actor, reason or change)
+            if status == "rejected":
+                uow.memory.redact_sources(memory_id)
+        if new.status == "active":
+            self.retriever.index.upsert(new.id, new.content)
+        else:
+            self.retriever.index.remove(new.id)
+        return new
+
+    def delete(self, memory_id: str, *, actor: str, reason: str) -> MemoryRecord:
+        require_user(actor)
+        with self.store.transaction() as uow:
+            r = uow.memory.get(memory_id)
+            if r is None or r.status == "deleted":
+                raise MemoryServiceError("not_found", "memory not found", 404)
+            new = self._delete(uow, r, actor, reason)
+        return new
+
+    def _delete(self, uow: UnitOfWork, r: MemoryRecord, actor: str, reason: str) -> MemoryRecord:
+        uow.memory.redact_versions(r.id)
+        uow.memory.redact_sources(r.id)
+        new = self._write(
+            uow,
+            r,
+            {"status": "deleted", "content": "", "terms": "", "value": None},
+            "deleted",
+            actor,
+            reason or "deleted by the user",
+        )
+        now = self._clock()
+        for c in uow.memory.conflicts(status="unresolved", memory_id=r.id):
+            uow.memory.update_conflict(
+                c.model_copy(
+                    update={
+                        "status": "resolved",
+                        "resolution": "keep_both",
+                        "note": c.note + "; closed: a memory was deleted",
+                        "resolved_at": now,
+                        "resolved_by": actor,
+                    }
+                )
+            )
+        self.retriever.index.remove(r.id)
+        return new
+
+    def clear_project(self, project_id: str, *, actor: str, reason: str) -> int:
+        require_user(actor)
+        with self.store.transaction() as uow:
+            if uow.projects.get(project_id) is None:
+                raise MemoryServiceError("not_found", "project not found", 404)
+            rows = [
+                r
+                for r in uow.memory.find(projects=[project_id], limit=100_000)
+                if r.status != "deleted"
+            ]
+            for r in rows:
+                self._delete(uow, r, actor, reason or "project memory cleared")
+        return len(rows)
+
+    def conflicts(self, status: str | None = "unresolved") -> builtins.list[MemoryConflictRecord]:
+        with self.store.read() as uow:
+            return builtins.list(uow.memory.conflicts(status=status))
+
+    def resolve(
+        self, conflict_id: str, resolution: str, *, actor: str, note: str = ""
+    ) -> MemoryConflictRecord:
+        """``prefer_a``/``prefer_b`` supersede the other memory (kept with its history);
+        ``keep_both`` records that both are valid (e.g. different contexts)."""
+        require_user(actor)
+        if resolution not in RESOLUTIONS:
+            raise MemoryServiceError(
+                "invalid", f"resolution must be one of {', '.join(RESOLUTIONS)}"
+            )
+        now = self._clock()
+        with self.store.transaction() as uow:
+            c = uow.memory.get_conflict(conflict_id)
+            if c is None:
+                raise MemoryServiceError("not_found", "conflict not found", 404)
+            if c.status != "unresolved":
+                raise MemoryServiceError("invalid_state", "conflict already resolved", 409)
+            if resolution != "keep_both":
+                keep, drop = (
+                    (c.memory_a, c.memory_b)
+                    if resolution == "prefer_a"
+                    else (c.memory_b, c.memory_a)
+                )
+                loser = uow.memory.get(drop)
+                if loser is not None and loser.status in ("active", "candidate"):
+                    self._write(
+                        uow,
+                        loser,
+                        {"status": "superseded", "superseded_by": keep},
+                        "superseded",
+                        actor,
+                        f"conflict {conflict_id} resolved: {resolution}",
+                    )
+                winner = uow.memory.get(keep)
+                if winner is not None and winner.status == "candidate":
+                    self._write(
+                        uow,
+                        winner,
+                        {"status": "active", "epistemic": "user_confirmed"},
+                        "confirmed",
+                        actor,
+                        f"conflict {conflict_id} resolved",
+                    )
+            resolved = c.model_copy(
+                update={
+                    "status": "resolved",
+                    "resolution": resolution,
+                    "note": (c.note + ("; " + note if note else ""))[:1000],
+                    "resolved_at": now,
+                    "resolved_by": actor,
+                }
+            )
+            uow.memory.update_conflict(resolved)
+        return resolved
+
+    def project_summary(self, project_id: str) -> dict[str, Any]:
+        with self.store.read() as uow:
+            project = uow.projects.get(project_id)
+            if project is None:
+                raise MemoryServiceError("not_found", "project not found", 404)
+            rows = builtins.list(
+                uow.memory.find(statuses=["active"], projects=[project_id], limit=5000)
+            )
+            unresolved = [
+                c
+                for c in uow.memory.conflicts(status="unresolved")
+                if any(r.id in (c.memory_a, c.memory_b) for r in rows)
+            ]
+        groups: dict[str, builtins.list[dict[str, Any]]] = {}
+        for r in sorted(rows, key=lambda r: (-r.importance, r.created_at)):
+            groups.setdefault(r.kind, []).append(
+                {
+                    "id": r.id,
+                    "content": r.content,
+                    "epistemic": r.epistemic,
+                    "updated_at": r.updated_at.isoformat(),
+                }
+            )
+        return {
+            "project": {"id": project.id, "name": project.name},
+            "counts": {k: len(v) for k, v in groups.items()},
+            "objectives": groups.get("project_objective", []),
+            "architecture_decisions": groups.get("decision", []),
+            "specifications": groups.get("specification", []),
+            "constraints": groups.get("constraint", []),
+            "milestones": groups.get("milestone", []),
+            "issues": groups.get("issue", []),
+            "resolutions": groups.get("resolution", []),
+            "completed_work": groups.get("completed_work", []),
+            "pending_work": groups.get("pending_task", []),
+            "files": groups.get("file", []),
+            "dependencies": groups.get("dependency", []),
+            "history": groups.get("task_outcome", []) + groups.get("event", []),
+            "unresolved_conflicts": len(unresolved),
+            "generated_by": "rules (grouping of stored memories; no model summary)",
+        }
+
+    def expire(self) -> int:
+        """Short-term context past its TTL becomes ``expired`` (not retrievable)."""
+        now = self._clock()
+        with self.store.transaction() as uow:
+            rows = uow.memory.find(
+                statuses=["active", "candidate"], expires_before=now.isoformat(), limit=100_000
+            )
+            for r in rows:
+                self._write(uow, r, {"status": "expired"}, "expired", SYSTEM_ACTOR, "TTL reached")
+        return len(rows)
+
+    def cleanup(self, *, older_than: timedelta = timedelta(days=7)) -> int:
+        """Remove expired short-term records entirely after a grace period."""
+        cutoff = self._clock() - older_than
+        with self.store.transaction() as uow:
+            rows = [
+                r
+                for r in uow.memory.find(
+                    statuses=["expired"], categories=["short_term"], limit=100_000
+                )
+                if r.updated_at < cutoff
+            ]
+            for r in rows:
+                uow.memory.hard_delete(r.id)
+        return len(rows)
+
+    @staticmethod
+    def _live(uow: UnitOfWork, memory_id: str) -> MemoryRecord:
+        r = uow.memory.get(memory_id)
+        if r is None or r.status == "deleted":
+            raise MemoryServiceError("not_found", "memory not found", 404)
+        return r

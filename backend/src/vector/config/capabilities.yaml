@@ -81,7 +81,8 @@ capabilities:
   maturity: M3
   notes: Day 5 (ADR-0018). Recent persisted history + project + supplied context fitted to the
     selected model's declared window with a conservative byte bound; every inclusion,
-    exclusion and drop is listed in a manifest. No semantic long-term memory (Day 8).
+    exclusion and drop is listed in a manifest. Since Day 9, memories relevant to the objective are
+    retrieved, privacy-gated and listed in the manifest (ADR-0021).
   depends_on:
   - kernel.persistence
 - id: core.reasoning
@@ -153,14 +154,20 @@ capabilities:
 - id: memory.short_long
   name: Short/long-term & project memory
   phase: 5
-  maturity: M1
-  notes: Message/project storage exists (kernel.persistence) and is the substrate for STM;
-    no memory items, extraction, decay or inspect/delete pipeline yet.
+  maturity: M2
+  notes: Day 9 (ADR-0021, docs/memory.md). Five categories (short-term, long-term, project,
+    semantic, episodic) with provenance, rule-based EN/AR extraction, conservative
+    classification (model claims stay candidates, secrets never stored), dedup, explicit
+    conflicts, version history, auditable deletion, project isolation and Core context
+    integration. Offline-tested only; extraction is rule-based (limited recall), short-term
+    context expires by TTL but there is no importance decay or summarisation.
 - id: memory.retrieval
   name: Hybrid retrieval (FTS5 + sqlite-vec)
   phase: 5
   maturity: M1
-  notes: Day 12
+  notes: Day 9 delivered lexical + metadata retrieval over memories (BM25-style scoring in
+    Python, no FTS5 index) and a VectorIndex abstraction that reports itself unavailable. No
+    embedding model, sqlite-vec or FTS5 yet, so hybrid retrieval is not built.
 - id: memory.knowledge_graph
   name: Knowledge graph
   phase: 5

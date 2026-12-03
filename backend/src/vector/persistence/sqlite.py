@@ -32,6 +32,12 @@ from vector.persistence.models import (
     Conversation,
     CoreTaskEvent,
     CoreTaskRecord,
+    MemoryAccessRow,
+    MemoryConflictRecord,
+    MemoryLinkRow,
+    MemoryRecord,
+    MemorySourceRow,
+    MemoryVersionRow,
     Message,
     PlanApprovalRecord,
     PlanEdgeRow,
@@ -970,6 +976,312 @@ class SqlitePlans(_Repo):
         return int(r[0])
 
 
+class SqliteMemory(_Repo):
+    _COLS = (
+        "id, category, kind, content, terms, digest, subject, value, epistemic, confidence,"
+        " status, importance, privacy, project_id, conversation_id, source_message_id,"
+        " source_task_id, source_kind, provenance, expiration, expires_at, group_id,"
+        " superseded_by, seen_count, version, created_at, updated_at, last_seen_at"
+    )
+    _N = 28
+
+    @staticmethod
+    def _row(r: sqlite3.Row) -> MemoryRecord:
+        data = dict(r)
+        data["provenance"] = json.loads(data["provenance"])
+        data["expires_at"] = _ts(data["expires_at"])
+        return MemoryRecord(**data)
+
+    @staticmethod
+    def _values(m: MemoryRecord) -> tuple[Any, ...]:
+        return (
+            m.category,
+            m.kind,
+            m.content,
+            m.terms,
+            m.digest,
+            m.subject,
+            m.value,
+            m.epistemic,
+            m.confidence,
+            m.status,
+            m.importance,
+            m.privacy,
+            m.project_id,
+            m.conversation_id,
+            m.source_message_id,
+            m.source_task_id,
+            m.source_kind,
+            _dumps(m.provenance),
+            m.expiration,
+            m.expires_at.isoformat() if m.expires_at else None,
+            m.group_id,
+            m.superseded_by,
+            m.seen_count,
+            m.version,
+            m.created_at.isoformat(),
+            m.updated_at.isoformat(),
+            m.last_seen_at.isoformat(),
+        )
+
+    def insert(self, m: MemoryRecord) -> None:
+        marks = ", ".join("?" for _ in range(self._N))
+        self.c.execute(
+            f"INSERT INTO memory ({self._COLS}) VALUES ({marks})",  # noqa: S608
+            (m.id, *self._values(m)),
+        )
+
+    def update(self, m: MemoryRecord, *, expected_version: int) -> bool:
+        cols = [c.strip() for c in self._COLS.split(",")][1:]
+        sets = ", ".join(f"{c} = ?" for c in cols)
+        cur = self.c.execute(
+            f"UPDATE memory SET {sets} WHERE id = ? AND version = ?",  # noqa: S608
+            (*self._values(m), m.id, expected_version),
+        )
+        return cur.rowcount == 1
+
+    def get(self, memory_id: str) -> MemoryRecord | None:
+        r = self.c.execute(
+            f"SELECT {self._COLS} FROM memory WHERE id = ?",  # noqa: S608
+            (memory_id,),
+        ).fetchone()
+        return self._row(r) if r else None
+
+    def find(
+        self,
+        *,
+        statuses: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        kinds: Sequence[str] | None = None,
+        epistemic: Sequence[str] | None = None,
+        projects: Sequence[str | None] | None = None,
+        conversation_id: str | None = None,
+        subject: str | None = None,
+        digest: str | None = None,
+        source_kind: str | None = None,
+        source_message_id: str | None = None,
+        terms_any: Sequence[str] | None = None,
+        expires_before: str | None = None,
+        limit: int = 500,
+        offset: int = 0,
+    ) -> Sequence[MemoryRecord]:
+        where: list[str] = []
+        args: list[Any] = []
+
+        def among(col: str, values: Sequence[str] | None) -> None:
+            if values is not None:
+                if not values:
+                    where.append("1 = 0")
+                    return
+                where.append(f"{col} IN ({', '.join('?' for _ in values)})")
+                args.extend(values)
+
+        among("status", statuses)
+        among("category", categories)
+        among("kind", kinds)
+        among("epistemic", epistemic)
+        if projects is not None:
+            named = [p for p in projects if p is not None]
+            parts = []
+            if named:
+                parts.append(f"project_id IN ({', '.join('?' for _ in named)})")
+                args.extend(named)
+            if any(p is None for p in projects):
+                parts.append("project_id IS NULL")
+            where.append("(" + (" OR ".join(parts) or "1 = 0") + ")")
+        for col, val in (
+            ("conversation_id", conversation_id),
+            ("subject", subject),
+            ("digest", digest),
+            ("source_kind", source_kind),
+            ("source_message_id", source_message_id),
+        ):
+            if val is not None:
+                where.append(f"{col} = ?")
+                args.append(val)
+        if terms_any:
+            where.append("(" + " OR ".join("terms LIKE ?" for _ in terms_any) + ")")
+            args.extend(f"% {t} %" for t in terms_any)
+        if expires_before is not None:
+            where.append("expires_at IS NOT NULL AND expires_at < ?")
+            args.append(expires_before)
+        sql = f"SELECT {self._COLS} FROM memory"  # noqa: S608
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY updated_at DESC, id LIMIT ? OFFSET ?"
+        rows = self.c.execute(sql, (*args, limit, offset)).fetchall()
+        return [self._row(r) for r in rows]
+
+    def hard_delete(self, memory_id: str) -> None:
+        self.c.execute("DELETE FROM memory WHERE id = ?", (memory_id,))
+
+    def add_version(self, v: MemoryVersionRow) -> None:
+        self.c.execute(
+            "INSERT INTO memory_version (memory_id, version, change, actor, reason, snapshot,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                v.memory_id,
+                v.version,
+                v.change,
+                v.actor,
+                v.reason,
+                _dumps(v.snapshot),
+                v.created_at.isoformat(),
+            ),
+        )
+
+    def versions(self, memory_id: str) -> Sequence[MemoryVersionRow]:
+        rows = self.c.execute(
+            "SELECT memory_id, version, change, actor, reason, snapshot, created_at"
+            " FROM memory_version WHERE memory_id = ? ORDER BY version",
+            (memory_id,),
+        ).fetchall()
+        return [
+            MemoryVersionRow(**{**dict(r), "snapshot": json.loads(r["snapshot"])}) for r in rows
+        ]
+
+    def redact_versions(self, memory_id: str) -> None:
+        self.c.execute(
+            "UPDATE memory_version SET snapshot = ? WHERE memory_id = ?",
+            (_dumps({"redacted": "memory deleted"}), memory_id),
+        )
+
+    def add_source(self, s: MemorySourceRow) -> None:
+        self.c.execute(
+            "INSERT INTO memory_source (memory_id, seq, source_kind, conversation_id, message_id,"
+            " task_id, quote, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                s.memory_id,
+                s.seq,
+                s.source_kind,
+                s.conversation_id,
+                s.message_id,
+                s.task_id,
+                s.quote,
+                s.created_at.isoformat(),
+            ),
+        )
+
+    def sources(self, memory_id: str) -> Sequence[MemorySourceRow]:
+        rows = self.c.execute(
+            "SELECT memory_id, seq, source_kind, conversation_id, message_id, task_id, quote,"
+            " created_at FROM memory_source WHERE memory_id = ? ORDER BY seq",
+            (memory_id,),
+        ).fetchall()
+        return [MemorySourceRow(**dict(r)) for r in rows]
+
+    def redact_sources(self, memory_id: str) -> None:
+        self.c.execute("UPDATE memory_source SET quote = '' WHERE memory_id = ?", (memory_id,))
+
+    def add_link(self, link: MemoryLinkRow) -> None:
+        exists = self.c.execute(
+            "SELECT 1 FROM memory_link WHERE from_id = ? AND to_id = ? AND relation = ?",
+            (link.from_id, link.to_id, link.relation),
+        ).fetchone()
+        if exists is None:
+            self.c.execute(
+                "INSERT INTO memory_link (from_id, to_id, relation, created_at)"
+                " VALUES (?, ?, ?, ?)",
+                (link.from_id, link.to_id, link.relation, link.created_at.isoformat()),
+            )
+
+    def links(self, memory_id: str) -> Sequence[MemoryLinkRow]:
+        rows = self.c.execute(
+            "SELECT from_id, to_id, relation, created_at FROM memory_link"
+            " WHERE from_id = ? OR to_id = ? ORDER BY created_at",
+            (memory_id, memory_id),
+        ).fetchall()
+        return [MemoryLinkRow(**dict(r)) for r in rows]
+
+    _CCOLS = (
+        "id, memory_a, memory_b, subject, status, resolution, note, created_at, resolved_at,"
+        " resolved_by"
+    )
+
+    @staticmethod
+    def _conflict(r: sqlite3.Row) -> MemoryConflictRecord:
+        data = dict(r)
+        data["resolved_at"] = _ts(data["resolved_at"])
+        return MemoryConflictRecord(**data)
+
+    def add_conflict(self, c: MemoryConflictRecord) -> None:
+        self.c.execute(
+            f"INSERT INTO memory_conflict ({self._CCOLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608
+            (
+                c.id,
+                c.memory_a,
+                c.memory_b,
+                c.subject,
+                c.status,
+                c.resolution,
+                c.note,
+                c.created_at.isoformat(),
+                c.resolved_at.isoformat() if c.resolved_at else None,
+                c.resolved_by,
+            ),
+        )
+
+    def update_conflict(self, c: MemoryConflictRecord) -> None:
+        self.c.execute(
+            "UPDATE memory_conflict SET status = ?, resolution = ?, note = ?, resolved_at = ?,"
+            " resolved_by = ? WHERE id = ?",
+            (
+                c.status,
+                c.resolution,
+                c.note,
+                c.resolved_at.isoformat() if c.resolved_at else None,
+                c.resolved_by,
+                c.id,
+            ),
+        )
+
+    def get_conflict(self, conflict_id: str) -> MemoryConflictRecord | None:
+        r = self.c.execute(
+            f"SELECT {self._CCOLS} FROM memory_conflict WHERE id = ?",  # noqa: S608
+            (conflict_id,),
+        ).fetchone()
+        return self._conflict(r) if r else None
+
+    def conflicts(
+        self, *, status: str | None = None, memory_id: str | None = None
+    ) -> Sequence[MemoryConflictRecord]:
+        rows = self.c.execute(
+            f"SELECT {self._CCOLS} FROM memory_conflict"  # noqa: S608
+            " WHERE (? IS NULL OR status = ?) AND (? IS NULL OR memory_a = ? OR memory_b = ?)"
+            " ORDER BY created_at, id",
+            (status, status, memory_id, memory_id, memory_id),
+        ).fetchall()
+        return [self._conflict(r) for r in rows]
+
+    def add_access(self, a: MemoryAccessRow) -> None:
+        self.c.execute(
+            "INSERT INTO memory_access (task_id, memory_id, rank, score, included, reasons,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                a.task_id,
+                a.memory_id,
+                a.rank,
+                a.score,
+                1 if a.included else 0,
+                _dumps(a.reasons),
+                a.created_at.isoformat(),
+            ),
+        )
+
+    def accesses(self, task_id: str) -> Sequence[MemoryAccessRow]:
+        rows = self.c.execute(
+            "SELECT task_id, memory_id, rank, score, included, reasons, created_at"
+            " FROM memory_access WHERE task_id = ? ORDER BY rank",
+            (task_id,),
+        ).fetchall()
+        return [
+            MemoryAccessRow(
+                **{**dict(r), "included": bool(r["included"]), "reasons": json.loads(r["reasons"])}
+            )
+            for r in rows
+        ]
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -984,11 +1296,13 @@ class SqliteUnitOfWork:
     tasks: SqliteTasks = field(init=False)
     reasoning: SqliteReasoning = field(init=False)
     plans: SqlitePlans = field(init=False)
+    memory: SqliteMemory = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
         self.reasoning = SqliteReasoning(self.conn)
         self.plans = SqlitePlans(self.conn)
+        self.memory = SqliteMemory(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

@@ -43,6 +43,7 @@ from vector.core.understanding import (
 )
 from vector.core.verification import Check, Verification, digest, summarize, verify_output
 from vector.kernel.events import EventBus
+from vector.memory import MemoryService, SourceRef
 from vector.persistence.models import (
     MAX_MESSAGE_CHARS,
     ConversationCreate,
@@ -156,6 +157,7 @@ class CoreEngine:
         bus: EventBus | None = None,
         clock: Callable[[], datetime] | None = None,
         tools: Mapping[str, ToolInfo] | None = None,
+        memory: MemoryService | None = None,
     ) -> None:
         self.store = store
         self.conversations = conversations
@@ -164,7 +166,11 @@ class CoreEngine:
         self.config = config or CoreConfig()
         self.bus = bus
         self._clock = clock or (lambda: datetime.now(UTC))
-        self.context = ContextManager(store, history_limit=self.config.history_messages)
+        # Memory (Day 9): retrieved before context construction, updated after the task.
+        self.memory = memory or MemoryService(store, clock=self._clock)
+        self.context = ContextManager(
+            store, history_limit=self.config.history_messages, memory=self.memory
+        )
         self.reasoning = ReasoningEngine(router)
         # Guardian's capability catalogue as plain data (injected: the Core cannot import
         # Guardian). Without it the planner cannot assign permission levels, so plan mode is
@@ -204,7 +210,8 @@ class CoreEngine:
             "models_with_declared_roles": sum(1 for m in models if m.capabilities),
             "local_models_known": len(local),
             "tools": [],  # no tools are available to the Core in V0
-            "long_term_memory": False,
+            "long_term_memory": True,
+            "semantic_vector_search": False,
         }
 
     async def handle(
@@ -216,7 +223,9 @@ class CoreEngine:
             return await self._replay(cmd, existing, emit)
         done = self._active[cmd.request_id] = asyncio.Event()
         try:
-            return await self._run(cmd, emit, actor)
+            outcome = await self._run(cmd, emit, actor)
+            self._update_memory(cmd, outcome)
+            return outcome
         finally:
             done.set()
             self._active.pop(cmd.request_id, None)
@@ -349,6 +358,7 @@ class CoreEngine:
             await self._transition(h, TaskState.CONTEXT_LOADING)
             g = self.context.gather(user_msg, cmd.context)
             privacy = strictest(u.privacy, g.context_privacy)  # type: ignore[arg-type]
+            privacy = self._memory_privacy(h, cmd, u, g, privacy)
             raised = PRIVACY_ORDER[privacy] > PRIVACY_ORDER[u.privacy]
             if cmd.mode != "chat":
                 prepared = self.reasoning.prepare(
@@ -442,6 +452,110 @@ class CoreEngine:
             if h.state not in TERMINAL:
                 await self._fail(h, "internal_error", f"{type(exc).__name__}: {exc}"[:300])
             return self._outcome(h)
+
+    # ---- memory -----------------------------------------------------------------------
+
+    def _memory_privacy(
+        self, h: _Handle, cmd: ChatCommand, u: Understanding, g: Gathered, privacy: Privacy
+    ) -> Privacy:
+        """Decide which retrieved memories may reach a model. A memory more private than
+        the request is used only if some model is eligible at that stricter privacy (e.g. a
+        local model for confidential memories); the route privacy is then raised so the
+        Router enforces it. Otherwise the memory is withheld. Every retrieval is logged."""
+        if not g.memory_candidates:
+            return privacy
+        wanted: Privacy = strictest(privacy, *[m.privacy for m in g.memory_candidates])  # type: ignore[arg-type]
+        if PRIVACY_ORDER[wanted] > PRIVACY_ORDER[privacy]:
+            probe = RouteRequest(
+                task=u.task,
+                complexity=u.complexity,
+                accuracy=u.constraints.accuracy,
+                privacy=wanted,
+                input_tokens=token_bound(g.objective.content),
+                max_output_tokens=cmd.max_output_tokens or self.config.max_output_tokens,
+            )
+            if self.router.evaluate(probe).selected is not None:
+                privacy = wanted
+        self.context.select_memories(g, privacy)
+        try:
+            self.memory.log_access(h.record.id, self.context.memory_log(g))
+        except Exception:  # an access log failure must not break the request
+            log.exception("memory access log failed for task %s", h.record.id)
+        return privacy
+
+    def _update_memory(self, cmd: ChatCommand, outcome: TaskOutcome) -> None:
+        """Memory update after the task: extract candidates from the user's message and record
+        the outcome of analyses, plans and failures. Never fails the task."""
+        if outcome.duplicate or outcome.state is TaskState.CANCELLED:
+            return
+        try:
+            with self.store.read() as uow:
+                record = uow.tasks.get(outcome.task_id)
+                conversation = uow.conversations.get(outcome.conversation_id)
+                project = (
+                    uow.projects.get(conversation.project_id)
+                    if conversation is not None and conversation.project_id
+                    else None
+                )
+                reasoning = next(
+                    (
+                        r
+                        for r in uow.reasoning.list(
+                            conversation_id=outcome.conversation_id, limit=50, offset=0
+                        )
+                        if r.task_id == outcome.task_id
+                    ),
+                    None,
+                )
+                plan = uow.plans.by_task(outcome.task_id)
+            if record is None:
+                return
+            levels = [str(record.understanding.get("privacy", "personal"))]
+            if project is not None:
+                levels.append(str(project.metadata.get("privacy", "personal")))
+            src = SourceRef(
+                source_kind="user_message",
+                conversation_id=outcome.conversation_id,
+                message_id=record.user_message_id,
+                task_id=record.id,
+                project_id=project.id if project is not None else None,
+                privacy=strictest(*levels),  # type: ignore[arg-type]
+            )
+            reports: dict[str, Any] = {}
+            if record.user_message_id:
+                reports["message"] = self.memory.observe_message(cmd.content, src).as_dict()
+            mode = "plan" if plan is not None else "reason" if reasoning is not None else "chat"
+            failed = outcome.state in (TaskState.FAILED, TaskState.BLOCKED)
+            if mode != "chat" or failed:
+                conclusion = (reasoning.result.get("conclusion") if reasoning else None) or None
+                reports["outcome"] = self.memory.observe_task(
+                    src.model_copy(update={"source_kind": "task_result"}),
+                    objective=cmd.content,
+                    mode=mode,
+                    state=outcome.state.value,
+                    error_code=str(outcome.error.get("code")) if outcome.error else None,
+                    conclusion=conclusion if isinstance(conclusion, str) else None,
+                    conclusion_status=(
+                        "uncertain"
+                        if reasoning is None or reasoning.confidence in (None, "low")
+                        else reasoning.confidence
+                    ),
+                    plan_title=plan.objective if plan else None,
+                    plan_status=plan.status if plan else None,
+                ).as_dict()
+            summary = {k: {f: len(v) for f, v in r.items() if v} for k, r in reports.items()}
+            with self.store.transaction() as uow:
+                uow.tasks.add_event(
+                    CoreTaskEvent(
+                        task_id=record.id,
+                        seq=uow.tasks.next_event_seq(record.id),
+                        state=record.state,
+                        detail={"step": "memory_update", "summary": summary},
+                        created_at=self._clock(),
+                    )
+                )
+        except Exception:
+            log.exception("memory update failed for task %s", outcome.task_id)
 
     async def _receive(self, cmd: ChatCommand, emit: Emit) -> _Handle | None:
         now = self._clock()
