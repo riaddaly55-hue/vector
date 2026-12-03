@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { App } from "../App";
 import { chatCoreState } from "../chat/energy";
 import { ChatStore, type ChatState, type SocketLike } from "../chat/store";
-import type { ServerEvent, StoredMessage, TaskRecord } from "../chat/types";
+import type { ServerEvent, StoredMessage, TaskRecord, VerificationResult } from "../chat/types";
 import { caps, status, TOKEN } from "./fixtures";
 import { FakeWebSocket } from "./setup";
 
@@ -355,7 +355,7 @@ describe("Energy Core mapping", () => {
   const live = (phase: ChatState["live"][number]["phase"], extra = {}) => ({ requestId: "r", conversationId: null, content: "x", phase, phases: [phase], text: "", ...extra });
   it.each([
     ["waiting", "thinking"], ["received", "thinking"], ["understanding", "thinking"], ["context_loading", "thinking"],
-    ["model_selection", "processing"], ["executing", "processing"], ["verifying", "processing"], ["generating", "responding"],
+    ["model_selection", "processing"], ["executing", "processing"], ["reasoning", "processing"], ["verifying", "processing"], ["generating", "responding"],
   ] as const)("%s -> %s", (phase, core) => {
     expect(chatCoreState({ ...base, live: [live(phase)] })).toBe(core);
   });
@@ -457,6 +457,43 @@ describe("HUD conversation", () => {
     expect(within(dialog).getByText("V.E.C.T.O.R. notice — not a model answer")).toBeInTheDocument();
     expect(screen.getByTestId("core-state-label")).toHaveTextContent("Attention required");
     fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.getByTestId("core-state-label")).toHaveTextContent("Ready and waiting"));
+  });
+
+  it("follows a reasoning request: real lifecycle, processing core, stored analysis labelled as checked model output", async () => {
+    const db = emptyDb();
+    backend(db);
+    render(<App />);
+    const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
+    await waitFor(() => expect(input).toBeEnabled());
+    act(() => chatSock().ready());
+    fireEvent.change(input, { target: { value: "Should we use SQLite or PostgreSQL?" } });
+    fireEvent.submit(input.closest("form")!);
+    const dialog = await screen.findByRole("dialog", { name: "Conversation" });
+    const id = String(chatSock().frames("chat.send")[0]!.request_id);
+    const ref = { request_id: id, task_id: `t-${id}`, conversation_id: "c10" };
+    act(() => {
+      for (const state of ["received", "understanding", "context_loading", "model_selection"]) chatSock().push({ type: "task.state", state, ...ref });
+      chatSock().push({ type: "reasoning.stage", reasoning_id: "r1", stage: { index: 1, name: "problem_understanding", status: "completed" }, ...ref });
+      chatSock().push({ type: "task.state", state: "reasoning", ...ref });
+    });
+    expect(within(dialog).getByText("Reasoning")).toBeInTheDocument();
+    expect(screen.getByTestId("core-state-label")).toHaveTextContent("Processing…");
+    db.conversations = [conv("c10", "Should we use SQLite or PostgreSQL?", 2)];
+    db.messages.c10 = [
+      msg("c10", 1, "user", "Should we use SQLite or PostgreSQL?", { request_id: id }),
+      msg("c10", 2, "assistant", "Structured analysis · Strategy: comparative (implemented) · decision", { request_id: id, kind: "analysis", status: "completed", provider: "ollama", model: "mock-tiny", reasoning_id: "r1" }),
+    ];
+    const passed = verification as unknown as VerificationResult;
+    db.tasks.c10 = [task("c10", id, "completed", { result_message_id: "c10-m2", verification: passed })];
+    act(() => {
+      chatSock().push({ type: "task.state", state: "verifying", ...ref });
+      chatSock().push({ type: "task.state", state: "completed", ...ref });
+      chatSock().push({ type: "chat.complete", state: "completed", reasoning_id: "r1", verification: passed, ...ref });
+    });
+    await waitFor(() => expect(dialog.querySelector("[data-live]")).toBeNull());
+    expect(within(dialog).getByText(/Structured analysis · model output checked by rules · ollama\/mock-tiny/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/^Model answer/)).toBeNull();
     await waitFor(() => expect(screen.getByTestId("core-state-label")).toHaveTextContent("Ready and waiting"));
   });
 

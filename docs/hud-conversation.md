@@ -49,7 +49,7 @@ their own direction in either UI language.
 | Core lifecycle (from the backend) | Energy Core |
 |---|---|
 | sent (waiting), received, understanding, context_loading | thinking |
-| model_selection, executing before the first token, verifying | processing |
+| model_selection, executing before the first token, reasoning, verifying | processing |
 | executing with tokens arriving | responding |
 | blocked, failed, incomplete; lost connection while running; authentication failure | alert |
 | nothing running (completed, cancelled, clarification) | idle |
@@ -114,12 +114,13 @@ rejection codes and attempts (`vector/core/failures.py`), never from English tex
   outcome, `chat_enabled` in status, all over real sockets.
 - `scripts/e2e/chat_stack.py` + `scripts/e2e/chat_e2e.cjs`: a real gateway serving the built HUD,
   a mock Ollama-compatible server (test data only) and headless Chromium. Run locally, not in CI:
-  - with the mock model, 23 checks: Arabic message → full lifecycle → incremental rendering
+  - with the mock model, 22 checks (earlier reports said 23; the script has always printed 22): Arabic message → full lifecycle → incremental rendering
     (5–6 partial renders) → Energy Core thinking → responding → idle → verification shown; the
     busy second submission is blocked; cancel stores a partial; a dropped stream is marked
     incomplete; reload restores all messages; a second conversation; switching back;
-  - with no provider, 5 checks: honest notice, no model answer, Energy Core alert, token never in a
-    URL.
+  - with no provider, 7 checks: honest notice, no model answer, Energy Core alert, token never in a
+    URL, and (Day 7) a reasoning-type request that shows only the rule structure with no invented
+    analysis.
 
   ```bash
   cd frontend && pnpm build

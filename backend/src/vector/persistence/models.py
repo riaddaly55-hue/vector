@@ -226,3 +226,36 @@ class CoreTaskEvent(_Record):
     state: str
     detail: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class ReasoningRecord(_Record):
+    """One structured analysis by the Reasoning Engine, tied to the Core task that ran it."""
+
+    id: str
+    task_id: str
+    conversation_id: str
+    status: str  # running, completed, partial, failed, cancelled, interrupted
+    problem_class: str
+    strategy: str
+    selected_approach: str | None = None
+    confidence: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    routing_decision_id: str | None = None
+    problem: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] = Field(default_factory=dict)
+    verification: dict[str, Any] = Field(default_factory=dict)
+    error: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReasoningStageRow(_Record):
+    reasoning_id: str
+    idx: int
+    name: str
+    status: str
+    method: str
+    summary: str = ""
+    output: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

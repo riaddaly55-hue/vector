@@ -11,6 +11,7 @@ class TaskState(StrEnum):
     CONTEXT_LOADING = "context_loading"
     MODEL_SELECTION = "model_selection"
     EXECUTING = "executing"
+    REASONING = "reasoning"  # the Reasoning Engine's model stages (instead of EXECUTING)
     VERIFYING = "verifying"
     COMPLETED = "completed"
     WAITING_FOR_CLARIFICATION = "waiting_for_clarification"
@@ -27,8 +28,9 @@ TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     S.RECEIVED: frozenset({S.UNDERSTANDING, *_ABORT}),
     S.UNDERSTANDING: frozenset({S.CONTEXT_LOADING, S.WAITING_FOR_CLARIFICATION, *_ABORT}),
     S.CONTEXT_LOADING: frozenset({S.MODEL_SELECTION, S.BLOCKED, *_ABORT}),
-    S.MODEL_SELECTION: frozenset({S.EXECUTING, S.BLOCKED, *_ABORT}),
+    S.MODEL_SELECTION: frozenset({S.EXECUTING, S.REASONING, S.BLOCKED, *_ABORT}),
     S.EXECUTING: frozenset({S.VERIFYING, S.BLOCKED, *_ABORT}),
+    S.REASONING: frozenset({S.VERIFYING, S.BLOCKED, *_ABORT}),
     S.VERIFYING: frozenset({S.COMPLETED, *_ABORT}),
     **{t: frozenset() for t in TERMINAL},
 }

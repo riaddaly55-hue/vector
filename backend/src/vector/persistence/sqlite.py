@@ -34,6 +34,8 @@ from vector.persistence.models import (
     CoreTaskRecord,
     Message,
     Project,
+    ReasoningRecord,
+    ReasoningStageRow,
     RoutingDecisionRecord,
     UsageRecord,
 )
@@ -608,6 +610,115 @@ class SqliteRouting(_Repo):
         return [self._row(r) for r in rows]
 
 
+class SqliteReasoning(_Repo):
+    _COLS = (
+        "id, task_id, conversation_id, status, problem_class, strategy, selected_approach,"
+        " confidence, provider, model, routing_decision_id, problem, result, verification,"
+        " error, created_at, updated_at"
+    )
+    _JSON = ("problem", "result", "verification", "error")
+
+    def _row(self, r: sqlite3.Row) -> ReasoningRecord:
+        data = dict(r)
+        for key in self._JSON:
+            data[key] = json.loads(data[key])
+        return ReasoningRecord(**data)
+
+    def _values(self, t: ReasoningRecord) -> tuple[Any, ...]:
+        return (
+            t.task_id,
+            t.conversation_id,
+            t.status,
+            t.problem_class,
+            t.strategy,
+            t.selected_approach,
+            t.confidence,
+            t.provider,
+            t.model,
+            t.routing_decision_id,
+            _dumps(t.problem),
+            _dumps(t.result),
+            _dumps(t.verification),
+            _dumps(t.error),
+            t.created_at.isoformat(),
+            t.updated_at.isoformat(),
+        )
+
+    def insert(self, t: ReasoningRecord) -> None:
+        self.c.execute(
+            f"INSERT INTO reasoning_task ({self._COLS}) VALUES"  # noqa: S608
+            " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (t.id, *self._values(t)),
+        )
+
+    def update(self, t: ReasoningRecord) -> None:
+        self.c.execute(
+            "UPDATE reasoning_task SET task_id = ?, conversation_id = ?, status = ?,"
+            " problem_class = ?, strategy = ?, selected_approach = ?, confidence = ?,"
+            " provider = ?, model = ?, routing_decision_id = ?, problem = ?, result = ?,"
+            " verification = ?, error = ?, created_at = ?, updated_at = ? WHERE id = ?",
+            (*self._values(t), t.id),
+        )
+
+    def get(self, reasoning_id: str) -> ReasoningRecord | None:
+        row = self.c.execute(
+            f"SELECT {self._COLS} FROM reasoning_task WHERE id = ?",  # noqa: S608
+            (reasoning_id,),
+        ).fetchone()
+        return self._row(row) if row else None
+
+    def by_task(self, task_id: str) -> ReasoningRecord | None:
+        row = self.c.execute(
+            f"SELECT {self._COLS} FROM reasoning_task WHERE task_id = ?",  # noqa: S608
+            (task_id,),
+        ).fetchone()
+        return self._row(row) if row else None
+
+    def list(
+        self, *, conversation_id: str | None, limit: int, offset: int
+    ) -> Sequence[ReasoningRecord]:
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM reasoning_task"  # noqa: S608
+            " WHERE (? IS NULL OR conversation_id = ?)"
+            " ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (conversation_id, conversation_id, limit, offset),
+        ).fetchall()
+        return [self._row(r) for r in rows]
+
+    def with_status(self, statuses: Sequence[str]) -> Sequence[ReasoningRecord]:
+        marks = ", ".join("?" for _ in statuses)
+        rows = self.c.execute(
+            f"SELECT {self._COLS} FROM reasoning_task WHERE status IN ({marks})",  # noqa: S608
+            tuple(statuses),
+        ).fetchall()
+        return [self._row(r) for r in rows]
+
+    def add_stage(self, st: ReasoningStageRow) -> None:
+        self.c.execute(
+            "INSERT INTO reasoning_stage"
+            " (reasoning_id, idx, name, status, method, summary, output, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                st.reasoning_id,
+                st.idx,
+                st.name,
+                st.status,
+                st.method,
+                st.summary,
+                _dumps(st.output),
+                st.created_at.isoformat(),
+            ),
+        )
+
+    def stages(self, reasoning_id: str) -> Sequence[ReasoningStageRow]:
+        rows = self.c.execute(
+            "SELECT reasoning_id, idx, name, status, method, summary, output, created_at"
+            " FROM reasoning_stage WHERE reasoning_id = ? ORDER BY idx",
+            (reasoning_id,),
+        ).fetchall()
+        return [ReasoningStageRow(**{**dict(r), "output": json.loads(r["output"])}) for r in rows]
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -620,9 +731,11 @@ class SqliteUnitOfWork:
     budget: SqliteBudget = field(init=False)
     routing: SqliteRouting = field(init=False)
     tasks: SqliteTasks = field(init=False)
+    reasoning: SqliteReasoning = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
+        self.reasoning = SqliteReasoning(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

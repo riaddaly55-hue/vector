@@ -87,7 +87,17 @@ capabilities:
 - id: core.reasoning
   name: Reasoning engine
   phase: 3
-  maturity: M1
+  maturity: M2
+  notes: Day 7 (ADR-0019). Reasoning Engine v0 - 11 inspectable stages; stages 1-5 are
+    deterministic rules (EN/AR), 6-11 a model reached only through the Router, accepted after
+    schema, reference and rule checks (one repair, then fail). Strategies - implemented
+    analytical, comparative, constraint-based; partial mathematical, scientific hypothesis,
+    causal; planned deductive, inductive, abductive. Tested offline with mock providers only.
+  depends_on:
+  - core.understanding
+  - core.context
+  - router.routing
+  - kernel.persistence
 - id: core.planning
   name: Planning engine (plan DAG)
   phase: 3

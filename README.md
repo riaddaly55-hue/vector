@@ -17,6 +17,11 @@ and controlled autonomous workflows. *Think beyond the known.*
 - HUD (React + three.js): dashboard reconstructed from the reference design with a real-time 3D
   Energy Core, all 13 design-sheet screens on real data, AR/EN with full RTL mirroring
   ([fidelity report](docs/design/hud-fidelity.md))
+- Core v0 and HUD conversation: routed, streamed, verified chat with honest no-model notices
+  ([core](docs/core.md), [HUD conversation](docs/hud-conversation.md))
+- **Reasoning Engine v0**: structured, persisted problem analysis with provenance labels and
+  rule checks ([reasoning](docs/reasoning.md)). Tested offline with mock providers only; no real
+  model has been called yet.
 - `vector doctor` environment checks
 
 ## Quick start (ChromeOS Linux / Debian / macOS)
@@ -34,3 +39,4 @@ Open the printed `http://localhost:8765/#token=…` link in Chrome.
 - [Guardian security model](docs/security/guardian.md)
 - [Roadmap & progress](docs/roadmap.md)
 - [Online preview (Codespaces)](docs/preview.md)
+- [Core](docs/core.md) · [Reasoning Engine](docs/reasoning.md) · [HUD conversation](docs/hud-conversation.md)

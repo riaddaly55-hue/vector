@@ -24,3 +24,4 @@ Status values: Proposed · **Accepted** · Superseded. Decisions below were acce
 | [0016](0016-provider-layer-raw-http.md) | Provider layer on raw HTTPS (httpx), no vendor SDKs; Guardian-checked ModelClient |
 | [0017](0017-rules-based-model-router.md) | Rules-based Model Router; evidenced capabilities; atomic budget reservations |
 | [0018](0018-core-engine-v0.md) | Core v0: rules-based understanding, manifest-driven context, traceable task lifecycle, Router-only model access, integrity-only verification |
+| [0019](0019-reasoning-engine-v0.md) | Reasoning Engine v0: rule stages 1-5, validated model stages 6-11, honest strategy status, provenance labels, no execution |

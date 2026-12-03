@@ -21,6 +21,7 @@ from vector import __version__
 from vector.api import chat as chat_routes
 from vector.api import data
 from vector.api import models as model_routes
+from vector.api import reasoning as reasoning_routes
 from vector.api import routing as routing_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
@@ -319,6 +320,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(model_routes.build_router(API, [Depends(require_token)]))
     app.include_router(routing_routes.build_router(API, [Depends(require_token)]))
     app.include_router(chat_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(reasoning_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 
     dist = settings.frontend_dist or _default_dist()

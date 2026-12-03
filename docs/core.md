@@ -12,6 +12,7 @@ WebSocket /api/v1/chat (vector.api.chat)       REST /api/v1/core/* (read-only)
 CoreEngine (vector.core.orchestrator)
   ├─ understand()      vector.core.understanding   (pure, deterministic rules)
   ├─ ContextManager    vector.core.context          (persisted history → fitted bundle)
+  ├─ ReasoningEngine   vector.reasoning             (analysis-type problems; docs/reasoning.md)
   ├─ ModelRouter       vector.router                (evaluate + stream, budget, fallback)
   │     └─ ModelClient vector.providers             (Guardian authorise → adapter → usage)
   ├─ verify_output()   vector.core.verification     (integrity checks only)
@@ -71,6 +72,7 @@ The full manifest is stored on the task and sent as `task.context`.
 
 ```
 received → understanding → context_loading → model_selection → executing → verifying → completed
+                 │                │                 │   └→ reasoning ┘ (Reasoning Engine)
                  │                │                 │               │
                  └→ waiting_for_clarification       └→ blocked ←────┘   (also from context_loading)
 failed / cancelled: allowed from every non-terminal state
@@ -93,7 +95,7 @@ Client → server:
 
 | Frame | Fields |
 |---|---|
-| `chat.send` | `request_id` (`[A-Za-z0-9_-]{8,64}`, unique), `content`, optional `conversation_id`, `project_id`, `title`, `context`, `privacy`, `output_format`, `max_output_tokens` |
+| `chat.send` | `request_id` (`[A-Za-z0-9_-]{8,64}`, unique), `content`, optional `conversation_id`, `project_id`, `title`, `context`, `privacy`, `output_format`, `max_output_tokens`, `mode` (`auto` default, `chat`, `reason`) |
 | `chat.cancel` | `request_id` |
 | `ping` | — |
 
@@ -109,7 +111,8 @@ Server → client (task events carry `request_id`, `task_id`, `conversation_id`)
 | `task.understanding` | the understanding record |
 | `task.context` | the context manifest |
 | `task.route` | an attempt: `decision_id`, provider, model, reason, `fallback` |
-| `chat.delta` | incremental text (`index`, `text`) as the provider produces it |
+| `chat.delta` | incremental text (`index`, `text`) as the provider produces it (chat path only) |
+| `reasoning.stage` | one completed reasoning stage record (`reasoning_id`, `stage`) |
 | `chat.complete` | stored answer refs, `stop_reason`, usage, verification |
 | `chat.incomplete` | stream failed after output; partial answer stored as incomplete |
 | `chat.blocked` / `chat.clarification` / `chat.failed` | terminal notices with text (AR/EN) |
@@ -121,7 +124,7 @@ Server → client (task events carry `request_id`, `task_id`, `conversation_id`)
 Every failure event's `error` carries `code` and `cause` (`no_model_configured`,
 `no_eligible_model`, `budget_exhausted`, `provider_unavailable`, `guardian_refused`, `timeout`,
 `stream_incomplete`, `context_exceeded`, `cancelled`, `interrupted`, `provider_error`,
-`verification_failed`, `internal_error`). The cause is derived from the Router's recorded evidence
+`verification_failed`, `invalid_model_output`, `internal_error`). The cause is derived from the Router's recorded evidence
 (`vector.core.failures`). A replayed `request_id` whose original is still in flight waits for its
 terminal state before `chat.duplicate` is sent. The HUD client is described in
 [hud-conversation.md](hud-conversation.md).
@@ -166,5 +169,6 @@ answer is correct.**
 - No real model has been called; all tests use mock providers (in-process and a mock Ollama
   HTTP server).
 - Understanding is rules-based and not evaluated on a labelled corpus.
-- No long-term memory, retrieval, tools, planning or reasoning engine.
+- No long-term memory, retrieval, tools or planning. The Reasoning Engine (Day 7) is described
+  in [reasoning.md](reasoning.md).
 - The HUD client (Day 6) is described in [hud-conversation.md](hud-conversation.md).

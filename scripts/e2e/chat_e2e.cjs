@@ -60,6 +60,14 @@ const recorded = (page) => page.evaluate(() => window.__rec);
     check((await page.getByTestId("core-state-label").textContent()) === "Attention required", "Energy Core shows alert");
     check((await dialog.getByText("V.E.C.T.O.R. notice — not a model answer").count()) >= 1, "notice labelled as not a model answer");
     if (shots) await page.screenshot({ path: `${shots}/chat-no-provider.png` });
+    // a reasoning-type request: rule stages only, and an honest limitation (no model consulted)
+    const composer = dialog.getByRole("textbox", { name: "Message V.E.C.T.O.R.…" });
+    await composer.fill("Should we use SQLite or PostgreSQL? Memory at most 4 GB.");
+    await composer.press("Enter");
+    await dialog.getByText(/Stages 6-11 were not performed/).waitFor({ timeout: 15000 });
+    const notice = await dialog.locator('[data-role="notice"]').last().innerText();
+    check(notice.includes("Structured analysis") && notice.includes("Assess option: SQLite"), "reasoning request shows the rule structure");
+    check(!notice.includes("Candidate approaches") && (await dialog.getByText(/Model answer|model output checked/).count()) === 0, "no analysis is invented without a model");
   } else {
     // 1. Arabic message from the command bar, real lifecycle, incremental stream
     await bar.fill("مرحبا، ما هو نظام أسماء النطاقات؟");

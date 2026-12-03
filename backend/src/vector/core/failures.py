@@ -23,6 +23,7 @@ Cause = Literal[
     "interrupted",
     "provider_error",
     "verification_failed",
+    "invalid_model_output",
     "internal_error",
 ]
 

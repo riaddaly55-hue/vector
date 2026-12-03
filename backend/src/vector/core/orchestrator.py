@@ -19,7 +19,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -49,11 +49,23 @@ from vector.persistence.models import (
     CoreTaskRecord,
     Message,
     MessageCreate,
+    ReasoningRecord,
+    ReasoningStageRow,
 )
 from vector.persistence.ports import Store
 from vector.persistence.service import ConversationService, insert_conversation, insert_message
 from vector.providers.errors import ErrorKind, ProviderError
-from vector.providers.types import GenerationResult, TextDelta
+from vector.providers.types import ChatMessage, GenerationResult, TextDelta
+from vector.reasoning import (
+    ANALYTIC_CLASSES,
+    AnalysisDone,
+    InvalidModelOutput,
+    Prepared,
+    ProblemInput,
+    ReasoningEngine,
+    ReasoningResult,
+    render,
+)
 from vector.router import (
     LocalityConfig,
     ModelRouter,
@@ -70,6 +82,9 @@ log = logging.getLogger(__name__)
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 RULES = "vector.core rules (not a model)"
 REQUEST_ID = r"^[A-Za-z0-9_-]{8,64}$"
+# auto: the Core decides (analysis-type problems go to the Reasoning Engine); chat: always a
+# plain answer; reason: always the Reasoning Engine.
+Mode = Literal["auto", "chat", "reason"]
 
 
 class ChatCommand(BaseModel):
@@ -86,11 +101,13 @@ class ChatCommand(BaseModel):
     privacy: Privacy | None = None
     output_format: OutputFormat | None = None
     max_output_tokens: int | None = Field(default=None, ge=1, le=200_000)
+    mode: Mode = "auto"
 
 
 @dataclass(frozen=True)
 class CoreConfig:
     max_output_tokens: int = 1024
+    reasoning_max_output_tokens: int = 2048
     stream_idle_timeout_s: float = 60.0
     task_timeout_s: float = 300.0
     history_messages: int = 40
@@ -142,6 +159,7 @@ class CoreEngine:
         self.bus = bus
         self._clock = clock or (lambda: datetime.now(UTC))
         self.context = ContextManager(store, history_limit=self.config.history_messages)
+        self.reasoning = ReasoningEngine(router)
         # request_id -> set when that request reaches a terminal state (reconnect replay)
         self._active: dict[str, asyncio.Event] = {}
 
@@ -203,6 +221,27 @@ class CoreEngine:
         with self.store.read() as uow:
             return list(uow.tasks.list(conversation_id=conversation_id, limit=limit, offset=offset))
 
+    def structure(self, text: str, *, context: str | None = None) -> Prepared:
+        """Reasoning stages 1-5 only: deterministic, nothing stored, no model called."""
+        u = self.understand(text)
+        return self.reasoning.prepare(self._problem(text, u, context, None, 0))
+
+    def reasoning_record(
+        self, reasoning_id: str
+    ) -> tuple[ReasoningRecord, list[ReasoningStageRow]] | None:
+        with self.store.read() as uow:
+            record = uow.reasoning.get(reasoning_id)
+            stages = list(uow.reasoning.stages(reasoning_id)) if record else []
+        return (record, stages) if record else None
+
+    def reasoning_records(
+        self, *, conversation_id: str | None, limit: int, offset: int
+    ) -> list[ReasoningRecord]:
+        with self.store.read() as uow:
+            return list(
+                uow.reasoning.list(conversation_id=conversation_id, limit=limit, offset=offset)
+            )
+
     def recover_interrupted(self) -> int:
         """At startup: tasks left mid-flight by a stopped server are marked FAILED (never
         completed), and their budget holds are charged in full (the call may have been
@@ -243,6 +282,20 @@ class CoreEngine:
                     self.router.budget.settle(
                         hold, actual_micros=None, basis="interrupted by restart"
                     )
+        with self.store.transaction() as uow:
+            for r in uow.reasoning.with_status(["running"]):
+                uow.reasoning.update(
+                    r.model_copy(
+                        update={
+                            "status": "interrupted",
+                            "error": {
+                                "code": "interrupted",
+                                "message": "the server stopped before the analysis finished",
+                            },
+                            "updated_at": self._clock(),
+                        }
+                    )
+                )
         return len(stale)
 
     # ---- pipeline ---------------------------------------------------------------------
@@ -285,6 +338,20 @@ class CoreEngine:
             g = self.context.gather(user_msg, cmd.context)
             privacy = strictest(u.privacy, g.context_privacy)  # type: ignore[arg-type]
             raised = PRIVACY_ORDER[privacy] > PRIVACY_ORDER[u.privacy]
+            if cmd.mode != "chat":
+                prepared = self.reasoning.prepare(
+                    self._problem(
+                        cmd.content,
+                        u,
+                        g.supplied,
+                        g.project.name if g.project else None,
+                        len(g.history),
+                    )
+                )
+                if cmd.mode == "reason" or _wants_reasoning(u, prepared):
+                    return await self._reason(
+                        h, cmd, u, user_msg, g, prepared, privacy, raised, actor, started
+                    )
             max_out = cmd.max_output_tokens or self.config.max_output_tokens
             now = self._clock()
             required = token_bound(build_system_prompt(u, g, now)) + token_bound(user_msg.content)
@@ -292,6 +359,7 @@ class CoreEngine:
                 h,
                 TaskState.MODEL_SELECTION,
                 {
+                    "mode": "chat",
                     "history_candidates": len(g.history),
                     "required_tokens": required,
                     "privacy": privacy,
@@ -442,34 +510,7 @@ class CoreEngine:
                     timeout_s=self.config.stream_idle_timeout_s,
                 ):
                     if isinstance(ev, RouteAttempt):
-                        self._save(
-                            h,
-                            routing_decision_id=ev.decision_id,
-                            provider=ev.provider,
-                            model=ev.model,
-                        )
-                        await self._event(
-                            h,
-                            {
-                                "route_attempt": ev.attempt,
-                                "provider": ev.provider,
-                                "model": ev.model,
-                                "fallback": ev.fallback,
-                                "decision_id": ev.decision_id,
-                            },
-                        )
-                        await self._send(
-                            h,
-                            {
-                                "type": "task.route",
-                                "decision_id": ev.decision_id,
-                                "attempt": ev.attempt,
-                                "provider": ev.provider,
-                                "model": ev.model,
-                                "fallback": ev.fallback,
-                                "reason": ev.reason,
-                            },
-                        )
+                        await self._on_attempt(h, ev)
                     elif isinstance(ev, TextDelta):
                         h.parts.append(ev.text)
                         await self._send(h, {"type": "chat.delta", "index": index, "text": ev.text})
@@ -477,7 +518,45 @@ class CoreEngine:
                     elif isinstance(ev, RoutedStreamEnd):
                         self._save(h, routing_decision_id=ev.routed.decision_id)
                         return ev.routed.result
-        except RoutingError as exc:
+        except (RoutingError, ProviderError, StreamIncomplete, TimeoutError) as exc:
+            await self._route_failure(h, u, exc)
+            return None
+        await self._fail(h, "no_result", "the router finished without a result")
+        return None
+
+    async def _on_attempt(self, h: _Handle, ev: RouteAttempt) -> None:
+        self._save(h, routing_decision_id=ev.decision_id, provider=ev.provider, model=ev.model)
+        await self._event(
+            h,
+            {
+                "route_attempt": ev.attempt,
+                "provider": ev.provider,
+                "model": ev.model,
+                "fallback": ev.fallback,
+                "decision_id": ev.decision_id,
+            },
+        )
+        await self._send(
+            h,
+            {
+                "type": "task.route",
+                "decision_id": ev.decision_id,
+                "attempt": ev.attempt,
+                "provider": ev.provider,
+                "model": ev.model,
+                "fallback": ev.fallback,
+                "reason": ev.reason,
+            },
+        )
+
+    async def _route_failure(
+        self,
+        h: _Handle,
+        u: Understanding,
+        exc: RoutingError | ProviderError | StreamIncomplete | TimeoutError,
+    ) -> None:
+        """Report a failed model call with its cause; shared by chat and reasoning."""
+        if isinstance(exc, RoutingError):
             self._save(h, routing_decision_id=exc.decision_id)
             if exc.code == "no_eligible_model":
                 await self._no_model(h, u, str(exc), exc.decision_id, None)
@@ -499,8 +578,8 @@ class CoreEngine:
                         "decision_id": exc.decision_id,
                     },
                 )
-            return None
-        except ProviderError as exc:  # raised before any output was delivered
+            return
+        if isinstance(exc, ProviderError):  # raised before any output was delivered
             if exc.kind is ErrorKind.FORBIDDEN:
                 await self._notice(
                     h,
@@ -533,25 +612,26 @@ class CoreEngine:
                         "message": exc.message,
                     },
                 )
-            return None
-        except StreamIncomplete as exc:
+            return
+        if isinstance(exc, StreamIncomplete):
             await self._partial(h, "incomplete", f"stream ended early ({exc.error_kind})")
             await self._fail(
                 h,
                 "stream_incomplete",
                 f"{exc.provider}/{exc.model} stopped after partial output ({exc.error_kind}); "
-                "the partial answer is stored and marked incomplete",
+                + (
+                    "the partial answer is stored and marked incomplete"
+                    if "".join(h.parts).strip()
+                    else "no partial output was kept"
+                ),
             )
             await self._send(h, {"type": "chat.incomplete", **self._result_refs(h)})
-            return None
-        except TimeoutError:
+            return
+        if isinstance(exc, TimeoutError):
             await self._partial(h, "incomplete", "task timeout")
             await self._fail(
                 h, "timeout", f"no complete answer within {self.config.task_timeout_s:.0f}s"
             )
-            return None
-        await self._fail(h, "no_result", "the router finished without a result")
-        return None
 
     async def _verify_and_store(
         self, h: _Handle, u: Understanding, result: GenerationResult, started: float
@@ -575,43 +655,8 @@ class CoreEngine:
                 "generated_by": "model",
             }
             message = self._store_message(h, "assistant", text, metadata)
-        if message is None:
-            checks.append(Check(name="persistence", status="failed", detail="nothing to store"))
-        else:
-            with self.store.read() as uow:
-                stored = list(
-                    uow.messages.list(h.record.conversation_id, after_seq=message.seq - 1, limit=1)
-                )
-            same = (
-                bool(stored)
-                and stored[0].id == message.id
-                and digest(stored[0].content) == digest(text)
-            )
-            checks.append(
-                Check(
-                    name="persistence",
-                    status="passed" if same else "failed",
-                    detail=f"message {message.id} read back intact (sha256 {digest(text)[:12]})"
-                    if same
-                    else "message could not be read back intact",
-                )
-            )
-        decision = h.record.routing_decision_id
-        with self.store.read() as uow:
-            usage = list(uow.usage.by_decision(decision)) if decision else []
-        ok_usage = [r for r in usage if r.status == "ok"]
-        checks.append(
-            Check(
-                name="usage_recorded",
-                status="passed" if ok_usage else "warning",
-                detail=(
-                    f"{len(usage)} usage record(s) for decision {decision}; tokens "
-                    f"{ok_usage[-1].input_tokens}/{ok_usage[-1].output_tokens}"
-                    if ok_usage
-                    else f"no successful usage record found for decision {decision}"
-                ),
-            )
-        )
+        checks.append(self._readback(h, message, text))
+        checks.append(self._usage_check(h))
         verification = Verification(status=summarize(checks), checks=checks)
         final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
         self._save(
@@ -648,6 +693,421 @@ class CoreEngine:
             )
         return self._outcome(h, text)
 
+    def _readback(self, h: _Handle, message: Message | None, text: str) -> Check:
+        if message is None:
+            return Check(name="persistence", status="failed", detail="nothing to store")
+        with self.store.read() as uow:
+            stored = list(
+                uow.messages.list(h.record.conversation_id, after_seq=message.seq - 1, limit=1)
+            )
+        same = (
+            bool(stored)
+            and stored[0].id == message.id
+            and digest(stored[0].content) == digest(text)
+        )
+        return Check(
+            name="persistence",
+            status="passed" if same else "failed",
+            detail=f"message {message.id} read back intact (sha256 {digest(text)[:12]})"
+            if same
+            else "message could not be read back intact",
+        )
+
+    def _usage_check(self, h: _Handle, decisions: list[str] | None = None) -> Check:
+        ids = decisions or ([h.record.routing_decision_id] if h.record.routing_decision_id else [])
+        with self.store.read() as uow:
+            usage = [r for d in ids for r in uow.usage.by_decision(d)]
+        ok_usage = [r for r in usage if r.status == "ok"]
+        return Check(
+            name="usage_recorded",
+            status="passed" if ok_usage else "warning",
+            detail=(
+                f"{len(usage)} usage record(s) for decision(s) {', '.join(ids)}; tokens "
+                f"{sum(r.input_tokens or 0 for r in ok_usage)}/"
+                f"{sum(r.output_tokens or 0 for r in ok_usage)}"
+                if ok_usage
+                else f"no successful usage record found for decision(s) {', '.join(ids) or '-'}"
+            ),
+        )
+
+    async def _finish_checks(
+        self, h: _Handle, verification: Verification, final: TaskState, started: float
+    ) -> None:
+        if final is TaskState.FAILED:
+            await self._fail(h, "verification_failed", "execution-integrity checks failed")
+        else:
+            await self._transition(
+                h, TaskState.COMPLETED, {"elapsed_ms": int((time.monotonic() - started) * 1000)}
+            )
+        with self.store.read() as uow:
+            persisted = uow.tasks.get(h.record.id)
+        verification.add(
+            Check(
+                name="final_state",
+                status="passed" if persisted and persisted.state == final.value else "failed",
+                detail=f"task stored as {persisted.state if persisted else 'missing'}",
+            )
+        )
+        self._save(h, verification=verification.to_dict())
+
+    # ---- reasoning --------------------------------------------------------------------
+
+    @staticmethod
+    def _problem(
+        text: str,
+        u: Understanding,
+        context: str | None,
+        project: str | None,
+        history: int,
+    ) -> ProblemInput:
+        lang = u.language
+        return ProblemInput(
+            text=text,
+            language=lang,
+            complexity=u.complexity,
+            intent=u.intent,
+            missing_information=[
+                m.question_ar if lang == "ar" else m.question_en for m in u.missing_information
+            ],
+            supplied_context=context,
+            project=project,
+            history_turns=history,
+        )
+
+    async def _reason(
+        self,
+        h: _Handle,
+        cmd: ChatCommand,
+        u: Understanding,
+        user_msg: Message,
+        g: Gathered,
+        p: Prepared,
+        privacy: Privacy,
+        raised: bool,
+        actor: str,
+        started: float,
+    ) -> TaskOutcome:
+        """Core -> Reasoning Engine -> Router. Stages 1-5 are rules; 6-11 need a model."""
+        rep = p.rep
+        max_out = cmd.max_output_tokens or self.config.reasoning_max_output_tokens
+        now = self._clock()
+        base = build_system_prompt(u, g, now)
+        system = self.reasoning.system_prompt(p, base)
+        request_text = self.reasoning.request_message(p)
+        required = token_bound(system) + token_bound(request_text)
+        rid = str(uuid.uuid4())
+        record = ReasoningRecord(
+            id=rid,
+            task_id=h.record.id,
+            conversation_id=h.record.conversation_id,
+            status="running",
+            problem_class=rep.classification.primary,
+            strategy=p.strategy.id,
+            problem=rep.model_dump(mode="json"),
+            created_at=now,
+            updated_at=now,
+        )
+        with self.store.transaction() as uow:
+            uow.reasoning.insert(record)
+            for st in p.stages:
+                uow.reasoning.add_stage(_stage_row(rid, st, now))
+        h.reasoning = record  # type: ignore[attr-defined]
+        await self._transition(
+            h,
+            TaskState.MODEL_SELECTION,
+            {
+                "mode": "reasoning",
+                "reasoning_id": rid,
+                "problem_class": rep.classification.primary,
+                "strategy": p.strategy.id,
+                "strategy_status": p.strategy.status,
+                "history_candidates": len(g.history),
+                "required_tokens": required,
+                "privacy": privacy,
+                "privacy_raised_by_context": raised,
+            },
+        )
+        for st in p.stages:
+            await self._send(
+                h,
+                {
+                    "type": "reasoning.stage",
+                    "reasoning_id": rid,
+                    "stage": st.model_dump(mode="json"),
+                },
+            )
+        route = self.reasoning.route_request(
+            p,
+            privacy=privacy,
+            accuracy=u.constraints.accuracy,
+            input_tokens=required,
+            max_output_tokens=max_out,
+        )
+        preview = self.router.evaluate(route)
+        if preview.selected is None:
+            limitation = (
+                f"No eligible model for this analysis (task {route.task.value}, complexity "
+                f"{route.complexity}): {preview.reason}. Stages 6-11 were not performed."
+            )
+            result = self.reasoning.partial(p, limitation)
+            await self._reasoning_done(
+                h, result, error={"code": "no_eligible_model", "message": preview.reason}
+            )
+            return await self._no_model(
+                h,
+                u,
+                preview.reason,
+                None,
+                [r.model_dump(mode="json") for r in preview.rejected],
+                appendix=render(result),
+            )
+        info = self.router.client.catalog.get(preview.selected.provider, preview.selected.model)
+        window = info.context_window if info and info.context_window else 0
+        extra = max(0, token_bound(system) - token_bound(base)) + max(
+            0, token_bound(request_text) - token_bound(user_msg.content)
+        )
+        try:
+            bundle = self.context.fit(
+                g,
+                u,
+                context_window=window,
+                max_output_tokens=max_out + extra,
+                model_label=f"{preview.selected.provider}/{preview.selected.model}",
+                now=now,
+            )
+        except ContextOverflow as exc:
+            result = self.reasoning.partial(p, f"Context too large for the model: {exc}")
+            await self._reasoning_done(
+                h, result, error={"code": "context_overflow", "message": str(exc)}
+            )
+            return await self._notice(
+                h,
+                TaskState.BLOCKED,
+                "notice",
+                _msg(u, str(exc), str(exc)) + "\n\n" + render(result),
+                {"code": "context_overflow", "cause": "context_exceeded", "message": str(exc)},
+            )
+        history = _history_without_objective(bundle.messages, user_msg.content)
+        manifest = {
+            **bundle.manifest,
+            "reasoning": {"reasoning_id": rid, "structure_tokens_bound": extra},
+        }
+        self._save(h, context_manifest=manifest)
+        await self._send(h, {"type": "task.context", "manifest": manifest})
+
+        await self._transition(
+            h, TaskState.REASONING, {"reasoning_id": rid, "task": route.task.value}
+        )
+        route = route.model_copy(update={"input_tokens": bundle.input_tokens + extra})
+        done: AnalysisDone | None = None
+        try:
+            async with asyncio.timeout(self.config.task_timeout_s):
+                async for ev in self.reasoning.analyze(
+                    p,
+                    route,
+                    system=system,
+                    history=history,
+                    actor=actor,
+                    conversation_id=h.record.conversation_id,
+                    idle_timeout_s=self.config.stream_idle_timeout_s,
+                ):
+                    if isinstance(ev, RouteAttempt):
+                        await self._on_attempt(h, ev)
+                    else:
+                        done = ev
+        except InvalidModelOutput as exc:
+            why = (
+                f"The model's output was not a valid structured analysis after {exc.attempts} "
+                "attempt(s); none of it was used."
+            )
+            result = self.reasoning.partial(p, why, status="failed")
+            await self._reasoning_done(
+                h, result, error={"code": "invalid_model_output", "errors": exc.errors[:12]}
+            )
+            ar = "لم يكن ناتج النموذج تحليلًا منظمًا صالحًا بعد محاولة الإصلاح؛ لم يُستخدم أي جزء منه."
+            return await self._notice(
+                h,
+                TaskState.FAILED,
+                "notice",
+                _msg(u, why, ar) + "\n\n" + render(result),
+                {
+                    "code": "invalid_model_output",
+                    "cause": "invalid_model_output",
+                    "message": str(exc),
+                    "errors": exc.errors[:12],
+                    "decision_id": exc.decision_ids[-1] if exc.decision_ids else None,
+                },
+            )
+        except (RoutingError, ProviderError, StreamIncomplete, TimeoutError) as exc:
+            no_model = isinstance(exc, RoutingError) and exc.code == "no_eligible_model"
+            result = self.reasoning.partial(
+                p,
+                f"Model analysis did not complete ({type(exc).__name__}: {exc}).",
+                status="partial" if no_model else "failed",
+            )
+            await self._reasoning_done(
+                h, result, error={"code": type(exc).__name__, "message": str(exc)[:300]}
+            )
+            await self._route_failure(h, u, exc)
+            return self._outcome(h)
+        except asyncio.CancelledError:
+            result = self.reasoning.partial(
+                p, "Cancelled before the analysis finished.", status="cancelled"
+            )
+            with contextlib.suppress(Exception):
+                await self._reasoning_done(h, result, error={"code": "cancelled"})
+            raise
+        if done is None:
+            await self._fail(h, "no_result", "the reasoning engine finished without a result")
+            return self._outcome(h)
+        return await self._verify_reasoning(h, done, started)
+
+    async def _verify_reasoning(
+        self, h: _Handle, done: AnalysisDone, started: float
+    ) -> TaskOutcome:
+        await self._transition(h, TaskState.VERIFYING)
+        result, gen = done.result, done.generation
+        use = result.model
+        checks = [
+            Check(
+                name="response_received",
+                status="passed",
+                detail=f"{len(done.decision_ids)} routing decision(s); output accepted on attempt "
+                f"{use.attempts if use else '?'}",
+            ),
+            Check(
+                name="structured_output",
+                status="warning" if use and use.repaired else "passed",
+                detail="valid reasoning.v0 JSON with every reference resolved"
+                + (" (after one repair request)" if use and use.repaired else ""),
+            ),
+            Check(
+                name="output_not_truncated",
+                status="warning" if gen.stop_reason in ("max_tokens", "length") else "passed",
+                detail=f"stop reason {gen.stop_reason}",
+            ),
+            Check(
+                name="hypotheses_labelled",
+                status="passed",
+                detail=f"{len(result.hypotheses)} hypothesis/hypotheses, all labelled hypothesis",
+            ),
+            Check(
+                name="facts_quoted",
+                status="warning" if result.unverified_claims else "passed",
+                detail=f"{len(result.facts)} fact(s) quoted from the request or context; "
+                f"{len(result.unverified_claims)} model claim(s) without a matching quote kept "
+                "as unverified",
+            ),
+            Check(
+                name="rule_checks",
+                status="failed"
+                if any(f.status == "failed" for f in result.findings)
+                else "warning"
+                if any(f.status == "warning" for f in result.findings)
+                else "passed",
+                detail="; ".join(f"{f.check}: {f.status}" for f in result.findings) or "none",
+            ),
+            Check(
+                name="proposed_actions_not_executed",
+                status="passed",
+                detail=f"{len(result.recommended_actions)} recommended action(s) recorded; none "
+                "executed, each requires authorization",
+            ),
+        ]
+        text = render(result)
+        output_ok = summarize(checks) != "failed"
+        message = self._store_message(
+            h,
+            "assistant",
+            text,
+            {
+                "kind": "analysis",
+                "status": "completed" if output_ok else "failed_verification",
+                "task_id": h.record.id,
+                "request_id": h.record.request_id,
+                "reasoning_id": h.reasoning.id,  # type: ignore[attr-defined]
+                "routing_decision_id": h.record.routing_decision_id,
+                "provider": gen.provider,
+                "model": gen.model,
+                "stop_reason": gen.stop_reason,
+                "usage": gen.usage.model_dump(mode="json"),
+                "confidence": result.confidence.level if result.confidence else None,
+                "generated_by": "model, structured and checked by vector.reasoning rules",
+            },
+        )
+        checks.append(self._readback(h, message, text))
+        checks.append(self._usage_check(h, done.decision_ids))
+        verification = Verification(status=summarize(checks), checks=checks)
+        final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
+        self._save(h, result_message_id=message.id, verification=verification.to_dict())
+        await self._reasoning_done(
+            h,
+            result.model_copy(
+                update={"status": "completed" if final is TaskState.COMPLETED else "failed"}
+            ),
+            verification=verification.to_dict(),
+            error={} if final is TaskState.COMPLETED else {"code": "verification_failed"},
+        )
+        await self._finish_checks(h, verification, final, started)
+        if final is TaskState.COMPLETED:
+            await self._send(
+                h,
+                {
+                    "type": "chat.complete",
+                    **self._result_refs(h),
+                    "reasoning_id": h.reasoning.id,  # type: ignore[attr-defined]
+                    "stop_reason": gen.stop_reason,
+                    "usage": gen.usage.model_dump(mode="json"),
+                    "verification": verification.to_dict(),
+                },
+            )
+        return self._outcome(h, text)
+
+    async def _reasoning_done(
+        self,
+        h: _Handle,
+        result: ReasoningResult,
+        *,
+        verification: dict[str, Any] | None = None,
+        error: dict[str, Any] | None = None,
+    ) -> None:
+        """Persist the final record and stages 6-11, then forward the new stages."""
+        record: ReasoningRecord = h.reasoning  # type: ignore[attr-defined]
+        now = self._clock()
+        use = result.model
+        updated = record.model_copy(
+            update={
+                "status": result.status,
+                "selected_approach": result.selected_approach,
+                "confidence": result.confidence.level if result.confidence else None,
+                "provider": use.provider if use else h.record.provider,
+                "model": use.model if use else h.record.model,
+                "routing_decision_id": (use.decision_id if use else None)
+                or h.record.routing_decision_id,
+                "result": result.model_dump(mode="json"),
+                "verification": verification or {},
+                "error": error or {},
+                "updated_at": now,
+            }
+        )
+        new = [st for st in result.stages if st.index > 5]
+        with self.store.transaction() as uow:
+            uow.reasoning.update(updated)
+            have = {r.idx for r in uow.reasoning.stages(record.id)}
+            for st in new:
+                if st.index not in have:
+                    uow.reasoning.add_stage(_stage_row(record.id, st, now))
+        h.reasoning = updated  # type: ignore[attr-defined]
+        for st in new:
+            await self._send(
+                h,
+                {
+                    "type": "reasoning.stage",
+                    "reasoning_id": record.id,
+                    "stage": st.model_dump(mode="json"),
+                },
+            )
+
     # ---- terminal helpers -------------------------------------------------------------
 
     async def _no_model(
@@ -657,6 +1117,8 @@ class CoreEngine:
         reason: str,
         decision_id: str | None,
         rejected: list[dict[str, Any]] | None,
+        *,
+        appendix: str | None = None,
     ) -> TaskOutcome:
         en = (
             "No AI model is available for this request, so no answer was generated.\n"
@@ -674,7 +1136,7 @@ class CoreEngine:
             h,
             TaskState.BLOCKED,
             "notice",
-            _msg(u, en, ar),
+            _msg(u, en, ar) + (f"\n\n{appendix}" if appendix else ""),
             {
                 "code": "no_eligible_model",
                 "cause": no_model_cause(rejected)
@@ -944,3 +1406,44 @@ def _title(content: str) -> str:
 def _msg(u: Understanding, en: str, ar: str) -> str:
     want = u.constraints.answer_language or (u.language if u.language in ("ar", "en") else "en")
     return ar if want == "ar" else en
+
+
+def _stage_row(reasoning_id: str, st: Any, now: datetime) -> ReasoningStageRow:
+    return ReasoningStageRow(
+        reasoning_id=reasoning_id,
+        idx=st.index,
+        name=st.name,
+        status=st.status,
+        method=st.method,
+        summary=st.summary,
+        output=st.model_dump(mode="json")["output"],
+        created_at=now,
+    )
+
+
+def _history_without_objective(messages: list[ChatMessage], objective: str) -> list[ChatMessage]:
+    """The fitted turns minus the objective (the reasoning request restates it verbatim)."""
+    out = list(messages)
+    if out and out[-1].role == "user" and out[-1].content.endswith(objective):
+        rest = out[-1].content[: -len(objective)].rstrip()
+        out = out[:-1] + ([ChatMessage(role="user", content=rest)] if rest else [])
+    return out
+
+
+def _wants_reasoning(u: Understanding, p: Prepared) -> bool:
+    """``auto`` mode: analysis-type problems go to the Reasoning Engine."""
+    if u.task.value == "programming" or u.output_format in ("code", "json"):
+        return False
+    rep = p.rep
+    cls = rep.classification.primary
+    if cls not in ANALYTIC_CLASSES:
+        return False
+    if u.intent == "analysis" or rep.contradictions:
+        return True
+    if cls in ("decision", "comparison"):
+        return len(rep.options) >= 2 or u.complexity != "low"
+    if cls == "design_constraint":
+        return len(rep.constraints) >= 2
+    if cls == "scientific_hypothesis":
+        return True
+    return p.complexity in ("high", "critical")

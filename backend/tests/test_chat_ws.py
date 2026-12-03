@@ -472,4 +472,23 @@ def test_chat_disabled_in_preview_and_app_works_without_providers(tmp_path: Path
         assert events[-1]["error"]["cause"] == "no_model_configured"
         assert gw.get("/system/status")["chat_enabled"] is True
         assert not any(e["type"] == "chat.delta" for e in events)
+        # a reasoning request with no model: rule stages arrive, then an honest limitation
+        ws.send(
+            {
+                "type": "chat.send",
+                "request_id": rid(),
+                "mode": "reason",
+                "content": "Should we use SQLite or PostgreSQL? Memory at most 4 GB.",
+            }
+        )
+        events = ws.until("chat.blocked", "chat.complete", "chat.failed")
+        stages = [e["stage"] for e in events if e["type"] == "reasoning.stage"]
+        assert [s["index"] for s in stages] == list(range(1, 12))
+        assert [s["status"] for s in stages[5:]] == ["not_run"] * 6
+        assert events[-1]["type"] == "chat.blocked"
+        assert "Stages 6-11 were not performed" in events[-1]["text"]
+        reasoning_id = next(e["reasoning_id"] for e in events if e["type"] == "reasoning.stage")
+        rec = gw.get(f"/reasoning/{reasoning_id}")
+        assert rec["status"] == "partial" and len(rec["stages"]) == 11
+        assert rec["problem"]["original_request"].startswith("Should we use SQLite")
         ws.close()

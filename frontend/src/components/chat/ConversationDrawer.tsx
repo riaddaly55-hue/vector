@@ -98,7 +98,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
   return (
     <li className="vx-chat-msg" data-role="assistant" data-status={status}>
       <span className="vx-chat-who">
-        {t("chat.model")}
+        {t(meta.kind === "analysis" ? "chat.analysis" : "chat.model")}
         {meta.provider ? ` · ${String(meta.provider)}/${String(meta.model)}` : ""}
         {status !== "completed" && <span className="vx-tag" data-status={status}>{k(`status.${status}`, "status.incomplete")}</span>}
       </span>
