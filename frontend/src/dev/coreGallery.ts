@@ -10,7 +10,9 @@ for (const state of STATES) {
   cap.textContent = state;
   fig.append(canvas, cap);
   grid.append(fig);
-  const r = createCoreRenderer(canvas, { tier: "balanced", reducedMotion: false });
+  // Same stage projection as the HUD, cropped to the core and pedestal.
+  const window = { x: 506, y: 40, w: 620, h: 680 };
+  const r = createCoreRenderer(canvas, { tier: "balanced", reducedMotion: false, window });
   r.setState(state);
-  r.resize(canvas.clientWidth, canvas.clientHeight);
+  r.resize(window.w, window.h, canvas.clientWidth / window.w);
 }

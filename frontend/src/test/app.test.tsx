@@ -76,6 +76,17 @@ describe("App", () => {
     );
   });
 
+  it("shows an empty Tasks state with the real Guardian audit status", async () => {
+    boot({ "/api/v1/guardian/approvals": { items: [] } });
+    const empty = await screen.findByTestId("tasks-empty");
+    expect(empty).toHaveTextContent("All clear");
+    expect(empty).toHaveTextContent("No pending approvals");
+    await waitFor(() => expect(empty).toHaveTextContent(`Audit chain: Intact`));
+    expect(empty).toHaveTextContent(`${status.guardian.audit_records} records`);
+    // No invented task rows.
+    expect(screen.getByTestId("tasks-panel").querySelectorAll(".vx-task")).toHaveLength(0);
+  });
+
   it("hides approval actions in read-only preview mode", async () => {
     boot({ "/api/v1/system/status": { ...status, admin_actions_enabled: false } });
     expect(await screen.findByText(/Read-only preview/)).toBeInTheDocument();

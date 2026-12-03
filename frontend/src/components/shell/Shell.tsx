@@ -156,7 +156,12 @@ export function Shell() {
         <EnergyCore state={coreState} tier={s?.hardware.recommended_hud_tier} />
 
         <IntelligencePanel state={coreState} />
-        <TasksPanel approvals={pending} canResolve={canResolve} onMore={() => setDrawer("guardian")} />
+        <TasksPanel
+          approvals={pending}
+          canResolve={canResolve}
+          audit={s ? { ok: s.guardian.audit_ok, records: s.guardian.audit_records } : undefined}
+          onMore={() => setDrawer("guardian")}
+        />
         <KnowledgeGraphPanel data={caps.data} onExpand={() => setDrawer("graph")} />
 
         <form className="vx-command" onSubmit={(e) => e.preventDefault()} title={t("command.unavailable")}>

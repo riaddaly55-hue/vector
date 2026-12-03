@@ -102,6 +102,9 @@ export const IconExpand = (p: P) => (
 export const IconCheck = (p: P) => (
   <Svg {...p}><path d="m7 12.5 3.2 3L17 9" /></Svg>
 );
+export const IconShieldCheck = (p: P) => (
+  <Svg {...p}><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8 7.5 9.5 4.4-1.5 7.5-4.9 7.5-9.5V6z" /><path d="m8.6 12.2 2.4 2.3 4.4-4.6" /></Svg>
+);
 export const IconClose = (p: P) => (
   <Svg {...p}><path d="M6 6l12 12M18 6 6 18" /></Svg>
 );

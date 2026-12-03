@@ -23,7 +23,7 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--vx-accent);
 .vx-stage > * { position: absolute; }
 
 /* ---------- backdrop ---------- */
-.vx-backdrop { inset: 0; pointer-events: none; }
+.vx-backdrop { inset: 0; pointer-events: none; z-index: -2; }
 .vx-backdrop > * { position: absolute; inset: 0; }
 .vx-backdrop {
   background:
@@ -38,9 +38,7 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--vx-accent);
     radial-gradient(ellipse 150px 110px at 812px 0px, rgba(220, 235, 240, 0.42), transparent 75%),
     radial-gradient(ellipse 260px 520px at 812px 0px, rgba(170, 195, 205, 0.18), transparent 70%),
     linear-gradient(90deg, transparent 760px, rgba(200, 220, 228, 0.05) 790px, rgba(200, 220, 228, 0.05) 840px, transparent 870px),
-    radial-gradient(ellipse 40px 140px at 800px 760px, rgba(210, 230, 238, 0.28), transparent 80%),
-    radial-gradient(ellipse 330px 50px at 808px 662px, rgba(160, 205, 220, 0.30), transparent 75%),
-    radial-gradient(ellipse 520px 70px at 808px 690px, rgba(120, 150, 160, 0.18), transparent 80%);
+    linear-gradient(transparent, transparent);
 }
 .vx-bg-streaks {
   background:
@@ -120,7 +118,6 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--vx-accent);
   background: linear-gradient(180deg, var(--vx-panel-fill) 0%, var(--vx-panel-fill-2) 100%);
   border: 1px solid var(--vx-panel-border);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 10px 30px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(6px);
 }
 .vx-panel-lit {
   border-color: var(--vx-panel-border-lit);
@@ -150,8 +147,16 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--vx-accent);
 
 /* activity */
 .vx-activity { position: absolute; left: 26px; top: 59px; width: 286px; height: 45px; display: flex; align-items: flex-end; justify-content: space-between; }
-.vx-activity-bar { width: 3px; border-radius: 1px; background: linear-gradient(0deg, rgba(80, 200, 215, 0.35), #6fe8f2); box-shadow: 0 0 4px rgba(99, 232, 243, 0.35); transition: height 0.5s ease; }
-.vx-activity-bar[data-empty="true"] { background: rgba(110, 200, 210, 0.22); box-shadow: none; }
+.vx-activity-bar {
+  position: relative; width: 3px; border-radius: 1.5px 1.5px 0 0;
+  background: linear-gradient(0deg, rgba(60, 170, 190, 0.08) 0%, rgba(90, 210, 225, 0.55) 45%, #8cf1f8 100%);
+  box-shadow: 0 -1px 5px rgba(99, 232, 243, 0.28); transition: height 0.5s ease;
+}
+.vx-activity-bar::after { /* bright cap */
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; border-radius: 1.5px; background: #c9fbff;
+}
+.vx-activity-bar[data-empty="true"] { background: rgba(110, 200, 210, 0.16); box-shadow: none; }
+.vx-activity-bar[data-empty="true"]::after { display: none; }
 
 /* modules */
 .vx-modules { position: absolute; left: 11px; top: 44px; width: 315px; margin: 0; padding: 0; list-style: none; }
@@ -189,6 +194,23 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--vx-accent);
 .vx-task-actions button { font-size: 11.5px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--vx-panel-border-lit); color: var(--vx-text-2); }
 .vx-task-actions button:hover:not(:disabled) { color: var(--vx-accent-bright); border-color: var(--vx-accent); }
 .vx-note { margin: 0; font-size: 11.5px; color: var(--vx-text-dim); }
+.vx-tasks-empty { position: absolute; left: 24px; right: 20px; top: 50px; bottom: 14px; display: grid; grid-template-columns: 46px 1fr; grid-template-rows: 1fr auto; column-gap: 14px; align-items: center; }
+.vx-tasks-empty-icon {
+  width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; color: #8ff0f8;
+  border: 1px solid rgba(99, 232, 243, 0.35);
+  background: radial-gradient(circle, rgba(99, 232, 243, 0.16), rgba(99, 232, 243, 0.02) 70%);
+  box-shadow: 0 0 14px rgba(99, 232, 243, 0.18), inset 0 0 10px rgba(99, 232, 243, 0.12);
+}
+.vx-tasks-empty-text { display: flex; flex-direction: column; gap: 3px; }
+.vx-tasks-empty-text strong { font-size: 15px; font-weight: 500; color: #e4e9eb; letter-spacing: 0.01em; }
+.vx-tasks-empty-text span { font-size: 13px; color: #8f989c; }
+.vx-tasks-empty-meta {
+  grid-column: 1 / -1; margin: 0; padding-top: 9px; border-top: 1px solid rgba(160, 200, 210, 0.08);
+  display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: #7d878b; letter-spacing: 0.02em;
+}
+.vx-tasks-empty-meta[data-ok="false"] { color: var(--vx-danger, #ff4d5e); }
+.vx-tasks-empty-sep { opacity: 0.5; }
+.vx-tasks-empty-meta .vx-dot { width: 6px; height: 6px; }
 .vx-tasks + .vx-note { position: absolute; left: 24px; right: 18px; bottom: 10px; }
 .vx-error { color: var(--vx-danger); font-size: 12px; margin: 0; position: absolute; left: 24px; bottom: 8px; }
 
@@ -199,15 +221,10 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--vx-accent);
 
 /* ---------- energy core ---------- */
 .vx-core-box { pointer-events: none; }
-.vx-core-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Full-stage WebGL scene (beams, floor, pedestal, orb) painted between backdrop and panels. */
+.vx-scene-canvas { z-index: -1; display: block; pointer-events: none; }
 .vx-core-hud { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .vx-core-arcs { filter: drop-shadow(0 0 3px rgba(150, 225, 245, 0.55)); }
-.vx-core-box::after {
-  content: ""; position: absolute; left: 230px; top: 548px; width: 140px; height: 90px;
-  background:
-    radial-gradient(ellipse 60px 8px at 70px 66px, rgba(255, 255, 255, 0.9), transparent 70%),
-    radial-gradient(ellipse 14px 40px at 70px 50px, rgba(230, 245, 250, 0.35), transparent 80%);
-}
 .vx-core-glow {
   position: absolute; left: 60px; top: 90px; width: 500px; height: 500px; border-radius: 50%;
   background: radial-gradient(circle, rgba(70, 120, 135, 0.18) 0%, rgba(40, 70, 80, 0.10) 45%, transparent 70%);

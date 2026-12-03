@@ -32,6 +32,7 @@ function webglAvailable(): boolean {
 }
 
 // Box in stage coordinates (1600×900 reference). The orb centre is at (816, 378).
+const STAGE_SIZE = { width: 1600, height: 900 };
 export const CORE_BOX = { left: 506, top: 40, width: 620, height: 680 };
 const C = { x: 310, y: 338 };
 
@@ -116,6 +117,7 @@ export function EnergyCore({ state, tier = "balanced" }: Props) {
     if (!canvas) return;
     let cancelled = false;
     let observer: ResizeObserver | null = null;
+    let removeResize = () => {};
     import("./coreRenderer")
       .then(({ createCoreRenderer }) => {
         if (cancelled) return;
@@ -123,10 +125,18 @@ export function EnergyCore({ state, tier = "balanced" }: Props) {
         const r = createCoreRenderer(canvas, { tier, reducedMotion });
         rendererRef.current = r;
         r.setState(stateRef.current);
-        const fit = () => r.resize(canvas.clientWidth || CORE_BOX.width, canvas.clientHeight || CORE_BOX.height);
+        // The canvas covers the whole 1600×900 stage; the stage itself is CSS-scaled, so the
+        // device pixels per stage pixel are the on-screen width ratio times devicePixelRatio.
+        const fit = () => {
+          const rect = canvas.getBoundingClientRect();
+          const scale = ((rect.width || STAGE_SIZE.width) / STAGE_SIZE.width) * (window.devicePixelRatio || 1);
+          r.resize(STAGE_SIZE.width, STAGE_SIZE.height, scale);
+        };
         fit();
         observer = new ResizeObserver(fit);
         observer.observe(canvas);
+        window.addEventListener("resize", fit);
+        removeResize = () => window.removeEventListener("resize", fit);
         setMode("webgl");
       })
       .catch(() => {
@@ -135,6 +145,7 @@ export function EnergyCore({ state, tier = "balanced" }: Props) {
     return () => {
       cancelled = true;
       observer?.disconnect();
+      removeResize();
       rendererRef.current?.dispose();
       rendererRef.current = null;
     };
@@ -147,25 +158,35 @@ export function EnergyCore({ state, tier = "balanced" }: Props) {
   }, [state]);
 
   return (
-    <div
-      className="vx-core-box"
-      data-state={state}
-      data-renderer={mode}
-      role="img"
-      aria-label={`${t("core.state")}: ${state}`}
-      style={{ left: CORE_BOX.left, top: CORE_BOX.top, width: CORE_BOX.width, height: CORE_BOX.height }}
-    >
-      <div className="vx-core-glow" />
-      <CoreInstruments />
-      {mode !== "fallback" ? (
-        <canvas ref={canvasRef} className="vx-core-canvas" />
-      ) : (
-        <div className="vx-core" data-state={state}>
-          <div className="vx-core-ring" />
-          <div className="vx-core-ring r2" />
-          <div className="vx-core-orb" />
-        </div>
+    <>
+      {mode !== "fallback" && (
+        <canvas
+          ref={canvasRef}
+          className="vx-scene-canvas"
+          aria-hidden
+          style={{ left: 0, top: 0, width: STAGE_SIZE.width, height: STAGE_SIZE.height }}
+        />
       )}
-    </div>
+      <div
+        className="vx-core-box"
+        data-state={state}
+        data-renderer={mode}
+        role="img"
+        aria-label={`${t("core.state")}: ${state}`}
+        style={{ left: CORE_BOX.left, top: CORE_BOX.top, width: CORE_BOX.width, height: CORE_BOX.height }}
+      >
+        <CoreInstruments />
+        {mode === "fallback" && (
+          <>
+            <div className="vx-core-glow" />
+            <div className="vx-core" data-state={state}>
+              <div className="vx-core-ring" />
+              <div className="vx-core-ring r2" />
+              <div className="vx-core-orb" />
+            </div>
+          </>
+        )}
+      </div>
+    </>
   );
 }

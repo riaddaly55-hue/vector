@@ -7,7 +7,7 @@ import { MoreButton, Panel } from "./Panel";
 const BOX = { left: 1152, top: 119, width: 405, height: 136 };
 
 const AMPLITUDE: Record<CoreState, number> = {
-  startup: 0.2, idle: 0.75, listening: 1, thinking: 0.7, processing: 0.7,
+  startup: 0.2, idle: 0.85, listening: 1, thinking: 0.7, processing: 0.7,
   executing: 0.6, responding: 0.9, alert: 0.8, error: 0.1,
 };
 
@@ -36,29 +36,50 @@ function Waveform({ state }: { state: CoreState }) {
       amp.current += (target.current - amp.current) * 0.05;
       ctx.clearRect(0, 0, W, H);
       const mid = H / 2;
-      const env = (x: number) => Math.exp(-Math.pow((x - 0.5) / 0.26, 2));
-      const lines = [
-        { f: 3.1, s: 1.3, p: 0, a: 1, w: 2.2, o: 0.9 },
-        { f: 2.3, s: -0.9, p: 1.2, a: 0.8, w: 1.6, o: 0.6 },
-        { f: 4.2, s: 1.7, p: 2.4, a: 0.6, w: 1.2, o: 0.45 },
-        { f: 1.7, s: -1.4, p: 3.3, a: 0.9, w: 1.2, o: 0.4 },
-        { f: 2.8, s: 0.7, p: 4.1, a: 0.7, w: 1, o: 0.3 },
+      // Envelope measured on the reference: a tall central lobe (±13.5 px), smaller side lobes
+      // and long low tails that fade out at the panel edges.
+      const env = (x: number) =>
+        (0.14 + 0.86 * Math.exp(-Math.pow((x - 0.5) / 0.2, 2))) * Math.pow(Math.sin(Math.PI * x), 0.7);
+      const strand = (x: number, l: { f: number; s: number; p: number; a: number }) =>
+        mid - Math.sin((x - 0.5) * Math.PI * 2 * l.f + Math.PI / 2 + Math.sin(t * l.s) * 0.9 + l.p) * 19 * l.a * env(x) * amp.current;
+      const strands = [
+        { f: 2.8, s: 0.9, p: 0, a: 1, w: 2, o: 1 },
+        { f: 2.8, s: -0.7, p: 0.35, a: 0.55, w: 1.4, o: 0.7 },
+        { f: 2.7, s: 1.1, p: 0.8, a: 0.8, w: 1.2, o: 0.55 },
+        { f: 3.0, s: -1.3, p: 1.6, a: -0.45, w: 1, o: 0.45 },
+        { f: 2.6, s: 0.6, p: 2.4, a: 0.65, w: 1, o: 0.4 },
+        { f: 3.1, s: -0.5, p: 3.2, a: -0.3, w: 0.8, o: 0.3 },
       ];
-      for (const l of lines) {
-        ctx.beginPath();
-        for (let i = 0; i <= 120; i++) {
-          const x = i / 120;
-          const y = mid + Math.sin(x * Math.PI * 2 * l.f + t * l.s * 2 + l.p) * 20 * l.a * env(x) * amp.current;
-          if (i === 0) ctx.moveTo(x * W, y);
-          else ctx.lineTo(x * W, y);
-        }
+      const N = 140;
+      const fade = (o: number) => {
         const g = ctx.createLinearGradient(0, 0, W, 0);
         g.addColorStop(0, "rgba(110,225,240,0)");
-        g.addColorStop(0.5, `rgba(140,235,248,${l.o})`);
+        g.addColorStop(0.18, `rgba(130,232,246,${o * 0.45})`);
+        g.addColorStop(0.5, `rgba(170,242,252,${o})`);
+        g.addColorStop(0.82, `rgba(130,232,246,${o * 0.45})`);
         g.addColorStop(1, "rgba(110,225,240,0)");
-        ctx.strokeStyle = g;
-        ctx.shadowColor = "rgba(120,230,245,0.6)";
-        ctx.shadowBlur = 6;
+        return g;
+      };
+      // translucent ribbon between the two main strands
+      const a0 = strands[0]!;
+      const a1 = strands[1]!;
+      ctx.beginPath();
+      for (let i = 0; i <= N; i++) ctx.lineTo((i / N) * W, strand(i / N, a0));
+      for (let i = N; i >= 0; i--) ctx.lineTo((i / N) * W, strand(i / N, a1));
+      ctx.closePath();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = fade(0.26);
+      ctx.fill();
+      ctx.shadowColor = "rgba(120,230,245,0.7)";
+      for (const l of strands) {
+        ctx.beginPath();
+        for (let i = 0; i <= N; i++) {
+          const x = i / N;
+          if (i === 0) ctx.moveTo(0, strand(x, l));
+          else ctx.lineTo(x * W, strand(x, l));
+        }
+        ctx.strokeStyle = fade(l.o);
+        ctx.shadowBlur = 8;
         ctx.lineWidth = l.w;
         ctx.stroke();
       }

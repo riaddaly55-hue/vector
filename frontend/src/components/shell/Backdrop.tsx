@@ -20,9 +20,9 @@ export function Backdrop() {
           </linearGradient>
           <linearGradient id="vxFloor" x1="0" x2="1">
             <stop offset="0" stopColor="#cfe2ea" stopOpacity="0" />
-            <stop offset=".2" stopColor="#cfe2ea" stopOpacity=".22" />
-            <stop offset=".5" stopColor="#cfe2ea" stopOpacity=".05" />
-            <stop offset=".8" stopColor="#cfe2ea" stopOpacity=".22" />
+            <stop offset=".12" stopColor="#cfe2ea" stopOpacity=".5" />
+            <stop offset=".5" stopColor="#cfe2ea" stopOpacity=".12" />
+            <stop offset=".88" stopColor="#cfe2ea" stopOpacity=".5" />
             <stop offset="1" stopColor="#cfe2ea" stopOpacity="0" />
           </linearGradient>
           <radialGradient id="vxPool" cx=".5" cy=".5" r=".5">
@@ -37,7 +37,7 @@ export function Backdrop() {
         <path d="M 33 300 Q 28 360 31 420" stroke="url(#vxFrameCyan)" strokeWidth="3" fill="none" />
         <path d="M 126 120 Q 70 165 62 390 Q 58 560 108 676" stroke="#d7e6ec" strokeOpacity=".06" strokeWidth="1" fill="none" />
         {/* stage floor */}
-        <path d="M 0 705 Q 380 668 808 664 Q 1240 668 1600 705" stroke="url(#vxFloor)" strokeWidth="1.2" fill="none" />
+        <path d="M 0 705 Q 380 668 808 664 Q 1240 668 1600 705" stroke="url(#vxFloor)" strokeWidth="1.6" fill="none" />
         <path d="M 0 790 Q 400 738 808 732 Q 1220 738 1600 790" stroke="url(#vxFloor)" strokeWidth="1" fill="none" opacity=".6" />
         <path d="M 1140 650 Q 1420 660 1600 712" stroke="#d7e6ec" strokeOpacity=".22" strokeWidth="1.4" fill="none" />
         <ellipse cx="808" cy="735" rx="360" ry="34" fill="url(#vxPool)" />

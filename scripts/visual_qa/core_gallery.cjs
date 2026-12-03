@@ -5,7 +5,7 @@ const { chromium } = require("playwright");
   const errs = [];
   page.on("pageerror", (e) => errs.push(e.message));
   page.on("console", (m) => m.type() === "error" && errs.push(m.text()));
-  await page.goto("process.env.GALLERY_URL ?? "http://127.0.0.1:5173/core-gallery.html"");
+  await page.goto(process.env.GALLERY_URL ?? "http://127.0.0.1:5173/core-gallery.html");
   await page.waitForTimeout(4000);
   await page.screenshot({ path: process.argv[2], fullPage: true });
   console.log(JSON.stringify(errs));

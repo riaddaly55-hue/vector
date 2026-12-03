@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { ApprovalItem } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
-import { IconCheck } from "../icons";
+import { IconCheck, IconShieldCheck } from "../icons";
 import { MoreButton, Panel } from "./Panel";
 
 const BOX = { left: 1152, top: 272, width: 405, height: 178 };
@@ -10,6 +10,8 @@ const BOX = { left: 1152, top: 272, width: 405, height: 178 };
 interface Props {
   approvals: ApprovalItem[];
   canResolve: boolean;
+  /** Real Guardian audit state from /status, shown in the empty state (undefined = unknown). */
+  audit?: { ok: boolean; records: number };
   onMore: () => void;
 }
 
@@ -17,7 +19,7 @@ interface Props {
  * Tasks waiting on the user. Until the task engine exists (Alpha, Day 9) the only real
  * tasks are Guardian approval requests, so those are what this panel lists.
  */
-export function TasksPanel({ approvals, canResolve, onMore }: Props) {
+export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
   const { t } = useI18n();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,13 +40,24 @@ export function TasksPanel({ approvals, canResolve, onMore }: Props) {
 
   return (
     <Panel title={t("panel.tasks")} box={BOX} testId="tasks-panel" action={<MoreButton label={t("panel.guardian")} onClick={onMore} />}>
+      {approvals.length === 0 && (
+        <div className="vx-tasks-empty" data-testid="tasks-empty">
+          <span className="vx-tasks-empty-icon"><IconShieldCheck size={22} /></span>
+          <div className="vx-tasks-empty-text">
+            <strong>{t("tasks.clear")}</strong>
+            <span>{t("guardian.none")}</span>
+          </div>
+          {audit && (
+            <p className="vx-tasks-empty-meta" data-ok={audit.ok}>
+              <span className="vx-dot" data-level={audit.ok ? "ok" : "danger"} />
+              {t("guardian.audit")}: {audit.ok ? t("guardian.intact") : t("guardian.broken")}
+              <span className="vx-tasks-empty-sep">·</span>
+              {audit.records} {t("guardian.records")}
+            </p>
+          )}
+        </div>
+      )}
       <ul className="vx-tasks">
-        {approvals.length === 0 && (
-          <li className="vx-task">
-            <span className="vx-check" data-on="true"><IconCheck size={14} /></span>
-            <span className="vx-task-name">{t("guardian.none")}</span>
-          </li>
-        )}
         {approvals.slice(0, 4).map((a) => (
           <li key={a.id} className="vx-task" title={`${a.actor} — ${a.summary || a.reason} (${a.risk})`}>
             <span className="vx-check" data-on={done[a.id] === true}>{done[a.id] === true && <IconCheck size={14} />}</span>
