@@ -17,7 +17,11 @@ Deterministic proposal rules (only tools offered in the assignment context and a
 * a programming request (EN/AR rules: a traceback or error line, a defect report, a
   structure, quality or verification question) -> ``programming.diagnose``,
   ``programming.inspect_project``, ``programming.analyze_code`` or ``programming.verify``.
-  These read the workspace statically; no proposal ever writes or applies a patch.
+  These read the workspace statically; no proposal ever writes or applies a patch;
+* a discovery request (EN/AR: hypotheses, knowledge gaps, open questions, competing
+  explanations...) -> ``discovery.start`` with a drafted specification that holds the
+  objective (and the question) only: facts, evidence and assumptions are never inferred from
+  the wording. The project's hypotheses are proposals, never findings.
 
 A computation result comes back as a ``computed`` finding that states the verification
 status of its record; it is never presented as more verified than that.
@@ -29,6 +33,8 @@ import re
 from typing import Any
 
 from vector.agents.protocol import AgentResult, Assignment, Evidence, Finding, Proposal
+from vector.discovery import NOT_A_DISCOVERY
+from vector.discovery.understand import draft_spec, is_discovery_request
 from vector.engineering import FEASIBILITY
 from vector.engineering.understand import interpret as interpret_engineering
 from vector.programming import NOT_EXECUTED
@@ -72,6 +78,17 @@ def propose_tools(a: Assignment) -> list[Proposal]:
                 tool_id="web.search",
                 arguments={"query": a.objective[:300]},
                 requires_permission="net.fetch",
+            )
+        )
+    if "discovery.start" in tools and is_discovery_request(a.objective):
+        out.append(
+            Proposal(
+                description="Start a discovery project (knowledge map, gaps, competing "
+                "hypotheses, investigation plans) from the objective; hypotheses are "
+                "proposals, not findings",
+                tool_id="discovery.start",
+                arguments={"spec": draft_spec(a.objective)},
+                requires_permission="discovery.analysis",
             )
         )
     if any(t.startswith("programming.") for t in tools):
@@ -156,7 +173,20 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         sim = t.get("simulation") or {}
         eng = t.get("engineering") or {}
         prog = t.get("programming") or {}
-        if status == "completed" and prog:
+        disc = t.get("discovery") or {}
+        if status == "completed" and disc:
+            computed = True
+            statement = (
+                f"Discovery project {disc.get('discovery_id')} with {t.get('tool_id')} "
+                + (
+                    f"(hypothesis {disc.get('hypothesis')}, status {disc.get('status')}; "
+                    if disc.get("hypothesis")
+                    else "("
+                )
+                + "hypotheses are proposals, gaps are local to the project; "
+                "verification: not_a_finding): " + excerpt
+            )
+        elif status == "completed" and prog:
             computed = True
             statement = (
                 f"Programming analysis {prog.get('record_id')} with {t.get('tool_id')} "
@@ -213,7 +243,11 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         )
         if status == "completed":
             outputs.setdefault(target, []).append(fid)
-        if status == "completed" and prog:
+        if status == "completed" and disc:
+            uncertainties.append(
+                f"discovery project {disc.get('discovery_id')}: " + NOT_A_DISCOVERY
+            )
+        elif status == "completed" and prog:
             uncertainties.append(f"programming record {prog.get('record_id')}: {NOT_EXECUTED}")
         elif status == "completed" and eng:
             uncertainties.append(

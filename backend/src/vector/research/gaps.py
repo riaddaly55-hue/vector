@@ -7,7 +7,7 @@ from __future__ import annotations
 from itertools import combinations
 from typing import Any
 
-from vector.research.evidence import LIMITATION
+from vector.memory.cues import LIMITATION
 from vector.research.models import Evidence, ResearchSpec
 from vector.research.text import has_any, terms
 

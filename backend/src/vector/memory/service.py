@@ -24,6 +24,7 @@ from vector.memory.classification import Situation, category_of, classify
 from vector.memory.conflicts import RESOLUTIONS, decide
 from vector.memory.dedup import duplicate_of, same_scope, similar_to, tombstoned
 from vector.memory.extraction import (
+    discovery_candidates,
     engineering_candidates,
     extract_user,
     objective_candidate,
@@ -230,6 +231,26 @@ class MemoryService:
         report = ObserveReport()
         cands = programming_candidates(
             kind=kind, name=name, refs=refs, summary=summary, items=items, privacy=src.privacy
+        )
+        with self.store.transaction() as uow:
+            for c in cands:
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+        return report
+
+    def observe_discovery(
+        self,
+        src: SourceRef,
+        *,
+        name: str,
+        refs: dict[str, str],
+        summary: str,
+        hypotheses: Sequence[str] = (),
+    ) -> ObserveReport:
+        """Reference a discovery project from project memory: a system record (ids in
+        provenance) and hypotheses as *candidates* (epistemic ``hypothesis``)."""
+        report = ObserveReport()
+        cands = discovery_candidates(
+            name=name, refs=refs, summary=summary, hypotheses=hypotheses, privacy=src.privacy
         )
         with self.store.transaction() as uow:
             for c in cands:

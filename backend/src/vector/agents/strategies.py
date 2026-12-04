@@ -44,7 +44,8 @@ _LEX: dict[str, re.Pattern[str]] = {
     ),
     "science": re.compile(
         r"(?i)\b(hypothes[ie]s|experiments?|physics|chemistry|biology|scientific|theory|"
-        r"phenomenon|mechanism|molecules?|quantum|thermodynamic\w*)\b|فرضي|تجرب|فيزياء|"
+        r"phenomenon|mechanism|molecules?|quantum|thermodynamic\w*|discovery|knowledge gaps?|"
+        r"competing explanations)\b|فرضي|تجرب|فيزياء|فجو[ةه] معرفي|اكتشاف|"
         r"كيمياء|احياء|أحياء|علمي|نظري|ظاهر"
     ),
     "mathematics": re.compile(

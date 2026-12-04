@@ -293,7 +293,20 @@ capabilities:
 - id: discovery.engine
   name: Discovery engine
   phase: 13
-  maturity: M1
+  maturity: M2
+  notes: Implementation started (Day 17, docs/discovery.md). Implemented and tested in CI -
+    versioned discovery.problem.v0 specifications whose items carry an explicit epistemic kind
+    (established, source_supported, derived, assumption, hypothesis, unknown) and provenance,
+    knowledge map, contradiction analysis, rule-based gap detection (seven kinds; novelty
+    local_only), competing hypotheses per gap, evaluation on nine explicit criteria with a
+    heuristic ranking that is not a probability, investigation plans whose computations
+    (statistics, model evaluation, symbolic equivalence, ODE simulation, engineering analysis,
+    programming inspection) are nested Guardian-checked tool calls, an evidence-gated lifecycle
+    (confirmed_in_scope is user-only and needs non-computational evidence, scope and
+    limitations), persisted projects with an append-only transition log, traceable 13-section
+    reports, research import, memory references and agent integration. Deferred - model-based
+    hypothesis generation, automated literature review, cross-project knowledge graph,
+    experiment design and execution. Not measured on the reference device.
 - id: guardian.policy
   name: Guardian policy enforcement point
   phase: 14

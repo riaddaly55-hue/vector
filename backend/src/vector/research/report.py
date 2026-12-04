@@ -242,6 +242,46 @@ def _programming_md(records: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+DISCOVERY_NOTE = (
+    "A discovery project organises knowledge, gaps and competing hypotheses. Its hypotheses are "
+    "proposals, not findings of this research; its gaps are relative to the project's recorded "
+    "knowledge only; its rankings are heuristic, not probabilities. Only a status recorded with "
+    "evidence counts, and 'confirmed_in_scope' holds only within its stated scope."
+)
+
+
+def discovery(row: Any) -> dict[str, Any]:
+    """A linked discovery project in report form (bounded; statuses as recorded)."""
+    st = row.state
+    counts: dict[str, int] = {}
+    for h in st.get("hypotheses", []):
+        counts[h["status"]] = counts.get(h["status"], 0) + 1
+    return {
+        "discovery_id": row.id,
+        "name": row.name,
+        "domain": row.domain,
+        "execution_id": row.execution_id,
+        "updated_at": row.updated_at.isoformat(),
+        "gaps": len(st.get("gaps", [])),
+        "hypotheses": len(st.get("hypotheses", [])),
+        "status_counts": counts,
+        "evidence_records": len(st.get("evidence", [])),
+        "hypotheses_are_findings": False,
+    }
+
+
+def _discovery_md(projects: list[dict[str, Any]]) -> list[str]:
+    lines = ["", "## Discovery projects", "", f"> {DISCOVERY_NOTE}", ""]
+    for p in projects:
+        st = ", ".join(f"{k} {v}" for k, v in sorted(p["status_counts"].items()))
+        lines.append(
+            f"- **{p['name'][:120]}** (discovery {str(p['discovery_id'])[:12]}; {p['gaps']} "
+            f"gap(s); {p['hypotheses']} hypothesis(es): {st or 'none'}; "
+            f"{p['evidence_records']} evidence record(s))"
+        )
+    return lines
+
+
 ENGINEERING_NOTE = (
     "An engineering analysis checks stated models against stated criteria. Its results are not "
     "external evidence, not literature claims and not findings, and engineering feasibility is "
@@ -402,6 +442,7 @@ def build(
     simulations: list[dict[str, Any]] | None = None,
     engineering: list[dict[str, Any]] | None = None,
     programming: list[dict[str, Any]] | None = None,
+    discovery: list[dict[str, Any]] | None = None,
 ) -> Report:
     ev = {e.id: e for e in evidence}
     findings = []
@@ -535,6 +576,11 @@ def build(
             f"{len(programming)} linked programming record(s) are static code analyses; "
             "nothing was executed or reproduced and they are not evidence"
         )
+    if discovery:
+        limitations.append(
+            f"{len(discovery)} linked discovery project(s) hold hypotheses and gaps, not "
+            "findings; they are not evidence"
+        )
     title = f"Research report: {spec.question[:120]}"
     if not complete:
         title += " (incomplete)"
@@ -583,6 +629,7 @@ def build(
         simulations=simulations or [],
         engineering=engineering or [],
         programming=programming or [],
+        discovery=discovery or [],
         notice=NOTICE,
     )
 
@@ -806,6 +853,8 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
         lines += _engineering_md(r.engineering)
     if r.programming:
         lines += _programming_md(r.programming)
+    if r.discovery:
+        lines += _discovery_md(r.discovery)
     lines += ["", "## Hypotheses", ""]
     if not r.hypotheses:
         lines.append("None: no hypothesis was justified by the collected evidence.")

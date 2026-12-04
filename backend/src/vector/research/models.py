@@ -170,4 +170,5 @@ class Report(_M):
     engineering: list[dict[str, Any]] = Field(default_factory=list)
     # Day 16: linked programming analyses (static code analysis); never evidence or findings
     programming: list[dict[str, Any]] = Field(default_factory=list)
+    discovery: list[dict[str, Any]] = Field(default_factory=list)
     notice: str

@@ -217,6 +217,28 @@ IDs are stable and will be referenced by tests and the capability registry. "Src
 | DISC-01 | Cross-domain connections, pattern identification, relationship discovery, question generation, hypothesis exploration, dataset pattern analysis |
 | DISC-02 | Strict separation "possible pattern" vs "validated discovery" (E-levels) |
 
+> **As built (Day 17, Discovery & Innovation Engine v0, [discovery.md](../discovery.md)).**
+>
+> **Partially implemented:**
+> - DISC-01: relationship discovery over the variables of a structured specification (relations
+>   stated by items, covered or not by a model or dataset), question generation as rule-based
+>   gaps (seven kinds), competing-hypothesis exploration, dataset analysis through
+>   Guardian-checked `science.statistics`, model comparison through `science.evaluate_model`,
+>   `math.equivalent` and `science.simulate_ode`; no cross-domain or model-based pattern
+>   finding.
+> - DISC-02: implemented as explicit epistemic kinds on every knowledge item (established,
+>   source_supported, derived, assumption, hypothesis, unknown), hypotheses that are never
+>   findings, and an evidence-gated lifecycle in which `confirmed_in_scope` is user-only, needs
+>   non-computational evidence and records its scope and limitations.
+>
+> **Not started:** automated literature review, model-based hypothesis generation, cross-project
+> knowledge graph, experiment design beyond computation.
+>
+> **As-built layering:** `vector.discovery` is a pure library between `vector.tools` and
+> `vector.programming`; an import contract forbids it from running code or reaching Guardian,
+> storage, tools, research or the web layer. `vector.tools.discovery` stores projects and makes
+> each computation a nested Guardian-checked tool call.
+
 #### FR-GUARD — Guardian (P1 §15)
 | ID | Requirement |
 |---|---|

@@ -123,7 +123,9 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="scientific",
-        version="0.4.0",  # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14)
+        # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14);
+        # 0.5.0: discovery projects (Day 17)
+        version="0.5.0",
         tools=(
             "web.read",
             "document.extract",
@@ -133,6 +135,15 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "science.numerical",
             "science.simulate_ode",
             "math.solve",
+            "discovery.start",
+            "discovery.map_knowledge",
+            "discovery.find_gaps",
+            "discovery.generate_hypotheses",
+            "discovery.evaluate_hypothesis",
+            "discovery.plan_investigation",
+            "discovery.investigate",
+            "discovery.inspect",
+            "discovery.report",
         ),
         name="Scientific Agent",
         description="Scientific problem analysis, theoretical interpretation, hypotheses.",
@@ -154,6 +165,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "theoretical_interpretation": "partial",
             "hypothesis_evaluation": "partial",
             "numerical_simulation": "partial",
+            "discovery_projects": "partial",
         },
         status="partial",
         status_note=_NOTE + "No scientific competence is claimed without model evaluation.",

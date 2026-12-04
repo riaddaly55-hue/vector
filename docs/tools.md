@@ -69,6 +69,9 @@ and its own health check passes.
 | `science.evaluate_model` | implemented (Day 15) | compute.structured R0 | named algebraic definitions evaluated in dependency order for several cases (pure Python; 40-digit independent check when SymPy is installed); used by engineering analyses |
 | `programming.inspect_project`, `programming.analyze_code`, `programming.diagnose`, `programming.verify` | partial (Day 16) | fs.read (directory) + programming.analysis R0 | static project model, findings, diagnosis and verification over files read through the workspace confinement (sensitive names never read, symlinks not followed); nothing executed; see [programming.md](programming.md). Deliverable carries `programming` (record id, status, `executed: false`, `reproduced: false`) |
 | `programming.propose_patch`, `programming.validate_patch` | implemented (Day 16) | fs.read + programming.analysis R0 | patch proposals bound to target sha256; validation reports `stale` on any concurrent change; no project file is written |
+| `discovery.start`, `discovery.generate_hypotheses`, `discovery.investigate` | partial (Day 17) | discovery.analysis R0 | rule-based project construction and hypothesis generation; `investigate` runs a plan's computations, each a nested Guardian-checked tool call (`science.statistics`, `science.evaluate_model`, `math.equivalent`, `science.simulate_ode`, `engineering.analyze`, `programming.inspect_project`); see [discovery.md](discovery.md). Deliverable carries `discovery` (project id, hypothesis, status, evidence ids, `hypotheses_are_findings: false`, `novelty: local_only`) |
+| `discovery.map_knowledge`, `discovery.find_gaps`, `discovery.evaluate_hypothesis`, `discovery.plan_investigation`, `discovery.inspect`, `discovery.report` | implemented (Day 17) | discovery.analysis R0 | read or re-plan a stored project (bounded outputs); rankings are heuristic, not probabilities |
+| `discovery.add_knowledge`, `discovery.update_status` | implemented (Day 17) | discovery.analysis R0 | `add_knowledge` is user-only; `update_status` applies the lifecycle checks, and `rejected` / `confirmed_in_scope` are user-only; neither is offered to agents |
 | `programming.apply_patch` | implemented (Day 16) | fs.read + programming.analysis + fs.write (each target) R1 | **user only**, `confirm: true`; re-validates, then atomic writes with the original sha256 as the expected content; result stays `unverified`; no agent is offered it |
 | `engineering.analyze`, `engineering.compare`, `engineering.inspect`, `engineering.verify` | implemented (Day 15) | engineering.analysis R0 | structured engineering analysis; calculations and simulations are **nested tool calls** (`submit(..., within=parent)`), each decided by Guardian under its own capability; see [engineering.md](engineering.md). Deliverable carries `engineering` (analysis id, status, verification, selection, missing, digest) |
 
@@ -296,6 +299,11 @@ approval is pending or approved, and become `expired` otherwise.
   `programming.apply_patch`). Tracebacks, error lines, defect reports and structure, quality
   or verification requests (English or Arabic) become proposals; findings state "static only,
   not executed or reproduced" with the record id, and the verification agent flags them
+  (`needs_review`).
+* Day 17: the scientific agent is offered the discovery tools except `discovery.add_knowledge`
+  and `discovery.update_status`. A discovery request (EN/AR) becomes a `discovery.start`
+  proposal with a drafted specification holding only the objective and question; findings say
+  that hypotheses are proposals and gaps are local, and the verification agent flags them
   (`needs_review`).
 
 ## Persistence (migration 0009)

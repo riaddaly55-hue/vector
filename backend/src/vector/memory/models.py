@@ -75,6 +75,7 @@ SourceKind = Literal[
     "research",
     "engineering",
     "programming",
+    "discovery",
 ]
 
 

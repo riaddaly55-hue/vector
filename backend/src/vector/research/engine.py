@@ -336,6 +336,18 @@ class ResearchEngine:
                     }
                     for p in uow.programming.records(research_id=r.id, limit=100)
                 ],
+                # linked discovery projects: hypotheses and gaps, never evidence
+                "discovery_projects": [
+                    {
+                        "discovery_id": d.id,
+                        "name": d.name,
+                        "domain": d.domain,
+                        "execution_id": d.execution_id,
+                        "updated_at": d.updated_at.isoformat(),
+                        "hypotheses_are_findings": False,
+                    }
+                    for d in uow.discovery.projects(research_id=r.id, limit=100)
+                ],
             }
 
     def get_run(self, run_id: str) -> dict[str, Any]:
@@ -468,6 +480,12 @@ class ResearchEngine:
         with self.store.read() as uow:
             rows = uow.programming.records(research_id=research_id, limit=20)
         return [reporting.programming(r) for r in rows]
+
+    def discovery_projects(self, research_id: str) -> list[dict[str, Any]]:
+        """The discovery projects linked to this research, most recent first, in report form."""
+        with self.store.read() as uow:
+            rows = uow.discovery.projects(research_id=research_id, limit=20)
+        return [reporting.discovery(r) for r in rows]
 
     def source(self, source_id: str) -> dict[str, Any]:
         with self.store.read() as uow:
@@ -1039,6 +1057,7 @@ class ResearchEngine:
             simulations=self.simulations(research.id),
             engineering=self.engineering_analyses(research.id),
             programming=self.programming_records(research.id),
+            discovery=self.discovery_projects(research.id),
         )
         st["report"] = self._stage(
             run,

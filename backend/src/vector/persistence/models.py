@@ -752,3 +752,33 @@ class ProgrammingRecordRow(_Record):
     record: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
+
+
+# ---- Day 17: discovery projects ----------------------------------------------------------------
+
+
+class DiscoveryProjectRow(_Record):
+    id: str
+    name: str
+    domain: str
+    language: str
+    status: str  # active | archived
+    spec_digest: str
+    execution_id: str | None = None
+    actor: str
+    research_id: str | None = None
+    version: int = 1
+    state: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class DiscoveryTransitionRow(_Record):
+    id: str
+    discovery_id: str
+    hypothesis_id: str
+    from_status: str
+    to_status: str
+    actor: str
+    record: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

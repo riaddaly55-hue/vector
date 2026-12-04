@@ -152,10 +152,15 @@ def test_packaged_registry_loads_and_is_honest() -> None:
     assert all(c.maturity not in (Maturity.M4, Maturity.M5) for c in reg.all())
     assert reg.at_least("kernel.config", Maturity.M3)
     # implemented V0 engines are "implementation started", never "completed" ...
-    for built in ("simulation.engine", "engineering.intelligence", "scicomp.engine"):
+    for built in (
+        "simulation.engine",
+        "engineering.intelligence",
+        "scicomp.engine",
+        "discovery.engine",
+    ):
         assert reg.at_least(built, Maturity.M2) and not reg.at_least(built, Maturity.M3)
     # ... while deferred capabilities with no implementation stay at "approved design"
-    for deferred in ("simulation.earth_twin", "discovery.engine", "guardian.sandbox"):
+    for deferred in ("simulation.earth_twin", "guardian.sandbox"):
         assert not reg.at_least(deferred, Maturity.M2)
     assert sum(reg.summary().values()) == len(reg.all())
 

@@ -89,6 +89,14 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "diagnose, propose and validate patches); never executes, imports or writes code. "
             "Reading the files also needs fs.read on the analysed directory",
         ),
+        CapabilitySpec(
+            "discovery.analysis",
+            Risk.R0,
+            description="Structured discovery analysis of a validated specification (knowledge "
+            "map, gaps, competing hypotheses, plans, evidence-gated status); no code, files, "
+            "network or processes; every calculation or simulation is a separate tool call "
+            "that Guardian decides on its own",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

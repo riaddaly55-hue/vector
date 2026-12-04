@@ -743,3 +743,45 @@ def programming_candidates(
         )
         out.append(cand.model_copy(update={"refs": dict(refs)}))
     return out
+
+
+def discovery_candidates(
+    *,
+    name: str,
+    refs: dict[str, str],
+    summary: str,
+    hypotheses: Iterable[str],
+    privacy: Privacy,
+) -> list[Candidate]:
+    """A reference to a discovery project for project memory: a system record of the project
+    (its id in provenance) plus up to five of its hypotheses as *candidates* with epistemic
+    ``hypothesis``. A hypothesis never becomes a fact here; only the user can confirm it."""
+    title = name.strip().replace("\n", " ")[:100]
+    did = refs.get("discovery_project", "")
+    ref = _make(
+        "completed_work",
+        f"Discovery project '{title}' ({did}): {summary[:300]}. Hypotheses are proposals, "
+        "not findings.",
+        f"{title} ({did})",
+        rule="discovery_project",
+        subject=f"discovery_project:{did}",
+        value=summary[:200],
+        epistemic="system_record",
+        importance=3,
+        privacy=privacy,
+    )
+    out = [ref.model_copy(update={"refs": dict(refs)})]
+    for content in list(hypotheses)[:5]:
+        cand = _make(
+            "relation",
+            f"Hypothesis (unverified, discovery {did}): {content[:300]}",
+            content[:MAX_QUOTE],
+            rule="discovery_hypothesis",
+            subject=None,
+            value=None,
+            epistemic="hypothesis",
+            importance=2,
+            privacy=privacy,
+        )
+        out.append(cand.model_copy(update={"refs": dict(refs)}))
+    return out

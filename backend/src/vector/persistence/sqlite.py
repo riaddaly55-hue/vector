@@ -45,6 +45,8 @@ from vector.persistence.models import (
     Conversation,
     CoreTaskEvent,
     CoreTaskRecord,
+    DiscoveryProjectRow,
+    DiscoveryTransitionRow,
     EngineeringAnalysisRow,
     MemoryAccessRow,
     MemoryConflictRecord,
@@ -1999,6 +2001,62 @@ class SqliteProgramming(SqliteResearch):
         )
 
 
+class SqliteDiscovery(SqliteResearch):
+    """Discovery projects and their append-only transition log (Day 17)."""
+
+    _JSON = frozenset({"state", "record"})
+    _BOOL = frozenset()
+
+    def insert_project(self, row: DiscoveryProjectRow) -> None:
+        self._insert("discovery_project", row)
+
+    def update_project(self, row: DiscoveryProjectRow, *, expected_version: int) -> bool:
+        data = row.model_dump()
+        ident = data.pop("id")
+        sets = ", ".join(f"{k} = ?" for k in data)
+        cur = self.c.execute(
+            f"UPDATE discovery_project SET {sets} WHERE id = ? AND version = ?",  # noqa: S608
+            (*(_encode(v) for v in data.values()), ident, expected_version),
+        )
+        return cur.rowcount == 1
+
+    def get_project(self, discovery_id: str) -> DiscoveryProjectRow | None:
+        rows = self._all(
+            DiscoveryProjectRow, "SELECT * FROM discovery_project WHERE id = ?", (discovery_id,)
+        )
+        return rows[0] if rows else None
+
+    def projects(
+        self, *, research_id: str | None = None, limit: int = 50, offset: int = 0
+    ) -> Sequence[DiscoveryProjectRow]:
+        if research_id is not None:
+            return self._all(
+                DiscoveryProjectRow,
+                "SELECT * FROM discovery_project WHERE research_id = ? "
+                "ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+                (research_id, limit, offset),
+            )
+        return self._all(
+            DiscoveryProjectRow,
+            "SELECT * FROM discovery_project ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+
+    def delete_project(self, discovery_id: str) -> bool:
+        cur = self.c.execute("DELETE FROM discovery_project WHERE id = ?", (discovery_id,))
+        return cur.rowcount == 1
+
+    def insert_transition(self, row: DiscoveryTransitionRow) -> None:
+        self._insert("discovery_transition", row)
+
+    def transitions(self, discovery_id: str) -> Sequence[DiscoveryTransitionRow]:
+        return self._all(
+            DiscoveryTransitionRow,
+            "SELECT * FROM discovery_transition WHERE discovery_id = ? ORDER BY created_at, id",
+            (discovery_id,),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -2020,6 +2078,7 @@ class SqliteUnitOfWork:
     scientific: SqliteScientific = field(init=False)
     engineering: SqliteEngineering = field(init=False)
     programming: SqliteProgramming = field(init=False)
+    discovery: SqliteDiscovery = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -2032,6 +2091,7 @@ class SqliteUnitOfWork:
         self.scientific = SqliteScientific(self.conn)
         self.engineering = SqliteEngineering(self.conn)
         self.programming = SqliteProgramming(self.conn)
+        self.discovery = SqliteDiscovery(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

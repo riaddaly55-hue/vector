@@ -79,7 +79,20 @@ def verify(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -> Age
             simulated = "Simulated with " in f.statement
             engineered = "Engineering analysis " in f.statement
             programmed = "Programming analysis " in f.statement
-            if m and programmed:
+            discovered = "Discovery project " in f.statement
+            if m and discovered:
+                # discovery hypotheses are proposals; gaps are local; nothing is a finding
+                issues.append(
+                    (
+                        f"{r.agent_id} relies on a discovery project; its hypotheses are "
+                        "proposals, not findings, its gaps are local to the project, and only "
+                        "the recorded lifecycle status (with its evidence) can support a claim.",
+                        "discovery",
+                        (Evidence(source_kind="agent_result", ref=aid, quote=f.id),),
+                    )
+                )
+                review = True
+            elif m and programmed:
                 # static code analysis: a diagnosis is never reproduced, a patch never tested
                 issues.append(
                     (

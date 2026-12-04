@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from vector.memory.cues import has_any
 from vector.memory.text import jaccard, language, normalise, terms
 
 __all__ = ["Sentence", "has_any", "jaccard", "language", "normalise", "sentences", "terms"]
@@ -36,17 +37,3 @@ def sentences(text: str, *, min_len: int = 30, max_len: int = 600) -> list[Sente
             e = s + max_len
         out.append(Sentence(s, e, text[s:e]))
     return out
-
-
-def has_any(text: str, cues: tuple[str, ...]) -> list[str]:
-    """Cue phrases present in ``text`` (normalised, word-bounded for Latin script)."""
-    low = normalise(text)
-    found = []
-    for cue in cues:
-        c = normalise(cue)
-        if re.search(r"[a-z]", c):
-            if re.search(rf"(?<![a-z]){re.escape(c)}(?![a-z])", low):
-                found.append(cue)
-        elif c in low:
-            found.append(cue)
-    return found

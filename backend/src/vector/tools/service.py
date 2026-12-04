@@ -116,6 +116,7 @@ class ToolService:
             compute=b.compute,
             engineering=b.engineering,
             programming=b.programming,
+            discovery=b.discovery,
             actor=actor,
             execution_id=execution_id,
             cancel=self._cancels.setdefault(execution_id, asyncio.Event())
@@ -765,6 +766,31 @@ class ToolService:
                 "statement": out.get("statement"),
                 "executed": False,
                 "reproduced": False,
+            }
+        if rec.tool_id.startswith("discovery.") and isinstance(out, dict):
+            # discovery results: hypotheses are proposals and gaps are local, always
+            item["discovery"] = {
+                "tool_id": rec.tool_id,
+                "discovery_id": out.get("discovery_id"),
+                "hypothesis": out.get("hypothesis"),
+                "status": out.get("status"),
+                "evidence": [
+                    {
+                        k: e.get(k)
+                        for k in (
+                            "id",
+                            "step",
+                            "tool",
+                            "outcome",
+                            "execution_id",
+                            "verification_status",
+                        )
+                    }
+                    for e in (out.get("evidence") or [])
+                    if isinstance(e, dict)
+                ][:8],
+                "hypotheses_are_findings": False,
+                "novelty": "local_only",
             }
         if rec.status == "completed" and prov:
             item["content"] = wrap(text, Provenance.model_validate(prov), limit=3000)
