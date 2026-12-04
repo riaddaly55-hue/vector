@@ -90,6 +90,7 @@ layers = [
     "vector.research",
     "vector.agents",
     "vector.tools",
+    "vector.programming",
     "vector.engineering",
     "vector.simulation",
     "vector.scientific",
@@ -247,6 +248,19 @@ forbidden_modules = [
     "httpx", "subprocess", "socket", "urllib", "http", "vector.scientific.executor",
     "vector.scientific.engine", "vector.scientific.worker", "vector.scientific.ops",
     "vector.simulation.ode",
+]
+
+[[tool.importlinter.contracts]]
+name = "Programming is a static-analysis library: it reads no files, runs no code and reaches no Guardian, storage or web layer"
+type = "forbidden"
+source_modules = ["vector.programming"]
+forbidden_modules = [
+    "vector.guardian", "vector.persistence", "vector.router", "vector.providers",
+    "vector.memory", "vector.reasoning", "vector.planning", "vector.agents", "vector.tools",
+    "vector.research", "vector.core", "vector.api", "vector.cli", "vector.scientific",
+    "vector.simulation", "vector.engineering", "fastapi", "uvicorn", "httpx", "subprocess",
+    "socket", "urllib", "http", "os", "shutil", "importlib", "multiprocessing", "ctypes",
+    "pickle", "runpy", "code", "codeop",
 ]
 
 [[tool.importlinter.contracts]]

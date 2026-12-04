@@ -188,6 +188,29 @@ IDs are stable and will be referenced by tests and the capability registry. "Src
 | PROG-01…08 | Project understanding, dev planning, code generation, debugging, testing, code review (incl. security), documentation, Git/GitHub |
 | PROG-09 | Persistent project context across sessions |
 
+> **As built (Day 16, Programming Intelligence v0, [programming.md](../programming.md)).**
+>
+> **Partially implemented:**
+> - PROG-01 project understanding: static project model (structure, modules, internal and
+>   external dependencies, components, cycles, entry points, routes, tests, docs, config,
+>   static flows) with a parse level per file;
+> - PROG-02 development planning: change plans (never executed);
+> - PROG-04 debugging: traceback/compiler/linter diagnosis, hypotheses `confirmed_static` or
+>   `suspected`, never reproduced; patch proposals bound to content hashes, stale detection,
+>   user-only application;
+> - PROG-05 testing: test discovery and planning only (tests are not run);
+> - PROG-06 code review: rule-based findings, secret detection, refactoring recommendations;
+> - PROG-09: project-scoped memory references (findings as candidates).
+>
+> **Not started:** PROG-03 code generation, PROG-07 documentation generation, PROG-08 Git
+> integration; executing tests, type checkers or linters (needs an isolated, explicitly
+> authorized worker).
+>
+> **As-built layering:** `vector.programming` is a pure library between `vector.tools` and
+> `vector.engineering`; an import contract forbids it from reading files, starting processes
+> or reaching Guardian, storage, the network or the API. `vector.tools.programming` reads the
+> workspace and exposes it as Guardian-gated tools.
+
 #### FR-DISC — Discovery Engine (P1 §14, P2 §7)
 | ID | Requirement |
 |---|---|

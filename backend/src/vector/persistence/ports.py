@@ -41,6 +41,7 @@ from vector.persistence.models import (
     PlanRecord,
     PlanTaskRow,
     PlanVersionRecord,
+    ProgrammingRecordRow,
     Project,
     ReasoningRecord,
     ReasoningStageRow,
@@ -314,6 +315,22 @@ class EngineeringRepository(Protocol):
     ) -> Sequence[EngineeringAnalysisRow]: ...
 
 
+class ProgrammingRepository(Protocol):
+    def insert_record(self, row: ProgrammingRecordRow) -> None: ...
+    def update_record(self, row: ProgrammingRecordRow) -> None: ...
+    def get_record(self, record_id: str) -> ProgrammingRecordRow | None: ...
+    def records(
+        self,
+        *,
+        kind: str | None = None,
+        research_id: str | None = None,
+        status: str | None = None,
+        parent_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Sequence[ProgrammingRecordRow]: ...
+
+
 class AgentRepository(Protocol):
     def put_definition(self, row: AgentDefinitionRow) -> bool: ...
     def definition(self, agent_id: str, version: str) -> AgentDefinitionRow | None: ...
@@ -380,6 +397,9 @@ class UnitOfWork(Protocol):
 
     @property
     def engineering(self) -> EngineeringRepository: ...
+
+    @property
+    def programming(self) -> ProgrammingRepository: ...
 
 
 class Store(Protocol):

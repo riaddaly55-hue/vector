@@ -279,7 +279,17 @@ capabilities:
 - id: programming.intelligence
   name: Programming intelligence
   phase: 12
-  maturity: M1
+  maturity: M2
+  notes: Implementation started (Day 16, docs/programming.md). Implemented and tested in CI -
+    static project inspection through the confined workspace (structure, modules, internal and
+    external dependencies, components, cycles, entry points, routes, tests, docs, static flows),
+    Python/JSON/YAML/TOML fully parsed and TypeScript/JavaScript/Markdown partially parsed with
+    the level recorded per file, rule-based findings, traceback/compiler/linter diagnosis with
+    hypotheses ranked by evidence (confirmed_static or suspected; never reproduced), patch
+    proposals bound to content hashes with stale/concurrent detection, static verification
+    reports, Guardian-checked tools, agent, memory and research integration. Deferred - running
+    tests, type checkers or linters (needs an isolated, authorized worker), semantic type
+    analysis, other languages, automatic repair. Not measured on the reference device.
 - id: discovery.engine
   name: Discovery engine
   phase: 13

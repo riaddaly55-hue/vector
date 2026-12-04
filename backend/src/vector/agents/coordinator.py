@@ -1055,6 +1055,7 @@ class Coordinator:
         items = []
         computations = []
         analyses = []
+        programming = []
         for e in proposed:
             eid = e.detail.get("execution_id")
             current = e.detail.get("status")
@@ -1087,6 +1088,19 @@ class Coordinator:
                         "feasibility": "engineering_feasibility_not_established",
                     }
                 )
+            if d.get("programming"):
+                prog = d["programming"]
+                programming.append(
+                    {
+                        "execution_id": eid,
+                        "assignment_id": e.assignment_id,
+                        "tool_id": prog.get("tool_id"),
+                        "record_id": prog.get("record_id"),
+                        "status": prog.get("status"),
+                        "executed": False,
+                        "reproduced": False,
+                    }
+                )
             if d.get("computation_id"):
                 sim = d.get("simulation") or {}
                 computations.append(
@@ -1112,6 +1126,7 @@ class Coordinator:
             "proposed": items,
             "computations": computations,
             "engineering_analyses": analyses,
+            "programming_records": programming,
             "awaiting_approval": [i for i in items if i["status"] == "awaiting_approval"],
             "note": "tool results are untrusted data; proposals are not authorizations",
         }

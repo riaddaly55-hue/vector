@@ -239,17 +239,31 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="programming",
-        tools=("file.read", "file.search", "file.list", "file.metadata"),
+        version="0.2.0",  # 0.2.0: programming intelligence tools (Day 16)
+        tools=(
+            "file.read",
+            "file.search",
+            "file.list",
+            "file.metadata",
+            "programming.inspect_project",
+            "programming.analyze_code",
+            "programming.diagnose",
+            "programming.propose_patch",
+            "programming.validate_patch",
+            "programming.verify",
+        ),
         name="Programming Agent",
         description="Codebase analysis, implementation planning, debugging and test proposals.",
         responsibilities=(
             "Identify files, components, errors and languages mentioned",
-            "Propose implementation steps (never applied)",
-            "Propose debugging and testing steps",
+            "Request static project inspection, code analysis and diagnosis through tools",
+            "Propose implementation steps and patches (never applied)",
+            "Request verification and propose the tests that would confirm a change",
+            "Report limitations: nothing is executed or reproduced",
         ),
         task_categories=("programming",),
         model_task=TaskCategory.PROGRAMMING,
-        required_context=("objective", "project_memory"),
+        required_context=("objective", "project_memory", "upstream_results"),
         inputs=(_OBJ, _UP),
         outputs=(
             IOField(name="code_analysis", description="what the request touches"),
@@ -260,10 +274,13 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "codebase_analysis": "partial",
             "implementation_planning": "partial",
             "debugging_and_testing_proposals": "partial",
-            "code_reading": "planned",
+            "code_reading": "partial",
+            "patch_proposals": "partial",
         },
         status="partial",
-        status_note=_NOTE + "Files are not read: file tools arrive with the Tools Ecosystem.",
+        status_note=_NOTE + "Recognised requests (EN/AR rules) are proposed to the "
+        "programming.* tools, which read the workspace statically after Guardian allows them; "
+        "nothing is executed, reproduced or written. Applying a patch is a user-only action.",
     ),
     AgentDefinition(
         id="data_analysis",

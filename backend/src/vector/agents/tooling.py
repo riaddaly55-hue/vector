@@ -13,7 +13,11 @@ Deterministic proposal rules (only tools offered in the assignment context and a
   data in the proposal; the tool parses and validates it, and Guardian decides the call;
 * an engineering request for a built-in template (mass-spring-damper, lumped thermal, axial
   member, energy use; English or Arabic) -> ``engineering.analyze`` with a structured
-  specification. Missing inputs are left missing (the analysis reports them).
+  specification. Missing inputs are left missing (the analysis reports them);
+* a programming request (EN/AR rules: a traceback or error line, a defect report, a
+  structure, quality or verification question) -> ``programming.diagnose``,
+  ``programming.inspect_project``, ``programming.analyze_code`` or ``programming.verify``.
+  These read the workspace statically; no proposal ever writes or applies a patch.
 
 A computation result comes back as a ``computed`` finding that states the verification
 status of its record; it is never presented as more verified than that.
@@ -27,6 +31,8 @@ from typing import Any
 from vector.agents.protocol import AgentResult, Assignment, Evidence, Finding, Proposal
 from vector.engineering import FEASIBILITY
 from vector.engineering.understand import interpret as interpret_engineering
+from vector.programming import NOT_EXECUTED
+from vector.programming.understand import interpret as interpret_programming
 from vector.scientific.understand import interpret
 from vector.simulation.understand import interpret as interpret_simulation
 
@@ -68,6 +74,19 @@ def propose_tools(a: Assignment) -> list[Proposal]:
                 requires_permission="net.fetch",
             )
         )
+    if any(t.startswith("programming.") for t in tools):
+        for p in interpret_programming(a.objective):
+            if p.tool_id in tools:
+                out.append(
+                    Proposal(
+                        description=f"Static {p.tool_id.split('.', 1)[1].replace('_', ' ')} "
+                        f"({p.rule}, read from the objective in "
+                        f"{'Arabic' if p.language == 'ar' else 'English'}); nothing is executed",
+                        tool_id=p.tool_id,
+                        arguments=p.arguments,
+                        requires_permission="programming.analysis",
+                    )
+                )
     eng = interpret_engineering(a.objective) if "engineering.analyze" in tools else None
     if eng is not None:
         out.append(
@@ -136,7 +155,15 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         computed = status == "completed" and "verification_status" in t
         sim = t.get("simulation") or {}
         eng = t.get("engineering") or {}
-        if status == "completed" and eng:
+        prog = t.get("programming") or {}
+        if status == "completed" and prog:
+            computed = True
+            statement = (
+                f"Programming analysis {prog.get('record_id')} with {t.get('tool_id')} "
+                f"(status {prog.get('status')}; static only, not executed or reproduced; "
+                f"verification: static_only): {excerpt}"
+            )
+        elif status == "completed" and eng:
             computed = True
             sel = eng.get("selection") or {}
             statement = (
@@ -186,7 +213,9 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         )
         if status == "completed":
             outputs.setdefault(target, []).append(fid)
-        if status == "completed" and eng:
+        if status == "completed" and prog:
+            uncertainties.append(f"programming record {prog.get('record_id')}: {NOT_EXECUTED}")
+        elif status == "completed" and eng:
             uncertainties.append(
                 f"engineering analysis {eng.get('analysis_id')}: {FEASIBILITY}"
                 + (

@@ -115,6 +115,7 @@ class ToolService:
             summarizer=b.summarizer,
             compute=b.compute,
             engineering=b.engineering,
+            programming=b.programming,
             actor=actor,
             execution_id=execution_id,
             cancel=self._cancels.setdefault(execution_id, asyncio.Event())
@@ -753,6 +754,17 @@ class ToolService:
                     "missing",
                     "problem_digest",
                 )
+            }
+        if rec.tool_id.startswith("programming.") and isinstance(out, dict):
+            # static analysis results: status and the not-executed statement travel with them
+            item["programming"] = {
+                "tool_id": rec.tool_id,
+                "record_id": out.get("record_id") or out.get("patch_id"),
+                "status": out.get("status"),
+                "confirmed": out.get("confirmed"),
+                "statement": out.get("statement"),
+                "executed": False,
+                "reproduced": False,
             }
         if rec.status == "completed" and prov:
             item["content"] = wrap(text, Provenance.model_validate(prov), limit=3000)

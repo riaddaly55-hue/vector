@@ -357,6 +357,7 @@ def programming(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -
     ]
     for s in steps:
         b.add("implementation_plan", "recommendation", s)
+    relayed = _relay_computed(b, up, "code_analysis")
     b.add(
         "test_proposals",
         "recommendation",
@@ -367,9 +368,15 @@ def programming(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -
             Proposal(description="Read the named files", requires_permission="fs.read"),
             Proposal(description="Run the test suite", requires_permission="proc.exec"),
         ),
-        limitations=(RULES_LIMIT, "no file was read and nothing was run (no tools in V0)"),
+        limitations=(
+            RULES_LIMIT,
+            "files are read only through Guardian-checked programming tools; nothing is "
+            "executed, reproduced or written (patches are proposals; applying one is the "
+            "user's action)",
+        ),
         summary=f"{len(files)} file(s), {len(errors)} error statement(s); "
-        f"{len(steps)} proposed step(s).",
+        f"{len(steps)} proposed step(s)"
+        + (f"; {relayed} upstream computed finding(s)." if relayed else "."),
     )
 
 

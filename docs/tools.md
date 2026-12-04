@@ -67,6 +67,9 @@ and its own health check passes.
 | `math.*` (9 tools), `science.*` (5 tools) | implemented (Day 13) | compute.structured R0 | structured computations in a resource-limited worker; see [scientific.md](scientific.md). Grant no file, network or process capability |
 | `science.simulate_ode` | implemented (Day 14) | compute.structured R0 | ODE initial-value simulation from a `simulation.ode.v0` specification (data, not code) in the same worker; see [simulation.md](simulation.md). Deliverable carries the simulation id, specification digest, final values and warnings |
 | `science.evaluate_model` | implemented (Day 15) | compute.structured R0 | named algebraic definitions evaluated in dependency order for several cases (pure Python; 40-digit independent check when SymPy is installed); used by engineering analyses |
+| `programming.inspect_project`, `programming.analyze_code`, `programming.diagnose`, `programming.verify` | partial (Day 16) | fs.read (directory) + programming.analysis R0 | static project model, findings, diagnosis and verification over files read through the workspace confinement (sensitive names never read, symlinks not followed); nothing executed; see [programming.md](programming.md). Deliverable carries `programming` (record id, status, `executed: false`, `reproduced: false`) |
+| `programming.propose_patch`, `programming.validate_patch` | implemented (Day 16) | fs.read + programming.analysis R0 | patch proposals bound to target sha256; validation reports `stale` on any concurrent change; no project file is written |
+| `programming.apply_patch` | implemented (Day 16) | fs.read + programming.analysis + fs.write (each target) R1 | **user only**, `confirm: true`; re-validates, then atomic writes with the original sha256 as the expected content; result stays `unverified`; no agent is offered it |
 | `engineering.analyze`, `engineering.compare`, `engineering.inspect`, `engineering.verify` | implemented (Day 15) | engineering.analysis R0 | structured engineering analysis; calculations and simulations are **nested tool calls** (`submit(..., within=parent)`), each decided by Guardian under its own capability; see [engineering.md](engineering.md). Deliverable carries `engineering` (analysis id, status, verification, selection, missing, digest) |
 
 ## File security
@@ -288,6 +291,11 @@ approval is pending or approved, and become `expired` otherwise.
   specification proposed to `engineering.analyze`; the finding names the analysis id, status,
   selection and verification status, and the feasibility statement is added as an uncertainty.
   The verification agent flags every finding that relies on an engineering analysis
+  (`needs_review`).
+* Day 16: the programming agent is offered the six programming analysis tools (not
+  `programming.apply_patch`). Tracebacks, error lines, defect reports and structure, quality
+  or verification requests (English or Arabic) become proposals; findings state "static only,
+  not executed or reproduced" with the record id, and the verification agent flags them
   (`needs_review`).
 
 ## Persistence (migration 0009)

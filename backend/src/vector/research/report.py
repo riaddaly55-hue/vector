@@ -186,6 +186,62 @@ def simulation(record: dict[str, Any], context: dict[str, Any] | None) -> dict[s
     }
 
 
+PROGRAMMING_NOTE = (
+    "A programming record is a static analysis of source files: nothing was executed, imported "
+    "or reproduced. Its findings are not external evidence and not findings of this research; a "
+    "diagnosis stays a hypothesis and a patch stays unverified until the project's tests are run."
+)
+
+
+def programming(row: Any) -> dict[str, Any]:
+    """A linked programming record in report form (bounded; nothing re-run or upgraded)."""
+    rec = row.record
+    highlights: list[str] = []
+    if row.kind == "project":
+        s = rec.get("summary", {})
+        highlights.append(
+            f"{s.get('files')} files, {s.get('components')} components, "
+            f"{s.get('entry_points')} entry points, {s.get('tests')} tests"
+        )
+    elif row.kind == "diagnosis":
+        highlights += [
+            f"{h['id']} ({h['status']}, score {h['score']}): {str(h['statement'])[:200]}"
+            for h in rec.get("hypotheses", [])[:3]
+        ]
+    elif row.kind == "analysis":
+        highlights += [
+            f"{r['rule']}: {str(r['finding'])[:200]}" for r in rec.get("refactoring", [])[:3]
+        ]
+    elif row.kind == "patch":
+        highlights.append(f"{str(rec.get('issue'))[:200]}")
+    elif row.kind == "verification":
+        highlights += [f"{c['check']}: {c['status']}" for c in rec.get("checks", [])]
+    return {
+        "record_id": row.id,
+        "kind": row.kind,
+        "name": row.name,
+        "status": row.status,
+        "root": row.root,
+        "snapshot_digest": row.snapshot_digest,
+        "execution_id": row.execution_id,
+        "created_at": row.created_at.isoformat(),
+        "highlights": highlights,
+        "executed": False,
+    }
+
+
+def _programming_md(records: list[dict[str, Any]]) -> list[str]:
+    lines = ["", "## Programming analyses", "", f"> {PROGRAMMING_NOTE}", ""]
+    for p in records:
+        lines.append(
+            f"- **{p['name']}** ({p['kind']} {str(p['record_id'])[:12]}; status {p['status']}; "
+            f"snapshot {str(p['snapshot_digest'])[:12]}; execution "
+            f"{str(p['execution_id'])[:12]}; not executed)"
+        )
+        lines += [f"  - {h}" for h in p["highlights"]]
+    return lines
+
+
 ENGINEERING_NOTE = (
     "An engineering analysis checks stated models against stated criteria. Its results are not "
     "external evidence, not literature claims and not findings, and engineering feasibility is "
@@ -345,6 +401,7 @@ def build(
     calculations: list[dict[str, Any]] | None = None,
     simulations: list[dict[str, Any]] | None = None,
     engineering: list[dict[str, Any]] | None = None,
+    programming: list[dict[str, Any]] | None = None,
 ) -> Report:
     ev = {e.id: e for e in evidence}
     findings = []
@@ -473,6 +530,11 @@ def build(
             f"{len(engineering)} linked engineering analysis(es) check stated models against "
             "stated criteria; they are not evidence and do not establish engineering feasibility"
         )
+    if programming:
+        limitations.append(
+            f"{len(programming)} linked programming record(s) are static code analyses; "
+            "nothing was executed or reproduced and they are not evidence"
+        )
     title = f"Research report: {spec.question[:120]}"
     if not complete:
         title += " (incomplete)"
@@ -520,6 +582,7 @@ def build(
         calculations=calculations or [],
         simulations=simulations or [],
         engineering=engineering or [],
+        programming=programming or [],
         notice=NOTICE,
     )
 
@@ -741,6 +804,8 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
                 lines.append("  - warnings: " + "; ".join(map(str, sm["warnings"]))[:400])
     if r.engineering:
         lines += _engineering_md(r.engineering)
+    if r.programming:
+        lines += _programming_md(r.programming)
     lines += ["", "## Hypotheses", ""]
     if not r.hypotheses:
         lines.append("None: no hypothesis was justified by the collected evidence.")

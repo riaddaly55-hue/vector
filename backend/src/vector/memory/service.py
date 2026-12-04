@@ -27,6 +27,7 @@ from vector.memory.extraction import (
     engineering_candidates,
     extract_user,
     objective_candidate,
+    programming_candidates,
     research_candidates,
     task_outcome_candidates,
 )
@@ -208,6 +209,27 @@ class MemoryService:
         report = ObserveReport()
         cands = engineering_candidates(
             name=name, refs=refs, summary=summary, conclusions=conclusions, privacy=src.privacy
+        )
+        with self.store.transaction() as uow:
+            for c in cands:
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+        return report
+
+    def observe_programming(
+        self,
+        src: SourceRef,
+        *,
+        kind: str,
+        name: str,
+        refs: dict[str, str],
+        summary: str,
+        items: Sequence[tuple[str, str]] = (),
+    ) -> ObserveReport:
+        """Reference a programming record from project memory: a system record (ids in
+        provenance) and its findings as *candidates* only the user can confirm."""
+        report = ObserveReport()
+        cands = programming_candidates(
+            kind=kind, name=name, refs=refs, summary=summary, items=items, privacy=src.privacy
         )
         with self.store.transaction() as uow:
             for c in cands:

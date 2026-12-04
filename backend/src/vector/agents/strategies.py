@@ -15,6 +15,7 @@ Strategies turn the selected categories into dependency edges:
 | ``math_then_verification`` | mathematics -> verification (verification is always last) |
 | ``programming_then_verification`` | programming -> verification |
 | ``engineering_with_support`` | mathematics/science/data/programming/research -> engineering |
+| ``programming_with_support`` | research/science/mathematics/data -> programming |
 
 Planning, when selected, runs after all other specialists; verification after everything.
 """
@@ -113,6 +114,7 @@ STRATEGIES: dict[str, str] = {
     "math_then_verification": "mathematical formulation is checked by verification",
     "programming_then_verification": "programming proposals are checked by verification",
     "engineering_with_support": "supporting specialists feed the engineering analysis",
+    "programming_with_support": "supporting specialists feed the programming analysis",
 }
 
 
@@ -124,6 +126,8 @@ def choose(categories: list[str], requested: str | None = None) -> str:
     specialists = [c for c in categories if c != "planning"]
     if "engineering" in specialists and len(specialists) > 1:
         return "engineering_with_support"
+    if "programming" in specialists and len(specialists) > 1:
+        return "programming_with_support"
     if "research" in specialists and "science" in specialists:
         return "research_then_science"
     if specialists == ["mathematics"]:
@@ -143,6 +147,8 @@ def edges(strategy: str, categories: list[str]) -> list[tuple[str, str]]:
         out.append(("research", "science"))
     elif strategy == "engineering_with_support":
         out += [(c, "engineering") for c in cats if c not in ("engineering", "planning")]
+    elif strategy == "programming_with_support":
+        out += [(c, "programming") for c in cats if c not in ("programming", "planning")]
     if "planning" in cats and strategy != "sequential":
         out += [(c, "planning") for c in cats if c != "planning"]
     return [e for e in dict.fromkeys(out) if e[0] in cats and e[1] in cats]

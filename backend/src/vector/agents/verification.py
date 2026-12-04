@@ -78,7 +78,20 @@ def verify(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -> Age
             # also when relayed by a downstream agent ("From engineering: ...")
             simulated = "Simulated with " in f.statement
             engineered = "Engineering analysis " in f.statement
-            if m and engineered:
+            programmed = "Programming analysis " in f.statement
+            if m and programmed:
+                # static code analysis: a diagnosis is never reproduced, a patch never tested
+                issues.append(
+                    (
+                        f"{r.agent_id} relies on a static programming analysis; nothing was "
+                        "executed or reproduced, so a diagnosis or patch must be confirmed by "
+                        "running the project's tests.",
+                        "programming",
+                        (Evidence(source_kind="agent_result", ref=aid, quote=f.id),),
+                    )
+                )
+                review = True
+            elif m and engineered:
                 # an engineering analysis never establishes feasibility; it always needs review
                 issues.append(
                     (

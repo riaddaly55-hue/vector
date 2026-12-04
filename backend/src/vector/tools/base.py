@@ -31,6 +31,7 @@ class ToolContext:
     summarizer: Any = None  # vector.tools.summarize.Summarizer
     compute: Any = None  # vector.tools.science.ComputeService | None
     engineering: Any = None  # vector.tools.engineering.EngineeringService | None
+    programming: Any = None  # vector.tools.programming.ProgrammingService | None
     actor: str = "user:owner"
     execution_id: str = ""
     cancel: asyncio.Event = field(default_factory=asyncio.Event)

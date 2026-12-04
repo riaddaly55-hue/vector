@@ -733,3 +733,22 @@ class EngineeringAnalysisRow(_Record):
     research_id: str | None = None
     record: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+# ---- Day 16: programming records ---------------------------------------------------------------
+
+
+class ProgrammingRecordRow(_Record):
+    id: str
+    kind: str  # project | analysis | diagnosis | patch | verification
+    name: str
+    status: str
+    root: str
+    snapshot_digest: str
+    execution_id: str | None = None
+    actor: str
+    research_id: str | None = None
+    parent_id: str | None = None
+    record: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime

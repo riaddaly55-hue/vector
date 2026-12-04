@@ -28,6 +28,7 @@ from vector.api import engineering as engineering_routes
 from vector.api import memory as memory_routes
 from vector.api import models as model_routes
 from vector.api import plans as plan_routes
+from vector.api import programming as programming_routes
 from vector.api import reasoning as reasoning_routes
 from vector.api import research as research_routes
 from vector.api import routing as routing_routes
@@ -71,6 +72,7 @@ from vector.tools import (
     ComputeService,
     EngineeringService,
     NetPolicy,
+    ProgrammingService,
     SearchBackend,
     Summarizer,
     ToolContext,
@@ -246,6 +248,7 @@ def build_tools(
         else None
     )
     engineering = EngineeringService(db)
+    programming = ProgrammingService(db)
     service = ToolService(
         db,
         registry,
@@ -258,6 +261,7 @@ def build_tools(
             summarizer=Summarizer(router),
             compute=compute,
             engineering=engineering,
+            programming=programming,
         ),
     )
     engineering.tools = service
@@ -309,6 +313,8 @@ def build_context(settings: Settings) -> AppContext:
     core.coordinator.tools = tools  # agents propose; the tool service + Guardian decide
     if tools.base.engineering is not None:
         tools.base.engineering.memory = core.memory  # user-initiated memory references
+    if tools.base.programming is not None:
+        tools.base.programming.memory = core.memory
     recovered_tools = tools.recover()
     if any(recovered_tools.values()):
         log.warning("tool executions after restart: %s", recovered_tools)
@@ -500,6 +506,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(science_routes.build_router(API, [Depends(require_token)]))
     app.include_router(simulation_routes.build_router(API, [Depends(require_token)]))
     app.include_router(engineering_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(programming_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 

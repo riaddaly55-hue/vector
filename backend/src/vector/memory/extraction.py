@@ -697,3 +697,49 @@ def engineering_candidates(
         )
         out.append(cand.model_copy(update={"refs": dict(refs)}))
     return out
+
+
+def programming_candidates(
+    *,
+    kind: str,
+    name: str,
+    refs: dict[str, str],
+    summary: str,
+    items: Iterable[tuple[str, str]],
+    privacy: Privacy,
+) -> list[Candidate]:
+    """A reference to a programming record (project structure, code analysis, diagnosis,
+    patch or verification) for project memory: a system record of what was analysed, with
+    the record id in provenance, plus up to five *candidates* (important modules, suspected
+    or statically confirmed defects, refactoring needs, an applied patch). Every candidate is
+    an inference: a diagnosis is never reproduced and an applied patch is never verified by
+    V0, so none of them becomes a confirmed fact unless the user confirms it."""
+    title = name.strip().replace("\n", " ")[:100]
+    rid = refs.get("programming_record", "")
+    ref = _make(
+        "completed_work",
+        f"Programming {kind} '{title}' (record {rid}): {summary[:300]}. Static analysis only; "
+        "no code was executed.",
+        f"{title} ({rid})",
+        rule="programming_record",
+        subject=f"programming_record:{rid}",
+        value=summary[:200],
+        epistemic="system_record",
+        importance=3,
+        privacy=privacy,
+    )
+    out = [ref.model_copy(update={"refs": dict(refs)})]
+    for mkind, content in list(items)[:5]:
+        cand = _make(
+            mkind,  # type: ignore[arg-type]
+            f"Unverified ({kind} {rid}): {content[:300]}",
+            content[:MAX_QUOTE],
+            rule="programming_finding",
+            subject=None,
+            value=None,
+            epistemic="inference",
+            importance=2,
+            privacy=privacy,
+        )
+        out.append(cand.model_copy(update={"refs": dict(refs)}))
+    return out

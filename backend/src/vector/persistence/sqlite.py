@@ -59,6 +59,7 @@ from vector.persistence.models import (
     PlanRecord,
     PlanTaskRow,
     PlanVersionRecord,
+    ProgrammingRecordRow,
     Project,
     ReasoningRecord,
     ReasoningStageRow,
@@ -1951,6 +1952,53 @@ class SqliteEngineering(SqliteResearch):
         )
 
 
+class SqliteProgramming(SqliteResearch):
+    """Programming records (Day 16)."""
+
+    _JSON = frozenset({"record"})
+    _BOOL = frozenset()
+
+    def insert_record(self, row: ProgrammingRecordRow) -> None:
+        self._insert("programming_record", row)
+
+    def update_record(self, row: ProgrammingRecordRow) -> None:
+        self._update("programming_record", "id", row)
+
+    def get_record(self, record_id: str) -> ProgrammingRecordRow | None:
+        rows = self._all(
+            ProgrammingRecordRow, "SELECT * FROM programming_record WHERE id = ?", (record_id,)
+        )
+        return rows[0] if rows else None
+
+    def records(
+        self,
+        *,
+        kind: str | None = None,
+        research_id: str | None = None,
+        status: str | None = None,
+        parent_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Sequence[ProgrammingRecordRow]:
+        where, args = [], []
+        for col, val in (
+            ("kind", kind),
+            ("research_id", research_id),
+            ("status", status),
+            ("parent_id", parent_id),
+        ):
+            if val is not None:
+                where.append(f"{col} = ?")
+                args.append(val)
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        return self._all(
+            ProgrammingRecordRow,
+            f"SELECT * FROM programming_record {clause} "  # noqa: S608
+            "ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (*args, limit, offset),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -1971,6 +2019,7 @@ class SqliteUnitOfWork:
     research: SqliteResearch = field(init=False)
     scientific: SqliteScientific = field(init=False)
     engineering: SqliteEngineering = field(init=False)
+    programming: SqliteProgramming = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -1982,6 +2031,7 @@ class SqliteUnitOfWork:
         self.research = SqliteResearch(self.conn)
         self.scientific = SqliteScientific(self.conn)
         self.engineering = SqliteEngineering(self.conn)
+        self.programming = SqliteProgramming(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

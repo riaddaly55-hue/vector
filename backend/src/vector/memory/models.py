@@ -67,7 +67,14 @@ Kind = Literal[
 ]
 
 SourceKind = Literal[
-    "user_message", "task_result", "reasoning", "plan", "user_api", "research", "engineering"
+    "user_message",
+    "task_result",
+    "reasoning",
+    "plan",
+    "user_api",
+    "research",
+    "engineering",
+    "programming",
 ]
 
 

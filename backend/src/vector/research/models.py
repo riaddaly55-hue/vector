@@ -168,4 +168,6 @@ class Report(_M):
     simulations: list[dict[str, Any]] = Field(default_factory=list)
     # Day 15.1: linked engineering analyses, a section of their own; never evidence or findings
     engineering: list[dict[str, Any]] = Field(default_factory=list)
+    # Day 16: linked programming analyses (static code analysis); never evidence or findings
+    programming: list[dict[str, Any]] = Field(default_factory=list)
     notice: str

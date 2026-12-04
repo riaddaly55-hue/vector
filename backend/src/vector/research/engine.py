@@ -323,6 +323,19 @@ class ResearchEngine:
                     }
                     for a in uow.engineering.analyses(research_id=r.id, limit=100)
                 ],
+                # linked programming records: static analyses, never evidence for a claim
+                "programming_records": [
+                    {
+                        "record_id": p.id,
+                        "kind": p.kind,
+                        "name": p.name,
+                        "status": p.status,
+                        "execution_id": p.execution_id,
+                        "created_at": p.created_at.isoformat(),
+                        "executed": False,
+                    }
+                    for p in uow.programming.records(research_id=r.id, limit=100)
+                ],
             }
 
     def get_run(self, run_id: str) -> dict[str, Any]:
@@ -449,6 +462,12 @@ class ResearchEngine:
             )
             for r in rows
         ]
+
+    def programming_records(self, research_id: str) -> list[dict[str, Any]]:
+        """The programming records linked to this research, newest first, in report form."""
+        with self.store.read() as uow:
+            rows = uow.programming.records(research_id=research_id, limit=20)
+        return [reporting.programming(r) for r in rows]
 
     def source(self, source_id: str) -> dict[str, Any]:
         with self.store.read() as uow:
@@ -1019,6 +1038,7 @@ class ResearchEngine:
             calculations=self.calculations(research.id),
             simulations=self.simulations(research.id),
             engineering=self.engineering_analyses(research.id),
+            programming=self.programming_records(research.id),
         )
         st["report"] = self._stage(
             run,

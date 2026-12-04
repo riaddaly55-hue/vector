@@ -82,6 +82,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "(no code, files, network or processes); every calculation or simulation it needs "
             "is a separate tool call that Guardian decides on its own",
         ),
+        CapabilitySpec(
+            "programming.analysis",
+            Risk.R0,
+            description="Static analysis of source files read from the workspace (parse, map, "
+            "diagnose, propose and validate patches); never executes, imports or writes code. "
+            "Reading the files also needs fs.read on the analysed directory",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),
