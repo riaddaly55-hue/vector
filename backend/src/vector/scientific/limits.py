@@ -2,6 +2,10 @@
 
 Inputs over a limit are rejected before any work starts; the worker process additionally runs
 under operating-system limits (address space, CPU time, file size) and a wall-clock timeout.
+
+Per-process limits do not protect the application on their own: the governance fields cap how
+many workers run at once, how many requests may wait, and the sum of their address-space
+limits (see ``vector.scientific.executor``).
 """
 
 from __future__ import annotations
@@ -40,6 +44,20 @@ class ComputeLimits(BaseModel):
     cpu_s: int = Field(default=12, ge=1, le=120)
     memory_mb: int = Field(default=768, ge=128, le=8192)
     max_output_bytes: int = Field(default=200_000, ge=1000, le=5_000_000)
+    # simulation (vector.simulation): ODE initial-value problems
+    sim_max_states: int = Field(default=20, ge=1, le=200)
+    sim_max_parameters: int = Field(default=30, ge=0, le=200)
+    sim_max_total_nodes: int = Field(default=2000, ge=10, le=50_000)  # all expressions together
+    sim_max_points: int = Field(default=2000, ge=2, le=100_000)  # output time points
+    sim_max_evaluations: int = Field(default=200_000, ge=100, le=10_000_000)  # RHS calls
+    # governance of the worker pool (not part of a computation's reproducibility digest)
+    max_workers: int = Field(default=2, ge=1, le=8)  # simultaneous worker processes
+    max_queued: int = Field(default=4, ge=0, le=64)  # requests allowed to wait for a slot
+    queue_timeout_s: float = Field(default=30.0, gt=0, le=300)
+    aggregate_memory_mb: int = Field(default=1536, ge=128, le=65_536)  # sum over live workers
+
+
+GOVERNANCE = frozenset({"max_workers", "max_queued", "queue_timeout_s", "aggregate_memory_mb"})
 
 
 STANDARD = ComputeLimits()
@@ -55,6 +73,14 @@ LOW_MEMORY = ComputeLimits(
     cpu_s=15,
     memory_mb=512,
     max_output_bytes=100_000,
+    sim_max_states=8,
+    sim_max_parameters=15,
+    sim_max_total_nodes=800,
+    sim_max_points=500,
+    sim_max_evaluations=50_000,
+    max_workers=1,  # one worker of at most 512 MB at a time
+    max_queued=2,
+    aggregate_memory_mb=512,
 )
 
 

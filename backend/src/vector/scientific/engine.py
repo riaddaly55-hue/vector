@@ -23,7 +23,7 @@ from vector.scientific.availability import missing, report
 from vector.scientific.catalog import OPERATIONS
 from vector.scientific.errors import ComputeError
 from vector.scientific.executor import ENV, WorkerExecutor
-from vector.scientific.limits import STANDARD, ComputeLimits
+from vector.scientific.limits import GOVERNANCE, STANDARD, ComputeLimits
 from vector.scientific.ops import SEED
 from vector.scientific.records import ComputationRecord, RecordStatus, Reproducibility
 from vector.scientific.verify import Verification
@@ -31,7 +31,7 @@ from vector.scientific.verify import Verification
 
 def request_digest(operation: str, params: dict[str, Any], limits: ComputeLimits) -> str:
     body = json.dumps(
-        [operation, params, limits.model_dump(mode="json")],
+        [operation, params, limits.model_dump(mode="json", exclude=set(GOVERNANCE))],
         sort_keys=True,
         ensure_ascii=False,
         separators=(",", ":"),
@@ -48,7 +48,7 @@ class ComputeEngine:
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.limits = limits
-        self.executor = executor or WorkerExecutor()
+        self.executor = executor or WorkerExecutor.for_limits(limits)
         self._clock = clock or (lambda: datetime.now(UTC))
 
     def missing_packages(self, operation: str) -> list[str]:
@@ -68,6 +68,7 @@ class ComputeEngine:
                 for name, op in OPERATIONS.items()
             },
             "arbitrary_code_execution": "disabled",
+            "workers": self.executor.stats(),
         }
 
     async def probe(self) -> dict[str, Any]:

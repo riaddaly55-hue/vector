@@ -31,6 +31,7 @@ from vector.api import reasoning as reasoning_routes
 from vector.api import research as research_routes
 from vector.api import routing as routing_routes
 from vector.api import science as science_routes
+from vector.api import simulations as simulation_routes
 from vector.api import tools as tool_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
@@ -63,7 +64,7 @@ from vector.providers import (
 from vector.research import ResearchEngine
 from vector.research.sources import default_providers
 from vector.router import LocalityConfig, ModelRouter, RoutingPolicy
-from vector.scientific import ComputeEngine
+from vector.scientific import ComputeEngine, WorkerExecutor
 from vector.scientific import profile as compute_profile
 from vector.tools import (
     ComputeService,
@@ -105,6 +106,7 @@ class AppContext:
     research: ResearchEngine
 
     def close(self) -> None:
+        WorkerExecutor.kill_all()  # no computation worker outlives the application
         self.db.close()
         self.guardian.audit.close()
 
@@ -488,6 +490,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(agent_routes.build_router(API, [Depends(require_token)]))
     app.include_router(tool_routes.build_router(API, [Depends(require_token)]))
     app.include_router(science_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(simulation_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 

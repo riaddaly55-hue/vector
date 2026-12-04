@@ -25,6 +25,8 @@ from vector.persistence.ports import Store
 from vector.scientific import OPERATIONS, ComputationRecord, ComputeEngine, ComputeError
 from vector.scientific.catalog import Operation
 from vector.scientific.verify import Verification
+from vector.simulation import OPERATION as SIMULATE
+from vector.simulation import summary as simulation_summary
 from vector.tools.base import Args, Out, Tool, ToolContext, define
 from vector.tools.models import Limits, ToolError
 
@@ -74,6 +76,8 @@ def _compact(value: Any, limit: int = 1500) -> str:
 
 
 def summary_text(rec: ComputationRecord) -> str:
+    if rec.operation == SIMULATE:  # a bounded overview, not the trajectory arrays
+        return simulation_summary.text(rec.model_dump(mode="json"))
     v = rec.verification
     parts = [
         f"{rec.operation} ({rec.status}); computation {rec.id}",
@@ -188,6 +192,9 @@ NOTES = {
     "science.statistics": "Descriptive statistics need no optional package; inference "
     "(intervals, p-values, tests) needs SciPy and is reported separately.",
     "science.numerical": "Floating-point methods with error estimates; never presented as exact.",
+    SIMULATE: "Declarative ODE initial-value simulation (solve_ivp, allowlisted solvers); checked "
+    "by a refinement run at tighter tolerances, invariants and optional analytical solutions. "
+    "A simulation cannot establish that its assumptions represent reality.",
 }
 
 

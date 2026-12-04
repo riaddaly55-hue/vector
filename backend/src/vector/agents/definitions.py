@@ -123,7 +123,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="scientific",
-        version="0.3.0",  # 0.3.0: computation tools (Day 13)
+        version="0.4.0",  # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14)
         tools=(
             "web.read",
             "document.extract",
@@ -131,6 +131,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "science.quantity",
             "science.dimensional_check",
             "science.numerical",
+            "science.simulate_ode",
             "math.solve",
         ),
         name="Scientific Agent",
@@ -152,13 +153,14 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "scientific_problem_analysis": "partial",
             "theoretical_interpretation": "partial",
             "hypothesis_evaluation": "partial",
+            "numerical_simulation": "partial",
         },
         status="partial",
         status_note=_NOTE + "No scientific competence is claimed without model evaluation.",
     ),
     AgentDefinition(
         id="mathematics",
-        version="0.3.0",  # 0.3.0: computation tools (Day 13)
+        version="0.4.0",  # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14)
         tools=(
             "math.simplify",
             "math.substitute",
@@ -170,6 +172,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "math.series",
             "math.matrix",
             "science.numerical",
+            "science.simulate_ode",
         ),
         name="Mathematics Agent",
         description="Mathematical formulation, equation analysis, computational requirements.",
@@ -191,6 +194,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "equation_analysis": "partial",
             "computational_requirements": "partial",
             "symbolic_computation": "partial",
+            "numerical_simulation": "partial",
         },
         status="partial",
         status_note=_NOTE + "Recognised requests (EN/AR rules) are proposed to the math.* "
@@ -253,8 +257,14 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="data_analysis",
-        version="0.3.0",  # 0.3.0: computation tools (Day 13)
-        tools=("document.extract", "file.read", "science.statistics", "science.numerical"),
+        version="0.4.0",  # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14)
+        tools=(
+            "document.extract",
+            "file.read",
+            "science.statistics",
+            "science.numerical",
+            "science.simulate_ode",
+        ),
         name="Data Analysis Agent",
         description="Dataset understanding, statistical requirements, pattern identification.",
         responsibilities=(
@@ -298,7 +308,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="verification",
-        version="0.3.0",  # 0.3.0: computation tools (Day 13)
+        version="0.4.0",  # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14)
         name="Verification Agent",
         kind="verifier",
         description="Checks results for consistency, evidence, constraints and gaps.",
@@ -323,6 +333,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "constraint_checking": "partial",
             "missing_information_detection": "implemented",
             "computation_status_checking": "implemented",
+            "simulation_status_checking": "implemented",
         },
         status="partial",
         status_note="Deterministic checks of structure, evidence and agreement; it does not "
@@ -331,6 +342,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     AgentDefinition(
         id="coordinator",
         name="Coordinator Agent",
+        version="0.3.0",  # 0.3.0: computation and simulation reporting (Day 14)
         kind="coordinator",
         description="Delegation, dependency management and result consolidation.",
         responsibilities=(
@@ -348,8 +360,11 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "delegation": "implemented",
             "dependency_management": "implemented",
             "result_consolidation": "implemented",
+            "computation_reporting": "implemented",
         },
         status="implemented",
-        status_note="Deterministic coordination; it never calls a model itself.",
+        status_note="Deterministic coordination; it never calls a model itself. The run report "
+        "lists every computation and simulation proposed by the agents with its verification "
+        "status (Day 14).",
     ),
 )

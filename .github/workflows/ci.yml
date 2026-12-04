@@ -42,7 +42,7 @@ jobs:
   scientific:
     # The backend job above is the base install (no optional scientific packages); this job
     # installs the pinned optional groups and runs the computation tests with them.
-    name: Backend scientific extras (Python 3.12)
+    name: Backend scientific extras and simulation (Python 3.12)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -56,8 +56,18 @@ jobs:
         run: uv sync --python 3.12 --locked --extra scientific
       - name: Type check
         run: uv run mypy
-      - name: Scientific tests
-        run: uv run pytest tests/test_scientific.py -v
+      - name: Scientific and simulation tests (real isolated worker)
+        run: uv run pytest tests/test_scientific.py tests/test_scientific_ops.py tests/test_simulation.py -v
+      - name: "Coverage A: operation logic, measured in process"
+        run: >-
+          uv run pytest -q tests/test_scientific_ops.py tests/test_simulation.py -k "in_process or handle_ or interpret"
+          --cov=vector.scientific.ops --cov=vector.simulation --cov-report=term
+      - name: "Coverage B: worker, executor and engine in the parent process"
+        # isolate/arm/probe/main run only in the worker subprocess, which forbids file writes,
+        # so coverage cannot record them there; the integration tests above exercise them
+        run: >-
+          uv run pytest -q tests/test_scientific_ops.py --cov=vector.scientific.worker
+          --cov=vector.scientific.executor --cov=vector.scientific.engine --cov-report=term
 
   frontend:
     name: Frontend

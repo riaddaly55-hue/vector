@@ -75,7 +75,18 @@ def verify(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -> Age
     for aid, r in targets.items():
         for f in r.findings:
             m = _COMPUTED.search(f.statement) if f.epistemic == "computed" else None
-            if m and m.group(1) in ("computed", "not_verified"):
+            simulated = f.statement.startswith("Simulated with")
+            if m and simulated and m.group(1) != "numerically_verified":
+                issues.append(
+                    (
+                        f"{r.agent_id} relies on a simulation that is "
+                        f"{m.group(1).replace('_', ' ')}, not numerically verified.",
+                        "simulation",
+                        (Evidence(source_kind="agent_result", ref=aid, quote=f.id),),
+                    )
+                )
+                review = True
+            elif m and m.group(1) in ("computed", "not_verified"):
                 issues.append(
                     (
                         f"{r.agent_id} relies on a computation that is not verified "

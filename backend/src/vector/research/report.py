@@ -17,6 +17,7 @@ from typing import Any
 
 from vector.persistence.models import ResearchDocumentRow, ResearchSourceRow
 from vector.research.models import Evidence, Report, ResearchSpec
+from vector.simulation import summary as simulation_summary
 
 NOTICE = (
     "Findings are verbatim excerpts from retrieved sources, which are untrusted external "
@@ -142,6 +143,48 @@ CALCULATION_NOTE = (
 )
 
 
+SIMULATION_NOTE = (
+    "A simulation cannot independently establish that its assumptions represent reality: it "
+    "shows what the stated equations, parameters and initial conditions imply, computed "
+    "numerically. Simulation results are not external evidence, not literature claims and not "
+    "findings."
+)
+
+
+def simulation(record: dict[str, Any], context: dict[str, Any] | None) -> dict[str, Any]:
+    """A linked simulation record in report form (bounded: no trajectory arrays)."""
+    ctx = context or {}
+    o = simulation_summary.overview(record)
+    return {
+        **{
+            k: o[k]
+            for k in (
+                "simulation_id",
+                "name",
+                "status",
+                "verification_status",
+                "verification_summary",
+                "independent_variable",
+                "equations",
+                "parameters",
+                "initial",
+                "t_span",
+                "solver",
+                "tolerances",
+                "final",
+                "estimated_global_error",
+                "warnings",
+                "errors",
+                "request_digest",
+                "created_at",
+            )
+        },
+        "purpose": ctx.get("purpose", ""),
+        "inputs": ctx.get("inputs", "user_provided"),
+        "execution_id": ctx.get("execution_id"),
+    }
+
+
 def calculation(record: dict[str, Any], context: dict[str, Any] | None) -> dict[str, Any]:
     """A linked computation record in report form (no recomputation, nothing upgraded)."""
     ctx = context or {}
@@ -184,6 +227,7 @@ def build(
     interpretation: dict[str, Any] | None,
     agent_review: dict[str, Any] | None,
     calculations: list[dict[str, Any]] | None = None,
+    simulations: list[dict[str, Any]] | None = None,
 ) -> Report:
     ev = {e.id: e for e in evidence}
     findings = []
@@ -302,6 +346,11 @@ def build(
             f"{len(calculations)} linked calculation(s) check computations on stated inputs; "
             "they do not establish that those inputs are true"
         )
+    if simulations:
+        limitations.append(
+            f"{len(simulations)} linked simulation(s) show what their stated models imply; they "
+            "do not establish that those models represent reality"
+        )
     title = f"Research report: {spec.question[:120]}"
     if not complete:
         title += " (incomplete)"
@@ -347,6 +396,7 @@ def build(
         model_interpretation=interpretation,
         agent_review=agent_review,
         calculations=calculations or [],
+        simulations=simulations or [],
         notice=NOTICE,
     )
 
@@ -521,6 +571,37 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
             for key in ("assumptions", "warnings"):
                 if c[key]:
                     lines.append(f"  - {key}: " + "; ".join(map(str, c[key]))[:400])
+    if r.simulations:
+        lines += ["", "## Simulations", "", f"> {SIMULATION_NOTE}", ""]
+        for sm in r.simulations:
+            iv = sm.get("independent_variable") or "t"
+            eqs = "; ".join(f"d{k}/d{iv} = {e}" for k, e in (sm.get("equations") or {}).items())
+            lines.append(
+                f"- {sm['name']} ({sm['status']}; verification: "
+                f"{str(sm['verification_status']).replace('_', ' ')}): {sm['purpose']}"
+            )
+            lines.append(f"  - model: {eqs[:400]}")
+            lines.append(
+                f"  - parameters: {sm['parameters']}; initial: {sm['initial']}; span: "
+                f"{sm['t_span']}; solver {sm['solver']}"
+            )
+            if sm["status"] == "completed":
+                lines.append(
+                    f"  - final values: {sm['final']}; estimated global error: "
+                    f"{sm['estimated_global_error']}"
+                )
+            else:
+                err = (sm["errors"] or [{}])[0]
+                lines.append(f"  - no result: {err.get('code', 'failed')}")
+            inputs = sm["inputs"]
+            src = (
+                "evidence " + ", ".join(i[:8] for i in inputs.get("evidence_ids", []))
+                if isinstance(inputs, dict)
+                else "user-provided inputs"
+            )
+            lines.append(f"  - inputs: {src}; simulation {str(sm['simulation_id'])[:12]}")
+            if sm["warnings"]:
+                lines.append("  - warnings: " + "; ".join(map(str, sm["warnings"]))[:400])
     lines += ["", "## Hypotheses", ""]
     if not r.hypotheses:
         lines.append("None: no hypothesis was justified by the collected evidence.")

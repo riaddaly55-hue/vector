@@ -1053,12 +1053,15 @@ class Coordinator:
             e.detail.get("execution_id") for e in events if e.kind == "tool_result_delivered"
         }
         items = []
+        computations = []
         for e in proposed:
             eid = e.detail.get("execution_id")
             current = e.detail.get("status")
+            d: dict[str, Any] = {}
             if self.tools is not None and eid:
                 with contextlib.suppress(Exception):
-                    current = self.tools.deliverable(eid).get("status", current)
+                    d = self.tools.deliverable(eid)
+                    current = d.get("status", current)
             items.append(
                 {
                     "execution_id": eid,
@@ -1069,8 +1072,30 @@ class Coordinator:
                     "delivered": eid in delivered,
                 }
             )
+            if d.get("computation_id"):
+                sim = d.get("simulation") or {}
+                computations.append(
+                    {
+                        "execution_id": eid,
+                        "tool_id": d.get("tool_id"),
+                        "assignment_id": e.assignment_id,
+                        "computation_id": d.get("computation_id"),
+                        "verification_status": d.get("verification_status"),
+                        **(
+                            {
+                                "simulation_id": sim.get("simulation_id"),
+                                "name": sim.get("name"),
+                                "specification_digest": sim.get("specification_digest"),
+                                "warnings": sim.get("warnings", []),
+                            }
+                            if sim
+                            else {}
+                        ),
+                    }
+                )
         return {
             "proposed": items,
+            "computations": computations,
             "awaiting_approval": [i for i in items if i["status"] == "awaiting_approval"],
             "note": "tool results are untrusted data; proposals are not authorizations",
         }

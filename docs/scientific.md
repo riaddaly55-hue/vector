@@ -1,4 +1,4 @@
-# Scientific Computing Engine v0 (Day 13)
+# Scientific Computing Engine v0 (Day 13; hardened Day 14)
 
 `vector.scientific` turns structured mathematical requests into computation records with an
 honest verification status. It is a library: it does not import Guardian, storage, models,
@@ -152,6 +152,55 @@ Arbitrary model-generated Python remains disabled. Enabling it later needs a gen
 isolated worker (container/VM or seccomp + namespaces with a read-only filesystem), which
 V0 does not have.
 
+## Worker governance (Day 14)
+
+Per-process rlimits protect against one runaway computation, not against many. The executor
+(`vector.scientific.executor.WorkerExecutor`, built from the profile with `for_limits`) adds:
+
+| Control | standard | low_memory (`edge-lite`) |
+|---|---|---|
+| simultaneous workers (`max_workers`) | 2 | 1 |
+| requests allowed to wait (`max_queued`) | 4 | 2 |
+| longest wait for a slot (`queue_timeout_s`) | 30 s | 30 s |
+| sum of live workers' address-space limits (`aggregate_memory_mb`) | 1536 MB | 512 MB |
+| live workers in the whole application process (`HARD_CAP`, constant) | 4 | 4 |
+
+* A request beyond the queue, or one that waited `queue_timeout_s`, fails at once with
+  `capacity_exhausted` (with the running/queued counts); nothing is started and nothing waits
+  without bound. Worker creation is never unlimited.
+* A request whose memory limit would push the sum over `aggregate_memory_mb` waits (or is
+  refused) like one beyond `max_workers`.
+* Cancellation while queued gives `cancelled` without starting a worker; cancellation or timeout
+  while running kills the worker's whole process group, waits for it, and removes its temporary
+  directory (`finally`, shielded from further cancellation).
+* Every live worker's process group is registered; `WorkerExecutor.kill_all()` runs when the
+  application closes. `GET /api/v1/science/status` reports `workers` (active, waiting, reserved memory, live workers, limits,
+  completed and rejected counts).
+* Governance settings are not part of a computation's reproducibility digest.
+* `HARD_CAP` is per application process: two application processes could each run four workers.
+
+Day 14 also fixed a Day 13 bug: the parent read the worker's output with a single
+`StreamReader.read(n)`, which returns after one pipe chunk, so outputs over ≈ 64 KB were
+truncated and reported as `worker_failed`. Output is now read in a loop up to the cap.
+
+## Guardian audit (Day 14)
+
+`compute.structured` stays **R0**. Re-checked for Day 14:
+
+* Every `math.*`/`science.*` tool (now 15, with `science.simulate_ode`) requires only
+  `compute.structured`. Their argument schemas accept numbers, bounded expression text, unit
+  names and structured specifications; none accepts a path, URL, command or code.
+* No route runs a computation outside `ToolService`: `/science` only reads records and runs the
+  isolation probe; `/tools/proposals`, `/simulations` and `/research/{id}/computations` submit tool calls.
+* The only side effects are inside the worker (bounded CPU, memory and time) and the persisted
+  record. No file is written, no network is reached (where namespaces are available), no process
+  is started, and no Guardian permission is granted to the caller.
+* `compute.sandbox` (R3, arbitrary code) remains unused and arbitrary Python stays disabled.
+
+R0 rests on the worker limits; the honest weaknesses are listed under Limitations (file reads
+not blocked by the OS; process creation blocked only by the audit hook when running as root;
+network isolation depends on the kernel; `HARD_CAP` is per application process).
+
 ## Limits
 
 | Limit | standard | low_memory |
@@ -165,7 +214,8 @@ V0 does not have.
 | wall time / CPU / memory | 15 s / 12 s / 768 MB | 20 s / 15 s / 512 MB |
 | output | 200 KB | 100 KB |
 
-One worker runs at a time (`max_parallel=1`). Settings: `compute_enabled` (default true),
+Simulation limits are in [simulation.md](simulation.md#limits); worker concurrency in
+[Worker governance](#worker-governance-day-14). Settings: `compute_enabled` (default true),
 `compute_profile` (`standard`, or `low_memory` in the `edge-lite` profile).
 
 ## Optional dependencies
@@ -207,7 +257,8 @@ There is no compute endpoint: computations run through `POST /tools/proposals` o
 
 ## Limitations
 
-* No simulation, ODE/PDE, optimisation beyond scalar/Nelder–Mead, Monte Carlo or sweeps.
+* ODE initial-value simulation only (Day 14, [simulation.md](simulation.md)); no PDE,
+  optimisation beyond scalar/Nelder–Mead, Monte Carlo or sweeps.
 * Request understanding is rule-based: it structures simple English/Arabic requests
   ("solve …", "حل …", "convert 5 km to m", "mean of …") and returns nothing otherwise. Arabic
   letters are not accepted as variable names.
@@ -219,5 +270,10 @@ There is no compute endpoint: computations run through `POST /tools/proposals` o
   allowing namespaces; where it does not, the report says so.
 * The planning templates still describe `compute.sandbox` as a later milestone; that is
   accurate (arbitrary code remains disabled).
-* Coverage tools do not instrument the worker subprocess, so `ops/*` and `worker.py` show 0 %
-  line coverage although the tests exercise them through the worker.
+* Coverage tools cannot instrument the worker subprocess (it may not write files). Since Day 14,
+  `tests/test_scientific_ops.py` calls the operations and `worker.handle` in process, so
+  operation logic is measured directly; `isolate`, `arm`, `probe` and `main` run only in the
+  subprocess and are covered by integration tests, not by line coverage. See
+  [verification/day14-simulation.md](verification/day14-simulation.md).
+* Process creation in the worker is refused by `RLIMIT_NPROC` only for non-root users; as root
+  the audit hook is the only barrier.

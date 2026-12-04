@@ -65,6 +65,7 @@ and its own health check passes.
 | `document.extract` | partial | fs.read R0 | TXT, Markdown, CSV, DOCX, PDF: complete, partial or failed as measured |
 | `document.summarize` | partial | fs.read R0 | extractive, labelled with the extraction status |
 | `math.*` (9 tools), `science.*` (5 tools) | implemented (Day 13) | compute.structured R0 | structured computations in a resource-limited worker; see [scientific.md](scientific.md). Grant no file, network or process capability |
+| `science.simulate_ode` | implemented (Day 14) | compute.structured R0 | ODE initial-value simulation from a `simulation.ode.v0` specification (data, not code) in the same worker; see [simulation.md](simulation.md). Deliverable carries the simulation id, specification digest, final values and warnings |
 
 ## File security
 
@@ -274,6 +275,12 @@ approval is pending or approved, and become `expired` otherwise.
   becomes a finding with epistemic `computed` that names the computation id and its
   verification status. The verification agent flags computed results whose status is
   `computed` or `not_verified` (verdict `needs_review`).
+* Day 14: the same agents are offered `science.simulate_ode`. Objectives that state a
+  simulation explicitly (derivatives, initial values, parameters, span) become a
+  specification proposed as a tool call; the finding names the simulation id, specification
+  digest and verification status, and states that a simulation cannot establish that its
+  assumptions represent reality. The verification agent flags simulations that are not
+  `numerically_verified`.
 
 ## Persistence (migration 0009)
 

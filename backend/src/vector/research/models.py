@@ -164,4 +164,6 @@ class Report(_M):
     agent_review: dict[str, Any] | None = None
     # Day 13: linked computations, kept apart from evidence, findings and hypotheses
     calculations: list[dict[str, Any]] = Field(default_factory=list)
+    # Day 14: linked simulations, kept apart from evidence, findings, hypotheses and calculations
+    simulations: list[dict[str, Any]] = Field(default_factory=list)
     notice: str

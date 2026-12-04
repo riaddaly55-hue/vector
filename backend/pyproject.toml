@@ -90,6 +90,7 @@ layers = [
     "vector.research",
     "vector.agents",
     "vector.tools",
+    "vector.simulation",
     "vector.scientific",
     "vector.planning",
     "vector.memory",
@@ -223,12 +224,24 @@ forbidden_modules = [
 ignore_imports = ["vector.scientific.worker -> socket"]
 
 [[tool.importlinter.contracts]]
+name = "Simulation is a library: no Guardian, storage, models, agents or web layer"
+type = "forbidden"
+source_modules = ["vector.simulation"]
+forbidden_modules = [
+    "vector.guardian", "vector.persistence", "vector.router", "vector.providers",
+    "vector.memory", "vector.reasoning", "vector.planning", "vector.agents", "vector.tools",
+    "vector.research", "vector.core", "vector.api", "vector.cli", "fastapi", "uvicorn",
+    "httpx", "subprocess", "socket", "urllib", "http", "vector.scientific.executor",
+    "vector.scientific.engine",
+]
+
+[[tool.importlinter.contracts]]
 name = "Agents may read the computation catalogue, never run the worker"
 type = "forbidden"
 source_modules = ["vector.agents"]
 forbidden_modules = [
     "vector.scientific.executor", "vector.scientific.worker", "vector.scientific.engine",
-    "vector.scientific.ops",
+    "vector.scientific.ops", "vector.simulation.ode",
 ]
 
 [[tool.importlinter.contracts]]

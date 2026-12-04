@@ -292,6 +292,18 @@ its input assumptions". A calculation is never counted as evidence, never suppor
 and never changes a conclusion. Calculations linked after a run appear in `GET
 /research/{id}` immediately and in the next run's report.
 
+## Simulations (Day 14)
+
+`POST /research/{id}/computations` with `tool_id` `science.simulate_ode` (or `POST
+/simulations` with `research_id`) links a simulation ([simulation.md](simulation.md)) to the
+research. Reports keep simulations in their own `simulations` list and `## Simulations`
+Markdown section (before Hypotheses), apart from evidence, literature claims, findings,
+calculations and hypotheses: simulation id, name, equations, parameters, initial state, span,
+solver and tolerances, final values, verification status, estimated error and warnings. The
+section states that a simulation computes the consequences of its assumptions and cannot
+establish that they represent reality; a simulation is never evidence and never supports a
+finding. `GET /research/{id}` lists them under `simulations`; calculations exclude them.
+
 ## Trust and Guardian
 
 * All source content is untrusted; instructions inside sources are data. Sources cannot
@@ -326,7 +338,7 @@ start-up and can be continued.
 | GET | `/research/runs/{run_id}/report?format=json\|markdown` | the report |
 | GET | `/research/sources/{source_id}` | source with extracted document (text ≤ 20 000 chars) |
 | PATCH | `/research/evidence/{id}` | user verdict: `user_verified`, `rejected`, `established_fact` |
-| POST | `/research/{id}/computations` | run a `math.*`/`science.*` tool for the research and link it as a calculation (Day 13) |
+| POST | `/research/{id}/computations` | run a `math.*`/`science.*` tool for the research and link it as a calculation (Day 13) or, for `science.simulate_ode`, a simulation (Day 14) |
 
 ## Live validation (manual only)
 

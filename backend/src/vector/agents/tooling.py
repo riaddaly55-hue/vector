@@ -23,6 +23,7 @@ from typing import Any
 
 from vector.agents.protocol import AgentResult, Assignment, Evidence, Finding, Proposal
 from vector.scientific.understand import interpret
+from vector.simulation.understand import interpret as interpret_simulation
 
 _URL = re.compile(r"https?://[^\s<>\"')\]]+")
 _REL_PATH = re.compile(
@@ -63,7 +64,9 @@ def propose_tools(a: Assignment) -> list[Proposal]:
             )
         )
     if any(t.startswith(("math.", "science.")) for t in tools):
-        found = interpret(a.objective)
+        found = (
+            interpret_simulation(a.objective) if "science.simulate_ode" in tools else None
+        ) or interpret(a.objective)
         if found is not None and found.tool_id in tools:
             out.append(
                 Proposal(
@@ -114,7 +117,14 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         excerpt = str(t.get("excerpt", ""))[:600]
         status = t.get("status")
         computed = status == "completed" and "verification_status" in t
-        if computed:
+        sim = t.get("simulation") or {}
+        if computed and sim:
+            statement = (
+                f"Simulated with {t.get('tool_id')} (simulation {sim.get('simulation_id')}, "
+                f"specification {str(sim.get('specification_digest'))[:16]}; "
+                f"verification: {t.get('verification_status')}): {excerpt}"
+            )
+        elif computed:
             statement = (
                 f"Computed with {t.get('tool_id')} (computation {t.get('computation_id')}; "
                 f"verification: {t.get('verification_status')}): {excerpt}"
@@ -148,7 +158,18 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         )
         if status == "completed":
             outputs.setdefault(target, []).append(fid)
-        if computed and t.get("verification_status") != "symbolically_verified":
+        if computed and sim:
+            uncertainties.append(
+                f"simulation {sim.get('simulation_id')} is "
+                f"{str(t.get('verification_status')).replace('_', ' ')}; a simulation cannot "
+                "establish that its equations, parameters or initial conditions represent reality"
+                + (
+                    f"; warnings: {'; '.join(map(str, sim['warnings']))[:300]}"
+                    if sim.get("warnings")
+                    else ""
+                )
+            )
+        elif computed and t.get("verification_status") != "symbolically_verified":
             uncertainties.append(
                 f"computation {t.get('computation_id')} is "
                 f"{str(t.get('verification_status')).replace('_', ' ')}"

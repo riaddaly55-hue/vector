@@ -59,6 +59,7 @@ from vector.research.sources import (
     SourceCandidate,
     default_providers,
 )
+from vector.simulation import OPERATION as SIMULATE
 
 PRIVACY = {"public": 0, "personal": 1, "confidential": 2}
 ROLES = {
@@ -300,6 +301,13 @@ class ResearchEngine:
                 "calculations": [
                     reporting.calculation(c.record, c.context)
                     for c in uow.scientific.computations(research_id=r.id, limit=100)
+                    if c.operation != SIMULATE
+                ],
+                "simulations": [
+                    reporting.simulation(c.record, c.context)
+                    for c in uow.scientific.computations(
+                        research_id=r.id, operation=SIMULATE, limit=100
+                    )
                 ],
             }
 
@@ -398,13 +406,24 @@ class ResearchEngine:
             "calculation": next(
                 (c for c in self.calculations(research_id) if c["computation_id"] == cid), None
             ),
+            "simulation": next(
+                (c for c in self.simulations(research_id) if c["simulation_id"] == cid), None
+            ),
         }
 
     def calculations(self, research_id: str) -> list[dict[str, Any]]:
-        """The computations linked to this research, newest first, in report form."""
+        """The computations (not simulations) linked to this research, newest first."""
         with self.store.read() as uow:
             rows = uow.scientific.computations(research_id=research_id, limit=100)
-        return [reporting.calculation(r.record, r.context) for r in rows]
+        return [reporting.calculation(r.record, r.context) for r in rows if r.operation != SIMULATE]
+
+    def simulations(self, research_id: str) -> list[dict[str, Any]]:
+        """The simulations linked to this research, newest first, in report form."""
+        with self.store.read() as uow:
+            rows = uow.scientific.computations(
+                research_id=research_id, operation=SIMULATE, limit=100
+            )
+        return [reporting.simulation(r.record, r.context) for r in rows]
 
     def source(self, source_id: str) -> dict[str, Any]:
         with self.store.read() as uow:
@@ -973,6 +992,7 @@ class ResearchEngine:
             interpretation=interpretation,
             agent_review=review,
             calculations=self.calculations(research.id),
+            simulations=self.simulations(research.id),
         )
         st["report"] = self._stage(
             run,

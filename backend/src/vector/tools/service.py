@@ -712,6 +712,17 @@ class ToolService:
             # computation tools: the verification status of the result travels with it
             item["verification_status"] = verification["status"]
             item["computation_id"] = out.get("computation_id")
+            if out.get("operation") == "science.simulate_ode":
+                res = out.get("result") or {}
+                item["simulation"] = {
+                    "simulation_id": out.get("computation_id"),
+                    "name": res.get("name"),
+                    "specification_digest": (out.get("reproducibility") or {}).get(
+                        "request_digest"
+                    ),
+                    "final": res.get("final"),
+                    "warnings": out.get("warnings", []),
+                }
         if rec.status == "completed" and prov:
             item["content"] = wrap(text, Provenance.model_validate(prov), limit=3000)
         return item

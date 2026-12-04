@@ -56,14 +56,14 @@ Stored per version in `agent_definition` (with digest); user settings in `agent_
 | Agent | Category | Model task | Required outputs | Status |
 |---|---|---|---|---|
 | Research | research | reasoning | research_questions, evidence, source_quality | partial: works from the objective, memories and upstream results; source quality reporting implemented; external source search planned |
-| Scientific | science | math_science | problem_analysis, hypotheses | partial: hypotheses stay hypotheses |
-| Mathematics | mathematics | math_science | formulation, computational_requirements | partial: computation tools (Day 13) for requests the rule parser can structure; no model-based formulation |
+| Scientific | science | math_science | problem_analysis, hypotheses | partial: hypotheses stay hypotheses; ODE simulation (Day 14) for explicitly stated systems |
+| Mathematics | mathematics | math_science | formulation, computational_requirements | partial: computation tools (Day 13) and ODE simulation (Day 14) for requests the rule parser can structure; no model-based formulation |
 | Engineering | engineering | reasoning | requirements, design_evaluation | partial |
 | Programming | programming | programming | code_analysis, implementation_plan, test_proposals | partial: code reading planned (file tools); proposes, never runs |
-| Data Analysis | data_analysis | reasoning | dataset_understanding, analysis_requirements | partial: `science.statistics`/`science.numerical` on numbers in the objective (Day 13); no dataset access |
+| Data Analysis | data_analysis | reasoning | dataset_understanding, analysis_requirements | partial: `science.statistics`/`science.numerical` on numbers in the objective (Day 13), `science.simulate_ode` (Day 14); no dataset access |
 | Planning | planning | reasoning | plan | partial: uses the Day 8 Planning Engine |
-| Verification | verification | — | verdict (issues optional) | partial: checks structure, evidence, agreement, constraints, not truth |
-| Coordinator | coordination | — | report | implemented (delegation, dependencies, consolidation) |
+| Verification | verification | — | verdict (issues optional) | partial: checks structure, evidence, agreement, constraints, not truth; flags computations and simulations that are not verified |
+| Coordinator | coordination | — | report | implemented (delegation, dependencies, consolidation; lists computations and simulations with ids and verification status) |
 
 ## Protocol `agent.v0`
 

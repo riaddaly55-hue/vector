@@ -5,6 +5,17 @@ a fresh ``python -I -m vector.scientific.worker`` with an empty environment (onl
 and a fixed hash seed), an empty temporary working directory and its own process group; on
 timeout or cancellation the whole group is killed. Output is read with a size cap. The parent
 never imports the scientific libraries.
+
+Governance (per-process rlimits do not protect the application on their own):
+
+* an executor runs at most ``max_parallel`` workers at once and keeps the sum of their
+  address-space limits under ``aggregate_memory_mb``;
+* at most ``max_queue`` further requests may wait for a slot, each for at most
+  ``queue_timeout_s``; beyond that a request fails at once with ``capacity_exhausted``
+  (nothing is started, nothing waits without bound);
+* across every executor of the process at most ``HARD_CAP`` workers are alive;
+* every live worker's process group is tracked, so ``kill_all`` (called when the application
+  closes) leaves no worker behind.
 """
 
 from __future__ import annotations
@@ -17,6 +28,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
 import time
 from typing import Any
 
@@ -35,10 +47,145 @@ ENV = {
 }
 
 
+async def _read_capped(stream: asyncio.StreamReader, limit: int) -> bytes:
+    """Read until EOF or ``limit`` bytes. (``StreamReader.read(n)`` returns as soon as any data
+    is available, so a single call truncates outputs larger than one pipe chunk.)"""
+    chunks: list[bytes] = []
+    size = 0
+    while size < limit:
+        chunk = await stream.read(min(65_536, limit - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    return b"".join(chunks)
+
+
+HARD_CAP = 4  # live workers in the whole process, whatever the executors' settings
+_LOCK = threading.Lock()
+_LIVE: dict[int, int] = {}  # pid -> process group of every live worker in this process
+_STARTING = [0]  # slots granted whose process is not yet in _LIVE
+
+
 class WorkerExecutor:
-    def __init__(self, python: str | None = None, *, max_parallel: int = 1) -> None:
+    def __init__(
+        self,
+        python: str | None = None,
+        *,
+        max_parallel: int = 1,
+        max_queue: int = 2,
+        queue_timeout_s: float = 30.0,
+        aggregate_memory_mb: int | None = None,
+    ) -> None:
         self.python = python or sys.executable
-        self._sem = asyncio.Semaphore(max(1, max_parallel))
+        self.max_parallel = max(1, min(max_parallel, HARD_CAP))
+        self.max_queue = max(0, max_queue)
+        self.queue_timeout_s = queue_timeout_s
+        self.aggregate_memory_mb = aggregate_memory_mb
+        self._active = 0
+        self._memory = 0
+        self._waiting = 0
+        self.completed = 0
+        self.rejected = 0
+
+    @classmethod
+    def for_limits(cls, limits: ComputeLimits, python: str | None = None) -> WorkerExecutor:
+        return cls(
+            python,
+            max_parallel=limits.max_workers,
+            max_queue=limits.max_queued,
+            queue_timeout_s=limits.queue_timeout_s,
+            aggregate_memory_mb=limits.aggregate_memory_mb,
+        )
+
+    # ---- capacity -----------------------------------------------------------------------
+
+    def stats(self) -> dict[str, Any]:
+        with _LOCK:
+            return {
+                "max_parallel": self.max_parallel,
+                "max_queue": self.max_queue,
+                "queue_timeout_s": self.queue_timeout_s,
+                "aggregate_memory_mb": self.aggregate_memory_mb,
+                "active": self._active,
+                "waiting": self._waiting,
+                "memory_reserved_mb": self._memory,
+                "process_live_workers": len(_LIVE),
+                "process_hard_cap": HARD_CAP,
+                "completed": self.completed,
+                "rejected": self.rejected,
+            }
+
+    @staticmethod
+    def live_workers() -> list[int]:
+        with _LOCK:
+            return sorted(_LIVE)
+
+    @staticmethod
+    def kill_all() -> int:
+        """Kill every live worker of this process (application shutdown)."""
+        with _LOCK:
+            groups = dict(_LIVE)
+        for pid, pgid in groups.items():
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(pgid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.kill(pid, signal.SIGKILL)
+        return len(groups)
+
+    def _try_acquire(self, memory_mb: int) -> bool:
+        with _LOCK:
+            budget = self.aggregate_memory_mb
+            if (
+                self._active < self.max_parallel
+                and (budget is None or self._memory + memory_mb <= budget)
+                and len(_LIVE) + self._starting() < HARD_CAP
+            ):
+                self._active += 1
+                self._memory += memory_mb
+                _STARTING[0] += 1
+                return True
+            return False
+
+    @staticmethod
+    def _starting() -> int:
+        return _STARTING[0]
+
+    def _release(self, memory_mb: int) -> None:
+        with _LOCK:
+            self._active -= 1
+            self._memory -= memory_mb
+
+    def _reject(self, message: str) -> ComputeError:
+        self.rejected += 1
+        return ComputeError("capacity_exhausted", message, **self._snapshot())
+
+    def _snapshot(self) -> dict[str, int]:
+        return {"active": self._active, "waiting": self._waiting, "limit": self.max_parallel}
+
+    async def _acquire(self, memory_mb: int, cancel: asyncio.Event | None) -> None:
+        budget = self.aggregate_memory_mb
+        if budget is not None and memory_mb > budget:
+            raise self._reject(
+                f"a worker needs {memory_mb} MB but the aggregate budget is {budget} MB"
+            )
+        if self._try_acquire(memory_mb):
+            return
+        if self._waiting >= self.max_queue:
+            raise self._reject(
+                "the computation workers are busy and the queue is full; try again later"
+            )
+        self._waiting += 1
+        try:
+            deadline = time.monotonic() + self.queue_timeout_s
+            while not self._try_acquire(memory_mb):
+                if cancel is not None and cancel.is_set():
+                    raise ComputeError("cancelled", "cancelled while waiting for a worker")
+                if time.monotonic() >= deadline:
+                    raise self._reject(f"no worker became free within {self.queue_timeout_s:g}s")
+                await asyncio.sleep(0.02)
+        finally:
+            self._waiting -= 1
 
     async def run(
         self,
@@ -47,9 +194,14 @@ class WorkerExecutor:
         cancel: asyncio.Event | None = None,
     ) -> dict[str, Any]:
         """Run one request. Returns the worker's response; raises ``ComputeError`` for
-        timeouts, cancellation, CPU or memory kills and malformed worker output."""
-        async with self._sem:
+        exhausted capacity, timeouts, cancellation, CPU or memory kills and malformed worker
+        output."""
+        await self._acquire(limits.memory_mb, cancel)
+        try:
             return await self._run(request, limits, cancel)
+        finally:
+            self._release(limits.memory_mb)
+            self.completed += 1
 
     async def _run(
         self,
@@ -60,18 +212,27 @@ class WorkerExecutor:
         body = json.dumps(request, ensure_ascii=False).encode()
         workdir = tempfile.mkdtemp(prefix="vector-compute-")
         t0 = time.monotonic()
-        proc = await asyncio.create_subprocess_exec(
-            self.python,
-            "-I",
-            "-m",
-            "vector.scientific.worker",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=workdir,
-            env={**ENV, "HOME": workdir, "TMPDIR": workdir},
-            start_new_session=True,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self.python,
+                "-I",
+                "-m",
+                "vector.scientific.worker",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=workdir,
+                env={**ENV, "HOME": workdir, "TMPDIR": workdir},
+                start_new_session=True,
+            )
+        except BaseException:
+            with _LOCK:
+                _STARTING[0] -= 1
+            shutil.rmtree(workdir, ignore_errors=True)
+            raise
+        with _LOCK:
+            _STARTING[0] -= 1
+            _LIVE[proc.pid] = proc.pid  # start_new_session: the pid is the group id
         cap = limits.max_output_bytes * 2 + 65_536
         assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
         stdout, stderr = proc.stdout, proc.stderr
@@ -82,7 +243,7 @@ class WorkerExecutor:
             with contextlib.suppress(BrokenPipeError, ConnectionResetError):
                 await proc.stdin.drain()
             proc.stdin.close()
-            out, err = await asyncio.gather(stdout.read(cap + 1), stderr.read(8192))
+            out, err = await asyncio.gather(_read_capped(stdout, cap + 1), stderr.read(8192))
             await proc.wait()
             return out, err
 
@@ -106,6 +267,12 @@ class WorkerExecutor:
                     await job
                 with contextlib.suppress(ProcessLookupError, OSError):
                     await proc.wait()
+            if proc.returncode is None:  # e.g. the awaiting task itself was cancelled
+                self._kill(proc)
+                with contextlib.suppress(ProcessLookupError, OSError, asyncio.CancelledError):
+                    await asyncio.shield(proc.wait())
+            with _LOCK:
+                _LIVE.pop(proc.pid, None)
             shutil.rmtree(workdir, ignore_errors=True)
         elapsed = int((time.monotonic() - t0) * 1000)
         if reason == "timeout":

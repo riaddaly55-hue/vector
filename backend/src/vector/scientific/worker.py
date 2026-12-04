@@ -138,33 +138,19 @@ def isolate(memory_mb: int, cpu_s: int) -> dict[str, str]:
     return report
 
 
-PRELOAD = {
-    "symbolic": ("sympy",),
-    "numerical": ("numpy", "scipy.optimize", "scipy.integrate"),
-    "statistics": (),
-    "units": ("pint",),
-}
-
-
-def arm(module: str, report: dict[str, str]) -> None:
+def arm(preload: tuple[str, ...], report: dict[str, str]) -> None:
     """Import what the operation needs (with the resource limits already in force), then
-    install the audit hook for the computation itself."""
+    install the audit hook for the computation itself. An absent optional package is left to
+    the operation, which reports ``dependency_unavailable``."""
     import importlib
     import importlib.util
 
-    for name in PRELOAD.get(module, ()):
+    for name in preload:
         try:
             if importlib.util.find_spec(name.split(".")[0]) is not None:
                 importlib.import_module(name)
         except ImportError:
-            pass  # reported by the operation as dependency_unavailable
-    if module == "statistics":
-        for name in ("numpy", "scipy.stats"):
-            try:
-                if importlib.util.find_spec(name.split(".")[0]) is not None:
-                    importlib.import_module(name)
-            except ImportError:
-                pass
+            pass
     sys.addaudithook(_audit)
     report["audit_hook"] = (
         "installed before the computation: sockets, processes, file writes and removals "
@@ -182,7 +168,7 @@ def probe(report: dict[str, str]) -> dict[str, str]:
             tests["network_connect"] = "SUCCEEDED (not isolated)"
     except OSError as exc:
         tests["network_connect"] = f"refused before the audit hook: {exc.strerror or exc}"
-    arm("probe", report)
+    arm((), report)
     try:
         with open("probe.txt", "w") as fh:
             fh.write("x")
@@ -223,7 +209,11 @@ def _libraries() -> dict[str, str]:
     return out
 
 
-def handle(request: dict[str, Any], isolation: dict[str, str]) -> dict[str, Any]:
+def handle(
+    request: dict[str, Any], isolation: dict[str, str], *, arm_hook: bool = True
+) -> dict[str, Any]:
+    """Run one request. ``arm_hook=False`` is for in-process unit tests only (the audit hook
+    cannot be removed once installed); the worker process always arms it."""
     # imports after isolation: nothing heavy has been loaded before this point
     import importlib
 
@@ -249,8 +239,9 @@ def handle(request: dict[str, Any], isolation: dict[str, str]) -> dict[str, Any]
     try:
         limits = ComputeLimits.model_validate(request.get("limits") or {})
         spec = op.spec.model_validate(request.get("params") or {})
-        module = importlib.import_module(f"vector.scientific.ops.{op.module}")
-        arm(op.module, isolation)
+        module = importlib.import_module(op.module)
+        if arm_hook:
+            arm(op.preload, isolation)
         result = getattr(module, op.function)(spec, limits)
         verification = summarise(result.checks)
         response: dict[str, Any] = {

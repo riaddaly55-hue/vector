@@ -142,7 +142,7 @@ def test_numeric_compilation_uses_math_closures_not_code() -> None:
 def test_no_eval_exec_sympify_or_lambdify_in_the_scientific_package() -> None:
     """Expressions are data: the package never turns text into code."""
     banned_calls = {"eval", "exec", "compile", "sympify", "parse_expr", "lambdify", "S"}
-    for path in (SRC / "scientific").rglob("*.py"):
+    for path in [*(SRC / "scientific").rglob("*.py"), *(SRC / "simulation").rglob("*.py")]:
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):

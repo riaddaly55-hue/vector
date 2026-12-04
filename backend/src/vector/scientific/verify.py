@@ -31,6 +31,12 @@ Method = Literal[
     "round_trip",
     "differentiation",
     "sampling",
+    # simulation (Day 14)
+    "solver_status",
+    "finite_values",
+    "initial_conditions",
+    "tolerance_refinement",
+    "analytical_comparison",
 ]
 Status = Literal[
     "computed",
