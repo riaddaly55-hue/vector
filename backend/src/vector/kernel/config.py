@@ -35,7 +35,9 @@ from pydantic_settings import (
 from vector.kernel.errors import ConfigError
 
 # Credentials: accepted from environment / .env only, never from committed profile files.
-SECRET_FIELDS = frozenset({"anthropic_api_key", "openai_compat_api_key"})
+SECRET_FIELDS = frozenset(
+    {"anthropic_api_key", "openai_compat_api_key", "web_proxy_username", "web_proxy_password"}
+)
 
 PROFILES = ("edge-lite", "edge-offline", "hybrid", "cloud-full", "portable", "preview", "test")
 DEFAULT_PROFILE = "edge-lite"
@@ -154,7 +156,7 @@ class Settings(BaseSettings):
     chat_enabled: bool = True
 
     # Tools Ecosystem (Phase 07). Executing tools (file writes, outbound requests) is off in
-    # the observe-only preview profile. Web tools connect directly (no proxy support in V0).
+    # the observe-only preview profile. Web tools connect directly unless a proxy is set below.
     tools_enabled: bool = True
     web_tools_enabled: bool = True
     # Optional owner-run SearXNG-compatible endpoint for web.search (free, no key). Its host
@@ -163,6 +165,21 @@ class Settings(BaseSettings):
     # Free, key-less scholarly APIs the owner allows (subset of: openalex, arxiv). Empty by
     # default: no scholarly provider is contacted unless listed here.
     scholarly_providers: list[Literal["openalex", "arxiv"]] = Field(default_factory=list)
+    # Optional HTTP proxy for the web tools (Day 12.5, docs/tools.md "Proxy"). Off unless the
+    # owner sets web_proxy_url or opts in to the standard HTTPS_PROXY/NO_PROXY variables.
+    # Only http://host:port; HTTPS destinations use a CONNECT tunnel with end-to-end TLS.
+    # Credentials come only from VECTOR_WEB_PROXY_USERNAME/PASSWORD (env or .env), never
+    # from the URL or a profile file.
+    web_proxy_url: str | None = None
+    web_proxy_from_env: bool = False
+    web_proxy_username: SecretStr | None = None
+    web_proxy_password: SecretStr | None = None
+    web_proxy_no_proxy: list[str] = Field(default_factory=list)
+    # Let the proxy resolve host names when this machine cannot. The proxy must then block
+    # private, loopback and metadata destinations itself (documented trust assumption).
+    web_proxy_remote_dns: bool = False
+    # Extra CA bundle, e.g. for a TLS-inspecting proxy that the owner trusts.
+    web_proxy_ca_file: str | None = None
 
     # Research Engine (Phase 08). Starting research runs tool proposals and (in model mode)
     # model calls, so the observe-only preview profile turns it off; reading stays available.
@@ -210,6 +227,40 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value:
             return Path(os.path.expandvars(value)).expanduser()
         return value
+
+    @field_validator("web_proxy_url")
+    @classmethod
+    def _safe_proxy_url(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(value.strip())
+        # never repeat the value: it could contain credentials
+        if parts.username or parts.password:
+            raise ValueError(
+                "web_proxy_url must not contain credentials; use VECTOR_WEB_PROXY_USERNAME "
+                "and VECTOR_WEB_PROXY_PASSWORD"
+            )
+        if parts.scheme.lower() != "http":
+            raise ValueError("web_proxy_url must be http://host:port (CONNECT tunnelling)")
+        try:
+            port = parts.port
+        except ValueError:
+            port = None
+        if not parts.hostname or port is None or parts.path not in ("", "/") or parts.query:
+            raise ValueError("web_proxy_url must be http://host:port")
+        return value.strip()
+
+    @field_validator("web_proxy_ca_file")
+    @classmethod
+    def _proxy_ca_exists(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        path = Path(os.path.expandvars(value)).expanduser()
+        if not path.is_file():
+            raise ValueError("web_proxy_ca_file does not exist")
+        return str(path)
 
     @field_validator("anthropic_base_url", "openai_compat_base_url", "ollama_base_url")
     @classmethod

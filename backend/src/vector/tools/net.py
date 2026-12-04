@@ -10,14 +10,17 @@
 * Size, time and content-type limits; ``Accept-Encoding: identity`` (compressed bodies are
   refused rather than inflated without bounds).
 
-No proxy is used: tools connect directly. Environments that require an HTTP proxy are not
-supported in V0.
+Optional proxy (Day 12.5, ``tools/proxy.py``): when the owner configures one, requests go
+through an HTTP ``CONNECT`` tunnel with end-to-end TLS. All checks above still run on every
+hop; destinations with non-public addresses (owner-allowed hosts only) never use the proxy.
+Without a proxy configuration the client connects directly, as before.
 """
 
 from __future__ import annotations
 
 import http.client
 import ipaddress
+import re
 import socket
 import ssl
 import time
@@ -27,6 +30,7 @@ from datetime import UTC, datetime
 from urllib.parse import urljoin, urlsplit
 
 from vector.tools.models import ToolError
+from vector.tools.proxy import ProxyConfig, open_tunnel
 
 Resolver = Callable[[str, int], list[str]]
 TEXT_TYPES = frozenset(
@@ -86,7 +90,7 @@ class Target:
     host: str
     port: int
     path: str
-    addresses: list[str]
+    addresses: list[str]  # empty only when the proxy resolves names (remote_dns)
 
 
 @dataclass
@@ -102,6 +106,7 @@ class Fetched:
     redirects: list[str] = field(default_factory=list)
     address: str = ""
     elapsed_ms: int = 0
+    via_proxy: bool = False
 
     def text(self) -> str:
         try:
@@ -116,10 +121,12 @@ class WebClient:
         policy: NetPolicy | None = None,
         resolver: Resolver | None = None,
         tls: ssl.SSLContext | None = None,
+        proxy: ProxyConfig | None = None,
     ) -> None:
         self.policy = policy or NetPolicy()
         self.resolver = resolver or default_resolver
         self.tls = tls or ssl.create_default_context()
+        self.proxy = proxy
 
     # ---- validation ------------------------------------------------------------------------
 
@@ -150,15 +157,7 @@ class WebClient:
             literal = ipaddress.ip_address(host.strip("[]"))
             addresses = [str(literal)]
         except ValueError:
-            internal = host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
-            if internal and not (p.allow_private or allowed_host):
-                raise ToolError("blocked_address", "internal host names are blocked") from None
-            try:
-                addresses = self.resolver(host, port)
-            except OSError as exc:
-                raise ToolError("dns_failure", f"could not resolve {host}") from exc
-        if not addresses:
-            raise ToolError("dns_failure", f"no address for {host}")
+            addresses = self._resolve(host, port, allowed_host)
         if not (p.allow_private or allowed_host):
             bad = [a for a in addresses if not is_public(a)]
             if bad:
@@ -174,7 +173,45 @@ class WebClient:
 
     # ---- fetching (blocking; run in a thread) ----------------------------------------------
 
+    def _resolve(self, host: str, port: int, allowed_host: bool) -> list[str]:
+        p = self.policy
+        internal = host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
+        if internal and not (p.allow_private or allowed_host):
+            raise ToolError("blocked_address", "internal host names are blocked")
+        # Numeric or hex host names (2130706433, 0x7f.1, 127.1) are IP addresses in disguise
+        # for many resolvers and proxies; no real top-level domain is numeric.
+        last = host.rsplit(".", 1)[-1]
+        if re.fullmatch(r"[0-9]+|0x[0-9a-f]*", last) and not allowed_host:
+            raise ToolError("blocked_address", "numeric host names are blocked")
+        try:
+            addresses = self.resolver(host, port)
+        except OSError as exc:
+            if not self._proxy_resolves(host):
+                raise ToolError("dns_failure", f"could not resolve {host}") from exc
+            return []  # the trusted proxy resolves it (documented assumption)
+        if not addresses and not self._proxy_resolves(host):
+            raise ToolError("dns_failure", f"no address for {host}")
+        return addresses
+
+    def _proxy_resolves(self, host: str) -> bool:
+        return bool(self.proxy and self.proxy.remote_dns and not self.proxy.bypass(host))
+
+    def route(self, t: Target) -> str:
+        """``direct`` or ``proxy``. Non-public destinations (owner-allowed hosts only) and
+        ``NO_PROXY`` hosts are never sent through the proxy."""
+        if self.proxy is None or self.proxy.bypass(t.host):
+            return "direct"
+        if t.addresses and not all(is_public(a) for a in t.addresses):
+            return "direct"
+        return "proxy"
+
     def _connection(self, t: Target, timeout: float) -> http.client.HTTPConnection:
+        if self.route(t) == "proxy":
+            assert self.proxy is not None
+            via = t.addresses[0] if (self.proxy.connect_by_address and t.addresses) else t.host
+            if t.scheme == "https":
+                return _TunnelHTTPS(t.host, t.port, timeout, self.tls, self.proxy, via)
+            return _TunnelHTTP(t.host, t.port, timeout, self.proxy, via)
         ip = t.addresses[0]
         if t.scheme == "https":
             return _PinnedHTTPS(t.host, ip, t.port, timeout, self.tls)
@@ -253,8 +290,9 @@ class WebClient:
                     truncated=truncated,
                     retrieved_at=datetime.now(UTC),
                     redirects=redirects,
-                    address=t.addresses[0],
+                    address=t.addresses[0] if t.addresses else "",
                     elapsed_ms=int((time.monotonic() - start) * 1000),
+                    via_proxy=isinstance(conn, (_TunnelHTTP, _TunnelHTTPS)),
                 )
             except TimeoutError as exc:
                 raise ToolError("timeout", "the request timed out") from exc
@@ -290,4 +328,35 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 
     def connect(self) -> None:
         sock = socket.create_connection((self._ip, self.port), self.timeout)
+        self.sock = self._ctx.wrap_socket(sock, server_hostname=self.host)
+
+
+class _TunnelHTTP(http.client.HTTPConnection):
+    """Plain HTTP through a CONNECT tunnel (the request still uses origin form)."""
+
+    def __init__(self, host: str, port: int, timeout: float, proxy: ProxyConfig, via: str) -> None:
+        super().__init__(host, port, timeout=timeout)
+        self._proxy, self._via = proxy, via
+
+    def connect(self) -> None:
+        self.sock = open_tunnel(self._proxy, self._via, self.port, float(self.timeout or 15))
+
+
+class _TunnelHTTPS(http.client.HTTPSConnection):
+    """HTTPS through a CONNECT tunnel; TLS is end-to-end with the destination host name."""
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        timeout: float,
+        ctx: ssl.SSLContext,
+        proxy: ProxyConfig,
+        via: str,
+    ) -> None:
+        super().__init__(host, port, timeout=timeout, context=ctx)
+        self._ctx, self._proxy, self._via = ctx, proxy, via
+
+    def connect(self) -> None:
+        sock = open_tunnel(self._proxy, self._via, self.port, float(self.timeout or 15))
         self.sock = self._ctx.wrap_socket(sock, server_hostname=self.host)

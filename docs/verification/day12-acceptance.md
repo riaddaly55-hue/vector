@@ -126,6 +126,10 @@ hypotheses (now merged, observations combined).
 * `WebClient` has no HTTP proxy support, so in a proxied environment (like this sandbox) the
   live tools fail with `dns_failure`; the research engine then reports the providers' searches
   as failed. Proxy support is needed before live use there.
+  *Update (Day 12.5):* `WebClient` now supports an explicitly configured HTTP proxy with
+  CONNECT tunnelling (see [tools.md](../tools.md#proxy-day-125)), offline-tested against a local
+  mock proxy. The live end-to-end run with `scripts/live_research_validation.py` is pending the
+  owner's approval and is not reported here.
 * The end-to-end research engine has not run against live sources; only the adapters and the
   extractor have seen real data.
 * Rule-based understanding and evidence extraction are lexical; real-PDF text is noisy.

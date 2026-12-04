@@ -233,6 +233,17 @@ start-up and can be continued.
 | GET | `/research/sources/{source_id}` | source with extracted document (text ≤ 20 000 chars) |
 | PATCH | `/research/evidence/{id}` | user verdict: `user_verified`, `rejected`, `established_fact` |
 
+## Live validation (manual only)
+
+`scripts/live_research_validation.py` runs one research through the real stack
+(`build_context`: WebClient with the owner's proxy, OpenAlex/arXiv adapters, Guardian, tool
+service, extractor, Research Engine, persistence). It refuses to run under `CI`, needs
+`--live`, uses a fixed public question with privacy `public` and no project, writes to a
+separate data directory (`.live-validation/`, git-ignored), and approves the research's own
+pending searches and retrievals only with `--approve-retrievals` (through Guardian as the
+user). Model mode is requested so the report shows the interpretation stage as unavailable
+when no model is configured.
+
 ## Limitations
 
 * The engine itself is offline-tested only. In the Day 12 acceptance check the OpenAlex and

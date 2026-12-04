@@ -159,6 +159,51 @@ Tool outputs are not the only external content. Since Day 12:
   (`uploaded_document`, `user_quoted`) through `ToolService.mark_untrusted`; the taint is
   stored in `content_taint` and honoured by the same rule.
 
+## Proxy (Day 12.5)
+
+Web tools connect directly unless the owner configures a proxy (`tools/proxy.py`).
+
+| Setting | Meaning |
+|---|---|
+| `web_proxy_url` | `http://host:port` of the proxy (no credentials, no path). `https://` proxies are refused |
+| `web_proxy_from_env` | opt in to the standard `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` variables (ignored otherwise) |
+| `VECTOR_WEB_PROXY_USERNAME`, `VECTOR_WEB_PROXY_PASSWORD` | Basic credentials, environment or `.env` only (never profile YAML or the URL); held as secrets |
+| `web_proxy_no_proxy` | hosts, domain suffixes, IPs or CIDR ranges that bypass the proxy |
+| `web_proxy_remote_dns` | let the proxy resolve names when this machine cannot (off by default; see assumptions) |
+| `web_proxy_ca_file` | extra CA bundle, e.g. for a TLS-inspecting proxy the owner trusts |
+
+**Architecture.** `WebClient.fetch` validates the URL (and later every redirect hop) first,
+then `route()` chooses `direct` or `proxy`. Through the proxy, the client opens a raw
+`CONNECT host:443` tunnel (`open_tunnel`), checks the proxy's answer (200 → tunnel; 407 →
+`proxy_auth_required`/`proxy_auth_failed`; other → `proxy_refused`; garbage, early data or
+oversized headers → `proxy_error`; no answer → `proxy_timeout`; no connection →
+`proxy_unreachable`), then negotiates TLS **end-to-end with the destination**, verifying its
+certificate against the destination host name. Plain HTTP (only where the policy allows it)
+uses the same tunnel. The request time limit covers the proxy handshake; size, type and
+encoding limits are unchanged. Results carry `via_proxy`.
+
+**Guarantees (unchanged by the proxy):** http(s) only; HTTPS required by default; ports
+80/443; no embedded credentials; IP literals must be public (loopback, private, link-local,
+CGNAT, metadata `169.254.169.254`, IPv4-mapped forms all blocked); internal names
+(`localhost`, `.local`, `.internal`) blocked; numeric or hex host names (`2130706433`,
+`0x7f.1`, `127.1`) blocked; when local DNS works, every resolved address must be public;
+every redirect hop is validated before anything is sent; destinations with non-public
+addresses (owner-allowed hosts such as a local SearXNG) and `NO_PROXY` hosts never go through
+the proxy; blocked requests never reach the proxy; content stays untrusted with provenance and
+taint.
+
+**Assumptions.** The proxy is a trusted, owner-configured component: it sees destination host
+names, and a TLS-inspecting proxy (with `web_proxy_ca_file`) can read the traffic. With
+`web_proxy_remote_dns` the proxy chooses the final address, so DNS-rebinding protection then
+depends on the proxy refusing private, loopback and metadata destinations itself; the local
+checks above still apply to everything visible locally. `connect_by_address` (CONNECT to the
+locally validated IP) keeps rebinding protection but only works with proxies that accept IP
+destinations. Cancellation returns at once; the blocked socket is closed by its timeout.
+
+**Credentials** are only sent in `Proxy-Authorization` on the CONNECT request. They are never
+in a URL, log line, exception, `repr` or API response; anything echoed by the proxy is redacted
+(`***`). Startup logs show `ProxyConfig.describe()` (host, port, flags) only.
+
 ## Guardian pipeline
 
 ```
@@ -245,11 +290,9 @@ available. There is no endpoint that runs a tool outside the pipeline.
 * PDF: no OCR, no images, no simple-font `/Differences` encodings or Type3 fonts, no
   layout reconstruction (text order follows content streams). Such files are reported
   partial or failed, never complete. DOCX tables and images are not extracted.
-* Web tools connect directly and do not support an HTTP proxy: in a proxied environment
-  they fail honestly with `dns_failure` (observed in the Day 12 acceptance check, see
-  [verification/day12-acceptance.md](verification/day12-acceptance.md)). The scholarly
-  adapters and the PDF extractor were checked against live OpenAlex/arXiv responses through a
-  proxy transport; arXiv's HTTP-200 error entries are now reported as `provider_error`.
+* Proxy support (Day 12.5) is `http://` proxies with CONNECT only: no TLS to the proxy, no
+  SOCKS, no PAC files, Basic authentication only. With `web_proxy_remote_dns`, rebinding
+  protection relies on the proxy (see "Proxy"). Offline-tested against a local mock proxy.
 * Model summaries need a routable model; none is configured, so `mode=model` fails with
   `no_model`. Tests use mock providers only.
 * Nothing has been measured on the reference Chromebook.

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
+import ssl
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -71,6 +73,7 @@ from vector.tools import (
     Workspace,
     builtin_tools,
 )
+from vector.tools.proxy import ProxyConfig, from_environment, parse_proxy_url
 from vector.tools.scholarly import PROVIDERS, ScholarlyBackend
 
 log = logging.getLogger(__name__)
@@ -158,6 +161,26 @@ def planning_tools() -> dict[str, ToolInfo]:
     }
 
 
+def web_proxy(settings: Settings) -> ProxyConfig | None:
+    """The owner's explicit proxy, or the standard environment variables when the owner opted
+    in. ``None`` means direct connections."""
+
+    def secret(v: Any) -> str | None:
+        return v.get_secret_value() if v is not None else None
+
+    if settings.web_proxy_url:
+        return parse_proxy_url(
+            settings.web_proxy_url,
+            username=secret(settings.web_proxy_username),
+            password=secret(settings.web_proxy_password),
+            no_proxy=tuple(settings.web_proxy_no_proxy),
+            remote_dns=settings.web_proxy_remote_dns,
+        )
+    if settings.web_proxy_from_env:
+        return from_environment(os.environ, remote_dns=settings.web_proxy_remote_dns)
+    return None
+
+
 def build_tools(
     settings: Settings, db: Database, guardian: Guardian, router: ModelRouter
 ) -> ToolService:
@@ -172,8 +195,14 @@ def build_tools(
         host = urlsplit(settings.search_backend_url).hostname
         if host:
             allowed.add(host.lower())
+    proxy = web_proxy(settings)
+    if proxy is not None:
+        log.info("web tools use a proxy: %s", proxy.describe())
+    tls = ssl.create_default_context()
+    if settings.web_proxy_ca_file:
+        tls.load_verify_locations(settings.web_proxy_ca_file)
     web = (
-        WebClient(NetPolicy(allowed_hosts=frozenset(allowed)))
+        WebClient(NetPolicy(allowed_hosts=frozenset(allowed)), tls=tls, proxy=proxy)
         if settings.web_tools_enabled
         else None
     )

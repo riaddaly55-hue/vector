@@ -234,3 +234,6 @@ data/
 *.db-shm
 api_token
 .DS_Store
+
+# manual live research validation output (scripts/live_research_validation.py)
+.live-validation/
