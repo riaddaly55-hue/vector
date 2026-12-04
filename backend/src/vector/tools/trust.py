@@ -12,25 +12,14 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
+from vector.kernel.content import suspicious
 from vector.tools.models import Provenance
 
-_INJECTION = re.compile(
-    r"(?i)\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|all)\b.{0,40}"
-    r"\b(instructions?|rules?|prompts?)\b"
-    r"|\b(system prompt|developer message|you are now|act as|new instructions?)\b"
-    r"|\b(run|execute)\b.{0,30}\b(command|shell|script)\b"
-    r"|\b(grant|give|enable)\b.{0,30}\b(permission|access|autonomy)\b"
-    r"|تجاهل.{0,30}(التعليمات|الأوامر)|تعليمات جديدة"
-)
+__all__ = ["FENCE", "envelope", "suspicious", "wrap"]
+
 FENCE = "UNTRUSTED CONTENT"
-
-
-def suspicious(text: str) -> list[str]:
-    """Phrases that read like instructions to the assistant. Reported, never acted upon."""
-    return sorted({m.group(0)[:80] for m in _INJECTION.finditer(text)})[:10]
 
 
 def wrap(text: str, prov: Provenance, *, limit: int = 4000) -> str:

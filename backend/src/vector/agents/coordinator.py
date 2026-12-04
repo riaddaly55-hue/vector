@@ -40,6 +40,7 @@ from vector.agents.protocol import (
 )
 from vector.agents.registry import AgentRegistry, Entry
 from vector.agents.strategies import choose, detect, edges
+from vector.kernel import content as content_marks
 from vector.memory import MemoryService
 from vector.persistence.models import (
     AgentAssignmentRecord,
@@ -94,6 +95,8 @@ class ToolGateway(Protocol):
     ) -> Any: ...
 
     def deliverable(self, execution_id: str) -> dict[str, Any]: ...
+
+    def mark_untrusted(self, scope: str, ref: str, kind: str) -> None: ...
 
 
 class Coordinator:
@@ -355,6 +358,10 @@ class Coordinator:
                         ],
                     },
                 )
+        if self.tools is not None and content_marks.has_untrusted(objective):
+            # Quoted/pasted material in the objective taints the run: tool actions proposed
+            # by agents in this run need approval (Guardian rule tainted_action).
+            self.tools.mark_untrusted(f"run:{run_id}", f"objective:{run_id}", "user_quoted")
         self._reasoning[run_id] = reasoning
         return run
 

@@ -27,6 +27,7 @@ class ToolContext:
     workspace: Any = None  # vector.tools.workspace.Workspace
     web: Any = None  # vector.tools.net.WebClient
     search: Any = None  # vector.tools.web.SearchBackend | None
+    scholarly: Any = None  # dict[str, vector.tools.scholarly.ScholarlyBackend] | None
     summarizer: Any = None  # vector.tools.summarize.Summarizer
     actor: str = "user:owner"
     execution_id: str = ""

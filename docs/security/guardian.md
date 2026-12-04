@@ -32,6 +32,6 @@ and reordering.
 
 ## Known gaps (tracked)
 - Secrets vault (Day 4), sandbox (Day 13–15), taint for inputs other than tool results (uploads, chat). Tool results are tainted automatically since Day 11 ([tools](../tools.md)).
-- Approvals and autonomy grants are in memory (restart clears them — fail-safe direction); persistence later.
+- Approvals are durable since Day 12 (`guardian_approval` table in the audit database, `guardian/approvals.py`): every transition (created, approved, denied, expired, used) is written; on start-up pending and approved approvals are reloaded and expired ones marked expired. Autonomy grants are still in memory (a restart clears them, the fail-safe direction).
 - An attacker with write access to the data directory can rewrite the whole chain; off-device
   anchoring of the latest hash is planned with sync (Phase 16).

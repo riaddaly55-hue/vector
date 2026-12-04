@@ -75,6 +75,7 @@ layers = [
     "vector.cli : vector.doctor",
     "vector.api",
     "vector.core",
+    "vector.research",
     "vector.agents",
     "vector.tools",
     "vector.planning",
@@ -193,4 +194,14 @@ source_modules = [
     "vector.cli", "vector.doctor",
 ]
 forbidden_modules = ["vector.providers.adapters", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Research reaches Guardian only through the tool service and the Router"
+type = "forbidden"
+source_modules = ["vector.research"]
+forbidden_modules = [
+    "vector.guardian", "vector.api", "vector.cli", "vector.core", "fastapi", "uvicorn",
+    "subprocess", "httpx", "vector.providers.adapters",
+]
 allow_indirect_imports = true

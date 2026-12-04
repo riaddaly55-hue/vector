@@ -59,6 +59,7 @@ class NetPolicy:
     allowed_hosts: frozenset[str] = frozenset()  # owner-configured exceptions (e.g. SearXNG)
     allow_any_port: bool = False
     max_bytes: int = 2_000_000
+    max_document_bytes: int = 10 * 1_048_576  # documents (PDF/DOCX) fetched by URL
     timeout_s: float = 15.0
     max_redirects: int = 5
 
@@ -183,7 +184,8 @@ class WebClient:
         self, url: str, *, accept: frozenset[str] = TEXT_TYPES, max_bytes: int | None = None
     ) -> Fetched:
         p = self.policy
-        limit = min(max_bytes or p.max_bytes, p.max_bytes)
+        ceiling = p.max_document_bytes if accept & DOC_TYPES else p.max_bytes
+        limit = min(max_bytes or p.max_bytes, ceiling)
         start = time.monotonic()
         deadline = start + p.timeout_s
         redirects: list[str] = []

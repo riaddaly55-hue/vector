@@ -26,6 +26,7 @@ from vector.memory.dedup import duplicate_of, same_scope, similar_to, tombstoned
 from vector.memory.extraction import (
     extract_user,
     objective_candidate,
+    research_candidates,
     task_outcome_candidates,
 )
 from vector.memory.models import (
@@ -161,6 +162,30 @@ class MemoryService:
             conclusion_status=conclusion_status,
             plan_title=plan_title,
             plan_status=plan_status,
+        )
+        with self.store.transaction() as uow:
+            for c in cands:
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+        return report
+
+    def observe_research(
+        self,
+        src: SourceRef,
+        *,
+        question: str,
+        outcome: str,
+        findings: Sequence[str] = (),
+        hypotheses: Sequence[str] = (),
+    ) -> ObserveReport:
+        """Store a research outcome for its project (system record) and its findings and
+        hypotheses as candidates the user must confirm."""
+        report = ObserveReport()
+        cands = research_candidates(
+            question=question,
+            outcome=outcome,
+            findings=findings,
+            hypotheses=hypotheses,
+            privacy=src.privacy,
         )
         with self.store.transaction() as uow:
             for c in cands:

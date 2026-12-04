@@ -5,9 +5,12 @@
 | TXT, Markdown | UTF-8 decode; Markdown headings as sections | complete |
 | CSV | ``csv`` module; columns as sections, row count, sample | complete (bounded) |
 | DOCX | ZIP + XML (stdlib); heading styles as sections | complete for text |
-| PDF | minimal parser: Flate streams, literal strings | **partial** (see below) |
+| PDF | ``vector.tools.pdf``: page tree, object streams, ToUnicode | see below |
 
-PDF limits: no font encodings/CMaps (hex strings), no OCR, no encrypted files. DOCX:
+PDF status is complete only when every page yields decodable text; otherwise partial.
+
+PDF limits: no OCR, no images, no encrypted files, Flate only, no ``/Differences``
+glyph-name encodings, approximate layout. DOCX:
 tables are flattened, images are not analysed. XML with a DTD is refused (no entity
 expansion of any kind).
 
@@ -22,12 +25,12 @@ import csv
 import io
 import re
 import zipfile
-import zlib
 from typing import Any, Literal
 from xml.etree import ElementTree
 
 from pydantic import Field
 
+from vector.tools import pdf
 from vector.tools.base import Args, Out, Tool, ToolContext, define
 from vector.tools.files import _health
 from vector.tools.models import Limits, ToolError
@@ -145,121 +148,8 @@ def _docx(data: bytes) -> dict[str, Any]:
     }
 
 
-_STREAM = re.compile(rb"<<(.{0,2000}?)>>\s*stream\r?\n", re.S)
-_TEXT_OP = re.compile(rb"\((?:\\.|[^\\)])*\)\s*'|\((?:\\.|[^\\)])*\)\s*Tj|\[(.*?)\]\s*TJ|T\*", re.S)
-_LIT = re.compile(rb"\((?:\\.|[^\\)])*\)", re.S)
-_ESC = {
-    b"n": b"\n",
-    b"r": b"\r",
-    b"t": b"\t",
-    b"b": b"\b",
-    b"f": b"\f",
-    b"(": b"(",
-    b")": b")",
-    b"\\": b"\\",
-}
-
-
-def _unescape(lit: bytes) -> str:
-    body = lit[1:-1]
-    out = bytearray()
-    i = 0
-    while i < len(body):
-        c = body[i : i + 1]
-        if c == b"\\" and i + 1 < len(body):
-            n = body[i + 1 : i + 2]
-            if n in _ESC:
-                out += _ESC[n]
-                i += 2
-                continue
-            m = re.match(rb"[0-7]{1,3}", body[i + 1 : i + 4])
-            if m:
-                out.append(int(m.group(0), 8) & 0xFF)
-                i += 1 + len(m.group(0))
-                continue
-            i += 2
-            continue
-        out += c
-        i += 1
-    return out.decode("latin-1")
-
-
 def _pdf(data: bytes) -> dict[str, Any]:
-    if not data.startswith(b"%PDF-"):
-        raise ToolError("malformed_document", "not a PDF file")
-    if b"/Encrypt" in data:
-        return {
-            "text": "",
-            "sections": [],
-            "metadata": {},
-            "status": "failed",
-            "warnings": ["encrypted PDF: not supported"],
-        }
-    warnings: list[str] = []
-    pages = len(re.findall(rb"/Type\s*/Page(?![s\w])", data))
-    meta: dict[str, Any] = {"pages": pages}
-    for key in (b"Title", b"Author", b"Subject", b"CreationDate"):
-        m = re.search(rb"/" + key + rb"\s*(\((?:\\.|[^\\)])*\))", data)
-        if m:
-            meta[key.decode().lower()] = _unescape(m.group(1))[:300]
-    chunks: list[str] = []
-    inflated = 0
-    hex_strings = images = 0
-    for n, m in enumerate(_STREAM.finditer(data)):
-        if n >= MAX_STREAMS:
-            warnings.append(f"stopped after {MAX_STREAMS} streams")
-            break
-        start = m.end()
-        end = data.find(b"endstream", start)
-        if end < 0:
-            warnings.append("truncated stream")
-            break
-        raw = data[start:end]
-        head = m.group(1)
-        if b"/Image" in head:
-            images += 1
-            continue
-        if b"/FlateDecode" in head:
-            d = zlib.decompressobj()
-            try:
-                raw = d.decompress(raw, MAX_INFLATE - inflated)
-            except zlib.error:
-                warnings.append("a compressed stream could not be decoded")
-                continue
-            if d.unconsumed_tail:
-                warnings.append("decompression limit reached")
-                break
-            inflated += len(raw)
-        elif re.search(rb"/Filter", head):
-            warnings.append("a stream uses an unsupported filter")
-            continue
-        if b"BT" not in raw:
-            continue
-        for block in re.findall(rb"BT(.*?)ET", raw, re.S):
-            hex_strings += len(re.findall(rb"<[0-9A-Fa-f\s]+>\s*Tj", block))
-            line: list[str] = []
-            for op in _TEXT_OP.finditer(block):
-                tok = op.group(0)
-                if tok == b"T*":
-                    line.append("\n")
-                    continue
-                for lit in _LIT.findall(tok):
-                    line.append(_unescape(lit))
-            chunks.append("".join(line))
-    text = "\n".join(c for c in chunks if c.strip())
-    if hex_strings:
-        warnings.append(
-            f"{hex_strings} hex-encoded text run(s) not decoded (font encodings are not supported)"
-        )
-    if images:
-        warnings.append(f"{images} image(s) not analysed (no OCR)")
-    if not text.strip():
-        status = "failed"
-        warnings.append("no extractable text (scanned or encoded PDF; OCR is not available)")
-    else:
-        status = "partial"
-        warnings.append("minimal PDF parser: layout, reading order and some text may be missing")
-    return {"text": text, "sections": [], "metadata": meta, "status": status, "warnings": warnings}
+    return pdf.extract(data, max_inflate=MAX_INFLATE, max_streams=MAX_STREAMS)
 
 
 def extract_bytes(fmt: str, data: bytes) -> dict[str, Any]:
@@ -292,6 +182,7 @@ class Section(Out):
     title: str
     level: int
     offset: int | None
+    page: int | None = None
 
 
 class ExtractOut(Out):

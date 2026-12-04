@@ -206,14 +206,17 @@ capabilities:
   notes: Day 11. web.read and web.extract implemented with SSRF protection (resolve-once
     pinning, private-address blocking, re-validated redirects, size/time/type limits);
     web.summarize extractive (model mode needs a routable model); web.search needs a
-    self-hosted SearXNG and is unavailable otherwise. Tested against a local mock server only.
+    self-hosted SearXNG and is unavailable otherwise. Day 12 added web.read_document (PDF,
+    DOCX, TXT, MD, CSV by URL) and web.search_scholarly (OpenAlex/arXiv, free, key-less,
+    opt-in). Tested against a local mock server only.
 - id: tools.files
   name: Scoped file tools
   phase: 7
   maturity: M2
   notes: Day 11. read, write (atomic, optimistic concurrency), list, search, create_directory,
     metadata, confined to the workspace with traversal, symlink and sensitive-name protection.
-    Document extraction (TXT, Markdown, CSV, DOCX; PDF partial) lives here too.
+    Document extraction (TXT, Markdown, CSV, DOCX, PDF with a bounded parser since Day 12)
+    lives here too.
 - id: tools.system
   name: System integration tools
   phase: 7
@@ -229,8 +232,13 @@ capabilities:
 - id: research.engine
   name: Research engine
   phase: 8
-  maturity: M1
-  notes: Day 17
+  maturity: M2
+  notes: Day 12 (ADR-0024, docs/research.md). Traceable persisted workflow (understanding,
+    scope, sub-questions, plan, discovery, acquisition, extraction, classification, agent
+    review, comparison, contradictions, gaps, hypotheses, cited report, traceability, memory),
+    EN/AR/mixed questions, provider-independent discovery (uploads, project sources, opt-in
+    OpenAlex/arXiv, SearXNG), verbatim located evidence, user-only established facts.
+    Offline-tested with synthetic fixtures and mock models only; no real provider contacted.
 - id: scicomp.engine
   name: Scientific computing engine
   phase: 9
@@ -269,6 +277,8 @@ capabilities:
   name: Approval queue (single-use, request-bound)
   phase: 14
   maturity: M3
+  notes: Durable since Day 12 (guardian_approval table in the audit database); pending and
+    approved approvals survive a restart until they expire.
 - id: guardian.api_auth
   name: Local API token auth, host & origin checks
   phase: 14
@@ -288,8 +298,10 @@ capabilities:
   phase: 14
   maturity: M2
   notes: Taint honoured by policy; since Day 11 propagated automatically from every tool output
-    to its run, assignment, conversation and derived calls (rule tainted_action). Other input
-    channels (uploads, chat) are not yet tainted automatically.
+    to its run, assignment, conversation and derived calls (rule tainted_action). Since Day 12
+    also from research uploads and quoted, pasted or imported material in chat, agent
+    objectives and research questions (kernel/content.py, content_taint); the user's own
+    instructions stay trusted.
 - id: evolution.engine
   name: Evolution engine (PR-only)
   phase: 15

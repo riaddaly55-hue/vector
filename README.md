@@ -37,9 +37,17 @@ and controlled autonomous workflows. *Think beyond the known.*
   claimed.
 - **Tools Ecosystem v0**: a validated, versioned tool registry and one Guardian-mediated
   pipeline for workspace file tools, SSRF-hardened web reading and bounded document extraction
-  (TXT, Markdown, CSV, DOCX; PDF partial). Every output is marked untrusted and taints later
-  actions automatically; approvals are tied to the exact call ([tools](docs/tools.md)). No shell
-  or OS commands. Offline-tested against a local mock web server only.
+  (TXT, Markdown, CSV, DOCX, PDF). Every output is marked untrusted and taints later
+  actions automatically; approvals are tied to the exact call and survive a restart
+  ([tools](docs/tools.md)). No shell or OS commands. Offline-tested against a local mock web
+  server only.
+- **Research Engine v0**: a traceable research workflow (understanding, scope, discovery,
+  acquisition, evidence extraction and classification, comparison, contradictions, gaps,
+  labelled hypotheses, cited report, traceability check) with every stage persisted
+  ([research](docs/research.md)). Sources come from uploads, earlier project sources and, when
+  the owner enables them, free key-less OpenAlex/arXiv search or a self-hosted SearXNG; every
+  retrieval needs the user's approval. Offline-tested with synthetic fixtures only: no real
+  research has been conducted with it.
 - `vector doctor` environment checks
 
 ## Quick start (ChromeOS Linux / Debian / macOS)
@@ -57,4 +65,4 @@ Open the printed `http://localhost:8765/#token=…` link in Chrome.
 - [Guardian security model](docs/security/guardian.md)
 - [Roadmap & progress](docs/roadmap.md)
 - [Online preview (Codespaces)](docs/preview.md)
-- [Core](docs/core.md) · [Reasoning Engine](docs/reasoning.md) · [Planning Engine](docs/planning.md) · [Memory](docs/memory.md) · [Agents](docs/agents.md) · [Tools](docs/tools.md) · [HUD conversation](docs/hud-conversation.md)
+- [Core](docs/core.md) · [Reasoning Engine](docs/reasoning.md) · [Planning Engine](docs/planning.md) · [Memory](docs/memory.md) · [Agents](docs/agents.md) · [Tools](docs/tools.md) · [Research](docs/research.md) · [HUD conversation](docs/hud-conversation.md)

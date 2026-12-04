@@ -586,3 +586,116 @@ class ToolTaintRow(_Record):
     scope: str
     execution_id: str
     created_at: datetime
+
+
+# ---- Day 12: content taint and research -------------------------------------------------
+
+
+class ContentTaintRow(_Record):
+    scope: str
+    ref: str
+    kind: str
+    created_at: datetime
+
+
+class ResearchProjectRow(_Record):
+    id: str
+    project_id: str | None = None
+    title: str
+    question: str
+    language: str
+    privacy: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ResearchRunRow(_Record):
+    id: str
+    research_id: str
+    seq: int
+    status: str
+    mode: str
+    spec: dict[str, Any] = Field(default_factory=dict)
+    summary: dict[str, Any] = Field(default_factory=dict)
+    error: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+    finished_at: datetime | None = None
+
+
+class ResearchStageRow(_Record):
+    run_id: str
+    stage: str
+    seq: int
+    status: str
+    output: dict[str, Any] = Field(default_factory=dict)
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class ResearchSourceRow(_Record):
+    id: str
+    research_id: str
+    kind: str
+    ref: str
+    title: str
+    provider: str
+    status: str
+    trust: str
+    execution_id: str | None = None
+    content_sha256: str | None = None
+    retrieved_at: datetime | None = None
+    body: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ResearchDocumentRow(_Record):
+    source_id: str
+    format: str
+    status: str
+    text: str
+    body: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ResearchEvidenceRow(_Record):
+    id: str
+    research_id: str
+    run_id: str
+    source_id: str
+    evidence_type: str
+    verification_status: str
+    trust: str
+    body: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ResearchItemRow(_Record):
+    """A claim, contradiction or hypothesis (one table each, same shape)."""
+
+    id: str
+    research_id: str
+    run_id: str
+    status: str
+    body: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ResearchCitationRow(_Record):
+    id: str
+    research_id: str
+    source_id: str
+    label: str
+    body: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ResearchReportRow(_Record):
+    run_id: str
+    status: str
+    body: dict[str, Any] = Field(default_factory=dict)
+    markdown: str
+    created_at: datetime

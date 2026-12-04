@@ -26,6 +26,7 @@ from vector.api import memory as memory_routes
 from vector.api import models as model_routes
 from vector.api import plans as plan_routes
 from vector.api import reasoning as reasoning_routes
+from vector.api import research as research_routes
 from vector.api import routing as routing_routes
 from vector.api import tools as tool_routes
 from vector.api.auth import load_or_create_token, tokens_match
@@ -56,6 +57,8 @@ from vector.providers import (
     PersistentUsageSink,
     ProviderRegistry,
 )
+from vector.research import ResearchEngine
+from vector.research.sources import default_providers
 from vector.router import LocalityConfig, ModelRouter, RoutingPolicy
 from vector.tools import (
     NetPolicy,
@@ -68,6 +71,7 @@ from vector.tools import (
     Workspace,
     builtin_tools,
 )
+from vector.tools.scholarly import PROVIDERS, ScholarlyBackend
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +95,7 @@ class AppContext:
     router: ModelRouter
     core: CoreEngine
     tools: ToolService
+    research: ResearchEngine
 
     def close(self) -> None:
         self.db.close()
@@ -174,6 +179,14 @@ def build_tools(
     )
     if web is not None and settings.search_backend_url:
         search = SearchBackend(settings.search_backend_url, web)
+    scholarly = (
+        {
+            name: ScholarlyBackend(name, PROVIDERS[name], web)
+            for name in settings.scholarly_providers
+        }
+        if web is not None
+        else {}
+    )
     registry = ToolRegistry(db)
     for tool in builtin_tools():
         registry.register(tool)
@@ -185,6 +198,7 @@ def build_tools(
             workspace=Workspace(root, deny=deny),
             web=web,
             search=search,
+            scholarly=scholarly,
             summarizer=Summarizer(router),
         ),
     )
@@ -239,6 +253,17 @@ def build_context(settings: Settings) -> AppContext:
     stale_runs = core.coordinator.recover_interrupted()
     if stale_runs:
         log.warning("marked %d interrupted agent run(s); they can be resumed", stale_runs)
+    research = ResearchEngine(
+        db,
+        tools=tools,
+        memory=core.memory,
+        coordinator=core.coordinator,
+        router=router,
+        providers=default_providers(settings.scholarly_providers),
+    )
+    interrupted = research.recover()
+    if interrupted:
+        log.warning("marked %d interrupted research run(s); they can be continued", interrupted)
     expired = core.memory.expire()
     if expired:
         log.info("expired %d short-term memory item(s)", expired)
@@ -256,6 +281,7 @@ def build_context(settings: Settings) -> AppContext:
         router=router,
         core=core,
         tools=tools,
+        research=research,
     )
 
 
@@ -409,6 +435,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(memory_routes.build_router(API, [Depends(require_token)]))
     app.include_router(agent_routes.build_router(API, [Depends(require_token)]))
     app.include_router(tool_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 
     dist = settings.frontend_dist or _default_dist()

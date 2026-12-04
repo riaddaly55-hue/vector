@@ -1,0 +1,389 @@
+"""Scholarly search and web documents (Day 12). Free, key-less public APIs only, opt-in.
+
+* ``web.search_scholarly``: OpenAlex (``/works?search=``, JSON) and arXiv
+  (``/api/query?search_query=``, Atom XML). A provider is usable only when the owner lists it
+  in ``scholarly_providers``; the default is none, so nothing is contacted. Each request goes
+  through the same SSRF-hardened client and Guardian (``net.fetch``, R2).
+* ``web.read_document``: fetch a PDF, DOCX, TXT, Markdown or CSV document by URL (≤ 10 MB)
+  and extract it with the document extractor, reporting extraction completeness.
+
+Provider metadata (titles, authors, dates, DOIs) is copied only when present in the
+response; nothing is filled in. All output is untrusted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from typing import Any, Literal
+from urllib.parse import urlencode, urlsplit
+from xml.etree import ElementTree
+
+from pydantic import Field
+
+from vector.tools import documents
+from vector.tools.base import Args, Out, Tool, ToolContext, define
+from vector.tools.models import Limits, ToolError
+from vector.tools.net import DOC_TYPES, WebClient
+from vector.tools.workspace import sha256_bytes
+
+PROVIDERS = {
+    "openalex": "https://api.openalex.org",
+    "arxiv": "https://export.arxiv.org",
+}
+ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+class ScholarlyBackend:
+    def __init__(self, name: str, base_url: str, client: WebClient) -> None:
+        if name not in PROVIDERS:
+            raise ValueError(f"unknown scholarly provider {name}")
+        self.name = name
+        self.base_url = base_url.rstrip("/")
+        self.client = client
+
+    @property
+    def host(self) -> str:
+        return urlsplit(self.base_url).hostname or ""
+
+    def search(self, query: str, limit: int) -> list[dict[str, Any]]:
+        if self.name == "openalex":
+            return self._openalex(query, limit)
+        return self._arxiv(query, limit)
+
+    def _openalex(self, query: str, limit: int) -> list[dict[str, Any]]:
+        f = self.client.fetch(
+            f"{self.base_url}/works?{urlencode({'search': query, 'per-page': limit})}",
+            accept=frozenset({"application/json"}),
+            max_bytes=2_000_000,
+        )
+        try:
+            items = json.loads(f.text())["results"]
+            if not isinstance(items, list):
+                raise TypeError
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ToolError("malformed_response", "OpenAlex returned invalid JSON") from exc
+        out: list[dict[str, Any]] = []
+        for r in items[:limit]:
+            if not isinstance(r, dict):
+                continue
+            loc = r.get("primary_location") or {}
+            url = (
+                (r.get("open_access") or {}).get("oa_url")
+                or loc.get("landing_page_url")
+                or r.get("doi")
+                or r.get("id")
+            )
+            if not isinstance(url, str) or urlsplit(url).scheme not in ("http", "https"):
+                continue
+            out.append(
+                {
+                    "url": url[:2048],
+                    "title": str(r.get("display_name") or r.get("title") or "")[:300],
+                    "snippet": _abstract(r.get("abstract_inverted_index"))[:1500],
+                    "authors": [
+                        str(a.get("author", {}).get("display_name", ""))[:120]
+                        for a in (r.get("authorships") or [])[:10]
+                        if isinstance(a, dict) and a.get("author", {}).get("display_name")
+                    ],
+                    "published": str(r.get("publication_date") or "")[:10] or None,
+                    "doi": str(r["doi"])[:200] if r.get("doi") else None,
+                    "venue": str((loc.get("source") or {}).get("display_name") or "")[:200] or None,
+                    "work_type": str(r.get("type") or "")[:60] or None,
+                    "provider_id": str(r.get("id") or "")[:200] or None,
+                }
+            )
+        return out
+
+    def _arxiv(self, query: str, limit: int) -> list[dict[str, Any]]:
+        f = self.client.fetch(
+            f"{self.base_url}/api/query?"
+            + urlencode({"search_query": f"all:{query}", "max_results": limit}),
+            accept=frozenset({"application/atom+xml", "application/xml", "text/xml"}),
+            max_bytes=2_000_000,
+        )
+        try:
+            root = documents._xml(f.body)  # refuses DTDs and entities
+        except (ToolError, ElementTree.ParseError) as exc:
+            raise ToolError("malformed_response", "arXiv returned invalid XML") from exc
+        out: list[dict[str, Any]] = []
+        for e in root.iter(f"{ATOM}entry"):
+            ident = (e.findtext(f"{ATOM}id") or "").strip()
+            pdf = next(
+                (
+                    link.get("href")
+                    for link in e.findall(f"{ATOM}link")
+                    if link.get("type") == "application/pdf"
+                ),
+                None,
+            )
+            url = pdf or ident
+            if not url or urlsplit(url).scheme not in ("http", "https"):
+                continue
+            out.append(
+                {
+                    "url": url[:2048],
+                    "title": " ".join((e.findtext(f"{ATOM}title") or "").split())[:300],
+                    "snippet": " ".join((e.findtext(f"{ATOM}summary") or "").split())[:1500],
+                    "authors": [
+                        (a.findtext(f"{ATOM}name") or "")[:120]
+                        for a in e.findall(f"{ATOM}author")[:10]
+                    ],
+                    "published": (e.findtext(f"{ATOM}published") or "")[:10] or None,
+                    "doi": None,
+                    "venue": "arXiv (preprint)",
+                    "work_type": "preprint",
+                    "provider_id": ident[:200] or None,
+                }
+            )
+            if len(out) >= limit:
+                break
+        return out
+
+
+def _abstract(index: Any) -> str:
+    """OpenAlex ships abstracts as an inverted index {word: [positions]}."""
+    if not isinstance(index, dict):
+        return ""
+    words: dict[int, str] = {}
+    for word, positions in index.items():
+        if isinstance(positions, list):
+            for p in positions[:1000]:
+                if isinstance(p, int) and 0 <= p < 5000:
+                    words[p] = str(word)
+    return " ".join(words[k] for k in sorted(words))
+
+
+class ScholarArgs(Args):
+    query: str = Field(min_length=1, max_length=300)
+    provider: Literal["openalex", "arxiv"]
+    max_results: int = Field(default=5, ge=1, le=10)
+
+
+class Work(Out):
+    url: str
+    title: str
+    snippet: str
+    authors: list[str]
+    published: str | None
+    doi: str | None
+    venue: str | None
+    work_type: str | None
+    provider_id: str | None
+
+
+class ScholarOut(Out):
+    query: str
+    provider: str
+    retrieved_at: datetime
+    results: list[Work]
+
+
+def _backend(a: ScholarArgs, ctx: ToolContext) -> ScholarlyBackend:
+    backends = ctx.scholarly or {}
+    b = backends.get(a.provider)
+    if b is None:
+        raise ToolError(
+            "unavailable",
+            f"scholarly provider {a.provider} is not enabled (scholarly_providers)",
+            status=503,
+        )
+    found: ScholarlyBackend = b
+    return found
+
+
+def _scholar_scope(a: ScholarArgs, ctx: ToolContext) -> list[tuple[str, str | None]]:
+    return [("net.fetch", _backend(a, ctx).host)]
+
+
+async def _scholar(a: ScholarArgs, ctx: ToolContext) -> ScholarOut:
+    b = _backend(a, ctx)
+    rows = await asyncio.to_thread(b.search, a.query, a.max_results)
+    return ScholarOut(
+        query=a.query,
+        provider=b.name,
+        retrieved_at=datetime.now(UTC),
+        results=[Work(**r) for r in rows],
+    )
+
+
+def _scholar_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    if not ctx.scholarly:
+        return "unavailable", ["no scholarly provider enabled; nothing is searched"]
+    if ctx.web is None:
+        return "unavailable", ["web access is not configured"]
+    return "available", [f"enabled: {', '.join(sorted(ctx.scholarly))}"]
+
+
+def _scholar_sources(a: Any, out: Any) -> tuple[str, str, str | None, list[str]]:
+    d = out.model_dump()
+    texts = [f"{r['title']} {r['snippet']}" for r in d["results"]]
+    return "web", f"{d['provider']}:{d['query']}", None, texts
+
+
+# ---- web documents -------------------------------------------------------------------------
+
+DOC_ACCEPT = DOC_TYPES | frozenset({"text/plain", "text/markdown", "text/csv"})
+FORMAT_BY_TYPE = {
+    "application/pdf": "pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "text/plain": "txt",
+    "text/markdown": "markdown",
+    "text/csv": "csv",
+}
+
+
+class DocArgs(Args):
+    url: str = Field(min_length=8, max_length=2048)
+    max_chars: int = Field(default=100_000, ge=100, le=200_000)
+
+
+class DocSection(Out):
+    title: str
+    level: int
+    offset: int | None
+    page: int | None = None
+
+
+class DocSource(Out):
+    url: str
+    final_url: str
+    retrieved_at: datetime
+    content_type: str
+    bytes: int
+    sha256: str
+    truncated: bool
+    redirects: list[str]
+
+
+class DocOut(Out):
+    source: DocSource
+    format: Literal["txt", "markdown", "csv", "docx", "pdf"]
+    status: Literal["complete", "partial", "failed"]
+    warnings: list[str]
+    metadata: dict[str, Any]
+    sections: list[DocSection]
+    text: str
+    text_truncated: bool
+
+
+def _client(ctx: ToolContext) -> WebClient:
+    if ctx.web is None:
+        raise ToolError("unavailable", "web access is not configured", status=503)
+    c: WebClient = ctx.web
+    return c
+
+
+def _doc_scope(a: DocArgs, ctx: ToolContext) -> list[tuple[str, str | None]]:
+    return [("net.fetch", _client(ctx).validate(a.url).host)]
+
+
+async def _read_document(a: DocArgs, ctx: ToolContext) -> DocOut:
+    client = _client(ctx)
+    f = await asyncio.to_thread(client.fetch, a.url, accept=DOC_ACCEPT, max_bytes=documents.MAX_DOC)
+    fmt = FORMAT_BY_TYPE.get(f.content_type)
+    if fmt is None:
+        raise ToolError("unsupported_content_type", f"{f.content_type} is not a document type")
+
+    def run() -> dict[str, Any]:
+        if f.truncated:
+            return {
+                "text": "",
+                "sections": [],
+                "metadata": {},
+                "status": "failed",
+                "warnings": [f"document larger than {documents.MAX_DOC} bytes; not extracted"],
+            }
+        return documents.extract_bytes(fmt, f.body)
+
+    r = await asyncio.to_thread(run)
+    text, status, warnings = r["text"], r["status"], list(r["warnings"])
+    if len(text) > a.max_chars:
+        warnings.append(f"text truncated to {a.max_chars} characters")
+        status = "partial" if status == "complete" else status
+    return DocOut(
+        source=DocSource(
+            url=a.url,
+            final_url=f.final_url,
+            retrieved_at=f.retrieved_at,
+            content_type=f.content_type,
+            bytes=len(f.body),
+            sha256=sha256_bytes(f.body),
+            truncated=f.truncated,
+            redirects=f.redirects,
+        ),
+        format=fmt,
+        status=status,
+        warnings=warnings,
+        metadata=r["metadata"],
+        sections=[DocSection(**s) for s in r["sections"]],
+        text=text[: a.max_chars],
+        text_truncated=len(text) > a.max_chars,
+    )
+
+
+def _doc_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    if ctx.web is None:
+        return "unavailable", ["web access is not configured"]
+    return "available", []
+
+
+def _doc_sources(a: Any, out: Any) -> tuple[str, str, str | None, list[str]]:
+    d = out.model_dump()
+    return "document", d["source"]["final_url"], d["source"]["sha256"], [d["text"]]
+
+
+def scholarly_tools() -> list[Tool]:
+    return [
+        Tool(
+            define(
+                id="web.search_scholarly",
+                name="Scholarly search",
+                category="web",
+                description="Search OpenAlex or arXiv (free public APIs, no key) for works.",
+                input_model=ScholarArgs,
+                output_model=ScholarOut,
+                capabilities=("net.fetch",),
+                risk=2,
+                side_effect="network_read",
+                status="partial",
+                note="opt-in: only providers listed in scholarly_providers are contacted",
+                documentation="Same network protections as web.read. Metadata is copied from "
+                "the provider response only; missing fields stay empty. Output is untrusted.",
+                limits=Limits(max_output_bytes=400_000),
+            ),
+            ScholarArgs,
+            ScholarOut,
+            _scholar,
+            _scholar_scope,
+            _scholar_sources,
+            _scholar_health,
+        ),
+        Tool(
+            define(
+                id="web.read_document",
+                name="Read web document",
+                category="document",
+                description="Fetch a PDF, DOCX, TXT, Markdown or CSV document by URL and extract "
+                "its text, sections, pages and metadata with an honest completeness status.",
+                input_model=DocArgs,
+                output_model=DocOut,
+                capabilities=("net.fetch",),
+                risk=2,
+                side_effect="network_read",
+                status="partial",
+                note="PDF extraction has no OCR; see document.extract",
+                documentation="Same network protections as web.read; 10 MB limit; output is "
+                "untrusted.",
+                timeout_s=60,
+                limits=Limits(max_output_bytes=600_000),
+            ),
+            DocArgs,
+            DocOut,
+            _read_document,
+            _doc_scope,
+            _doc_sources,
+            _doc_health,
+        ),
+    ]

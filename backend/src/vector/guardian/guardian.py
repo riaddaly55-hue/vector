@@ -19,6 +19,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, TypeVar
 
+from vector.guardian.approvals import ApprovalStore
 from vector.guardian.audit import AuditLog
 from vector.guardian.errors import ApprovalRequired, AutonomyChangeDenied, PermissionDenied
 from vector.guardian.models import (
@@ -81,6 +82,7 @@ class Guardian:
         workspace_roots: Sequence[Path],
         approval_ttl_seconds: int = 900,
         clock: Callable[[], float] = time.time,
+        approvals: ApprovalStore | None = None,
     ) -> None:
         self.audit = audit
         self._bus = bus
@@ -90,6 +92,15 @@ class Guardian:
         self._lock = threading.RLock()
         self._approvals: dict[str, Approval] = {}
         self._autonomy: dict[str, Autonomy] = {}
+        # Durable: approvals survive restarts (same SQLite file as the audit log by default).
+        self._store = approvals or ApprovalStore(audit.path)
+        for row in self._store.load((ApprovalStatus.PENDING.value, ApprovalStatus.APPROVED.value)):
+            approval = _from_row(row)
+            self._approvals[approval.id] = approval
+        self._expire()
+
+    def _persist(self, approval: Approval) -> None:
+        self._store.save(_to_row(approval))
 
     # ---- autonomy ------------------------------------------------------
     def autonomy_of(self, actor: Actor) -> Autonomy:
@@ -198,6 +209,7 @@ class Guardian:
             expires_at=now + self._ttl,
         )
         with self._lock:
+            self._persist(approval)
             self._approvals[approval.id] = approval
         self._bus.emit("guardian.approval.requested", approval.to_dict(), "guardian")
         return approval
@@ -211,6 +223,7 @@ class Guardian:
                     and now > a.expires_at
                 ):
                     a.status = ApprovalStatus.EXPIRED
+                    self._persist(a)
 
     def pending(self) -> list[Approval]:
         self._expire()
@@ -230,7 +243,11 @@ class Guardian:
     def get_approval(self, approval_id: str) -> Approval | None:
         self._expire()
         with self._lock:
-            return self._approvals.get(approval_id)
+            found = self._approvals.get(approval_id)
+        if found is None:
+            row = self._store.get(approval_id)  # decided, used or expired before a restart
+            found = _from_row(row) if row else None
+        return found
 
     def resolve(self, approval_id: str, approve: bool, *, by: Actor) -> Approval:
         if by.kind is not ActorKind.USER:
@@ -245,6 +262,7 @@ class Guardian:
                 raise PermissionDenied(f"approval is {approval.status.value}, not pending")
             approval.status = ApprovalStatus.APPROVED if approve else ApprovalStatus.DENIED
             approval.decided_by = str(by)
+            self._persist(approval)
         self.audit.append(
             str(by),
             "approval.resolve",
@@ -269,6 +287,7 @@ class Guardian:
                 problem = "request differs from the approved request"
             if problem is None and approval is not None:
                 approval.status = ApprovalStatus.USED  # single use
+                self._persist(approval)
         if problem is not None:
             self.audit.append(
                 str(actor),
@@ -280,3 +299,39 @@ class Guardian:
         self.audit.append(
             str(actor), f"approval.consume:{request.tool}", "ok", {"approval_id": approval_id}
         )
+
+
+def _to_row(a: Approval) -> dict[str, Any]:
+    return {
+        "id": a.id,
+        "actor": str(a.actor),
+        "request": a.request.model_dump(mode="json"),
+        "fingerprint": a.fingerprint,
+        "reason": a.reason,
+        "created_at": a.created_at,
+        "expires_at": a.expires_at,
+        "status": a.status.value,
+        "decided_by": a.decided_by,
+        "meta": a.meta,
+    }
+
+
+def _from_row(row: dict[str, Any]) -> Approval:
+    kind, _, ident = str(row["actor"]).partition(":")
+    request = ActionRequest.model_validate(row["request"])
+    approval = Approval(
+        id=row["id"],
+        actor=Actor(ActorKind(kind), ident),
+        request=request,
+        fingerprint=row["fingerprint"],
+        reason=row["reason"],
+        created_at=float(row["created_at"]),
+        expires_at=float(row["expires_at"]),
+        status=ApprovalStatus(row["status"]),
+        decided_by=row["decided_by"],
+        meta=dict(row["meta"] or {}),
+    )
+    if approval.fingerprint != request.fingerprint():
+        # A stored request that no longer matches its fingerprint cannot authorise anything.
+        approval.status = ApprovalStatus.EXPIRED
+    return approval

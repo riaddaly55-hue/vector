@@ -66,7 +66,7 @@ Kind = Literal[
     "temporary",
 ]
 
-SourceKind = Literal["user_message", "task_result", "reasoning", "plan", "user_api"]
+SourceKind = Literal["user_message", "task_result", "reasoning", "plan", "user_api", "research"]
 
 
 def strictest(*levels: str) -> str:

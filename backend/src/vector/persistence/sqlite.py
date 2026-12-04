@@ -40,6 +40,7 @@ from vector.persistence.models import (
     AgentSettingRow,
     BudgetReservation,
     Change,
+    ContentTaintRow,
     Conversation,
     CoreTaskEvent,
     CoreTaskRecord,
@@ -59,6 +60,15 @@ from vector.persistence.models import (
     Project,
     ReasoningRecord,
     ReasoningStageRow,
+    ResearchCitationRow,
+    ResearchDocumentRow,
+    ResearchEvidenceRow,
+    ResearchItemRow,
+    ResearchProjectRow,
+    ResearchReportRow,
+    ResearchRunRow,
+    ResearchSourceRow,
+    ResearchStageRow,
     RoutingDecisionRecord,
     ToolDefinitionRow,
     ToolEventRow,
@@ -1642,6 +1652,214 @@ class SqliteTools(SqliteAgents):
         )
 
 
+class SqliteResearch(SqliteTools):
+    """Content taint and research records (Day 12)."""
+
+    _JSON = frozenset({"spec", "summary", "error", "output", "body"})
+    _BOOL = frozenset()
+    ITEM_TABLES = frozenset({"research_claim", "research_contradiction", "research_hypothesis"})
+
+    # content taint
+    def add_content_taint(self, row: ContentTaintRow) -> None:
+        self.c.execute(
+            "INSERT OR IGNORE INTO content_taint (scope, ref, kind, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (row.scope, row.ref, row.kind, row.created_at.isoformat()),
+        )
+
+    def content_taints(self, scopes: Sequence[str]) -> Sequence[ContentTaintRow]:
+        if not scopes:
+            return []
+        marks = ", ".join("?" for _ in scopes)
+        return self._all(
+            ContentTaintRow,
+            f"SELECT * FROM content_taint WHERE scope IN ({marks}) ORDER BY created_at",  # noqa: S608
+            tuple(scopes),
+        )
+
+    # generic helpers
+    def _update(self, table: str, key: str, rec: BaseModel) -> None:
+        data = rec.model_dump()
+        ident = data.pop(key)
+        sets = ", ".join(f"{k} = ?" for k in data)
+        self.c.execute(
+            f"UPDATE {table} SET {sets} WHERE {key} = ?",  # noqa: S608
+            (*(_encode(v) for v in data.values()), ident),
+        )
+
+    # projects and runs
+    def insert_research(self, row: ResearchProjectRow) -> None:
+        self._insert("research_project", row)
+
+    def update_research(self, row: ResearchProjectRow) -> None:
+        self._update("research_project", "id", row)
+
+    def get_research(self, research_id: str) -> ResearchProjectRow | None:
+        rows = self._all(
+            ResearchProjectRow, "SELECT * FROM research_project WHERE id = ?", (research_id,)
+        )
+        return rows[0] if rows else None
+
+    def list_research(
+        self, *, project_id: str | None = None, limit: int = 50, offset: int = 0
+    ) -> Sequence[ResearchProjectRow]:
+        if project_id is None:
+            return self._all(
+                ResearchProjectRow,
+                "SELECT * FROM research_project ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                (limit, offset),
+            )
+        return self._all(
+            ResearchProjectRow,
+            "SELECT * FROM research_project WHERE project_id = ?"
+            " ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (project_id, limit, offset),
+        )
+
+    def insert_research_run(self, row: ResearchRunRow) -> None:
+        self._insert("research_run", row)
+
+    def update_research_run(self, row: ResearchRunRow) -> None:
+        self._update("research_run", "id", row)
+
+    def get_research_run(self, run_id: str) -> ResearchRunRow | None:
+        rows = self._all(ResearchRunRow, "SELECT * FROM research_run WHERE id = ?", (run_id,))
+        return rows[0] if rows else None
+
+    def research_runs(
+        self, research_id: str | None = None, *, statuses: Sequence[str] | None = None
+    ) -> Sequence[ResearchRunRow]:
+        where, args = [], []
+        if research_id is not None:
+            where.append("research_id = ?")
+            args.append(research_id)
+        if statuses:
+            where.append(f"status IN ({', '.join('?' for _ in statuses)})")
+            args.extend(statuses)
+        sql = "SELECT * FROM research_run"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        return self._all(ResearchRunRow, sql + " ORDER BY created_at, seq", tuple(args))
+
+    def put_stage(self, row: ResearchStageRow) -> None:
+        self.c.execute(
+            "DELETE FROM research_stage WHERE run_id = ? AND stage = ?", (row.run_id, row.stage)
+        )
+        self._insert("research_stage", row)
+
+    def stages(self, run_id: str) -> Sequence[ResearchStageRow]:
+        return self._all(
+            ResearchStageRow,
+            "SELECT * FROM research_stage WHERE run_id = ? ORDER BY seq",
+            (run_id,),
+        )
+
+    # sources and documents
+    def insert_source(self, row: ResearchSourceRow) -> None:
+        self._insert("research_source", row)
+
+    def update_source(self, row: ResearchSourceRow) -> None:
+        self._update("research_source", "id", row)
+
+    def get_source(self, source_id: str) -> ResearchSourceRow | None:
+        rows = self._all(
+            ResearchSourceRow, "SELECT * FROM research_source WHERE id = ?", (source_id,)
+        )
+        return rows[0] if rows else None
+
+    def find_source(self, research_id: str, kind: str, ref: str) -> ResearchSourceRow | None:
+        rows = self._all(
+            ResearchSourceRow,
+            "SELECT * FROM research_source WHERE research_id = ? AND kind = ? AND ref = ?",
+            (research_id, kind, ref),
+        )
+        return rows[0] if rows else None
+
+    def sources(self, research_ids: Sequence[str]) -> Sequence[ResearchSourceRow]:
+        if not research_ids:
+            return []
+        marks = ", ".join("?" for _ in research_ids)
+        return self._all(
+            ResearchSourceRow,
+            f"SELECT * FROM research_source WHERE research_id IN ({marks})"  # noqa: S608
+            " ORDER BY created_at, id",
+            tuple(research_ids),
+        )
+
+    def put_document(self, row: ResearchDocumentRow) -> None:
+        self.c.execute("DELETE FROM research_document WHERE source_id = ?", (row.source_id,))
+        self._insert("research_document", row)
+
+    def get_document(self, source_id: str) -> ResearchDocumentRow | None:
+        rows = self._all(
+            ResearchDocumentRow, "SELECT * FROM research_document WHERE source_id = ?", (source_id,)
+        )
+        return rows[0] if rows else None
+
+    # evidence, claims, contradictions, hypotheses
+    def insert_evidence(self, row: ResearchEvidenceRow) -> None:
+        self._insert("research_evidence", row)
+
+    def update_evidence(self, row: ResearchEvidenceRow) -> None:
+        self._update("research_evidence", "id", row)
+
+    def get_evidence(self, evidence_id: str) -> ResearchEvidenceRow | None:
+        rows = self._all(
+            ResearchEvidenceRow, "SELECT * FROM research_evidence WHERE id = ?", (evidence_id,)
+        )
+        return rows[0] if rows else None
+
+    def evidence(self, run_id: str) -> Sequence[ResearchEvidenceRow]:
+        return self._all(
+            ResearchEvidenceRow,
+            "SELECT * FROM research_evidence WHERE run_id = ? ORDER BY created_at, id",
+            (run_id,),
+        )
+
+    def insert_item(self, table: str, row: ResearchItemRow) -> None:
+        if table not in self.ITEM_TABLES:
+            raise ValueError(table)
+        self._insert(table, row)
+
+    def items(self, table: str, run_id: str) -> Sequence[ResearchItemRow]:
+        if table not in self.ITEM_TABLES:
+            raise ValueError(table)
+        return self._all(
+            ResearchItemRow,
+            f"SELECT * FROM {table} WHERE run_id = ? ORDER BY created_at, id",  # noqa: S608
+            (run_id,),
+        )
+
+    # citations and reports
+    def put_citation(self, row: ResearchCitationRow) -> ResearchCitationRow:
+        rows = self._all(
+            ResearchCitationRow,
+            "SELECT * FROM research_citation WHERE research_id = ? AND source_id = ?",
+            (row.research_id, row.source_id),
+        )
+        if rows:
+            return rows[0]
+        self._insert("research_citation", row)
+        return row
+
+    def citations(self, research_id: str) -> Sequence[ResearchCitationRow]:
+        return self._all(
+            ResearchCitationRow,
+            "SELECT * FROM research_citation WHERE research_id = ? ORDER BY created_at, label",
+            (research_id,),
+        )
+
+    def put_report(self, row: ResearchReportRow) -> None:
+        self.c.execute("DELETE FROM research_report WHERE run_id = ?", (row.run_id,))
+        self._insert("research_report", row)
+
+    def get_report(self, run_id: str) -> ResearchReportRow | None:
+        rows = self._all(
+            ResearchReportRow, "SELECT * FROM research_report WHERE run_id = ?", (run_id,)
+        )
+        return rows[0] if rows else None
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -1659,6 +1877,7 @@ class SqliteUnitOfWork:
     memory: SqliteMemory = field(init=False)
     agents: SqliteAgents = field(init=False)
     tools: SqliteTools = field(init=False)
+    research: SqliteResearch = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -1667,6 +1886,7 @@ class SqliteUnitOfWork:
         self.memory = SqliteMemory(self.conn)
         self.agents = SqliteAgents(self.conn)
         self.tools = SqliteTools(self.conn)
+        self.research = SqliteResearch(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

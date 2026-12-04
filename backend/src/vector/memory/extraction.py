@@ -596,3 +596,59 @@ def task_outcome_candidates(
             )
         )
     return out
+
+
+def research_candidates(
+    *,
+    question: str,
+    outcome: str,
+    findings: Iterable[str],
+    hypotheses: Iterable[str],
+    privacy: Privacy,
+) -> list[Candidate]:
+    """Episodic record of a research run (a system record of what happened), plus its
+    source-reported findings and its hypotheses as *candidates*: they are external,
+    unverified or speculative and are never turned into active facts automatically."""
+    title = question.strip().replace("\n", " ")[:120]
+    out = [
+        _make(
+            "task_outcome",
+            f"Research '{title}': {outcome}",
+            title,
+            rule="research_outcome",
+            subject=None,
+            value=None,
+            epistemic="system_record",
+            importance=3,
+            privacy=privacy,
+        )
+    ]
+    for f in list(findings)[:3]:
+        out.append(
+            _make(
+                "lesson",
+                f"Source-reported (unverified) finding from research '{title[:60]}': {f[:300]}",
+                f[:MAX_QUOTE],
+                rule="research_finding",
+                subject=None,
+                value=None,
+                epistemic="inference",
+                importance=2,
+                privacy=privacy,
+            )
+        )
+    for h in list(hypotheses)[:3]:
+        out.append(
+            _make(
+                "lesson",
+                f"Hypothesis (not a finding) from research '{title[:60]}': {h[:300]}",
+                h[:MAX_QUOTE],
+                rule="research_hypothesis",
+                subject=None,
+                value=None,
+                epistemic="hypothesis",
+                importance=2,
+                privacy=privacy,
+            )
+        )
+    return out

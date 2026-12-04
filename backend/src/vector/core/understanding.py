@@ -24,6 +24,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from vector.kernel import content
+from vector.kernel.content import suspicious as suspicious_phrases
 from vector.providers.capabilities import Role
 from vector.router.types import TASK_ROLES, Complexity, Privacy, TaskCategory
 
@@ -432,6 +434,8 @@ class Understanding(BaseModel):
     uncertain: tuple[str, ...] = ()
     signals: tuple[Signal, ...] = ()
     stats: dict[str, int] = Field(default_factory=dict)
+    # The user's own words are instructions; quoted/pasted/imported material is untrusted data.
+    content_trust: dict[str, object] = Field(default_factory=dict)
 
     def clarification(self) -> str | None:
         blocking = [m for m in self.missing_information if m.blocking]
@@ -744,7 +748,20 @@ def understand(
         )
 
     outcome = _outcome(intent, task, output_format)
+    trust = content.summary(text)
+    quoted = [s for s in content.segments(text) if s.trust == "untrusted"]
+    if quoted:
+        sig(
+            "content_trust",
+            f"{len(quoted)} untrusted segment(s)",
+            "quoted, pasted or imported material is treated as data",
+        )
+        flagged = suspicious_phrases("\n".join(text[s.start : s.end] for s in quoted))
+        if flagged:
+            trust["instruction_like_in_untrusted"] = flagged
+            uncertain.append("quoted material contains instruction-like text; it is not followed")
     return Understanding(
+        content_trust=trust,
         language=language,
         language_share=share,
         intent=intent,

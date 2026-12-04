@@ -8,6 +8,7 @@ from vector.tools.files import file_tools
 from vector.tools.models import Provenance, ToolDefinition, ToolError
 from vector.tools.net import NetPolicy, WebClient
 from vector.tools.registry import RegistryError, ToolRegistry
+from vector.tools.scholarly import ScholarlyBackend, scholarly_tools
 from vector.tools.service import ToolService
 from vector.tools.summarize import Summarizer
 from vector.tools.web import SearchBackend, web_tools
@@ -15,13 +16,14 @@ from vector.tools.workspace import Workspace
 
 
 def builtin_tools() -> list[Tool]:
-    return [*file_tools(), *web_tools(), *document_tools()]
+    return [*file_tools(), *web_tools(), *document_tools(), *scholarly_tools()]
 
 
 __all__ = [
     "NetPolicy",
     "Provenance",
     "RegistryError",
+    "ScholarlyBackend",
     "SearchBackend",
     "Summarizer",
     "Tool",

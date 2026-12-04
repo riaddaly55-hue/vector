@@ -43,6 +43,7 @@ from vector.core.understanding import (
     understand,
 )
 from vector.core.verification import Check, Verification, digest, summarize, verify_output
+from vector.kernel import content as content_marks
 from vector.kernel.events import EventBus
 from vector.memory import MemoryService, SourceRef
 from vector.persistence.models import (
@@ -1062,7 +1063,7 @@ class CoreEngine:
                 _msg(u, str(exc), str(exc)) + "\n\n" + render(result),
                 {"code": "context_overflow", "cause": "context_exceeded", "message": str(exc)},
             )
-        history = _history_without_objective(bundle.messages, user_msg.content)
+        history = _history_without_objective(bundle.messages, content_marks.mark(user_msg.content))
         manifest = {
             **bundle.manifest,
             "reasoning": {"reasoning_id": rid, "structure_tokens_bound": extra},

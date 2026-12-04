@@ -160,6 +160,13 @@ class Settings(BaseSettings):
     # Optional owner-run SearXNG-compatible endpoint for web.search (free, no key). Its host
     # is the only private/loopback host the web tools may reach.
     search_backend_url: str | None = None
+    # Free, key-less scholarly APIs the owner allows (subset of: openalex, arxiv). Empty by
+    # default: no scholarly provider is contacted unless listed here.
+    scholarly_providers: list[Literal["openalex", "arxiv"]] = Field(default_factory=list)
+
+    # Research Engine (Phase 08). Starting research runs tool proposals and (in model mode)
+    # model calls, so the observe-only preview profile turns it off; reading stays available.
+    research_enabled: bool = True
     core_max_output_tokens: int = Field(default=1024, ge=1, le=200_000)
     core_stream_idle_timeout_s: float = Field(default=60.0, ge=1.0, le=900.0)
     core_task_timeout_s: float = Field(default=300.0, ge=5.0, le=3600.0)

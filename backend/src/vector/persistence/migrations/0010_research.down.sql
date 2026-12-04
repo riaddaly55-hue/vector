@@ -1,0 +1,12 @@
+DROP TABLE IF EXISTS research_report;
+DROP TABLE IF EXISTS research_citation;
+DROP TABLE IF EXISTS research_hypothesis;
+DROP TABLE IF EXISTS research_contradiction;
+DROP TABLE IF EXISTS research_claim;
+DROP TABLE IF EXISTS research_evidence;
+DROP TABLE IF EXISTS research_document;
+DROP TABLE IF EXISTS research_source;
+DROP TABLE IF EXISTS research_stage;
+DROP TABLE IF EXISTS research_run;
+DROP TABLE IF EXISTS research_project;
+DROP TABLE IF EXISTS content_taint;

@@ -30,7 +30,12 @@ from vector.guardian import Guardian
 from vector.guardian.errors import ApprovalRequired, PermissionDenied
 from vector.guardian.guardian import ApprovalStatus
 from vector.guardian.models import ActionRequest, Actor, ActorKind, CapabilityRequest, Risk
-from vector.persistence.models import ToolEventRow, ToolExecutionRecord, ToolTaintRow
+from vector.persistence.models import (
+    ContentTaintRow,
+    ToolEventRow,
+    ToolExecutionRecord,
+    ToolTaintRow,
+)
 from vector.persistence.ports import Store
 from vector.tools.base import Tool, ToolContext
 from vector.tools.models import TERMINAL, Provenance, ToolError, args_digest, canonical
@@ -105,6 +110,7 @@ class ToolService:
             workspace=b.workspace,
             web=b.web,
             search=b.search,
+            scholarly=b.scholarly,
             summarizer=b.summarizer,
             actor=actor,
             execution_id=execution_id,
@@ -291,6 +297,8 @@ class ToolService:
         with self.store.read() as uow:
             for t in uow.tools.taints(scopes_of(origin)):
                 sources.append({"scope": t.scope, "execution_id": t.execution_id})
+            for c in uow.research.content_taints(scopes_of(origin)):
+                sources.append({"scope": c.scope, "content": c.ref, "kind": c.kind})
             for ref in derived_from or []:
                 prior = uow.tools.get_execution(ref)
                 if prior is None:
@@ -605,10 +613,19 @@ class ToolService:
             ("cancelled", {"by": by}),
         )
 
+    def mark_untrusted(self, scope: str, ref: str, kind: str) -> None:
+        """Record that untrusted material without a tool execution (quoted or pasted text,
+        an uploaded document) entered ``scope``; later proposals from it are tainted."""
+        with self.store.transaction() as uow:
+            uow.research.add_content_taint(
+                ContentTaintRow(scope=scope, ref=ref[:300], kind=kind, created_at=self._clock())
+            )
+
     def recover(self) -> dict[str, int]:
-        """At startup: running executions were interrupted; approvals live in memory, so
-        executions waiting for one cannot continue and are marked expired."""
-        counts = {"interrupted": 0, "expired": 0}
+        """At startup: running executions were interrupted. Executions waiting for approval
+        keep waiting when their Guardian approval survived the restart (approvals are durable)
+        and is still pending or approved; otherwise they are marked expired."""
+        counts = {"interrupted": 0, "expired": 0, "awaiting_approval": 0}
         with self.store.read() as uow:
             stale = list(
                 uow.tools.executions(
@@ -616,22 +633,22 @@ class ToolService:
                 )
             )
         for rec in stale:
+            if rec.status == "awaiting_approval" and rec.approval_id:
+                approval = self.guardian.get_approval(rec.approval_id)
+                if approval is not None and approval.status.value in ("pending", "approved"):
+                    counts["awaiting_approval"] += 1
+                    continue
             new = "interrupted" if rec.status == "running" else "expired"
             counts[new] += 1
+            message = "the server restarted"
+            if new == "expired":
+                message += "; the approval expired or was not created"
             self._save(
                 rec.model_copy(
                     update={
                         "status": new,
                         "finished_at": self._clock(),
-                        "error": {
-                            "code": new,
-                            "message": "the server restarted"
-                            + (
-                                ""
-                                if new == "interrupted"
-                                else "; approvals do not survive a restart"
-                            ),
-                        },
+                        "error": {"code": new, "message": message},
                     }
                 ),
                 (new, {"reason": "restart"}),

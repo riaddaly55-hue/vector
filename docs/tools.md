@@ -60,7 +60,9 @@ and its own health check passes.
 | `web.extract` | implemented | net.fetch R2 | selected fields: title, description, headings, links, text |
 | `web.summarize` | partial | net.fetch R2 (+ model.invoke) | extractive by default; `mode=model` only through the Router |
 | `web.search` | partial | net.fetch R2 | needs an owner-configured SearXNG URL (`search_backend_url`); otherwise unavailable |
-| `document.extract` | partial | fs.read R0 | TXT, Markdown, CSV, DOCX complete or partial; PDF always partial |
+| `web.search_scholarly` | partial | net.fetch R2 | Day 12. OpenAlex or arXiv (free, key-less); only providers the owner lists in `scholarly_providers` (empty by default), otherwise unavailable |
+| `web.read_document` | implemented | net.fetch R2 | Day 12. Retrieves a PDF, DOCX, TXT, Markdown or CSV by URL (≤ 10 MiB) and extracts it with the document extractor |
+| `document.extract` | partial | fs.read R0 | TXT, Markdown, CSV, DOCX, PDF: complete, partial or failed as measured |
 | `document.summarize` | partial | fs.read R0 | extractive, labelled with the extraction status |
 
 ## File security
@@ -113,7 +115,7 @@ and its own health check passes.
 | Markdown | full text; `#` headings become sections | complete / partial |
 | CSV | header, row and column counts, 20-row sample | complete only when every row is in the sample |
 | DOCX | paragraph text, heading/Title styles as sections, core properties | complete; warnings for images and tables |
-| PDF | minimal parser: literal text strings in uncompressed and Flate streams, page count, Info title | always **partial**; failed when encrypted or no text was found |
+| PDF | Day 12 bounded parser (`tools/pdf.py`): indirect objects and compressed object streams, page tree with inherited resources, Flate streams, literal and hex strings, ToUnicode CMaps (bfchar/bfrange), Tj/TJ/'/" operators, per-page sections and page offsets, Info metadata | **complete** only when every page yielded text and nothing was undecoded, skipped or over budget; otherwise **partial** (with the reason) or **failed** (encrypted, no text: scans need OCR, which is not available) |
 
 Bounds: 10 MiB file, 40 MiB total decompression, 2000 zip entries or PDF streams. XML with
 `DOCTYPE`/`ENTITY` is refused. A document is never described as fully analysed when the
@@ -139,6 +141,24 @@ Every tool output is untrusted. The service, not the caller, does this:
    an instruction; the fence marker cannot be forged from inside the content. Agent findings
    built from tool results carry the epistemic label `external_untrusted`.
 
+### Other input channels (Day 12)
+
+Tool outputs are not the only external content. Since Day 12:
+
+* **Chat input** is segmented by `kernel/content.py`. The user's own words stay trusted
+  instructions; material the message *carries* is untrusted data: fenced blocks (pasted),
+  `<document|quote|pasted|email|webpage>` tags (imported or quoted), `>` block quotes and
+  quotations of 160 characters or more. Short quoted phrases ("find papers on
+  \"solid-state batteries\"") are not treated as external. Core marks those segments
+  (`<<<QUOTED CONTENT kind=… container=…>>>`) before the text reaches a model, the context
+  manifest lists them, and understanding records instruction-like text found inside them
+  as data (`instruction_like_in_untrusted`).
+* An agent run whose objective carries such material taints its run scope (`user_quoted`),
+  so later tool proposals in that run need approval under `tainted_action`.
+* **Research uploads** and quoted material in a research question taint the research scope
+  (`uploaded_document`, `user_quoted`) through `ToolService.mark_untrusted`; the taint is
+  stored in `content_taint` and honoured by the same rule.
+
 ## Guardian pipeline
 
 ```
@@ -157,7 +177,11 @@ proposal → schema validation → scope (paths/hosts) → Guardian.authorize
   `scope_changed`), then calls `Guardian.permit`, which consumes the approval.
 * Agents start at autonomy L1: R0 reads run, R1 writes run unless tainted, R2 network reads
   need the user's approval. The evolution engine is refused outright.
-* Approvals are kept in memory: after a restart pending executions become `expired`.
+* Approvals are durable (Day 12): Guardian stores every approval transition in the
+  `guardian_approval` table of the audit database. After a restart a pending or approved
+  approval is still valid until its expiry, so an execution waiting for it stays
+  `awaiting_approval` and can be executed once approved. Expired approvals expire the
+  execution; a stored approval whose fingerprint no longer matches is marked expired.
 * Every proposal, decision, approval, refusal and execution is audited with ids and digests
   only, never with file contents, arguments or fetched text.
 
@@ -167,7 +191,8 @@ States: `proposed`, `awaiting_approval`, `running`, `completed`, `failed`, `refu
 `timed_out`, `cancelled`, `expired`, `interrupted`. At most 2 concurrent calls (cap 4),
 per-tool timeout, output size limit, cancellation by the user, idempotency keys
 (same key with different arguments: 409), maximum RSS sampled before and after each call.
-At startup, `running` records become `interrupted` and pending ones `expired`.
+At startup, `running` records become `interrupted`; waiting records keep waiting while their
+approval is pending or approved, and become `expired` otherwise.
 
 ## Agents
 
@@ -212,12 +237,15 @@ available. There is no endpoint that runs a tool outside the pipeline.
 
 ## Limitations
 
-* `web.search` needs a self-hosted SearXNG instance; none is bundled, so it is unavailable by
-  default. No paid search API is used.
-* The PDF parser is minimal: no font encodings, CMaps, hex strings, images or OCR; results
-  are always partial. DOCX tables and images are not extracted.
+* General web search (`web.search`) still needs a self-hosted SearXNG instance; none is
+  bundled, so it is unavailable by default. Day 12 added free, key-less scholarly search
+  (OpenAlex, arXiv) as an opt-in alternative for research; it is off until the owner lists
+  the providers. No paid search API is used. Neither has been called against the real
+  services: tests use a local mock server.
+* PDF: no OCR, no images, no simple-font `/Differences` encodings or Type3 fonts, no
+  layout reconstruction (text order follows content streams). Such files are reported
+  partial or failed, never complete. DOCX tables and images are not extracted.
 * Web tools connect directly and do not support an HTTP proxy.
-* Approvals do not survive a restart.
 * Model summaries need a routable model; none is configured, so `mode=model` fails with
   `no_model`. Tests use mock providers only.
 * Nothing has been measured on the reference Chromebook.

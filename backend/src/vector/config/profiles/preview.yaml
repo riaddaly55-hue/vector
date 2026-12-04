@@ -7,3 +7,4 @@ admin_actions_enabled: false
 chat_enabled: false  # chat invokes models (possible cost); not exposed in a preview
 max_heavy_jobs: 1
 tools_enabled: false  # tools act on files and the network; not exposed in a preview
+research_enabled: false  # research proposes network reads and may call models

@@ -254,7 +254,7 @@ def echo_tool(tool_id: str = "test.echo", **kw: Any) -> Tool:
 
 def test_registry_validation_versions_and_health(env: Env) -> None:
     reg = env.registry
-    assert len(reg.list()) == 12
+    assert len(reg.list()) == 14
     assert {t.definition.category for t in reg.list()} == {"file", "web", "document"}
     with pytest.raises(RegistryError) as dup:
         reg.register(builtin_tools()[0])
@@ -286,6 +286,7 @@ def test_registry_validation_versions_and_health(env: Env) -> None:
         "web.extract",
         "web.read",
         "web.search",
+        "web.search_scholarly",
         "web.summarize",
     ]
     assert discover_ids(reg, capability="fs.write") == ["file.create_directory", "file.write"]
@@ -903,16 +904,73 @@ def test_persistence_and_recovery_after_restart(tmp_path: Path, server: int) -> 
     view = e.svc.view(done.id)
     e.db.close()
 
-    e2 = make_env(
-        tmp_path, guardian=Guardian(AuditLog(tmp_path / "audit2.db"), EventBus(), [tmp_path / "ws"])
-    )
-    assert e2.svc.recover() == {"interrupted": 1, "expired": 1}
+    e.guardian.audit.close()
+
+    # restart: same database and the same Guardian file (approvals are durable)
+    e2 = make_env(tmp_path)
+    assert e2.svc.recover() == {"interrupted": 1, "expired": 0, "awaiting_approval": 1}
     assert e2.svc.view(done.id)["result"] == view["result"]
     assert e2.svc.get_record("stuck-1").status == "interrupted"
-    assert e2.svc.get_record(waiting.id).status == "expired"
+    assert e2.svc.get_record(waiting.id).status == "awaiting_approval"
+    assert [a.id for a in e2.guardian.pending()] == [waiting.approval_id]
     assert [v.version for v in e2.registry.versions("file.read")] == ["0.1.0"]
     assert e2.svc.view(done.id)["events"][0]["kind"] == "proposed"
+    # the approval granted after the restart still binds to the exact call, and runs once
+    finished = e2.approve(e2.svc.get_record(waiting.id))
+    assert finished.status == "completed"
+    assert e2.guardian.get_approval(waiting.approval_id).status.value == "used"
     e2.db.close()
+    e2.guardian.audit.close()
+
+    # a third start with a fresh Guardian file (approvals lost): nothing can run unapproved
+    e3 = make_env(
+        tmp_path, guardian=Guardian(AuditLog(tmp_path / "other.db"), EventBus(), [tmp_path / "ws"])
+    )
+    third = e3.run("web.read", {"url": f"http://public.test:{server}/plain?x=1"})
+    e3.db.close()
+    e4 = make_env(
+        tmp_path, guardian=Guardian(AuditLog(tmp_path / "fresh.db"), EventBus(), [tmp_path / "ws"])
+    )
+    assert e4.svc.recover()["expired"] == 1
+    assert e4.svc.get_record(third.id).status == "expired"
+    e4.db.close()
+
+
+def test_guardian_approvals_survive_restart_and_expire(tmp_path: Path) -> None:
+    from vector.guardian import ActionRequest, CapabilityRequest
+
+    now = [1000.0]
+    g = Guardian(
+        AuditLog(tmp_path / "g.db"),
+        EventBus(),
+        [tmp_path],
+        approval_ttl_seconds=60,
+        clock=lambda: now[0],
+    )
+    req = ActionRequest(tool="t", capabilities=(CapabilityRequest(name="net.fetch"),), summary="x")
+    agent = Actor(ActorKind.AGENT, "research")
+    d1 = g.authorize(agent, req)
+    d2 = g.authorize(agent, req.model_copy(update={"summary": "y"}))
+    g.resolve(d1.approval_id, True, by=USER)
+    g.audit.close()
+    g2 = Guardian(
+        AuditLog(tmp_path / "g.db"),
+        EventBus(),
+        [tmp_path],
+        approval_ttl_seconds=60,
+        clock=lambda: now[0],
+    )
+    assert g2.get_approval(d1.approval_id).status.value == "approved"
+    assert [a.id for a in g2.pending()] == [d2.approval_id]
+    g2.permit(agent, req, approval_id=d1.approval_id)  # works after restart, once
+    with pytest.raises(PermissionDenied):
+        g2.permit(agent, req, approval_id=d1.approval_id)
+    now[0] += 61  # expiry survives too: the original deadline applies
+    assert g2.pending() == []
+    g2.audit.close()
+    g3 = Guardian(AuditLog(tmp_path / "g.db"), EventBus(), [tmp_path], clock=lambda: now[0])
+    assert g3.get_approval(d2.approval_id).status.value == "expired"
+    assert g3.audit.verify().ok
 
 
 # ---- agent network integration (acceptance flow) ----------------------------------------
@@ -1037,7 +1095,7 @@ def test_agent_proposal_of_unoffered_tool_is_rejected(tmp_path: Path) -> None:
 def test_tool_api(client: TestClient, auth: dict[str, str], ctx: AppContext) -> None:
     assert client.get("/api/v1/tools").status_code == 401
     listed = client.get("/api/v1/tools", headers=auth).json()
-    assert len(listed["items"]) == 12 and listed["execution_enabled"] is True
+    assert len(listed["items"]) == 14 and listed["execution_enabled"] is True
     one = client.get("/api/v1/tools/file.read", headers=auth).json()
     assert one["versions"][0]["version"] == "0.1.0" and one["health"]["operational"]
     assert client.get("/api/v1/tools/nope.nope", headers=auth).status_code == 404
