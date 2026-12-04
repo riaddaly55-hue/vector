@@ -3,3 +3,4 @@
 environment: development
 max_heavy_jobs: 1
 log_json: false
+compute_profile: low_memory  # smaller computation limits for 4 GB RAM

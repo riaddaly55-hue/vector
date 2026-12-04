@@ -58,6 +58,7 @@ Epistemic = Literal[
     "hypothesis",
     "mock",  # deterministic test double
     "external_untrusted",  # retrieved by a tool (web page, document, file): data, unverified
+    "computed",  # result of a structured computation tool; verified only as its record states
 ]
 Confidence = Literal["low", "medium", "high", "unknown"]
 SourceKind = Literal["objective", "memory", "agent_result", "reasoning", "plan", "model", "tool"]

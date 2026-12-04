@@ -242,8 +242,14 @@ capabilities:
 - id: scicomp.engine
   name: Scientific computing engine
   phase: 9
-  maturity: M1
-  notes: Day 15
+  maturity: M2
+  notes: Day 13 (docs/scientific.md). V0 - structured operations only (symbolic algebra,
+    solving, calculus and exact matrices with SymPy; numerical methods with NumPy/SciPy;
+    statistics on the standard library; units with Pint), all optional extras, run in a
+    resource-limited worker process and exposed as Guardian-gated math.* and science.* tools.
+    Results carry a verification status from checks that actually ran. Arbitrary code
+    execution is not offered. No scientific simulation. Offline-tested; not measured on the
+    reference device.
 - id: simulation.engine
   name: Simulation engine
   phase: 10

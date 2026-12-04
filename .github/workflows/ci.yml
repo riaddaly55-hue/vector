@@ -39,6 +39,26 @@ jobs:
       - name: Tests
         run: uv run pytest --cov --cov-report=term-missing:skip-covered
 
+  scientific:
+    # The backend job above is the base install (no optional scientific packages); this job
+    # installs the pinned optional groups and runs the computation tests with them.
+    name: Backend scientific extras (Python 3.12)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install (with sympy, numpy, scipy, pint)
+        run: uv sync --python 3.12 --locked --extra scientific
+      - name: Type check
+        run: uv run mypy
+      - name: Scientific tests
+        run: uv run pytest tests/test_scientific.py -v
+
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
@@ -70,7 +90,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Python dependency audit
         working-directory: backend
-        run: uv export --locked --no-dev --no-hashes --no-emit-project -o /tmp/req.txt && uvx pip-audit -r /tmp/req.txt
+        run: uv export --locked --no-dev --all-extras --no-hashes --no-emit-project -o /tmp/req.txt && uvx pip-audit -r /tmp/req.txt
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: frontend/package.json

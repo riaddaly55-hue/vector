@@ -29,6 +29,7 @@ class ToolContext:
     search: Any = None  # vector.tools.web.SearchBackend | None
     scholarly: Any = None  # dict[str, vector.tools.scholarly.ScholarlyBackend] | None
     summarizer: Any = None  # vector.tools.summarize.Summarizer
+    compute: Any = None  # vector.tools.science.ComputeService | None
     actor: str = "user:owner"
     execution_id: str = ""
     cancel: asyncio.Event = field(default_factory=asyncio.Event)

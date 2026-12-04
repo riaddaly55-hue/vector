@@ -699,3 +699,20 @@ class ResearchReportRow(_Record):
     body: dict[str, Any] = Field(default_factory=dict)
     markdown: str
     created_at: datetime
+
+
+# ---- Day 13: scientific computing ----------------------------------------------------------
+
+
+class ComputationRow(_Record):
+    id: str
+    operation: str
+    status: str
+    verification_status: str
+    request_digest: str
+    execution_id: str | None = None
+    actor: str
+    research_id: str | None = None
+    record: dict[str, Any] = Field(default_factory=dict)
+    context: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

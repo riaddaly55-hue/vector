@@ -297,6 +297,10 @@ class ResearchEngine:
                 ],
                 "sources": [s.model_dump(mode="json") for s in uow.research.sources([r.id])],
                 "citations": [c.model_dump(mode="json") for c in uow.research.citations(r.id)],
+                "calculations": [
+                    reporting.calculation(c.record, c.context)
+                    for c in uow.scientific.computations(research_id=r.id, limit=100)
+                ],
             }
 
     def get_run(self, run_id: str) -> dict[str, Any]:
@@ -322,6 +326,85 @@ class ResearchEngine:
                 ],
                 "report": rep.model_dump(mode="json") if rep else None,
             }
+
+    # ---- calculations (Day 13) -----------------------------------------------------------
+
+    async def compute(
+        self,
+        research_id: str,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        actor: str,
+        purpose: str,
+        inputs_from: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Run a ``math.*``/``science.*`` tool for this research and link the computation.
+
+        The call goes through the tool service, so Guardian decides it like any other tool
+        call. ``inputs_from`` names the evidence items the inputs were taken from; without it
+        the inputs are recorded as user-provided. A calculation is kept apart from evidence,
+        findings and hypotheses: it checks a calculation on stated inputs and cannot establish
+        that those inputs are true.
+        """
+        self._user(actor)
+        if self.tools is None:
+            raise ResearchError("unavailable", "the tool service is not configured", 503)
+        if not tool_id.startswith(("math.", "science.")):
+            raise ResearchError("invalid", "only math.* and science.* tools can be linked")
+        purpose = purpose.strip()[:300]
+        if not purpose:
+            raise ResearchError("invalid", "state the purpose of the calculation")
+        inputs = list(dict.fromkeys(inputs_from or []))[:50]
+        with self.store.read() as uow:
+            if uow.research.get_research(research_id) is None:
+                raise ResearchError("not_found", "research not found", 404)
+            known = {
+                e.id
+                for run in uow.research.research_runs(research_id)
+                for e in uow.research.evidence(run.id)
+            }
+        unknown = [i for i in inputs if i not in known]
+        if unknown:
+            raise ResearchError("invalid", f"not evidence of this research: {unknown[:5]}")
+        rec = await self.tools.submit(
+            tool_id,
+            arguments,
+            actor=actor,
+            origin={"research_id": research_id, "purpose": purpose},
+        )
+        out = (rec.result or {}).get("output") or {}
+        cid = out.get("computation_id") or (rec.error or {}).get("computation_id")
+        if cid:
+            context = {
+                "purpose": purpose,
+                "inputs": {"evidence_ids": inputs} if inputs else "user_provided",
+                "execution_id": rec.id,
+                "linked_by": actor,
+                "linked_at": self._clock().isoformat(),
+            }
+            with self.store.transaction() as uow:
+                uow.scientific.update_computation_context(
+                    str(cid), research_id=research_id, context=context
+                )
+        return {
+            "execution": {
+                "id": rec.id,
+                "status": rec.status,
+                "approval_id": rec.approval_id,
+                "error": rec.error or None,
+            },
+            "computation_id": cid,
+            "calculation": next(
+                (c for c in self.calculations(research_id) if c["computation_id"] == cid), None
+            ),
+        }
+
+    def calculations(self, research_id: str) -> list[dict[str, Any]]:
+        """The computations linked to this research, newest first, in report form."""
+        with self.store.read() as uow:
+            rows = uow.scientific.computations(research_id=research_id, limit=100)
+        return [reporting.calculation(r.record, r.context) for r in rows]
 
     def source(self, source_id: str) -> dict[str, Any]:
         with self.store.read() as uow:
@@ -889,6 +972,7 @@ class ResearchEngine:
             coverage=coverage,
             interpretation=interpretation,
             agent_review=review,
+            calculations=self.calculations(research.id),
         )
         st["report"] = self._stage(
             run,

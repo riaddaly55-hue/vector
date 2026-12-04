@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from vector.persistence.models import ResearchDocumentRow, ResearchSourceRow
@@ -134,6 +135,38 @@ def status_layers(
     }
 
 
+CALCULATION_NOTE = (
+    "A computation cannot independently establish the truth of its input assumptions: these "
+    "results check arithmetic, algebra or units on the stated inputs only. They are not "
+    "evidence and not findings."
+)
+
+
+def calculation(record: dict[str, Any], context: dict[str, Any] | None) -> dict[str, Any]:
+    """A linked computation record in report form (no recomputation, nothing upgraded)."""
+    ctx = context or {}
+    v = record.get("verification") or {}
+    return {
+        "computation_id": record.get("id"),
+        "operation": record.get("operation"),
+        "status": record.get("status"),
+        "verification_status": v.get("status", "computed"),
+        "verification_summary": v.get("summary", ""),
+        "result": record.get("output"),
+        "units": record.get("output_units"),
+        "method": record.get("method", ""),
+        "assumptions": record.get("assumptions", []),
+        "warnings": record.get("warnings", []),
+        "limitations": record.get("limitations", []),
+        "errors": record.get("errors", []),
+        "purpose": ctx.get("purpose", ""),
+        "inputs": ctx.get("inputs", "user_provided"),
+        "execution_id": ctx.get("execution_id"),
+        "request_digest": (record.get("reproducibility") or {}).get("request_digest"),
+        "created_at": record.get("created_at"),
+    }
+
+
 def build(
     spec: ResearchSpec,
     *,
@@ -150,6 +183,7 @@ def build(
     coverage: dict[str, Any],
     interpretation: dict[str, Any] | None,
     agent_review: dict[str, Any] | None,
+    calculations: list[dict[str, Any]] | None = None,
 ) -> Report:
     ev = {e.id: e for e in evidence}
     findings = []
@@ -263,6 +297,11 @@ def build(
         "relevance is rated by term rules (see research.relevance); it is not a judgement of "
         "scientific quality or truth"
     )
+    if calculations:
+        limitations.append(
+            f"{len(calculations)} linked calculation(s) check computations on stated inputs; "
+            "they do not establish that those inputs are true"
+        )
     title = f"Research report: {spec.question[:120]}"
     if not complete:
         title += " (incomplete)"
@@ -307,6 +346,7 @@ def build(
         },
         model_interpretation=interpretation,
         agent_review=agent_review,
+        calculations=calculations or [],
         notice=NOTICE,
     )
 
@@ -457,6 +497,30 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
         )
     lines += ["", "## Research gaps", ""]
     lines += [f"- {g['kind']}: {g['description']} -> {g['follow_up']}" for g in r.research_gaps]
+    if r.calculations:
+        lines += ["", "## Calculations", "", f"> {CALCULATION_NOTE}", ""]
+        for c in r.calculations:
+            inputs = c["inputs"]
+            src = (
+                "evidence " + ", ".join(i[:8] for i in inputs.get("evidence_ids", []))
+                if isinstance(inputs, dict)
+                else "user-provided inputs"
+            )
+            res = json.dumps(c["result"], ensure_ascii=False, default=str)
+            res = res if len(res) <= 300 else res[:299] + "…"
+            lines.append(
+                f"- {c['operation']} ({c['status']}; verification: "
+                f"{str(c['verification_status']).replace('_', ' ')}): {c['purpose']}"
+            )
+            if c["status"] == "completed":
+                lines.append(f"  - result: {res}" + (f" [{c['units']}]" if c["units"] else ""))
+            else:
+                err = (c["errors"] or [{}])[0]
+                lines.append(f"  - no result: {err.get('code', 'failed')}")
+            lines.append(f"  - inputs: {src}; computation {str(c['computation_id'])[:12]}")
+            for key in ("assumptions", "warnings"):
+                if c[key]:
+                    lines.append(f"  - {key}: " + "; ".join(map(str, c[key]))[:400])
     lines += ["", "## Hypotheses", ""]
     if not r.hypotheses:
         lines.append("None: no hypothesis was justified by the collected evidence.")

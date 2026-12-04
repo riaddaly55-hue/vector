@@ -64,6 +64,7 @@ and its own health check passes.
 | `web.read_document` | implemented | net.fetch R2 | Day 12. Retrieves a PDF, DOCX, TXT, Markdown or CSV by URL (≤ 10 MiB) and extracts it with the document extractor |
 | `document.extract` | partial | fs.read R0 | TXT, Markdown, CSV, DOCX, PDF: complete, partial or failed as measured |
 | `document.summarize` | partial | fs.read R0 | extractive, labelled with the extraction status |
+| `math.*` (9 tools), `science.*` (5 tools) | implemented (Day 13) | compute.structured R0 | structured computations in a resource-limited worker; see [scientific.md](scientific.md). Grant no file, network or process capability |
 
 ## File security
 
@@ -266,6 +267,13 @@ approval is pending or approved, and become `expired` otherwise.
   user approves and executes, `POST /agents/runs/{run}/tool-results/{execution}` delivers the
   result to a follow-up assignment of the same agent and verification runs again. Superseded
   assignments are listed in the report.
+
+* Day 13: the mathematics, scientific, data-analysis agents are offered the computation
+  tools. When an assignment is offered a `math.*`/`science.*` tool and its objective parses
+  into a valid structured request (English or Arabic), the agent proposes it; the result
+  becomes a finding with epistemic `computed` that names the computation id and its
+  verification status. The verification agent flags computed results whose status is
+  `computed` or `not_verified` (verdict `needs_review`).
 
 ## Persistence (migration 0009)
 

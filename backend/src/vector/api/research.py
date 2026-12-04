@@ -7,7 +7,8 @@ documents.
 Changes (off when ``research_enabled`` is false): start research, continue it (a new run with
 the same specification), upload a document (stored as untrusted), resolve the research's
 pending network retrievals (Guardian ``resolve`` as the user, then the tool service runs the
-approved execution through its full pipeline), and record the user's verdict on evidence.
+approved execution through its full pipeline), record the user's verdict on evidence, and run a
+``math.*``/``science.*`` tool for the research (a linked calculation, never evidence).
 Resolving approvals additionally needs ``admin_actions_enabled``, like Guardian's endpoint.
 """
 
@@ -59,6 +60,13 @@ class UploadBody(_Body):
 class ApprovalsBody(_Body):
     approve: list[str] = Field(default_factory=list, max_length=50)
     deny: list[str] = Field(default_factory=list, max_length=50)
+
+
+class ComputeBody(_Body):
+    tool_id: str = Field(min_length=1, max_length=64, pattern=r"^(math|science)\.[a-z_]+$")
+    arguments: dict[str, Any]
+    purpose: str = Field(min_length=1, max_length=300)
+    inputs_from: list[str] = Field(default_factory=list, max_length=50)
 
 
 class EvidenceBody(_Body):
@@ -190,6 +198,31 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             "research.continue",
             "ok",
             {"research_id": research_id, "run_id": out["run"]["id"]},
+        )
+        return out
+
+    @router.post("/{research_id}/computations")
+    async def compute(c: Ctx, research_id: str, body: ComputeBody) -> dict[str, Any]:
+        """Run a math.*/science.* tool for this research (through the tool service, so
+        Guardian decides it) and link the computation as a calculation, kept apart from
+        evidence and findings."""
+        require_enabled(c)
+        try:
+            out = await eng(c).compute(
+                research_id,
+                body.tool_id,
+                body.arguments,
+                actor=ACTOR,
+                purpose=body.purpose,
+                inputs_from=body.inputs_from,
+            )
+        except (ResearchError, ToolError) as exc:
+            raise fail(c, "research.compute", exc, research_id=research_id) from exc
+        c.guardian.audit.append(
+            ACTOR,
+            "research.compute",
+            out["execution"]["status"],
+            {"research_id": research_id, "computation_id": out["computation_id"]},
         )
         return out
 

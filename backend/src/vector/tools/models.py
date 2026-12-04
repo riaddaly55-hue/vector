@@ -9,8 +9,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ToolCategory = Literal["file", "web", "document"]
-SideEffect = Literal["none", "local_write", "network_read"]
+ToolCategory = Literal["file", "web", "document", "math", "science"]
+SideEffect = Literal["none", "local_write", "network_read", "compute"]
 ImplStatus = Literal["implemented", "partial", "planned"]
 Trust = Literal["untrusted"]  # V0: every tool output is untrusted data, without exception
 ExecStatus = Literal[

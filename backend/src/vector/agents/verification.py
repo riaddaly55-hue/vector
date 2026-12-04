@@ -5,17 +5,22 @@ evidence, agreement between agents on the same topic, stated numeric constraints
 missing assignments. Verdict:
 * ``rejected`` - a contradiction between agents, a constraint violation, or a required
   output missing because an assignment failed;
-* ``needs_review`` - unsupported claims, partial results or open questions;
+* ``needs_review`` - unsupported claims, partial results, open questions, or a result that
+  relies on a computation whose record is not verified (status ``computed`` or
+  ``not_verified``);
 * ``accepted`` - none of the above (which still does not mean the content is correct).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 
 from vector.agents import analysis
 from vector.agents.behaviours import _B, RunContext
 from vector.agents.protocol import AgentResult, Assignment, Evidence
+
+_COMPUTED = re.compile(r"verification: ([a-z_]+)\)")
 
 
 def verify(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -> AgentResult:
@@ -67,6 +72,19 @@ def verify(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -> Age
             )
         )
         review = True
+    for aid, r in targets.items():
+        for f in r.findings:
+            m = _COMPUTED.search(f.statement) if f.epistemic == "computed" else None
+            if m and m.group(1) in ("computed", "not_verified"):
+                issues.append(
+                    (
+                        f"{r.agent_id} relies on a computation that is not verified "
+                        f"({m.group(1).replace('_', ' ')}).",
+                        "computation",
+                        (Evidence(source_kind="agent_result", ref=aid, quote=f.id),),
+                    )
+                )
+                review = True
     constraints = ctx.reasoning.problem.constraints if ctx.reasoning is not None else []
     for v in analysis.constraint_violations(targets, constraints):
         issues.append(

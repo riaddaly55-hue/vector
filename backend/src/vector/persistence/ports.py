@@ -22,6 +22,7 @@ from vector.persistence.models import (
     AgentSettingRow,
     BudgetReservation,
     Change,
+    ComputationRow,
     ContentTaintRow,
     Conversation,
     CoreTaskEvent,
@@ -282,6 +283,23 @@ class ResearchRepository(Protocol):
     def get_report(self, run_id: str) -> ResearchReportRow | None: ...
 
 
+class ScientificRepository(Protocol):
+    def insert_computation(self, row: ComputationRow) -> None: ...
+    def update_computation_context(
+        self, computation_id: str, *, research_id: str | None, context: dict[str, Any]
+    ) -> None: ...
+    def get_computation(self, computation_id: str) -> ComputationRow | None: ...
+    def computations(
+        self,
+        *,
+        execution_id: str | None = None,
+        research_id: str | None = None,
+        operation: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Sequence[ComputationRow]: ...
+
+
 class AgentRepository(Protocol):
     def put_definition(self, row: AgentDefinitionRow) -> bool: ...
     def definition(self, agent_id: str, version: str) -> AgentDefinitionRow | None: ...
@@ -342,6 +360,9 @@ class UnitOfWork(Protocol):
 
     @property
     def research(self) -> ResearchRepository: ...
+
+    @property
+    def scientific(self) -> ScientificRepository: ...
 
 
 class Store(Protocol):

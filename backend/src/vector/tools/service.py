@@ -112,6 +112,7 @@ class ToolService:
             search=b.search,
             scholarly=b.scholarly,
             summarizer=b.summarizer,
+            compute=b.compute,
             actor=actor,
             execution_id=execution_id,
             cancel=self._cancels.setdefault(execution_id, asyncio.Event())
@@ -706,6 +707,11 @@ class ToolService:
             "suspicious_instructions": (rec.result or {}).get("suspicious_instructions", []),
             "error": rec.error or None,
         }
+        verification = out.get("verification") if isinstance(out, dict) else None
+        if isinstance(verification, dict) and "status" in verification:
+            # computation tools: the verification status of the result travels with it
+            item["verification_status"] = verification["status"]
+            item["computation_id"] = out.get("computation_id")
         if rec.status == "completed" and prov:
             item["content"] = wrap(text, Provenance.model_validate(prov), limit=3000)
         return item

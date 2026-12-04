@@ -6,7 +6,14 @@ Deterministic proposal rules (only tools offered in the assignment context and a
 * a URL in the objective -> ``web.read`` (agents that may read the web);
 * research with no URL -> ``web.search`` with the objective as the query;
 * a workspace document path (.pdf/.docx/.csv/.md/.txt) -> ``document.extract``;
-* another workspace text path -> ``file.read``.
+* another workspace text path -> ``file.read``;
+* a computation request the rule-based reader recognises (English or Arabic: solve,
+  differentiate, integrate, limit, simplify, convert units, descriptive statistics...) ->
+  the matching ``math.*`` / ``science.*`` tool with structured arguments. The expression is
+  data in the proposal; the tool parses and validates it, and Guardian decides the call.
+
+A computation result comes back as a ``computed`` finding that states the verification
+status of its record; it is never presented as more verified than that.
 """
 
 from __future__ import annotations
@@ -15,6 +22,7 @@ import re
 from typing import Any
 
 from vector.agents.protocol import AgentResult, Assignment, Evidence, Finding, Proposal
+from vector.scientific.understand import interpret
 
 _URL = re.compile(r"https?://[^\s<>\"')\]]+")
 _REL_PATH = re.compile(
@@ -54,6 +62,18 @@ def propose_tools(a: Assignment) -> list[Proposal]:
                 requires_permission="net.fetch",
             )
         )
+    if any(t.startswith(("math.", "science.")) for t in tools):
+        found = interpret(a.objective)
+        if found is not None and found.tool_id in tools:
+            out.append(
+                Proposal(
+                    description=f"Compute with {found.tool_id} ({found.rule}, read from the "
+                    f"objective in {'Arabic' if found.language == 'ar' else 'English'})",
+                    tool_id=found.tool_id,
+                    arguments=found.arguments,
+                    requires_permission="compute.structured",
+                )
+            )
     text = _URL.sub(" ", a.objective)
     for path in dict.fromkeys(_REL_PATH.findall(text)):
         if path.lower().endswith(_DOCS) and "document.extract" in tools:
@@ -93,19 +113,32 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
             break
         excerpt = str(t.get("excerpt", ""))[:600]
         status = t.get("status")
-        statement = (
-            f"Retrieved with {t.get('tool_id')} from {t.get('ref')} at {t.get('retrieved_at')} "
-            f"(untrusted, unverified): {excerpt}"
-            if status == "completed"
-            else f"Tool {t.get('tool_id')} did not return content ({status}: "
-            f"{(t.get('error') or {}).get('code')})."
-        )
+        computed = status == "completed" and "verification_status" in t
+        if computed:
+            statement = (
+                f"Computed with {t.get('tool_id')} (computation {t.get('computation_id')}; "
+                f"verification: {t.get('verification_status')}): {excerpt}"
+            )
+        elif status == "completed":
+            statement = (
+                f"Retrieved with {t.get('tool_id')} from {t.get('ref')} at "
+                f"{t.get('retrieved_at')} (untrusted, unverified): {excerpt}"
+            )
+        else:
+            statement = (
+                f"Tool {t.get('tool_id')} did not return content ({status}: "
+                f"{(t.get('error') or {}).get('code')})."
+            )
         findings.append(
             Finding(
                 id=fid,
                 kind="observation",
                 statement=statement[:2000],
-                epistemic="external_untrusted" if status == "completed" else "rule_derived",
+                epistemic="computed"
+                if computed
+                else "external_untrusted"
+                if status == "completed"
+                else "rule_derived",
                 evidence=(
                     Evidence(
                         source_kind="tool", ref=str(t.get("execution_id")), quote=excerpt[:200]
@@ -115,6 +148,16 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         )
         if status == "completed":
             outputs.setdefault(target, []).append(fid)
+        if computed and t.get("verification_status") != "symbolically_verified":
+            uncertainties.append(
+                f"computation {t.get('computation_id')} is "
+                f"{str(t.get('verification_status')).replace('_', ' ')}"
+                + (
+                    ": no verification procedure confirmed it"
+                    if t.get("verification_status") in ("computed", "not_verified")
+                    else ""
+                )
+            )
         flags = t.get("suspicious_instructions") or []
         if flags:
             uncertainties.append(

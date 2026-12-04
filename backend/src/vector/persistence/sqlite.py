@@ -40,6 +40,7 @@ from vector.persistence.models import (
     AgentSettingRow,
     BudgetReservation,
     Change,
+    ComputationRow,
     ContentTaintRow,
     Conversation,
     CoreTaskEvent,
@@ -1860,6 +1861,56 @@ class SqliteResearch(SqliteTools):
         return rows[0] if rows else None
 
 
+class SqliteScientific(SqliteResearch):
+    """Computation records (Day 13)."""
+
+    _JSON = frozenset({"record", "context"})
+    _BOOL = frozenset()
+
+    def insert_computation(self, row: ComputationRow) -> None:
+        self._insert("scientific_computation", row)
+
+    def update_computation_context(
+        self, computation_id: str, *, research_id: str | None, context: dict[str, Any]
+    ) -> None:
+        self.c.execute(
+            "UPDATE scientific_computation SET research_id = ?, context = ? WHERE id = ?",
+            (research_id, _dumps(context), computation_id),
+        )
+
+    def get_computation(self, computation_id: str) -> ComputationRow | None:
+        rows = self._all(
+            ComputationRow, "SELECT * FROM scientific_computation WHERE id = ?", (computation_id,)
+        )
+        return rows[0] if rows else None
+
+    def computations(
+        self,
+        *,
+        execution_id: str | None = None,
+        research_id: str | None = None,
+        operation: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Sequence[ComputationRow]:
+        where, args = [], []
+        for col, val in (
+            ("execution_id", execution_id),
+            ("research_id", research_id),
+            ("operation", operation),
+        ):
+            if val is not None:
+                where.append(f"{col} = ?")
+                args.append(val)
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        return self._all(
+            ComputationRow,
+            f"SELECT * FROM scientific_computation {clause} "  # noqa: S608
+            "ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (*args, limit, offset),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -1878,6 +1929,7 @@ class SqliteUnitOfWork:
     agents: SqliteAgents = field(init=False)
     tools: SqliteTools = field(init=False)
     research: SqliteResearch = field(init=False)
+    scientific: SqliteScientific = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -1887,6 +1939,7 @@ class SqliteUnitOfWork:
         self.agents = SqliteAgents(self.conn)
         self.tools = SqliteTools(self.conn)
         self.research = SqliteResearch(self.conn)
+        self.scientific = SqliteScientific(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

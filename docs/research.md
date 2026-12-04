@@ -263,7 +263,7 @@ rules keep projects separate.
 `research.report.v0` sections: title, research question, objectives, scope, methodology,
 sources (with quality), findings, evidence comparison, contradictions, research gaps,
 hypotheses, limitations, conclusions, references, completeness, model interpretation, agent
-review, notice. Markdown is stored with it.
+review, calculations (Day 13), notice. Markdown is stored with it.
 
 * Citation labels (`S1`, `S2`, …) are assigned only to sources that were **acquired and
   used**; labels are stable across runs of the same research.
@@ -275,6 +275,22 @@ review, notice. Markdown is stored with it.
   document; a failure fails the run.
 * `completeness` lists incomplete stages, pending approvals, unavailable providers and
   partial extractions; the Markdown repeats them.
+
+## Calculations (Day 13)
+
+`POST /research/{id}/computations` (`tool_id` = a `math.*`/`science.*` tool, `arguments`,
+`purpose`, optional `inputs_from` evidence ids) runs the tool **through the tool service**,
+so Guardian decides it like any other call, and links the stored computation record to the
+research with its purpose and input provenance (evidence ids of this research, or
+"user-provided"). Unknown evidence ids, other tools and non-user actors are refused.
+
+The report keeps calculations in their own `calculations` list and `## Calculations` Markdown
+section, apart from evidence, findings, model interpretation and hypotheses, with the
+computation id, operation, status, verification status, result, units, assumptions and
+warnings. The section opens with: "A computation cannot independently establish the truth of
+its input assumptions". A calculation is never counted as evidence, never supports a finding
+and never changes a conclusion. Calculations linked after a run appear in `GET
+/research/{id}` immediately and in the next run's report.
 
 ## Trust and Guardian
 
@@ -310,6 +326,7 @@ start-up and can be continued.
 | GET | `/research/runs/{run_id}/report?format=json\|markdown` | the report |
 | GET | `/research/sources/{source_id}` | source with extracted document (text ≤ 20 000 chars) |
 | PATCH | `/research/evidence/{id}` | user verdict: `user_verified`, `rejected`, `established_fact` |
+| POST | `/research/{id}/computations` | run a `math.*`/`science.*` tool for the research and link it as a calculation (Day 13) |
 
 ## Live validation (manual only)
 

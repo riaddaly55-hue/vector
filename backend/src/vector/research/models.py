@@ -162,4 +162,6 @@ class Report(_M):
     completeness: dict[str, Any]
     model_interpretation: dict[str, Any] | None = None
     agent_review: dict[str, Any] | None = None
+    # Day 13: linked computations, kept apart from evidence, findings and hypotheses
+    calculations: list[dict[str, Any]] = Field(default_factory=list)
     notice: str

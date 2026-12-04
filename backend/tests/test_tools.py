@@ -254,8 +254,14 @@ def echo_tool(tool_id: str = "test.echo", **kw: Any) -> Tool:
 
 def test_registry_validation_versions_and_health(env: Env) -> None:
     reg = env.registry
-    assert len(reg.list()) == 14
-    assert {t.definition.category for t in reg.list()} == {"file", "web", "document"}
+    assert len(reg.list()) == 28  # 14 file/web/document tools + 14 math/science tools (Day 13)
+    assert {t.definition.category for t in reg.list()} == {
+        "file",
+        "web",
+        "document",
+        "math",
+        "science",
+    }
     with pytest.raises(RegistryError) as dup:
         reg.register(builtin_tools()[0])
     assert dup.value.code == "duplicate_registration" and dup.value.status == 409
@@ -1069,7 +1075,10 @@ def test_agent_proposal_of_unoffered_tool_is_rejected(tmp_path: Path) -> None:
     from vector.agents.protocol import parse_assignment
 
     asg = parse_assignment(a["body"])
-    assert asg.context.tools == ()  # the mathematics agent is offered no tools
+    offered = {t["tool_id"] for t in asg.context.tools}
+    # the mathematics agent is offered computation tools only (Day 13), never file writes
+    assert offered and all(t.startswith(("math.", "science.")) for t in offered)
+    assert "file.write" not in offered
     res = AgentResult(
         agent_id="mathematics",
         assignment_id=asg.assignment_id,
@@ -1095,7 +1104,7 @@ def test_agent_proposal_of_unoffered_tool_is_rejected(tmp_path: Path) -> None:
 def test_tool_api(client: TestClient, auth: dict[str, str], ctx: AppContext) -> None:
     assert client.get("/api/v1/tools").status_code == 401
     listed = client.get("/api/v1/tools", headers=auth).json()
-    assert len(listed["items"]) == 14 and listed["execution_enabled"] is True
+    assert len(listed["items"]) == 28 and listed["execution_enabled"] is True
     one = client.get("/api/v1/tools/file.read", headers=auth).json()
     assert one["versions"][0]["version"] == "0.1.0" and one["health"]["operational"]
     assert client.get("/api/v1/tools/nope.nope", headers=auth).status_code == 404

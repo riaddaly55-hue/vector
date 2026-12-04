@@ -69,6 +69,12 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
         CapabilitySpec("fs.delete", Risk.R4, scoped_path=True, description="Delete files"),
         CapabilitySpec("net.fetch", Risk.R2, description="Outbound HTTP read"),
         CapabilitySpec("model.invoke", Risk.R2, description="Call an AI model provider"),
+        CapabilitySpec(
+            "compute.structured",
+            Risk.R0,
+            description="Bounded structured computation from the fixed operation catalogue, "
+            "in a resource-limited worker (no code, files, network or processes)",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

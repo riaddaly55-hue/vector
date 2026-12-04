@@ -159,6 +159,12 @@ class Settings(BaseSettings):
     # the observe-only preview profile. Web tools connect directly unless a proxy is set below.
     tools_enabled: bool = True
     web_tools_enabled: bool = True
+    # Scientific computing tools (Day 13): structured operations in a resource-limited worker
+    # process. "low_memory" halves the worker's address space and shrinks input limits for
+    # the 4 GB Chromebook. The optional packages (extras: symbolic, numerical, units) decide
+    # which operations are available; nothing is installed at runtime.
+    compute_enabled: bool = True
+    compute_profile: Literal["standard", "low_memory"] = "standard"
     # Optional owner-run SearXNG-compatible endpoint for web.search (free, no key). Its host
     # is the only private/loopback host the web tools may reach.
     search_backend_url: str | None = None

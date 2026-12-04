@@ -30,6 +30,7 @@ from vector.api import plans as plan_routes
 from vector.api import reasoning as reasoning_routes
 from vector.api import research as research_routes
 from vector.api import routing as routing_routes
+from vector.api import science as science_routes
 from vector.api import tools as tool_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
@@ -62,7 +63,10 @@ from vector.providers import (
 from vector.research import ResearchEngine
 from vector.research.sources import default_providers
 from vector.router import LocalityConfig, ModelRouter, RoutingPolicy
+from vector.scientific import ComputeEngine
+from vector.scientific import profile as compute_profile
 from vector.tools import (
+    ComputeService,
     NetPolicy,
     SearchBackend,
     Summarizer,
@@ -232,6 +236,11 @@ def build_tools(
     registry = ToolRegistry(db)
     for tool in builtin_tools():
         registry.register(tool)
+    compute = (
+        ComputeService(db, ComputeEngine(compute_profile(settings.compute_profile)))
+        if settings.compute_enabled
+        else None
+    )
     return ToolService(
         db,
         registry,
@@ -242,6 +251,7 @@ def build_tools(
             search=search,
             scholarly=scholarly,
             summarizer=Summarizer(router),
+            compute=compute,
         ),
     )
 
@@ -477,6 +487,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(memory_routes.build_router(API, [Depends(require_token)]))
     app.include_router(agent_routes.build_router(API, [Depends(require_token)]))
     app.include_router(tool_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(science_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 

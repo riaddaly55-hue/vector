@@ -123,7 +123,16 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="scientific",
-        tools=("web.read", "document.extract"),
+        version="0.3.0",  # 0.3.0: computation tools (Day 13)
+        tools=(
+            "web.read",
+            "document.extract",
+            "science.unit_convert",
+            "science.quantity",
+            "science.dimensional_check",
+            "science.numerical",
+            "math.solve",
+        ),
         name="Scientific Agent",
         description="Scientific problem analysis, theoretical interpretation, hypotheses.",
         responsibilities=(
@@ -149,6 +158,19 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="mathematics",
+        version="0.3.0",  # 0.3.0: computation tools (Day 13)
+        tools=(
+            "math.simplify",
+            "math.substitute",
+            "math.equivalent",
+            "math.solve",
+            "math.differentiate",
+            "math.integrate",
+            "math.limit",
+            "math.series",
+            "math.matrix",
+            "science.numerical",
+        ),
         name="Mathematics Agent",
         description="Mathematical formulation, equation analysis, computational requirements.",
         responsibilities=(
@@ -168,10 +190,12 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "mathematical_formulation": "partial",
             "equation_analysis": "partial",
             "computational_requirements": "partial",
-            "symbolic_computation": "planned",
+            "symbolic_computation": "partial",
         },
         status="partial",
-        status_note=_NOTE + "Nothing is solved or computed; a sandbox arrives with tools.",
+        status_note=_NOTE + "Recognised requests (EN/AR rules) are proposed to the math.* "
+        "tools, which compute in a limited worker after Guardian allows them; the agent itself "
+        "computes nothing and reports each result with its verification status.",
     ),
     AgentDefinition(
         id="engineering",
@@ -229,7 +253,8 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="data_analysis",
-        tools=("document.extract", "file.read"),
+        version="0.3.0",  # 0.3.0: computation tools (Day 13)
+        tools=("document.extract", "file.read", "science.statistics", "science.numerical"),
         name="Data Analysis Agent",
         description="Dataset understanding, statistical requirements, pattern identification.",
         responsibilities=(
@@ -249,9 +274,12 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "dataset_understanding": "partial",
             "statistical_analysis_requirements": "partial",
             "pattern_identification": "planned",
+            "statistical_computation": "partial",
         },
         status="partial",
-        status_note=_NOTE + "No data is loaded or computed.",
+        status_note=_NOTE + "Explicit number lists in the objective can be summarised with "
+        "science.statistics (descriptive, with inference only when SciPy is installed); "
+        "datasets are not loaded from files yet.",
     ),
     AgentDefinition(
         id="planning",
@@ -270,6 +298,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="verification",
+        version="0.3.0",  # 0.3.0: computation tools (Day 13)
         name="Verification Agent",
         kind="verifier",
         description="Checks results for consistency, evidence, constraints and gaps.",
@@ -293,6 +322,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "evidence_validation": "implemented",
             "constraint_checking": "partial",
             "missing_information_detection": "implemented",
+            "computation_status_checking": "implemented",
         },
         status="partial",
         status_note="Deterministic checks of structure, evidence and agreement; it does not "
