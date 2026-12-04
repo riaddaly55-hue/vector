@@ -180,6 +180,9 @@ class Settings(BaseSettings):
     web_proxy_remote_dns: bool = False
     # Extra CA bundle, e.g. for a TLS-inspecting proxy that the owner trusts.
     web_proxy_ca_file: str | None = None
+    # Strict destination allowlist for the web tools (exact host names, HTTPS on 443 only).
+    # None = the normal policy (any public destination). Used by the live validation command.
+    web_only_hosts: list[str] | None = None
 
     # Research Engine (Phase 08). Starting research runs tool proposals and (in model mode)
     # model calls, so the observe-only preview profile turns it off; reading stays available.
@@ -251,6 +254,26 @@ class Settings(BaseSettings):
         if not parts.hostname or port is None or parts.path not in ("", "/") or parts.query:
             raise ValueError("web_proxy_url must be http://host:port")
         return value.strip()
+
+    @field_validator("web_only_hosts")
+    @classmethod
+    def _strict_hosts(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        from vector.kernel.hosts import canonical_host
+
+        hosts = []
+        for raw in value:
+            host = canonical_host(raw.strip())
+            if host is None:
+                raise ValueError(
+                    "web_only_hosts entries must be plain DNS host names (no IP, port, scheme "
+                    "or wildcard)"
+                )
+            hosts.append(host)
+        if not hosts:
+            raise ValueError("web_only_hosts must not be empty (use null to disable)")
+        return list(dict.fromkeys(hosts))
 
     @field_validator("web_proxy_ca_file")
     @classmethod

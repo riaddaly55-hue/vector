@@ -100,7 +100,7 @@ and its own health check passes.
 * Failures are structured: `invalid_url`, `https_required`, `port_not_allowed`,
   `blocked_address`, `dns_failure`, `too_many_redirects`, `http_error`, `timeout`,
   `tls_error`, `malformed_response`, `unsupported_content_type`, `unsupported_encoding`,
-  `unreachable`.
+  `unreachable`, `host_not_allowed` (strict allowlist), and the proxy codes below.
 * Results keep the requested URL, final URL, redirect chain, retrieval timestamp, content
   type, size and sha256. Summaries are separate objects marked `generated: true` with a
   label, never mixed with retrieved text.
@@ -199,6 +199,19 @@ depends on the proxy refusing private, loopback and metadata destinations itself
 checks above still apply to everything visible locally. `connect_by_address` (CONNECT to the
 locally validated IP) keeps rebinding protection but only works with proxies that accept IP
 destinations. Cancellation returns at once; the blocked socket is closed by its timeout.
+
+**Strict host allowlist** (`web_only_hosts`, Day 12.5). Optional and off by default. When set,
+the WebClient admits only `https://<listed host>` on port 443 for every URL and every redirect
+hop; anything else fails with `host_not_allowed` (or `https_required`/`port_not_allowed`)
+inside `validate`, before DNS and before any proxy connection. Matching is exact after
+canonicalisation (`kernel/hosts.py`: ASCII letters, digits and hyphens only, lower case,
+trailing dot removed): no subdomains, parent domains or suffixes, no IP literals in any
+notation, no IDN or percent-encoded look-alikes, no URL credentials. Owner exceptions
+(`allowed_hosts`) do not widen it. All other protections (TLS verification, address checks
+including private resolution of a listed host, size and type limits, untrusted content) still
+apply. The research acquisition step skips candidates outside the list without proposing them
+and reports them as `skipped` (`host_not_allowed`) in the acquire stage. The live validation
+command uses it with `api.openalex.org`, `export.arxiv.org` and `arxiv.org`.
 
 **Credentials** are only sent in `Proxy-Authorization` on the CONNECT request. They are never
 in a URL, log line, exception, `repr` or API response; anything echoed by the proxy is redacted

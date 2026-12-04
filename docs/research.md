@@ -244,6 +244,19 @@ pending searches and retrievals only with `--approve-retrievals` (through Guardi
 user). Model mode is requested so the report shows the interpretation stage as unavailable
 when no model is configured.
 
+With `--only-hosts api.openalex.org,export.arxiv.org,arxiv.org` the WebClient enforces that
+exact list itself (`web_only_hosts`, see [tools.md](tools.md#proxy-day-125)); candidates on
+other hosts (for example `doi.org` links from OpenAlex) are reported as skipped. The script
+also audits egress: it records every TCP connection and every proxy `CONNECT` target of the
+process and reports any destination outside the list as a violation (non-zero exit). It
+writes `report-<run>.md` and the complete run as `run-<run>.json` to the data directory.
+
+Environment note (Day 12.5 sandbox): the sandbox proxy's own allowlist is broader than these
+three hosts. Probed with raw `CONNECT` requests, it also admits package registries (`pypi.org`,
+`registry.npmjs.org`) and GitHub (`github.com`, `api.github.com`); it refuses unrelated hosts,
+loopback, private ranges and cloud-metadata addresses. The three-host restriction for the live
+run is therefore enforced by V.E.C.T.O.R. (and checked by the egress audit), not by the proxy.
+
 ## Limitations
 
 * The engine itself is offline-tested only. In the Day 12 acceptance check the OpenAlex and

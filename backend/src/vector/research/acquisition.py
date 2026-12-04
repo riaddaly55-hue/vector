@@ -32,6 +32,8 @@ class Acquired:
     pending: list[dict[str, Any]] = field(default_factory=list)
     failed: list[dict[str, Any]] = field(default_factory=list)
     reused: list[str] = field(default_factory=list)
+    # candidates outside the web client's strict host allowlist: never proposed or fetched
+    skipped: list[dict[str, Any]] = field(default_factory=list)
 
 
 def is_document_url(url: str) -> bool:
@@ -210,9 +212,15 @@ async def acquire(
             if s.status == "acquired" and s.kind in ("web", "scholarly")
         }
     budget = max(0, limit - len(acquired_refs))
+    web = tools.base.web if tools is not None else None
     for c in net:
         if budget <= 0:
             break
+        if web is not None and not web.permits(c.ref):
+            result.skipped.append(
+                {"ref": c.ref, "status": "skipped", "error": {"code": "host_not_allowed"}}
+            )
+            continue
         src = register(ctx.store, ctx.research.id, c, clock())
         if src.status == "acquired":
             continue

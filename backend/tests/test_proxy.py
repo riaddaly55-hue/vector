@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import shutil
 import socket
 import ssl
@@ -88,19 +89,23 @@ def _serve(server: Any) -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
-@pytest.fixture(scope="module")
-def cert(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+def make_cert(d: Path, names: list[str]) -> tuple[Path, Path]:
     if shutil.which("openssl") is None:
         pytest.skip("openssl is needed to generate a throw-away test certificate")
-    d = tmp_path_factory.mktemp("cert")
     key, crt = d / "key.pem", d / "cert.pem"
     openssl = shutil.which("openssl") or "openssl"
+    san = ",".join(f"DNS:{n}" for n in names)
     args = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj"]
-    args += ["/CN=public.test", "-addext", "subjectAltName=DNS:public.test,DNS:other.test"]
+    args += [f"/CN={names[0]}", "-addext", f"subjectAltName={san}"]
     args += ["-keyout", str(key), "-out", str(crt)]
     # fixed arguments; a throw-away certificate for the local mock servers only
     subprocess.run([openssl, *args], check=True, capture_output=True)  # noqa: S603
     return crt, key
+
+
+@pytest.fixture(scope="module")
+def cert(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    return make_cert(tmp_path_factory.mktemp("cert"), ["public.test", "other.test"])
 
 
 @pytest.fixture(scope="module")
@@ -224,12 +229,16 @@ def client(
     *,
     resolver: Any = no_dns,
     timeout: float = 5.0,
+    only_hosts: frozenset[str] | None = None,
+    allowed_hosts: frozenset[str] = frozenset(),
+    tls: ssl.SSLContext | None = None,
     **proxy_kw: Any,
 ) -> WebClient:
     kw = {"remote_dns": True, **proxy_kw}
     cfg = parse_proxy_url(f"http://127.0.0.1:{port}", **kw)
-    tls = ssl.create_default_context(cafile=str(cert[0]))
-    return WebClient(NetPolicy(timeout_s=timeout), resolver=resolver, tls=tls, proxy=cfg)
+    tls = tls or ssl.create_default_context(cafile=str(cert[0]))
+    policy = NetPolicy(timeout_s=timeout, only_hosts=only_hosts, allowed_hosts=allowed_hosts)
+    return WebClient(policy, resolver=resolver, tls=tls, proxy=cfg)
 
 
 # ---- tunnelling ---------------------------------------------------------------------------
@@ -564,3 +573,281 @@ def test_cancellation_while_the_proxy_hangs(proxy: Any, cert: Any, tmp_path: Pat
 def test_proxy_config_repr_is_safe() -> None:
     cfg = ProxyConfig(host="proxy.test", port=3128, username=USER, password=PASSWORD)
     assert repr(cfg) == "ProxyConfig(http://proxy.test:3128, auth=yes, source=explicit)"
+
+
+# ---- strict host allowlist (Day 12.5, live validation) ----------------------------------------
+
+LIVE_HOSTS = frozenset({"api.openalex.org", "export.arxiv.org", "arxiv.org"})
+
+
+def test_canonical_host() -> None:
+    from vector.kernel.hosts import canonical_host
+
+    assert canonical_host("ArXiv.ORG.") == "arxiv.org"
+    for bad in (
+        "127.0.0.1", "2130706433", "0x7f.1", "127.1", "[::1]", "::1", "localhost", "*.arxiv.org",
+        "arxiv.org:443", "arxiv\uff0eorg", "\u0430rxiv.org", "xn--rxiv-.org", "arxiv..org",
+        "-arxiv.org", "arxiv.org/x", "arxiv%2eorg", "", ".", "arxiv.org ",
+    ):  # fmt: skip
+        assert canonical_host(bad) is None, bad
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # package registries, GitHub, DOI resolvers, unrelated hosts
+        "https://pypi.org/simple/",
+        "https://files.pythonhosted.org/packages/x.whl",
+        "https://registry.npmjs.org/left-pad",
+        "https://github.com/x/y",
+        "https://api.github.com/repos/x/y",
+        "https://raw.githubusercontent.com/x/y/main/z",
+        "https://doi.org/10.1000/182",
+        "https://dx.doi.org/10.1000/182",
+        "https://example.com/",
+        # suffix, prefix and parent-domain tricks
+        "https://api.openalex.org.evil.example/",
+        "https://arxiv.org.evil.example/",
+        "https://evilarxiv.org/",
+        "https://www.arxiv.org/",
+        "https://x.export.arxiv.org/",
+        "https://openalex.org/",
+        "https://arxiv.org@evil.example/",
+        "https://evil.example#@arxiv.org/",
+        "https://evil.example\\@arxiv.org/",
+        # look-alikes and encodings
+        "https://\u0430rxiv.org/",
+        "https://arxiv\uff0eorg/",
+        "https://arxiv%2eorg/",
+        # private, loopback, metadata, alternative IP notations
+        "https://127.0.0.1/",
+        "https://localhost/",
+        "https://10.0.0.1/",
+        "https://192.168.1.1/",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://metadata.google.internal/",
+        "https://[::1]/",
+        "https://[::ffff:127.0.0.1]/",
+        "https://2130706433/",
+        "https://0x7f.1/",
+        "https://127.1/",
+        # credentials, ports, scheme
+        f"https://{USER}:{PASSWORD}@arxiv.org/",
+        "https://arxiv.org:8443/",
+        "https://arxiv.org:80/",
+        "http://arxiv.org/",
+        "ftp://arxiv.org/",
+    ],
+)
+def test_strict_allowlist_rejects_everything_else_before_the_proxy(
+    proxy: Any, cert: Any, url: str
+) -> None:
+    state, port = proxy
+    c = client(port, cert, only_hosts=LIVE_HOSTS, resolver=public_dns)
+    assert not c.permits(url)
+    with pytest.raises(ToolError) as exc:
+        c.fetch(url)
+    assert exc.value.code in (
+        "host_not_allowed", "https_required", "port_not_allowed", "invalid_url"
+    )  # fmt: skip
+    assert state.seen == []  # rejected before any proxy connection
+    assert PASSWORD not in exc.value.message
+
+
+def test_strict_allowlist_admits_only_exact_canonical_hosts(proxy: Any, cert: Any) -> None:
+    _state, port = proxy
+    c = client(port, cert, only_hosts=LIVE_HOSTS)
+    for url in (
+        "https://api.openalex.org/works?search=x",
+        "https://export.arxiv.org/api/query?search_query=all:x",
+        "https://arxiv.org/pdf/1009.3923",
+        "https://ARXIV.org./abs/1",
+        "https://arxiv.org:443/abs/1",
+    ):
+        assert c.permits(url), url
+    assert client(port, cert).permits("https://example.com/")  # no strict list: unchanged
+
+
+def test_strict_allowlist_through_the_proxy_and_redirects(proxy: Any, cert: Any) -> None:
+    state, port = proxy
+    strict = frozenset({"public.test"})
+    f = client(port, cert, only_hosts=strict).fetch("https://public.test/page")
+    assert f.via_proxy and f.status == 200
+    state.seen.clear()
+    # a redirect to an unlisted host is refused at that hop, before its CONNECT
+    with pytest.raises(ToolError) as exc:
+        client(port, cert, only_hosts=strict).fetch("https://public.test/to-other")
+    assert exc.value.code == "host_not_allowed"
+    assert [s["authority"] for s in state.seen] == ["public.test:443"]
+    # owner exceptions (allowed_hosts) never widen the strict list
+    state.seen.clear()
+    c = client(port, cert, only_hosts=strict, allowed_hosts=frozenset({"other.test"}))
+    with pytest.raises(ToolError):
+        c.fetch("https://other.test/page")
+    assert state.seen == []
+
+
+def test_strict_allowlist_keeps_the_other_protections(proxy: Any, cert: Any) -> None:
+    state, port = proxy
+    strict = frozenset({"public.test"})
+    # DNS rebinding / private resolution: a listed host resolving privately is still blocked
+    c = client(port, cert, only_hosts=strict, resolver=lambda h, p: ["10.0.0.5"])
+    with pytest.raises(ToolError) as exc:
+        c.fetch("https://public.test/page")
+    assert exc.value.code == "blocked_address" and state.seen == []
+    # TLS is still verified end-to-end (the test CA is not trusted here)
+    c = client(port, cert, only_hosts=strict, tls=ssl.create_default_context())
+    with pytest.raises(ToolError) as exc:
+        c.fetch("https://public.test/page")
+    assert exc.value.code == "tls_error"
+    # redirects to private targets and size limits are unchanged
+    with pytest.raises(ToolError) as exc:
+        client(port, cert, only_hosts=strict).fetch("https://public.test/to-loopback")
+    assert exc.value.code == "host_not_allowed"
+    with pytest.raises(ToolError) as exc:
+        client(port, cert, only_hosts=strict).fetch("https://public.test/big", max_bytes=1000)
+    assert exc.value.code == "response_too_large"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [["127.0.0.1"], ["*.arxiv.org"], ["arxiv.org:443"], ["https://arxiv.org"], ["localhost"], []],
+)
+def test_strict_allowlist_setting_is_validated(tmp_path: Path, value: list[str]) -> None:
+    from vector.kernel.config import load_settings
+    from vector.kernel.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="web_only_hosts"):
+        load_settings(profile="edge-lite", data_dir=str(tmp_path), web_only_hosts=value)
+    s = load_settings(
+        profile="edge-lite", data_dir=str(tmp_path), web_only_hosts=["ArXiv.org.", "arxiv.org"]
+    )
+    assert s.web_only_hosts == ["arxiv.org"]
+
+
+# ---- offline end-to-end: the research workflow under the strict list -------------------------
+
+OUTSIDE = ["doi.org", "github.com", "pypi.org", "registry.npmjs.org"]
+
+
+class Scholarly(BaseHTTPRequestHandler):
+    """Fake OpenAlex/arXiv/arXiv-PDF host (all names routed here by the mock proxy). The
+    results deliberately point at hosts outside the strict list."""
+
+    def log_message(self, *a: Any) -> None:
+        pass
+
+    def _send(self, body: bytes, ctype: str, code: int = 200, **headers: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        host = (self.headers.get("Host") or "").split(":")[0]
+        path = self.path.split("?")[0]
+        if host == "api.openalex.org" and path == "/works":
+            works = [
+                {"id": "https://openalex.org/W1", "display_name": "Work via DOI",
+                 "doi": "https://doi.org/10.1000/1"},
+                {"id": "https://openalex.org/W2", "display_name": "Work on GitHub",
+                 "open_access": {"oa_url": "https://github.com/x/y"}},
+                {"id": "https://openalex.org/W3", "display_name": "Graphene anodes fixture",
+                 "open_access": {"oa_url": "https://arxiv.org/abs/1"}},
+                {"id": "https://openalex.org/W4", "display_name": "Package",
+                 "open_access": {"oa_url": "https://pypi.org/project/x"}},
+                {"id": "https://openalex.org/W5", "display_name": "Redirecting work",
+                 "open_access": {"oa_url": "https://arxiv.org/abs/2"}},
+            ]  # fmt: skip
+            self._send(json.dumps({"results": works}).encode(), "application/json")
+        elif host == "export.arxiv.org" and path == "/api/query":
+            feed = (
+                '<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+                "<id>http://arxiv.org/abs/3</id><title>Fixture preprint on graphene anodes</title>"
+                "<summary>Test data.</summary><published>2024-01-01T00:00:00Z</published>"
+                '<link href="https://arxiv.org/abs/3" type="text/html"/></entry></feed>'
+            )
+            self._send(feed.encode(), "application/atom+xml")
+        elif host == "arxiv.org" and path in ("/abs/1", "/abs/3"):
+            html = (
+                "<html><head><title>Fixture</title></head><body><p>TEST FIXTURE (not real "
+                "research). Graphene anodes increased lithium battery capacity by 18% in the "
+                "laboratory.</p></body></html>"
+            )
+            self._send(html.encode(), "text/html; charset=utf-8")
+        elif host == "arxiv.org" and path == "/abs/2":
+            self._send(b"", "text/plain", 302, Location="https://github.com/evil")
+        else:
+            self._send(b"unexpected", "text/plain", 404)
+
+
+def test_research_workflow_only_contacts_the_strict_hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector.api.app import build_context
+    from vector.guardian import USER as GUSER
+    from vector.kernel.config import load_settings
+    from vector.tools import net
+
+    names = sorted(LIVE_HOSTS) + OUTSIDE
+    crt, key = make_cert(tmp_path, names)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Scholarly)
+    ctx_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx_tls.load_cert_chain(crt, key)
+    srv.socket = ctx_tls.wrap_socket(srv.socket, server_side=True)
+    _serve(srv)
+    # the mock proxy would happily route the outside hosts too: only the client can refuse them
+    state = ProxyState(routes={f"{n}:443": ("127.0.0.1", srv.server_address[1]) for n in names})
+    psrv = _ProxyServer(("127.0.0.1", 0), ProxyHandler)
+    psrv.state = state  # type: ignore[attr-defined]
+    _serve(psrv)
+    monkeypatch.setattr(net, "default_resolver", no_dns)  # no real DNS in tests
+    settings = load_settings(
+        profile="edge-lite",
+        data_dir=str(tmp_path / "data"),
+        scholarly_providers=["openalex", "arxiv"],
+        web_proxy_url=f"http://127.0.0.1:{psrv.server_address[1]}",
+        web_proxy_remote_dns=True,
+        web_proxy_ca_file=str(crt),
+        web_only_hosts=sorted(LIVE_HOSTS),
+    )
+    ctx = build_context(settings)
+    try:
+        engine = ctx.research
+        q = "What is the effect of graphene anodes on lithium-ion battery capacity?"
+        out = asyncio.run(
+            engine.create(
+                q, actor="user:owner", privacy="public", options={"max_sources": 4, "agents": False}
+            )
+        )
+        rid = out["run"]["research_id"]
+        for _ in range(3):
+            pending = engine.pending_executions(rid)
+            if not pending:
+                break
+            for eid, aid in pending.items():
+                if aid:
+                    ctx.guardian.resolve(aid, True, by=GUSER)
+                asyncio.run(ctx.tools.execute_approved(eid, by="user:owner"))
+            out = asyncio.run(engine.run(rid, actor="user:owner"))
+        contacted = {s["authority"] for s in state.seen}
+        assert contacted <= {f"{h}:443" for h in LIVE_HOSTS}, contacted
+        assert "arxiv.org:443" in contacted and "api.openalex.org:443" in contacted
+        acquire = next(s for s in out["stages"] if s["stage"] == "acquire")["output"]
+        skipped = {x["ref"] for x in acquire["skipped"]}
+        assert {"https://doi.org/10.1000/1", "https://github.com/x/y"} <= skipped
+        assert "https://pypi.org/project/x" in skipped
+        assert "strict web allowlist" in acquire["note"]
+        research = engine.get(rid)
+        acquired = [s["ref"] for s in research["sources"] if s["status"] == "acquired"]
+        assert acquired and all(r.startswith("https://arxiv.org/") for r in acquired)
+        failed = {s["ref"]: s for s in research["sources"] if s["status"] == "failed"}
+        assert "https://arxiv.org/abs/2" in failed  # its redirect to github.com was refused
+        assert all(s["kind"] != "upload" for s in research["sources"])
+    finally:
+        ctx.close()
+        psrv.shutdown()
+        srv.shutdown()

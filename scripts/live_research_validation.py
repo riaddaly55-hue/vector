@@ -14,9 +14,16 @@ Safety:
   pending executions of this research, printing each URL, through Guardian as the user.
 * Refuses to run when the CI environment variable is set.
 
+* ``--only-hosts`` sets ``web_only_hosts``: V.E.C.T.O.R.'s WebClient itself refuses every
+  URL and redirect hop whose host is not exactly one of these (HTTPS, port 443), before any
+  proxy connection, whatever the proxy or environment would allow.
+* Egress audit: every TCP connection and every proxy CONNECT the process opens is recorded and
+  checked against the list at the end.
+
 Usage (from backend/):
     uv run python ../scripts/live_research_validation.py --live            # plan only
     uv run python ../scripts/live_research_validation.py --live --approve-retrievals \
+        --only-hosts api.openalex.org,export.arxiv.org,arxiv.org \
         --proxy-from-env --proxy-remote-dns --ca-file /path/to/proxy-ca.pem
 """
 
@@ -26,6 +33,7 @@ import argparse
 import asyncio
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -58,6 +66,11 @@ def main() -> int:
         help="let the trusted proxy resolve host names (web_proxy_remote_dns)",
     )
     ap.add_argument("--ca-file", default=None, help="extra CA bundle (web_proxy_ca_file)")
+    ap.add_argument(
+        "--only-hosts",
+        default=None,
+        help="comma-separated strict host allowlist enforced by the WebClient (web_only_hosts)",
+    )
     args = ap.parse_args()
 
     if os.environ.get("CI"):
@@ -80,8 +93,11 @@ def main() -> int:
         web_proxy_from_env=args.proxy_from_env,
         web_proxy_remote_dns=args.proxy_remote_dns,
         web_proxy_ca_file=args.ca_file,
+        web_only_hosts=args.only_hosts.split(",") if args.only_hosts else None,
     )
     proxy = web_proxy(settings)
+    audit = EgressAudit(proxy.host if proxy else None, proxy.port if proxy else None)
+    audit.install()
     config = {
         "question": args.question,
         "privacy": "public",
@@ -90,6 +106,7 @@ def main() -> int:
         "search_backend_url": settings.search_backend_url,
         "proxy": proxy.describe() if proxy else "direct connections",
         "extra_ca_file": bool(settings.web_proxy_ca_file),
+        "strict_hosts": settings.web_only_hosts or "none (any public destination)",
         "max_sources": args.max_sources,
         "mode": "model (no model configured: interpretation is expected to be unavailable)",
         "data_dir": str(settings.data_dir),
@@ -115,7 +132,7 @@ def main() -> int:
             print(f"\npending approvals ({len(pending)}):")
             for eid in pending:
                 rec = ctx.tools.get_record(eid)
-                print(f"  {rec.tool_id}: {json.dumps(rec.arguments)[:160]}")
+                print(f"  {rec.tool_id}: {json.dumps(rec.arguments)[:300]}")
             if not args.approve_retrievals:
                 print("\nstopped: re-run with --approve-retrievals to approve them")
                 break
@@ -129,7 +146,54 @@ def main() -> int:
         summarise(engine, out, Path(settings.data_dir))
     finally:
         ctx.close()
-    return 0
+    return audit.report(settings.web_only_hosts)
+
+
+class EgressAudit:
+    """Records every outgoing TCP connection and every proxy CONNECT of this process."""
+
+    def __init__(self, proxy_host: str | None, proxy_port: int | None) -> None:
+        self.proxy = (proxy_host, proxy_port)
+        self.connections: list[str] = []
+        self.tunnels: list[str] = []
+
+    def install(self) -> None:
+        from vector.tools import net
+
+        real_connect = socket.create_connection
+        real_tunnel = net.open_tunnel
+
+        def connect(address: Any, *a: Any, **kw: Any) -> socket.socket:
+            self.connections.append(f"{address[0]}:{address[1]}")
+            return real_connect(address, *a, **kw)
+
+        def tunnel(proxy: Any, target: str, port: int, timeout: float) -> socket.socket:
+            self.tunnels.append(f"{target}:{port}")
+            return real_tunnel(proxy, target, port, timeout)
+
+        socket.create_connection = connect  # type: ignore[assignment]
+        net.open_tunnel = tunnel  # type: ignore[assignment]
+
+    def report(self, only: list[str] | None) -> int:
+        proxy = f"{self.proxy[0]}:{self.proxy[1]}"
+        direct = [c for c in self.connections if c != proxy]
+        print("\negress audit:")
+        print(
+            f"  TCP connections: {len(self.connections)} (to the proxy: "
+            f"{len(self.connections) - len(direct)}, other: {direct or 'none'})"
+        )
+        counts: dict[str, int] = {}
+        for t in self.tunnels:
+            counts[t] = counts.get(t, 0) + 1
+        print(f"  proxy CONNECT targets: {json.dumps(counts)}")
+        if only is None:
+            return 0
+        allowed = {f"{h}:443" for h in only}
+        bad = [t for t in self.tunnels if t not in allowed] + direct
+        print(
+            "  RESULT:", "no destination outside the strict list was contacted" if not bad else f"VIOLATION {bad}"
+        )
+        return 1 if bad else 0
 
 
 def summarise(engine: Any, out: dict[str, Any], data_dir: Path) -> None:
@@ -163,6 +227,17 @@ def summarise(engine: Any, out: dict[str, Any], data_dir: Path) -> None:
     path = data_dir / f"report-{run['id']}.md"
     path.write_text(md, encoding="utf-8")
     print(f"report written to {path}")
+    full = data_dir / f"run-{run['id']}.json"
+    full.write_text(
+        json.dumps({"research": research, "run": out}, indent=1, default=str), encoding="utf-8"
+    )
+    print(f"complete run written to {full}")
+    acq = next((s for s in out["stages"] if s["stage"] == "acquire"), None)
+    if acq:
+        for x in acq["output"].get("skipped", []):
+            print(f"  skipped (not in the strict list): {x['ref'][:100]}")
+        for x in acq["output"].get("failed", []):
+            print(f"  failed: {x.get('ref', '')[:100]} {json.dumps(x.get('error'))[:160]}")
     print("NOTE: live sources, rule-based analysis; this is not validated research.")
 
 

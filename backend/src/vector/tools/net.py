@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urljoin, urlsplit
 
+from vector.kernel.hosts import canonical_host
 from vector.tools.models import ToolError
 from vector.tools.proxy import ProxyConfig, open_tunnel
 
@@ -66,6 +67,10 @@ class NetPolicy:
     max_document_bytes: int = 10 * 1_048_576  # documents (PDF/DOCX) fetched by URL
     timeout_s: float = 15.0
     max_redirects: int = 5
+    # Strict destination allowlist (exact, canonical host names). When set, every URL and
+    # redirect hop must be https://<listed host> on port 443, and nothing else is contacted:
+    # not the owner exceptions in allowed_hosts, not IP literals, not other ports.
+    only_hosts: frozenset[str] | None = None
 
 
 def is_public(ip: str) -> bool:
@@ -148,7 +153,11 @@ class WebClient:
             port = parts.port or (443 if scheme == "https" else 80)
         except (UnicodeError, ValueError) as exc:
             raise ToolError("invalid_url", "the URL host or port is invalid") from exc
-        allowed_host = host in p.allowed_hosts
+        if p.only_hosts is not None:
+            self._check_only_hosts(parts.hostname or "", scheme, parts.port)
+            allowed_host = False  # owner exceptions never widen the strict list
+        else:
+            allowed_host = host in p.allowed_hosts
         if scheme == "http" and p.require_https and not allowed_host:
             raise ToolError("https_required", "only HTTPS URLs are allowed")
         if port not in (80, 443) and not (p.allow_any_port or allowed_host):
@@ -170,6 +179,30 @@ class WebClient:
         if parts.query:
             path += "?" + parts.query
         return Target(url=url, scheme=scheme, host=host, port=port, path=path, addresses=addresses)
+
+    def permits(self, url: str) -> bool:
+        """Whether the strict host allowlist (if any) admits this URL. No DNS, no network;
+        ``fetch`` still validates everything. Lets callers skip destinations up front."""
+        if self.policy.only_hosts is None:
+            return True
+        parts = urlsplit(url.strip())
+        try:
+            self._check_only_hosts(parts.hostname or "", parts.scheme.lower(), parts.port)
+        except (ToolError, ValueError):
+            return False
+        return not (parts.username or parts.password)
+
+    def _check_only_hosts(self, raw_host: str, scheme: str, port: int | None) -> None:
+        only = self.policy.only_hosts or frozenset()
+        host = canonical_host(raw_host)
+        if host is None or host not in only:
+            raise ToolError(
+                "host_not_allowed", "this destination is not in the strict host allowlist"
+            )
+        if scheme != "https":
+            raise ToolError("https_required", "the strict host allowlist requires HTTPS")
+        if port not in (None, 443):
+            raise ToolError("port_not_allowed", f"port {port} is not allowed")
 
     # ---- fetching (blocking; run in a thread) ----------------------------------------------
 

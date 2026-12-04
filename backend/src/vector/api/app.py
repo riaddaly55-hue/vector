@@ -198,11 +198,24 @@ def build_tools(
     proxy = web_proxy(settings)
     if proxy is not None:
         log.info("web tools use a proxy: %s", proxy.describe())
+    if settings.web_only_hosts is not None:
+        log.info("web tools restricted to: %s", ", ".join(settings.web_only_hosts))
     tls = ssl.create_default_context()
     if settings.web_proxy_ca_file:
         tls.load_verify_locations(settings.web_proxy_ca_file)
     web = (
-        WebClient(NetPolicy(allowed_hosts=frozenset(allowed)), tls=tls, proxy=proxy)
+        WebClient(
+            NetPolicy(
+                allowed_hosts=frozenset(allowed),
+                only_hosts=(
+                    frozenset(settings.web_only_hosts)
+                    if settings.web_only_hosts is not None
+                    else None
+                ),
+            ),
+            tls=tls,
+            proxy=proxy,
+        )
         if settings.web_tools_enabled
         else None
     )

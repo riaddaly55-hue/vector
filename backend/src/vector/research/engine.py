@@ -562,6 +562,7 @@ class ResearchEngine:
                 "reused": acq.reused,
                 "pending": acq.pending,
                 "failed": acq.failed,
+                "skipped": acq.skipped,
                 "documents": [
                     {
                         "source_id": s.id,
@@ -577,7 +578,17 @@ class ResearchEngine:
                 ],
             },
             s0,
-            None if usable else "no source content is available",
+            "; ".join(
+                n
+                for n in (
+                    None if usable else "no source content is available",
+                    f"{len(acq.skipped)} candidate(s) skipped: host not in the strict web allowlist"
+                    if acq.skipped
+                    else None,
+                )
+                if n
+            )
+            or None,
         )
 
         # 9-10: extraction and classification
