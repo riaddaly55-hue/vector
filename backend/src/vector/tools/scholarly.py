@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import urlencode, urlsplit
@@ -33,6 +34,40 @@ PROVIDERS = {
     "arxiv": "https://export.arxiv.org",
 }
 ATOM = "{http://www.w3.org/2005/Atom}"
+ARXIV = "{http://arxiv.org/schemas/atom}"
+_ARXIV_ID = re.compile(
+    r"arxiv\.org/(?:abs|pdf)/((?:\d{4}\.\d{4,5})|(?:[a-z-]+(?:\.[a-z]{2})?/\d{7}))(v\d+)?",
+    re.I,
+)
+
+# Canonical publication types. A type is only claimed with evidence; otherwise "unknown".
+PUBLICATION_TYPES = ("preprint", "journal_article", "conference_paper", "other", "unknown")
+
+
+def _arxiv_id(ident: str) -> tuple[str | None, str | None]:
+    m = _ARXIV_ID.search(ident or "")
+    if not m:
+        return None, None
+    return m.group(1), m.group(2)
+
+
+def _openalex_type(r: dict[str, Any], loc: dict[str, Any]) -> dict[str, str]:
+    """Map OpenAlex's work type and its primary location's source type to a canonical
+    publication type, with the evidence used."""
+    wtype = str(r.get("type") or "").lower()
+    stype = str((loc.get("source") or {}).get("type") or "").lower()
+    basis = f"OpenAlex type '{wtype or 'none'}', primary source type '{stype or 'none'}'"
+    if wtype == "preprint" or stype == "repository":
+        ptype = "preprint"
+    elif stype == "conference" or wtype == "proceedings-article":
+        ptype = "conference_paper"
+    elif wtype in ("article", "review") and stype == "journal":
+        ptype = "journal_article"
+    elif wtype in ("book-chapter", "book", "dissertation", "dataset", "report", "paratext"):
+        ptype = "other"
+    else:
+        ptype = "unknown"
+    return {"publication_type": ptype, "publication_type_basis": basis + " (provider-reported)"}
 
 
 class ScholarlyBackend:
@@ -92,6 +127,8 @@ class ScholarlyBackend:
                     "venue": str((loc.get("source") or {}).get("display_name") or "")[:200] or None,
                     "work_type": str(r.get("type") or "")[:60] or None,
                     "provider_id": str(r.get("id") or "")[:200] or None,
+                    "abstract": _abstract(r.get("abstract_inverted_index"))[:6000] or None,
+                    **_openalex_type(r, loc),
                 }
             )
         return out
@@ -126,6 +163,10 @@ class ScholarlyBackend:
             url = pdf or ident
             if not url or urlsplit(url).scheme not in ("http", "https"):
                 continue
+            arxiv_id, version = _arxiv_id(ident)
+            doi = (e.findtext(f"{ARXIV}doi") or "").strip()[:200] or None
+            journal_ref = " ".join((e.findtext(f"{ARXIV}journal_ref") or "").split())[:300]
+            cat = e.find(f"{ARXIV}primary_category")
             out.append(
                 {
                     "url": url[:2048],
@@ -136,10 +177,24 @@ class ScholarlyBackend:
                         for a in e.findall(f"{ATOM}author")[:10]
                     ],
                     "published": (e.findtext(f"{ATOM}published") or "")[:10] or None,
-                    "doi": None,
+                    "doi": doi,
                     "venue": "arXiv (preprint)",
                     "work_type": "preprint",
                     "provider_id": ident[:200] or None,
+                    "abstract": " ".join((e.findtext(f"{ATOM}summary") or "").split())[:6000]
+                    or None,
+                    "arxiv_id": arxiv_id,
+                    "version": version,
+                    "updated": (e.findtext(f"{ATOM}updated") or "")[:10] or None,
+                    "journal_ref": journal_ref or None,
+                    "primary_category": (cat.get("term") if cat is not None else None),
+                    "publication_type": "preprint",
+                    "publication_type_basis": "arXiv e-print"
+                    + (
+                        "; the authors report a journal reference (not verified)"
+                        if journal_ref
+                        else "; no journal publication reported"
+                    ),
                 }
             )
             if len(out) >= limit:
@@ -176,6 +231,14 @@ class Work(Out):
     venue: str | None
     work_type: str | None
     provider_id: str | None
+    abstract: str | None = None
+    arxiv_id: str | None = None
+    version: str | None = None
+    updated: str | None = None
+    journal_ref: str | None = None
+    primary_category: str | None = None
+    publication_type: str = "unknown"
+    publication_type_basis: str = "not reported"
 
 
 class ScholarOut(Out):

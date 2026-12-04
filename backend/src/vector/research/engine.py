@@ -38,7 +38,16 @@ from vector.persistence.models import (
     ResearchStageRow,
 )
 from vector.persistence.ports import Store
-from vector.research import acquisition, compare, gaps, hypotheses, plan, quality, question
+from vector.research import (
+    acquisition,
+    compare,
+    gaps,
+    hypotheses,
+    plan,
+    quality,
+    question,
+    relevance,
+)
 from vector.research import report as reporting
 from vector.research import scope as scoping
 from vector.research.evidence import extract
@@ -356,6 +365,48 @@ class ResearchEngine:
         if not actor.startswith("user:"):
             raise ResearchError("forbidden", "only the user can start or change research", 403)
 
+    def _full_text_relevance(
+        self,
+        spec: ResearchSpec,
+        research: ResearchProjectRow,
+        usable: list[tuple[ResearchSourceRow, ResearchDocumentRow]],
+    ) -> tuple[list[tuple[ResearchSourceRow, ResearchDocumentRow]], list[dict[str, Any]]]:
+        """Score retrieved sources again with their text. Only directly relevant and related
+        background sources stay in the evidence collection; the others are reported."""
+        kept: list[tuple[ResearchSourceRow, ResearchDocumentRow]] = []
+        excluded: list[dict[str, Any]] = []
+        now = datetime.now(UTC)
+        for src, doc in usable:
+            meta = src.body.get("provider_metadata") or {}
+            text = (doc.body.get("normalized") or {}).get("text") or doc.text
+            abstract = meta.get("abstract") or src.body.get("snippet") or text[:3000]
+            rel = relevance.score(spec, src.title, abstract, text)
+            body = {
+                **src.body,
+                "relevance": {
+                    **(src.body.get("relevance") or {}),
+                    "full_text": rel,
+                    "current": rel,
+                },
+            }
+            src = src.model_copy(update={"body": body})
+            if src.research_id == research.id:
+                with self.store.transaction() as uow:
+                    uow.research.update_source(src.model_copy(update={"updated_at": now}))
+            if rel["class"] in relevance.SELECTABLE:
+                kept.append((src, doc))
+            else:
+                excluded.append(
+                    {
+                        "source_id": src.id,
+                        "ref": src.ref,
+                        "title": src.title,
+                        "relevance": rel,
+                        "stage": "full text (after retrieval)",
+                    }
+                )
+        return kept, excluded
+
     def _stage(
         self,
         run: ResearchRunRow,
@@ -544,6 +595,7 @@ class ResearchEngine:
             and rows[sid].status == "acquired"
             and (rows[sid].research_id == research.id or sid in acq.reused)
         ]
+        usable, excluded_ft = self._full_text_relevance(spec, research, usable)
         astatus = (
             "completed"
             if usable and not acq.pending and not acq.failed
@@ -563,6 +615,10 @@ class ResearchEngine:
                 "pending": acq.pending,
                 "failed": acq.failed,
                 "skipped": acq.skipped,
+                "excluded": acq.excluded,
+                "excluded_after_full_text": excluded_ft,
+                "selection_rule": "directly relevant first, then related background; weakly "
+                "related and irrelevant candidates are not retrieved (see research.relevance)",
                 "documents": [
                     {
                         "source_id": s.id,
@@ -730,6 +786,17 @@ class ResearchEngine:
             "unavailable_providers": unavailable,
             "pending": pending_list,
             "partial_sources": [s.id for s, d in usable if d.status != "complete"],
+            "excluded_candidates": [
+                {
+                    "ref": x["ref"],
+                    "title": x.get("title"),
+                    "class": (x.get("relevance") or {}).get("class"),
+                    "score": (x.get("relevance") or {}).get("score"),
+                    "reason": (x.get("relevance") or {}).get("reason"),
+                    "stage": x.get("stage", "selection (title and abstract)"),
+                }
+                for x in [*acq.excluded, *excluded_ft]
+            ],
         }
         s0 = t()
         gap_list = gaps.gaps(spec, evidence, claims, contradictions, coverage)

@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from vector.persistence.models import ResearchDocumentRow, ResearchSourceRow
 from vector.persistence.ports import Store
+from vector.research import relevance
 from vector.research.sources import ACTOR, DiscoveryContext, SourceCandidate, _key
 from vector.tools import documents as docs
 
@@ -34,6 +35,53 @@ class Acquired:
     reused: list[str] = field(default_factory=list)
     # candidates outside the web client's strict host allowlist: never proposed or fetched
     skipped: list[dict[str, Any]] = field(default_factory=list)
+    # candidates not selected because they are weakly related or irrelevant (Day 12.6)
+    excluded: list[dict[str, Any]] = field(default_factory=list)
+    relevance: dict[str, dict[str, Any]] = field(default_factory=dict)  # ref -> assessment
+
+
+_APP_PREFIX = re.compile(r"^(?:microsoft\s+(?:word|powerpoint|excel)|word|untitled)\s*-\s*", re.I)
+_FILE_EXT = re.compile(r"\.(?:docx?|pdf|tex|dvi|ps|rtf|txt|odt|pages|indd)$", re.I)
+_PLACEHOLDER = {"untitled", "manuscript", "main", "paper", "draft", "article", "title", "document"}
+
+
+def filename_like(title: str) -> str | None:
+    """Why a document-internal title looks like a file name or placeholder (or None)."""
+    t = title.strip()
+    if not t:
+        return "empty"
+    if _APP_PREFIX.match(t):
+        return "word-processor file name prefix"
+    if _FILE_EXT.search(t):
+        return "file extension"
+    if t.lower() in _PLACEHOLDER or len(t) < 4:
+        return "placeholder"
+    if " " not in t and (("_" in t) or re.search(r"\d", t)):
+        return "single token with underscores or digits"
+    return None
+
+
+def choose_title(
+    provider_title: str | None, provider: str, document_title: str | None, fallback: str
+) -> tuple[str, str, str | None]:
+    """(title, basis, rejected-document-title reason). Provider metadata wins; a document's
+    internal title is used only when nothing better exists and it does not look like a file
+    name."""
+    rejected = filename_like(document_title) if document_title else None
+    if provider_title:
+        return provider_title, f"provider metadata ({provider})", rejected
+    if document_title and rejected is None:
+        return document_title, "retrieved page or document title", None
+    if fallback:
+        return fallback, "search result title", rejected
+    return "", "no title available", rejected
+
+
+def normalised_body(text: str) -> dict[str, Any]:
+    from vector.research.normalize import normalise
+
+    n = normalise(text)
+    return {"text": n.text, **n.summary()}
 
 
 def is_document_url(url: str) -> bool:
@@ -45,7 +93,7 @@ def register(
     store: Store, research_id: str, c: SourceCandidate, now: datetime
 ) -> ResearchSourceRow:
     """Store a discovered candidate as a source (idempotent per research, kind and ref)."""
-    kind = "web" if c.kind in ("web", "scholarly") else c.kind
+    kind = c.kind  # web | scholarly (kept apart since Day 12.6) | upload | project
     with store.transaction() as uow:
         found = uow.research.find_source(research_id, kind, c.ref)
         if found is not None:
@@ -55,7 +103,7 @@ def register(
             research_id=research_id,
             kind=kind,
             ref=c.ref[:2048],
-            title=c.title[:300],
+            title=(c.metadata.get("title") or c.title)[:300],
             provider=c.provider,
             status="discovered",
             trust="untrusted",
@@ -65,6 +113,14 @@ def register(
                 "metadata_basis": "provider_reported" if c.metadata else None,
                 "rank": c.rank,
                 "discovered_kind": c.kind,
+                "title_basis": f"provider metadata ({c.provider})"
+                if c.metadata.get("title")
+                else "search result title",
+                **(
+                    {"relevance": {"discovery": c.relevance, "current": c.relevance}}
+                    if c.relevance
+                    else {}
+                ),
             },
             created_at=now,
             updated_at=now,
@@ -128,15 +184,22 @@ def ingest(store: Store, source: ResearchSourceRow, rec: Any, now: datetime) -> 
     elif rec.status == "completed":
         update, doc = _document_from(rec)
         retrieved = update["retrieved_at"]
+        meta = source.body.get("provider_metadata") or {}
+        title, title_basis, rejected = choose_title(
+            meta.get("title"), source.provider, update["title"] or None, source.title
+        )
         new = source.model_copy(
             update={
                 "status": "acquired",
                 "execution_id": rec.id,
                 "content_sha256": update["sha256"],
                 "retrieved_at": datetime.fromisoformat(retrieved) if retrieved else now,
-                "title": (update["title"] or source.title)[:300],
+                "title": title[:300],
                 "body": {
                     **source.body,
+                    "title_basis": title_basis,
+                    "document_title": update["title"] or None,
+                    **({"document_title_rejected": rejected} if rejected else {}),
                     "final_url": update["final_url"],
                     "redirects": update["redirects"],
                     "suspicious_instructions": update["suspicious_instructions"],
@@ -152,7 +215,10 @@ def ingest(store: Store, source: ResearchSourceRow, rec: Any, now: datetime) -> 
                     format=doc["format"],
                     status=doc["status"],
                     text=doc["text"],
-                    body={k: doc[k] for k in ("sections", "page_offsets", "warnings")},
+                    body={
+                        **{k: doc[k] for k in ("sections", "page_offsets", "warnings")},
+                        "normalized": normalised_body(doc["text"]),
+                    },
                     created_at=now,
                 )
             )
@@ -203,7 +269,34 @@ async def acquire(
             result.reused.append(c.stored_source_id)
     # 3. network candidates, best first, up to the limit
     net = [c for c in candidates if c.kind in ("web", "scholarly")]
-    net.sort(key=lambda c: (0 if c.kind == "scholarly" else 1, c.rank))
+    # relevance from title and abstract (Day 12.6): only directly relevant, then related
+    # background candidates are retrieved; the rest never fill the source limit
+    for c in net:
+        c.relevance = relevance.score(
+            ctx.spec, c.metadata.get("title") or c.title, c.metadata.get("abstract") or c.snippet
+        )
+        result.relevance[c.ref] = c.relevance
+    net.sort(
+        key=lambda c: (
+            relevance.rank_key(c.relevance or {"class": "irrelevant", "score": 0}),
+            0 if c.kind == "scholarly" else 1,
+            c.rank,
+        )
+    )
+    selectable = []
+    for c in net:
+        if (c.relevance or {}).get("class") in relevance.SELECTABLE:
+            selectable.append(c)
+        else:
+            result.excluded.append(
+                {
+                    "ref": c.ref,
+                    "title": c.metadata.get("title") or c.title,
+                    "provider": c.provider,
+                    "relevance": c.relevance,
+                }
+            )
+    net = selectable
     with ctx.store.read() as uow:
         # only network sources count against the retrieval budget (uploads are not fetched)
         acquired_refs = {
@@ -309,7 +402,7 @@ def upload(
             research_id=research_id,
             kind="upload",
             ref=ref,
-            title=str(r["metadata"].get("title") or name)[:300],
+            title=choose_title(None, "user_documents", r["metadata"].get("title"), name)[0][:300],
             provider="user_documents",
             status="acquired",
             trust="untrusted",
@@ -322,6 +415,9 @@ def upload(
                     k: v for k, v in r["metadata"].items() if k != "page_offsets"
                 },
                 "metadata_basis": "document_metadata",
+                "title_basis": choose_title(
+                    None, "user_documents", r["metadata"].get("title"), name
+                )[1].replace("search result title", "file name"),
             },
             created_at=now,
             updated_at=now,
@@ -337,6 +433,7 @@ def upload(
                     "sections": r["sections"],
                     "page_offsets": r["metadata"].get("page_offsets", []),
                     "warnings": r["warnings"],
+                    "normalized": normalised_body(r["text"]),
                 },
                 created_at=now,
             )

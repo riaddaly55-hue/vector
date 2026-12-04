@@ -751,15 +751,15 @@ class Scholarly(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if host == "api.openalex.org" and path == "/works":
             works = [
-                {"id": "https://openalex.org/W1", "display_name": "Work via DOI",
+                {"id": "https://openalex.org/W1", "display_name": "Graphene anodes and lithium-ion battery capacity (DOI)",
                  "doi": "https://doi.org/10.1000/1"},
-                {"id": "https://openalex.org/W2", "display_name": "Work on GitHub",
+                {"id": "https://openalex.org/W2", "display_name": "Graphene anode lithium-ion battery capacity code",
                  "open_access": {"oa_url": "https://github.com/x/y"}},
-                {"id": "https://openalex.org/W3", "display_name": "Graphene anodes fixture",
+                {"id": "https://openalex.org/W3", "display_name": "Graphene anodes raise lithium-ion battery capacity",
                  "open_access": {"oa_url": "https://arxiv.org/abs/1"}},
-                {"id": "https://openalex.org/W4", "display_name": "Package",
+                {"id": "https://openalex.org/W4", "display_name": "Graphene anodes for lithium-ion battery capacity",
                  "open_access": {"oa_url": "https://pypi.org/project/x"}},
-                {"id": "https://openalex.org/W5", "display_name": "Redirecting work",
+                {"id": "https://openalex.org/W5", "display_name": "Graphene anodes in lithium-ion batteries: capacity",
                  "open_access": {"oa_url": "https://arxiv.org/abs/2"}},
             ]  # fmt: skip
             self._send(json.dumps({"results": works}).encode(), "application/json")

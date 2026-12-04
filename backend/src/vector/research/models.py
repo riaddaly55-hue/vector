@@ -135,6 +135,12 @@ class Evidence(_M):
     methods: list[str] = Field(default_factory=list)
     conditions: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
+    # Day 12.6: excerpt quality and provenance of the normalised claim
+    excerpt_quality: Literal["complete", "limited"] = "complete"
+    quality_notes: list[str] = Field(default_factory=list)
+    normalization: list[str] = Field(default_factory=list)
+    context: str | None = None  # neighbouring sentences (normalised), not part of the quote
+    source_relevance: str | None = None
 
 
 class Report(_M):

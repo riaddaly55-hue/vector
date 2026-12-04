@@ -36,6 +36,7 @@ class SourceCandidate:
     metadata: dict[str, Any] = field(default_factory=dict)  # provider-reported, untrusted
     rank: int = 0
     stored_source_id: str | None = None  # uploads and project sources are already acquired
+    relevance: dict[str, Any] | None = None  # set during acquisition (research.relevance)
 
 
 @dataclass
@@ -116,7 +117,22 @@ async def _search(
     for n, r in enumerate(rows, start=1):
         meta = {
             k: r.get(k)
-            for k in ("authors", "published", "doi", "venue", "work_type", "provider_id")
+            for k in (
+                "authors",
+                "published",
+                "doi",
+                "venue",
+                "work_type",
+                "provider_id",
+                "abstract",
+                "arxiv_id",
+                "version",
+                "updated",
+                "journal_ref",
+                "primary_category",
+                "publication_type",
+                "publication_type_basis",
+            )
             if r.get(k)
         }
         cands.append(
@@ -126,7 +142,17 @@ async def _search(
                 title=str(r.get("title") or ""),
                 provider=provider,
                 snippet=str(r.get("snippet") or ""),
-                metadata={**meta, "discovery_execution_id": rec.id},
+                metadata={
+                    **meta,
+                    # the provider's own title (scholarly records only; search-engine titles
+                    # are not metadata)
+                    **(
+                        {"title": str(r["title"])[:300]}
+                        if kind == "scholarly" and r.get("title")
+                        else {}
+                    ),
+                    "discovery_execution_id": rec.id,
+                },
                 rank=n,
             )
         )

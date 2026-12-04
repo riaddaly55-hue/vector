@@ -131,9 +131,9 @@ class Handler(BaseHTTPRequestHandler):
             if "broken" in (qs.get("q") or [""])[0]:
                 self._send(b"{not json", "application/json")
                 return
+            # search engines return a content snippet; here it is the page's own text
             res = [
-                {"url": f"{base}{p}", "title": t, "content": "fixture"}
-                for p, (t, _x) in PAGES.items()
+                {"url": f"{base}{p}", "title": t, "content": x[:300]} for p, (t, x) in PAGES.items()
             ]
             self._send(json.dumps({"results": res}).encode(), "application/json")
         elif u.path == "/works":

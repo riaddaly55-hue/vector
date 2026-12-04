@@ -105,8 +105,18 @@ subquestion_id, evidence_type, type_basis, publication_date (+basis), retrieved_
 extraction_status, verification_status, limitations, related, terms, polarity, quantities,
 methods, conditions, assumptions, user_decisions`.
 
-* `excerpt` is the exact text at `location` in the stored document; `claim` is the same
-  sentence with whitespace normalised. Rules never paraphrase.
+* `excerpt` is the exact original text at `location` in the stored document; `claim` is the
+  same sentence in the normalised text (line breaks, hyphenation, letter-spacing, spacing;
+  see "Text normalisation"). Rules never paraphrase, complete or repair a quotation.
+* Day 12.6 fields: `excerpt_quality` (`complete` or `limited`), `quality_notes` (why:
+  starts mid-sentence, no sentence end, fewer than six words, caption, author list, cut at
+  the length limit), `normalization` (what differs between `claim` and `excerpt`), `context`
+  (neighbouring sentences, normalised, not part of the quotation) and `source_relevance`.
+* Selection: a sentence needs a distinctive concept term and at least two concept terms
+  (field-generic words such as "battery" or "capacity" never qualify a sentence alone);
+  complete sentences are preferred, and a fragment is used only when a source has no
+  complete sentence for that sub-question, marked `limited` with a limitation. Headings and
+  reference lists are never evidence. Pages come from the extractor's page offsets.
 * Types: `established_fact`, `published_research_finding`, `observational_evidence`,
   `logical_inference`, `hypothesis`, `unverified_claim`. The basis (cue words, scholarly
   record) is stored. **`established_fact` is never assigned automatically**; only the user
@@ -115,6 +125,74 @@ methods, conditions, assumptions, user_decisions`.
   **independent origin**: a different host or upload hash), `contested`, `user_verified`,
   `rejected`. Repetition from the same origin does not corroborate, and corroboration never
   changes the evidence type.
+
+## Source relevance (Day 12.6)
+
+`vector.research.relevance` rates whether a source is about the question, separately from its
+quality (a reputable source can be irrelevant; a relevant source is not a validated finding).
+
+* Concepts come from the specification: for an effect question the first is the **subject**
+  (the material or factor, e.g. "graphene anodes"), the second the **outcome** ("lithium-ion
+  battery capacity"). Terms are split into *distinctive* and *generic*; generic terms are
+  words shared by a field ("battery", "capacity", "anode", "performance", "effect") and
+  count with weight 0.35.
+* Components, each with its value, weight and basis (matched terms): `subject` 0.35,
+  `outcome` 0.20, `title` 0.15, `subquestions` 0.10, `full_text` 0.20 (only after
+  retrieval; otherwise the weights of the available components are renormalised).
+* Classes: `directly_relevant` (all distinctive subject and outcome terms in the title or
+  abstract, outcome coverage >= 0.5, score >= 0.55), `related_background` (a distinctive
+  subject term, score >= 0.35 and some outcome coverage or the whole subject phrase),
+  `weakly_related` (a subject term with little else, or only the field's vocabulary),
+  `irrelevant`.
+* Selection: candidates are scored from title and abstract (provider abstract or search
+  snippet) and retrieved in class order, directly relevant first, then background. Weakly
+  related and irrelevant candidates are never retrieved and never fill the source limit;
+  they are listed in the acquire stage (`excluded`) and the report ("Candidates not used").
+  After retrieval each source is scored again with its normalised text; a source whose text
+  does not support the subject leaves the evidence collection (`excluded_after_full_text`).
+  Background sources keep a limitation on their evidence.
+* Uploads and project sources are scored too and follow the same full-text rule.
+
+## Text normalisation (Day 12.6)
+
+`vector.research.normalize` builds an analysis copy of each document's extracted text with an
+exact character map back to the original (the original is kept unchanged, and every
+quotation is taken from it). Repairs, each counted: line breaks inside paragraphs, blank lines
+inside a sentence (common in PDF extraction), end-of-line hyphenation (compounds such as
+`lithium-ion` keep the hyphen), formula subscripts on separate lines (`Mn`/`3`/`O`/`4` →
+`Mn3O4`), letter-spaced words joined only when the joined word occurs unsplit elsewhere in
+the same document (`phospha te` → `phosphate`; common words such as `in to` are never joined),
+collapsed spaces. Headings (numbered, well-known section names, short upper-case lines) and
+the start of a reference list are recorded. Sentence boundaries respect abbreviations
+(`et al.`, `Fig.`, `e.g.`), initials and decimals. The normalised text and the repair counts
+are stored with the document (`body.normalized`).
+
+## Source metadata (Day 12.6)
+
+* Scholarly provider metadata takes precedence. arXiv records keep the title, authors,
+  abstract, publication and update dates, arXiv identifier and version, DOI and journal
+  reference when the feed has them, primary category and URL. OpenAlex records keep the
+  abstract and a publication type derived from the work type and the primary source type.
+* Canonical publication types: `preprint`, `journal_article`, `conference_paper`, `other`,
+  `unknown`, each with `publication_type_basis`. arXiv records are preprints; a journal
+  reference reported by the authors is recorded but not treated as verified publication.
+  An OpenAlex `article` without a journal source is `unknown`.
+* The document's internal metadata (PDF Info title, author, dates) is stored separately
+  (`document_metadata`) and shown separately in references. A document title is used only
+  when no provider title exists and it does not look like a file name ("Microsoft Word -
+  …", file extensions, placeholders such as "Untitled", single tokens with underscores);
+  rejected titles are recorded (`document_title_rejected`). Every title has a `title_basis`.
+* Scholarly sources are stored with kind `scholarly` (they were stored as `web` before).
+
+## Research status layers
+
+Reports carry `completeness.research_status`, also printed as "Research status" in Markdown:
+sources retrieved, directly relevant, related background, excluded after reading,
+candidates not retrieved, evidence extracted (complete and limited), scientific
+interpretation (stage status; no model is configured, so it is unavailable or skipped) and
+verified conclusions (user-verified only). Retrieval, relevance, extraction, interpretation
+and verification are separate: none implies the next, and resolving citations does not make
+a report scientifically reliable.
 
 ## Source quality
 
@@ -267,6 +345,13 @@ run is therefore enforced by V.E.C.T.O.R. (and checked by the egress audit), not
 * Understanding, extraction and comparison are lexical rules: they miss paraphrases, negation
   in complex sentences and cross-sentence claims; topic similarity is term overlap. Evidence
   types are cue-based and can be wrong; the basis is recorded so the user can check.
+* Relevance is lexical: it depends on the words in titles, abstracts and text, and on a fixed
+  list of field-generic words (currently tuned with materials and battery vocabulary). A
+  paper that discusses the subject in other words can be rated weakly related; synonyms and
+  abbreviations (e.g. "RGO" for reduced graphene oxide) are not expanded.
+* Normalisation cannot separate superscript citation numbers from subscripts (`NiO1have`),
+  does not reconstruct multi-column reading order, and joins letter-spaced words only when
+  the document itself contains the unsplit word.
 * Providers are not filtered by date or geography; the time window is recorded only.
 * No OCR, no table extraction, no citation-graph traversal, no deduplication of the same work
   found under different URLs, no full-text access behind paywalls.

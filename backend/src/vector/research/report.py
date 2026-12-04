@@ -34,27 +34,52 @@ TYPE_LABEL = {
 
 
 def reference(source: ResearchSourceRow, label: str) -> dict[str, Any]:
+    """Citation fields with their basis. Scholarly provider metadata takes precedence; the
+    document's internal metadata is kept separately (``document_metadata``) and never
+    replaces a provider title. Missing fields stay missing."""
     meta = source.body.get("provider_metadata") or {}
     dmeta = source.body.get("document_metadata") or {}
-    ref: dict[str, Any] = {"label": label, "source_id": source.id}
-    title = source.title or meta.get("title") or dmeta.get("title")
+    ref: dict[str, Any] = {"label": label, "source_id": source.id, "kind": source.kind}
+    title = source.title or meta.get("title")
     if title:
         ref["title"] = title
-        ref["title_basis"] = "retrieved page or document title"
+        ref["title_basis"] = source.body.get("title_basis") or (
+            f"provider metadata ({source.provider})"
+            if meta.get("title")
+            else "retrieved page or document title"
+        )
     if source.kind == "upload":
         ref["filename"] = source.body.get("filename")
     else:
         ref["url"] = source.ref
         if source.body.get("final_url") and source.body["final_url"] != source.ref:
             ref["final_url"] = source.body["final_url"]
-    for key in ("authors", "published", "venue", "doi", "work_type"):
+    fields = (
+        "authors", "published", "venue", "doi", "arxiv_id", "version", "updated",
+        "journal_ref", "primary_category", "work_type",
+    )  # fmt: skip
+    for key in fields:
         if meta.get(key):
             ref[key] = meta[key]
-    if any(meta.get(k) for k in ("authors", "published", "venue", "doi", "work_type")):
+    ptype = meta.get("publication_type")
+    ref["publication_type"] = ptype or "unknown"
+    ref["publication_type_basis"] = meta.get("publication_type_basis") or (
+        "not reported by a scholarly provider"
+    )
+    if meta.get("abstract"):
+        ref["abstract_available"] = True
+    if any(meta.get(k) for k in fields):
         ref["metadata_basis"] = f"reported by {source.provider} (not verified)"
     if not meta.get("authors") and dmeta.get("author"):
         ref["authors"] = [dmeta["author"]]
         ref["metadata_basis"] = "document metadata (not verified)"
+    doc_meta = {
+        k: dmeta[k] for k in ("title", "author", "creationdate", "producer") if dmeta.get(k)
+    }
+    if doc_meta:
+        ref["document_metadata"] = doc_meta
+    if source.body.get("document_title_rejected"):
+        ref["document_title_rejected"] = source.body["document_title_rejected"]
     if source.retrieved_at:
         ref["retrieved_at"] = source.retrieved_at.isoformat()
     if source.content_sha256:
@@ -62,6 +87,51 @@ def reference(source: ResearchSourceRow, label: str) -> dict[str, Any]:
     if source.execution_id:
         ref["tool_execution_id"] = source.execution_id
     return ref
+
+
+def _rel_summary(row: ResearchSourceRow) -> dict[str, Any] | None:
+    cur = (row.body.get("relevance") or {}).get("current")
+    if not cur:
+        return None
+    return {"class": cur["class"], "score": cur["score"], "reason": cur.get("reason")}
+
+
+def status_layers(
+    sources: dict[str, tuple[ResearchSourceRow, ResearchDocumentRow | None]],
+    evidence: list[Evidence],
+    stages: dict[str, dict[str, Any]],
+    coverage: dict[str, Any],
+) -> dict[str, Any]:
+    """Keeps apart what was retrieved, what is relevant, what was extracted, what was
+    interpreted and what is verified. None of these implies the next."""
+    acquired = [r for r, _ in sources.values() if r.status == "acquired"]
+    cls = [(_rel_summary(r) or {}).get("class") for r in acquired]
+    after_reading = [
+        x
+        for x in coverage.get("excluded_candidates") or []
+        if str(x.get("stage", "")).startswith("full text")
+    ]
+    used = {e.source_id for e in evidence}
+    interp = stages.get("interpret", {})
+    return {
+        "sources_retrieved": len(acquired) + len(after_reading),
+        "sources_directly_relevant": cls.count("directly_relevant"),
+        "sources_related_background": cls.count("related_background"),
+        "sources_excluded_after_retrieval": len(after_reading),
+        "candidates_not_retrieved": len(coverage.get("excluded_candidates") or []),
+        "sources_with_evidence": len(used),
+        "evidence_extracted": len(evidence),
+        "evidence_complete_sentences": sum(1 for e in evidence if e.excerpt_quality == "complete"),
+        "evidence_limited_quality": sum(1 for e in evidence if e.excerpt_quality == "limited"),
+        "scientific_interpretation": interp.get("status", "not run")
+        + (f" ({interp['note']})" if interp.get("note") else ""),
+        "verified_conclusions": sum(
+            1 for e in evidence if e.verification_status == "user_verified"
+        ),
+        "note": "retrieval, relevance, extraction, interpretation and verification are separate: "
+        "a retrieved source may be irrelevant, extracted evidence is source-reported, and no "
+        "conclusion is verified unless the user verified it",
+    }
 
 
 def build(
@@ -97,6 +167,9 @@ def build(
                 ),
                 "evidence_types": [TYPE_LABEL[t] for t in c["evidence_types"]],
                 "status": c["status"],
+                "excerpt_quality": "limited"
+                if any(e.excerpt_quality == "limited" for e in items)
+                else "complete",
                 "locations": [
                     {
                         "evidence_id": e.id,
@@ -123,6 +196,8 @@ def build(
                 "warnings": (doc.body.get("warnings") if doc else []) or [],
                 "used_in_evidence": sid in used,
                 "quality": quality.get(sid),
+                "relevance": _rel_summary(row),
+                "title_basis": row.body.get("title_basis"),
                 "trust": row.trust,
             }
         )
@@ -173,6 +248,21 @@ def build(
         limitations.append(f"{len(coverage['partial_sources'])} source(s) only partially extracted")
     if coverage.get("pending"):
         limitations.append(f"{len(coverage['pending'])} retrieval(s) await the user's approval")
+    if coverage.get("excluded_candidates"):
+        limitations.append(
+            f"{len(coverage['excluded_candidates'])} candidate source(s) were not used because "
+            "the relevance rules rated them weakly related or irrelevant (listed in the report)"
+        )
+    limited = sum(1 for e in evidence if e.excerpt_quality == "limited")
+    if limited:
+        limitations.append(
+            f"{limited} evidence excerpt(s) are fragments (no complete sentence was available); "
+            "they are marked limited"
+        )
+    limitations.append(
+        "relevance is rated by term rules (see research.relevance); it is not a judgement of "
+        "scientific quality or truth"
+    )
     title = f"Research report: {spec.question[:120]}"
     if not complete:
         title += " (incomplete)"
@@ -212,6 +302,8 @@ def build(
             "pending_approvals": coverage.get("pending", []),
             "evidence_items": len(evidence),
             "sources_used": len(used),
+            "research_status": status_layers(sources, evidence, stages, coverage),
+            "excluded_candidates": coverage.get("excluded_candidates", []),
         },
         model_interpretation=interpretation,
         agent_review=agent_review,
@@ -309,20 +401,47 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
         f"- {s['stage']}: {s['status']}" + (f" ({s['note']})" if s.get("note") else "")
         for s in r.methodology["stages"]
     ]
+    rs = r.completeness.get("research_status") or {}
+    if rs:
+        lines += ["", "## Research status", ""]
+        lines += [
+            f"- sources retrieved: {rs['sources_retrieved']} (directly relevant "
+            f"{rs['sources_directly_relevant']}, related background "
+            f"{rs['sources_related_background']}, excluded after reading "
+            f"{rs['sources_excluded_after_retrieval']}); candidates not retrieved: "
+            f"{rs['candidates_not_retrieved']}",
+            f"- evidence extracted: {rs['evidence_extracted']} from "
+            f"{rs['sources_with_evidence']} source(s) ({rs['evidence_complete_sentences']} "
+            f"complete sentences, {rs['evidence_limited_quality']} limited)",
+            f"- scientific interpretation: {rs['scientific_interpretation']}",
+            f"- verified conclusions: {rs['verified_conclusions']}",
+            f"- {rs['note']}",
+        ]
     lines += ["", "## Sources", ""]
     for s in r.sources:
         tier = (s.get("quality") or {}).get("tier", "not assessed")
+        rel = s.get("relevance") or {}
+        rel_txt = f"relevance {rel['class']} ({rel['score']})" if rel else "relevance not rated"
         lines.append(
             f"- {s.get('citation') or '(not cited)'} {s['title'] or s['source_id']} "
-            f"[{s['kind']}, {s['status']}, extraction {s['extraction']}, "
+            f"[{s['kind']}, {s['status']}, {rel_txt}, extraction {s['extraction']}, "
             f"quality tier {tier}, {s['trust']}]"
         )
+    excluded = r.completeness.get("excluded_candidates") or []
+    if excluded:
+        lines += ["", "## Candidates not used", ""]
+        for x in excluded[:40]:
+            lines.append(
+                f"- {x.get('title') or x['ref']} ({x['ref'][:120]}): {x.get('class')} "
+                f"({x.get('score')}), {x.get('reason')}; at {x.get('stage')}"
+            )
     lines += ["", "## Findings", ""]
     if not r.findings:
         lines.append("No findings: no evidence was extracted from retrieved sources.")
     for f in r.findings:
         cites = " ".join(f"[{c}]" for c in f["citations"])
-        lines.append(f'- ({f["subquestion_id"]}, {f["status"]}) "{f["statement"]}" {cites}')
+        flag = " (limited excerpt)" if f.get("excerpt_quality") == "limited" else ""
+        lines.append(f'- ({f["subquestion_id"]}, {f["status"]}) "{f["statement"]}" {cites}{flag}')
     lines += ["", "## Evidence comparison", ""]
     for c in r.evidence_comparison[:30]:
         lines.append(
@@ -381,6 +500,13 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
             parts.append(str(ref["published"]))
         if ref.get("venue"):
             parts.append(str(ref["venue"]))
+        if ref.get("arxiv_id"):
+            parts.append(f"arXiv:{ref['arxiv_id']}{ref.get('version') or ''}")
+        if ref.get("doi"):
+            parts.append(f"DOI {ref['doi']}")
+        if ref.get("journal_ref"):
+            parts.append(f"journal reference (author-reported): {ref['journal_ref']}")
+        parts.append(f"type: {ref.get('publication_type', 'unknown')}")
         parts.append(ref.get("url") or ref.get("filename") or "")
         if ref.get("retrieved_at"):
             parts.append(f"retrieved {ref['retrieved_at'][:10]}")

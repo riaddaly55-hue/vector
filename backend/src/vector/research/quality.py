@@ -5,8 +5,9 @@ particular claim is true: a good source can report a limited finding, and the re
 the two apart.
 
 Tier rule:
-* ``higher``: identified source, scholarly publication type that is not a preprint, and a
-  methods description found in the text;
+* ``higher``: identified source, scholarly publication type that is not a preprint (canonical
+  ``journal_article`` or ``conference_paper`` since Day 12.6, only with provider evidence), and
+  a methods description found in the text;
 * ``lower``: unknown identity, or a web page / unknown type without a methods description;
 * ``moderate``: everything else (including preprints and user documents with methods).
 """
@@ -61,6 +62,8 @@ SCHOLARLY_TYPES = {
     "proceedings-article",
     "dissertation",
     "report",
+    "journal_article",
+    "conference_paper",
 }
 
 
@@ -89,9 +92,10 @@ def assess(source: ResearchSourceRow, doc: ResearchDocumentRow | None) -> dict[s
             if host
             else "no host or identifier",
         }
-    work_type = meta.get("work_type")
-    if work_type:
-        ptype, basis = str(work_type), "provider_reported"
+    work_type = meta.get("publication_type") or meta.get("work_type")
+    if work_type and work_type != "unknown":
+        ptype = str(work_type)
+        basis = str(meta.get("publication_type_basis") or "provider_reported")
     elif doc is not None and doc.format in ("pdf", "docx"):
         ptype, basis = "document (type unknown)", f"{doc.format} file"
     elif source.kind == "upload":
