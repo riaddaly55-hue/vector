@@ -110,6 +110,11 @@ class ScholarlyBackend:
         out: list[dict[str, Any]] = []
         for e in root.iter(f"{ATOM}entry"):
             ident = (e.findtext(f"{ATOM}id") or "").strip()
+            if "/api/errors" in ident:
+                # arXiv reports query errors as an ordinary entry with HTTP 200 (observed in
+                # the Day 12 live smoke test); it must not become a search result.
+                detail = " ".join((e.findtext(f"{ATOM}summary") or "").split())[:200]
+                raise ToolError("provider_error", f"arXiv reported an error: {detail}")
             pdf = next(
                 (
                     link.get("href")

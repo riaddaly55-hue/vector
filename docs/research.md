@@ -5,7 +5,8 @@ It is a separate package between Core and the agent network (import-linter layer
 not contain the workflow. It reaches the network only through the tool service, models only
 through the Model Router, and both are decided by Guardian. ADR: [0024](adr/0024-research-engine-v0.md).
 
-> **Status: M2 (started), offline-tested only.** Every source in the tests is a synthetic
+> **Status: M2 (started), offline-tested** (adapters and extractor also checked once against live
+> public OpenAlex/arXiv data). Every source in the tests is a synthetic
 > fixture served by a local mock server. No real scholarly provider, website or model has been
 > contacted, and nothing produced by the tests is a research result.
 
@@ -234,8 +235,11 @@ start-up and can be continued.
 
 ## Limitations
 
-* Offline-tested only; no real OpenAlex, arXiv, SearXNG or website has been contacted, and no
-  real model. Behaviour on real-world pages (boilerplate, paywalls, unusual PDFs) is unmeasured.
+* The engine itself is offline-tested only. In the Day 12 acceptance check the OpenAlex and
+  arXiv adapters and the PDF extractor ran on live public responses (through a proxy
+  transport, see [verification/day12-acceptance.md](verification/day12-acceptance.md));
+  SearXNG, websites and models were not contacted. Behaviour on real-world pages
+  (boilerplate, paywalls) is unmeasured, and real PDFs extract as partial and noisy.
 * Understanding, extraction and comparison are lexical rules: they miss paraphrases, negation
   in complex sentences and cross-sentence claims; topic similarity is term overlap. Evidence
   types are cue-based and can be wrong; the basis is recorded so the user can check.

@@ -245,7 +245,11 @@ available. There is no endpoint that runs a tool outside the pipeline.
 * PDF: no OCR, no images, no simple-font `/Differences` encodings or Type3 fonts, no
   layout reconstruction (text order follows content streams). Such files are reported
   partial or failed, never complete. DOCX tables and images are not extracted.
-* Web tools connect directly and do not support an HTTP proxy.
+* Web tools connect directly and do not support an HTTP proxy: in a proxied environment
+  they fail honestly with `dns_failure` (observed in the Day 12 acceptance check, see
+  [verification/day12-acceptance.md](verification/day12-acceptance.md)). The scholarly
+  adapters and the PDF extractor were checked against live OpenAlex/arXiv responses through a
+  proxy transport; arXiv's HTTP-200 error entries are now reported as `provider_error`.
 * Model summaries need a routable model; none is configured, so `mode=model` fails with
   `no_model`. Tests use mock providers only.
 * Nothing has been measured on the reference Chromebook.

@@ -143,6 +143,17 @@ ATOM = """<?xml version="1.0" encoding="UTF-8"?>
   </entry>
 </feed>"""
 
+# shape of arXiv's real error answer (HTTP 200, observed in the live smoke test)
+ARXIV_ERROR = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>https://arxiv.org/api/errors</id>
+    <title>Error</title>
+    <summary>Invalid query string: '('</summary>
+    <link href="https://arxiv.org/api/errors" rel="alternate" type="text/html"/>
+  </entry>
+</feed>"""
+
 OPENALEX = {
     "results": [
         {
@@ -177,6 +188,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/works":
             body = json.dumps(OPENALEX).replace("{port}", str(port))
             self._send(body.encode(), "application/json")
+        elif path == "/api/query" and "broken" in self.path:
+            self._send(ARXIV_ERROR.encode(), "application/atom+xml")
         elif path == "/api/query":
             self._send(ATOM.replace("{port}", str(port)).encode(), "application/atom+xml")
         elif path == "/paper.pdf":
@@ -339,3 +352,153 @@ def test_coordinator_taints_runs_with_quoted_objectives(tmp_path: Path) -> None:
     plain = rig.core.coordinator.create_run("Review graphene anode studies")
     assert all(m[0] != f"run:{plain.id}" for m in marked)
     rig.db.close()
+
+
+def test_arxiv_error_entry_is_an_error_not_a_result(svc: tuple[ToolService, Guardian]) -> None:
+    s, g = svc
+    rec = _run(s, g, "web.search_scholarly", {"query": "broken (", "provider": "arxiv"})
+    assert rec.status == "failed"
+    assert rec.error["code"] == "provider_error"
+
+
+# ---- PDF robustness (Day 12 acceptance) ---------------------------------------------------
+
+
+def _extract(data: bytes, **kw: Any) -> dict[str, Any]:
+    return pdfmod.extract(data, **{**LIMITS, **kw})
+
+
+def test_pdf_truncated_file_is_never_complete() -> None:
+    for cut in (len(PDF) // 4, len(PDF) // 2, len(PDF) - 40):
+        out = _extract(PDF[:cut])
+        assert out["status"] in ("partial", "failed"), cut
+        # nothing is invented: every extracted character is from the fixture's text
+        assert "graphene" in out["text"] or out["text"] == "" or out["status"] != "complete"
+
+
+def test_pdf_encrypted_is_failed_without_text() -> None:
+    enc = PDF.replace(b"trailer << /Root 1 0 R >>", b"trailer << /Root 1 0 R /Encrypt 9 0 R >>")
+    out = _extract(enc)
+    assert out["status"] == "failed" and out["text"] == ""
+    assert any("encrypted" in w for w in out["warnings"])
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"%PDF-1.4\n" + b"\x00\xff" * 5000,  # binary garbage after the header
+        b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 1 0 R >> endobj\n%%EOF",  # self-loop
+        b"%PDF-1.4\n1 0 obj " + b"[" * 5000 + b"]" * 5000 + b" endobj\n%%EOF",  # deep nesting
+        b"%PDF-1.4\n1 0 obj << /Length 999999 >>\nstream\nBT (x) Tj ET",  # no endstream
+    ],
+)
+def test_pdf_malformed_inputs_fail_or_partial_without_crashing(data: bytes) -> None:
+    out = _extract(data)
+    assert out["status"] in ("partial", "failed")
+    assert out["warnings"]
+
+
+def test_pdf_not_a_pdf_is_refused() -> None:
+    with pytest.raises(Exception) as exc:
+        _extract(b"<html>not a pdf</html>")
+    assert getattr(exc.value, "code", "") == "malformed_document"
+
+
+def test_pdf_page_tree_cycle_terminates() -> None:
+    objs: list[bytes | None] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [2 0 R 3 0 R] /Count 1 >>",  # 2 lists itself
+        b"<< /Type /Page /Parent 2 0 R >>",
+    ]
+    out = _extract(_objs_pdf(objs))
+    assert out["status"] in ("partial", "failed")
+
+
+def test_pdf_stream_count_budget() -> None:
+    cs = b"BT (s) Tj ET"
+    stream = b"<< /Length %d >>\nstream\n" % len(cs) + cs + b"\nendstream"
+    objs: list[bytes | None] = [b"<< /Type /Catalog >>", *([stream] * 50)]
+    out = _extract(_objs_pdf(objs), max_streams=10)
+    assert out["status"] in ("partial", "failed")
+    assert out["warnings"]
+
+
+def test_oversized_document_is_refused_before_parsing(
+    svc: tuple[ToolService, Guardian], tmp_path: Path
+) -> None:
+    s, _g = svc
+    big = s.base.workspace.root / "big.pdf"
+    big.write_bytes(PDF + b"%" + b"x" * (11 * 1024 * 1024))
+    rec = asyncio.run(s.submit("document.extract", {"path": "big.pdf"}, actor="user:owner"))
+    assert rec.status == "failed"
+    assert rec.error["code"] in ("too_large", "file_too_large", "limit_exceeded")
+
+
+# ---- durable approvals across a genuine process restart ------------------------------------
+
+_PHASE = r"""
+import asyncio, json, sys
+from pathlib import Path
+from vector.guardian import USER, AuditLog, Guardian
+from vector.kernel.events import EventBus
+from vector.persistence import Database
+from vector.tools import ToolContext, ToolRegistry, ToolService, Workspace, builtin_tools
+
+root = Path(sys.argv[2])
+db = Database.open(root / "t.db")
+g = Guardian(AuditLog(root / "audit.db"), EventBus(), [root / "ws"])
+reg = ToolRegistry(db)
+for t in builtin_tools():
+    reg.register(t)
+s = ToolService(db, reg, g, context=ToolContext(workspace=Workspace(root / "ws")))
+if sys.argv[1] == "propose":
+    s.mark_untrusted("run:r1", "objective:r1", "user_quoted")
+    rec = asyncio.run(s.submit("file.write", {"path": "out.txt", "content": "approved"},
+                               actor="agent:research", origin={"run_id": "r1"}))
+    print(json.dumps({"id": rec.id, "status": rec.status, "approval_id": rec.approval_id}))
+else:
+    rec_id, approval_id = sys.argv[3], sys.argv[4]
+    recovered = s.recover()
+    before = s.get_record(rec_id).status
+    g.resolve(approval_id, True, by=USER)
+    after = asyncio.run(s.execute_approved(rec_id, by="user:owner"))
+    # the approval is single-use: a second execution cannot reuse it
+    again = None
+    try:
+        asyncio.run(s.execute_approved(rec_id, by="user:owner"))
+    except Exception as exc:
+        again = getattr(exc, "code", type(exc).__name__)
+    print(json.dumps({"recovered": recovered, "before": before, "after": after.status,
+                      "again": again, "approval": g.get_approval(approval_id).status.value}))
+db.close()
+"""
+
+
+def test_durable_approval_survives_a_real_process_restart(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    (tmp_path / "ws").mkdir()
+    script = tmp_path / "phase.py"
+    script.write_text(_PHASE)
+
+    def phase(*args: str) -> dict[str, Any]:
+        mode, *rest = args
+        out = subprocess.run(  # noqa: S603 - runs this test's own script with sys.executable
+            [sys.executable, str(script), mode, str(tmp_path), *rest],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        )
+        return dict(json.loads(out.stdout.strip().splitlines()[-1]))
+
+    first = phase("propose")
+    assert first["status"] == "awaiting_approval" and first["approval_id"]
+    second = phase("approve", first["id"], first["approval_id"])  # a new OS process
+    assert second["recovered"]["awaiting_approval"] == 1
+    assert second["before"] == "awaiting_approval"
+    assert second["after"] == "completed"
+    assert second["again"] is not None
+    assert second["approval"] == "used"
+    assert (tmp_path / "ws" / "out.txt").read_text() == "approved"

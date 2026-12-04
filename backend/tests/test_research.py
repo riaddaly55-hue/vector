@@ -960,3 +960,89 @@ def test_research_disabled_in_preview(tmp_path: Path) -> None:
             assert listed.status_code == 200 and listed.json()["enabled"] is False
     finally:
         ctx.close()
+
+
+# ---- research integrity (Day 12 acceptance, synthetic fixtures) ----------------------------
+
+
+def test_research_integrity_end_to_end(rig: Rig) -> None:
+    add_project(rig.db, "integrity")
+    first = rig.create(QUESTION, project_id="integrity")
+    rid = first["run"]["research_id"]
+    # a partially extractable upload (second page has no text)
+    partial = pdf([f"{FIXTURE} Graphene anodes increased lithium battery capacity in tests.", ""])
+    rig.engine.upload(rid, "partial.pdf", partial, actor="user:owner")
+    for _ in range(3):
+        if not rig.approve_all(rid):
+            break
+        out = rig.cont(rid)
+    rep = out["report"]["body"]
+    md = out["report"]["markdown"]
+    with rig.db.read() as uow:
+        sources = {s.id: s for s in uow.research.sources([rid])}
+        citations = {c.label: c for c in uow.research.citations(rid)}
+        docs = {sid: uow.research.get_document(sid) for sid in sources}
+    evidence = {e["id"]: e["body"] for e in out["evidence"]}
+
+    # 1. every finding links to real retrieved evidence whose excerpt is in the stored text
+    assert rep["findings"]
+    for f in rep["findings"]:
+        assert f["evidence_ids"]
+        for eid in f["evidence_ids"]:
+            e = evidence[eid]
+            src = sources[e["source_id"]]
+            assert src.status == "acquired"
+            doc = docs[src.id]
+            assert doc is not None
+            loc = e["location"]
+            assert doc.text[loc["char_start"] : loc["char_end"]] == e["excerpt"]
+        assert f["statement"] in {evidence[i]["claim"] for i in f["evidence_ids"]}
+    for c in rep["conclusions"]:
+        assert set(c["evidence_ids"]) <= set(evidence)
+
+    # 2. citations resolve to stored, acquired sources; references only for those
+    assert rep["references"]
+    for ref in rep["references"]:
+        cit = citations[ref["label"]]
+        assert cit.source_id == ref["source_id"]
+        assert sources[ref["source_id"]].status == "acquired"
+        assert ref.get("url") == sources[ref["source_id"]].ref or ref.get("filename")
+    for f in rep["findings"]:
+        assert set(f["citations"]) <= set(citations)
+
+    # 3. hypotheses remain labelled, one per explanation
+    statements = [h["statement"] for h in rep["hypotheses"]]
+    assert len(statements) == len(set(statements))
+    for h in rep["hypotheses"]:
+        assert h["label"] == hyp.LABEL and h["status"] == "untested"
+    if rep["hypotheses"]:
+        assert "HYPOTHESIS" in md
+
+    # 4. contradictions stay visible, with both sides
+    assert rep["contradictions"]
+    for k in rep["contradictions"]:
+        assert k["evidence_a"] in evidence and k["evidence_b"] in evidence
+        assert k["status"] == "unresolved"
+    assert (
+        "## Contradictions" in md and "None detected" not in md.split("## Contradictions")[1][:80]
+    )
+
+    # 5. partial extraction is disclosed
+    up = next(s for s in sources.values() if s.kind == "upload")
+    assert docs[up.id] is not None and docs[up.id].status == "partial"
+    assert up.id in rep["completeness"].get("partial_sources", []) or any(
+        "partially extracted" in x for x in rep["limitations"]
+    )
+    assert "partially extracted" in md
+
+    # 6. memory context of the project is never presented as evidence
+    nxt = rig.create(QUESTION, project_id="integrity")
+    pk = stage(nxt, "receive")["output"]["project_knowledge"]
+    assert pk["items"], "the first research stored an outcome for this project"
+    mem_ids = {m["id"] for m in pk["items"]}
+    nrep = nxt["report"]["body"]
+    blob = json.dumps({k: nrep[k] for k in ("findings", "references", "sources", "conclusions")})
+    assert not any(m in blob for m in mem_ids)
+    assert all(e["source_id"] in sources for e in nxt["evidence"])
+    for m in pk["items"]:
+        assert m["content"][:60] not in nxt["report"]["markdown"]

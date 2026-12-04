@@ -52,12 +52,22 @@ def hypotheses(
             "methods": "methods",
             "values": "measured quantities",
         }[dim]
+        statement = (
+            f"The disagreement between the two findings may be related to differing {name} "
+            f"({detail})."
+        )
+        same = next((h for h in out if h["statement"] == statement), None)
+        if same is not None:
+            # one hypothesis per explanation; further contradictions add observations
+            for x in (a.id, b.id):
+                if x not in same["supporting_observations"]:
+                    same["supporting_observations"].append(x)
+            continue
         out.append(
             {
                 "id": uuid.uuid4().hex,
                 "label": LABEL,
-                "statement": f"The disagreement between the two findings may be related to "
-                f"differing {name} ({detail}).",
+                "statement": statement,
                 "basis": "contradiction_with_differences",
                 "supporting_observations": [a.id, b.id],
                 "assumptions": [

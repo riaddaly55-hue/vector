@@ -341,8 +341,27 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
     lines += ["", "## Hypotheses", ""]
     if not r.hypotheses:
         lines.append("None: no hypothesis was justified by the collected evidence.")
+    if r.hypotheses:
+        lines.append(f"> {r.hypotheses[0].get('label') or 'HYPOTHESIS: not a finding'}")
+        lines.append("")
     for h in r.hypotheses:
-        lines.append(f"- **Hypothesis** ({h['status']}): {h['statement']}")
+        lines.append(f"- **HYPOTHESIS** ({h['status']}, not a finding): {h['statement']}")
+        for key, title in (
+            ("supporting_observations", "Supporting observations"),
+            ("assumptions", "Assumptions"),
+            ("alternative_explanations", "Alternative explanations"),
+            ("missing_evidence", "Missing evidence"),
+            ("verification_methods", "How to test it"),
+        ):
+            vals = h.get(key) or []
+            if vals:
+                shown = "; ".join(
+                    str(v)
+                    if not isinstance(v, dict)
+                    else str(v.get("text") or v.get("evidence_id") or v)
+                    for v in vals
+                )
+                lines.append(f"  - {title}: {shown[:600]}")
     if r.model_interpretation:
         lines += ["", "## Model interpretation (unverified)", ""]
         for s in r.model_interpretation.get("statements", []):

@@ -12,3 +12,4 @@
 | `core.md` | Core engine v0: understanding, context, lifecycle, chat WebSocket protocol (Day 5) |
 | `hud-conversation.md` | HUD conversation integration: client, lifecycle display, Energy Core mapping, e2e (Day 6) |
 | `roadmap.md` | 20-day Alpha plan with live progress, and the long-term roadmap |
+| `research.md`, `verification/` | Research Engine v0 (Day 12) and the Day 12 acceptance verification (CI, live scholarly smoke test, PDF, trust, integrity) |
