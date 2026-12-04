@@ -76,7 +76,20 @@ def verify(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -> Age
         for f in r.findings:
             m = _COMPUTED.search(f.statement) if f.epistemic == "computed" else None
             simulated = f.statement.startswith("Simulated with")
-            if m and simulated and m.group(1) != "numerically_verified":
+            engineered = f.statement.startswith("Engineering analysis")
+            if m and engineered:
+                # an engineering analysis never establishes feasibility; it always needs review
+                issues.append(
+                    (
+                        f"{r.agent_id} relies on an engineering analysis (verification "
+                        f"{m.group(1).replace('_', ' ')}); engineering feasibility is not "
+                        "established by a model analysis.",
+                        "engineering",
+                        (Evidence(source_kind="agent_result", ref=aid, quote=f.id),),
+                    )
+                )
+                review = True
+            elif m and simulated and m.group(1) != "numerically_verified":
                 issues.append(
                     (
                         f"{r.agent_id} relies on a simulation that is "

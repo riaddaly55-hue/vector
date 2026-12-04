@@ -716,3 +716,20 @@ class ComputationRow(_Record):
     record: dict[str, Any] = Field(default_factory=dict)
     context: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+# ---- Day 15: engineering analyses ------------------------------------------------------------
+
+
+class EngineeringAnalysisRow(_Record):
+    id: str
+    name: str
+    domain: str
+    status: str
+    verification_status: str
+    problem_digest: str
+    execution_id: str | None = None
+    actor: str
+    research_id: str | None = None
+    record: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

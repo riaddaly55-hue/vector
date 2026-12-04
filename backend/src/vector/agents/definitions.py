@@ -203,7 +203,14 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="engineering",
-        tools=("file.read", "document.extract"),
+        version="0.3.0",  # 0.3.0: engineering analysis tools (Day 15)
+        tools=(
+            "file.read",
+            "document.extract",
+            "engineering.analyze",
+            "engineering.inspect",
+            "engineering.verify",
+        ),
         name="Engineering Agent",
         description="Requirements analysis, technical constraints, design evaluation.",
         responsibilities=(
@@ -223,9 +230,12 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "requirements_analysis": "partial",
             "technical_constraints": "partial",
             "design_evaluation": "partial",
+            "engineering_analysis": "partial",
         },
         status="partial",
-        status_note=_NOTE,
+        status_note=_NOTE + "Recognised requests for a built-in template (EN/AR rules) are "
+        "proposed to engineering.analyze, whose calculations and simulations are Guardian-checked "
+        "tool calls; the agent computes nothing and never states that a design is feasible.",
     ),
     AgentDefinition(
         id="programming",

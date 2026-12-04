@@ -339,3 +339,55 @@ class DimensionalCheckSpec(Spec):
         if (self.expression is None) == (self.equation is None):
             raise ValueError("give exactly one of expression or equation")
         return self
+
+
+# ---- model evaluation (Day 15) ----------------------------------------------------------------
+
+CaseId = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_.:-]+$")]
+
+
+class Definition(Spec):
+    name: VarName
+    expression: Expression
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return check_name(v)
+
+
+class Case(Spec):
+    id: CaseId
+    values: dict[VarName, Real] = Field(default_factory=dict, max_length=60)
+
+    @field_validator("values")
+    @classmethod
+    def _keys(cls, v: dict[str, float]) -> dict[str, float]:
+        for k in v:
+            check_name(k)
+        return v
+
+
+class ModelSpec(Spec):
+    """Evaluate a set of named algebraic definitions (each may use inputs and earlier
+    definitions) for several cases of input values, in dependency order. A definition whose
+    inputs are missing in a case, or whose evaluation leaves its domain, is reported for that
+    case, not guessed."""
+
+    definitions: list[Definition] = Field(min_length=1, max_length=40)
+    cases: list[Case] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def _unique(self) -> ModelSpec:
+        names = [d.name for d in self.definitions]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise ValueError(f"duplicate definitions: {', '.join(dup)}")
+        ids = [c.id for c in self.cases]
+        if len(set(ids)) != len(ids):
+            raise ValueError("case ids must be unique")
+        for c in self.cases:
+            clash = sorted(set(c.values) & set(names))
+            if clash:
+                raise ValueError(f"case {c.id} gives values for defined names: {', '.join(clash)}")
+        return self

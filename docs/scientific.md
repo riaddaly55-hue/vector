@@ -74,6 +74,7 @@ Normalisation (recorded in the record's `notes`): Arabic-Indic and Persian digit
 | `science.numerical` | numpy, scipy | evaluate, root (bracketing/open), integrate, differentiate, minimise, linear system, array ops | second independent method, residuals, condition number |
 | `science.statistics` | none (scipy for inference) | describe, percentiles, correlation, covariance, regression, distribution, outliers | recomputation by a second formula |
 | `science.unit_convert`, `science.quantity`, `science.dimensional_check` | pint | conversion, quantity arithmetic, dimensional consistency | independent exponent bookkeeping; round trip |
+| `science.evaluate_model` (Day 15) | none (sympy for the check) | named algebraic definitions (≤ 40) evaluated in dependency order for ≤ 50 cases; cycles refused; missing inputs and domain errors reported per case, never guessed | 40-digit SymPy re-evaluation (relative tolerance 1e-9) → `numerically_verified`; without SymPy the status is `computed` |
 
 Every tool: input schema from its spec, output `ComputationOut`, risk R0, side effect
 `compute`, timeout 60 s (above the worker's 15 s), capability `compute.structured` scoped to
@@ -187,7 +188,8 @@ truncated and reported as `worker_failed`. Output is now read in a loop up to th
 
 `compute.structured` stays **R0**. Re-checked for Day 14:
 
-* Every `math.*`/`science.*` tool (now 15, with `science.simulate_ode`) requires only
+* Every `math.*`/`science.*` tool (now 16, with `science.simulate_ode` and, from Day 15,
+  `science.evaluate_model`) requires only
   `compute.structured`. Their argument schemas accept numbers, bounded expression text, unit
   names and structured specifications; none accepts a path, URL, command or code.
 * No route runs a computation outside `ToolService`: `/science` only reads records and runs the

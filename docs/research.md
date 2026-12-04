@@ -304,6 +304,17 @@ section states that a simulation computes the consequences of its assumptions an
 establish that they represent reality; a simulation is never evidence and never supports a
 finding. `GET /research/{id}` lists them under `simulations`; calculations exclude them.
 
+## Engineering analyses (Day 15)
+
+`engineering.analyze` with a `research_id` (tool call, or `POST /engineering/analyses`) links
+an engineering analysis ([engineering.md](engineering.md)) to the research. An unknown research
+id is refused. `GET /research/{id}` lists them under `engineering_analyses`: id, name, domain,
+status, verification status, execution id and the status
+`engineering_feasibility_not_established`. The analysis's calculations and simulations are
+linked as computations, under `calculations` and `simulations`, with their own verification
+status. An engineering analysis is never evidence and never supports a finding. The research
+Markdown report does not yet have its own engineering section.
+
 ## Trust and Guardian
 
 * All source content is untrusted; instructions inside sources are data. Sources cannot

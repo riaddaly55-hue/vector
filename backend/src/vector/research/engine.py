@@ -309,6 +309,20 @@ class ResearchEngine:
                         research_id=r.id, operation=SIMULATE, limit=100
                     )
                 ],
+                # linked engineering analyses: model analyses, never evidence for a claim
+                "engineering_analyses": [
+                    {
+                        "analysis_id": a.id,
+                        "name": a.name,
+                        "domain": a.domain,
+                        "status": a.status,
+                        "verification_status": a.verification_status,
+                        "execution_id": a.execution_id,
+                        "created_at": a.created_at.isoformat(),
+                        "feasibility": "engineering_feasibility_not_established",
+                    }
+                    for a in uow.engineering.analyses(research_id=r.id, limit=100)
+                ],
             }
 
     def get_run(self, run_id: str) -> dict[str, Any]:

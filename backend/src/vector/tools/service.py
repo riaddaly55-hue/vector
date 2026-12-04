@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import resource
 import time
@@ -113,6 +114,7 @@ class ToolService:
             scholarly=b.scholarly,
             summarizer=b.summarizer,
             compute=b.compute,
+            engineering=b.engineering,
             actor=actor,
             execution_id=execution_id,
             cancel=self._cancels.setdefault(execution_id, asyncio.Event())
@@ -204,9 +206,19 @@ class ToolService:
         origin: dict[str, Any] | None = None,
         derived_from: list[str] | None = None,
         idempotency_key: str | None = None,
+        within: str | None = None,
     ) -> ToolExecutionRecord:
         """Propose a tool call. Runs it now if Guardian allows it; otherwise the record says
-        ``awaiting_approval`` (with the Guardian approval id) or ``refused``."""
+        ``awaiting_approval`` (with the Guardian approval id) or ``refused``.
+
+        ``within`` names a running execution that makes this call as part of its own work
+        (an engineering analysis requesting its calculations). Guardian decides the call like
+        any other; it runs inside the parent's concurrency slot instead of waiting for a new
+        one, so a parent can never deadlock waiting for its own children."""
+        if within is not None:
+            if within not in self._tasks:
+                raise ToolError("invalid_parent", "the parent execution is not running", status=409)
+            origin = {**(origin or {}), "parent_execution": within}
         rec = self.propose(
             tool_id,
             arguments,
@@ -216,7 +228,7 @@ class ToolService:
             idempotency_key=idempotency_key,
         )
         if rec.status == "proposed":
-            return await self._run(rec)
+            return await self._run(rec, nested=within is not None)
         return rec
 
     def propose(
@@ -408,6 +420,7 @@ class ToolService:
         *,
         approval_id: str | None = None,
         triggered_by: str | None = None,
+        nested: bool = False,
     ) -> ToolExecutionRecord:
         tool = self._tool(rec.tool_id)
         d = tool.definition
@@ -448,7 +461,7 @@ class ToolService:
             )
         cancel = self._cancels.setdefault(rec.id, asyncio.Event())
         task = asyncio.create_task(
-            self._execute(rec, tool, args, approval_id, triggered_by, cancel)
+            self._execute(rec, tool, args, approval_id, triggered_by, cancel, nested)
         )
         self._tasks[rec.id] = task
         try:
@@ -464,10 +477,11 @@ class ToolService:
         approval_id: str | None,
         triggered_by: str | None,
         cancel: asyncio.Event,
+        nested: bool = False,
     ) -> ToolExecutionRecord:
         d = tool.definition
         queued = time.monotonic()
-        async with self._sem:
+        async with contextlib.nullcontext() if nested else self._sem:
             started = self._clock()
             rec = self._save(
                 rec.model_copy(update={"status": "running", "started_at": started}),
@@ -723,6 +737,23 @@ class ToolService:
                     "final": res.get("final"),
                     "warnings": out.get("warnings", []),
                 }
+        if (
+            rec.tool_id == "engineering.analyze"
+            and isinstance(out, dict)
+            and out.get("analysis_id")
+        ):
+            item["engineering"] = {
+                k: out.get(k)
+                for k in (
+                    "analysis_id",
+                    "status",
+                    "overall",
+                    "verification_status",
+                    "selection",
+                    "missing",
+                    "problem_digest",
+                )
+            }
         if rec.status == "completed" and prov:
             item["content"] = wrap(text, Provenance.model_validate(prov), limit=3000)
         return item

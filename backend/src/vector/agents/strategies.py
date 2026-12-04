@@ -53,8 +53,9 @@ _LEX: dict[str, re.Pattern[str]] = {
     ),
     "engineering": re.compile(
         r"(?i)\b(design|requirements?|load|tolerances?|architecture|bridge|circuit|"
-        r"scalab\w*|throughput|latency|structural|mechanical|electrical)\b|تصميم|صمم|متطلبات|"
-        r"حمول|هندس|دائر|انشائي|إنشائي"
+        r"scalab\w*|throughput|latency|structural|mechanical|electrical|dampers?|damping|"
+        r"stiffness|axial(?:ly)?|tie rod|lumped thermal|energy (?:use|efficiency|consumption))\b|"
+        r"تصميم|صمم|متطلبات|حمول|هندس|دائر|انشائي|إنشائي|مخمد|كفاءة الطاقة|استهلاك الطاقة"
     ),
     "programming": re.compile(
         r"(?i)\b(code|bug|function|api|refactor|python|typescript|javascript|compile|"

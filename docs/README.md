@@ -15,3 +15,4 @@
 | `research.md`, `verification/` | Research Engine v0 (Day 12) and the Day 12 acceptance verification (CI, live scholarly smoke test, PDF, trust, integrity) |
 | `scientific.md`, `verification/day13-scientific.md` | Scientific Computing Engine v0 (Day 13): safe expression language, structured computations, worker isolation, verification statuses, optional dependencies, acceptance |
 | `simulation.md`, `verification/day14-simulation.md` | Scientific Simulation Engine v0 (Day 14): ODE specification, solvers, numerical verification, limits, worker governance, Guardian audit, acceptance |
+| `engineering.md`, `verification/day15-engineering.md` | Engineering Intelligence v0 (Day 15): problem specification, requirements, constraints, candidates, Guardian-checked calculations and simulations, comparison, verification, reports, acceptance |

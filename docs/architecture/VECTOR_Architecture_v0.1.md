@@ -160,6 +160,28 @@ IDs are stable and will be referenced by tests and the capability registry. "Src
 | ENG-04 | Outputs: schematics, equations, CAD, 3D, circuits, simulation models, software, component specs, BOM, manufacturing docs, test procedures, experimental protocols, reports (P2 §8) |
 | ENG-05 | Mandatory human review; never presented as certified |
 
+> **As built (Day 15, Engineering Intelligence v0, [engineering.md](../engineering.md)).**
+>
+> **ENG-01 is partially implemented:**
+> - problem specification (`engineering.problem.v0`);
+> - EN/AR requirement extraction, constraints and missing information;
+> - candidates and calculations (`science.evaluate_model`);
+> - ODE simulation integration (`science.simulate_ode`);
+> - justified design comparison, verification and traceable reports.
+>
+> This covers four textbook templates plus user-declared algebraic/ODE models.
+>
+> **ENG-05 is honoured.** Every analysis carries "Engineering feasibility not established", and
+> feasibility or safety claims are always unsupported.
+>
+> **Not started:** ENG-02 to ENG-04 (invention and concept-realization pipelines, invention
+> domains, CAD, circuits, BOM, manufacturing documents).
+>
+> **As-built layering:** `vector.engineering` is a pure library below `vector.tools` (an
+> import contract forbids it from reaching Guardian, storage, the worker or the API).
+> `vector.tools.engineering` exposes it as Guardian-gated tools. Its calculations and
+> simulations are nested tool calls rather than direct engine calls.
+
 #### FR-PROG — Programming Intelligence (P1 §13)
 | ID | Requirement |
 |---|---|

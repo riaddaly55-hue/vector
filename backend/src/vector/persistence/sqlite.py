@@ -45,6 +45,7 @@ from vector.persistence.models import (
     Conversation,
     CoreTaskEvent,
     CoreTaskRecord,
+    EngineeringAnalysisRow,
     MemoryAccessRow,
     MemoryConflictRecord,
     MemoryLinkRow,
@@ -1911,6 +1912,45 @@ class SqliteScientific(SqliteResearch):
         )
 
 
+class SqliteEngineering(SqliteResearch):
+    """Engineering analyses (Day 15)."""
+
+    _JSON = frozenset({"record"})
+    _BOOL = frozenset()
+
+    def insert_analysis(self, row: EngineeringAnalysisRow) -> None:
+        self._insert("engineering_analysis", row)
+
+    def get_analysis(self, analysis_id: str) -> EngineeringAnalysisRow | None:
+        rows = self._all(
+            EngineeringAnalysisRow,
+            "SELECT * FROM engineering_analysis WHERE id = ?",
+            (analysis_id,),
+        )
+        return rows[0] if rows else None
+
+    def analyses(
+        self,
+        *,
+        research_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Sequence[EngineeringAnalysisRow]:
+        where, args = [], []
+        for col, val in (("research_id", research_id), ("status", status)):
+            if val is not None:
+                where.append(f"{col} = ?")
+                args.append(val)
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        return self._all(
+            EngineeringAnalysisRow,
+            f"SELECT * FROM engineering_analysis {clause} "  # noqa: S608
+            "ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (*args, limit, offset),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -1930,6 +1970,7 @@ class SqliteUnitOfWork:
     tools: SqliteTools = field(init=False)
     research: SqliteResearch = field(init=False)
     scientific: SqliteScientific = field(init=False)
+    engineering: SqliteEngineering = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -1940,6 +1981,7 @@ class SqliteUnitOfWork:
         self.tools = SqliteTools(self.conn)
         self.research = SqliteResearch(self.conn)
         self.scientific = SqliteScientific(self.conn)
+        self.engineering = SqliteEngineering(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

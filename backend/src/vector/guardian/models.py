@@ -75,6 +75,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Bounded structured computation from the fixed operation catalogue, "
             "in a resource-limited worker (no code, files, network or processes)",
         ),
+        CapabilitySpec(
+            "engineering.analysis",
+            Risk.R0,
+            description="Structured engineering analysis of a validated problem specification "
+            "(no code, files, network or processes); every calculation or simulation it needs "
+            "is a separate tool call that Guardian decides on its own",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

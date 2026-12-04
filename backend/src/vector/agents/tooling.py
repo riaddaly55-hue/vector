@@ -10,7 +10,10 @@ Deterministic proposal rules (only tools offered in the assignment context and a
 * a computation request the rule-based reader recognises (English or Arabic: solve,
   differentiate, integrate, limit, simplify, convert units, descriptive statistics...) ->
   the matching ``math.*`` / ``science.*`` tool with structured arguments. The expression is
-  data in the proposal; the tool parses and validates it, and Guardian decides the call.
+  data in the proposal; the tool parses and validates it, and Guardian decides the call;
+* an engineering request for a built-in template (mass-spring-damper, lumped thermal, axial
+  member, energy use; English or Arabic) -> ``engineering.analyze`` with a structured
+  specification. Missing inputs are left missing (the analysis reports them).
 
 A computation result comes back as a ``computed`` finding that states the verification
 status of its record; it is never presented as more verified than that.
@@ -22,6 +25,8 @@ import re
 from typing import Any
 
 from vector.agents.protocol import AgentResult, Assignment, Evidence, Finding, Proposal
+from vector.engineering import FEASIBILITY
+from vector.engineering.understand import interpret as interpret_engineering
 from vector.scientific.understand import interpret
 from vector.simulation.understand import interpret as interpret_simulation
 
@@ -63,7 +68,19 @@ def propose_tools(a: Assignment) -> list[Proposal]:
                 requires_permission="net.fetch",
             )
         )
-    if any(t.startswith(("math.", "science.")) for t in tools):
+    eng = interpret_engineering(a.objective) if "engineering.analyze" in tools else None
+    if eng is not None:
+        out.append(
+            Proposal(
+                description=f"Analyse with engineering.analyze ({eng.rule}, read from the "
+                f"objective in {'Arabic' if eng.language == 'ar' else 'English'})"
+                + (f"; {'; '.join(eng.notes)[:200]}" if eng.notes else ""),
+                tool_id="engineering.analyze",
+                arguments=eng.arguments,
+                requires_permission="engineering.analysis",
+            )
+        )
+    elif any(t.startswith(("math.", "science.")) for t in tools):
         found = (
             interpret_simulation(a.objective) if "science.simulate_ode" in tools else None
         ) or interpret(a.objective)
@@ -118,7 +135,18 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         status = t.get("status")
         computed = status == "completed" and "verification_status" in t
         sim = t.get("simulation") or {}
-        if computed and sim:
+        eng = t.get("engineering") or {}
+        if status == "completed" and eng:
+            computed = True
+            sel = eng.get("selection") or {}
+            statement = (
+                f"Engineering analysis {eng.get('analysis_id')} with {t.get('tool_id')} "
+                f"(status {eng.get('status')}; {str(eng.get('overall')).replace('_', ' ')}; "
+                f"selection {sel.get('status')}"
+                + (f" {sel.get('candidate')}" if sel.get("candidate") else "")
+                + f"; verification: {eng.get('verification_status')}): {excerpt}"
+            )
+        elif computed and sim:
             statement = (
                 f"Simulated with {t.get('tool_id')} (simulation {sim.get('simulation_id')}, "
                 f"specification {str(sim.get('specification_digest'))[:16]}; "
@@ -158,7 +186,16 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         )
         if status == "completed":
             outputs.setdefault(target, []).append(fid)
-        if computed and sim:
+        if status == "completed" and eng:
+            uncertainties.append(
+                f"engineering analysis {eng.get('analysis_id')}: {FEASIBILITY}"
+                + (
+                    f" Missing inputs: {', '.join(map(str, eng['missing']))[:300]}."
+                    if eng.get("missing")
+                    else ""
+                )
+            )
+        elif computed and sim:
             uncertainties.append(
                 f"simulation {sim.get('simulation_id')} is "
                 f"{str(t.get('verification_status')).replace('_', ' ')}; a simulation cannot "

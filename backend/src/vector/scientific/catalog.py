@@ -22,6 +22,7 @@ from vector.scientific.specs import (
     IntegrateSpec,
     LimitSpec,
     MatrixSpec,
+    ModelSpec,
     NumericalSpec,
     QuantitySpec,
     SeriesSpec,
@@ -154,12 +155,21 @@ _OPS = (
         ("pint",),
         "dimensional consistency of an expression or equation",
     ),
+    Operation(
+        "science.evaluate_model",
+        ModelSpec,
+        "vector.scientific.ops.model",
+        "run",
+        (),
+        "evaluate named algebraic definitions for several cases, in dependency order",
+    ),
 )
 _PRELOAD = {
     "vector.scientific.ops.symbolic": ("sympy",),
     "vector.scientific.ops.numerical": ("numpy", "scipy.optimize", "scipy.integrate"),
     "vector.scientific.ops.statistics": ("numpy", "scipy.stats"),
     "vector.scientific.ops.units": ("pint",),
+    "vector.scientific.ops.model": ("sympy",),  # only for the independent check
 }
 EXTENSIONS = ("vector.simulation.operations",)
 

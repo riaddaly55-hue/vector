@@ -27,6 +27,7 @@ from vector.persistence.models import (
     Conversation,
     CoreTaskEvent,
     CoreTaskRecord,
+    EngineeringAnalysisRow,
     MemoryAccessRow,
     MemoryConflictRecord,
     MemoryLinkRow,
@@ -300,6 +301,19 @@ class ScientificRepository(Protocol):
     ) -> Sequence[ComputationRow]: ...
 
 
+class EngineeringRepository(Protocol):
+    def insert_analysis(self, row: EngineeringAnalysisRow) -> None: ...
+    def get_analysis(self, analysis_id: str) -> EngineeringAnalysisRow | None: ...
+    def analyses(
+        self,
+        *,
+        research_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Sequence[EngineeringAnalysisRow]: ...
+
+
 class AgentRepository(Protocol):
     def put_definition(self, row: AgentDefinitionRow) -> bool: ...
     def definition(self, agent_id: str, version: str) -> AgentDefinitionRow | None: ...
@@ -363,6 +377,9 @@ class UnitOfWork(Protocol):
 
     @property
     def scientific(self) -> ScientificRepository: ...
+
+    @property
+    def engineering(self) -> EngineeringRepository: ...
 
 
 class Store(Protocol):

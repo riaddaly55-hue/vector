@@ -4,6 +4,7 @@ See docs/tools.md."""
 
 from vector.tools.base import Tool, ToolContext
 from vector.tools.documents import document_tools
+from vector.tools.engineering import EngineeringService, engineering_tools
 from vector.tools.files import file_tools
 from vector.tools.models import Provenance, ToolDefinition, ToolError
 from vector.tools.net import NetPolicy, WebClient
@@ -23,11 +24,13 @@ def builtin_tools() -> list[Tool]:
         *document_tools(),
         *scholarly_tools(),
         *science_tools(),
+        *engineering_tools(),
     ]
 
 
 __all__ = [
     "ComputeService",
+    "EngineeringService",
     "NetPolicy",
     "Provenance",
     "RegistryError",
@@ -44,6 +47,7 @@ __all__ = [
     "Workspace",
     "builtin_tools",
     "document_tools",
+    "engineering_tools",
     "file_tools",
     "science_tools",
     "web_tools",

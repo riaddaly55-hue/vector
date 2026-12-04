@@ -66,6 +66,8 @@ and its own health check passes.
 | `document.summarize` | partial | fs.read R0 | extractive, labelled with the extraction status |
 | `math.*` (9 tools), `science.*` (5 tools) | implemented (Day 13) | compute.structured R0 | structured computations in a resource-limited worker; see [scientific.md](scientific.md). Grant no file, network or process capability |
 | `science.simulate_ode` | implemented (Day 14) | compute.structured R0 | ODE initial-value simulation from a `simulation.ode.v0` specification (data, not code) in the same worker; see [simulation.md](simulation.md). Deliverable carries the simulation id, specification digest, final values and warnings |
+| `science.evaluate_model` | implemented (Day 15) | compute.structured R0 | named algebraic definitions evaluated in dependency order for several cases (pure Python; 40-digit independent check when SymPy is installed); used by engineering analyses |
+| `engineering.analyze`, `engineering.compare`, `engineering.inspect`, `engineering.verify` | implemented (Day 15) | engineering.analysis R0 | structured engineering analysis; calculations and simulations are **nested tool calls** (`submit(..., within=parent)`), each decided by Guardian under its own capability; see [engineering.md](engineering.md). Deliverable carries `engineering` (analysis id, status, verification, selection, missing, digest) |
 
 ## File security
 
@@ -281,6 +283,12 @@ approval is pending or approved, and become `expired` otherwise.
   digest and verification status, and states that a simulation cannot establish that its
   assumptions represent reality. The verification agent flags simulations that are not
   `numerically_verified`.
+* Day 15: the engineering agent is offered `engineering.analyze`, `engineering.inspect` and
+  `engineering.verify`. A request for a built-in template (English or Arabic) becomes a
+  specification proposed to `engineering.analyze`; the finding names the analysis id, status,
+  selection and verification status, and the feasibility statement is added as an uncertainty.
+  The verification agent flags every finding that relies on an engineering analysis
+  (`needs_review`).
 
 ## Persistence (migration 0009)
 

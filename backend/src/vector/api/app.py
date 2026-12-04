@@ -24,6 +24,7 @@ from vector import __version__
 from vector.api import agents as agent_routes
 from vector.api import chat as chat_routes
 from vector.api import data
+from vector.api import engineering as engineering_routes
 from vector.api import memory as memory_routes
 from vector.api import models as model_routes
 from vector.api import plans as plan_routes
@@ -68,6 +69,7 @@ from vector.scientific import ComputeEngine, WorkerExecutor
 from vector.scientific import profile as compute_profile
 from vector.tools import (
     ComputeService,
+    EngineeringService,
     NetPolicy,
     SearchBackend,
     Summarizer,
@@ -243,7 +245,8 @@ def build_tools(
         if settings.compute_enabled
         else None
     )
-    return ToolService(
+    engineering = EngineeringService(db)
+    service = ToolService(
         db,
         registry,
         guardian,
@@ -254,8 +257,11 @@ def build_tools(
             scholarly=scholarly,
             summarizer=Summarizer(router),
             compute=compute,
+            engineering=engineering,
         ),
     )
+    engineering.tools = service
+    return service
 
 
 def build_context(settings: Settings) -> AppContext:
@@ -491,6 +497,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(tool_routes.build_router(API, [Depends(require_token)]))
     app.include_router(science_routes.build_router(API, [Depends(require_token)]))
     app.include_router(simulation_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(engineering_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 
