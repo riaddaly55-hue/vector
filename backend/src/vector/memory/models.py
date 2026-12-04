@@ -66,7 +66,9 @@ Kind = Literal[
     "temporary",
 ]
 
-SourceKind = Literal["user_message", "task_result", "reasoning", "plan", "user_api", "research"]
+SourceKind = Literal[
+    "user_message", "task_result", "reasoning", "plan", "user_api", "research", "engineering"
+]
 
 
 def strictest(*levels: str) -> str:
@@ -90,6 +92,9 @@ class Candidate(BaseModel):
     update_cue: bool = False  # "from now on", "changed to", "بدلًا من" ...
     link_to: list[str] = Field(default_factory=list)  # concept names for semantic links
     language: str = "unknown"
+    # ids of the records it refers to (e.g. engineering_analysis, execution_id), kept in
+    # provenance so the memory can be traced back and looked up by reference
+    refs: dict[str, str] = Field(default_factory=dict)
 
 
 class Classification(BaseModel):

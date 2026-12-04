@@ -47,6 +47,12 @@ class VerifyBody(BaseModel):
     claims: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
 
 
+class MemoryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str = Field(min_length=1, max_length=64)
+
+
 class InterpretBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -243,5 +249,35 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     async def verify_(c: Ctx, analysis_id: str, body: VerifyBody) -> dict[str, Any]:
         row(c, analysis_id)
         return await run(c, VERIFY, {"analysis_id": analysis_id, "claims": body.claims})
+
+    @router.post("/analyses/{analysis_id}/memory", status_code=201)
+    def remember(c: Ctx, analysis_id: str, body: MemoryBody) -> dict[str, Any]:
+        """Reference the analysis from a project's memory (the user's action). Conclusions
+        become memory candidates: confirm, reject or delete them through /memory."""
+        row(c, analysis_id)
+        try:
+            out = engineering(c).remember(analysis_id, project_id=body.project_id, actor=ACTOR)
+        except ToolError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.to_dict()) from exc
+        c.guardian.audit.append(
+            ACTOR,
+            "engineering.memory_reference",
+            "ok",
+            {"analysis_id": analysis_id, "project_id": body.project_id},
+        )
+        return out
+
+    @router.get("/analyses/{analysis_id}/memory")
+    def memory_references(
+        c: Ctx,
+        analysis_id: str,
+        project_id: Annotated[str | None, Query(max_length=64)] = None,
+    ) -> dict[str, Any]:
+        row(c, analysis_id)
+        try:
+            items = engineering(c).memory_references(analysis_id, project_id=project_id)
+        except ToolError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.to_dict()) from exc
+        return {"analysis_id": analysis_id, "items": items, "feasibility": FEASIBILITY}
 
     return router

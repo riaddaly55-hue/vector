@@ -182,6 +182,121 @@ def simulation(record: dict[str, Any], context: dict[str, Any] | None) -> dict[s
         "purpose": ctx.get("purpose", ""),
         "inputs": ctx.get("inputs", "user_provided"),
         "execution_id": ctx.get("execution_id"),
+        "engineering_analysis": ctx.get("engineering_analysis"),
+    }
+
+
+ENGINEERING_NOTE = (
+    "An engineering analysis checks stated models against stated criteria. Its results are not "
+    "external evidence, not literature claims and not findings, and engineering feasibility is "
+    "not established: that needs validated models, real data, applicable codes and standards, "
+    "testing and review by a qualified engineer."
+)
+
+
+def engineering(
+    record: dict[str, Any],
+    *,
+    execution_id: str | None = None,
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """A linked engineering analysis in report form (bounded; nothing recomputed or upgraded).
+    The values come from the stored analysis; each computed one keeps its computation id."""
+    comps = record.get("computations", [])
+    assessment = record.get("assessment", {})
+    verification = record.get("verification", {})
+    checks = verification.get("checks", [])
+    elig = (record.get("comparison") or {}).get("eligibility", {})
+    per = assessment.get("candidates", {})
+    unsupported = [
+        {"statement": c.get("statement", ""), "reason": "cites no support"}
+        for c in assessment.get("conclusions", [])
+        if not c.get("support")
+    ]
+    for chk in checks:
+        if chk["check"] == "unsupported_conclusions" and chk["outcome"] != "passed":
+            unsupported += [
+                {"statement": str(i.get("statement") or i), "reason": str(i.get("verdict", ""))}
+                for i in chk.get("items", [])[:10]
+            ]
+    unsupported.append(
+        {
+            "statement": "any candidate is feasible, buildable or safe in the real world",
+            "reason": "never supported by a model analysis",
+        }
+    )
+    return {
+        "analysis_id": record.get("id"),
+        "name": record.get("name"),
+        "domain": record.get("domain"),
+        "status": record.get("status"),
+        "overall": assessment.get("overall"),
+        "verification_status": verification.get("status"),
+        "problem_digest": record.get("problem_digest"),
+        "execution_id": execution_id,
+        "created_at": created_at or record.get("created_at"),
+        "requirements": [
+            {k: r.get(k) for k in ("id", "priority", "text", "criterion", "coverage", "origin")}
+            for r in record.get("requirements", [])
+        ][:40],
+        "assumptions": [
+            {k: a.get(k) for k in ("id", "text", "validity", "origin")}
+            for a in (record.get("information") or {}).get("assumptions", [])
+        ][:30],
+        "missing": [m["name"] for m in (record.get("information") or {}).get("missing", [])][:30],
+        "candidates": [
+            {
+                "id": c["id"],
+                "name": c.get("name"),
+                "origin": c.get("origin"),
+                "values": c.get("values", {}),
+                "eligibility": elig.get(c["id"]),
+                "assessment": (per.get(c["id"]) or {}).get("status"),
+            }
+            for c in record.get("candidates", [])
+        ][:12],
+        "selection": (record.get("comparison") or {}).get("selection"),
+        "calculations": [
+            {
+                k: c.get(k)
+                for k in (
+                    "tool_id",
+                    "candidates",
+                    "status",
+                    "computation_id",
+                    "execution_id",
+                    "verification_status",
+                )
+            }
+            for c in comps
+            if c.get("kind") == "calculation"
+        ],
+        "simulations": [
+            {
+                k: c.get(k)
+                for k in (
+                    "tool_id",
+                    "candidates",
+                    "status",
+                    "computation_id",
+                    "execution_id",
+                    "verification_status",
+                )
+            }
+            for c in comps
+            if c.get("kind") == "simulation"
+        ],
+        "verification": [
+            {"check": c["check"], "outcome": c["outcome"], "detail": c.get("detail", "")[:300]}
+            for c in checks
+        ],
+        "conclusions_in_model": [c.get("statement", "") for c in assessment.get("conclusions", [])][
+            :20
+        ],
+        "uncertainties": list(record.get("uncertainties", []))[:30],
+        "unsupported_conclusions": unsupported[:20],
+        "feasibility": "engineering_feasibility_not_established",
+        "inputs": "user_provided",
     }
 
 
@@ -205,6 +320,7 @@ def calculation(record: dict[str, Any], context: dict[str, Any] | None) -> dict[
         "purpose": ctx.get("purpose", ""),
         "inputs": ctx.get("inputs", "user_provided"),
         "execution_id": ctx.get("execution_id"),
+        "engineering_analysis": ctx.get("engineering_analysis"),
         "request_digest": (record.get("reproducibility") or {}).get("request_digest"),
         "created_at": record.get("created_at"),
     }
@@ -228,6 +344,7 @@ def build(
     agent_review: dict[str, Any] | None,
     calculations: list[dict[str, Any]] | None = None,
     simulations: list[dict[str, Any]] | None = None,
+    engineering: list[dict[str, Any]] | None = None,
 ) -> Report:
     ev = {e.id: e for e in evidence}
     findings = []
@@ -351,6 +468,11 @@ def build(
             f"{len(simulations)} linked simulation(s) show what their stated models imply; they "
             "do not establish that those models represent reality"
         )
+    if engineering:
+        limitations.append(
+            f"{len(engineering)} linked engineering analysis(es) check stated models against "
+            "stated criteria; they are not evidence and do not establish engineering feasibility"
+        )
     title = f"Research report: {spec.question[:120]}"
     if not complete:
         title += " (incomplete)"
@@ -397,6 +519,7 @@ def build(
         agent_review=agent_review,
         calculations=calculations or [],
         simulations=simulations or [],
+        engineering=engineering or [],
         notice=NOTICE,
     )
 
@@ -567,7 +690,14 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
             else:
                 err = (c["errors"] or [{}])[0]
                 lines.append(f"  - no result: {err.get('code', 'failed')}")
-            lines.append(f"  - inputs: {src}; computation {str(c['computation_id'])[:12]}")
+            lines.append(
+                f"  - inputs: {src}; computation {str(c['computation_id'])[:12]}"
+                + (
+                    f"; part of engineering analysis {str(c['engineering_analysis'])[:12]}"
+                    if c.get("engineering_analysis")
+                    else ""
+                )
+            )
             for key in ("assumptions", "warnings"):
                 if c[key]:
                     lines.append(f"  - {key}: " + "; ".join(map(str, c[key]))[:400])
@@ -599,9 +729,18 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
                 if isinstance(inputs, dict)
                 else "user-provided inputs"
             )
-            lines.append(f"  - inputs: {src}; simulation {str(sm['simulation_id'])[:12]}")
+            lines.append(
+                f"  - inputs: {src}; simulation {str(sm['simulation_id'])[:12]}"
+                + (
+                    f"; part of engineering analysis {str(sm['engineering_analysis'])[:12]}"
+                    if sm.get("engineering_analysis")
+                    else ""
+                )
+            )
             if sm["warnings"]:
                 lines.append("  - warnings: " + "; ".join(map(str, sm["warnings"]))[:400])
+    if r.engineering:
+        lines += _engineering_md(r.engineering)
     lines += ["", "## Hypotheses", ""]
     if not r.hypotheses:
         lines.append("None: no hypothesis was justified by the collected evidence.")
@@ -669,3 +808,66 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
     if c["incomplete_stages"]:
         lines.append("Incomplete stages: " + ", ".join(c["incomplete_stages"]))
     return "\n".join(lines) + "\n"
+
+
+def _engineering_md(analyses: list[dict[str, Any]]) -> list[str]:
+    def comp(c: dict[str, Any]) -> str:
+        return (
+            f"  - {c['tool_id']} for {', '.join(c.get('candidates') or [])}: {c['status']}; "
+            f"verification: {str(c.get('verification_status')).replace('_', ' ')}; "
+            f"computation {str(c.get('computation_id'))[:12]}, execution "
+            f"{str(c.get('execution_id'))[:12]}"
+        )
+
+    lines = ["", "## Engineering analyses", "", f"> {ENGINEERING_NOTE}", ""]
+    for a in analyses:
+        lines += [
+            f"### {a['name']} (analysis {str(a['analysis_id'])[:12]})",
+            "",
+            f"Status {a['status']}; {str(a['overall']).replace('_', ' ')}; verification "
+            f"{str(a['verification_status']).replace('_', ' ')}; execution "
+            f"{str(a['execution_id'])[:12]}; feasibility not established.",
+            "",
+            "- **Engineering requirements**",
+        ]
+        lines += [
+            f"  - {r['id']} ({r['priority']}, {str(r['coverage']).replace('_', ' ')}): "
+            f"{str(r['text'])[:200]}" + (f" [{r['criterion']}]" if r.get("criterion") else "")
+            for r in a["requirements"]
+        ] or ["  - none stated"]
+        lines.append("- **Assumptions**")
+        lines += [
+            f"  - {x['id']}: {str(x['text'])[:200]}"
+            + (f" (validity: {x['validity']})" if x.get("validity") else " (not checked)")
+            for x in a["assumptions"]
+        ] or ["  - none stated"]
+        if a["missing"]:
+            lines.append(f"  - missing information (not filled in): {', '.join(a['missing'])}")
+        lines.append("- **Candidate designs**")
+        lines += [
+            f"  - {c['id']} {c['name']} ({c['origin']}): {c['values'] or 'as specified'}; "
+            f"{str(c['eligibility']).replace('_', ' ')}; {str(c['assessment']).replace('_', ' ')}"
+            for c in a["candidates"]
+        ]
+        sel = a.get("selection") or {}
+        lines.append(
+            f"  - selection: {sel.get('status')}"
+            + (f" {sel['candidate']}" if sel.get("candidate") else "")
+            + f" ({sel.get('reason', '')})"
+        )
+        lines.append("- **Calculations**")
+        lines += [comp(c) for c in a["calculations"]] or ["  - none"]
+        lines.append("- **Simulations**")
+        lines += [comp(c) for c in a["simulations"]] or ["  - none"]
+        lines.append(
+            f"- **Verification results** ({str(a['verification_status']).replace('_', ' ')})"
+        )
+        lines += [f"  - {c['check']}: {c['outcome']}" for c in a["verification"]]
+        lines.append("- **Uncertainties**")
+        lines += [f"  - {u[:300]}" for u in a["uncertainties"]] or ["  - none recorded"]
+        lines.append("- **Unsupported conclusions** (not established by this analysis)")
+        lines += [
+            f"  - {u['statement'][:300]} ({u['reason']})" for u in a["unsupported_conclusions"]
+        ]
+        lines.append("")
+    return lines

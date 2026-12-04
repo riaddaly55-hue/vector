@@ -24,6 +24,7 @@ from vector.memory.classification import Situation, category_of, classify
 from vector.memory.conflicts import RESOLUTIONS, decide
 from vector.memory.dedup import duplicate_of, same_scope, similar_to, tombstoned
 from vector.memory.extraction import (
+    engineering_candidates,
     extract_user,
     objective_candidate,
     research_candidates,
@@ -192,6 +193,46 @@ class MemoryService:
                 self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
         return report
 
+    def observe_engineering(
+        self,
+        src: SourceRef,
+        *,
+        name: str,
+        refs: dict[str, str],
+        summary: str,
+        conclusions: Sequence[str] = (),
+    ) -> ObserveReport:
+        """Reference an engineering analysis from project memory: a system record of the
+        analysis (with its ids in provenance) and its conclusions as *candidates*. A model
+        analysis is never turned into a confirmed fact; only the user can confirm one."""
+        report = ObserveReport()
+        cands = engineering_candidates(
+            name=name, refs=refs, summary=summary, conclusions=conclusions, privacy=src.privacy
+        )
+        with self.store.transaction() as uow:
+            for c in cands:
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+        return report
+
+    def referencing(
+        self,
+        key: str,
+        value: str,
+        *,
+        project_id: str | None = None,
+        statuses: Sequence[str] = ("active", "candidate", "archived", "rejected", "deleted"),
+    ) -> builtins.list[MemoryRecord]:
+        """Memories whose provenance refers to a record (e.g. ``engineering_analysis``), in
+        the given project scope. Deleted and rejected ones are tombstones without content."""
+        out: builtins.list[MemoryRecord] = []
+        offset = 0
+        while True:
+            page = self.list(statuses=statuses, project_id=project_id, limit=200, offset=offset)
+            out += [r for r in page if (r.provenance.get("references") or {}).get(key) == value]
+            if len(page) < 200 or offset >= 10_000:
+                return out
+            offset += 200
+
     def remember(
         self,
         content: str,
@@ -309,6 +350,7 @@ class MemoryService:
                 "persistence": d.persistence,
                 "update_cue": c.update_cue,
                 "extracted_by": "rules" if src.source_kind != "user_api" else "user",
+                **({"references": dict(c.refs)} if c.refs else {}),
             },
             expiration=d.expiration,
             expires_at=expires,

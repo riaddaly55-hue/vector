@@ -652,3 +652,48 @@ def research_candidates(
             )
         )
     return out
+
+
+def engineering_candidates(
+    *,
+    name: str,
+    refs: dict[str, str],
+    summary: str,
+    conclusions: Iterable[str],
+    privacy: Privacy,
+) -> list[Candidate]:
+    """A reference to an engineering analysis for project memory (a system record of what
+    was analysed, carrying the analysis id in provenance) plus its conclusions as
+    *candidates*. Conclusions of a model analysis are inferences in the stated model; they
+    never become confirmed facts unless the user confirms them, and feasibility is never
+    implied."""
+    title = name.strip().replace("\n", " ")[:100]
+    aid = refs.get("engineering_analysis", "")
+    ref = _make(
+        "completed_work",
+        f"Engineering analysis '{title}' (analysis {aid}): {summary[:300]}. "
+        "Engineering feasibility not established.",
+        f"{title} ({aid})",
+        rule="engineering_analysis",
+        subject=f"engineering_analysis:{aid}",
+        value=summary[:200],
+        epistemic="system_record",
+        importance=3,
+        privacy=privacy,
+    )
+    out = [ref.model_copy(update={"refs": dict(refs)})]
+    for c in list(conclusions)[:3]:
+        cand = _make(
+            "lesson",
+            f"Unverified conclusion of engineering analysis {aid} (in the stated model only; "
+            f"feasibility not established): {c[:300]}",
+            c[:MAX_QUOTE],
+            rule="engineering_conclusion",
+            subject=None,
+            value=None,
+            epistemic="inference",
+            importance=2,
+            privacy=privacy,
+        )
+        out.append(cand.model_copy(update={"refs": dict(refs)}))
+    return out

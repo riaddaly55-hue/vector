@@ -439,6 +439,17 @@ class ResearchEngine:
             )
         return [reporting.simulation(r.record, r.context) for r in rows]
 
+    def engineering_analyses(self, research_id: str) -> list[dict[str, Any]]:
+        """The engineering analyses linked to this research, newest first, in report form."""
+        with self.store.read() as uow:
+            rows = uow.engineering.analyses(research_id=research_id, limit=20)
+        return [
+            reporting.engineering(
+                r.record, execution_id=r.execution_id, created_at=r.created_at.isoformat()
+            )
+            for r in rows
+        ]
+
     def source(self, source_id: str) -> dict[str, Any]:
         with self.store.read() as uow:
             s = uow.research.get_source(source_id)
@@ -1007,6 +1018,7 @@ class ResearchEngine:
             agent_review=review,
             calculations=self.calculations(research.id),
             simulations=self.simulations(research.id),
+            engineering=self.engineering_analyses(research.id),
         )
         st["report"] = self._stage(
             run,

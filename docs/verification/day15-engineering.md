@@ -11,6 +11,50 @@ The analyses here use textbook test problems:
 All values in them are supplied by the tests. **Engineering feasibility is not established by
 any of them**, and no result is presented as a real design decision.
 
+## Day 15.1 closure review (re-checked against code and tests)
+
+Classification:
+- **fully implemented**: the criterion is met within the stated V0 scope, by code and tests;
+- **partially implemented**: met with a documented restriction that limits it;
+- **deferred**: not built.
+
+| # | Criterion | Classification | Restriction or note |
+|---|---|---|---|
+| 1 | Receive a structured problem | fully implemented | |
+| 2 | Extract and organise requirements | **partially implemented** | rule-based EN/AR; a numeric criterion links only to a quantity named by its exact identifier, otherwise it is reported unlinked |
+| 3 | Identify constraints and missing information | fully implemented | constraints stated in free text follow the restriction of #2 |
+| 4 | Develop multiple candidates | **partially implemented** | supplied candidates or a bounds grid (2–3 levels, ≤ 12); no design synthesis or optimisation (deferred) |
+| 5 | Evaluate with engineering criteria | fully implemented | within the four templates and declared models; units are labels, never converted |
+| 6 | Calculations through Guardian | fully implemented | |
+| 7 | Simulations through Guardian | fully implemented | needs the `numerical` extra; without it each simulation is reported `dependency_unavailable` and the analysis is not completed |
+| 8 | Compare results | fully implemented | |
+| 9 | Uncertainties and unsupported conclusions | fully implemented | uncertainty *propagation* is deferred; uncertainties are listed, not quantified |
+| 10 | Traceable report | fully implemented | |
+| 11 | Persist and retrieve | fully implemented | |
+| 12 | All tests pass | fully implemented | see "Test results" |
+
+Integration items from the Day 15 brief:
+
+| Item | Day 15 state (`d9c3ead`) | Day 15.1 |
+|---|---|---|
+| Memory | **not integrated** (documented as partial: "no new memory behaviour"), although the brief asked for it | implemented: user-initiated project references; conclusions are candidates; ids in provenance (`test_memory_references_engineering_analyses`, `test_engineering_memory_api`) |
+| Research report | partial: analyses listed by `GET /research/{id}`, but no report section | implemented: `engineering` list and `## Engineering analyses` section (`test_research_report_has_an_engineering_section`) |
+| Engineering agent | implemented | it also carries upstream computed findings forward |
+| Planning agent | **gap**: upstream results reduced to "Considered results of X" (verification status lost) | partial: computed findings relayed verbatim with ids, status and evidence; no plan execution (`test_engineering_and_planning_agents_relay_computed_results`) |
+| Verification agent | implemented for direct findings | also for relayed findings |
+| Mathematics, Scientific, Data Analysis agents | unchanged; they run before engineering and their tools are reused | no change needed |
+| Coordinator | implemented | unchanged |
+| Capability maturity | registry M1 vs roadmap "partial" for simulation and engineering | both M2 ("implementation started"), deferred parts listed; a test keeps roadmap counts equal to the registry |
+
+Deferred, not built:
+- invention and concept-realization pipelines;
+- CAD, circuits and BOM;
+- FEM, CFD and buckling;
+- optimisation;
+- uncertainty propagation;
+- unit conversion;
+- automatic memory writes (by design).
+
 ## Acceptance criteria
 
 All tests below are in `tests/test_engineering.py` unless another file is named.
@@ -44,7 +88,7 @@ All tests below are in `tests/test_engineering.py` unless another file is named.
 
 **4. Develop multiple candidate solutions**
 - `test_model_resolution`: bounds grid G1…G3 at the bounds and the midpoint, `origin: generated`.
-- Supplied candidates appear in every analysis test.
+- Supplied candidates appear in the energy, axial and mass-spring-damper tests; the thermal test uses the `baseline` candidate.
 
 **5. Evaluate candidates with engineering criteria**
 - `test_axial_member_constraints_exclude_a_candidate`: a stress limit excludes a section.
@@ -103,10 +147,18 @@ All tests below are in `tests/test_engineering.py` unless another file is named.
 - API list, get and sections.
 
 **12. Pass all tests**
-- Full suite with extras: **855 passed**.
-- Base install (no SymPy, NumPy, SciPy or Pint): **752 passed, 103 skipped**.
-- lint, format, mypy (192 files), import contracts (19 kept), secret scan.
-- CI: see the commit's run, recorded in the Day 15 report.
+Day 15.1 results:
+- Full suite with extras: **860 passed** (Day 15: 855).
+- Base install (no SymPy, NumPy, SciPy or Pint): **757 passed, 103 skipped** (Day 15: 752 / 103).
+- Frontend: typecheck, 65 tests passed, build.
+- lint, format, mypy, import contracts (19 kept), secret scan: clean.
+- End to end against a running server (`vector serve`, offline):
+  - `POST /engineering/analyses` with a research id: 3 computations, all numerically verified;
+  - `POST /engineering/analyses/{id}/memory`: 1 system record and 3 inference candidates;
+  - `GET …/memory` lists them with their references;
+  - the research report has `## Engineering analyses` before Hypotheses.
+- HUD smoke (`scripts/smoke_hud.mjs`, preview profile): all checks passed, with no HUD change.
+- CI: see the commit's run, recorded in the Day 15.1 report.
 
 ## Required test areas
 
@@ -127,7 +179,9 @@ All tests below are in `tests/test_engineering.py` unless another file is named.
 | API authorisation | `test_engineering_api` (401 without a token), `test_engineering_api_respects_disabled_tools` (403) |
 | Arabic and English | `test_requirements_are_extracted_in_english_and_arabic`, `test_interpret_english_and_arabic_engineering_requests` |
 | base install | `test_base_install_without_scientific_packages`: optional imports blocked; the energy analysis is calculated with status `computed`; simulations fail with `dependency_unavailable` and the analysis is not completed; no optional module is loaded. Also the full base suite |
-| agents and research | `test_agents_propose_and_report_engineering_analyses`, `test_research_lists_linked_analyses` |
+| agents and research | `test_agents_propose_and_report_engineering_analyses`, `test_research_lists_linked_analyses`, `test_engineering_and_planning_agents_relay_computed_results`, `test_research_report_has_an_engineering_section` |
+| memory (Day 15.1) | `test_memory_references_engineering_analyses` (persistence, retrieval, confirmation, rejection, deletion, privacy, restart), `test_engineering_memory_api` |
+| maturity consistency (Day 15.1) | `test_kernel.py::test_roadmap_counts_match_the_registry` and the M2 assertions in `test_kernel.py` |
 
 ## Coverage (full suite with extras)
 
@@ -160,10 +214,10 @@ All tests below are in `tests/test_engineering.py` unless another file is named.
 | comparison | implemented: selection only when justified |
 | calculations and simulations | implemented through the existing tools (nested and Guardian-checked); nothing duplicated |
 | verification | implemented: nine checks plus claims; never more than "checks passed in the stated model" |
-| reports | implemented: Markdown, JSON and bounded text |
+| reports | implemented: Markdown, JSON and bounded text; research report section (Day 15.1) |
 | persistence and API | implemented: migration 0012 and `/api/v1/engineering` |
-| agents | partial: the engineering agent proposes and reports; verification flags; the coordinator lists. Mathematics, scientific, data-analysis and planning agents are unchanged, and nothing executes plans |
-| memory | partial: there is no new memory behaviour, and analyses are not written to memory |
+| agents | partial: the engineering agent proposes and reports; planning and engineering relay computed results with their status (Day 15.1); verification flags, including relayed results; the coordinator lists. Mathematics, scientific and data-analysis agents are unchanged, and nothing executes plans |
+| memory | implemented (Day 15.1): user-initiated project references; nothing is written automatically |
 | units | partial: labels compared as written, no conversion |
 | uncertainty propagation | not implemented |
 | feasibility or safety | **never established**, by design |

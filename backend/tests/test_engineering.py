@@ -1058,3 +1058,248 @@ def test_base_install_without_scientific_packages(tmp_path: Path) -> None:
     )
     assert out.returncode == 0, out.stderr[-2000:]
     assert out.stdout.strip().endswith("ok")
+
+
+# ---- Day 15.1: memory ---------------------------------------------------------------------------
+
+
+def research_env(tmp: Path) -> Any:
+    from tests.test_research import add_project
+
+    r = make(tmp, None)
+    svc = EngineeringService(r.db, memory=r.memory)
+    r.tools.base = ToolContext(
+        workspace=r.tools.base.workspace,
+        compute=ComputeService(r.db, ComputeEngine()),
+        engineering=svc,
+    )
+    svc.tools = r.tools
+    add_project(r.db, "P1", "confidential")
+    add_project(r.db, "P2")
+    return r, svc
+
+
+def analysis_in(r: Any, rid: str | None = None) -> str:
+    args: dict[str, Any] = {"problem": ENERGY, **({"research_id": rid} if rid else {})}
+    rec = asyncio.run(r.tools.submit("engineering.analyze", args, actor="user:owner"))
+    assert rec.status == "completed", rec.error
+    return str(rec.result["output"]["analysis_id"])
+
+
+def test_memory_references_engineering_analyses(tmp_path: Path) -> None:
+    from vector.memory import MemoryQuery
+    from vector.memory.service import MemoryServiceError
+    from vector.tools import ToolError
+
+    r, svc = research_env(tmp_path)
+    rid = r.create(QUESTION, project_id="P1")["run"]["research_id"]
+    aid = analysis_in(r, rid)
+    row = svc.require(aid)
+    out = svc.remember(aid, project_id="P1", actor="user:owner")
+    assert len(out["created"]) == 1 and out["candidates"]
+    items = {i["memory_id"]: i for i in svc.memory_references(aid, project_id="P1")}
+    ref = items[out["created"][0]]
+    assert ref["status"] == "active" and ref["epistemic"] == "system_record"
+    assert ref["kind"] == "completed_work" and ref["project_id"] == "P1"
+    assert ref["references"] == {
+        "engineering_analysis": aid,
+        "problem_digest": row.problem_digest,
+        "execution_id": row.execution_id,
+        "research_id": rid,
+    }
+    assert "feasibility not established" in ref["content"]
+    assert ref["privacy"] == "confidential"  # the project's privacy is kept
+    # conclusions are candidates (inferences), never confirmed facts
+    conclusions = [items[c] for c in out["candidates"]]
+    assert all(c["status"] == "candidate" and c["epistemic"] == "inference" for c in conclusions)
+    assert all("Unverified conclusion" in c["content"] for c in conclusions)
+    # retrieval: the reference is retrievable in its project, candidates are not
+    found = r.memory.search(MemoryQuery(text="engineering analysis", project_id="P1", limit=20))
+    assert [f.id for f in found] == [ref["memory_id"]]
+    assert not r.memory.search(MemoryQuery(text="engineering analysis", project_id="P2"))
+    assert svc.memory_references(aid, project_id="P2") == []
+    # referencing again is idempotent; only the user may add; unknown projects refused
+    again = svc.remember(aid, project_id="P1", actor="user:owner")
+    assert again["created"] == [] and again["candidates"] == []
+    with pytest.raises(ToolError) as exc:
+        svc.remember(aid, project_id="P1", actor="agent:engineering")
+    assert exc.value.status == 403
+    with pytest.raises(ToolError):
+        svc.remember(aid, project_id="nope", actor="user:owner")
+    # confirmation and rejection only by the user
+    first, *rest = out["candidates"]
+    with pytest.raises(MemoryServiceError):
+        r.memory.set_status(first, "active", actor="system")
+    confirmed = r.memory.set_status(first, "active", actor="user:owner")
+    assert confirmed.epistemic == "user_confirmed" and confirmed.status == "active"
+    assert confirmed.provenance["references"]["engineering_analysis"] == aid
+    if rest:
+        rejected = r.memory.set_status(rest[0], "rejected", actor="user:owner")
+        assert rejected.status == "rejected" and rejected.content == ""
+    # deletion leaves a content-free tombstone that keeps the ids; it is not re-learned
+    deleted = r.memory.delete(ref["memory_id"], actor="user:owner", reason="not needed")
+    assert deleted.status == "deleted" and deleted.content == ""
+    assert deleted.provenance["references"]["engineering_analysis"] == aid
+    relearn = svc.remember(aid, project_id="P1", actor="user:owner")
+    assert relearn["created"] == []
+    assert any("deleted or rejected" in " ".join(s["reasons"]) for s in relearn["skipped"])
+    assert svc.get(aid) is not None  # the analysis itself is untouched by memory deletion
+    r.db.close()
+    from vector.memory import MemoryService
+
+    db = Database.open(tmp_path / "research.db")  # after a restart the references remain
+    kept = MemoryService(db).referencing("engineering_analysis", aid, project_id="P1")
+    assert {m.status for m in kept} >= {"active", "deleted"}
+    db.close()
+
+
+def test_engineering_memory_api(client: Any, auth: dict[str, str], ctx: Any) -> None:
+    from tests.test_research import add_project
+
+    add_project(ctx.db, "P1")
+    aid = client.post(
+        "/api/v1/engineering/analyses", json={"problem": ENERGY}, headers=auth
+    ).json()["analysis"]["analysis_id"]
+    made = client.post(
+        f"/api/v1/engineering/analyses/{aid}/memory", json={"project_id": "P1"}, headers=auth
+    )
+    assert made.status_code == 201, made.text
+    listed = client.get(
+        f"/api/v1/engineering/analyses/{aid}/memory", params={"project_id": "P1"}, headers=auth
+    ).json()
+    assert {i["status"] for i in listed["items"]} == {"active", "candidate"}
+    cand = next(i for i in listed["items"] if i["status"] == "candidate")
+    # the ordinary memory API manages them (confirmation, rejection, deletion)
+    detail = client.get(f"/api/v1/memory/{cand['memory_id']}", headers=auth).json()
+    assert detail["memory"]["provenance"]["references"]["engineering_analysis"] == aid
+    assert (
+        client.post(f"/api/v1/memory/{cand['memory_id']}/reject", json={}, headers=auth).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/engineering/analyses/{aid}/memory", json={"project_id": "nope"}, headers=auth
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/v1/engineering/analyses/{aid}/memory", json={"project_id": "P1"}
+        ).status_code
+        == 401
+    )
+    actions = [r.action for r in ctx.guardian.audit.recent(50)]
+    assert "engineering.memory_reference" in actions
+
+
+# ---- Day 15.1: research report section -------------------------------------------------------
+
+
+def test_research_report_has_an_engineering_section(tmp_path: Path) -> None:
+    r, _svc = research_env(tmp_path)
+    rid = r.create(QUESTION)["run"]["research_id"]
+    aid = analysis_in(r, rid)
+    rep = r.cont(rid)["report"]
+    body = rep["body"]
+    [eng] = body["engineering"]
+    assert (
+        eng["analysis_id"] == aid
+        and eng["feasibility"] == "engineering_feasibility_not_established"
+    )
+    assert eng["execution_id"] and eng["problem_digest"]
+    assert [q["id"] for q in eng["requirements"]] == ["RX1"]
+    assert {a["id"] for a in eng["assumptions"]} >= {"EU-1"}
+    assert [c["id"] for c in eng["candidates"]] == ["M1", "M2"]
+    assert eng["calculations"][0]["computation_id"] and eng["simulations"] == []
+    assert {v["check"] for v in eng["verification"]} >= {
+        "requirement_coverage",
+        "missing_parameters",
+    }
+    assert eng["uncertainties"]
+    assert any("feasible" in u["statement"] for u in eng["unsupported_conclusions"])
+    # never evidence: findings, evidence and hypotheses do not cite the analysis
+    for key in ("findings", "hypotheses", "evidence_comparison", "contradictions"):
+        assert aid not in json.dumps(body.get(key, [])), key
+    # its calculation stays a calculation, linked back to the analysis
+    calc = [
+        c
+        for c in body["calculations"]
+        if c["computation_id"] == eng["calculations"][0]["computation_id"]
+    ]
+    assert calc and calc[0]["engineering_analysis"] == aid
+    assert any("engineering analysis" in x for x in body["limitations"])
+    md = rep["markdown"]
+    section = md[md.index("## Engineering analyses") : md.index("## Hypotheses")]
+    for title in (
+        "Engineering requirements",
+        "Assumptions",
+        "Candidate designs",
+        "Calculations",
+        "Simulations",
+        "Verification results",
+        "Uncertainties",
+        "Unsupported conclusions",
+    ):
+        assert f"**{title}" in section, title
+    assert aid[:12] in section and "feasibility not established" in section
+    assert f"part of engineering analysis {aid[:12]}" in md
+    r.db.close()
+
+
+# ---- Day 15.1: agents carry computed results forward ------------------------------------------
+
+
+def test_engineering_and_planning_agents_relay_computed_results() -> None:
+    from vector.agents.behaviours import RunContext, engineering, planning
+    from vector.agents.protocol import AgentResult, Assignment, Evidence, Finding
+    from vector.agents.verification import verify as verify_agent
+
+    upstream = AgentResult(
+        agent_id="engineering",
+        assignment_id="A1",
+        status="completed",
+        findings=(
+            Finding(
+                id="F1",
+                kind="observation",
+                statement="Engineering analysis E1 with engineering.analyze (status completed; "
+                "verification: checks_passed_in_model): ...",
+                epistemic="computed",
+                evidence=(Evidence(source_kind="tool", ref="exec-1"),),
+            ),
+            Finding(id="F2", kind="observation", statement="plain note", epistemic="rule_derived"),
+        ),
+    )
+
+    def assignment(agent: str, outputs: tuple[str, ...]) -> Assignment:
+        return Assignment(
+            assignment_id="B1",
+            run_id="R1",
+            agent_id=agent,
+            agent_version="0.3.0",
+            objective="plan the pump selection",
+            instructions=("x",),
+            required_outputs=outputs,
+            acceptance_criteria=("y",),
+            timeout_s=30,
+        )
+
+    ctx = RunContext()
+    for res in (
+        planning(assignment("planning", ("plan",)), {"A1": upstream}, ctx),
+        engineering(
+            assignment("engineering", ("requirements", "design_evaluation")), {"A1": upstream}, ctx
+        ),
+    ):
+        relayed = [f for f in res.findings if f.epistemic == "computed"]
+        assert len(relayed) == 1  # the plain note is not relayed as computed
+        f = relayed[0]
+        assert f.statement.startswith("From engineering: Engineering analysis E1")
+        assert "verification: checks_passed_in_model" in f.statement
+        assert [(e.source_kind, e.ref) for e in f.evidence] == [
+            ("agent_result", "A1"),
+            ("tool", "exec-1"),
+        ]
+        # the verification agent still sees the relayed analysis and asks for review
+        v = verify_agent(assignment("verification", ("verdict",)), {"B1": res}, ctx)
+        assert any("engineering analysis" in x.statement for x in v.findings)

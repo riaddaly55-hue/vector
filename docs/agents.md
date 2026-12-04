@@ -61,7 +61,7 @@ Stored per version in `agent_definition` (with digest); user settings in `agent_
 | Engineering | engineering | reasoning | requirements, design_evaluation | partial: proposes `engineering.analyze` for built-in template requests (Day 15) and reports the analysis with its verification status; never states feasibility |
 | Programming | programming | programming | code_analysis, implementation_plan, test_proposals | partial: code reading planned (file tools); proposes, never runs |
 | Data Analysis | data_analysis | reasoning | dataset_understanding, analysis_requirements | partial: `science.statistics`/`science.numerical` on numbers in the objective (Day 13), `science.simulate_ode` (Day 14); no dataset access |
-| Planning | planning | reasoning | plan | partial: uses the Day 8 Planning Engine |
+| Planning | planning | reasoning | plan | partial: uses the Day 8 Planning Engine; relays upstream computed results (calculations, simulations, engineering analyses) verbatim with ids and verification status (Day 15.1); never executes a plan |
 | Verification | verification | — | verdict (issues optional) | partial: checks structure, evidence, agreement, constraints, not truth; flags computations and simulations that are not verified, and every engineering analysis |
 | Coordinator | coordination | — | report | implemented (delegation, dependencies, consolidation; lists computations, simulations and engineering analyses with ids and verification status) |
 

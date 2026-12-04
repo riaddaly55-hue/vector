@@ -151,7 +151,12 @@ def test_packaged_registry_loads_and_is_honest() -> None:
     # Nothing may claim tested/production maturity until verified on target hardware.
     assert all(c.maturity not in (Maturity.M4, Maturity.M5) for c in reg.all())
     assert reg.at_least("kernel.config", Maturity.M3)
-    assert not reg.at_least("simulation.engine", Maturity.M2)
+    # implemented V0 engines are "implementation started", never "completed" ...
+    for built in ("simulation.engine", "engineering.intelligence", "scicomp.engine"):
+        assert reg.at_least(built, Maturity.M2) and not reg.at_least(built, Maturity.M3)
+    # ... while deferred capabilities with no implementation stay at "approved design"
+    for deferred in ("simulation.earth_twin", "discovery.engine", "guardian.sandbox"):
+        assert not reg.at_least(deferred, Maturity.M2)
     assert sum(reg.summary().values()) == len(reg.all())
 
 
@@ -258,3 +263,14 @@ def test_metrics_history_is_bounded(tmp_path):
         sampler.record()
     assert len(sampler.cpu_history()) == 3
     assert sampler.latest().cpu_percent == 50.0
+
+
+def test_roadmap_counts_match_the_registry() -> None:
+    import re
+    from pathlib import Path
+
+    roadmap = Path(__file__).resolve().parents[2] / "docs" / "roadmap.md"
+    m = re.search(r"\*\*(\d+) × M3, (\d+) × M2, (\d+) × M1, none at M4\*\*", roadmap.read_text())
+    assert m, "the roadmap must state the registry counts"
+    summary = CapabilityRegistry.load().summary()
+    assert (int(m[1]), int(m[2]), int(m[3])) == (summary["M3"], summary["M2"], summary["M1"])

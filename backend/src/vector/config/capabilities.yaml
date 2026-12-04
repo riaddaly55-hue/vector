@@ -253,11 +253,13 @@ capabilities:
 - id: simulation.engine
   name: Simulation engine
   phase: 10
-  maturity: M1
-  notes: Kept at M1 for the full capability. Day 14 (docs/simulation.md). V0 - declarative ODE initial-value problems solved with
-    SciPy in the resource-limited computation worker, with tolerance-refinement and analytical
-    verification, exposed as the Guardian-gated science.simulate_ode tool. No PDE/FEM/CFD,
-    parameter sweeps, Monte Carlo or events. Offline-tested; not measured on the reference device.
+  maturity: M2
+  notes: Implementation started (Day 14, docs/simulation.md). Implemented and tested in CI -
+    declarative ODE initial-value problems solved with SciPy in the resource-limited
+    computation worker, tolerance-refinement and analytical verification, Guardian-gated
+    science.simulate_ode tool, persistence, research section. Deferred - PDE/FEM/CFD, parameter
+    sweeps, Monte Carlo, events, cross-domain coupling (SIM-05), virtual experimentation at scale.
+    Not measured on the reference device.
 - id: simulation.earth_twin
   name: Earth digital twin (federated, T1-T5)
   phase: 10
@@ -265,14 +267,15 @@ capabilities:
 - id: engineering.intelligence
   name: Engineering intelligence & invention pipelines
   phase: 11
-  maturity: M1
-  notes: Kept at M1 for the full capability. Day 15 (docs/engineering.md). V0 - engineering analysis only - strict versioned problem
-    specification, rule-based EN/AR requirement extraction, constraints, missing information,
-    candidates, calculations and simulations as Guardian-gated tool calls, comparison that
-    selects only when justified, verification and traceable reports, for four built-in model
-    templates (mass-spring-damper, lumped thermal, axial member, energy use) and user-declared
-    algebraic/ODE models. Never establishes feasibility or safety. Invention and
-    concept-realization pipelines, CAD, circuits and BOM are not implemented. Offline-tested.
+  maturity: M2
+  notes: Implementation started (Day 15, docs/engineering.md). Implemented and tested in CI -
+    ENG-01 analysis only - versioned problem specification, rule-based EN/AR requirement
+    extraction, constraints and missing information, candidates, calculations and simulations
+    as Guardian-gated tool calls, justified comparison, verification, traceable reports, memory
+    references and a research report section, for four textbook templates plus declared
+    algebraic/ODE models; ENG-05 honoured (feasibility never established). Deferred - invention
+    and concept-realization pipelines (ENG-02), invention domains (ENG-03), CAD, circuits, BOM
+    and manufacturing outputs (ENG-04). Not measured on the reference device.
 - id: programming.intelligence
   name: Programming intelligence
   phase: 12

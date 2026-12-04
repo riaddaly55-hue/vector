@@ -173,6 +173,19 @@ User Request -> Input Understanding -> Memory Retrieval -> Context Construction 
   `memory_update` task event summarises what changed. Failures here never fail the task.
 - At startup, expired short-term memories are marked `expired`.
 
+## Engineering references (Day 15.1)
+
+A user can reference an engineering analysis from a project's memory (`POST
+/engineering/analyses/{id}/memory`). This creates:
+
+- one project-scoped `completed_work` system record;
+- the analysis's conclusions as `inference` **candidates**.
+
+Their `provenance.references` holds the analysis id, problem digest, tool execution id and
+research id (source kind `engineering`). Confirmation, rejection, deletion, privacy and
+re-learning follow the rules above. Agents cannot create these memories, and nothing is stored
+automatically. See [engineering.md](engineering.md).
+
 ## Privacy
 
 Memory privacy = strictest of the rule's level, the source request's understanding privacy and

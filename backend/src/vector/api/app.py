@@ -307,6 +307,8 @@ def build_context(settings: Settings) -> AppContext:
         log.warning("marked %d interrupted core task(s) as failed", recovered)
     tools = build_tools(settings, db, guardian, router)
     core.coordinator.tools = tools  # agents propose; the tool service + Guardian decide
+    if tools.base.engineering is not None:
+        tools.base.engineering.memory = core.memory  # user-initiated memory references
     recovered_tools = tools.recover()
     if any(recovered_tools.values()):
         log.warning("tool executions after restart: %s", recovered_tools)

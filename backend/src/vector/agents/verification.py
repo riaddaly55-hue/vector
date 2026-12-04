@@ -75,8 +75,9 @@ def verify(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -> Age
     for aid, r in targets.items():
         for f in r.findings:
             m = _COMPUTED.search(f.statement) if f.epistemic == "computed" else None
-            simulated = f.statement.startswith("Simulated with")
-            engineered = f.statement.startswith("Engineering analysis")
+            # also when relayed by a downstream agent ("From engineering: ...")
+            simulated = "Simulated with " in f.statement
+            engineered = "Engineering analysis " in f.statement
             if m and engineered:
                 # an engineering analysis never establishes feasibility; it always needs review
                 issues.append(

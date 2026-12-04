@@ -28,6 +28,7 @@ from vector.engineering.analysis import EngineeringEngine
 from vector.engineering.compare import compare
 from vector.engineering.spec import EngineeringProblem
 from vector.engineering.verify import Claim, verify
+from vector.memory.models import SourceRef, strictest
 from vector.persistence.models import EngineeringAnalysisRow
 from vector.persistence.ports import Store
 from vector.tools.base import Args, Out, Tool, ToolContext, define
@@ -61,10 +62,12 @@ class EngineeringService:
         store: Store,
         *,
         tools: Any = None,
+        memory: Any = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.store = store
         self.tools = tools  # vector.tools.service.ToolService
+        self.memory = memory  # vector.memory.MemoryService (optional)
         self._clock = clock or (lambda: datetime.now(UTC))
         self.engine = EngineeringEngine(self._clock)
         self._lock = asyncio.Lock()
@@ -197,6 +200,79 @@ class EngineeringService:
         out["weights"] = {o["id"]: o.get("weight") for o in objectives}
         out["excluded_by_request"] = sorted(set(exclude or []))
         return out
+
+    # ---- memory ----------------------------------------------------------------------------
+
+    def _memory(self) -> Any:
+        if self.memory is None:
+            raise ToolError("unavailable", "the memory engine is not configured", status=503)
+        return self.memory
+
+    def remember(self, analysis_id: str, *, project_id: str, actor: str) -> dict[str, Any]:
+        """Reference a stored analysis from a project's memory (user action only). The
+        reference is a system record carrying the analysis id, tool execution, problem digest
+        and research id in provenance; its conclusions are stored as candidates, which only
+        the user can confirm or reject (memory API). Nothing is copied but the summary: the
+        analysis itself stays in ``engineering_analysis``."""
+        if not actor.startswith("user:"):
+            raise ToolError("forbidden", "only the user can add engineering memories", status=403)
+        row = self.require(analysis_id)
+        levels = ["personal"]
+        with self.store.read() as uow:
+            project = uow.projects.get(project_id)
+            if project is None:
+                raise ToolError("not_found", "project not found", status=404)
+            levels.append(str(project.metadata.get("privacy", "personal")))
+            if row.research_id:
+                research = uow.research.get_research(row.research_id)
+                if research is not None:
+                    levels.append(research.privacy)
+        rec = row.record
+        sel = rec["comparison"]["selection"]
+        summary = (
+            f"status {row.status}; {rec['assessment']['overall'].replace('_', ' ')}; "
+            f"verification {row.verification_status.replace('_', ' ')}; selection "
+            f"{sel['status']}" + (f" {sel['candidate']}" if sel.get("candidate") else "")
+        )
+        refs = {
+            "engineering_analysis": row.id,
+            "problem_digest": row.problem_digest,
+            **({"execution_id": row.execution_id} if row.execution_id else {}),
+            **({"research_id": row.research_id} if row.research_id else {}),
+        }
+        report = self._memory().observe_engineering(
+            SourceRef(
+                source_kind="engineering",
+                project_id=project_id,
+                privacy=strictest(*levels),
+            ),
+            name=row.name,
+            refs=refs,
+            summary=summary,
+            conclusions=[c["statement"] for c in rec["assessment"]["conclusions"]],
+        )
+        return {"analysis_id": row.id, "project_id": project_id, **report.as_dict()}
+
+    def memory_references(
+        self, analysis_id: str, *, project_id: str | None = None
+    ) -> builtins.list[dict[str, Any]]:
+        self.require(analysis_id)
+        return [
+            {
+                "memory_id": m.id,
+                "kind": m.kind,
+                "status": m.status,
+                "epistemic": m.epistemic,
+                "privacy": m.privacy,
+                "project_id": m.project_id,
+                "content": m.content,
+                "references": m.provenance.get("references", {}),
+                "created_at": m.created_at.isoformat(),
+            }
+            for m in self._memory().referencing(
+                "engineering_analysis", analysis_id, project_id=project_id
+            )
+        ]
 
     def verify(self, analysis_id: str, claims: builtins.list[Claim]) -> dict[str, Any]:
         return verify(self.require(analysis_id).record, claims)

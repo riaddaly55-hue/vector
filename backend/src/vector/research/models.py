@@ -166,4 +166,6 @@ class Report(_M):
     calculations: list[dict[str, Any]] = Field(default_factory=list)
     # Day 14: linked simulations, kept apart from evidence, findings, hypotheses and calculations
     simulations: list[dict[str, Any]] = Field(default_factory=list)
+    # Day 15.1: linked engineering analyses, a section of their own; never evidence or findings
+    engineering: list[dict[str, Any]] = Field(default_factory=list)
     notice: str

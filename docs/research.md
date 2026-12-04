@@ -312,8 +312,14 @@ id is refused. `GET /research/{id}` lists them under `engineering_analyses`: id,
 status, verification status, execution id and the status
 `engineering_feasibility_not_established`. The analysis's calculations and simulations are
 linked as computations, under `calculations` and `simulations`, with their own verification
-status. An engineering analysis is never evidence and never supports a finding. The research
-Markdown report does not yet have its own engineering section.
+status. An engineering analysis is never evidence and never supports a finding.
+
+Since Day 15.1, reports carry an `engineering` list and a `## Engineering analyses` Markdown
+section (between Simulations and Hypotheses). Each analysis lists its requirements,
+assumptions, candidate designs, calculations, simulations (with computation and execution ids),
+verification results, uncertainties and unsupported conclusions. The analysis's computations
+stay in the Calculations and Simulations sections, marked "part of engineering analysis …", and
+the limitations state that engineering analyses are not evidence.
 
 ## Trust and Guardian
 

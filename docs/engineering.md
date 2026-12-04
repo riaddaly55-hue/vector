@@ -274,51 +274,66 @@ ordinary computation records (table `scientific_computation`, migration 0011), l
 | `GET /analyses/{id}/sections/{name}` | one section (`candidate` filter for results/evaluation) |
 | `GET /analyses/{id}/report?format=markdown\|json` | the report or the full record |
 | `POST /analyses/{id}/compare`, `/verify` | submit `engineering.compare` / `engineering.verify` |
+| `POST /analyses/{id}/memory` | reference the analysis from a project's memory (Day 15.1; user action, audited `engineering.memory_reference`) |
+| `GET /analyses/{id}/memory?project_id=` | the memories that reference the analysis, with status, epistemic label and ids |
 
 Actions go through the tool service, so Guardian decides them and the audit log records them.
 Reads return the stored record.
 
 ## Agents, research, memory
 
-**Engineering agent (0.3.0)**
-- It is offered `engineering.analyze`, `engineering.inspect` and `engineering.verify`.
-- When the rule-based reader recognises a template request (English or Arabic), the agent
-  *proposes* `engineering.analyze` with a structured specification (permission
-  `engineering.analysis`). It computes nothing.
-- The delivered result becomes a `computed` finding, "Engineering analysis … (verification: …)".
-  The feasibility statement and any missing inputs are added as uncertainties.
-- Routing recognises damper, damping, stiffness, axial, tie rod, lumped thermal and energy
-  use/efficiency/consumption, plus the Arabic terms مخمد, كفاءة الطاقة and استهلاك الطاقة.
+Audited on Day 15.1 against the code. Changes were kept to the smallest safe step.
 
-**Mathematics and Scientific agents**
-- They are unchanged. Their calculation and simulation tools are the ones an analysis calls
-  (nested), so they share one implementation.
-- No calculation or ODE code is duplicated.
+| Agent | Integration with engineering results | Status |
+|---|---|---|
+| Engineering (0.3.0) | offered `engineering.analyze`/`inspect`/`verify`; *proposes* `engineering.analyze` for template requests (EN/AR, permission `engineering.analysis`); the delivered result becomes a `computed` finding "Engineering analysis … (verification: …)" with the feasibility statement and missing inputs as uncertainties; since Day 15.1 also carries upstream computed findings (calculations, simulations) forward | implemented (V0) |
+| Mathematics, Scientific, Data Analysis | unchanged. They run before engineering (`engineering_with_support`), so engineering results never reach them as inputs; their `math.*`/`science.*` tools are the ones an analysis calls (nested), so no calculation or ODE code is duplicated | no change needed |
+| Planning | runs after engineering when selected; since Day 15.1 it carries upstream computed findings (including engineering analyses) forward verbatim: same `computed` label, ids and verification status, the original tool evidence and a link to the upstream result. Plans stay proposals: nothing executes a plan or an analysis | partial (relay only) |
+| Verification | flags every finding that relies on an engineering analysis, or on a simulation that is not numerically verified, **also when another agent relays it** (Day 15.1) → `needs_review` | implemented |
+| Coordinator | the run report's tool summary lists `engineering_analyses` (analysis id, status, overall, verification status, selection, feasibility status) | implemented |
 
-**Data Analysis and Planning agents**
-- They are not changed.
-- Planning may include an engineering step through the existing strategies
-  (`engineering_with_support`). There is no plan executor, so no plan runs an analysis.
+No agent executes a tool: proposals go to the tool service, where Guardian decides them.
+Relayed findings are never re-evaluated or upgraded.
 
-**Verification agent**
-- Every finding that relies on an engineering analysis is flagged for review (`needs_review`):
-  a model analysis does not establish feasibility.
-
-**Coordinator**
-- The run report's tool summary lists `engineering_analyses`, with analysis id, status, overall
-  result, verification status, selection and the feasibility status.
+Routing recognises damper, damping, stiffness, axial, tie rod, lumped thermal and energy
+use/efficiency/consumption, plus the Arabic terms مخمد, كفاءة الطاقة and استهلاك الطاقة.
 
 **Research**
 - `engineering.analyze` with `research_id` links the analysis to the research project.
 - `GET /research/{id}` lists `engineering_analyses`.
-- The analysis's calculations and simulations are linked as computations, with their own
-  verification status, never as evidence.
+- Research reports have their own `engineering` list and a `## Engineering analyses` Markdown
+  section (Day 15.1), between Simulations and Hypotheses. Each analysis is listed with:
+  - engineering requirements;
+  - assumptions and missing information;
+  - candidate designs, with eligibility, assessment and selection;
+  - calculations and simulations, with computation and execution ids;
+  - verification results;
+  - uncertainties;
+  - unsupported conclusions, which always include real-world feasibility and safety.
+- The analysis's calculations and simulations also stay in the Calculations and Simulations
+  sections, marked "part of engineering analysis …".
+- An analysis is never evidence: findings, evidence comparisons, contradictions and hypotheses
+  never cite it.
 
-**Memory**
-- There is no new memory behaviour. Analyses are persisted records, retrievable by id, research
-  or status.
-- The engineering agent still receives project memory as context.
-- Analyses are **not** written to memory automatically.
+**Memory (Day 15.1)**
+- A user can reference a stored analysis from a project's memory: `POST
+  /engineering/analyses/{id}/memory`, or `EngineeringService.remember`. Agents and the system
+  cannot (403).
+- This stores the following, through the ordinary memory pipeline (classification, secrets
+  check, deduplication, tombstones):
+  - one **system record** (`completed_work`, project-scoped, active), summarising status,
+    overall result, verification and selection, with the feasibility statement;
+  - the analysis's conclusions as **candidates** (`lesson`, epistemic `inference`). They are
+    not retrieved for model context until the user confirms them through `/memory/{id}/confirm`.
+- Provenance keeps the references: `engineering_analysis`, `problem_digest`, `execution_id`,
+  `research_id`. Confirming, rejecting or deleting a memory keeps these ids, and a deleted
+  memory's tombstone keeps them without content.
+- Privacy is the strictest of personal, the project's privacy and the linked research's privacy.
+- Re-referencing is idempotent, and a deleted or rejected memory is not re-learned.
+- `GET /engineering/analyses/{id}/memory` lists the memories that reference an analysis.
+- Only the summary is stored in memory; the analysis itself stays in `engineering_analysis`
+  and is untouched by memory deletion.
+- Nothing is written to memory automatically.
 
 ## Limitations (V0)
 

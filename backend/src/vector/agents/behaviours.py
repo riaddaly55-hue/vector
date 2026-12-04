@@ -90,6 +90,31 @@ class _B:
         )
 
 
+def _relay_computed(b: _B, up: Mapping[str, AgentResult], output: str | None) -> int:
+    """Carry upstream *computed* findings (calculations, simulations, engineering analyses)
+    forward verbatim: same epistemic label, the statement with its ids and verification
+    status, the original tool evidence and a link to the upstream result. Nothing is
+    re-evaluated or upgraded."""
+    n = 0
+    for rid, r in up.items():
+        for f in r.findings:
+            if f.epistemic != "computed":
+                continue
+            b.add(
+                output,
+                "observation",
+                f"From {r.agent_id}: {f.statement}",
+                epistemic="computed",
+                topic=f.topic,
+                value=f.value,
+                evidence=(Evidence(source_kind="agent_result", ref=rid, quote=f.id), *f.evidence)[
+                    :5
+                ],
+            )
+            n += 1
+    return n
+
+
 def _objective_ev(quote: str = "") -> tuple[Evidence, ...]:
     return (Evidence(source_kind="objective", ref="objective", quote=quote[:1000]),)
 
@@ -282,6 +307,7 @@ def engineering(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -
                     value=f.value,
                     evidence=(Evidence(source_kind="agent_result", ref=rid, quote=f.id),),
                 )
+    _relay_computed(b, up, "design_evaluation")
     if not b.outputs.get("design_evaluation"):
         b.add(
             "design_evaluation",
@@ -393,6 +419,7 @@ def planning(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -> A
     b = _B(a)
     if ctx.planner is None or ctx.reasoning is None:
         b.add("plan", "issue", "The Planning Engine needs a reasoning result; none was given.")
+        _relay_computed(b, up, None)
         return b.result("partial", limitations=("planning engine unavailable for this run",))
     drafted = ctx.planner.draft(ctx.reasoning, roles=ctx.planner.roles(a.privacy))
     plan = drafted.plan
@@ -414,6 +441,7 @@ def planning(a: Assignment, up: Mapping[str, AgentResult], ctx: RunContext) -> A
                 f"Considered results of {r.agent_id}",
                 evidence=(Evidence(source_kind="agent_result", ref=rid),),
             )
+    _relay_computed(b, up, None)  # computed results keep their ids and verification status
     return b.result(
         artifacts={
             "plan": plan.model_dump(mode="json"),
