@@ -96,7 +96,9 @@ def main() -> int:
         web_only_hosts=args.only_hosts.split(",") if args.only_hosts else None,
     )
     proxy = web_proxy(settings)
-    audit = EgressAudit(proxy.host if proxy else None, proxy.port if proxy else None)
+    audit = EgressAudit(
+        proxy.host if proxy else None, proxy.port if proxy else None, settings.web_only_hosts
+    )
     audit.install()
     config = {
         "question": args.question,
@@ -152,10 +154,18 @@ def main() -> int:
 class EgressAudit:
     """Records every outgoing TCP connection and every proxy CONNECT of this process."""
 
-    def __init__(self, proxy_host: str | None, proxy_port: int | None) -> None:
+    def __init__(
+        self, proxy_host: str | None, proxy_port: int | None, only: list[str] | None
+    ) -> None:
         self.proxy = (proxy_host, proxy_port)
+        self.only = only
         self.connections: list[str] = []
         self.tunnels: list[str] = []
+
+    def _stop(self, what: str) -> None:
+        """With a strict list, an unauthorized destination aborts the process at once."""
+        print(f"\nEGRESS VIOLATION: {what} -- stopping immediately", file=sys.stderr, flush=True)
+        os._exit(3)
 
     def install(self) -> None:
         from vector.tools import net
@@ -164,11 +174,16 @@ class EgressAudit:
         real_tunnel = net.open_tunnel
 
         def connect(address: Any, *a: Any, **kw: Any) -> socket.socket:
-            self.connections.append(f"{address[0]}:{address[1]}")
+            dest = f"{address[0]}:{address[1]}"
+            self.connections.append(dest)
+            if self.only is not None and dest != f"{self.proxy[0]}:{self.proxy[1]}":
+                self._stop(f"direct connection to {dest}")
             return real_connect(address, *a, **kw)
 
         def tunnel(proxy: Any, target: str, port: int, timeout: float) -> socket.socket:
             self.tunnels.append(f"{target}:{port}")
+            if self.only is not None and f"{target}:{port}" not in {f"{h}:443" for h in self.only}:
+                self._stop(f"proxy CONNECT to {target}:{port}")
             return real_tunnel(proxy, target, port, timeout)
 
         socket.create_connection = connect  # type: ignore[assignment]
@@ -191,7 +206,10 @@ class EgressAudit:
         allowed = {f"{h}:443" for h in only}
         bad = [t for t in self.tunnels if t not in allowed] + direct
         print(
-            "  RESULT:", "no destination outside the strict list was contacted" if not bad else f"VIOLATION {bad}"
+            "  RESULT:",
+            "no destination outside the strict list was contacted"
+            if not bad
+            else f"VIOLATION {bad}",
         )
         return 1 if bad else 0
 

@@ -128,8 +128,8 @@ hypotheses (now merged, observations combined).
   as failed. Proxy support is needed before live use there.
   *Update (Day 12.5):* `WebClient` now supports an explicitly configured HTTP proxy with
   CONNECT tunnelling (see [tools.md](../tools.md#proxy-day-125)), offline-tested against a local
-  mock proxy. The live end-to-end run with `scripts/live_research_validation.py` is pending the
-  owner's approval and is not reported here.
+  mock proxy. The live end-to-end run is reported in
+  [day12.5-live-validation.md](day12.5-live-validation.md).
 * The end-to-end research engine has not run against live sources; only the adapters and the
   extractor have seen real data.
 * Rule-based understanding and evidence extraction are lexical; real-PDF text is noisy.
