@@ -125,8 +125,8 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
         id="scientific",
         # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14);
         # 0.5.0: discovery projects (Day 17); 0.6.0: reasoning tools (Day 18);
-        # 0.7.0: concept investigations (Day 19)
-        version="0.7.0",
+        # 0.7.0: concept investigations (Day 19); 0.8.0: reads parametric designs (Day 20)
+        version="0.8.0",
         tools=(
             "web.read",
             "document.extract",
@@ -157,6 +157,8 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "concepts.assess",
             "concepts.inspect",
             "concepts.report",
+            "design.inspect",
+            "design.report",
         ),
         name="Scientific Agent",
         description="Scientific problem analysis, theoretical interpretation, hypotheses.",
@@ -233,8 +235,10 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
         id="engineering",
         # 0.3.0: engineering analysis tools (Day 15); 0.4.0: concept investigations (Day 19);
         # 0.5.0: concept model assistance and research tasks (Day 19.1; applying model
-        # proposals and starting research stay user-only in the service)
-        version="0.5.0",
+        # proposals and starting research stay user-only in the service);
+        # 0.6.0: parametric design tools (Day 20; values attributed to the user, a measurement
+        # or a manufacturer stay user-only in the service)
+        version="0.6.0",
         tools=(
             "file.read",
             "document.extract",
@@ -250,6 +254,15 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "concepts.report",
             "concepts.assist",
             "concepts.research",
+            "design.create",
+            "design.update",
+            "design.generate",
+            "design.evaluate",
+            "design.sensitivity",
+            "design.optimize",
+            "design.verify",
+            "design.inspect",
+            "design.report",
         ),
         name="Engineering Agent",
         description="Requirements analysis, technical constraints, design evaluation.",

@@ -407,6 +407,21 @@ feasibility levels and adds this basis; a successful simulation never changes a 
 The tool service now refuses a nested call deeper than 3 levels or beyond 40 children per
 parent (`nesting_limit`) and a tool already running in its own chain (`recursive_call`).
 
+## From concept to parametric design (Day 20)
+
+`design.create` with a concept id and an architecture id drafts a `design.spec.v0` from the
+structured architecture ([design-engine.md](design-engine.md)):
+
+- Components, subsystems and interfaces are carried over.
+- Concept parameters keep their provenance.
+- Concept model definitions become equations with origin `concept_model`.
+- Requirement and constraint targets become constraints traced to the requirement ids.
+- Every component property the concept does not supply becomes an `unknown` parameter with
+  the source it needs.
+- The design links the concept id, the concept specification version and the architecture
+  id; a later concept version does not change it.
+- Hazardous or rejected concepts are refused.
+
 ## Limitations
 
 - **Intake** uses patterns, not language understanding. A target phrased unusually may be

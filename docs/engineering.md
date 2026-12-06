@@ -335,6 +335,13 @@ use/efficiency/consumption, plus the Arabic terms مخمد, كفاءة الطا�
   and is untouched by memory deletion.
 - Nothing is written to memory automatically.
 
+## Parametric design (Day 20)
+
+The design engine ([design-engine.md](design-engine.md)) reuses this engine's constraint
+conditions and its comparison (Pareto set, weights, selection rules) for multi-objective design
+comparison. A design evaluation may also run an `engineering.analyze` problem as a nested call.
+Unlike this engine, the design engine converts units to SI and checks dimensions.
+
 ## Limitations (V0)
 
 - Four templates plus user-declared algebraic/ODE models. There is no structural FEM, CFD,

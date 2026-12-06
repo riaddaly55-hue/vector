@@ -68,6 +68,10 @@ jobs:
         run: >-
           uv run pytest -q tests/test_engineering.py --cov=vector.engineering
           --cov=vector.tools.engineering --cov=vector.scientific.ops.model --cov-report=term
+      - name: "Coverage D: design engine with real calculations and simulations (Day 20)"
+        run: >-
+          uv run pytest -q tests/test_design20.py --cov=vector.design
+          --cov=vector.tools.design --cov-report=term
       - name: "Coverage B: worker, executor and engine in the parent process"
         # isolate/arm/probe/main run only in the worker subprocess, which forbids file writes,
         # so coverage cannot record them there; the integration tests above exercise them

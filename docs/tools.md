@@ -69,6 +69,7 @@ and its own health check passes.
 | `science.evaluate_model` | implemented (Day 15) | compute.structured R0 | named algebraic definitions evaluated in dependency order for several cases (pure Python; 40-digit independent check when SymPy is installed); used by engineering analyses |
 | `programming.inspect_project`, `programming.analyze_code`, `programming.diagnose`, `programming.verify` | partial (Day 16) | fs.read (directory) + programming.analysis R0 | static project model, findings, diagnosis and verification over files read through the workspace confinement (sensitive names never read, symlinks not followed); nothing executed; see [programming.md](programming.md). Deliverable carries `programming` (record id, status, `executed: false`, `reproduced: false`) |
 | `programming.propose_patch`, `programming.validate_patch` | implemented (Day 16) | fs.read + programming.analysis R0 | patch proposals bound to target sha256; validation reports `stale` on any concurrent change; no project file is written |
+| `design.create`, `design.update`, `design.generate`, `design.evaluate`, `design.sensitivity`, `design.optimize`, `design.verify`, `design.inspect`, `design.report` | partial (create, evaluate, sensitivity, optimize) / implemented (Day 20) | design.analysis R0 | parametric designs: every calculation is a nested `science.evaluate_model` call and every simulation a nested `science.simulate_ode` call (at most 8 nested calls per design call); values attributed to the user, a measurement or a manufacturer are user-only; see [design-engine.md](design-engine.md) |
 | `discovery.start`, `discovery.generate_hypotheses`, `discovery.investigate` | partial (Day 17) | discovery.analysis R0 | rule-based project construction and hypothesis generation; `investigate` runs a plan's computations, each a nested Guardian-checked tool call (`science.statistics`, `science.evaluate_model`, `math.equivalent`, `science.simulate_ode`, `engineering.analyze`, `programming.inspect_project`); see [discovery.md](discovery.md). Deliverable carries `discovery` (project id, hypothesis, status, evidence ids, `hypotheses_are_findings: false`, `novelty: local_only`) |
 | `discovery.map_knowledge`, `discovery.find_gaps`, `discovery.evaluate_hypothesis`, `discovery.plan_investigation`, `discovery.inspect`, `discovery.report` | implemented (Day 17) | discovery.analysis R0 | read or re-plan a stored project (bounded outputs); rankings are heuristic, not probabilities |
 | `discovery.understand`, `discovery.causal_analysis`, `discovery.critique` | partial / implemented (Day 18) | discovery.analysis R0 | semantic frame and draft spec (nothing stored); causal status per pair with assumptions and confounders; structured critique of a project, hypotheses or a claim. `mode` `model`/`auto` adds one Model Router call whose output is validated and labelled; rules results stand when no model is available |
@@ -321,7 +322,10 @@ approval is pending or approved, and become `expired` otherwise.
 * Day 19.1: `concepts.assist` (model proposals, user-only apply) and `concepts.research`
   (research tasks; start is user-only) are added and offered to the engineering agent. Nested
   calls are bounded: depth 3 and 40 children per parent (`nesting_limit`, 429) and no tool may
-  appear twice in its own chain (`recursive_call`, 409). 69 tools are registered in total.
+  appear twice in its own chain (`recursive_call`, 409). 69 tools were registered after Day 19.1.
+* Day 20: the nine `design.*` tools (capability `design.analysis`, R0) are added; the
+  engineering agent is offered all nine, the scientific agent `design.inspect` and
+  `design.report`. 78 tools are registered in total.
 
 ## Persistence (migration 0009)
 

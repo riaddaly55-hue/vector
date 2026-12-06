@@ -106,6 +106,14 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "calculation, simulation, engineering analysis or discovery project is a separate "
             "tool call that Guardian decides on its own",
         ),
+        CapabilitySpec(
+            "design.analysis",
+            Risk.R0,
+            description="Parametric design analysis of a validated design specification "
+            "(checks, bounded configurations, sensitivity, comparison, verification, report); "
+            "no code, files, network or processes; every calculation or simulation is a "
+            "separate tool call that Guardian decides on its own",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

@@ -47,6 +47,8 @@ from vector.persistence.models import (
     Conversation,
     CoreTaskEvent,
     CoreTaskRecord,
+    DesignProjectRow,
+    DesignVersionRow,
     DiscoveryProjectRow,
     DiscoveryTransitionRow,
     EngineeringAnalysisRow,
@@ -2106,6 +2108,62 @@ class SqliteConcepts(SqliteResearch):
         )
 
 
+class SqliteDesign(SqliteResearch):
+    """Parametric designs and their append-only specification versions (Day 20)."""
+
+    _JSON = frozenset({"state", "spec"})
+    _BOOL = frozenset()
+
+    def insert_project(self, row: DesignProjectRow) -> None:
+        self._insert("design_project", row)
+
+    def update_project(self, row: DesignProjectRow, *, expected_version: int) -> bool:
+        data = row.model_dump()
+        ident = data.pop("id")
+        sets = ", ".join(f"{k} = ?" for k in data)
+        cur = self.c.execute(
+            f"UPDATE design_project SET {sets} WHERE id = ? AND version = ?",  # noqa: S608
+            (*(_encode(v) for v in data.values()), ident, expected_version),
+        )
+        return cur.rowcount == 1
+
+    def get_project(self, design_id: str) -> DesignProjectRow | None:
+        rows = self._all(
+            DesignProjectRow, "SELECT * FROM design_project WHERE id = ?", (design_id,)
+        )
+        return rows[0] if rows else None
+
+    def projects(
+        self, *, concept_id: str | None = None, limit: int = 50, offset: int = 0
+    ) -> Sequence[DesignProjectRow]:
+        if concept_id is not None:
+            return self._all(
+                DesignProjectRow,
+                "SELECT * FROM design_project WHERE concept_id = ? "
+                "ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+                (concept_id, limit, offset),
+            )
+        return self._all(
+            DesignProjectRow,
+            "SELECT * FROM design_project ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+
+    def delete_project(self, design_id: str) -> bool:
+        cur = self.c.execute("DELETE FROM design_project WHERE id = ?", (design_id,))
+        return cur.rowcount == 1
+
+    def insert_version(self, row: DesignVersionRow) -> None:
+        self._insert("design_version", row)
+
+    def versions(self, design_id: str) -> Sequence[DesignVersionRow]:
+        return self._all(
+            DesignVersionRow,
+            "SELECT * FROM design_version WHERE design_id = ? ORDER BY spec_version",
+            (design_id,),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -2129,6 +2187,7 @@ class SqliteUnitOfWork:
     programming: SqliteProgramming = field(init=False)
     discovery: SqliteDiscovery = field(init=False)
     concepts: SqliteConcepts = field(init=False)
+    design: SqliteDesign = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -2143,6 +2202,7 @@ class SqliteUnitOfWork:
         self.programming = SqliteProgramming(self.conn)
         self.discovery = SqliteDiscovery(self.conn)
         self.concepts = SqliteConcepts(self.conn)
+        self.design = SqliteDesign(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

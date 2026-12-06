@@ -806,3 +806,30 @@ class ConceptTransitionRow(_Record):
     actor: str
     record: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class DesignProjectRow(_Record):
+    id: str
+    name: str
+    status: str  # vector.design.project.STATES
+    concept_id: str | None = None
+    architecture_id: str | None = None
+    spec_version: int = 1
+    spec_digest: str
+    execution_id: str | None = None
+    actor: str
+    version: int = 1
+    state: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class DesignVersionRow(_Record):
+    id: str
+    design_id: str
+    spec_version: int
+    spec_digest: str
+    actor: str
+    reason: str
+    spec: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

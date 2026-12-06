@@ -34,6 +34,7 @@ class ToolContext:
     programming: Any = None  # vector.tools.programming.ProgrammingService | None
     discovery: Any = None  # vector.tools.discovery.DiscoveryService | None
     concepts: Any = None  # vector.tools.concepts.ConceptService | None
+    design: Any = None  # vector.tools.design.DesignService | None
     actor: str = "user:owner"
     execution_id: str = ""
     cancel: asyncio.Event = field(default_factory=asyncio.Event)

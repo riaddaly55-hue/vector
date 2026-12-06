@@ -197,6 +197,20 @@ IDs are stable and will be referenced by tests and the capability registry. "Src
 > Guardian-approved retrievals, citations kept), dimensional consistency checks, evidence
 > tiers, and tool-service limits on nested calls (depth 3, 40 children, no recursion).
 >
+> **Day 20 (Parametric Design Engine V0, [design-engine.md](../design-engine.md))** converts a
+> concept architecture into a quantitative, versioned parametric design:
+> - parameters with origin, source and uncertainty;
+> - equations with dimensional checks and constraints traced to requirements;
+> - bounded configurations, evaluated through Guardian-checked `science.evaluate_model` and
+>   `science.simulate_ode` calls;
+> - local sensitivity, Pareto comparison and bounded refinement;
+> - a verification record whose levels (structural, mathematical, numerical, engineering
+>   constraints in the model, experimental) are never merged.
+>
+> Manufacturing readiness is never assessed. `vector.design` is a pure library between
+> `vector.tools` and `vector.concepts`; `vector.tools.design` stores projects and versions
+> (migration 0016) and makes every computation a nested tool call.
+>
 > **As-built layering:** `vector.concepts` is a pure library between `vector.tools` and
 > `vector.discovery`; an import contract forbids it from reaching Guardian, storage, tools,
 > other engines, the network or processes. `vector.tools.concepts` stores projects and makes

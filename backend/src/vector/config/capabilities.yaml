@@ -340,6 +340,27 @@ capabilities:
     evidence tiers with conservative verdicts, nested-call depth and recursion limits. Deferred
     - novelty assessment, material and component databases, optimisation, CAD. Not measured on
     the reference device.
+- id: design.engine
+  name: Parametric engineering design and optimization engine
+  phase: 12
+  maturity: M2
+  notes: Implementation started (Day 20, docs/design-engine.md). Implemented and tested in CI -
+    versioned design.spec.v0 specifications (components, subsystems, interfaces, parameters,
+    design variables, equations, constraints with requirement traceability, objectives,
+    optional dynamics) drafted from a concept architecture or supplied; every parameter carries
+    its origin (user-supplied, measured, manufacturer-specified, source-derived, calculated,
+    estimated, assumed, unknown), source, range and uncertainty, and an unknown value is never
+    filled; dimensional checks of every equation and constraint; bounded configuration
+    generation (full factorial or a reduced design, at most 48 per round and 96 per version);
+    evaluation through science.evaluate_model and simulation through science.simulate_ode as
+    nested Guardian-checked tool calls; local one-at-a-time sensitivity with interval spans and
+    high-impact unknowns; multi-objective comparison with Pareto sets that selects only when
+    weights justify it and never estimates cost; bounded refinement (at most 2 rounds); a
+    verification record whose five levels are never merged, with manufacturing readiness never
+    assessed; version history with a persisted log; 18-section reports; user-only values from
+    the user, a measurement or a manufacturer. Deferred - component and material databases,
+    global or gradient optimisation, Monte Carlo propagation, tolerance analysis, CAD and
+    cost models. Not measured on the reference device.
 - id: guardian.policy
   name: Guardian policy enforcement point
   phase: 14
