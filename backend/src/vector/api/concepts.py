@@ -14,24 +14,30 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
 from vector.api.data import Ctx
+from vector.concepts import evidence as c_evidence
 from vector.concepts import lifecycle
+from vector.concepts import research as c_research
 from vector.concepts.spec import SCHEMA
 from vector.tools import ConceptService, ToolError
 from vector.tools.concepts import (
     ALL_TOOL_IDS,
     ARCHITECTURES,
     ASSESS,
+    ASSIST,
     CREATE,
     DECOMPOSE,
     EVALUATE,
     NOT_AN_INVENTION,
     PROTOTYPE,
+    RESEARCH,
     UPDATE_STATUS,
     AssessArgs,
+    AssistArgs,
     CreateArgs,
     DecomposeArgs,
     EvaluateArgs,
     PrototypeArgs,
+    ResearchArgs,
     StatusArgs,
     overview,
 )
@@ -60,6 +66,14 @@ class PrototypeBody(PrototypeArgs):
 
 
 class StatusBody(StatusArgs):
+    concept_id: str | None = None  # type: ignore[assignment]
+
+
+class AssistBody(AssistArgs):
+    concept_id: str | None = None  # type: ignore[assignment]
+
+
+class ResearchBody(ResearchArgs):
     concept_id: str | None = None  # type: ignore[assignment]
 
 
@@ -134,7 +148,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         return data
 
     @router.get("/capabilities")
-    def capabilities() -> dict[str, Any]:
+    def capabilities(c: Ctx) -> dict[str, Any]:
         return {
             "tools": list(ALL_TOOL_IDS),
             "schema": SCHEMA,
@@ -155,6 +169,18 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
                 "experimental",
             ],
             "report_sections": 18,
+            "model_assistance": {
+                "schema": "concept.model.v1",
+                "tasks": ["interpretation", "architectures"],
+                "router_configured": concepts(c).router is not None,
+                "fallback": "rule-based results",
+            },
+            "research": {
+                "categories": list(c_research.CATEGORIES),
+                "enabled": c.settings.research_enabled,
+                "novelty": c_research.NOVELTY_NOTE,
+            },
+            "evidence_tiers": list(c_evidence.TIERS),
             "note": NOT_AN_INVENTION,
         }
 
@@ -222,6 +248,21 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     async def status(c: Ctx, concept_id: str, b: StatusBody) -> dict[str, Any]:
         row(c, concept_id)
         return await run(c, UPDATE_STATUS, body(b, concept_id))
+
+    @router.post("/projects/{concept_id}/assist")
+    async def assist(c: Ctx, concept_id: str, b: AssistBody) -> dict[str, Any]:
+        row(c, concept_id)
+        return await run(c, ASSIST, body(b, concept_id))
+
+    @router.post("/projects/{concept_id}/research")
+    async def research(c: Ctx, concept_id: str, b: ResearchBody) -> dict[str, Any]:
+        row(c, concept_id)
+        if b.action == "start" and not c.settings.research_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "research_disabled", "message": "research is disabled"},
+            )
+        return await run(c, RESEARCH, body(b, concept_id))
 
     @router.get("/projects/{concept_id}/report", response_model=None)
     def report(c: Ctx, concept_id: str, format: Literal["json", "markdown"] = "markdown") -> Any:

@@ -316,8 +316,12 @@ approval is pending or approved, and become `expired` otherwise.
   that assert causation, certainty or novelty. 58 tools were registered after Day 18.
 * Day 19: the engineering agent is offered the concept tools except `concepts.update_status`
   and proposes `concepts.create` for concept requests (EN/AR); the scientific agent is offered
-  `concepts.assess`, `concepts.inspect` and `concepts.report`. 67 tools are registered in
-  total.
+  `concepts.assess`, `concepts.inspect` and `concepts.report`. 67 tools were registered after
+  Day 19.
+* Day 19.1: `concepts.assist` (model proposals, user-only apply) and `concepts.research`
+  (research tasks; start is user-only) are added and offered to the engineering agent. Nested
+  calls are bounded: depth 3 and 40 children per parent (`nesting_limit`, 429) and no tool may
+  appear twice in its own chain (`recursive_call`, 409). 69 tools are registered in total.
 
 ## Persistence (migration 0009)
 

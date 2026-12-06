@@ -11,11 +11,12 @@ technology for every function and no unresolved contradiction or parameter error
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from vector.concepts import catalogue as cat
+from vector.concepts import dimensions, units
 from vector.concepts import parameters as prm
-from vector.concepts import units
 
 CLASSES = {
     1: "established_engineering_feasibility",
@@ -216,7 +217,7 @@ def technologies(spec: dict[str, Any]) -> list[dict[str, Any]]:
         keys = function_keys_for(spec, r)
         cands: list[dict[str, Any]] = []
         for k in keys:
-            for t in cat.technologies_for(k):
+            for t in cat.technologies_for(k, r["text"]):
                 if any(c["name"] == t.name for c in cands):
                     continue
                 cited = [
@@ -234,6 +235,7 @@ def technologies(spec: dict[str, Any]) -> list[dict[str, Any]]:
                     {
                         "name": t.name,
                         "function": k,
+                        "cue_match": bool(t.cues and re.search(t.cues, r["text"], re.I)),
                         "maturity": t.maturity,
                         "principle": t.principle,
                         "parameters": list(t.parameters),
@@ -557,5 +559,7 @@ def assess(spec: dict[str, Any]) -> dict[str, Any]:
         "claims": claims(spec, conf, techs),
         "gaps": gaps(spec, techs, conf),
         "parameters": prm.summary(spec),
+        "dimensions": dimensions.check(spec),
         "classification": cls,
+        "novelty_assessed": False,
     }

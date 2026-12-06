@@ -82,6 +82,10 @@ def excerpt(out: dict[str, Any], limit: int = 3000) -> str:
     return "\n".join(p for p in parts if p)[:limit]
 
 
+MAX_NESTING_DEPTH = 3  # a tool -> its nested call -> that call's nested call
+MAX_CHILDREN = 40  # nested calls one execution may make
+
+
 class ToolService:
     def __init__(
         self,
@@ -100,6 +104,9 @@ class ToolService:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._sem = asyncio.Semaphore(max(1, min(max_concurrent, 4)))
         self._tasks: dict[str, asyncio.Task[Any]] = {}
+        # running executions: (nesting depth, tool ids of the chain from the top-level call)
+        self._lineage: dict[str, tuple[int, tuple[str, ...]]] = {}
+        self._children: dict[str, int] = {}
         self._cancels: dict[str, asyncio.Event] = {}
         self.max_concurrent = max(1, min(max_concurrent, 4))
 
@@ -218,9 +225,31 @@ class ToolService:
         (an engineering analysis requesting its calculations). Guardian decides the call like
         any other; it runs inside the parent's concurrency slot instead of waiting for a new
         one, so a parent can never deadlock waiting for its own children."""
+        lineage: tuple[int, tuple[str, ...]] | None = None
         if within is not None:
             if within not in self._tasks:
                 raise ToolError("invalid_parent", "the parent execution is not running", status=409)
+            depth, chain = self._lineage.get(within, (0, ()))
+            if depth + 1 > MAX_NESTING_DEPTH:
+                raise ToolError(
+                    "nesting_limit",
+                    f"nested tool calls are limited to depth {MAX_NESTING_DEPTH}",
+                    status=429,
+                )
+            if tool_id in chain:
+                raise ToolError(
+                    "recursive_call",
+                    f"{tool_id} is already running in this chain of nested calls",
+                    status=409,
+                )
+            if self._children.get(within, 0) >= MAX_CHILDREN:
+                raise ToolError(
+                    "nesting_limit",
+                    f"an execution may make at most {MAX_CHILDREN} nested tool calls",
+                    status=429,
+                )
+            self._children[within] = self._children.get(within, 0) + 1
+            lineage = (depth + 1, (*chain, tool_id))
             origin = {**(origin or {}), "parent_execution": within}
         rec = self.propose(
             tool_id,
@@ -231,7 +260,12 @@ class ToolService:
             idempotency_key=idempotency_key,
         )
         if rec.status == "proposed":
-            return await self._run(rec, nested=within is not None)
+            if lineage is not None:
+                self._lineage[rec.id] = lineage
+            try:
+                return await self._run(rec, nested=within is not None)
+            finally:
+                self._lineage.pop(rec.id, None)
         return rec
 
     def propose(
@@ -467,10 +501,13 @@ class ToolService:
             self._execute(rec, tool, args, approval_id, triggered_by, cancel, nested)
         )
         self._tasks[rec.id] = task
+        self._lineage.setdefault(rec.id, (0, (rec.tool_id,)))
         try:
             return await asyncio.shield(task)
         finally:
             self._tasks.pop(rec.id, None)
+            self._lineage.pop(rec.id, None)
+            self._children.pop(rec.id, None)
 
     async def _execute(
         self,

@@ -192,6 +192,11 @@ IDs are stable and will be referenced by tests and the capability registry. "Src
 >
 > ENG-05 is honoured: demonstration is user-only and needs scoped measurement evidence.
 >
+> **Day 19.1** adds optional, validated model assistance through the Model Router (mock-tested
+> only), structured architectures, research tasks run by the Research engine (user-started,
+> Guardian-approved retrievals, citations kept), dimensional consistency checks, evidence
+> tiers, and tool-service limits on nested calls (depth 3, 40 children, no recursion).
+>
 > **As-built layering:** `vector.concepts` is a pure library between `vector.tools` and
 > `vector.discovery`; an import contract forbids it from reaching Guardian, storage, tools,
 > other engines, the network or processes. `vector.tools.concepts` stores projects and makes

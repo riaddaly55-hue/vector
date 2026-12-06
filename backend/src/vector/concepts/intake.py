@@ -54,6 +54,16 @@ _UNIT_WORDS = sorted(
             "days",
             "day",
             "years",
+            "year",
+            "months",
+            "month",
+            "weeks",
+            "week",
+            "mWh",
+            "mAh",
+            "Ah",
+            "µW",
+            "uW",
             "°C",
             "°F",
             "K",
@@ -176,7 +186,18 @@ def _quantity(dim: str | None, window: str) -> str:
 
 def _unit(u: str) -> str:
     u = units.ALIASES.get(u, u)
-    return {"hours": "h", "hour": "h", "hr": "h", "hrs": "h", "m2": "m^2", "percent": "%"}.get(u, u)
+    return {
+        "hours": "h",
+        "hour": "h",
+        "hr": "h",
+        "hrs": "h",
+        "m2": "m^2",
+        "percent": "%",
+        "months": "month",
+        "weeks": "week",
+        "years": "year",
+        "days": "day",
+    }.get(u, u)
 
 
 def targets(text: str) -> list[dict[str, Any]]:

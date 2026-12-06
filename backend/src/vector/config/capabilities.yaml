@@ -331,8 +331,14 @@ capabilities:
     separate conceptual/mathematical/numerical/engineering/experimental feasibility levels,
     staged prototype roadmaps (documents only; refusal for hazardous applications), a
     12-state lifecycle with user-only demonstration and rejection, version history and
-    18-section traceable reports. Deferred - literature review and novelty assessment,
-    model-assisted intake, material and component databases, optimisation, CAD. Not measured on
+    18-section traceable reports. Day 19.1 - optional model-assisted interpretation and
+    architectures through the Model Router (strict versioned schemas, grounding, unsupported
+    numbers and certainty/override wording rejected, provenance, deterministic fallback; mock
+    providers only), structured architectures (subsystems, components, interfaces, flows,
+    constraints, failure modes), research tasks over the Research engine with citation
+    provenance and relevance classes, dimensional consistency checks that never invent units,
+    evidence tiers with conservative verdicts, nested-call depth and recursion limits. Deferred
+    - novelty assessment, material and component databases, optimisation, CAD. Not measured on
     the reference device.
 - id: guardian.policy
   name: Guardian policy enforcement point

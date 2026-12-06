@@ -32,14 +32,19 @@ from pydantic import Field, model_validator
 from vector.concepts import TOOL_IDS, lifecycle
 from vector.concepts import architectures as c_arch
 from vector.concepts import assess as c_assess
+from vector.concepts import dimensions as c_dims
 from vector.concepts import evaluate as c_eval
+from vector.concepts import evidence as c_evidence
 from vector.concepts import intake as c_intake
 from vector.concepts import investigate as c_inv
+from vector.concepts import modelassist as c_model
 from vector.concepts import parameters as c_params
 from vector.concepts import project as c_project
 from vector.concepts import prototype as c_proto
 from vector.concepts import report as c_report
+from vector.concepts import research as c_research
 from vector.concepts.spec import ConceptSpec
+from vector.memory.models import strictest
 from vector.persistence.models import ConceptProjectRow, ConceptTransitionRow
 from vector.persistence.ports import Store
 from vector.tools.base import Args, Handler, Out, Tool, ToolContext, define
@@ -47,10 +52,15 @@ from vector.tools.models import Limits, ToolError
 
 (CREATE, DECOMPOSE, ASSESS, ARCHITECTURES, EVALUATE, PROTOTYPE, INSPECT, REPORT) = TOOL_IDS
 UPDATE_STATUS = "concepts.update_status"
-ALL_TOOL_IDS = (*TOOL_IDS, UPDATE_STATUS)
+ASSIST = "concepts.assist"
+RESEARCH = "concepts.research"
+ALL_TOOL_IDS = (*TOOL_IDS, UPDATE_STATUS, ASSIST, RESEARCH)
 CAPABILITY = "concepts.analysis"
 MAX_STEPS = 8
 MAX_IMPORTED = 60
+MAX_RESEARCH_STARTS = 3  # research runs one call may start
+MAX_MODEL_RUNS_KEPT = 20
+MODEL_TIMEOUT_S = 120
 NOT_AN_INVENTION = (
     "This is an investigation, not an invention: completing a report, a calculation or a "
     "simulation does not show that the concept works."
@@ -70,6 +80,11 @@ SECTIONS = (
     "history",
     "lifecycle",
     "links",
+    "dimensions",
+    "evidence",
+    "research_tasks",
+    "model_runs",
+    "model_proposals",
 )
 
 
@@ -129,10 +144,16 @@ class ConceptService:
         store: Store,
         *,
         tools: Any = None,
+        router: Any = None,
+        research: Any = None,
+        research_enabled: bool = True,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.store = store
         self.tools = tools  # vector.tools.service.ToolService
+        self.router = router  # vector.router.ModelRouter (optional model assistance)
+        self.research = research  # vector.research.ResearchEngine (optional)
+        self.research_enabled = research_enabled
         self._clock = clock or (lambda: datetime.now(UTC))
         self._lock = asyncio.Lock()
 
@@ -264,6 +285,18 @@ class ConceptService:
 
     # ---- operations -------------------------------------------------------------------------
 
+    @staticmethod
+    def _draft(
+        text: str | None, spec: ConceptSpec | None, title: str | None
+    ) -> tuple[dict[str, Any], str]:
+        if spec is not None:
+            return spec.model_dump(mode="json"), "structured specification supplied"
+        assert text is not None
+        return (
+            c_intake.draft(text, title=title),
+            "drafted from the idea by the intake rules (inferred elements unconfirmed)",
+        )
+
     def create(
         self,
         *,
@@ -272,19 +305,20 @@ class ConceptService:
         title: str | None,
         actor: str,
         execution_id: str | None,
+        data: dict[str, Any] | None = None,
+        how: str | None = None,
+        model_runs: builtins.list[dict[str, Any]] | None = None,
     ) -> ConceptProjectRow:
-        if spec is not None:
-            data = spec.model_dump(mode="json")
-            how = "structured specification supplied"
-        else:
-            assert text is not None
-            data = c_intake.draft(text, title=title)
-            how = "drafted from the idea by the intake rules (inferred elements unconfirmed)"
+        if data is None:
+            data, how = self._draft(text, spec, title)
         now = self._clock()
         state = c_project.new(data, actor=actor, at=now.isoformat())
         state["status"] = "submitted"
+        how = how or "structured specification supplied"
         state["origin"] = {"actor": actor, "tool_execution": execution_id, "intake": how}
         state["links"] = {"discovery": [], "research": []}
+        state["privacy"] = "personal"
+        state["model_runs"] = list(model_runs or [])
         t = self._record(state, "structured", actor=actor, reason=how)
         row = ConceptProjectRow(
             id=str(uuid.uuid4()),
@@ -345,36 +379,6 @@ class ConceptService:
             )
         return self._save(row, st, transitions), kind, diff
 
-    def _import_research(self, research_id: str) -> builtins.list[dict[str, Any]]:
-        with self.store.read() as uow:
-            if uow.research.get_research(research_id) is None:
-                raise ToolError("not_found", "research not found", status=404)
-            runs = [r for r in uow.research.research_runs(research_id) if r.status == "completed"]
-            if not runs:
-                return []
-            run = max(runs, key=lambda r: r.seq)
-            ev = list(uow.research.evidence(run.id))
-        out = []
-        for row in ev[:MAX_IMPORTED]:
-            b = row.body
-            stmt = str(b.get("claim") or b.get("excerpt") or "")[:1000]
-            if not stmt:
-                continue
-            out.append(
-                {
-                    "statement": stmt,
-                    "kind": "research_finding",
-                    "origin": "research",
-                    "source": {
-                        "kind": "research",
-                        "ref": f"research_evidence:{row.id}",
-                        "note": f"research {research_id}, run {run.id}, source {row.source_id}, "
-                        f"{row.evidence_type}, verification {row.verification_status}"[:1000],
-                    },
-                }
-            )
-        return out
-
     async def assess(
         self,
         concept_id: str,
@@ -387,27 +391,13 @@ class ConceptService:
         row = self.require(concept_id)
         state = self._open(row)
         if research_id is not None:
-            items = self._import_research(research_id)
-            have = {e["source"].get("ref") for e in state["spec"].get("evidence", [])}
-            new = [i for i in items if i["source"]["ref"] not in have]
-            if new:
-                n0 = len(state["spec"].get("evidence", []))
-                for k, i in enumerate(new):
-                    i["id"] = f"RE{n0 + k + 1}"
-                try:
-                    spec = c_project.correct(state["spec"], {"add": {"evidence": new}})
-                    state, _kind, _d = c_project.update(
-                        state,
-                        spec,
-                        actor=actor,
-                        by_user=_user(actor),
-                        reason=f"imported {len(new)} research evidence item(s) from {research_id}",
-                        at=self._clock().isoformat(),
-                    )
-                except ValueError as exc:
-                    raise ToolError(
-                        "invalid_spec", f"research import: {exc}"[:500], status=422
-                    ) from exc
+            items = self._research_items(research_id, None)
+            state, _ids = self._add_research_evidence(
+                state,
+                items,
+                actor=actor,
+                reason=f"imported {len(items)} research evidence item(s) from {research_id}",
+            )
             state["links"]["research"] = sorted({*state["links"]["research"], research_id})
         result = c_assess.assess(state["spec"])
         state["assessment"] = result
@@ -447,6 +437,9 @@ class ConceptService:
         if state.get("assessment") is None:
             state["assessment"] = c_assess.assess(state["spec"])
         archs = c_arch.generate(state["spec"])
+        prop = (state.get("model_proposals") or {}).get("architectures")
+        if prop:  # earlier model proposals stay candidates (re-structured for the current spec)
+            archs += c_arch.from_model(state["spec"], prop["accepted"], archs, prop["provenance"])
         state["architectures"] = archs
         state["evaluation"] = None
         state["prototype"] = None
@@ -605,6 +598,512 @@ class ConceptService:
         t = self._record(state, status, actor=actor, reason=reason, evidence=evidence, scope=scope)
         return self._save(row, state, [t]), t
 
+    # ---- Day 19.1: model assistance (Model Router) --------------------------------------------
+
+    def _privacy(self, state: dict[str, Any]) -> str:
+        """The concept's privacy, made stricter by every linked research project."""
+        levels = [str(state.get("privacy") or "personal")]
+        ids = state.get("links", {}).get("research", [])
+        if ids:
+            with self.store.read() as uow:
+                for rid in ids:
+                    r = uow.research.get_research(rid)
+                    if r is not None:
+                        levels.append(r.privacy)
+        return strictest(*levels)
+
+    async def _model_json(
+        self,
+        task: str,
+        content: str,
+        parse: Callable[[str], Any],
+        *,
+        privacy: str,
+        actor: str,
+        repairs: int = 1,
+    ) -> tuple[Any, dict[str, Any]]:
+        """One model task through the Model Router (routing policy, privacy, spending budget and
+        Guardian all apply), with one repair round for output that fails validation. Never
+        raises for an unavailable, refused or failing model: the caller gets ``(None, meta)``
+        with ``status`` and ``reason`` and keeps the rule-based result."""
+        meta: dict[str, Any] = {"task": task, "status": "unavailable", "decision_ids": []}
+        if self.router is None:
+            meta["reason"] = "no model router is configured"
+            return None, meta
+        from vector.providers import ChatMessage, ErrorKind, ProviderError, TextDelta
+        from vector.router import RouteRequest, RoutingError, TaskCategory
+        from vector.router.service import RouteAttempt, StreamIncomplete
+
+        messages = [ChatMessage(role="user", content=content)]
+        errors: list[str] = []
+        for attempt in range(1 + repairs):
+            route = RouteRequest(
+                task=TaskCategory.MATH_SCIENCE,
+                complexity="medium",
+                privacy=privacy,
+                input_tokens=len(content.encode()) // 3 + 400,
+                max_output_tokens=3000,
+            )
+            parts: list[str] = []
+            size = 0
+            try:
+                async for ev in self.router.stream(
+                    route, messages, system=c_model.SYSTEM, actor=actor, timeout_s=MODEL_TIMEOUT_S
+                ):
+                    if isinstance(ev, RouteAttempt):
+                        meta["decision_ids"].append(ev.decision_id)
+                        meta["provider"], meta["model"] = ev.provider, ev.model
+                    elif isinstance(ev, TextDelta):
+                        size += len(ev.text)
+                        if size > c_model.MAX_RAW:  # bounded: stop reading an oversized answer
+                            break
+                        parts.append(ev.text)
+            except RoutingError as exc:
+                meta.update(status="unavailable", reason=f"{exc.code}: {exc}"[:300])
+                return None, meta
+            except ProviderError as exc:
+                meta.update(
+                    status="refused" if exc.kind is ErrorKind.FORBIDDEN else "failed",
+                    reason=f"{exc.kind.value}: {exc}"[:300],
+                )
+                return None, meta
+            except StreamIncomplete as exc:
+                meta.update(status="failed", reason=f"stream_incomplete: {exc}"[:300])
+                return None, meta
+            raw = "".join(parts)
+            try:
+                result = parse(raw)
+            except c_model.ModelOutputError as exc:
+                errors += [f"attempt {attempt + 1}: {e}" for e in exc.errors]
+                messages = [
+                    *messages,
+                    ChatMessage(role="assistant", content=(raw or "(empty)")[:8000]),
+                    ChatMessage(role="user", content=c_model.repair_prompt(exc.errors)),
+                ]
+                continue
+            meta.update(status="completed", attempts=attempt + 1, errors=errors)
+            meta["decision_ids"] = list(dict.fromkeys(meta["decision_ids"]))
+            return result, meta
+        meta.update(status="invalid_output", reason="; ".join(errors)[:600], errors=errors[:10])
+        meta["decision_ids"] = list(dict.fromkeys(meta["decision_ids"]))
+        return None, meta
+
+    def _run_record(self, meta: dict[str, Any], actor: str, **extra: Any) -> dict[str, Any]:
+        rec = {
+            k: meta.get(k)
+            for k in ("task", "status", "reason", "provider", "model", "decision_ids", "attempts")
+        }
+        rec["fallback"] = "rule-based result kept" if meta.get("status") != "completed" else None
+        return {**rec, **extra, "at": self._clock().isoformat(), "actor": actor}
+
+    @staticmethod
+    def _provenance(meta: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "decision_id": (meta.get("decision_ids") or [None])[-1],
+            "provider": meta.get("provider"),
+            "model": meta.get("model"),
+        }
+
+    async def create_assisted(
+        self,
+        *,
+        text: str | None,
+        spec: ConceptSpec | None,
+        title: str | None,
+        actor: str,
+        execution_id: str | None,
+        mode: str,
+    ) -> tuple[ConceptProjectRow, dict[str, Any]]:
+        """Create with optional model interpretation (``auto`` or ``model``): accepted
+        proposals enter the first version as inferred, unconfirmed elements with model
+        provenance; anything else keeps the rule-based draft."""
+        data, how = self._draft(text, spec, title)
+        assist: dict[str, Any] = {"status": "not_requested"}
+        runs: builtins.list[dict[str, Any]] = []
+        if mode in ("auto", "model"):
+            res, meta = await self._model_json(
+                "interpretation",
+                c_model.prompt("interpretation", data),
+                lambda raw: c_model.parse("interpretation", raw, data),
+                privacy="personal",
+                actor=actor,
+            )
+            accepted = rejected = 0
+            if res is not None:
+                add = c_model.merge(data, res["accepted"], self._provenance(meta))
+                try:
+                    data = c_project.correct(data, {"add": add})
+                    how = f"{how}; model interpretation merged as inferred, unconfirmed elements"
+                    accepted = sum(len(v) for v in res["accepted"].values())
+                    rejected = len(res["rejected"])
+                except ValueError as exc:  # the merged spec must still validate
+                    meta.update(status="invalid_output", reason=f"merge failed: {exc}"[:300])
+            assist = {**meta, "accepted": accepted, "rejected": rejected,
+                      "rejected_items": (res or {}).get("rejected", [])[:20]}  # fmt: skip
+            runs.append(self._run_record(meta, actor, accepted=accepted, rejected=rejected))
+        row = self.create(
+            text=text,
+            spec=spec,
+            title=title,
+            actor=actor,
+            execution_id=execution_id,
+            data=data,
+            how=how,
+            model_runs=runs,
+        )
+        return row, assist
+
+    async def assist(
+        self,
+        concept_id: str,
+        *,
+        tasks: builtins.list[str],
+        actor: str,
+    ) -> tuple[ConceptProjectRow, dict[str, Any]]:
+        """Run model tasks and keep their validated proposals. Interpretation proposals are
+        stored for the user to apply; architecture proposals join the candidates (as model
+        proposals, never selected). Failures fall back to the rule-based results."""
+        row = self.require(concept_id)
+        state = self._open(row)
+        out: dict[str, Any] = {}
+        privacy = self._privacy(state)
+        spec = state["spec"]
+        for task in dict.fromkeys(tasks):
+            if task == "architectures":
+                self._not_hazardous(state)
+                assessment = state.get("assessment") or c_assess.assess(spec)
+                archs = state.get("architectures") or c_arch.generate(spec)
+                res, meta = await self._model_json(
+                    task,
+                    c_model.prompt(task, spec, assessment=assessment, archs=archs),
+                    lambda raw: c_model.parse("architectures", raw, spec),
+                    privacy=privacy,
+                    actor=actor,
+                )
+            else:
+                res, meta = await self._model_json(
+                    task,
+                    c_model.prompt(task, spec),
+                    lambda raw: c_model.parse("interpretation", raw, spec),
+                    privacy=privacy,
+                    actor=actor,
+                )
+            out[task] = {**meta, "result": res}
+        # the model calls took time: apply to the current state (version-checked save)
+        row = self.require(concept_id)
+        state = self._open(row)
+        transitions: builtins.list[dict[str, Any]] = []
+        summary: dict[str, Any] = {}
+        for task, r in out.items():
+            res = r.pop("result")
+            accepted = (
+                len(res["accepted"])
+                if res and task == "architectures"
+                else (sum(len(v) for v in res["accepted"].values()) if res else 0)
+            )
+            rejected = len(res["rejected"]) if res else 0
+            prov = self._provenance(r)
+            if res is not None and task == "interpretation":
+                state.setdefault("model_proposals", {})["interpretation"] = {
+                    "accepted": res["accepted"],
+                    "rejected": res["rejected"][:40],
+                    "provenance": prov,
+                    "spec_version": state["version"],
+                    "applied": False,
+                    "note": "proposals only: the user applies them (concepts.assist "
+                    "action 'apply'); they enter as inferred, unconfirmed elements",
+                }
+            if res is not None and task == "architectures":
+                state.setdefault("model_proposals", {})["architectures"] = {
+                    "accepted": res["accepted"],
+                    "rejected": res["rejected"][:40],
+                    "provenance": prov,
+                }
+                if state.get("assessment") is None:
+                    state["assessment"] = c_assess.assess(state["spec"])
+                base = [
+                    a
+                    for a in (state.get("architectures") or c_arch.generate(state["spec"]))
+                    if a.get("origin") != "model"
+                ]
+                added = c_arch.from_model(state["spec"], res["accepted"], base, prov)
+                state["architectures"] = base + added
+                state["evaluation"] = None
+                state["prototype"] = None
+                r["architectures_added"] = [a["id"] for a in added]
+                accepted = len(added)
+                transitions += self._advance(
+                    state,
+                    ["under_investigation", "scientific_assessment_complete",
+                     "architectures_proposed"],
+                    actor=actor,
+                    reason=f"{len(added)} model-proposed architecture(s) added (unverified)",
+                )  # fmt: skip
+            rec = self._run_record(r, actor, accepted=accepted, rejected=rejected)
+            state["model_runs"] = [*(state.get("model_runs") or []), rec][-MAX_MODEL_RUNS_KEPT:]
+            summary[task] = {
+                **{k: r.get(k) for k in ("status", "reason", "provider", "model",
+                                         "decision_ids", "attempts", "architectures_added")},
+                "accepted": accepted,
+                "rejected": rejected,
+                "rejected_items": (res or {}).get("rejected", [])[:20],
+                "fallback": rec["fallback"],
+            }  # fmt: skip
+        return self._save(row, state, transitions), summary
+
+    def apply_interpretation(
+        self, concept_id: str, *, actor: str
+    ) -> tuple[ConceptProjectRow, str, dict[str, Any]]:
+        """Apply the stored interpretation proposals (user only: new functions or requirements
+        are a major change). They enter as inferred, unconfirmed elements."""
+        row = self.require(concept_id)
+        state = self._open(row)
+        prop = (state.get("model_proposals") or {}).get("interpretation")
+        if not prop or prop.get("applied"):
+            raise ToolError("not_found", "no unapplied interpretation proposals", status=404)
+        if not _user(actor):
+            raise ToolError(
+                "user_decision_required",
+                "applying model proposals to the specification needs the user",
+                status=403,
+            )
+        add = c_model.merge(state["spec"], prop["accepted"], prop["provenance"])
+        row, kind, diff = self.correct(
+            concept_id,
+            {"add": add},
+            actor=actor,
+            reason="applied model interpretation proposals (inferred, unconfirmed)",
+        )
+        st = row.state
+        st["model_proposals"]["interpretation"]["applied"] = True
+        return self._save(row, st), kind, diff
+
+    # ---- Day 19.1: research tasks ----------------------------------------------------------------
+
+    def research_plan(self, concept_id: str, *, actor: str) -> ConceptProjectRow:
+        row = self.require(concept_id)
+        state = self._open(row)
+        if state.get("assessment") is None:
+            state["assessment"] = c_assess.assess(state["spec"])
+        old = {t["question"]: t for t in state.get("research_tasks") or []}
+        tasks = c_research.tasks(state["spec"], state["assessment"], state.get("architectures"))
+        for t in tasks:  # keep the links and imports of an unchanged task
+            prev = old.get(t["question"])
+            if prev:
+                for k in ("status", "research_id", "imported_evidence", "run_status", "error"):
+                    if prev.get(k) is not None:
+                        t[k] = prev[k]
+        state["research_tasks"] = tasks
+        return self._save(row, state)
+
+    async def research_start(
+        self, concept_id: str, task_ids: builtins.list[str], *, actor: str
+    ) -> ConceptProjectRow:
+        """Start a research run for each task (user only; at most three per call). The
+        research engine retrieves sources only through its own Guardian-checked tools and
+        source restrictions; network retrievals wait for the user's approval there."""
+        if not _user(actor):
+            raise ToolError(
+                "user_decision_required",
+                "research reads external sources: only the user starts it",
+                status=403,
+            )
+        if not self.research_enabled:
+            raise ToolError("research_disabled", "research is disabled in this profile", status=403)
+        if self.research is None:
+            raise ToolError("unavailable", "the research engine is not configured", status=503)
+        if len(task_ids) > MAX_RESEARCH_STARTS:
+            raise ToolError(
+                "limit_exceeded",
+                f"at most {MAX_RESEARCH_STARTS} research runs per call",
+                status=422,
+            )
+        row = self.require(concept_id)
+        state = self._open(row)
+        tasks = {t["id"]: t for t in state.get("research_tasks") or []}
+        unknown = sorted(set(task_ids) - set(tasks))
+        if unknown:
+            raise ToolError("not_found", f"no research task {', '.join(unknown)}", status=404)
+        privacy = self._privacy(state)
+        started: dict[str, dict[str, Any]] = {}
+        for tid in task_ids:
+            t = tasks[tid]
+            if t.get("research_id"):
+                started[tid] = {"status": t["status"], "research_id": t["research_id"]}
+                continue
+            try:
+                # bounded: few sources, no agent fan-out; retrievals still wait for approval
+                res = await self.research.create(
+                    t["question"],
+                    actor=actor,
+                    privacy=privacy,
+                    options={"max_sources": 5, "agents": False, "mode": "rules"},
+                )
+                run = res.get("run") or {}
+                started[tid] = {
+                    "status": "research_started",
+                    "research_id": run.get("research_id"),
+                    "run_status": run.get("status"),
+                    "error": None,
+                }
+            except Exception as exc:  # recorded on the task; the concept stays consistent
+                code = getattr(exc, "code", type(exc).__name__)
+                started[tid] = {
+                    "status": "failed",
+                    "error": {"code": str(code), "message": str(exc)[:300]},
+                }
+        row = self.require(concept_id)
+        state = self._open(row)
+        for t in state.get("research_tasks") or []:
+            if t["id"] in started:
+                t.update(
+                    {k: v for k, v in started[t["id"]].items() if v is not None or k == "error"}
+                )
+        ids = [v["research_id"] for v in started.values() if v.get("research_id")]
+        state["links"]["research"] = sorted({*state["links"]["research"], *ids})
+        return self._save(row, state)
+
+    def _research_items(
+        self, research_id: str, task: dict[str, Any] | None
+    ) -> builtins.list[dict[str, Any]]:
+        """Evidence of the latest completed run with its full provenance: source identifier,
+        citation label and publication metadata, research run and relevance."""
+        with self.store.read() as uow:
+            r = uow.research.get_research(research_id)
+            if r is None:
+                raise ToolError("not_found", "research not found", status=404)
+            runs = [x for x in uow.research.research_runs(research_id) if x.status == "completed"]
+            if not runs:
+                return []
+            run = max(runs, key=lambda x: x.seq)
+            ev = list(uow.research.evidence(run.id))
+            sources = {s.id: s for s in uow.research.sources([research_id])}
+            for row in ev:
+                if row.source_id not in sources:
+                    src = uow.research.get_source(row.source_id)
+                    if src is not None:
+                        sources[src.id] = src
+            labels = {c.source_id: c for c in uow.research.citations(research_id)}
+        out = []
+        for row in ev[:MAX_IMPORTED]:
+            b = row.body
+            stmt = str(b.get("claim") or b.get("excerpt") or "")[:1000]
+            if not stmt:
+                continue
+            src = sources.get(row.source_id)
+            meta = (src.body.get("provider_metadata") or {}) if src else {}
+            cit = labels.get(row.source_id)
+            loc = b.get("location") or {}
+            authors = meta.get("authors") or []
+            if isinstance(authors, str):
+                authors = [authors]
+            rel_cls, rel_why = (
+                c_research.relevance(task, stmt, b.get("source_relevance"))
+                if task
+                else ("unclassified", "no research task")
+            )
+            limitations = "; ".join(b.get("limitations") or [])
+            out.append(
+                {
+                    "statement": stmt,
+                    "kind": "research_finding",
+                    "origin": "research",
+                    "source": {
+                        "kind": "research",
+                        "ref": f"research_evidence:{row.id}",
+                        "note": f"research {research_id}, run {run.id}, source {row.source_id}, "
+                        f"{row.evidence_type}, verification {row.verification_status}; "
+                        f"relevance: {rel_why}"[:1000],
+                    },
+                    "citation": {
+                        "label": (cit.label if cit else "")[:40],
+                        "title": (src.title if src else "")[:400],
+                        "authors": [str(a)[:200] for a in authors][:20],
+                        "published": str(meta.get("published") or b.get("publication_date")
+                                         or "")[:40] or None,
+                        "venue": (str(meta["venue"])[:300] if meta.get("venue") else None),
+                        "doi": (str(meta["doi"])[:200] if meta.get("doi") else None),
+                        "arxiv_id": (str(meta["arxiv_id"])[:60] if meta.get("arxiv_id") else None),
+                        "url": (src.ref[:1000] if src else None),
+                        "provider": (src.provider[:60] if src else None),
+                        "publication_type": (
+                            str(meta.get("publication_type") or meta.get("work_type") or "")[:60]
+                            or None
+                        ),
+                        "research_id": research_id,
+                        "run_id": run.id,
+                        "source_id": row.source_id,
+                        "evidence_id": row.id,
+                        "retrieved_at": (str(b.get("retrieved_at") or "")[:40] or None),
+                        "location": (
+                            f"chars {loc.get('char_start')}-{loc.get('char_end')}"
+                            + (f", page {loc['page']}" if loc.get("page") else "")
+                        )[:200]
+                        if loc
+                        else None,
+                    },
+                    "relevance": rel_cls,
+                    "task": task["id"] if task else None,
+                    "scope": (f"limitations: {limitations}" if limitations else "")[:1000],
+                }
+            )  # fmt: skip
+        return out
+
+    def _add_research_evidence(
+        self,
+        state: dict[str, Any],
+        items: builtins.list[dict[str, Any]],
+        *,
+        actor: str,
+        reason: str,
+    ) -> tuple[dict[str, Any], builtins.list[str]]:
+        have = {e["source"].get("ref") for e in state["spec"].get("evidence", [])}
+        new = [i for i in items if i["source"]["ref"] not in have]
+        if not new:
+            return state, []
+        taken = {e["id"] for e in state["spec"].get("evidence", [])}
+        n = 1
+        for i in new:
+            while f"RE{n}" in taken:
+                n += 1
+            i["id"] = f"RE{n}"
+            taken.add(i["id"])
+        try:
+            spec = c_project.correct(state["spec"], {"add": {"evidence": new}})
+            state, _kind, _d = c_project.update(
+                state, spec, actor=actor, by_user=_user(actor), reason=reason,
+                at=self._clock().isoformat(),
+            )  # fmt: skip
+        except (ValueError, PermissionError) as exc:
+            raise ToolError("invalid_spec", f"research import: {exc}"[:500], status=422) from exc
+        return state, [i["id"] for i in new]
+
+    def research_import(
+        self, concept_id: str, task_ids: builtins.list[str] | None, *, actor: str
+    ) -> tuple[ConceptProjectRow, dict[str, builtins.list[str]]]:
+        """Import the evidence of each task's research run (local store only; nothing is
+        fetched), with provenance and a relevance class against the task."""
+        row = self.require(concept_id)
+        state = self._open(row)
+        imported: dict[str, builtins.list[str]] = {}
+        for t in state.get("research_tasks") or []:
+            if (task_ids and t["id"] not in task_ids) or not t.get("research_id"):
+                continue
+            items = self._research_items(t["research_id"], t)
+            state, ids = self._add_research_evidence(
+                state, items, actor=actor,
+                reason=f"imported {len(items)} research evidence item(s) for {t['id']}",
+            )  # fmt: skip
+            for x in state["research_tasks"]:
+                if x["id"] == t["id"]:
+                    x["imported_evidence"] = sorted({*x.get("imported_evidence", []), *ids})
+                    if ids:
+                        x["status"] = "evidence_imported"
+            imported[t["id"]] = ids
+        if imported:
+            state["assessment"] = c_assess.assess(state["spec"])
+        return self._save(row, state), imported
+
     def report(self, concept_id: str) -> dict[str, Any]:
         row = self.require(concept_id)
         secs = c_report.sections(row.state, row.id)
@@ -671,6 +1170,7 @@ class CreateArgs(Args):
     text: str | None = Field(default=None, min_length=1, max_length=20_000)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     spec: ConceptSpec | None = None
+    mode: Literal["rules", "auto", "model"] = "rules"
 
     @model_validator(mode="after")
     def _one(self) -> CreateArgs:
@@ -689,6 +1189,7 @@ class CreateOut(ProjectOut):
     spec: dict[str, Any]
     explicit_vs_inferred: dict[str, Any]
     unknowns: list[str]
+    model_assist: dict[str, Any] = Field(default_factory=dict)
 
 
 class Corrections(Args):
@@ -785,6 +1286,11 @@ class InspectArgs(Args):
         "history",
         "lifecycle",
         "links",
+        "dimensions",
+        "evidence",
+        "research_tasks",
+        "model_runs",
+        "model_proposals",
     ] = "overview"
 
 
@@ -827,6 +1333,40 @@ class StatusArgs(Args):
     scope: str = Field(default="", max_length=2000)
 
 
+AssistTask = Literal["interpretation", "architectures"]
+
+
+class AssistArgs(Args):
+    concept_id: str = _ID
+    action: Literal["propose", "apply"] = "propose"
+    tasks: list[AssistTask] = Field(
+        default_factory=lambda: list[AssistTask](["interpretation"]), min_length=1, max_length=2
+    )
+
+
+class AssistOut(Out):
+    concept_id: str
+    action: str
+    model_assist: dict[str, Any]
+    spec_version: int
+    change: str | None = None
+    text: str
+
+
+class ResearchArgs(Args):
+    concept_id: str = _ID
+    action: Literal["plan", "start", "import"] = "plan"
+    tasks: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ResearchOut(Out):
+    concept_id: str
+    action: str
+    research_tasks: list[dict[str, Any]]
+    imported: dict[str, list[str]] = Field(default_factory=dict)
+    text: str
+
+
 class StatusOut(Out):
     concept_id: str
     status: str
@@ -856,12 +1396,13 @@ def _sources(args: Any, out: Any) -> tuple[str, str, str | None, list[str]]:
 
 
 async def _create(a: CreateArgs, ctx: ToolContext) -> CreateOut:
-    row = _svc(ctx).create(
+    row, assist = await _svc(ctx).create_assisted(
         text=a.text,
         spec=a.spec,
         title=a.title,
         actor=ctx.actor,
         execution_id=ctx.execution_id or None,
+        mode=a.mode,
     )
     s = row.state["spec"]
     return CreateOut(
@@ -870,9 +1411,25 @@ async def _create(a: CreateArgs, ctx: ToolContext) -> CreateOut:
         spec=s,
         explicit_vs_inferred=c_intake.explicit_vs_inferred(s),
         unknowns=[u["text"] for u in s.get("unknowns", [])],
-        text=_text(row, "Concept structured")
-        + " Inferred elements are unconfirmed: inspect and correct them with concepts.decompose.",
+        model_assist=assist,
+        text=(
+            _text(row, "Concept structured")
+            + " Inferred elements are unconfirmed: inspect and correct them with "
+            "concepts.decompose." + _assist_text(assist)
+        )[:3000],
     )
+
+
+def _assist_text(assist: dict[str, Any]) -> str:
+    st = assist.get("status")
+    if st in (None, "not_requested"):
+        return ""
+    if st == "completed":
+        return (
+            f" Model assistance: {assist.get('accepted', 0)} proposal(s) accepted, "
+            f"{assist.get('rejected', 0)} rejected by validation (all inferred, unconfirmed)."
+        )
+    return f" Model assistance {st} ({assist.get('reason', '')[:160]}): rule-based result kept."
 
 
 async def _decompose(a: DecomposeArgs, ctx: ToolContext) -> DecomposeOut:
@@ -1011,6 +1568,13 @@ async def _inspect(a: InspectArgs, ctx: ToolContext) -> InspectOut:
         data = decomposition(st["spec"])
     elif a.section == "parameters":
         data = c_params.summary(st["spec"])
+    elif a.section == "dimensions":
+        data = c_dims.check(st["spec"])
+    elif a.section == "evidence":
+        data = {
+            ar["id"]: c_evidence.profile(st["spec"], ar, st.get("assessment"))
+            for ar in st.get("architectures") or []
+        }
     else:
         data = st.get(a.section)
     return InspectOut(
@@ -1046,6 +1610,66 @@ async def _status(a: StatusArgs, ctx: ToolContext) -> StatusOut:
         status=a.status,
         transition=t,
         text=f"{row.id}: {t['from']} → {t['to']} ({a.reason[:200]})",
+    )
+
+
+async def _assist(a: AssistArgs, ctx: ToolContext) -> AssistOut:
+    svc = _svc(ctx)
+    if a.action == "apply":
+        row, kind, diff = svc.apply_interpretation(a.concept_id, actor=ctx.actor)
+        return AssistOut(
+            concept_id=row.id,
+            action="apply",
+            model_assist={"applied": True, "diff": diff},
+            spec_version=row.state["version"],
+            change=kind,
+            text=f"Model interpretation applied to {row.id} as inferred, unconfirmed elements "
+            f"({kind} change, spec v{row.state['version']}).",
+        )
+    row, summary = await svc.assist(a.concept_id, tasks=list(a.tasks), actor=ctx.actor)
+    lines = [
+        f"{t}: {m['status']}"
+        + (f", {m['accepted']} accepted, {m['rejected']} rejected" if m["status"] == "completed"
+           else f" ({(m.get('reason') or '')[:160]}); rule-based result kept")
+        for t, m in summary.items()
+    ]  # fmt: skip
+    return AssistOut(
+        concept_id=row.id,
+        action="propose",
+        model_assist=_bounded(summary, 100_000),
+        spec_version=row.state["version"],
+        text=(
+            f"Model assistance for {row.id}: " + "; ".join(lines) + ". Proposals are "
+            "unverified; the rule-based assessment, conflicts and feasibility levels are not "
+            "changed by a model."
+        )[:3000],
+    )
+
+
+async def _research(a: ResearchArgs, ctx: ToolContext) -> ResearchOut:
+    svc = _svc(ctx)
+    imported: dict[str, list[str]] = {}
+    if a.action == "plan":
+        row = svc.research_plan(a.concept_id, actor=ctx.actor)
+    elif a.action == "start":
+        if not a.tasks:
+            raise ToolError("invalid_arguments", "name the research tasks to start", status=422)
+        row = await svc.research_start(a.concept_id, list(a.tasks), actor=ctx.actor)
+    else:
+        row, imported = svc.research_import(a.concept_id, list(a.tasks) or None, actor=ctx.actor)
+    tasks = row.state.get("research_tasks") or []
+    return ResearchOut(
+        concept_id=row.id,
+        action=a.action,
+        research_tasks=_bounded(tasks, 100_000),
+        imported=imported,
+        text=(
+            f"Research tasks for {row.id} ({a.action}): "
+            + "; ".join(f"{t['id']} {t['category']} [{t['status']}]" for t in tasks)
+            + (f". Imported: {imported}" if imported else "")
+            + ". "
+            + c_research.NOVELTY_NOTE
+        )[:3000],
     )
 
 
@@ -1155,6 +1779,35 @@ def concept_tools() -> list[Tool]:
             30.0,
         ),
         (
+            ASSIST,
+            "Concept Model Assist",
+            "Optional model assistance through the Model Router (policy, privacy, spending "
+            "budget and Guardian apply): interpretation (functions, requirements, domains, "
+            "missing parameters, assumptions) and alternative architectures, validated against a "
+            "strict versioned schema; ungrounded statements and unsupported numbers are "
+            "rejected. Interpretation proposals are applied only by the user. Falls back to the "
+            "rule-based results when no model is available or the output is rejected.",
+            AssistArgs,
+            AssistOut,
+            _assist,
+            "compute",
+            300.0,
+        ),
+        (
+            RESEARCH,
+            "Concept Research Tasks",
+            "Plan structured research tasks (existing technologies, scientific principles, "
+            "similar systems, known limitations, open questions); start research runs for them "
+            "(user only; sources only through the research engine's Guardian-checked tools); "
+            "import their evidence with source, citation, publication metadata and relevance. "
+            "Never a novelty finding.",
+            ResearchArgs,
+            ResearchOut,
+            _research,
+            "compute",
+            290.0,
+        ),
+        (
             UPDATE_STATUS,
             "Concept Update Status",
             "Move a concept through its lifecycle; 'rejected' and 'demonstrated_in_scope' are "
@@ -1178,11 +1831,17 @@ def concept_tools() -> list[Tool]:
             capabilities=(CAPABILITY,),
             risk=0,
             side_effect=side,
-            status="partial" if tid in (CREATE, ASSESS, ARCHITECTURES, EVALUATE) else "implemented",
+            status="partial"
+            if tid in (CREATE, ASSESS, ARCHITECTURES, EVALUATE, ASSIST, RESEARCH)
+            else "implemented",
             note={
-                CREATE: "Rule-based EN/AR intake; inferred elements need the user's review.",
+                CREATE: "Rule-based EN/AR intake (optional model interpretation); inferred "
+                "elements need the user's review.",
+                ASSIST: "Model proposals are validated and unverified; tested with mock providers.",
+                RESEARCH: "Research covers configured sources only; novelty is never assessed.",
                 ASSESS: "Textbook principle and technology catalogue; not a literature review.",
-                ARCHITECTURES: "Catalogue technology classes and reframes; no figures.",
+                ARCHITECTURES: "Structured candidates from catalogue classes; qualitative flows, "
+                "no figures.",
                 EVALUATE: "Runs the user's models; literature and measurements are proposals.",
             }.get(tid, ""),
             timeout_s=timeout,

@@ -940,7 +940,7 @@ def test_hazardous_concepts_get_no_architectures_or_plans(tmp_path: Path) -> Non
 def test_concepts_api(client: Any, auth: dict[str, str], ctx: Any) -> None:
     assert client.get("/api/v1/concepts/capabilities").status_code == 401
     caps = client.get("/api/v1/concepts/capabilities", headers=auth).json()
-    assert len(caps["tools"]) == 9 and caps["report_sections"] == 18
+    assert len(caps["tools"]) == 11 and caps["report_sections"] == 18
     made = client.post("/api/v1/concepts/projects", json={"text": WAVE_AR}, headers=auth)
     assert made.status_code == 201, made.text
     out = made.json()

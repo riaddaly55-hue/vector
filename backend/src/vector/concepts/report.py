@@ -127,6 +127,35 @@ def sections(state: dict[str, Any], name: str = "") -> list[dict[str, Any]]:
             out[5].append(
                 f"{t['requirement']}: {c['name']} ({c['maturity']}; {c['principle']}) [{ref}]"
             )
+    for e in s.get("evidence", []):
+        cit = e.get("citation") or {}
+        if cit:
+            meta = ", ".join(
+                x
+                for x in (
+                    "; ".join(cit.get("authors", [])[:3]),
+                    cit.get("published"),
+                    cit.get("venue"),
+                    f"doi:{cit['doi']}" if cit.get("doi") else None,
+                )
+                if x
+            )
+            title = cit.get("title") or "untitled"
+            rel = e.get("relevance") or "unclassified"
+            out[5].append(
+                f"{e['statement'][:200]} — {title} ({meta or 'no metadata'}) "
+                f"[{e['id']}; {e['source']['ref']}; relevance {rel}; task {e.get('task') or '-'}]"
+            )
+    for t in state.get("research_tasks") or []:
+        out[5].append(
+            f"Research task {t['id']} ({t['category']}): {t['question']} [status {t['status']}"
+            f"{'; research ' + t['research_id'] if t.get('research_id') else ''}; "
+            f"{len(t.get('imported_evidence', []))} evidence item(s)]"
+        )
+    if state.get("research_tasks"):
+        out[5].append(
+            "Novelty is not assessed: searches cover only the configured sources [research]."
+        )
     cls = a.get("classification")
     if cls:
         out[6].append(f"Classification: {cls['label']} [{', '.join(cls['evidence']) or 'rules'}]")
@@ -159,6 +188,31 @@ def sections(state: dict[str, Any], name: str = "") -> list[dict[str, Any]]:
             )
             + f" [selected: no; conflicts: {', '.join(ar.get('conflicts', [])) or 'none'}]"
         )
+        st = ar.get("structure") or {}
+        if st:
+            out[8].append(
+                f"  energy: {ar.get('energy_topology', 'unknown')}; subsystems: "
+                + ", ".join(f"{x['id']} ({len(x['components'])})" for x in st["subsystems"])
+                + f"; {len(st['interfaces'])} interface(s), all specifications unknown"
+                f" [{st['schema_version']}]"
+            )
+            for c in st["components"]:
+                out[8].append(
+                    f"  {c['id']} {c['name']} — {c.get('function') or 'function unknown'}; "
+                    f"{c['status']}; in: {', '.join(i['what'] for i in c['inputs']) or '-'}; "
+                    f"out: {', '.join(o['what'] for o in c['outputs']) or '-'} [{c['basis']}]"
+                )
+            if st.get("hypothetical_components"):
+                out[8].append(
+                    "  hypothetical: "
+                    + ", ".join(st["hypothetical_components"])
+                    + " [not known technology classes]"
+                )
+        if ar.get("provenance", {}).get("kind") == "model":
+            out[8].append(
+                f"  model-proposed, unverified [router decision "
+                f"{ar['provenance'].get('decision_id')}]"
+            )
         if ar.get("advantages"):
             out[8].append(f"  advantages: {'; '.join(ar['advantages'])}")
         if ar.get("limitations"):
@@ -184,12 +238,26 @@ def sections(state: dict[str, Any], name: str = "") -> list[dict[str, Any]]:
         idx = {"calculation": 10, "simulation": 11, "engineering_analysis": 12}.get(r["method"])
         if idx is not None:
             out[idx].append(line)
+    dims = a.get("dimensions") or {}
+    for e in dims.get("equations", []):
+        out[10].append(
+            f"Units: {e['equation']} — {e['status'].replace('_', ' ')}: {e.get('reason', '')} "
+            f"[{e['where']}]"
+        )
+    if dims.get("equations"):
+        out[10].append(f"Dimensional check: {dims['statement']} [coverage {dims['coverage']}]")
     for k in (10, 11):
         if not out[k]:
             out[k].append("None run (a model with known inputs is needed) [plan].")
     for aid, e in (ev.get("architectures") or {}).items():
         lv = "; ".join(f"{k}: {v['status']}" for k, v in e["levels"].items())
         out[12].append(f"{aid} {e['name']}: {lv} [evaluation]")
+        pr = e.get("evidence")
+        if pr:
+            counts = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in pr["counts"].items() if v)
+            out[12].append(f"  evidence basis: {pr['verdict']} — {pr['reasoning']} ({counts})")
+        if e.get("summary"):
+            out[12].append(f"  overall: {e['summary']['overall']} [{e['summary']['never']}]")
         for o, rg in e.get("ranges", {}).items():
             out[12].append(
                 f"  {o}: {rg['min']:.4g} … {rg['max']:.4g} (nominal "
@@ -207,6 +275,9 @@ def sections(state: dict[str, Any], name: str = "") -> list[dict[str, Any]]:
             out[13].append(f"{c['category']}: {c['text']} [{c['subject']}; {c['basis']}]")
     for u in s.get("unknowns", []):
         out[14].append(f"{u['text']} [{u['id']}]")
+    for ar in archs[:3]:
+        for q in (ar.get("structure") or {}).get("unresolved_questions", [])[:6]:
+            out[14].append(f"{q} [{ar['id']}]")
     for st in state.get("plan") or []:
         if not st["executable"]:
             out[14].append(f"{st['purpose']} [{st['id']}; {st['method']}; {st.get('reason')}]")
@@ -248,6 +319,13 @@ def sections(state: dict[str, Any], name: str = "") -> list[dict[str, Any]]:
         f"{sum(1 for st in (state.get('plan') or []) if not st['executable'])} "
         "open investigation step(s)."
     )
+    for m in (state.get("model_runs") or [])[-5:]:
+        out[17].append(
+            f"Model assistance ({m.get('task')}): {m.get('status')}"
+            + (f" — {m.get('reason')}" if m.get("reason") else "")
+            + f" [accepted {m.get('accepted', 0)}, rejected {m.get('rejected', 0)}; "
+            f"decisions {', '.join(m.get('decision_ids') or []) or '-'}]"
+        )
     out[17].append(NOTE[lang])
     titles = TITLES[lang]
     return [{"n": i + 1, "title": titles[i], "lines": out[i] or ["—"]} for i in range(18)]

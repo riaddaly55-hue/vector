@@ -239,6 +239,7 @@ class Technology:
     parameters: tuple[str, ...]  # names an evaluation needs (values never supplied here)
     failure_modes: tuple[str, ...] = ()
     domains: tuple[str, ...] = field(default=())
+    cues: str = ""  # words that make this class the natural first candidate (regex)
 
 
 TECHNOLOGIES: tuple[Technology, ...] = (
@@ -441,6 +442,46 @@ TECHNOLOGIES: tuple[Technology, ...] = (
         ("cryogenics",),
     ),
     Technology(
+        "temperature sensor",
+        ("sense",),
+        "established",
+        "temperature-dependent resistance or semiconductor junction",
+        ("measurement_range", "accuracy", "sensor_power"),
+        ("drift", "self-heating"),
+        ("thermal",),
+        r"temperature|thermal|حرارة",
+    ),
+    Technology(
+        "humidity sensor",
+        ("sense",),
+        "established",
+        "humidity-dependent capacitance of a polymer film",
+        ("measurement_range", "accuracy", "sensor_power"),
+        ("drift", "condensation"),
+        ("materials",),
+        r"humidity|moisture|رطوبة",
+    ),
+    Technology(
+        "gas sensor",
+        ("sense",),
+        "established",
+        "electrochemical or metal-oxide gas detection",
+        ("sensitivity", "cross_sensitivity", "sensor_power", "warm_up_time"),
+        ("sensor poisoning", "drift", "cross-sensitivity"),
+        ("chemistry",),
+        r"\bgas\b|CO2|carbon (di|mon)oxide|air quality|pollut|ozone|غاز|تلوث",
+    ),
+    Technology(
+        "particulate matter sensor",
+        ("sense",),
+        "established",
+        "optical light scattering by airborne particles",
+        ("measurement_range", "accuracy", "sensor_power"),
+        ("optics contamination", "fan wear"),
+        ("optics",),
+        r"particulate|PM ?2\.?5|PM ?10|dust|غبار",
+    ),
+    Technology(
         "camera",
         ("sense",),
         "established",
@@ -448,6 +489,7 @@ TECHNOLOGIES: tuple[Technology, ...] = (
         ("resolution",),
         ("occlusion",),
         ("optics",),
+        r"image|camera|video|visual|see|صورة|كاميرا",
     ),
     Technology(
         "LiDAR",
@@ -457,6 +499,7 @@ TECHNOLOGIES: tuple[Technology, ...] = (
         ("range", "angular_resolution"),
         ("weather degradation",),
         ("optics",),
+        r"distance|map|lidar|obstacle|range|مسافة",
     ),
     Technology(
         "microcontroller",
@@ -475,6 +518,16 @@ TECHNOLOGIES: tuple[Technology, ...] = (
         ("link_range", "data_rate", "tx_power"),
         ("interference",),
         ("communication", "electromagnetism"),
+    ),
+    Technology(
+        "low-power wide-area radio",
+        ("communicate",),
+        "established",
+        "narrow-band long-range radio with low duty cycle",
+        ("link_range", "data_rate", "energy_per_message"),
+        ("link loss", "interference", "network coverage gap"),
+        ("communication", "electromagnetism"),
+        r"low[- ]power|remote|long[- ]range|years?|months?|LoRa|NB-IoT|بعيد",
     ),
     Technology(
         "relay satellite",
@@ -647,5 +700,9 @@ BY_NAME = {t.name: t for t in TECHNOLOGIES}
 BY_ID = {p.id: p for p in PRINCIPLES}
 
 
-def technologies_for(function_key: str) -> list[Technology]:
-    return [t for t in TECHNOLOGIES if function_key in t.functions]
+def technologies_for(function_key: str, text: str = "") -> list[Technology]:
+    """Classes serving a function; those whose cues match ``text`` come first (stable)."""
+    ts = [t for t in TECHNOLOGIES if function_key in t.functions]
+    if not text:
+        return ts
+    return sorted(ts, key=lambda t: not (t.cues and re.search(t.cues, text, re.I)))

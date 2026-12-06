@@ -254,7 +254,7 @@ def build_tools(
     engineering = EngineeringService(db)
     programming = ProgrammingService(db)
     discovery = DiscoveryService(db, router=router)
-    concepts = ConceptService(db)
+    concepts = ConceptService(db, router=router, research_enabled=settings.research_enabled)
     service = ToolService(
         db,
         registry,
@@ -341,6 +341,8 @@ def build_context(settings: Settings) -> AppContext:
         router=router,
         providers=default_providers(settings.scholarly_providers),
     )
+    if tools.base.concepts is not None:
+        tools.base.concepts.research = research  # concept research tasks run through it
     interrupted = research.recover()
     if interrupted:
         log.warning("marked %d interrupted research run(s); they can be continued", interrupted)

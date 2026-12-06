@@ -40,7 +40,7 @@ class Spec(BaseModel):
 class Source(Spec):
     """Where an element came from. A ``research`` origin needs a reference."""
 
-    kind: Literal["user", "research", "intake_rule", "catalogue", "computation"] = "user"
+    kind: Literal["user", "research", "intake_rule", "catalogue", "computation", "model"] = "user"
     ref: Note = ""
     note: Note = ""
 
@@ -134,6 +134,30 @@ class Constraint(Spec):
     source: Source = Source()
 
 
+class Citation(Spec):
+    """Bibliographic metadata of a researched source, copied from the research store (never
+    filled in by the concept engine)."""
+
+    label: Annotated[str, Field(max_length=40)] = ""
+    title: Annotated[str, Field(max_length=400)] = ""
+    authors: list[Annotated[str, Field(max_length=200)]] = Field(
+        default_factory=list, max_length=20
+    )
+    published: Annotated[str, Field(max_length=40)] | None = None
+    venue: Annotated[str, Field(max_length=300)] | None = None
+    doi: Annotated[str, Field(max_length=200)] | None = None
+    arxiv_id: Annotated[str, Field(max_length=60)] | None = None
+    url: Annotated[str, Field(max_length=1000)] | None = None
+    provider: Annotated[str, Field(max_length=60)] | None = None
+    publication_type: Annotated[str, Field(max_length=60)] | None = None
+    research_id: Annotated[str, Field(max_length=64)] | None = None
+    run_id: Annotated[str, Field(max_length=64)] | None = None
+    source_id: Annotated[str, Field(max_length=64)] | None = None
+    evidence_id: Annotated[str, Field(max_length=64)] | None = None
+    retrieved_at: Annotated[str, Field(max_length=40)] | None = None
+    location: Annotated[str, Field(max_length=200)] | None = None
+
+
 class Evidence(Spec):
     """A supplied or researched fact about a principle, technology or measurement. Only
     evidence with a reference can support a feasibility classification above 'conceivable'."""
@@ -143,6 +167,7 @@ class Evidence(Spec):
     kind: Literal[
         "established_principle",
         "demonstrated_technology",
+        "existing_implementation",
         "research_finding",
         "measurement",
         "claim",
@@ -153,10 +178,16 @@ class Evidence(Spec):
     origin: Origin = "user"
     source: Source = Source()
     scope: Note = ""
+    citation: Citation | None = None  # publication metadata of a researched source
+    relevance: Literal["direct", "related_background", "indirect", "unclassified"] | None = None
+    task: Id | None = None  # the research task this evidence answers
 
     @model_validator(mode="after")
     def _ref(self) -> Evidence:
-        if self.kind in ("demonstrated_technology", "research_finding") and not self.source.ref:
+        if (
+            self.kind in ("demonstrated_technology", "existing_implementation", "research_finding")
+            and not self.source.ref
+        ):
             raise ValueError(f"{self.id}: {self.kind} evidence needs a cited reference")
         if self.kind == "measurement" and not (self.source.ref or self.source.note):
             raise ValueError(f"{self.id}: a measurement needs a source (ref or note)")
@@ -187,6 +218,7 @@ class Dynamics(Spec):
     states: list[State] = Field(min_length=1, max_length=10)
     equations: dict[Name, Expression] = Field(min_length=1, max_length=10)
     horizon: tuple[Real, Real]
+    time_unit: UnitText | None = None  # unit of the independent variable (for unit checks)
 
     @model_validator(mode="after")
     def _match(self) -> Dynamics:

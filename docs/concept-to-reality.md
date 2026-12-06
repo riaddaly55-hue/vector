@@ -294,13 +294,15 @@ commands.
 | `concepts.generate_architectures` | compute | refused for hazardous applications |
 | `concepts.evaluate` | compute | nested Guardian-checked calls; optional `architectures`, `steps` |
 | `concepts.plan_prototype` | compute | optional `architecture` |
-| `concepts.inspect` | none | 14 sections |
+| `concepts.inspect` | none | 19 sections (Day 19.1 adds dimensions, evidence, research_tasks, model_runs, model_proposals) |
 | `concepts.report` | none | Markdown or JSON, 18 sections |
 | `concepts.update_status` | compute | lifecycle with checks; not offered to agents |
+| `concepts.assist` | compute | Day 19.1: `propose` model interpretation/architectures; `apply` is user-only |
+| `concepts.research` | compute | Day 19.1: `plan` tasks, `start` (user-only, ≤3), `import` evidence |
 
 ### Agents
 
-- The **Engineering agent (0.4.0)** proposes `concepts.create` for concept requests
+- The **Engineering agent (0.5.0; 0.4.0 on Day 19)** proposes `concepts.create` for concept requests
   (EN/AR: "invent", "a device that", "design a machine", "فكرة جهاز", "اختراع"…). It is offered
   the investigation tools.
 - The **Scientific agent (0.7.0)** is offered `assess`, `inspect` and `report`.
@@ -320,17 +322,109 @@ All routes are under `/api/v1/concepts` and need the token:
 - `POST /projects/{id}/evaluate`
 - `POST /projects/{id}/prototype`
 - `POST /projects/{id}/status`
+- `POST /projects/{id}/assist` (Day 19.1)
+- `POST /projects/{id}/research` (Day 19.1; `start` returns 403 when research is disabled)
 - `GET /projects/{id}/report?format=markdown|json`
+
+## Day 19.1: concept intelligence enhancement
+
+Verification: [verification/day19.1-concept-intelligence.md](verification/day19.1-concept-intelligence.md).
+
+### Model assistance (`concept.model.v1`, `vector.concepts.modelassist`)
+
+Optional, through the Model Router (task `math_science`; the concept's privacy, the strictest
+of the concept and its linked research, is enforced by the router, so a confidential concept
+is never sent to a cloud model). Two tasks:
+
+- `interpretation`: functions, requirements, domains, missing parameters, assumptions and
+  ambiguities;
+- `architectures`: up to four alternative candidates with subsystems and components.
+
+Every answer is parsed against a strict, versioned schema (`extra="forbid"`, wrong `schema`
+or `task` rejected). One repair round is allowed; then the deterministic rule-based result is
+kept and the run is recorded as `invalid_output`, `unavailable`, `refused` or `failed`.
+Per item, the parser rejects:
+
+- quotes not found in the idea text (every function and requirement must be grounded);
+- numbers that do not appear in the idea (unsupported numerical claims), and targets whose
+  value, unit or quantity is not in the quote;
+- certainty or novelty wording (proven, guaranteed, breakthrough, novel, …, EN/AR);
+- attempts to override established principles ("does not violate", "exceeds Carnot", …);
+- unknown domains, duplicates, and missing parameters that already have a value or carry one.
+
+Accepted items get ids `MF/MR/MA/MU`, origin `inferred`, `confirmed: false` and a source of
+kind `model` holding the router decision id. Missing parameters become unknowns with no value
+and no unit. User statements are never changed. In `concepts.create` the modes are `rules`
+(default), `auto` (try the model, fall back) and `model`. Through `concepts.assist` the
+interpretation is stored as a proposal and applying it is a user-only major change. Model
+architectures are appended as hypothetical candidates (`origin: model`); they inherit every
+rule-based principle conflict and never replace the generated candidates. Raw answers are
+bounded (40,000 characters); only the last 20 model runs are kept per concept.
+
+### Structured architectures (`concept.architecture.v1`)
+
+Each candidate carries a `structure`: subsystems; components with function, principle,
+status (`established`, `emerging`, `research`, `hypothetical`, `to_be_selected`), inputs and
+outputs, parameters (value only when the user stated it; otherwise `unknown`) and failure
+modes; supporting generic components (power conditioning, heat rejection, structure) marked
+"engineering convention"; interfaces with kind and "specification unknown"; energy, material
+and information flows; boundary flows; engineering constraints allocated to subsystems by
+dimension; and unresolved questions. Generation picks one class per function a requirement
+names (cue-matched classes first, e.g. temperature and humidity sensors), adds a controller
+when sensing or communication has none, and adds energy-topology variants (stored energy only;
+ambient harvesting with a storage buffer when the idea mentions an outdoor or ambient source,
+with "how much ambient energy is available is not stated"). No candidate is selected.
+
+### Research tasks (`vector.concepts.research`, `concepts.research`)
+
+Up to ten tasks in five categories: existing technologies, scientific principles, similar
+systems, known limitations, open questions; each linked to requirements, technologies,
+principles, architectures or gaps. Starting a task is user-only and creates a run of the
+existing Research engine, whose retrievals still need Guardian approval and respect its source
+restrictions. Importing copies each evidence item with a full citation (title, authors,
+publication date, venue, DOI, arXiv id, URL, provider, research/run/source/evidence ids,
+retrieval time, location) and a relevance class (`direct`, `related_background`, `indirect`,
+`unclassified`) with its reason; re-imports are deduplicated.
+
+### Dimensional consistency (`concept.dimensions.v1`)
+
+Parameters, model definitions, ODE right-hand sides (against state/time when the model has a
+`time_unit`) and targets are checked over the seven SI base dimensions, reusing the concept
+unit table. Expressions are parsed with `ast` and walked only (never compiled or evaluated).
+Statuses: `consistent`, `partially_checked`, `inconsistent`, `not_checkable`, `no_reference`.
+
+### Evidence tiers (`concept.evidence.v1`)
+
+Each component, principle and assumption is placed in one tier: established principle,
+demonstrated technology, existing implementation, theoretical extension, speculative
+component, unsupported assumption, with reasoning and evidence ids. Verdicts:
+`conflicts_with_established_principles`, `speculative`, `contested`, `insufficient_evidence`,
+`supported_by_cited_evidence`. The evaluation (`concept.evaluation.v1`) keeps the five
+feasibility levels and adds this basis; a successful simulation never changes a tier.
+
+### Nesting limits
+
+The tool service now refuses a nested call deeper than 3 levels or beyond 40 children per
+parent (`nesting_limit`) and a tool already running in its own chain (`recursive_call`).
 
 ## Limitations
 
 - **Intake** uses patterns, not language understanding. A target phrased unusually may be
   missed, or attached to a generic quantity name (`power`, `mass`); the user corrects it.
-- **The catalogue** is short and textbook-level, and its maturity labels are coarse. It is
-  not a literature review, so prior art and novelty are not assessed.
+  Optional model assistance (Day 19.1) only proposes; its output is validated and labelled.
+- **The catalogue** is short and textbook-level, and its maturity labels are coarse.
+- **Novelty is never assessed.** Research tasks search only the configured sources; not finding
+  a similar system is not evidence of novelty.
 - **Physical models** come only from the user (or research). The engine does not write
   physics models of its own.
-- **Unit checks** cover parameters and targets. Expressions are not dimension-checked by the
-  library: Pint-based `science.dimensional_check` stays available separately.
-- **Model assistance** (the Model Router) is not used by the concept engine in V0. All
-  behaviour is deterministic.
+- **Dimensional checks** cover the seven SI base dimensions over a restricted expression
+  grammar. Functions, names or constructs outside it are `not_checkable`; variables without a
+  unit stay `unknown`; a numeric literal added to a dimensional quantity is given an implied
+  unit and the check is only `partially_checked`. Coverage is `full` only when every equation
+  checked consistent.
+- **Evidence tiers** are conservative: catalogue maturity labels are not cited evidence, and a
+  cited class is not a demonstration of the device.
+- **Open-question research tasks** reuse the assessment's gap text, which is English even for
+  Arabic concepts (the other task categories are bilingual).
+- **Model assistance** has been exercised with scripted mock providers only; no real model
+  provider was called during development or CI.

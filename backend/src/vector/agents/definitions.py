@@ -231,8 +231,10 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="engineering",
-        # 0.3.0: engineering analysis tools (Day 15); 0.4.0: concept investigations (Day 19)
-        version="0.4.0",
+        # 0.3.0: engineering analysis tools (Day 15); 0.4.0: concept investigations (Day 19);
+        # 0.5.0: concept model assistance and research tasks (Day 19.1; applying model
+        # proposals and starting research stay user-only in the service)
+        version="0.5.0",
         tools=(
             "file.read",
             "document.extract",
@@ -246,6 +248,8 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "concepts.plan_prototype",
             "concepts.inspect",
             "concepts.report",
+            "concepts.assist",
+            "concepts.research",
         ),
         name="Engineering Agent",
         description="Requirements analysis, technical constraints, design evaluation.",

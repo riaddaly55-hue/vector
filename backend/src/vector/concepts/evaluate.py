@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from vector.concepts import catalogue as cat
+from vector.concepts import evidence as ev_tiers
 
 DIMENSIONS = (
     "functional",
@@ -102,6 +103,13 @@ def _levels(
             "status": "not_evaluated",
             "basis": "no engineering problem was supplied for this architecture",
         }
+    prof = ev_tiers.profile(spec, a, assessment)
+    engineering["evidence_verdict"] = prof["verdict"]
+    if (
+        engineering["status"] == "not_evaluated"
+        and prof["verdict"] != "supported_by_cited_evidence"
+    ):
+        engineering["basis"] += f"; evidence basis: {prof['verdict'].replace('_', ' ')}"
     meas = [
         e
         for e in spec.get("evidence", [])
@@ -232,18 +240,44 @@ def evaluate(
     per: dict[str, Any] = {}
     for a in archs:
         levels = _levels(spec, a, results, assessment)
+        prof = ev_tiers.profile(spec, a, assessment)
         per[a["id"]] = {
             "name": a["name"],
             "levels": levels,
+            "evidence": prof,
+            "summary": summary(levels, prof),
             "dimensions": _dimensions(spec, a, levels),
             "ranges": _range(results, a),
             "note": "Levels are independent: a computed or simulated result is not "
             "engineering or experimental feasibility.",
         }
     return {
-        "schema_version": "concept.evaluation.v0",
+        "schema_version": "concept.evaluation.v1",
         "architectures": per,
         "selected": None,
         "selection_note": "No architecture is selected: competing candidates are preserved "
         "until evidence decides between them.",
+    }
+
+
+def summary(levels: dict[str, dict[str, Any]], prof: dict[str, Any]) -> dict[str, Any]:
+    """A reasoned, conservative reading of the five levels and the evidence basis. Missing
+    evidence is reported as insufficient evidence, never as a positive conclusion."""
+    reasons = [f"{k}: {v['status']}" for k, v in levels.items()]
+    if levels["conceptual"]["status"] == "conflict":
+        overall = "conflicts_with_established_principles"
+    elif levels["experimental"]["status"] == "demonstrated_in_scope":
+        overall = "demonstrated_in_stated_scope_only"
+    elif prof["verdict"] in ("speculative", "contested"):
+        overall = prof["verdict"]
+    elif any(v["status"] == "targets_not_met_in_model" for v in levels.values()):
+        overall = "targets_not_met_in_model"
+    else:
+        overall = "insufficient_evidence"
+    return {
+        "overall": overall,
+        "reasoning": "; ".join(reasons) + f"; evidence basis: {prof['verdict']} "
+        f"({prof['reasoning'][:200]})",
+        "never": "a completed calculation or a converged simulation is not proof of "
+        "real-world feasibility",
     }
