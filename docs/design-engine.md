@@ -258,7 +258,8 @@ Memory:
 - Global, gradient or stochastic optimisation.
 - Monte Carlo uncertainty propagation.
 - Tolerance stacks.
-- CAD, circuits and BOM.
+- CAD, circuits and BOM. (Day 21 adds visualisation-grade geometry bound to design parameters,
+  [geometry-engine.md](geometry-engine.md); a CAD kernel is still deferred.)
 - Cost models.
 - Manufacturing readiness assessment.
 - Experimental validation.

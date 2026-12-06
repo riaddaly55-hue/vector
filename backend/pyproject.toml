@@ -90,6 +90,7 @@ layers = [
     "vector.research",
     "vector.agents",
     "vector.tools",
+    "vector.geometry",
     "vector.design",
     "vector.concepts",
     "vector.discovery",
@@ -308,6 +309,30 @@ forbidden_modules = [
 # vector.engineering.constraints/spec (reused for constraint conditions) declare their schemas
 # with the scientific and simulation *spec* modules; design itself imports neither, and
 # everything it computes goes through the tool service.
+ignore_imports = [
+    "vector.engineering.spec -> vector.scientific.errors",
+    "vector.engineering.spec -> vector.scientific.expr",
+    "vector.engineering.spec -> vector.scientific.limits",
+    "vector.engineering.spec -> vector.scientific.specs",
+    "vector.engineering.spec -> vector.simulation.spec",
+]
+
+[[tool.importlinter.contracts]]
+name = "Geometry is a pure library: no CAD kernel, Guardian, storage, web, tool or process"
+type = "forbidden"
+source_modules = ["vector.geometry"]
+forbidden_modules = [
+    "vector.guardian", "vector.persistence", "vector.router", "vector.providers",
+    "vector.reasoning", "vector.planning", "vector.agents", "vector.tools", "vector.research",
+    "vector.core", "vector.api", "vector.cli", "vector.scientific", "vector.simulation",
+    "vector.programming", "vector.memory.service", "vector.discovery",
+    "vector.engineering.analysis", "vector.tools.design",
+    "fastapi", "uvicorn", "httpx", "subprocess", "socket", "urllib", "http", "os", "shutil",
+    "importlib", "multiprocessing", "ctypes", "pickle", "runpy", "code", "codeop",
+    "numpy", "scipy", "OCP", "cadquery", "build123d", "trimesh",
+]
+# The design specification schema (reused for provenance) declares its constraint conditions
+# with the engineering, scientific and simulation *spec* modules; geometry calls none of them.
 ignore_imports = [
     "vector.engineering.spec -> vector.scientific.errors",
     "vector.engineering.spec -> vector.scientific.expr",

@@ -211,6 +211,20 @@ IDs are stable and will be referenced by tests and the capability registry. "Src
 > `vector.tools` and `vector.concepts`; `vector.tools.design` stores projects and versions
 > (migration 0016) and makes every computation a nested tool call.
 >
+> **Day 21 (Geometry & CAD Intelligence V0, [geometry-engine.md](../geometry-engine.md))**
+> turns a design into a versioned geometric model:
+> - idealised primitives in right-handed, Z-up frames, one part per design component;
+> - dimensions bound to design parameters with their provenance, or unknown;
+> - assembly trees, mates, clearance and containment rules;
+> - interference results that state their method (bounding boxes, exact separating axes or
+>   certified GJK bounds);
+> - a deterministic glTF visualisation export;
+> - stale detection against the design, with explicit synchronisation only.
+>
+> There is no CAD kernel and no STEP export. `vector.geometry` is a pure library between
+> `vector.tools` and `vector.design` (an import contract also forbids numpy, scipy and CAD
+> packages); `vector.tools.geometry` stores models and versions (migration 0017).
+>
 > **As-built layering:** `vector.concepts` is a pure library between `vector.tools` and
 > `vector.discovery`; an import contract forbids it from reaching Guardian, storage, tools,
 > other engines, the network or processes. `vector.tools.concepts` stores projects and makes

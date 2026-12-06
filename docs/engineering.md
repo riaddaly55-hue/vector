@@ -342,6 +342,14 @@ conditions and its comparison (Pareto set, weights, selection rules) for multi-o
 comparison. A design evaluation may also run an `engineering.analyze` problem as a nested call.
 Unlike this engine, the design engine converts units to SI and checks dimensions.
 
+## Geometry (Day 21)
+
+The geometry engine ([geometry-engine.md](geometry-engine.md)) gives a design's components
+sizes and positions: idealised primitives bound to design parameters, assemblies, mates, and
+clearance, containment and interference checks that state their method. The Engineering Agent
+is offered its eight tools; it can find missing geometry and report overlaps but never enters
+a dimension value. It is visualisation-grade geometry, not CAD.
+
 ## Limitations (V0)
 
 - Four templates plus user-declared algebraic/ODE models. There is no structural FEM, CFD,

@@ -114,6 +114,14 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "no code, files, network or processes; every calculation or simulation is a "
             "separate tool call that Guardian decides on its own",
         ),
+        CapabilitySpec(
+            "geometry.analysis",
+            Risk.R0,
+            description="Geometric modelling of a validated geometry specification (primitives, "
+            "assemblies, placement, interference and clearance checks, glTF visualisation "
+            "export, report); no CAD kernel, code, files, network or processes; a volume "
+            "cross-check is a separate tool call that Guardian decides on its own",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

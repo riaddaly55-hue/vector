@@ -126,6 +126,7 @@ class ToolService:
             discovery=b.discovery,
             concepts=b.concepts,
             design=b.design,
+            geometry=b.geometry,
             actor=actor,
             execution_id=execution_id,
             cancel=self._cancels.setdefault(execution_id, asyncio.Event())

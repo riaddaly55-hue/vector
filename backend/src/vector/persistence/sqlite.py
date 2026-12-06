@@ -52,6 +52,8 @@ from vector.persistence.models import (
     DiscoveryProjectRow,
     DiscoveryTransitionRow,
     EngineeringAnalysisRow,
+    GeometryProjectRow,
+    GeometryVersionRow,
     MemoryAccessRow,
     MemoryConflictRecord,
     MemoryLinkRow,
@@ -2164,6 +2166,62 @@ class SqliteDesign(SqliteResearch):
         )
 
 
+class SqliteGeometry(SqliteResearch):
+    """Geometry models and their append-only specification versions (Day 21)."""
+
+    _JSON = frozenset({"state", "spec"})
+    _BOOL = frozenset()
+
+    def insert_project(self, row: GeometryProjectRow) -> None:
+        self._insert("geometry_project", row)
+
+    def update_project(self, row: GeometryProjectRow, *, expected_version: int) -> bool:
+        data = row.model_dump()
+        ident = data.pop("id")
+        sets = ", ".join(f"{k} = ?" for k in data)
+        cur = self.c.execute(
+            f"UPDATE geometry_project SET {sets} WHERE id = ? AND version = ?",  # noqa: S608
+            (*(_encode(v) for v in data.values()), ident, expected_version),
+        )
+        return cur.rowcount == 1
+
+    def get_project(self, geometry_id: str) -> GeometryProjectRow | None:
+        rows = self._all(
+            GeometryProjectRow, "SELECT * FROM geometry_project WHERE id = ?", (geometry_id,)
+        )
+        return rows[0] if rows else None
+
+    def projects(
+        self, *, design_id: str | None = None, limit: int = 50, offset: int = 0
+    ) -> Sequence[GeometryProjectRow]:
+        if design_id is not None:
+            return self._all(
+                GeometryProjectRow,
+                "SELECT * FROM geometry_project WHERE design_id = ? "
+                "ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+                (design_id, limit, offset),
+            )
+        return self._all(
+            GeometryProjectRow,
+            "SELECT * FROM geometry_project ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+
+    def delete_project(self, geometry_id: str) -> bool:
+        cur = self.c.execute("DELETE FROM geometry_project WHERE id = ?", (geometry_id,))
+        return cur.rowcount == 1
+
+    def insert_version(self, row: GeometryVersionRow) -> None:
+        self._insert("geometry_version", row)
+
+    def versions(self, geometry_id: str) -> Sequence[GeometryVersionRow]:
+        return self._all(
+            GeometryVersionRow,
+            "SELECT * FROM geometry_version WHERE geometry_id = ? ORDER BY spec_version",
+            (geometry_id,),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -2188,6 +2246,7 @@ class SqliteUnitOfWork:
     discovery: SqliteDiscovery = field(init=False)
     concepts: SqliteConcepts = field(init=False)
     design: SqliteDesign = field(init=False)
+    geometry: SqliteGeometry = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -2203,6 +2262,7 @@ class SqliteUnitOfWork:
         self.discovery = SqliteDiscovery(self.conn)
         self.concepts = SqliteConcepts(self.conn)
         self.design = SqliteDesign(self.conn)
+        self.geometry = SqliteGeometry(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

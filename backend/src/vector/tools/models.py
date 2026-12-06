@@ -20,6 +20,7 @@ ToolCategory = Literal[
     "discovery",
     "concepts",
     "design",
+    "geometry",
 ]
 SideEffect = Literal["none", "local_write", "network_read", "compute"]
 ImplStatus = Literal["implemented", "partial", "planned"]

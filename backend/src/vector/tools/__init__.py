@@ -9,6 +9,7 @@ from vector.tools.discovery import DiscoveryService, discovery_tools
 from vector.tools.documents import document_tools
 from vector.tools.engineering import EngineeringService, engineering_tools
 from vector.tools.files import file_tools
+from vector.tools.geometry import GeometryService, geometry_tools
 from vector.tools.models import Provenance, ToolDefinition, ToolError
 from vector.tools.net import NetPolicy, WebClient
 from vector.tools.programming import ProgrammingService, programming_tools
@@ -33,6 +34,7 @@ def builtin_tools() -> list[Tool]:
         *discovery_tools(),
         *concept_tools(),
         *design_tools(),
+        *geometry_tools(),
     ]
 
 
@@ -42,6 +44,7 @@ __all__ = [
     "DesignService",
     "DiscoveryService",
     "EngineeringService",
+    "GeometryService",
     "NetPolicy",
     "ProgrammingService",
     "Provenance",
@@ -64,6 +67,7 @@ __all__ = [
     "document_tools",
     "engineering_tools",
     "file_tools",
+    "geometry_tools",
     "programming_tools",
     "science_tools",
     "web_tools",

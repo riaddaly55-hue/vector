@@ -237,8 +237,10 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
         # 0.5.0: concept model assistance and research tasks (Day 19.1; applying model
         # proposals and starting research stay user-only in the service);
         # 0.6.0: parametric design tools (Day 20; values attributed to the user, a measurement
-        # or a manufacturer stay user-only in the service)
-        version="0.6.0",
+        # or a manufacturer stay user-only in the service);
+        # 0.7.0: geometry tools (Day 21; dimension values stay user-only in the service: the
+        # agent binds dimensions to design parameters or leaves them unknown)
+        version="0.7.0",
         tools=(
             "file.read",
             "document.extract",
@@ -263,6 +265,14 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "design.verify",
             "design.inspect",
             "design.report",
+            "geometry.create",
+            "geometry.update",
+            "geometry.check",
+            "geometry.export",
+            "geometry.inspect",
+            "geometry.status",
+            "geometry.sync",
+            "geometry.report",
         ),
         name="Engineering Agent",
         description="Requirements analysis, technical constraints, design evaluation.",
@@ -285,6 +295,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "design_evaluation": "partial",
             "engineering_analysis": "partial",
             "concept_investigation": "partial",
+            "geometry_modelling": "partial",
         },
         status="partial",
         status_note=_NOTE + "Recognised requests for a built-in template (EN/AR rules) are "

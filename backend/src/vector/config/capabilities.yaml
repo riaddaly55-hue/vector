@@ -361,6 +361,25 @@ capabilities:
     the user, a measurement or a manufacturer. Deferred - component and material databases,
     global or gradient optimisation, Monte Carlo propagation, tolerance analysis, CAD and
     cost models. Not measured on the reference device.
+- id: geometry.engine
+  name: Geometry and CAD intelligence (visualisation-grade geometric modelling)
+  phase: 12
+  maturity: M2
+  notes: Implementation started (Day 21, docs/geometry-engine.md). Implemented and tested in CI -
+    versioned geometry.spec.v0 models of idealised primitives (box, hollow box, cylinder,
+    sphere, cone or frustum, extrusion of a circle, rectangle or simple polygon) drafted from a
+    parametric design (one part per design component, keeping its id; dimensions bound to
+    design parameters with their provenance, unknown otherwise, never invented) or supplied;
+    right-handed Z-up frames with documented Euler conventions, exact inverses and composition;
+    assembly trees up to 8 levels with envelopes, mates (contact or coincident, gaps, offsets)
+    and clearance and containment rules; interference that states its method (exact separating
+    axes for box pairs, certified GJK distance bounds otherwise, bounding boxes reported
+    separately and never as collisions); a deterministic, bounded glTF 2.0 visualisation export
+    with stable ids and provenance; stale detection against the source design with explicit
+    synchronisation only; an independent volume cross-check through science.evaluate_model;
+    user-only dimension values. Deferred - a CAD kernel (B-rep, booleans, fillets, STEP or IGES
+    exchange, tolerances, drawings), exact interference for curved non-convex shapes, mass
+    properties beyond volume. Not measured on the reference device.
 - id: guardian.policy
   name: Guardian policy enforcement point
   phase: 14

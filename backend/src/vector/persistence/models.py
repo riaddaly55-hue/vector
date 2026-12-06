@@ -833,3 +833,31 @@ class DesignVersionRow(_Record):
     reason: str
     spec: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class GeometryProjectRow(_Record):
+    id: str
+    name: str
+    status: str  # vector.geometry.project.STATES
+    design_id: str | None = None
+    design_version: int | None = None
+    concept_id: str | None = None
+    spec_version: int = 1
+    spec_digest: str
+    execution_id: str | None = None
+    actor: str
+    version: int = 1
+    state: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class GeometryVersionRow(_Record):
+    id: str
+    geometry_id: str
+    spec_version: int
+    spec_digest: str
+    actor: str
+    reason: str
+    spec: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

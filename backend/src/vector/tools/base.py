@@ -35,6 +35,7 @@ class ToolContext:
     discovery: Any = None  # vector.tools.discovery.DiscoveryService | None
     concepts: Any = None  # vector.tools.concepts.ConceptService | None
     design: Any = None  # vector.tools.design.DesignService | None
+    geometry: Any = None  # vector.tools.geometry.GeometryService | None
     actor: str = "user:owner"
     execution_id: str = ""
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
