@@ -240,6 +240,18 @@ checked by `test_kernel.py::test_roadmap_counts_match_the_registry`.
 - **Static checks:** ruff check and format, mypy (278 source files) and import-linter (24 contracts,
   one new) are clean.
 
+## CI
+
+GitHub Actions run 47677351188, on commit `0b539a6` (the Day 21 implementation), passed every job:
+
+| Job | Result |
+|---|---|
+| Backend (Python 3.12) | success |
+| Backend (Python 3.13) | success |
+| Backend scientific extras, simulation and engineering (Python 3.12) | success |
+| Frontend | success |
+| Security | success |
+
 ## Findings during development
 
 The tests caught several issues, all fixed before commit:
