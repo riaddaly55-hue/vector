@@ -663,7 +663,7 @@ def test_lifecycle_transitions_and_verification_failures() -> None:
 def test_report_sections_and_arabic_handling() -> None:
     st = build()
     rep = report.build(st, project_id="p1", generated_at="t")
-    assert tuple(rep["sections"]) == report.SECTIONS and len(report.SECTIONS) == 13
+    assert tuple(rep["sections"]) == report.SECTIONS and len(report.SECTIONS) == 14
     md = report.markdown(rep)
     for title in report.TITLES["en"].values():
         assert f"## {title}" in md
@@ -1331,7 +1331,9 @@ def test_memory_integration_with_user_control(tmp_path: Path) -> None:
 def test_discovery_api(client: Any, auth: dict[str, str], ctx: Any) -> None:
     assert client.get("/api/v1/discovery/capabilities").status_code == 401
     caps = client.get("/api/v1/discovery/capabilities", headers=auth).json()
-    assert caps["runs_experiments"] is False and len(caps["tools"]) == 11
+    assert (
+        caps["runs_experiments"] is False and len(caps["tools"]) == 17
+    )  # 11 + 6 reasoning tools (Day 18)
     pre = client.post(
         "/api/v1/discovery/interpret", json={"text": "ما الذي يفسر هذه الظاهرة؟"}, headers=auth
     ).json()

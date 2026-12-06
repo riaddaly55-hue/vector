@@ -51,17 +51,18 @@ conversation, limit, `write: false`), `behaviours` with per-behaviour status
 
 Stored per version in `agent_definition` (with digest); user settings in `agent_setting`.
 
-## The nine agents
+## The ten agents
 
 | Agent | Category | Model task | Required outputs | Status |
 |---|---|---|---|---|
 | Research | research | reasoning | research_questions, evidence, source_quality | partial: works from the objective, memories and upstream results; source quality reporting implemented; external source search planned |
-| Scientific | science | math_science | problem_analysis, hypotheses | partial (0.5.0): hypotheses stay hypotheses; ODE simulation (Day 14) for explicitly stated systems; discovery projects (Day 17): proposes `discovery.start` for discovery requests (EN/AR) with a drafted specification that holds no inferred facts, and reports the project id with "hypotheses are proposals, gaps are local"; cannot add knowledge or change a hypothesis status |
+| Scientific | science | math_science | problem_analysis, hypotheses | partial (0.6.0): offered the Day 18 reasoning tools (`discovery.understand`, `causal_analysis`, `causal_check`, `compare_hypotheses`, `refine_hypothesis`, `critique`); hypotheses stay hypotheses; ODE simulation (Day 14) for explicitly stated systems; discovery projects (Day 17): proposes `discovery.start` for discovery requests (EN/AR) with a drafted specification that holds no inferred facts, and reports the project id with "hypotheses are proposals, gaps are local"; cannot add knowledge or change a hypothesis status |
 | Mathematics | mathematics | math_science | formulation, computational_requirements | partial: computation tools (Day 13) and ODE simulation (Day 14) for requests the rule parser can structure; no model-based formulation |
 | Engineering | engineering | reasoning | requirements, design_evaluation | partial: proposes `engineering.analyze` for built-in template requests (Day 15) and reports the analysis with its verification status; never states feasibility |
 | Programming | programming | programming | code_analysis, implementation_plan, test_proposals | partial (0.2.0, Day 16): proposes `programming.diagnose`/`inspect_project`/`analyze_code`/`verify` from the objective (EN/AR rules), reports static results with record ids (never executed or reproduced); patches are proposals; cannot apply them |
 | Data Analysis | data_analysis | reasoning | dataset_understanding, analysis_requirements | partial: `science.statistics`/`science.numerical` on numbers in the objective (Day 13), `science.simulate_ode` (Day 14); no dataset access |
 | Planning | planning | reasoning | plan | partial: uses the Day 8 Planning Engine; relays upstream computed results (calculations, simulations, engineering analyses) verbatim with ids and verification status (Day 15.1); never executes a plan |
+| Scientific Critic (Day 18) | critique | reasoning | assessment (criticisms optional) | partial (0.1.0): added by the Coordinator after the specialists whenever `science` is selected (outside the detected categories; `selection.critic`), or requested explicitly; applies the `vector.discovery.critic` rules to upstream conclusions and the objective's assertions, flags causal hypotheses with unstated causal assumptions, objective-only hypotheses, evidence-free model claims and single-source high confidence; every criticism links to the finding it criticises; proposes `discovery.critique` for assertive causal/certain/novel objectives; judges support, not truth |
 | Verification | verification | — | verdict (issues optional) | partial: checks structure, evidence, agreement, constraints, not truth; flags computations and simulations that are not verified, every engineering analysis, every static programming analysis and every finding that relies on a discovery project |
 | Coordinator | coordination | — | report | implemented (delegation, dependencies, consolidation; lists computations, simulations, engineering analyses, programming records and discovery projects with ids and verification status) |
 

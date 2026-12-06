@@ -57,6 +57,9 @@ Domain = Literal[
     "data",
     "other",
 ]
+# How a knowledge item or dataset was obtained (Day 18). Only "experimental" (the factor was
+# manipulated) can support a causal reading; "observational" data shows association at most.
+Design = Literal["observational", "experimental", "computational", "theoretical", "review"]
 _IDENT = r"^[A-Za-z][A-Za-z0-9_]{0,23}$"
 _EXTERNAL = {"research_evidence", "research_claim", "research_contradiction"}
 _DERIVING = {"computation", "engineering_analysis", "programming_record", "discovery"}
@@ -115,6 +118,9 @@ class KnowledgeItem(_M):
     conflicts_with: list[str] = Field(default_factory=list, max_length=20)
     conditions: str = Field(default="", max_length=300)
     provenance: list[Provenance] = Field(min_length=1, max_length=10)
+    # How the evidence was obtained (Day 18, optional). Only an "experimental" design (an
+    # intervention on the factor) can support a causal reading; None means "not stated".
+    design: Design | None = None
 
     @field_validator("variables")
     @classmethod
@@ -199,6 +205,7 @@ class Dataset(_M):
     units: dict[str, str] = Field(default_factory=dict)
     conditions: str = Field(default="", max_length=300)
     provenance: list[Provenance] = Field(min_length=1, max_length=10)
+    design: Design | None = None  # Day 18: observational data cannot establish causation
 
     @model_validator(mode="after")
     def _columns(self) -> Dataset:
@@ -242,6 +249,16 @@ class DiscoverySpec(_M):
     tolerance: float = Field(default=0.05, gt=0, le=1)  # relative agreement for comparisons
     engineering_problem: dict[str, Any] | None = None
     programming_path: str | None = Field(default=None, max_length=1024)
+    # Day 18: human-readable labels for identifiers (e.g. Arabic names of variables).
+    glossary: dict[str, str] = Field(default_factory=dict, max_length=60)
+
+    @field_validator("glossary")
+    @classmethod
+    def _glossary(cls, v: dict[str, str]) -> dict[str, str]:
+        for k, label in v.items():
+            if not re.match(_IDENT, k) or not 0 < len(label) <= 200:
+                raise ValueError(f"glossary entry {k!r} needs an identifier and a 1-200 char label")
+        return v
 
     @model_validator(mode="after")
     def _references(self) -> DiscoverySpec:

@@ -34,6 +34,8 @@ from typing import Any
 
 from vector.agents.protocol import AgentResult, Assignment, Evidence, Finding, Proposal
 from vector.discovery import NOT_A_DISCOVERY
+from vector.discovery.causal import CAUSAL_WORDS
+from vector.discovery.critic import CERTAINTY, NOVELTY
 from vector.discovery.understand import draft_spec, is_discovery_request
 from vector.engineering import FEASIBILITY
 from vector.engineering.understand import interpret as interpret_engineering
@@ -43,6 +45,10 @@ from vector.scientific.understand import interpret
 from vector.simulation.understand import interpret as interpret_simulation
 
 _URL = re.compile(r"https?://[^\s<>\"')\]]+")
+_HEDGED = re.compile(
+    r"(?i)[?؟]\s*$|\b(whether|if|test|investigate|hypothes\w*|could|might|may|suppose)\b"
+    r"|هل|اختبر|افترض|فرضي|ربما"
+)
 _REL_PATH = re.compile(
     r"(?<![\w/:.])((?:[\w-]+/)*[\w.-]+\.(?:pdf|docx|csv|md|markdown|txt|py|ts|tsx|js|json|"
     r"yaml|yml|toml|sql|rs|go|java))\b"
@@ -91,6 +97,26 @@ def propose_tools(a: Assignment) -> list[Proposal]:
                 requires_permission="discovery.analysis",
             )
         )
+    if "discovery.critique" in tools:
+        claims = [
+            x.strip()
+            for x in re.split(r"(?<=[.!؟?])\s+", a.objective)
+            if x.strip() and not _HEDGED.search(x)
+        ]
+        flagged = [
+            x for x in claims if CAUSAL_WORDS.search(x) or CERTAINTY.search(x) or NOVELTY.search(x)
+        ]
+        if flagged:
+            out.append(
+                Proposal(
+                    description="Critique the objective's assertions with the discovery critic "
+                    "rules (causal wording, certainty, novelty); nothing is executed or stored "
+                    "beyond the tool record",
+                    tool_id="discovery.critique",
+                    arguments={"claim": " ".join(flagged)[:4000], "mode": "rules"},
+                    requires_permission="discovery.analysis",
+                )
+            )
     if any(t.startswith("programming.") for t in tools):
         for p in interpret_programming(a.objective):
             if p.tool_id in tools:

@@ -124,8 +124,8 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     AgentDefinition(
         id="scientific",
         # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14);
-        # 0.5.0: discovery projects (Day 17)
-        version="0.5.0",
+        # 0.5.0: discovery projects (Day 17); 0.6.0: reasoning tools (Day 18)
+        version="0.6.0",
         tools=(
             "web.read",
             "document.extract",
@@ -144,6 +144,13 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "discovery.investigate",
             "discovery.inspect",
             "discovery.report",
+            # Day 18: reasoning tools (rules by default; model assistance only when asked)
+            "discovery.understand",
+            "discovery.causal_analysis",
+            "discovery.causal_check",
+            "discovery.compare_hypotheses",
+            "discovery.refine_hypothesis",
+            "discovery.critique",
         ),
         name="Scientific Agent",
         description="Scientific problem analysis, theoretical interpretation, hypotheses.",
@@ -166,6 +173,8 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "hypothesis_evaluation": "partial",
             "numerical_simulation": "partial",
             "discovery_projects": "partial",
+            "causal_reasoning": "partial",
+            "hypothesis_competition": "partial",
         },
         status="partial",
         status_note=_NOTE + "No scientific competence is claimed without model evaluation.",
@@ -329,6 +338,44 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
         status_note=_NOTE + "Explicit number lists in the objective can be summarised with "
         "science.statistics (descriptive, with inference only when SciPy is installed); "
         "datasets are not loaded from files yet.",
+    ),
+    AgentDefinition(
+        id="scientific_critic",
+        version="0.1.0",
+        tools=("discovery.critique", "discovery.causal_analysis", "discovery.compare_hypotheses"),
+        name="Scientific Critic Agent",
+        description="Independently challenges conclusions, hypotheses and causal claims.",
+        responsibilities=(
+            "Challenge upstream conclusions instead of restating them",
+            "Detect unsupported conclusions, logical errors and unstated assumptions",
+            "Flag causal claims made from association, overconfidence and novelty claims",
+            "Name alternative explanations and the evidence that is missing",
+        ),
+        task_categories=("critique",),
+        model_task=TaskCategory.REASONING,
+        required_context=("objective", "upstream_results"),
+        inputs=(_OBJ, _UP),
+        outputs=(
+            IOField(
+                name="criticisms",
+                description="structured criticism of upstream claims (empty when none found)",
+                required=False,
+            ),
+            IOField(name="assessment", description="overall verdict of the critique"),
+        ),
+        permissions=("memory.read",),
+        behaviours={
+            "unsupported_conclusion_detection": "implemented",
+            "causal_overreach_detection": "implemented",
+            "overconfidence_detection": "implemented",
+            "alternative_explanations": "partial",
+            "logical_error_detection": "partial",
+        },
+        status="partial",
+        status_note="Deterministic critique rules (vector.discovery.critic) over the upstream "
+        "findings and the objective's assertions; it judges how claims are supported, not "
+        "whether they are true. Runs after the scientific agent (Day 18).",
+        depends_on=("vector.discovery.critic",),
     ),
     AgentDefinition(
         id="planning",

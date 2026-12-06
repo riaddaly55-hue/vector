@@ -72,6 +72,7 @@ def build(spec: DiscoverySpec) -> dict[str, Any]:
                 "conflicts_with": list(k.conflicts_with),
                 "provenance": provenance_refs(k),
                 "independent_sources": independent_sources(k),
+                "design": k.design,
             }
         )
         for v in vs:

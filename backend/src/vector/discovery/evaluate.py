@@ -259,7 +259,8 @@ def rank(
 
     groups: dict[str, list[str]] = {}
     for h in hypotheses:
-        if h["id"] in evaluations:
+        # superseded versions are kept for the record but no longer compete
+        if h["id"] in evaluations and h["status"] != "superseded":
             groups.setdefault(h["group"], []).append(h["id"])
     by_group = {}
     for g, ids in groups.items():

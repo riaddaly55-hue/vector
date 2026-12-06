@@ -21,7 +21,8 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from vector.agents.behaviours import BEHAVIOURS, RunContext
+from vector.agents.behaviours import BEHAVIOURS, Behaviour, RunContext
+from vector.agents.critic import scientific_critic
 from vector.agents.definitions import AgentDefinition
 from vector.agents.protocol import (
     AgentResult,
@@ -45,6 +46,8 @@ from vector.router.service import (
     StreamIncomplete,
 )
 from vector.router.types import RouteRequest
+
+_RULES: dict[str, Behaviour] = {**BEHAVIOURS, "scientific_critic": scientific_critic}
 
 
 class AgentExecutor(Protocol):
@@ -79,7 +82,7 @@ class RuleExecutor:
         upstream: Mapping[str, AgentResult],
         ctx: RunContext,
     ) -> AgentResult:
-        fn = verify if definition.kind == "verifier" else BEHAVIOURS.get(definition.id)
+        fn = verify if definition.kind == "verifier" else _RULES.get(definition.id)
         if fn is None:
             return _fail(
                 a,

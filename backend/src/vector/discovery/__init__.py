@@ -29,6 +29,14 @@ INVESTIGATE = "discovery.investigate"
 ADD_KNOWLEDGE = "discovery.add_knowledge"
 INSPECT = "discovery.inspect"
 REPORT = "discovery.report"
+# Day 18: scientific reasoning
+UNDERSTAND = "discovery.understand"
+CAUSAL_ANALYSIS = "discovery.causal_analysis"
+CAUSAL_CHECK = "discovery.causal_check"
+COMPARE = "discovery.compare_hypotheses"
+REFINE = "discovery.refine_hypothesis"
+CRITIQUE = "discovery.critique"
+REASONING_TOOL_IDS = (UNDERSTAND, CAUSAL_ANALYSIS, CAUSAL_CHECK, COMPARE, REFINE, CRITIQUE)
 TOOL_IDS = (
     START,
     MAP_KNOWLEDGE,

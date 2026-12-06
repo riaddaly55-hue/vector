@@ -1,4 +1,9 @@
-# Discovery & Innovation Engine (V0)
+# Discovery & Innovation Engine (V0) and Scientific Reasoning (V1)
+
+Day 18 adds an evidence-grounded reasoning layer on top of the V0 engine: semantic
+understanding (EN/AR), causal reasoning, hypothesis competition, refinement with version
+history, a critic, and *optional* model-proposed hypotheses through the Model Router. See
+[Scientific reasoning (Day 18)](#scientific-reasoning-day-18).
 
 `vector.discovery` organises an open research problem. It records what is known and how it
 is known, finds gaps and contradictions in that knowledge, proposes competing hypotheses,
@@ -55,8 +60,14 @@ processes or the network. It receives research data and tool results as plain di
 | `evidence.py` | interprets a tool record into an outcome by the plan's decision rule |
 | `lifecycle.py` | state machine with evidence and user checks |
 | `project.py` | build / replan / add knowledge / regenerate / uncertainties |
-| `report.py` | 13-section report, English and Arabic, JSON and Markdown |
+| `report.py` | 14-section report (Day 18 adds "Scientific reasoning"), English and Arabic, JSON and Markdown |
 | `understand.py` | EN/AR cue detection and an objective-only draft spec for agents |
+| `semantics.py` | Day 18: EN/AR semantic frame (variables, relationships, measurements, constraints, ambiguity, missing information) and a draft spec |
+| `causal.py` | Day 18: causal status per variable pair, assumptions CA1–CA6, confounders, overreach warnings, confounding-check plan and interpretation |
+| `compete.py` | Day 18: coverage, evidence balance, discriminating/shared predictions, discriminating tests, model-discrimination scans |
+| `refine.py` | Day 18: refinement (new version, old one `superseded`), lineage, refinement proposals |
+| `critic.py` | Day 18: structured criticism of hypotheses, projects and free-text claims |
+| `modelassist.py` | Day 18: prompts and strict validators for model output (no network: the service calls the Router) |
 
 ## Problem specification
 
@@ -213,8 +224,15 @@ All registered in `ToolService`, category `discovery`, Guardian capability
 | `discovery.add_knowledge` | user only: add a knowledge item (and optional evidence for a hypothesis) |
 | `discovery.update_status` | lifecycle transition (user-only targets enforced) |
 | `discovery.report` | report (JSON / Markdown, EN / AR) |
+| `discovery.understand` | Day 18: semantic frame + draft spec (nothing stored); `mode` rules/model/auto |
+| `discovery.causal_analysis` | Day 18: causal analysis of a project (optionally one pair) |
+| `discovery.causal_check` | Day 18: confounding check: 3 nested `science.statistics` + 1 `science.evaluate_model` |
+| `discovery.compare_hypotheses` | Day 18: compare a group or set; optional model scan via `science.evaluate_model` / `science.simulate_ode` |
+| `discovery.refine_hypothesis` | Day 18: new version of a hypothesis with reason, diff and evidence; old one superseded |
+| `discovery.critique` | Day 18: critique a project, chosen hypotheses or a claim; `mode` rules/model/auto |
 
-The Scientific agent is offered the analysis tools, not `add_knowledge` or `update_status`.
+`discovery.generate_hypotheses` takes `mode` (`rules` default, `model`, `auto`). The Scientific
+agent is offered the analysis and reasoning tools, not `add_knowledge` or `update_status`.
 
 ## Persistence
 
@@ -232,6 +250,13 @@ Under `/discovery` (token required): `GET /capabilities`, `POST /interpret`,
 `POST /projects/{id}/knowledge`, `GET /projects/{id}/report?format=markdown|json`,
 `POST|GET /projects/{id}/memory`.
 
+Day 18: `POST /understand`, `GET /projects/{id}/causal?pair=a&pair=b`,
+`POST /projects/{id}/causal-checks`, `POST /projects/{id}/compare`,
+`POST /projects/{id}/hypotheses/{h}/refine`, `GET /projects/{id}/hypotheses/{h}/lineage`,
+`POST /critique` (a claim), `POST /projects/{id}/critique`; `POST /projects/{id}/hypotheses`
+accepts an optional `{"mode": "rules"|"model"|"auto"}` body. All go through the tool service
+and Guardian except reading a lineage, which reads the store.
+
 ## Agents, memory and research
 
 - **Agents.** The tooling layer proposes `discovery.start` with an objective-only draft spec
@@ -245,13 +270,229 @@ Under `/discovery` (token required): `GET /capabilities`, `POST /interpret`,
   and gaps are imported with research provenance; the research view and report list the
   project in a "Discovery projects" section, never as evidence.
 
+## Scientific reasoning (Day 18)
+
+```
+ text (EN/AR) ─► semantics.understand ─► frame ─► draft_spec (statements → assumptions)
+                                         │
+ project state ─► causal.analyse ──► per pair: association, design, causal status,
+                  │                  CA1–CA6 assumptions, confounders, overreach warnings
+                  ├► compete.compare ─► coverage · evidence balance · discriminating tests
+                  ├► refine.refine ───► H(n+1) v2, H(n) superseded (+ reason, diff, evidence)
+                  ├► critic.critique ─► C1… criticisms, verdict
+                  └► (optional) Model Router ─► modelassist.parse_* ─► labelled proposals
+```
+
+### Semantic understanding
+
+`semantics.understand(text)` returns a `discovery.semantics.v1` frame:
+- the objective and its type (explain, predict, compare, optimise, test, describe);
+- variables with a role (outcome, factor, condition…);
+- relationships, each with:
+  - direction;
+  - `claim_type`: causal, associational or unspecified (correlation wording is never causal);
+  - `asserted_as`: observation, question or supposition;
+  - the sentence it came from;
+- measurements with units;
+- constraints;
+- ambiguities: vague quantities, comparisons without a baseline, missing units, unspecified
+  direction, causal language;
+- missing information: no data, objective, outcome, relationship, conditions or uncertainty.
+
+Arabic patterns cover كلما…، يؤثر في/على، العلاقة بين، أثر/تأثير، يسبب. Arabic labels
+receive identifiers `v1, v2…` through a glossary.
+
+`draft_spec` turns the frame into a draft specification:
+- stated relationships become `assumption` items with user provenance, never `established`;
+- suppositions become `hypothesis` items;
+- questions become open questions.
+
+### Causal reasoning
+
+For every variable pair `causal.analyse` reports:
+- the association: present, absent, contested or unknown, from item polarity and verified
+  statistics evidence;
+- the study designs behind it (`design` on knowledge items and datasets);
+- a causal status:
+  - `no_evidence`;
+  - `no_association`;
+  - `association_only`;
+  - `association_with_mechanism`;
+  - `interventional_support`;
+  - `contested`.
+
+**Correlation alone never yields a causal reading.** `causal_claim_allowed` is true only for
+`interventional_support`.
+
+Each pair lists the six causal assumptions, each with a status (assumed, partially addressed or
+addressed) and its basis:
+- CA1 temporal order;
+- CA2 no unmeasured confounding;
+- CA3 no reverse causation;
+- CA4 no selection bias;
+- CA5 valid measurement;
+- CA6 no extrapolation.
+
+Unmeasured confounding is never marked fully addressed. Each pair also lists potential
+confounders (variables related to both members, marked adjustable when a dataset measures all
+three) and alternative explanations.
+
+Statements with causal wording whose pair lacks interventional support are listed as overreach
+warnings.
+
+`discovery.causal_check` runs the confounding check. It makes three correlations and the
+partial correlation as nested, Guardian-checked computations, then interprets them as one of:
+- `no_association_to_explain`;
+- `explained_by_third_variable`;
+- `persists_after_adjustment`;
+- `reverses_after_adjustment`;
+- `inconclusive`.
+
+The check adjusts for one measured variable only and never establishes causation.
+
+### Competition
+
+`compete.compare` reports, for each hypothesis:
+- explanatory coverage: items explained, items conflicted with, items left unexplained;
+- consistency;
+- the evidence balance, with **computational and empirical evidence kept apart**.
+
+For each pair it reports:
+- discriminating predictions: same observable, different expected outcome;
+- shared predictions: these cannot discriminate;
+- discriminating tests, built from the planned steps, with an outcome table ("if …, favours H…").
+
+Pairs with nothing to discriminate them are reported as such, not forced apart, and the
+comparison is always `resolved: false`. With `scan_models`:
+- competing algebraic models are evaluated over the recorded input range to find where they
+  differ by more than the tolerance;
+- ODE models are compared through `science.simulate_ode`.
+
+### Refinement and history
+
+`refine` never edits a hypothesis in place, because its evidence belongs to the original
+statement. It creates the next id with `version + 1`, `refines` and a `refinement` record:
+- the reason;
+- the changed fields, each with its old and new value;
+- the evidence that prompted it;
+- the actor and the time.
+
+The old hypothesis moves to the new terminal lifecycle state `superseded`, which requires a
+reason. A confirmed or rejected hypothesis can be superseded only by the user. Superseded and
+rejected versions stay in the project with their evidence. They are excluded from the ranking,
+listed in the report and never written to memory.
+
+`lineage` returns the version chain.
+
+`proposals` suggests refinements but never applies them:
+- restrict scope when support and conflict come from different conditions;
+- reword causal language as associational when only association supports it;
+- reconsider a hypothesis that verified evidence contradicts.
+
+### Critic
+
+`critic.critique` returns `discovery.critique.v1` criticisms (`C1…`), each with a category, a
+severity, a target, the evidence it rests on and a suggestion. The categories are:
+- `unsupported_conclusion`;
+- `overconfidence`: certainty wording, computation-only support, a single record, n < 10, no
+  significance test;
+- `unsupported_assumption`;
+- `logical_error`: an item counted both ways, circular support, affirming the consequent
+  through shared predictions, two mutually exclusive hypotheses both supported;
+- `causal_overreach`;
+- `alternative_explanation`;
+- `missing_evidence`;
+- `scope`;
+- `novelty_claim`;
+- `unverified_number`.
+
+The verdict is one of:
+- `serious_issues`;
+- `issues_found`;
+- `no_issues_found` ("this does not establish the conclusions").
+
+`critique_text` criticises free text, checked against the project when one is given:
+- the hypotheses it cites and their statuses;
+- causal wording against the pair's causal status;
+- numbers that no record contains.
+
+### Scientific Critic Agent
+
+`scientific_critic` (specialist, task category `critique`) is added by the Coordinator after
+the specialists whenever `science` is selected. Verification then checks the critique too. The
+critic is not a detected category; `selection.critic` records it, or why it is unavailable. It
+can also be requested explicitly (`agents=["scientific_critic"]`) to criticise an objective's
+own assertions.
+
+Its deterministic behaviour:
+- applies the critic rules to every upstream conclusion, evaluation and observation;
+- flags causal hypotheses whose causal assumptions are unstated;
+- flags hypotheses whose only evidence is the objective;
+- flags model claims without evidence;
+- flags high confidence resting on one source.
+
+Every criticism links to the finding it criticises. For assertive causal, certain or novel
+objectives the tooling layer proposes `discovery.critique` (rules mode) to Guardian.
+
+### Model-assisted reasoning (optional)
+
+`mode="model"|"auto"` on `generate_hypotheses`, `understand` and `critique` makes one Model
+Router call: task `math_science`, the project's privacy, budget and policy, with Guardian
+authorizing the model call. One repair round is allowed for invalid output.
+
+Model output is untrusted and validated by rules (`modelassist.parse_*`). A proposed hypothesis
+is rejected if:
+- its rationale is missing;
+- it uses certainty or novelty wording;
+- it states no assumption;
+- its uncertainty is not low, medium or high;
+- it cites unknown knowledge ids;
+- it uses new variables without flagging them;
+- it duplicates an existing hypothesis;
+- it has no usable prediction.
+
+Every rejection is returned with its reasons. A citation becomes `supporting` or `conflicting`
+**only if a rule check of the cited item's polarity passes**. Otherwise it is kept in
+`model_citations` with `rule_check: not_checkable`. Causal model hypotheses receive CA1–CA3 as
+explicit assumptions.
+
+Accepted proposals:
+- go into a separate group with `origin: "model"` and provenance (`source: "model"`, the
+  routing decision id, provider and model);
+- start as `proposed`;
+- carry the label "HYPOTHESIS (model-proposed, unverified; not a finding)";
+- are evaluated and planned like any other hypothesis;
+- are never promoted automatically.
+
+Understanding additions must be grounded: each label must appear in the text. Model criticisms
+are labelled `origin: "model"`.
+
+When no router is configured, the provider is unavailable, Guardian refuses, or the output is
+invalid, the rules results stand. `model_assist.status` then reports one of:
+- `unavailable`;
+- `refused`;
+- `failed`;
+- `invalid_output`.
+
+Confidential projects are routed only to models the policy allows for that privacy level;
+tests confirm that a cloud-only catalog receives nothing. Tests use mock providers only. No
+paid API is called without configured credentials and an explicit policy.
+
 ## Measurements
 
-See `docs/verification/day17-discovery.md`.
+See `docs/verification/day17-discovery.md` and `docs/verification/day18-reasoning.md`.
 
 ## Limitations
 
-- Rules, not understanding: variables are detected lexically; statements are templates.
+- Semantics is pattern-based (EN/AR), not general language understanding. It has no
+  coreference ("reaction yield" and "yield" are two variables), and only the first relationship
+  pattern in each sentence is used.
+- V0 hypothesis statements are templates. Model proposals go beyond templates only when a model
+  is configured, and remain unverified proposals.
+- Causal status follows recorded designs and polarity. It does not read study quality, and a
+  single-variable adjustment cannot exclude unmeasured confounders.
+- The critic judges how claims are supported, not whether they are true, and rules can miss
+  problems an expert would see.
 - Correlation tests association on supplied data; it says nothing about causation.
 - No literature search of its own; `research.start` is proposed, not run.
 - Measurements and experiments are requests to the user; nothing physical is done.

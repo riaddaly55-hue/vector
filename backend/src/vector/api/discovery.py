@@ -18,14 +18,21 @@ from pydantic import BaseModel, ConfigDict, Field
 from vector.api.data import Ctx
 from vector.discovery import (
     ADD_KNOWLEDGE,
+    CAUSAL_ANALYSIS,
+    CAUSAL_CHECK,
+    COMPARE,
+    CRITIQUE,
     GENERATE_HYPOTHESES,
     INVESTIGATE,
     LOCAL_NOVELTY,
     NOT_A_DISCOVERY,
     PLAN_INVESTIGATION,
     RANKING_NOTE,
+    REASONING_TOOL_IDS,
+    REFINE,
     START,
     TOOL_IDS,
+    UNDERSTAND,
 )
 from vector.discovery.spec import SCHEMA, DiscoverySpec, KnowledgeItem
 from vector.discovery.understand import draft_spec, is_discovery_request, language
@@ -71,6 +78,46 @@ class KnowledgeBody(_Body):
 
 class MemoryBody(_Body):
     project_id: str = Field(min_length=1, max_length=64)
+
+
+Mode = Literal["rules", "model", "auto"]
+_V = r"^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+
+
+class GenerateBody(_Body):
+    mode: Mode = "rules"
+
+
+class UnderstandBody(_Body):
+    text: str = Field(min_length=1, max_length=20_000)
+    domain: str = Field(default="other", max_length=40)
+    mode: Mode = "rules"
+
+
+class CausalCheckBody(_Body):
+    factor: str = Field(pattern=_V)
+    outcome: str = Field(pattern=_V)
+    third: str = Field(pattern=_V)
+
+
+class CompareBody(_Body):
+    group: str | None = Field(default=None, pattern=r"^HG[0-9]{1,3}$")
+    hypotheses: list[str] | None = Field(default=None, min_length=2, max_length=12)
+    scan_models: bool = False
+
+
+class RefineBody(_Body):
+    reason: str = Field(min_length=3, max_length=2000)
+    statement: str | None = Field(default=None, min_length=8, max_length=1000)
+    conditions: str | None = Field(default=None, max_length=300)
+    assumptions: list[str] | None = Field(default=None, max_length=12)
+    evidence: list[str] = Field(default_factory=list, max_length=20)
+
+
+class CritiqueBody(_Body):
+    hypotheses: list[str] | None = Field(default=None, max_length=30)
+    claim: str | None = Field(default=None, min_length=1, max_length=20_000)
+    mode: Mode = "rules"
 
 
 class InterpretBody(_Body):
@@ -148,7 +195,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.get("/capabilities")
     def capabilities() -> dict[str, Any]:
         return {
-            "tools": [*TOOL_IDS, UPDATE_STATUS],
+            "tools": [*TOOL_IDS, UPDATE_STATUS, *REASONING_TOOL_IDS],
             "schema": SCHEMA,
             "knowledge_kinds": [
                 "established",
@@ -226,9 +273,97 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         }
 
     @router.post("/projects/{discovery_id}/hypotheses")
-    async def generate(c: Ctx, discovery_id: str) -> dict[str, Any]:
+    async def generate(
+        c: Ctx, discovery_id: str, body: GenerateBody | None = None
+    ) -> dict[str, Any]:
+        """Rule-based hypotheses; ``mode`` "model"/"auto" also asks the configured reasoning
+        model for labelled, unverified proposals (rules results stand if it is unavailable)."""
         row(c, discovery_id)
-        return await run(c, GENERATE_HYPOTHESES, {"discovery_id": discovery_id})
+        args: dict[str, Any] = {"discovery_id": discovery_id}
+        if body is not None and body.mode != "rules":
+            args["mode"] = body.mode
+        return await run(c, GENERATE_HYPOTHESES, args)
+
+    @router.post("/understand")
+    async def understand_(c: Ctx, body: UnderstandBody) -> dict[str, Any]:
+        """Semantic frame (variables, relationships, constraints, ambiguity, missing
+        information) and a draft specification. Nothing is stored."""
+        return await run(c, UNDERSTAND, body.model_dump(mode="json"))
+
+    @router.get("/projects/{discovery_id}/causal")
+    async def causal_(
+        c: Ctx,
+        discovery_id: str,
+        pair: Annotated[list[str] | None, Query(max_length=2)] = None,
+    ) -> dict[str, Any]:
+        row(c, discovery_id)
+        args: dict[str, Any] = {"discovery_id": discovery_id}
+        if pair:
+            if len(pair) != 2:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "invalid_pair", "message": "give two variables"},
+                )
+            args["pair"] = pair
+        return await run(c, CAUSAL_ANALYSIS, args)
+
+    @router.post("/projects/{discovery_id}/causal-checks", status_code=201)
+    async def causal_check_(c: Ctx, discovery_id: str, body: CausalCheckBody) -> dict[str, Any]:
+        row(c, discovery_id)
+        return await run(c, CAUSAL_CHECK, {"discovery_id": discovery_id, **body.model_dump()})
+
+    @router.post("/projects/{discovery_id}/compare")
+    async def compare_(c: Ctx, discovery_id: str, body: CompareBody) -> dict[str, Any]:
+        row(c, discovery_id)
+        return await run(
+            c, COMPARE, {"discovery_id": discovery_id, **body.model_dump(exclude_none=True)}
+        )
+
+    @router.post("/projects/{discovery_id}/hypotheses/{hypothesis}/refine", status_code=201)
+    async def refine_(
+        c: Ctx, discovery_id: str, hypothesis: str, body: RefineBody
+    ) -> dict[str, Any]:
+        row(c, discovery_id)
+        return await run(
+            c,
+            REFINE,
+            {
+                "discovery_id": discovery_id,
+                "hypothesis": hypothesis,
+                **body.model_dump(exclude_none=True),
+            },
+        )
+
+    @router.get("/projects/{discovery_id}/hypotheses/{hypothesis}/lineage")
+    def lineage_(c: Ctx, discovery_id: str, hypothesis: str) -> dict[str, Any]:
+        row(c, discovery_id)
+        try:
+            chain = discovery(c).lineage(discovery_id, hypothesis)
+        except ToolError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.to_dict()) from exc
+        if not chain:
+            raise HTTPException(
+                status_code=404, detail={"code": "not_found", "message": "no such hypothesis"}
+            )
+        return {"discovery_id": discovery_id, "hypothesis": hypothesis, "lineage": chain}
+
+    @router.post("/critique")
+    async def critique_text_(c: Ctx, body: CritiqueBody) -> dict[str, Any]:
+        if not body.claim:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "claim_required", "message": "give the claim to critique"},
+            )
+        return await run(c, CRITIQUE, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/projects/{discovery_id}/critique")
+    async def critique_(c: Ctx, discovery_id: str, body: CritiqueBody) -> dict[str, Any]:
+        row(c, discovery_id)
+        return await run(
+            c,
+            CRITIQUE,
+            {"discovery_id": discovery_id, **body.model_dump(mode="json", exclude_none=True)},
+        )
 
     @router.post("/projects/{discovery_id}/hypotheses/{hypothesis}/plan")
     async def plan(c: Ctx, discovery_id: str, hypothesis: str) -> dict[str, Any]:

@@ -251,7 +251,7 @@ def build_tools(
     )
     engineering = EngineeringService(db)
     programming = ProgrammingService(db)
-    discovery = DiscoveryService(db)
+    discovery = DiscoveryService(db, router=router)
     service = ToolService(
         db,
         registry,

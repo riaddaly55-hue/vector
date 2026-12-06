@@ -224,6 +224,8 @@ class Coordinator:
         assignments: list[tuple[Assignment, list[tuple[Any, bool, str]]]] = []
         for c in cats:
             deps = tuple(ids[b] for b, after in pairs if after == c)
+            if c == "critique":  # the critic challenges the other specialists' results
+                deps = tuple(ids[x] for x in cats if x not in ("critique", "planning"))
             assignments.append(
                 self._assignment(
                     chosen[c].definition,
@@ -239,6 +241,29 @@ class Coordinator:
                     {"category": c, "signals": selection.get("signals", {}).get(c, [])},
                 )
             )
+        # Day 18: a scientific objective gets the Scientific Critic after the specialists
+        # (outside the detected categories; verification then checks the critique too)
+        critic_ids: list[str] = []
+        if "science" in cats and "critique" not in cats:
+            crit = self.registry.match(["critique"])[0].get("critique")
+            selection["critic"] = crit.definition.id if crit else "unavailable: no enabled critic"
+            if crit is not None:
+                critic_ids.append(str(uuid.uuid4()))
+                assignments.append(
+                    self._assignment(
+                        crit.definition,
+                        critic_ids[0],
+                        run_id,
+                        objective,
+                        tuple(ids[c] for c in cats if c != "planning"),
+                        run_privacy,
+                        language,
+                        project_id,
+                        conversation_id,
+                        parent_task_id,
+                        {"category": "critique", "signals": ["science selected"]},
+                    )
+                )
         if verifiers:
             v = verifiers[0].definition
             expected = {
@@ -254,7 +279,7 @@ class Coordinator:
                     str(uuid.uuid4()),
                     run_id,
                     objective,
-                    tuple(ids[c] for c in cats),
+                    (*(ids[c] for c in cats), *critic_ids),
                     run_privacy,
                     language,
                     project_id,

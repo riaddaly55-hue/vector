@@ -22,21 +22,24 @@ STATES = (
     "inconclusive",
     "rejected",
     "confirmed_in_scope",
+    "superseded",  # Day 18: replaced by a refined version; kept with its evidence and history
 )
 ALLOWED: dict[str, tuple[str, ...]] = {
-    "proposed": ("under_investigation", "inconclusive", "rejected"),
-    "under_investigation": ("supported", "contradicted", "inconclusive", "rejected"),
+    "proposed": ("under_investigation", "inconclusive", "rejected", "superseded"),
+    "under_investigation": ("supported", "contradicted", "inconclusive", "rejected", "superseded"),
     "supported": (
         "confirmed_in_scope",
         "contradicted",
         "inconclusive",
         "under_investigation",
         "rejected",
+        "superseded",
     ),
-    "contradicted": ("under_investigation", "supported", "inconclusive", "rejected"),
-    "inconclusive": ("under_investigation", "supported", "contradicted", "rejected"),
-    "rejected": ("under_investigation",),
-    "confirmed_in_scope": ("under_investigation", "contradicted"),
+    "contradicted": ("under_investigation", "supported", "inconclusive", "rejected", "superseded"),
+    "inconclusive": ("under_investigation", "supported", "contradicted", "rejected", "superseded"),
+    "rejected": ("under_investigation", "superseded"),
+    "confirmed_in_scope": ("under_investigation", "contradicted", "superseded"),
+    "superseded": (),  # terminal: the refined version carries the work forward
 }
 USER_ONLY = {"rejected", "confirmed_in_scope"}
 
@@ -132,6 +135,12 @@ def transition(
             else "inconclusive needs at least one investigated result",
         )
         used = [e["id"] for e in considered]
+    if target == "superseded":
+        check(
+            "reason_given",
+            bool(reason.strip()),
+            "the refinement reason is recorded" if reason.strip() else "superseding needs a reason",
+        )
     if target == "rejected":
         check(
             "reason_given",

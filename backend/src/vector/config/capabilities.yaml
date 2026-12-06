@@ -303,10 +303,16 @@ capabilities:
     (statistics, model evaluation, symbolic equivalence, ODE simulation, engineering analysis,
     programming inspection) are nested Guardian-checked tool calls, an evidence-gated lifecycle
     (confirmed_in_scope is user-only and needs non-computational evidence, scope and
-    limitations), persisted projects with an append-only transition log, traceable 13-section
-    reports, research import, memory references and agent integration. Deferred - model-based
-    hypothesis generation, automated literature review, cross-project knowledge graph,
-    experiment design and execution. Not measured on the reference device.
+    limitations), persisted projects with an append-only transition log, traceable 14-section
+    reports, research import, memory references and agent integration. Day 18 (scientific
+    reasoning V1) - pattern-based EN/AR semantic frames, causal status per variable pair with
+    explicit assumptions and confounders (no causation from correlation), a Guardian-checked
+    confounding check, hypothesis competition with discriminating tests, refinement with
+    version history (superseded state), a rule-based critic and Scientific Critic agent, and
+    optional model-proposed hypotheses through the Model Router that are validated, labelled
+    and never promoted (tested with mock providers only). Deferred - automated literature
+    review, cross-project knowledge graph, experiment execution, general language
+    understanding. Not measured on the reference device.
 - id: guardian.policy
   name: Guardian policy enforcement point
   phase: 14

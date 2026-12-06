@@ -217,6 +217,16 @@ IDs are stable and will be referenced by tests and the capability registry. "Src
 | DISC-01 | Cross-domain connections, pattern identification, relationship discovery, question generation, hypothesis exploration, dataset pattern analysis |
 | DISC-02 | Strict separation "possible pattern" vs "validated discovery" (E-levels) |
 
+> **As built (Day 18, Scientific Reasoning V1, [discovery.md](../discovery.md#scientific-reasoning-day-18)).**
+> Partially implemented on top of the Day 17 engine: pattern-based EN/AR semantic frames;
+> causal reasoning that never reads causation from correlation (status per variable pair,
+> explicit assumptions CA1–CA6, confounders, a Guardian-checked partial-correlation check);
+> hypothesis competition with discriminating tests; refinement with version history
+> (`superseded`); a rule-based critic and a Scientific Critic agent; optional model-proposed
+> hypotheses through the Model Router, validated by rules, labelled `origin: model` and never
+> promoted automatically. DISC-02 is strengthened: model output is a fourth class of
+> unverified material, kept apart from user, research and computed evidence.
+>
 > **As built (Day 17, Discovery & Innovation Engine v0, [discovery.md](../discovery.md)).**
 >
 > **Partially implemented:**

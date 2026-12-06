@@ -71,6 +71,9 @@ and its own health check passes.
 | `programming.propose_patch`, `programming.validate_patch` | implemented (Day 16) | fs.read + programming.analysis R0 | patch proposals bound to target sha256; validation reports `stale` on any concurrent change; no project file is written |
 | `discovery.start`, `discovery.generate_hypotheses`, `discovery.investigate` | partial (Day 17) | discovery.analysis R0 | rule-based project construction and hypothesis generation; `investigate` runs a plan's computations, each a nested Guardian-checked tool call (`science.statistics`, `science.evaluate_model`, `math.equivalent`, `science.simulate_ode`, `engineering.analyze`, `programming.inspect_project`); see [discovery.md](discovery.md). Deliverable carries `discovery` (project id, hypothesis, status, evidence ids, `hypotheses_are_findings: false`, `novelty: local_only`) |
 | `discovery.map_knowledge`, `discovery.find_gaps`, `discovery.evaluate_hypothesis`, `discovery.plan_investigation`, `discovery.inspect`, `discovery.report` | implemented (Day 17) | discovery.analysis R0 | read or re-plan a stored project (bounded outputs); rankings are heuristic, not probabilities |
+| `discovery.understand`, `discovery.causal_analysis`, `discovery.critique` | partial / implemented (Day 18) | discovery.analysis R0 | semantic frame and draft spec (nothing stored); causal status per pair with assumptions and confounders; structured critique of a project, hypotheses or a claim. `mode` `model`/`auto` adds one Model Router call whose output is validated and labelled; rules results stand when no model is available |
+| `discovery.causal_check`, `discovery.compare_hypotheses` | implemented (Day 18) | discovery.analysis R0 | confounding check (3 nested `science.statistics` + `science.evaluate_model`); comparison with discriminating tests and an optional model scan (nested `science.evaluate_model` / `science.simulate_ode`) |
+| `discovery.refine_hypothesis` | implemented (Day 18) | discovery.analysis R0 | new hypothesis version with reason, diff and evidence; the old one becomes `superseded` (user-only when it was confirmed or rejected) |
 | `discovery.add_knowledge`, `discovery.update_status` | implemented (Day 17) | discovery.analysis R0 | `add_knowledge` is user-only; `update_status` applies the lifecycle checks, and `rejected` / `confirmed_in_scope` are user-only; neither is offered to agents |
 | `programming.apply_patch` | implemented (Day 16) | fs.read + programming.analysis + fs.write (each target) R1 | **user only**, `confirm: true`; re-validates, then atomic writes with the original sha256 as the expected content; result stays `unverified`; no agent is offered it |
 | `engineering.analyze`, `engineering.compare`, `engineering.inspect`, `engineering.verify` | implemented (Day 15) | engineering.analysis R0 | structured engineering analysis; calculations and simulations are **nested tool calls** (`submit(..., within=parent)`), each decided by Guardian under its own capability; see [engineering.md](engineering.md). Deliverable carries `engineering` (analysis id, status, verification, selection, missing, digest) |
@@ -305,6 +308,10 @@ approval is pending or approved, and become `expired` otherwise.
   proposal with a drafted specification holding only the objective and question; findings say
   that hypotheses are proposals and gaps are local, and the verification agent flags them
   (`needs_review`).
+* Day 18: the scientific agent is also offered the six reasoning tools; the Scientific Critic
+  agent is offered `discovery.critique`, `discovery.causal_analysis` and
+  `discovery.compare_hypotheses` and proposes `discovery.critique` (rules mode) for objectives
+  that assert causation, certainty or novelty. 58 tools are registered in total.
 
 ## Persistence (migration 0009)
 

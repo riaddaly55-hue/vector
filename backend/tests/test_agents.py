@@ -156,7 +156,7 @@ def kinds(view: dict[str, Any]) -> list[str]:
 # ---- definitions and registry ----------------------------------------------------------
 
 
-def test_catalogue_declares_nine_agents_honestly() -> None:
+def test_catalogue_declares_ten_agents_honestly() -> None:
     ids = [d.id for d in CATALOGUE]
     assert ids == [
         "research",
@@ -165,6 +165,7 @@ def test_catalogue_declares_nine_agents_honestly() -> None:
         "engineering",
         "programming",
         "data_analysis",
+        "scientific_critic",  # Day 18
         "planning",
         "verification",
         "coordinator",
@@ -363,14 +364,21 @@ def test_acceptance_flow_end_to_end_and_inspection_after_restart(tmp_path: Path)
     )
     view = co.get(run.id)
     agents = by_agent(view)
-    assert list(agents) == ["research", "scientific", "verification"]
+    # Day 18: a scientific objective gets the Scientific Critic before verification
+    assert list(agents) == ["research", "scientific", "scientific_critic", "verification"]
     assert run.strategy == "research_then_science"
+    assert run.selection["critic"] == "scientific_critic"
+    assert run.categories == ["research", "science"]  # the critic is not a detected category
     # dependencies were enforced: science started only after research finished
     ev = [(e["kind"], e["assignment_id"]) for e in view["events"]]
     research_done = ev.index(("assignment_finished", agents["research"]["id"]))
     science_start = ev.index(("assignment_started", agents["scientific"]["id"]))
     verify_start = ev.index(("assignment_started", agents["verification"]["id"]))
-    assert research_done < science_start < verify_start
+    science_done = ev.index(("assignment_finished", agents["scientific"]["id"]))
+    critic_start = ev.index(("assignment_started", agents["scientific_critic"]["id"]))
+    critic_done = ev.index(("assignment_finished", agents["scientific_critic"]["id"]))
+    assert research_done < science_start < science_done < critic_start < critic_done
+    assert critic_done < verify_start
     # every assignment and result follows the protocol; nothing was executed
     for a in view["assignments"]:
         parse_assignment(a["body"])
@@ -506,11 +514,16 @@ def test_failed_dependency_skips_dependents_and_verification_rejects(tmp_path: P
     assert a["research"]["error"]["code"] == "agent_error"
     assert a["scientific"]["status"] == "skipped"
     assert a["scientific"]["error"]["code"] == "dependency_unusable"
+    assert a["scientific_critic"]["status"] == "skipped"  # nothing usable to criticise
     assert a["verification"]["status"] == "completed"  # still runs, to report the gap
     report = view["run"]["report"]
     assert report["status"] == "no_usable_results" and run.status == "failed"
     assert report["verification"]["verdict"] == "rejected"
-    assert {m["agent_id"] for m in report["missing_outputs"]} == {"research", "scientific"}
+    assert {m["agent_id"] for m in report["missing_outputs"]} == {
+        "research",
+        "scientific",
+        "scientific_critic",
+    }
     rig.db.close()
 
 
@@ -904,7 +917,7 @@ def test_agent_api_is_protected_and_inspectable(
     assert client.get("/api/v1/agents").status_code == 401
     assert client.post("/api/v1/agents/runs", json={"objective": "x"}).status_code == 401
     listed = client.get("/api/v1/agents", headers=auth).json()["items"]
-    assert len(listed) == 9 and all("health" in a for a in listed)
+    assert len(listed) == 10 and all("health" in a for a in listed)
     one = client.get("/api/v1/agents/research", headers=auth).json()
     assert one["versions"][0]["version"] == "0.2.0"
     assert client.get("/api/v1/agents/nobody", headers=auth).status_code == 404

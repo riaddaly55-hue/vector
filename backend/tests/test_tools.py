@@ -255,7 +255,7 @@ def echo_tool(tool_id: str = "test.echo", **kw: Any) -> Tool:
 def test_registry_validation_versions_and_health(env: Env) -> None:
     reg = env.registry
     assert (
-        len(reg.list()) == 52
+        len(reg.list()) == 58
     )  # 14 file/web/document, 16 math/science, 4 engineering, 7 programming, 11 discovery
     assert {t.definition.category for t in reg.list()} == {
         "file",
@@ -1114,7 +1114,7 @@ def test_agent_proposal_of_unoffered_tool_is_rejected(tmp_path: Path) -> None:
 def test_tool_api(client: TestClient, auth: dict[str, str], ctx: AppContext) -> None:
     assert client.get("/api/v1/tools").status_code == 401
     listed = client.get("/api/v1/tools", headers=auth).json()
-    assert len(listed["items"]) == 52 and listed["execution_enabled"] is True
+    assert len(listed["items"]) == 58 and listed["execution_enabled"] is True
     one = client.get("/api/v1/tools/file.read", headers=auth).json()
     assert one["versions"][0]["version"] == "0.1.0" and one["health"]["operational"]
     assert client.get("/api/v1/tools/nope.nope", headers=auth).status_code == 404

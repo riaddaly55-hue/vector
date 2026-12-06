@@ -12,10 +12,12 @@ from __future__ import annotations
 from typing import Any
 
 from vector.discovery import LOCAL_NOVELTY, NOT_A_DISCOVERY, knowledge
+from vector.discovery import causal as causal_mod
 from vector.discovery import contradictions as contra_mod
 from vector.discovery import evaluate as eval_mod
 from vector.discovery import gaps as gaps_mod
 from vector.discovery import hypotheses as hyp_mod
+from vector.discovery import refine as refine_mod
 from vector.discovery.investigate import Planner
 from vector.discovery.spec import DiscoverySpec, KnowledgeItem
 
@@ -80,6 +82,9 @@ def reevaluate(state: dict[str, Any]) -> None:
         )
     state["evaluations"] = evals
     state["ranking"] = eval_mod.rank(state["hypotheses"], evals)
+    # Day 18: causal status of every pair and refinement proposals follow the evidence
+    state["causal"] = causal_mod.analyse(state)
+    state["refinement_proposals"] = refine_mod.proposals(state, state["causal"])
     state["uncertainties"] = uncertainties(state)
 
 
@@ -190,3 +195,64 @@ def uncertainties(state: dict[str, Any]) -> list[dict[str, Any]]:
     for lim in spec_of(state).limitations:
         out.append({"source": "spec", "kind": "limitation", "text": lim[:300]})
     return out[:150]
+
+
+def add_model_hypotheses(
+    state: dict[str, Any],
+    accepted: list[dict[str, Any]],
+    *,
+    available: set[str],
+    model: dict[str, Any],
+    question: str,
+) -> list[str]:
+    """Append validated model-proposed hypotheses as one new competing group. They start as
+    ``proposed`` like any other; nothing they cite counts as support unless the rule check in
+    ``modelassist.parse_hypotheses`` agreed."""
+    room = hyp_mod.MAX_HYPOTHESES + 20 - len(state["hypotheses"])
+    accepted = accepted[: max(room, 0)]
+    if not accepted:
+        return []
+    gid = f"HG{len(state['groups']) + 1}"
+    n = max((int(h["id"][1:]) for h in state["hypotheses"]), default=0)
+    ids = [f"H{n + k}" for k in range(1, len(accepted) + 1)]
+    prov = {
+        "source": "model",
+        "ref": model.get("decision_id"),
+        "note": f"{model.get('provider')}/{model.get('model')} (unverified model proposal)",
+    }
+    pair_of: dict[str, set[tuple[str, ...]]] = {}
+    for h in state["hypotheses"]:
+        pair_of[h["id"]] = {
+            tuple(sorted(p["variables"][:2]))
+            for p in h.get("predictions", [])
+            if p.get("kind") == "sign"
+        }
+    for hid, c in zip(ids, accepted, strict=True):
+        pairs = {tuple(sorted(p["variables"][:2])) for p in c["predictions"] if p["kind"] == "sign"}
+        rivals = [
+            h["id"]
+            for h in state["hypotheses"]
+            if h["status"] != "superseded" and pairs & pair_of.get(h["id"], set())
+        ]
+        h = {
+            **c,
+            "id": hid,
+            "group": gid,
+            "domain": state["spec"]["domain"],
+            "gaps": [],
+            "models": [],
+            "compatible_with": [],
+            "status": "proposed",
+            "version": 1,
+            "provenance": [prov],
+            "competing_with": [x for x in ids if x != hid] + rivals,
+        }
+        for r in rivals:
+            other = next(x for x in state["hypotheses"] if x["id"] == r)
+            other["competing_with"] = [*other.get("competing_with", []), hid]
+        state["hypotheses"].append(h)
+    state["groups"].append(
+        {"id": gid, "gaps": [], "question": question[:500], "members": ids, "origin": "model"}
+    )
+    replan(state, available, only=ids)
+    return ids

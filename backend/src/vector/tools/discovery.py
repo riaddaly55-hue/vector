@@ -33,7 +33,11 @@ from pydantic import Field
 
 from vector.discovery import (
     ADD_KNOWLEDGE,
+    CAUSAL_ANALYSIS,
+    CAUSAL_CHECK,
+    COMPARE,
     COMPUTATION_NOTE,
+    CRITIQUE,
     EVALUATE_HYPOTHESIS,
     FIND_GAPS,
     GENERATE_HYPOTHESES,
@@ -42,13 +46,21 @@ from vector.discovery import (
     MAP_KNOWLEDGE,
     NOT_A_DISCOVERY,
     PLAN_INVESTIGATION,
+    REFINE,
     REPORT,
     START,
+    UNDERSTAND,
     lifecycle,
 )
+from vector.discovery import causal as disc_causal
+from vector.discovery import compete as disc_compete
+from vector.discovery import critic as disc_critic
 from vector.discovery import evidence as disc_evidence
+from vector.discovery import modelassist as disc_model
 from vector.discovery import project as disc_project
+from vector.discovery import refine as disc_refine
 from vector.discovery import report as disc_report
+from vector.discovery import semantics as disc_semantics
 from vector.discovery.investigate import COMPUTATIONAL_TOOLS
 from vector.discovery.spec import DiscoverySpec, KnowledgeItem
 from vector.memory.models import SourceRef, strictest
@@ -75,6 +87,12 @@ SECTIONS = (
     "ranking",
     "uncertainties",
     "history",
+    "causal",
+    "causal_checks",
+    "refinements",
+    "refinement_proposals",
+    "critiques",
+    "model_runs",
 )
 
 
@@ -100,11 +118,13 @@ class DiscoveryService:
         *,
         tools: Any = None,
         memory: Any = None,
+        router: Any = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.store = store
         self.tools = tools  # vector.tools.service.ToolService
         self.memory = memory  # vector.memory.MemoryService (optional)
+        self.router = router  # vector.router.ModelRouter (optional; Day 18 model assistance)
         self._clock = clock or (lambda: datetime.now(UTC))
         self._lock = asyncio.Lock()
 
@@ -349,6 +369,12 @@ class DiscoveryService:
             row = self.require(discovery_id)
             state = row.state
             h = self._hypothesis(state, hid)
+            if h["status"] == "superseded":
+                raise ToolError(
+                    "invalid_state",
+                    f"{hid} was superseded by {h.get('superseded_by')}; investigate that version",
+                    status=409,
+                )
             if h["status"] in ("rejected", "confirmed_in_scope"):
                 raise ToolError(
                     "invalid_state",
@@ -537,6 +563,455 @@ class DiscoveryService:
         )
         return {**rep, "markdown": disc_report.markdown(rep)}
 
+    # ---- Day 18: reasoning ----------------------------------------------------------------
+
+    def _privacy(self, row: DiscoveryProjectRow | None) -> str:
+        if row is None or not row.research_id:
+            return "personal"
+        with self.store.read() as uow:
+            r = uow.research.get_research(row.research_id)
+        return strictest("personal", r.privacy) if r is not None else "personal"
+
+    async def _model_json(
+        self,
+        task: str,
+        content: str,
+        parse: Callable[[str], Any],
+        *,
+        privacy: str,
+        actor: str,
+        repairs: int = 1,
+    ) -> tuple[Any, dict[str, Any]]:
+        """One model task through the Model Router (policy, privacy, budget, Guardian), with
+        one repair round for invalid output. Never raises for an unavailable or failing
+        model: the caller gets ``(None, meta)`` with ``status`` and ``reason`` and keeps its
+        rule-based result."""
+        meta: dict[str, Any] = {"task": task, "status": "unavailable", "decision_ids": []}
+        if self.router is None:
+            meta["reason"] = "no model router is configured"
+            return None, meta
+        from vector.providers import ChatMessage, ErrorKind, ProviderError, TextDelta
+        from vector.router import RouteRequest, RoutingError, TaskCategory
+        from vector.router.service import RouteAttempt, StreamIncomplete
+
+        messages = [ChatMessage(role="user", content=content)]
+        errors: list[str] = []
+        for attempt in range(1 + repairs):
+            route = RouteRequest(
+                task=TaskCategory.MATH_SCIENCE,
+                complexity="medium",
+                privacy=privacy,
+                input_tokens=len(content.encode()) // 3 + 400,
+                max_output_tokens=2400,
+            )
+            parts: list[str] = []
+            try:
+                async for ev in self.router.stream(
+                    route, messages, system=disc_model.SYSTEM, actor=actor, timeout_s=120
+                ):
+                    if isinstance(ev, RouteAttempt):
+                        meta["decision_ids"].append(ev.decision_id)
+                        meta["provider"], meta["model"] = ev.provider, ev.model
+                    elif isinstance(ev, TextDelta):
+                        parts.append(ev.text)
+            except RoutingError as exc:
+                meta.update(status="unavailable", reason=f"{exc.code}: {exc}"[:300])
+                return None, meta
+            except ProviderError as exc:
+                meta.update(
+                    status="refused" if exc.kind is ErrorKind.FORBIDDEN else "failed",
+                    reason=f"{exc.kind.value}: {exc}"[:300],
+                )
+                return None, meta
+            except StreamIncomplete as exc:
+                meta.update(status="failed", reason=f"stream_incomplete: {exc}"[:300])
+                return None, meta
+            raw = "".join(parts)
+            try:
+                result = parse(raw)
+            except disc_model.ModelOutputError as exc:
+                errors += [f"attempt {attempt + 1}: {e}" for e in exc.errors]
+                messages = [
+                    *messages,
+                    ChatMessage(role="assistant", content=(raw or "(empty)")[:8000]),
+                    ChatMessage(role="user", content=disc_model.repair_prompt(exc.errors)),
+                ]
+                continue
+            meta.update(status="completed", attempts=attempt + 1, errors=errors)
+            meta["decision_ids"] = list(dict.fromkeys(meta["decision_ids"]))
+            return result, meta
+        meta.update(status="invalid_output", reason="; ".join(errors)[:600], errors=errors)
+        meta["decision_ids"] = list(dict.fromkeys(meta["decision_ids"]))
+        return None, meta
+
+    async def understand(self, text: str, *, domain: str, mode: str, actor: str) -> dict[str, Any]:
+        frame = disc_semantics.understand(text)
+        assist: dict[str, Any] = {"status": "not_requested"}
+        if mode in ("model", "auto"):
+            extra, assist = await self._model_json(
+                "understanding",
+                disc_model.prompt("understanding", text=text, language=frame["language"]),
+                lambda raw: disc_model.parse_understanding(raw, text),
+                privacy="personal",
+                actor=actor,
+            )
+            if extra:
+                frame["model_additions"] = extra
+                frame["method"] = "rules+model"
+        return {
+            "frame": frame,
+            "draft_spec": disc_semantics.draft_spec(frame, domain=domain),
+            "model_assist": assist,
+        }
+
+    async def generate_model(
+        self, discovery_id: str, *, actor: str
+    ) -> tuple[DiscoveryProjectRow, builtins.list[str], dict[str, Any]]:
+        row = self.require(discovery_id)
+        state = row.state
+        res, meta = await self._model_json(
+            "hypotheses",
+            disc_model.prompt("hypotheses", state=state, language=row.language),
+            lambda raw: disc_model.parse_hypotheses(raw, state),
+            privacy=self._privacy(row),
+            actor=actor,
+        )
+        if res is None:
+            return row, [], meta
+        row = self.require(discovery_id)  # re-read: the model call took time
+        state = row.state
+        accepted = res["accepted"]  # citations stay valid: knowledge items are only appended
+        added = disc_project.add_model_hypotheses(
+            state,
+            accepted,
+            available=self.available(),
+            model={**meta, "decision_id": (meta.get("decision_ids") or [None])[-1]},
+            question=f"Model-proposed alternatives for: {state['spec']['objective'][:300]}",
+        )
+        meta["accepted"] = added
+        meta["rejected"] = res["rejected"]
+        state.setdefault("model_runs", []).append(
+            {
+                k: meta.get(k)
+                for k in (
+                    "task",
+                    "status",
+                    "provider",
+                    "model",
+                    "decision_ids",
+                    "accepted",
+                    "rejected",
+                    "attempts",
+                )
+            }
+            | {"at": self._clock().isoformat(), "actor": actor}
+        )
+        state["model_runs"] = state["model_runs"][-20:]
+        return self._save(row, state), added, meta
+
+    def causal(self, discovery_id: str, pair: builtins.list[str] | None = None) -> dict[str, Any]:
+        st = self.require(discovery_id).state
+        analysis = st.get("causal") or disc_causal.analyse(st)
+        if pair:
+            key = sorted(pair)[:2]
+            return {**analysis, "pairs": [p for p in analysis["pairs"] if p["pair"] == key]}
+        return analysis
+
+    async def causal_check(
+        self,
+        discovery_id: str,
+        factor: str,
+        outcome: str,
+        third: str,
+        *,
+        actor: str,
+        execution_id: str | None,
+    ) -> tuple[DiscoveryProjectRow, dict[str, Any]]:
+        """Is the factor–outcome association explained by a third variable? Three correlations
+        and the partial correlation, each a separate Guardian-checked tool call."""
+        if self.tools is None:
+            raise ToolError("unavailable", "the tool service is not configured", status=503)
+        async with self._lock:
+            row = self.require(discovery_id)
+            plan = disc_causal.confounding_steps(row.state["spec"], factor, outcome, third)
+            if plan["reason"]:
+                raise ToolError("not_executable", plan["reason"], status=422)
+            origin = {
+                "discovery_project": row.id,
+                "causal_check": [factor, outcome, third],
+                "research_id": row.research_id,
+            }
+            r: dict[str, float | None] = {}
+            records: dict[str, str] = {}
+            statuses: dict[str, str | None] = {}
+            for name, args in plan["correlations"].items():
+                rec = await self.tools.submit(
+                    "science.statistics", args, actor=actor, origin=origin, within=execution_id
+                )
+                records[name] = rec.id
+                out = (rec.result or {}).get("output") or {}
+                statuses[name] = (out.get("verification") or {}).get("status")
+                val = ((out.get("result") or {}).get("descriptive") or {}).get("pearson_r")
+                r[name] = float(val) if rec.status == "completed" and val is not None else None
+            partial = None
+            if all(v is not None for v in r.values()):
+                rec = await self.tools.submit(
+                    "science.evaluate_model",
+                    {
+                        "definitions": [
+                            {"name": "rpartial", "expression": plan["partial_expression"]}
+                        ],
+                        "cases": [{"id": "adj", "values": dict(r)}],
+                    },
+                    actor=actor,
+                    origin=origin,
+                    within=execution_id,
+                )
+                records["partial"] = rec.id
+                out = (rec.result or {}).get("output") or {}
+                statuses["partial"] = (out.get("verification") or {}).get("status")
+                cases = (out.get("result") or {}).get("cases") or []
+                val = (cases[0].get("values") or {}).get("rpartial") if cases else None
+                partial = float(val) if rec.status == "completed" and val is not None else None
+            verdict = (
+                disc_causal.interpret_confounding(r["rab"], partial, third)
+                if r["rab"] is not None
+                else {"outcome": "failed", "basis": "the factor–outcome correlation failed"}
+            )
+            state = row.state
+            check = {
+                "id": f"CC{len(state.get('causal_checks', [])) + 1}",
+                "pair": [factor, outcome],
+                "third": third,
+                "dataset": plan["dataset"],
+                "rows": plan["rows"],
+                "r": r,
+                "partial_r": partial,
+                "executions": records,
+                "verification": statuses,
+                **verdict,
+                "computational": True,
+                "note": "an adjustment for one measured variable; it cannot rule out unmeasured "
+                "confounders and never establishes causation",
+                "actor": actor,
+                "at": self._clock().isoformat(),
+            }
+            state.setdefault("causal_checks", []).append(check)
+            row = self._save(row, state)
+        return row, check
+
+    async def compare(
+        self,
+        discovery_id: str,
+        *,
+        group: str | None,
+        hypotheses: builtins.list[str] | None,
+        scan_models: bool,
+        actor: str,
+        execution_id: str | None,
+    ) -> dict[str, Any]:
+        row = self.require(discovery_id)
+        st = row.state
+        try:
+            out = (
+                disc_compete.compare_group(st, group)
+                if group
+                else disc_compete.compare(st, hypotheses or [])
+            )
+        except KeyError as exc:
+            raise ToolError("not_found", f"no group {group}", status=404) from exc
+        if not out["hypotheses"]:
+            raise ToolError("invalid_arguments", "no hypotheses to compare", status=422)
+        if scan_models:
+            out["model_discrimination"] = await self._scan_models(
+                row, out, actor=actor, execution_id=execution_id
+            )
+        return out
+
+    async def _scan_models(
+        self,
+        row: DiscoveryProjectRow,
+        cmp: dict[str, Any],
+        *,
+        actor: str,
+        execution_id: str | None,
+    ) -> dict[str, Any]:
+        if self.tools is None:
+            return {"status": "unavailable", "reason": "the tool service is not configured"}
+        st = row.state
+        ids = {h["id"] for h in cmp["hypotheses"]}
+        models = sorted(
+            {m for h in st["hypotheses"] if h["id"] in ids for m in h.get("models", [])}
+        )
+        spec = st["spec"]
+        kinds = {m["id"]: m["kind"] for m in spec.get("models", [])}
+        origin = {
+            "discovery_project": row.id,
+            "comparison": sorted(ids),
+            "research_id": row.research_id,
+        }
+        alg = [m for m in models if kinds.get(m) == "algebraic"]
+        ode = [m for m in models if kinds.get(m) == "ode"]
+        if len(alg) >= 2:
+            scan = disc_compete.model_discrimination(spec, alg)
+            if scan["reason"]:
+                return {"status": "not_executable", "reason": scan["reason"]}
+            rec = await self.tools.submit(
+                "science.evaluate_model",
+                scan["args"],
+                actor=actor,
+                origin=origin,
+                within=execution_id,
+            )
+            if rec.status != "completed":
+                return {"status": rec.status, "execution_id": rec.id, "error": rec.error}
+            res = ((rec.result or {}).get("output") or {}).get("result") or {}
+            return {
+                "status": "completed",
+                "method": "evaluate competing models over the recorded input range",
+                "execution_id": rec.id,
+                **disc_compete.interpret_discrimination(res, scan),
+                "note": COMPUTATION_NOTE,
+            }
+        if len(ode) >= 2:
+            from vector.discovery.investigate import Planner
+
+            planner = Planner(disc_project.spec_of(st), st["knowledge_map"], self.available())
+            trajectories: dict[str, dict[str, float]] = {}
+            execs = {}
+            target = None
+            for m in ode:
+                step = planner.model_fit({"model": m})[0]
+                if not step["executable"]:
+                    return {"status": "not_executable", "reason": f"{m}: {step['reason']}"}
+                rec = await self.tools.submit(
+                    step["tool"], step["args"], actor=actor, origin=origin, within=execution_id
+                )
+                execs[m] = rec.id
+                res = ((rec.result or {}).get("output") or {}).get("result") or {}
+                target = step.get("target")
+                ys = (res.get("states") or {}).get(target) or []
+                trajectories[m] = {
+                    repr(float(t)): float(y) for t, y in zip(res.get("t") or [], ys, strict=False)
+                }
+            tol = float(spec.get("tolerance", 0.05))
+            common = sorted(set.intersection(*(set(v) for v in trajectories.values())), key=float)
+            differ = []
+            for t in common:
+                vals = [trajectories[m][t] for m in ode]
+                scale = max(max(abs(v) for v in vals), 1e-12)
+                if (max(vals) - min(vals)) / scale > tol:
+                    differ.append({"t": float(t), "predictions": dict(zip(ode, vals, strict=True))})
+            return {
+                "status": "completed",
+                "method": "simulate competing ODE models over the recorded time points",
+                "executions": execs,
+                "target": target,
+                "differ_at": differ,
+                "distinguishable_within_range": bool(differ),
+                "basis": f"relative difference above {tol:g} at {len(differ)} of {len(common)} "
+                "time points",
+                "note": COMPUTATION_NOTE,
+            }
+        return {"status": "not_applicable", "reason": "fewer than two models of one kind"}
+
+    def refine(
+        self,
+        discovery_id: str,
+        hid: str,
+        *,
+        changes: dict[str, Any],
+        reason: str,
+        actor: str,
+        evidence: builtins.list[str] | None = None,
+    ) -> tuple[DiscoveryProjectRow, dict[str, Any], dict[str, Any]]:
+        row = self.require(discovery_id)
+        state = row.state
+        self._hypothesis(state, hid)
+        try:
+            new, t = disc_refine.refine(
+                state,
+                hid,
+                changes=changes,
+                reason=reason,
+                actor=actor,
+                at=self._clock().isoformat(),
+                evidence=evidence,
+            )
+        except disc_refine.RefinementError as exc:
+            raise ToolError(exc.code, exc.message, status=422) from exc
+        except lifecycle.TransitionRefused as exc:
+            raise ToolError(
+                exc.code,
+                exc.message,
+                status=403 if exc.code == "user_decision_required" else 409,
+            ) from exc
+        disc_project.replan(state, self.available(), only=[new["id"]])
+        return self._save(row, state, [t]), new, t
+
+    async def critique(
+        self,
+        discovery_id: str | None,
+        *,
+        hypotheses: builtins.list[str] | None,
+        claim: str | None,
+        mode: str,
+        actor: str,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        assist: dict[str, Any] = {"status": "not_requested"}
+        if discovery_id is None:
+            if not claim:
+                raise ToolError("invalid_arguments", "give a discovery_id or a claim", status=422)
+            return disc_critic.critique_text(claim), assist
+        row = self.require(discovery_id)
+        st = row.state
+        causal = st.get("causal") or disc_causal.analyse(st)
+        result = (
+            disc_critic.critique_text(claim, st, causal)
+            if claim
+            else disc_critic.critique(st, causal, targets=hypotheses)
+        )
+        if mode in ("model", "auto") and not claim:
+            extra, assist = await self._model_json(
+                "critique",
+                disc_model.prompt(
+                    "critique",
+                    state=st,
+                    language=row.language,
+                    extra={
+                        "rule_criticisms": [
+                            {k: c[k] for k in ("category", "target", "message")}
+                            for c in result["criticisms"][:30]
+                        ]
+                    },
+                ),
+                lambda raw: disc_model.parse_critique(raw, st),
+                privacy=self._privacy(row),
+                actor=actor,
+            )
+            if extra:
+                result = disc_critic.merge_model(result, extra)
+        record = {
+            "at": self._clock().isoformat(),
+            "actor": actor,
+            "scope": result.get("scope"),
+            "claim": (claim or "")[:500] or None,
+            "verdict": result["verdict"],
+            "counts": result["counts"],
+            "criticisms": result["criticisms"][:60],
+            "model_assist": {k: assist.get(k) for k in ("status", "provider", "model", "reason")},
+        }
+        row = self.require(discovery_id)
+        state = row.state
+        state["critiques"] = [*state.get("critiques", []), record][-10:]
+        self._save(row, state)
+        return result, assist
+
+    def lineage(self, discovery_id: str, hid: str) -> builtins.list[dict[str, Any]]:
+        st = self.require(discovery_id).state
+        self._hypothesis(st, hid)
+        return disc_refine.lineage(st, hid)
+
     # ---- memory -----------------------------------------------------------------------------
 
     def _memory(self) -> Any:
@@ -579,8 +1054,12 @@ class DiscoveryService:
         }
         privacy = strictest(*levels)
         open_h = [
-            f"{h['id']} [{h['status']}] {h['statement']}"
+            f"{h['id']} [{h['status']}"
+            + (", model-proposed, unverified" if h.get("origin") == "model" else "")
+            + (f", v{h['version']}" if h.get("version", 1) > 1 else "")
+            + f"] {h['statement']}"
             for h in st["hypotheses"]
+            # superseded and rejected versions stay in the project, never in memory
             if h["status"] in ("supported", "under_investigation", "inconclusive")
         ]
         rep = self._memory().observe_discovery(
@@ -724,6 +1203,7 @@ class GenerateOut(Out):
     groups: list[dict[str, Any]]
     hypotheses: list[dict[str, Any]]
     not_generated: list[dict[str, Any]]
+    model_assist: dict[str, Any] = Field(default_factory=dict)
     text: str
 
 
@@ -891,8 +1371,20 @@ async def _gaps(a: GapsArgs, ctx: ToolContext) -> GapsOut:
     )
 
 
-async def _generate(a: IdArgs, ctx: ToolContext) -> GenerateOut:
-    row, added = _svc(ctx).generate(a.discovery_id)
+class GenerateArgs(Args):
+    discovery_id: str = _ID
+    # rules: explicit templates; model: also ask a reasoning model through the Model Router
+    # (validated, labelled model proposals); auto: model when available, rules always
+    mode: Literal["rules", "model", "auto"] = "rules"
+
+
+async def _generate(a: GenerateArgs, ctx: ToolContext) -> GenerateOut:
+    svc = _svc(ctx)
+    row, added = svc.generate(a.discovery_id)
+    assist: dict[str, Any] = {"status": "not_requested"}
+    if a.mode in ("model", "auto"):
+        row, more, assist = await svc.generate_model(a.discovery_id, actor=ctx.actor)
+        added = [*added, *more]
     st = row.state
     hs = [h for h in st["hypotheses"] if not added or h["id"] in added]
     return GenerateOut(
@@ -907,9 +1399,12 @@ async def _generate(a: IdArgs, ctx: ToolContext) -> GenerateOut:
             for h in hs
         ][:60],
         not_generated=st["not_generated"],
+        model_assist={k: v for k, v in assist.items() if k != "errors"},
         text=(
             f"{len(added)} new hypothesis(es); {len(st['hypotheses'])} in "
-            f"{len(st['groups'])} competing group(s). " + NOT_A_DISCOVERY
+            f"{len(st['groups'])} competing group(s). Model assistance: "
+            f"{assist.get('status')}{' (' + str(assist.get('reason')) + ')' if assist.get('reason') else ''}. "  # noqa: E501
+            + NOT_A_DISCOVERY
         )[:3000],
     )
 
@@ -1055,6 +1550,369 @@ async def _report(a: ReportArgs, ctx: ToolContext) -> ReportOut:
     )
 
 
+# ---- Day 18 tools -------------------------------------------------------------------------------
+
+_MODE = Literal["rules", "model", "auto"]
+_VAR = Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,23}$")
+
+
+class UnderstandArgs(Args):
+    text: str = Field(min_length=1, max_length=20_000)
+    domain: Literal[
+        "physics",
+        "chemistry",
+        "biology",
+        "earth_science",
+        "mathematics",
+        "engineering",
+        "materials",
+        "software",
+        "data",
+        "other",
+    ] = "other"
+    mode: _MODE = "rules"
+
+
+class UnderstandOut(Out):
+    frame: dict[str, Any]
+    draft_spec: dict[str, Any]
+    model_assist: dict[str, Any]
+    text: str
+
+
+class CausalArgs(Args):
+    discovery_id: str = _ID
+    pair: list[str] | None = Field(default=None, min_length=2, max_length=2)
+
+
+class CausalOut(Out):
+    discovery_id: str
+    analysis: dict[str, Any]
+    text: str
+
+
+class CausalCheckArgs(Args):
+    discovery_id: str = _ID
+    factor: str = _VAR
+    outcome: str = _VAR
+    third: str = _VAR
+
+
+class CausalCheckOut(Out):
+    discovery_id: str
+    check: dict[str, Any]
+    text: str
+
+
+class CompareArgs(Args):
+    discovery_id: str = _ID
+    group: str | None = Field(default=None, pattern=r"^HG[0-9]{1,3}$")
+    hypotheses: list[str] | None = Field(default=None, min_length=2, max_length=12)
+    scan_models: bool = False
+
+
+class CompareOut(Out):
+    discovery_id: str
+    comparison: dict[str, Any]
+    text: str
+
+
+class RefineArgs(Args):
+    discovery_id: str = _ID
+    hypothesis: str = _HID
+    reason: str = Field(min_length=3, max_length=2000)
+    statement: str | None = Field(default=None, min_length=8, max_length=1000)
+    conditions: str | None = Field(default=None, max_length=300)
+    assumptions: list[str] | None = Field(default=None, max_length=12)
+    evidence: list[str] = Field(default_factory=list, max_length=20)
+
+
+class RefineOut(Out):
+    discovery_id: str
+    superseded: str
+    hypothesis: dict[str, Any]
+    transition: dict[str, Any]
+    text: str
+
+
+class CritiqueArgs(Args):
+    discovery_id: str | None = Field(default=None, max_length=64)
+    hypotheses: list[str] | None = Field(default=None, max_length=30)
+    claim: str | None = Field(default=None, min_length=1, max_length=20_000)
+    mode: _MODE = "rules"
+
+
+class CritiqueOut(Out):
+    discovery_id: str | None
+    critique: dict[str, Any]
+    model_assist: dict[str, Any]
+    text: str
+
+
+def _plain_sources(args: Any, out: Any) -> tuple[str, str, str | None, list[str]]:
+    ref = getattr(out, "discovery_id", None) or "text"
+    return ("tool", f"discovery:{ref}", None, [getattr(out, "text", "")])
+
+
+async def _understand(a: UnderstandArgs, ctx: ToolContext) -> UnderstandOut:
+    res = await _svc(ctx).understand(a.text, domain=a.domain, mode=a.mode, actor=ctx.actor)
+    f = res["frame"]
+    rels = "; ".join(
+        f"{r['source_label']} → {r['target_label']} ({r['direction']}, {r['claim_type']}, "
+        f"{r['asserted_as']})"
+        for r in f["relationships"][:8]
+    )
+    return UnderstandOut(
+        frame=_bounded(f, 120_000),
+        draft_spec=res["draft_spec"],
+        model_assist={k: v for k, v in res["model_assist"].items() if k != "errors"},
+        text=(
+            f"Understanding ({f['language']}, {f['method']}): objective type "
+            f"{f['objective_type']}; {len(f['variables'])} variable(s); relationships: "
+            f"{rels or 'none'}; {len(f['ambiguities'])} ambiguity(ies); missing: "
+            + ", ".join(m["kind"] for m in f["missing_information"][:8])
+            + ". The draft is not run; its statements are assumptions until classified."
+        )[:3000],
+    )
+
+
+async def _causal(a: CausalArgs, ctx: ToolContext) -> CausalOut:
+    an = _svc(ctx).causal(a.discovery_id, list(a.pair) if a.pair else None)
+    lines = [
+        f"{p['pair'][0]}–{p['pair'][1]}: {p['causal_status']} (causal reading "
+        f"{'allowed in scope' if p['causal_claim_allowed'] else 'not allowed'}; confounders: "
+        f"{', '.join(c['variable'] for c in p['potential_confounders'][:4]) or 'none recorded'})"
+        for p in an["pairs"][:12]
+    ]
+    return CausalOut(
+        discovery_id=a.discovery_id,
+        analysis=_bounded(an),
+        text=(
+            "\n".join(lines) + f"\n{len(an['warnings'])} causal-overreach warning(s). " + an["note"]
+        )[:3000],
+    )
+
+
+async def _causal_check(a: CausalCheckArgs, ctx: ToolContext) -> CausalCheckOut:
+    row, c = await _svc(ctx).causal_check(
+        a.discovery_id,
+        a.factor,
+        a.outcome,
+        a.third,
+        actor=ctx.actor,
+        execution_id=ctx.execution_id or None,
+    )
+    return CausalCheckOut(
+        discovery_id=row.id,
+        check=c,
+        text=f"{c['id']} {a.factor}–{a.outcome} adjusted for {a.third}: {c['outcome']} "
+        f"({c['basis']}). {c['note']}"[:3000],
+    )
+
+
+async def _compare(a: CompareArgs, ctx: ToolContext) -> CompareOut:
+    if not a.group and not a.hypotheses:
+        raise ToolError("invalid_arguments", "give a group or two or more hypotheses", status=422)
+    cmp = await _svc(ctx).compare(
+        a.discovery_id,
+        group=a.group,
+        hypotheses=list(a.hypotheses or []) or None,
+        scan_models=a.scan_models,
+        actor=ctx.actor,
+        execution_id=ctx.execution_id or None,
+    )
+    disc = [p for p in cmp["pairs"] if p["distinguishable"]]
+    return CompareOut(
+        discovery_id=a.discovery_id,
+        comparison=_bounded(cmp),
+        text=(
+            f"Compared {len(cmp['hypotheses'])} hypothesis(es): {len(disc)} pair(s) with "
+            f"discriminating predictions, {len(cmp['undistinguishable_pairs'])} not "
+            f"distinguishable with the recorded predictions; {len(cmp['recommended_tests'])} "
+            "discriminating test(s) designed"
+            + (
+                f"; model scan: {cmp['model_discrimination'].get('status')}"
+                if "model_discrimination" in cmp
+                else ""
+            )
+            + ". Nothing is resolved by comparison."
+        )[:3000],
+    )
+
+
+async def _refine(a: RefineArgs, ctx: ToolContext) -> RefineOut:
+    changes = {
+        k: v
+        for k, v in (
+            ("statement", a.statement),
+            ("conditions", a.conditions),
+            ("assumptions", list(a.assumptions) if a.assumptions is not None else None),
+        )
+        if v is not None
+    }
+    row, new, t = _svc(ctx).refine(
+        a.discovery_id,
+        a.hypothesis,
+        changes=changes,
+        reason=a.reason,
+        actor=ctx.actor,
+        evidence=list(a.evidence),
+    )
+    return RefineOut(
+        discovery_id=row.id,
+        superseded=a.hypothesis,
+        hypothesis={
+            k: new.get(k)
+            for k in (
+                "id",
+                "statement",
+                "status",
+                "version",
+                "refines",
+                "lineage",
+                "refinement",
+                "conditions",
+            )
+        },
+        transition=t,
+        text=f"{a.hypothesis} superseded by {new['id']} (version {new['version']}, proposed): "
+        f"{a.reason[:300]}",
+    )
+
+
+async def _critique(a: CritiqueArgs, ctx: ToolContext) -> CritiqueOut:
+    res, assist = await _svc(ctx).critique(
+        a.discovery_id,
+        hypotheses=list(a.hypotheses) if a.hypotheses else None,
+        claim=a.claim,
+        mode=a.mode,
+        actor=ctx.actor,
+    )
+    top = "\n".join(
+        f"{c['id']} [{c['severity']}, {c['category']}] {c['target']}: {c['message'][:200]}"
+        for c in res["criticisms"][:12]
+    )
+    return CritiqueOut(
+        discovery_id=a.discovery_id,
+        critique=_bounded(res),
+        model_assist={k: v for k, v in assist.items() if k != "errors"},
+        text=(f"Critique: {res['verdict']} ({res['counts']}).\n{top}\n{res['note']}")[:3000],
+    )
+
+
+def reasoning_tools() -> list[Tool]:
+    defs: list[tuple[str, str, str, type[Args], type[Out], Handler, str, float, str]] = [
+        (
+            UNDERSTAND,
+            "Discovery Understand",
+            "Understand an English or Arabic scientific problem description: objective and its "
+            "type, variables and roles, relationships (direction; causal vs associational; "
+            "observation, question or supposition), measurements, constraints, ambiguities and "
+            "missing information, each grounded in its sentence; plus a draft specification "
+            "(statements as assumptions, never as established). Optional model assistance "
+            "(grounding-checked).",
+            UnderstandArgs,
+            UnderstandOut,
+            _understand,
+            "none",
+            150.0,
+            "partial",
+        ),
+        (
+            CAUSAL_ANALYSIS,
+            "Discovery Causal Analysis",
+            "Causal status of each variable pair (association only, with mechanism, "
+            "interventional support, contested), explicit causal assumptions with their status, "
+            "potential confounders, alternative explanations and causal-overreach warnings. "
+            "Correlation alone never yields a causal reading.",
+            CausalArgs,
+            CausalOut,
+            _causal,
+            "none",
+            30.0,
+            "implemented",
+        ),
+        (
+            CAUSAL_CHECK,
+            "Discovery Causal Check",
+            "Check whether a measured third variable explains a factor–outcome association: "
+            "three correlations and the partial correlation, each a separate Guardian-checked "
+            "computation. Never establishes causation.",
+            CausalCheckArgs,
+            CausalCheckOut,
+            _causal_check,
+            "compute",
+            120.0,
+            "implemented",
+        ),
+        (
+            COMPARE,
+            "Discovery Compare Hypotheses",
+            "Compare competing hypotheses: explanatory coverage, consistency, evidence balance "
+            "(computational vs empirical), discriminating and shared predictions, and "
+            "discriminating tests with outcome tables; optionally scan competing models through "
+            "science.evaluate_model or science.simulate_ode to find where they differ.",
+            CompareArgs,
+            CompareOut,
+            _compare,
+            "compute",
+            180.0,
+            "implemented",
+        ),
+        (
+            REFINE,
+            "Discovery Refine Hypothesis",
+            "Refine a hypothesis: a new version (new id) with the change, the reason and the "
+            "evidence recorded; the old version is superseded, never deleted. Superseding a "
+            "rejected or confirmed hypothesis needs the user.",
+            RefineArgs,
+            RefineOut,
+            _refine,
+            "compute",
+            30.0,
+            "implemented",
+        ),
+        (
+            CRITIQUE,
+            "Discovery Critique",
+            "Scientific Critic: structured criticism of a project's hypotheses or of a free-text "
+            "conclusion (unsupported conclusions, overconfidence, unsupported assumptions, logical "
+            "errors, causal overreach, alternative explanations, missing evidence, scope, novelty "
+            "claims, unverified numbers). Optional model criticisms, validated and labelled.",
+            CritiqueArgs,
+            CritiqueOut,
+            _critique,
+            "compute",
+            150.0,
+            "implemented",
+        ),
+    ]
+    tools = []
+    for tid, name, desc, a_model, o_model, handler, side, timeout, status in defs:
+        d = define(
+            id=tid,
+            name=name,
+            description=desc,
+            category="discovery",
+            input_model=a_model,
+            output_model=o_model,
+            capabilities=(CAPABILITY,),
+            risk=0,
+            side_effect=side,
+            status=status,
+            note="Rule-based extraction; a model may add grounded elements (tested with mock "
+            "providers only)."
+            if tid == UNDERSTAND
+            else "",
+            timeout_s=timeout,
+            limits=Limits(max_input_bytes=200_000, max_output_bytes=400_000),
+            idempotent=side == "none",
+            documentation=desc + _DOC,
+        )
+        tools.append(Tool(d, a_model, o_model, handler, _scopes(tid), _plain_sources, _health))
+    return tools
+
+
 _DOC = (
     " Requires only the capability discovery.analysis (R0). No code, paths, URLs or commands "
     "are accepted (a programming path in the specification is inspected only through "
@@ -1105,7 +1963,7 @@ def discovery_tools() -> list[Tool]:
             "Discovery Hypotheses",
             "Generate competing hypotheses for gaps "
             "that have none (rules; existing hypotheses keep their ids and status).",
-            IdArgs,
+            GenerateArgs,
             GenerateOut,
             _generate,
             "compute",
@@ -1190,7 +2048,7 @@ def discovery_tools() -> list[Tool]:
             30.0,
         ),
     ]
-    tools = []
+    tools: list[Tool] = []
     for tid, name, desc, a_model, o_model, handler, side, timeout in defs:
         d = define(
             id=tid,
@@ -1203,9 +2061,11 @@ def discovery_tools() -> list[Tool]:
             risk=0,
             side_effect=side,
             status="partial" if tid in (START, GENERATE_HYPOTHESES, INVESTIGATE) else "implemented",
-            note="Rule-based gap, contradiction and hypothesis generation; no model-based "
-            "reasoning in V0."
-            if tid in (START, GENERATE_HYPOTHESES)
+            note="Rule-based gap, contradiction and hypothesis generation; optional "
+            "model-proposed hypotheses (validated, labelled, tested with mock providers only)."
+            if tid == GENERATE_HYPOTHESES
+            else "Rule-based gap, contradiction and hypothesis generation."
+            if tid == START
             else "Computational steps only; literature, measurements and experiments are not run."
             if tid == INVESTIGATE
             else "",
@@ -1215,4 +2075,4 @@ def discovery_tools() -> list[Tool]:
             documentation=desc + _DOC,
         )
         tools.append(Tool(d, a_model, o_model, handler, _scopes(tid), _sources, _health))
-    return tools
+    return [*tools, *reasoning_tools()]

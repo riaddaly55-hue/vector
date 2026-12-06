@@ -1,5 +1,9 @@
 """Discovery reports: the project state as traceable sections (``discovery.report.v0``).
 
+Day 18 adds a ``scientific_reasoning`` section: causal status per variable pair (with what
+the design allows and the confounders not excluded), causal checks, model-proposed hypotheses
+(labelled), the refinement history with superseded versions, and the latest critique.
+
 Every entry says what it is: a recorded fact (with its epistemic kind and provenance), a
 computed result (with tool record ids and verification status), a hypothesis (with its
 lifecycle status) or a suggestion. Only hypotheses whose recorded status is ``supported`` or
@@ -26,6 +30,7 @@ SECTIONS = (
     "contradictions",
     "remaining_uncertainties",
     "recommended_next_investigations",
+    "scientific_reasoning",
     "conclusions_and_limitations",
 )
 TITLES = {
@@ -42,6 +47,7 @@ TITLES = {
         "contradictions": "Contradictions",
         "remaining_uncertainties": "Remaining uncertainties",
         "recommended_next_investigations": "Recommended next investigations",
+        "scientific_reasoning": "Scientific reasoning: causality, revisions and critique",
         "conclusions_and_limitations": "Conclusions and limitations",
     },
     "ar": {
@@ -57,6 +63,7 @@ TITLES = {
         "contradictions": "التناقضات",
         "remaining_uncertainties": "أوجه عدم اليقين المتبقية",
         "recommended_next_investigations": "التحقيقات المقترحة التالية",
+        "scientific_reasoning": "الاستدلال العلمي: السببية والمراجعات والنقد",
         "conclusions_and_limitations": "الاستنتاجات والقيود",
     },
 }
@@ -67,6 +74,12 @@ LABELS = {
         "hypothesis": "hypothesis",
         "suggestion": "suggestion",
         "verified": "verified within scope",
+        "model": "model-proposed, unverified",
+        "superseded": "superseded",
+        "causal_allowed": "causal claim supported by the design",
+        "causal_not_allowed": "no causal claim (association at most)",
+        "critique": "critique",
+        "refined": "refined",
     },
     "ar": {
         "fact": "مسجَّل",
@@ -74,6 +87,12 @@ LABELS = {
         "hypothesis": "فرضية",
         "suggestion": "اقتراح",
         "verified": "مؤكد ضمن النطاق",
+        "model": "مقترح من نموذج، غير متحقق منه",
+        "superseded": "مستبدَلة",
+        "causal_allowed": "ادعاء سببي يدعمه التصميم",
+        "causal_not_allowed": "لا ادعاء سببي (ارتباط على الأكثر)",
+        "critique": "نقد",
+        "refined": "مُنقَّحة",
     },
 }
 
@@ -160,7 +179,10 @@ def build(state: dict[str, Any], *, project_id: str, generated_at: str) -> dict[
                         "id": h["id"],
                         "statement": h["statement"],
                         "status": h["status"],
-                        "label": "hypothesis",
+                        "label": "model" if h.get("origin") == "model" else "hypothesis",
+                        "origin": h.get("origin", "rules"),
+                        "version": h.get("version", 1),
+                        "superseded_by": h.get("superseded_by"),
                         "supporting": h["supporting"],
                         "conflicting": h["conflicting"],
                         "predictions": [p["statement"] for p in h["predictions"]],
@@ -237,6 +259,72 @@ def build(state: dict[str, Any], *, project_id: str, generated_at: str) -> dict[
             if len(nxt) >= 25:
                 break
     s["recommended_next_investigations"] = nxt
+    causal = state.get("causal") or {}
+    crit = (state.get("critiques") or [None])[-1]
+    s["scientific_reasoning"] = {
+        "causal_note": causal.get("note"),
+        "causal_pairs": [
+            {
+                "pair": p["pair"],
+                "causal_status": p["causal_status"],
+                "causal_claim_allowed": p["causal_claim_allowed"],
+                "basis": p["basis"],
+                "designs": {k: v for k, v in p["designs"].items() if v},
+                "potential_confounders": [c["variable"] for c in p["potential_confounders"]][:8],
+                "unchecked_assumptions": [
+                    a["id"] for a in p["assumptions"] if a["status"] != "addressed"
+                ],
+            }
+            for p in causal.get("pairs", [])[:30]
+        ],
+        "causal_warnings": causal.get("warnings", [])[:20],
+        "causal_checks": [
+            {
+                k: c.get(k)
+                for k in ("id", "pair", "third", "outcome", "basis", "r", "partial_r", "note")
+            }
+            for c in state.get("causal_checks", [])[-10:]
+        ],
+        "model_hypotheses": [
+            {
+                "id": h["id"],
+                "statement": h["statement"],
+                "status": h["status"],
+                "label": "model",
+                "rationale": h.get("rationale"),
+                "uncertainty": h.get("uncertainty"),
+                "provenance": h.get("provenance"),
+            }
+            for h in hyps
+            if h.get("origin") == "model"
+        ][:20],
+        "model_runs": [
+            {k: r.get(k) for k in ("task", "status", "provider", "model", "accepted", "at")}
+            for r in state.get("model_runs", [])[-5:]
+        ],
+        "refinements": [
+            {k: r[k] for k in ("from", "to", "version", "reason", "evidence", "actor", "at")}
+            | {"changed": sorted(r["changes"])}
+            for r in state.get("refinements", [])[-20:]
+        ],
+        "superseded": [
+            {"id": h["id"], "statement": h["statement"], "superseded_by": h.get("superseded_by")}
+            for h in hyps
+            if h["status"] == "superseded"
+        ],
+        "refinement_proposals": state.get("refinement_proposals", [])[:10],
+        "critique": None
+        if crit is None
+        else {
+            "at": crit["at"],
+            "verdict": crit["verdict"],
+            "counts": crit["counts"],
+            "criticisms": [
+                {k: c.get(k) for k in ("id", "category", "severity", "target", "message", "origin")}
+                for c in crit["criticisms"][:15]
+            ],
+        },
+    }
     concluded = [h for h in hyps if h["status"] in ("supported", "confirmed_in_scope")]
     hist = state["history"]
     s["conclusions_and_limitations"] = {
@@ -283,6 +371,7 @@ def build(state: dict[str, Any], *, project_id: str, generated_at: str) -> dict[
                 "inconclusive",
                 "rejected",
                 "confirmed_in_scope",
+                "superseded",
             )
         },
         "limitations": [
@@ -368,6 +457,38 @@ def markdown(rep: dict[str, Any], limit: int = 60_000) -> str:
             f"- [{lab['suggestion']}] {n['hypothesis']} {n['step']}: {n['purpose']} "
             f"({n['tool'] or n['method']})"
         )
+    head("scientific_reasoning")
+    sr = s.get("scientific_reasoning") or {}
+    if sr.get("causal_note"):
+        out.append(f"_{sr['causal_note']}_")
+    for p in sr.get("causal_pairs", []):
+        tag = lab["causal_allowed"] if p["causal_claim_allowed"] else lab["causal_not_allowed"]
+        conf = ", ".join(p["potential_confounders"])
+        out.append(
+            f"- {' – '.join(p['pair'])}: {p['causal_status']} [{tag}]"
+            + (f"; not excluded: {conf}" if conf else "")
+        )
+    for w in sr.get("causal_warnings", []):
+        out.append(f"- ⚠ {w['source']}: {w['issue']} ({w['causal_status']})")
+    for cc in sr.get("causal_checks", []):
+        out.append(
+            f"- [{lab['computed']}] {cc['id']} {' – '.join(cc['pair'] or [])} | {cc['third']}: "
+            f"{cc['outcome']} — {cc['basis']}"
+        )
+    for h in sr.get("model_hypotheses", []):
+        out.append(f"- [{lab['model']}: {h['status']}] {h['id']}: {h['statement']}")
+    for r in sr.get("refinements", []):
+        out.append(
+            f"- [{lab['refined']}] {r['from']} → {r['to']} (v{r['version']}): {r['reason']}"
+            f" ({', '.join(r['changed'])})"
+        )
+    for h in sr.get("superseded", []):
+        out.append(f"- [{lab['superseded']}] {h['id']} → {h['superseded_by']}: {h['statement']}")
+    cr = sr.get("critique")
+    if cr:
+        out.append(f"- [{lab['critique']}] {cr['verdict']}")
+        for c0 in cr["criticisms"]:
+            out.append(f"  - {c0['id']} [{c0['category']}, {c0['severity']}] {c0['message']}")
     head("conclusions_and_limitations")
     c = s["conclusions_and_limitations"]
     out.append(c["statement"])
