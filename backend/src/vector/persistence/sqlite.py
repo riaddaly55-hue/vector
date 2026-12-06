@@ -41,6 +41,8 @@ from vector.persistence.models import (
     BudgetReservation,
     Change,
     ComputationRow,
+    ConceptProjectRow,
+    ConceptTransitionRow,
     ContentTaintRow,
     Conversation,
     CoreTaskEvent,
@@ -2057,6 +2059,53 @@ class SqliteDiscovery(SqliteResearch):
         )
 
 
+class SqliteConcepts(SqliteResearch):
+    """Concept projects and their append-only lifecycle log (Day 19)."""
+
+    _JSON = frozenset({"state", "record"})
+    _BOOL = frozenset()
+
+    def insert_project(self, row: ConceptProjectRow) -> None:
+        self._insert("concept_project", row)
+
+    def update_project(self, row: ConceptProjectRow, *, expected_version: int) -> bool:
+        data = row.model_dump()
+        ident = data.pop("id")
+        sets = ", ".join(f"{k} = ?" for k in data)
+        cur = self.c.execute(
+            f"UPDATE concept_project SET {sets} WHERE id = ? AND version = ?",  # noqa: S608
+            (*(_encode(v) for v in data.values()), ident, expected_version),
+        )
+        return cur.rowcount == 1
+
+    def get_project(self, concept_id: str) -> ConceptProjectRow | None:
+        rows = self._all(
+            ConceptProjectRow, "SELECT * FROM concept_project WHERE id = ?", (concept_id,)
+        )
+        return rows[0] if rows else None
+
+    def projects(self, *, limit: int = 50, offset: int = 0) -> Sequence[ConceptProjectRow]:
+        return self._all(
+            ConceptProjectRow,
+            "SELECT * FROM concept_project ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+
+    def delete_project(self, concept_id: str) -> bool:
+        cur = self.c.execute("DELETE FROM concept_project WHERE id = ?", (concept_id,))
+        return cur.rowcount == 1
+
+    def insert_transition(self, row: ConceptTransitionRow) -> None:
+        self._insert("concept_transition", row)
+
+    def transitions(self, concept_id: str) -> Sequence[ConceptTransitionRow]:
+        return self._all(
+            ConceptTransitionRow,
+            "SELECT * FROM concept_transition WHERE concept_id = ? ORDER BY created_at, id",
+            (concept_id,),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -2079,6 +2128,7 @@ class SqliteUnitOfWork:
     engineering: SqliteEngineering = field(init=False)
     programming: SqliteProgramming = field(init=False)
     discovery: SqliteDiscovery = field(init=False)
+    concepts: SqliteConcepts = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -2092,6 +2142,7 @@ class SqliteUnitOfWork:
         self.engineering = SqliteEngineering(self.conn)
         self.programming = SqliteProgramming(self.conn)
         self.discovery = SqliteDiscovery(self.conn)
+        self.concepts = SqliteConcepts(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

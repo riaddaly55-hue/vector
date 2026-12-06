@@ -124,8 +124,9 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     AgentDefinition(
         id="scientific",
         # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14);
-        # 0.5.0: discovery projects (Day 17); 0.6.0: reasoning tools (Day 18)
-        version="0.6.0",
+        # 0.5.0: discovery projects (Day 17); 0.6.0: reasoning tools (Day 18);
+        # 0.7.0: concept investigations (Day 19)
+        version="0.7.0",
         tools=(
             "web.read",
             "document.extract",
@@ -151,6 +152,11 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "discovery.compare_hypotheses",
             "discovery.refine_hypothesis",
             "discovery.critique",
+            # Day 19: concept investigations (assessment and reading; creation is proposed by
+            # the engineering agent so one request opens one project)
+            "concepts.assess",
+            "concepts.inspect",
+            "concepts.report",
         ),
         name="Scientific Agent",
         description="Scientific problem analysis, theoretical interpretation, hypotheses.",
@@ -175,6 +181,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "discovery_projects": "partial",
             "causal_reasoning": "partial",
             "hypothesis_competition": "partial",
+            "concept_assessment": "partial",
         },
         status="partial",
         status_note=_NOTE + "No scientific competence is claimed without model evaluation.",
@@ -224,13 +231,21 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="engineering",
-        version="0.3.0",  # 0.3.0: engineering analysis tools (Day 15)
+        # 0.3.0: engineering analysis tools (Day 15); 0.4.0: concept investigations (Day 19)
+        version="0.4.0",
         tools=(
             "file.read",
             "document.extract",
             "engineering.analyze",
             "engineering.inspect",
             "engineering.verify",
+            "concepts.create",
+            "concepts.decompose",
+            "concepts.generate_architectures",
+            "concepts.evaluate",
+            "concepts.plan_prototype",
+            "concepts.inspect",
+            "concepts.report",
         ),
         name="Engineering Agent",
         description="Requirements analysis, technical constraints, design evaluation.",
@@ -252,6 +267,7 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
             "technical_constraints": "partial",
             "design_evaluation": "partial",
             "engineering_analysis": "partial",
+            "concept_investigation": "partial",
         },
         status="partial",
         status_note=_NOTE + "Recognised requests for a built-in template (EN/AR rules) are "

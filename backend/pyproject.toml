@@ -90,6 +90,7 @@ layers = [
     "vector.research",
     "vector.agents",
     "vector.tools",
+    "vector.concepts",
     "vector.discovery",
     "vector.programming",
     "vector.engineering",
@@ -273,6 +274,19 @@ forbidden_modules = [
     "vector.reasoning", "vector.planning", "vector.agents", "vector.tools", "vector.research",
     "vector.core", "vector.api", "vector.cli", "vector.scientific", "vector.simulation",
     "vector.engineering", "vector.programming", "vector.memory.service",
+    "fastapi", "uvicorn", "httpx", "subprocess", "socket", "urllib", "http", "os", "shutil",
+    "importlib", "multiprocessing", "ctypes", "pickle", "runpy", "code", "codeop",
+]
+
+[[tool.importlinter.contracts]]
+name = "Concepts is a pure library: it runs no code or tool itself and reaches no Guardian, storage, web or other engine"
+type = "forbidden"
+source_modules = ["vector.concepts"]
+forbidden_modules = [
+    "vector.guardian", "vector.persistence", "vector.router", "vector.providers",
+    "vector.reasoning", "vector.planning", "vector.agents", "vector.tools", "vector.research",
+    "vector.core", "vector.api", "vector.cli", "vector.scientific", "vector.simulation",
+    "vector.engineering", "vector.programming", "vector.memory.service", "vector.discovery",
     "fastapi", "uvicorn", "httpx", "subprocess", "socket", "urllib", "http", "os", "shutil",
     "importlib", "multiprocessing", "ctypes", "pickle", "runpy", "code", "codeop",
 ]

@@ -10,7 +10,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 ToolCategory = Literal[
-    "file", "web", "document", "math", "science", "engineering", "programming", "discovery"
+    "file",
+    "web",
+    "document",
+    "math",
+    "science",
+    "engineering",
+    "programming",
+    "discovery",
+    "concepts",
 ]
 SideEffect = Literal["none", "local_write", "network_read", "compute"]
 ImplStatus = Literal["implemented", "partial", "planned"]

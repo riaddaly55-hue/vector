@@ -21,7 +21,10 @@ Deterministic proposal rules (only tools offered in the assignment context and a
 * a discovery request (EN/AR: hypotheses, knowledge gaps, open questions, competing
   explanations...) -> ``discovery.start`` with a drafted specification that holds the
   objective (and the question) only: facts, evidence and assumptions are never inferred from
-  the wording. The project's hypotheses are proposals, never findings.
+  the wording. The project's hypotheses are proposals, never findings;
+* a concept request to the engineering agent (EN/AR: invent, a device that, design a
+  machine...) -> ``concepts.create`` with the objective as the idea text: the intake keeps
+  stated and inferred elements apart and invents no values.
 
 A computation result comes back as a ``computed`` finding that states the verification
 status of its record; it is never presented as more verified than that.
@@ -33,6 +36,7 @@ import re
 from typing import Any
 
 from vector.agents.protocol import AgentResult, Assignment, Evidence, Finding, Proposal
+from vector.concepts.intake import is_concept_request
 from vector.discovery import NOT_A_DISCOVERY
 from vector.discovery.causal import CAUSAL_WORDS
 from vector.discovery.critic import CERTAINTY, NOVELTY
@@ -95,6 +99,21 @@ def propose_tools(a: Assignment) -> list[Proposal]:
                 tool_id="discovery.start",
                 arguments={"spec": draft_spec(a.objective)},
                 requires_permission="discovery.analysis",
+            )
+        )
+    if (
+        a.agent_id == "engineering"
+        and "concepts.create" in tools
+        and is_concept_request(a.objective)
+    ):
+        out.append(
+            Proposal(
+                description="Structure the idea as a concept investigation (requirements, "
+                "unknowns, principles, candidate architectures); an investigation, not an "
+                "invention",
+                tool_id="concepts.create",
+                arguments={"text": a.objective[:20_000]},
+                requires_permission="concepts.analysis",
             )
         )
     if "discovery.critique" in tools:
@@ -200,7 +219,15 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         eng = t.get("engineering") or {}
         prog = t.get("programming") or {}
         disc = t.get("discovery") or {}
-        if status == "completed" and disc:
+        conc = t.get("concept") or {}
+        if status == "completed" and conc:
+            computed = True
+            statement = (
+                f"Concept project {conc.get('concept_id')} with {t.get('tool_id')} (state "
+                f"{conc.get('status')}; classification {conc.get('classification')}; "
+                "verification: not_a_demonstration): " + excerpt
+            )
+        elif status == "completed" and disc:
             computed = True
             statement = (
                 f"Discovery project {disc.get('discovery_id')} with {t.get('tool_id')} "
@@ -269,7 +296,9 @@ def with_tools(result: AgentResult, a: Assignment) -> AgentResult:
         )
         if status == "completed":
             outputs.setdefault(target, []).append(fid)
-        if status == "completed" and disc:
+        if status == "completed" and conc:
+            uncertainties.append(f"concept project {conc.get('concept_id')}: {conc.get('note')}")
+        elif status == "completed" and disc:
             uncertainties.append(
                 f"discovery project {disc.get('discovery_id')}: " + NOT_A_DISCOVERY
             )

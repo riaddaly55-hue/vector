@@ -23,6 +23,7 @@ from starlette.websockets import WebSocketDisconnect
 from vector import __version__
 from vector.api import agents as agent_routes
 from vector.api import chat as chat_routes
+from vector.api import concepts as concept_routes
 from vector.api import data
 from vector.api import discovery as discovery_routes
 from vector.api import engineering as engineering_routes
@@ -71,6 +72,7 @@ from vector.scientific import ComputeEngine, WorkerExecutor
 from vector.scientific import profile as compute_profile
 from vector.tools import (
     ComputeService,
+    ConceptService,
     DiscoveryService,
     EngineeringService,
     NetPolicy,
@@ -252,6 +254,7 @@ def build_tools(
     engineering = EngineeringService(db)
     programming = ProgrammingService(db)
     discovery = DiscoveryService(db, router=router)
+    concepts = ConceptService(db)
     service = ToolService(
         db,
         registry,
@@ -266,10 +269,12 @@ def build_tools(
             engineering=engineering,
             programming=programming,
             discovery=discovery,
+            concepts=concepts,
         ),
     )
     engineering.tools = service
     discovery.tools = service
+    concepts.tools = service
     return service
 
 
@@ -515,6 +520,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(engineering_routes.build_router(API, [Depends(require_token)]))
     app.include_router(programming_routes.build_router(API, [Depends(require_token)]))
     app.include_router(discovery_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(concept_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
 

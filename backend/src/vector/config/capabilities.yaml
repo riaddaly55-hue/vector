@@ -273,9 +273,10 @@ capabilities:
     extraction, constraints and missing information, candidates, calculations and simulations
     as Guardian-gated tool calls, justified comparison, verification, traceable reports, memory
     references and a research report section, for four textbook templates plus declared
-    algebraic/ODE models; ENG-05 honoured (feasibility never established). Deferred - invention
-    and concept-realization pipelines (ENG-02), invention domains (ENG-03), CAD, circuits, BOM
-    and manufacturing outputs (ENG-04). Not measured on the reference device.
+    algebraic/ODE models; ENG-05 honoured (feasibility never established). Day 19 started the
+    concept-realization pipeline (ENG-02) as a separate capability (concepts.engine). Deferred -
+    invention domains (ENG-03), CAD, circuits, BOM and manufacturing outputs (ENG-04). Not
+    measured on the reference device.
 - id: programming.intelligence
   name: Programming intelligence
   phase: 12
@@ -313,6 +314,26 @@ capabilities:
     and never promoted (tested with mock providers only). Deferred - automated literature
     review, cross-project knowledge graph, experiment execution, general language
     understanding. Not measured on the reference device.
+- id: concepts.engine
+  name: Concept-to-Reality engine
+  phase: 12
+  maturity: M2
+  notes: Implementation started (Day 19, docs/concept-to-reality.md). Implemented and tested in
+    CI - versioned concept.spec.v0 specifications in which every element carries its origin
+    (user, inferred, research), rule-based EN/AR intake of an idea (functions, quantitative
+    targets and limits, environment, inputs, assumptions, unknowns, domains, candidate
+    technology classes) that never fills a missing value, a parameter dependency graph with
+    unit, contradiction, physical-bound and unbounded-assumption checks, a textbook principle
+    and technology catalogue without figures, conflict findings with basis, causing assumption
+    and reframes, five-way scientific classification with reasoning, evidence and limitations,
+    competing architectures (none selected), evaluations whose calculations, simulations,
+    engineering analyses and discovery projects are nested Guardian-checked tool calls,
+    separate conceptual/mathematical/numerical/engineering/experimental feasibility levels,
+    staged prototype roadmaps (documents only; refusal for hazardous applications), a
+    12-state lifecycle with user-only demonstration and rejection, version history and
+    18-section traceable reports. Deferred - literature review and novelty assessment,
+    model-assisted intake, material and component databases, optimisation, CAD. Not measured on
+    the reference device.
 - id: guardian.policy
   name: Guardian policy enforcement point
   phase: 14

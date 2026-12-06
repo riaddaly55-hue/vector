@@ -174,8 +174,28 @@ IDs are stable and will be referenced by tests and the capability registry. "Src
 > **ENG-05 is honoured.** Every analysis carries "Engineering feasibility not established", and
 > feasibility or safety claims are always unsupported.
 >
-> **Not started:** ENG-02 to ENG-04 (invention and concept-realization pipelines, invention
-> domains, CAD, circuits, BOM, manufacturing documents).
+> **Not started:** ENG-03 and ENG-04 (invention domains, CAD, circuits, BOM, manufacturing
+> documents). ENG-02 started on Day 19 (see below).
+>
+> **As built (Day 19, Concept-to-Reality Engine V0, [concept-to-reality.md](../concept-to-reality.md)).**
+>
+> **ENG-02 is partially implemented** as a first orchestration layer, not an invention pipeline:
+> - idea intake (EN/AR) into a versioned `concept.spec.v0`, keeping stated and inferred
+>   elements apart and listing unknowns;
+> - parameter graph and consistency checks;
+> - principle conflicts with their basis, the causing assumption and reframes;
+> - five-way scientific classification and existing-technology mapping;
+> - competing architectures;
+> - evaluations whose calculations, simulations, engineering analyses and discovery projects
+>   are nested Guardian-checked tool calls, with separate feasibility levels;
+> - staged prototype roadmaps (documents only), a 12-state lifecycle and 18-section reports.
+>
+> ENG-05 is honoured: demonstration is user-only and needs scoped measurement evidence.
+>
+> **As-built layering:** `vector.concepts` is a pure library between `vector.tools` and
+> `vector.discovery`; an import contract forbids it from reaching Guardian, storage, tools,
+> other engines, the network or processes. `vector.tools.concepts` stores projects and makes
+> every computation a nested tool call.
 >
 > **As-built layering:** `vector.engineering` is a pure library below `vector.tools` (an
 > import contract forbids it from reaching Guardian, storage, the worker or the API).

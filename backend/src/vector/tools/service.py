@@ -117,6 +117,7 @@ class ToolService:
             engineering=b.engineering,
             programming=b.programming,
             discovery=b.discovery,
+            concepts=b.concepts,
             actor=actor,
             execution_id=execution_id,
             cancel=self._cancels.setdefault(execution_id, asyncio.Event())
@@ -791,6 +792,19 @@ class ToolService:
                 ][:8],
                 "hypotheses_are_findings": False,
                 "novelty": "local_only",
+            }
+        if rec.tool_id.startswith("concepts.") and isinstance(out, dict):
+            # concept results: an investigation, never an invention or a demonstration
+            ov: dict[str, Any] = out.get("overview") or {}
+            cls: dict[str, Any] = out.get("classification") or {}
+            item["concept"] = {
+                "tool_id": rec.tool_id,
+                "concept_id": out.get("concept_id"),
+                "status": out.get("status") or ov.get("status"),
+                "classification": cls.get("classification") or ov.get("classification"),
+                "demonstrated": False,
+                "note": "an investigation, not an invention: computed or reported results do "
+                "not show that the concept works",
             }
         if rec.status == "completed" and prov:
             item["content"] = wrap(text, Provenance.model_validate(prov), limit=3000)

@@ -782,3 +782,27 @@ class DiscoveryTransitionRow(_Record):
     actor: str
     record: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class ConceptProjectRow(_Record):
+    id: str
+    name: str
+    language: str
+    status: str  # lifecycle state (vector.concepts.lifecycle.STATES)
+    spec_digest: str
+    execution_id: str | None = None
+    actor: str
+    version: int = 1
+    state: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConceptTransitionRow(_Record):
+    id: str
+    concept_id: str
+    from_status: str
+    to_status: str
+    actor: str
+    record: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

@@ -74,6 +74,8 @@ and its own health check passes.
 | `discovery.understand`, `discovery.causal_analysis`, `discovery.critique` | partial / implemented (Day 18) | discovery.analysis R0 | semantic frame and draft spec (nothing stored); causal status per pair with assumptions and confounders; structured critique of a project, hypotheses or a claim. `mode` `model`/`auto` adds one Model Router call whose output is validated and labelled; rules results stand when no model is available |
 | `discovery.causal_check`, `discovery.compare_hypotheses` | implemented (Day 18) | discovery.analysis R0 | confounding check (3 nested `science.statistics` + `science.evaluate_model`); comparison with discriminating tests and an optional model scan (nested `science.evaluate_model` / `science.simulate_ode`) |
 | `discovery.refine_hypothesis` | implemented (Day 18) | discovery.analysis R0 | new hypothesis version with reason, diff and evidence; the old one becomes `superseded` (user-only when it was confirmed or rejected) |
+| `concepts.create`, `concepts.assess`, `concepts.generate_architectures`, `concepts.evaluate` | partial (Day 19) | concepts.analysis R0 | rule-based EN/AR intake (stated vs inferred, unknowns never filled), textbook principle/technology catalogue (no figures), competing architectures; `evaluate` runs the user's models as nested Guardian-checked calls (`science.evaluate_model`, `science.simulate_ode`, `engineering.analyze`), `assess` can open a discovery project (`discovery.start`) and import research evidence; see [concept-to-reality.md](concept-to-reality.md). Deliverable carries `concept` (id, status, classification, `demonstrated: false`) |
+| `concepts.decompose`, `concepts.plan_prototype`, `concepts.inspect`, `concepts.report`, `concepts.update_status` | implemented (Day 19) | concepts.analysis R0 | corrections as versions (major changes user-only); staged roadmap or "cannot be responsibly specified" (documents only; hazardous applications refused); bounded reads; 18-section report; lifecycle with user-only `rejected` / `demonstrated_in_scope` (not offered to agents) |
 | `discovery.add_knowledge`, `discovery.update_status` | implemented (Day 17) | discovery.analysis R0 | `add_knowledge` is user-only; `update_status` applies the lifecycle checks, and `rejected` / `confirmed_in_scope` are user-only; neither is offered to agents |
 | `programming.apply_patch` | implemented (Day 16) | fs.read + programming.analysis + fs.write (each target) R1 | **user only**, `confirm: true`; re-validates, then atomic writes with the original sha256 as the expected content; result stays `unverified`; no agent is offered it |
 | `engineering.analyze`, `engineering.compare`, `engineering.inspect`, `engineering.verify` | implemented (Day 15) | engineering.analysis R0 | structured engineering analysis; calculations and simulations are **nested tool calls** (`submit(..., within=parent)`), each decided by Guardian under its own capability; see [engineering.md](engineering.md). Deliverable carries `engineering` (analysis id, status, verification, selection, missing, digest) |
@@ -311,7 +313,11 @@ approval is pending or approved, and become `expired` otherwise.
 * Day 18: the scientific agent is also offered the six reasoning tools; the Scientific Critic
   agent is offered `discovery.critique`, `discovery.causal_analysis` and
   `discovery.compare_hypotheses` and proposes `discovery.critique` (rules mode) for objectives
-  that assert causation, certainty or novelty. 58 tools are registered in total.
+  that assert causation, certainty or novelty. 58 tools were registered after Day 18.
+* Day 19: the engineering agent is offered the concept tools except `concepts.update_status`
+  and proposes `concepts.create` for concept requests (EN/AR); the scientific agent is offered
+  `concepts.assess`, `concepts.inspect` and `concepts.report`. 67 tools are registered in
+  total.
 
 ## Persistence (migration 0009)
 
