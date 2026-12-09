@@ -11,6 +11,13 @@
 | `providers.md`, `router.md` | Provider layer (Day 3) and Model Router (Day 4) |
 | `core.md` | Core engine v0: understanding, context, lifecycle, chat WebSocket protocol (Day 5) |
 | `hud-conversation.md` | HUD conversation integration: client, lifecycle display, Energy Core mapping, e2e (Day 6) |
+| `current-project-state.md` | Audit of 2026-12-09: repository snapshot, test evidence, every registered capability classified with code paths and tests, renderer and audio findings, gaps against the 2026-12-09 directive, defects and debt |
+| `7-day-acceleration-plan.md` | The proposed seven-day plan (P0/P1/P2) after the 2026-12-09 directive, owner inputs and risks; under review |
+| `orb-identity-and-motion-spec.md`, `design/reference/official/` | The one Orb: identity rules (no pedestal, no recolouring), registration evidence, frame-by-frame motion measurements of the reference clip, the real-time reconstruction design, zoom, states, acceptance |
+| `immersive-interface-spec.md` | Idle home screen (Orb, clock, date on black) measured from the official reference, the 16 on-demand workspaces, permissions and indicators, the screenshot comparison pipeline |
+| `3d-technology-evaluation.md` | Rendering stack evaluation (raw WebGL2 for the Orb; three.js only for 3D workspaces; no R3F, GSAP or post-processing for now) |
+| `voice-model-research.md`, `voice-model-integration.md`, `../scripts/voice/` | Free local voice: candidates and licences, the excluded film-voice clone, measured speed, memory and intelligibility, the provisional selection; the integration plan (explicit choice, no fallback); pinned download and verify scripts |
+| `new-feature-registry.md`, `capability-dependency-graph.md`, `capability-quality-gates.md` | The directive's features with status and acceptance criteria, how they depend on each other and on existing capabilities, and the gates (code, visual, motion, voice, device, security, docs) |
 | `roadmap.md` | 20-day Alpha plan with live progress, and the long-term roadmap |
 | `research.md`, `verification/` | Research Engine v0 (Day 12) and the Day 12 acceptance verification (CI, live scholarly smoke test, PDF, trust, integrity) |
 | `scientific.md`, `verification/day13-scientific.md` | Scientific Computing Engine v0 (Day 13): safe expression language, structured computations, worker isolation, verification statuses, optional dependencies, acceptance |

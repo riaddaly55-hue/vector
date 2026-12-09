@@ -1,0 +1,166 @@
+# Current project state (audit of 2026-12-09)
+
+All facts below were read from the repository or produced by running its gates in this session. Nothing is
+inferred from plans or interfaces. The capability registry
+(`backend/src/vector/config/capabilities.yaml`) is the source of truth for maturity; this document adds code
+paths, test evidence and the gaps against the owner's directive of 2026-12-09.
+
+## 1. Repository snapshot
+
+| Item | Value |
+|---|---|
+| Branch | `claude/clever-fermi-cvtjzg` (remote branches: `main`, `claude/clever-fermi-cvtjzg`) |
+| HEAD | `3857707cf036eeb0e385a497cdd7361b15b4d5be`, "Day 21: record CI results in the geometry verification" (41 commits) |
+| Remote sync | 0 ahead and 0 behind `origin/claude/clever-fermi-cvtjzg` at audit time |
+| Working tree | Clean at audit time; this document and the Phase B docs are the only additions |
+| Last CI | Run 47677867947 on `3857707`: Backend 3.12, Backend 3.13, Scientific extras, Frontend and Security all passed |
+| Size | Backend: 85,727 lines of Python in `backend/src`. Frontend: 7,016 lines of TS/TSX, excluding tests. |
+
+## 2. Test and gate evidence (run in this session)
+
+| Gate | Result |
+|---|---|
+| Backend tests | **1021 passed**, 1 warning, 453 s. Coverage **89 %** (36,437 statements, 2,994 missed). There are 33 test files; the largest are `test_proxy.py` (93), `test_scientific_ops.py` (79), `test_scientific.py` (64) and `test_core.py` (45). |
+| Frontend tests (vitest) | **65 passed** in 3 files (`app.test.tsx`, `chat.test.tsx`, `client.test.ts`) |
+| `pnpm typecheck` | Pass |
+| `pnpm build` | Pass. `index` 287.75 kB (89.80 kB gzip); lazy `coreRenderer` 513.47 kB (131.77 kB gzip); CSS 51.63 kB |
+| ruff check, ruff format, mypy, lint-imports (Day 21 commit) | Clean; mypy found no issues in 278 source files; 24 import contracts kept |
+| Secret scan (`scripts/scan_secrets.py`) | 0 findings in 569 files (Day 21) |
+
+## 3. Architecture
+
+- **Backend.** A modular monolith with hexagonal ports and adapters (ADR-0001). Python with FastAPI, bound to loopback only, behind a local API token with host and origin checks (ADR-0014). SQLite WAL persistence with versioned migrations (ADR-0015). Guardian-first policy enforcement, with an approval queue and a hash-chained audit log (ADR-0008).
+- **Packages** (`backend/src/vector/`): `kernel`, `persistence`, `providers`, `router`, `core`, `reasoning`, `planning`, `memory`, `agents`, `tools`, `research`, `scientific`, `simulation`, `engineering`, `concepts`, `design`, `geometry`, `programming`, `discovery`, `guardian`, `api`.
+- **Frontend.** React 18.3.1 and TypeScript 5.6, built with Vite 6 and tested with Vitest 3; pnpm 10.28.
+  - **Rendering:** three.js 0.170 used imperatively, with custom GLSL, lazy-loaded.
+  - **HUD:** 13 secondary screens (`ScreenHost`), panels, a conversation drawer, AR/EN with RTL, and a chat store over WebSocket.
+  - **Dev pages:** `core-lab`, `core-gallery`, `core-perf`, `sheet-qa`.
+- **Visual QA tooling** (`scripts/visual_qa/`): deterministic capture (`canonical.cjs`, `shot.cjs`), region metrics (`compare.py`: MAE, SSIM, edge F1), sheet comparison, RTL and performance probes, and type and icon fitting. It is reusable for the new interface (`docs/immersive-interface-spec.md` §5).
+
+## 4. Capability classification
+
+**Mapping** from the registry's M-levels to the directive's classes:
+- M1 (or M0) → **Not implemented**: design only.
+- M2 → **Incomplete**: a tested V0 exists, but the full capability does not.
+- M3 → **Implemented + Tested**: complete for its V0 scope and tested in CI.
+
+Nothing is **Verified** (M4 needs the reference Chromebook), **Validated** (no real-world validation has been
+done) or **Production-ready** (M5).
+
+**Counts:** 20 × M3, 21 × M2, 30 × M1, 0 × M4, 0 × M5 (71 capabilities). Test files are in `backend/tests/`,
+or in `frontend/src/test/` for `.tsx`/`.ts` files.
+
+| Phase | Capability | Registry | Classification | Code | Tests |
+|---|---|---|---|---|---|
+| 1 | `api.gateway` HTTP/WebSocket gateway | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/api/app.py`<br>`vector/api/chat.py` | `test_api.py`, `test_chat_ws.py` |
+| 1 | `hud.conversation` HUD conversation (command bar, streaming, history) | M3 | Implemented + tested in CI (not verified on the Chromebook) | `frontend/chat/`<br>`frontend/components/chat/` | `chat.test.tsx`, `client.test.ts` |
+| 1 | `hud.energy_core` Energy Core (WebGL orb, state machine, tiers) | M3 | Implemented + tested in CI (not verified on the Chromebook) | `frontend/components/core/` | `app.test.tsx` |
+| 1 | `hud.shell` HUD shell & dashboard panels | M3 | Implemented + tested in CI (not verified on the Chromebook) | `frontend/components/shell/`<br>`frontend/components/panels/`<br>`frontend/components/screens/` | `app.test.tsx` |
+| 1 | `kernel.capabilities` Capability maturity registry | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/kernel/capabilities.py` | `test_kernel.py` |
+| 1 | `kernel.config` Configuration & profiles | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/kernel/config.py` | `test_config.py` |
+| 1 | `kernel.events` Typed event bus | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/kernel/events.py` | `test_kernel.py` |
+| 1 | `kernel.hardware` Hardware profiler & recommendations | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/kernel/hardware.py` | `test_kernel.py` |
+| 1 | `kernel.logging` Structured logging with redaction | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/kernel/logging.py`<br>`vector/kernel/redaction.py` | `test_kernel.py` |
+| 1 | `kernel.persistence` Relational persistence (SQLite WAL, migrations, conversations, messages, projects) | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/persistence/` | `test_persistence.py` |
+| 1 | `kernel.queue` Job queue port (local SQLite / cloud Celery) | M1 | Not implemented (design only) | — | — |
+| 2 | `hud.i18n` Arabic/English UI with RTL | M3 | Implemented + tested in CI (not verified on the Chromebook) | `frontend/i18n/` | `app.test.tsx` |
+| 2 | `identity.persona` Persona, tone, language preferences | M1 | Not implemented (design only) | — | — |
+| 2 | `identity.personality_engine` Personality engine | M1 | Not implemented (design only) | — | — |
+| 3 | `core.context` Context manager | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/core/` | `test_core.py` |
+| 3 | `core.execution` Execution engine | M1 | Not implemented (design only) | — | — |
+| 3 | `core.planning` Planning engine (plan DAG) | M2 | Incomplete (started; tested parts in CI) | `vector/planning/` | `test_planning.py` |
+| 3 | `core.reasoning` Reasoning engine | M2 | Incomplete (started; tested parts in CI) | `vector/reasoning/` | `test_reasoning.py`, `test_reasoning18.py` |
+| 3 | `core.understanding` Input understanding -> Objective | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/core/` | `test_core.py` |
+| 3 | `core.verification` Verification engine | M2 | Incomplete (started; tested parts in CI) | `vector/core/` | `test_core.py` |
+| 4 | `router.providers` Provider adapters (Anthropic, Ollama, OpenAI-compatible) | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/providers/` | `test_providers.py`, `test_providers_http.py`, `test_api_providers.py` |
+| 4 | `router.registry` Model registry | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/router/` | `test_router.py` |
+| 4 | `router.routing` Routing, fallback, budget caps | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/router/` | `test_router.py` |
+| 5 | `hud.knowledge_graph` Knowledge graph visualisation | M2 | Incomplete (started; tested parts in CI) | `frontend/components/panels/KnowledgeGraphPanel.tsx` | `app.test.tsx` |
+| 5 | `knowledge_graph.explorer` Interactive knowledge graph | M1 | Not implemented (design only) | — | — |
+| 5 | `memory.knowledge_graph` Knowledge graph | M1 | Not implemented (design only) | — | — |
+| 5 | `memory.retrieval` Hybrid retrieval (FTS5 + sqlite-vec) | M1 | Not implemented (design only) | — | — |
+| 5 | `memory.short_long` Short/long-term & project memory | M2 | Incomplete (started; tested parts in CI) | `vector/memory/` | `test_memory.py` |
+| 6 | `agents.roster` Specialist agents | M2 | Incomplete (started; tested parts in CI) | `vector/agents/` | `test_agents.py` |
+| 6 | `agents.runtime` Agent runtime & task board | M2 | Incomplete (started; tested parts in CI) | `vector/agents/` | `test_agents.py` |
+| 6 | `autopilot.project` Project autopilot | M1 | Not implemented (design only) | — | — |
+| 6 | `hud.proactive` Proactive intelligence | M1 | Not implemented (design only) | `frontend/components/screens/system.tsx` | — |
+| 6 | `proactive.engine` Proactive intelligence engine | M1 | Not implemented (design only) | — | — |
+| 7 | `perception.vision_advanced` Advanced multimodal vision | M1 | Not implemented (design only) | — | — |
+| 7 | `tools.files` Scoped file tools | M2 | Incomplete (started; tested parts in CI) | `vector/tools/files.py` | `test_tools.py` |
+| 7 | `tools.mcp` MCP interoperability | M1 | Not implemented (design only) | — | — |
+| 7 | `tools.registry` Tool registry | M2 | Incomplete (started; tested parts in CI) | `vector/tools/registry.py`<br>`vector/tools/service.py` | `test_tools.py` |
+| 7 | `tools.system` System integration tools | M1 | Not implemented (design only) | — | — |
+| 7 | `tools.vision` Vision / OCR | M1 | Not implemented (design only) | — | — |
+| 7 | `tools.web` Web tools | M2 | Incomplete (started; tested parts in CI) | `vector/tools/web.py`<br>`vector/tools/net.py`<br>`vector/tools/proxy.py` | `test_tools.py`, `test_proxy.py`, `test_research_tools.py` |
+| 8 | `research.engine` Research engine | M2 | Incomplete (started; tested parts in CI) | `vector/research/` | `test_research.py`, `test_research_quality.py`, `test_research_tools.py` |
+| 8 | `research.workspace` Research workspace | M1 | Not implemented (design only) | — | — |
+| 9 | `scicomp.engine` Scientific computing engine | M2 | Incomplete (started; tested parts in CI) | `vector/scientific/` | `test_scientific.py`, `test_scientific_ops.py` |
+| 10 | `explain.interactive3d` Interactive 3D explanations | M1 | Not implemented (design only) | — | — |
+| 10 | `hud.explain3d` 3D interactive explanation | M1 | Not implemented (design only) | `frontend/components/screens/system.tsx` | — |
+| 10 | `lab.digital` Digital laboratory | M1 | Not implemented (design only) | — | — |
+| 10 | `simulation.earth_twin` Earth digital twin (federated, T1-T5) | M1 | Not implemented (design only) | — | — |
+| 10 | `simulation.engine` Simulation engine | M2 | Incomplete (started; tested parts in CI) | `vector/simulation/` | `test_simulation.py` |
+| 11 | `engineering.intelligence` Engineering intelligence & invention pipelines | M2 | Incomplete (started; tested parts in CI) | `vector/engineering/` | `test_engineering.py` |
+| 12 | `concepts.engine` Concept-to-Reality engine | M2 | Incomplete (started; tested parts in CI) | `vector/concepts/` | `test_concepts19.py`, `test_concepts191.py` |
+| 12 | `design.engine` Parametric engineering design and optimization engine | M2 | Incomplete (started; tested parts in CI) | `vector/design/` | `test_design20.py` |
+| 12 | `geometry.engine` Geometry and CAD intelligence (visualisation-grade geometric modelling) | M2 | Incomplete (started; tested parts in CI) | `vector/geometry/` | `test_geometry21.py` |
+| 12 | `programming.intelligence` Programming intelligence | M2 | Incomplete (started; tested parts in CI) | `vector/programming/` | `test_programming.py` |
+| 13 | `discovery.engine` Discovery engine | M2 | Incomplete (started; tested parts in CI) | `vector/discovery/` | `test_discovery.py` |
+| 14 | `guardian.api_auth` Local API token auth, host & origin checks | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/api/auth.py`<br>`vector/api/security.py` | `test_api.py`, `test_guardian.py` |
+| 14 | `guardian.approvals` Approval queue (single-use, request-bound) | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/guardian/approvals.py` | `test_guardian.py` |
+| 14 | `guardian.audit` Hash-chained append-only audit log | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/guardian/audit.py` | `test_guardian.py` |
+| 14 | `guardian.policy` Guardian policy enforcement point | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/guardian/policy.py`<br>`vector/guardian/guardian.py` | `test_guardian.py` |
+| 14 | `guardian.sandbox` Code execution sandbox | M1 | Not implemented (design only) | — | — |
+| 14 | `guardian.secrets` Encrypted secrets vault | M1 | Not implemented (design only) | — | — |
+| 14 | `guardian.taint` Untrusted-content taint propagation | M2 | Incomplete (started; tested parts in CI) | `vector/tools/trust.py`<br>`vector/guardian/policy.py` | `test_tools.py`, `test_guardian.py` |
+| 15 | `evolution.engine` Evolution engine (PR-only) | M1 | Not implemented (design only) | — | — |
+| 15 | `learning.engine` Learning and improvement engine | M1 | Not implemented (design only) | — | — |
+| 16 | `kernel.sync` Local-first sync engine | M2 | Incomplete (started; tested parts in CI) | `vector/persistence/hlc.py` | `test_persistence.py` |
+| 16 | `runtime.hybrid` Local/cloud/hybrid placement | M1 | Not implemented (design only) | — | — |
+| 17 | `interaction.gestures` Hand gesture control | M1 | Not implemented (design only) | — | — |
+| 17 | `voice.conversation` Natural voice interaction | M1 | Not implemented (design only) | — | — |
+| 17 | `voice.layer` Voice (STT, TTS, wake word, AR/EN) | M1 | Not implemented (design only) | — | — |
+| 18 | `integrations.adapters` External integrations | M1 | Not implemented (design only) | — | — |
+| 18 | `interface.universal` Universal interface | M1 | Not implemented (design only) | — | — |
+| 19 | `platform.cross` Cross-platform shells & portable bundle | M1 | Not implemented (design only) | — | — |
+
+## 5. Renderer and audio findings
+
+- **Energy Core renderer.** `frontend/src/components/core/` draws a procedural cyan orb, a pedestal, a reflective floor, beams, haze, per-state motifs and a red alert/error tint. Every one of these conflicts with the new identity rules: one Orb, no pedestal, no recolouring, a static camera. The details are in `docs/orb-identity-and-motion-spec.md` §4. Its registry status (`hud.energy_core` M3) describes the superseded design.
+- **Theme.** The HUD palette is cyan (`frontend/src/theme/`), matching the superseded references. The new references use an orange accent on black.
+- **Audio.** **None.** The frontend has no `getUserMedia`, `AudioContext` or `speechSynthesis`, and the backend has no voice module. The only traces are the "speech" role names in `providers/capabilities.py` and `router/types.py`, and a disabled voice button in the HUD.
+- **Camera.** None. The HTTP `permissions-policy` blocks the camera (`camera=()`) and allows the microphone for self (`vector/api/security.py:22`).
+
+## 6. Gaps against the directive
+
+| Directive part | Requirement | State | Where it is planned |
+|---|---|---|---|
+| 3–5 | One Orb from the official art; no pedestal; reference motion | **Not implemented.** The renderer shows a different, procedural orb with a pedestal. | Orb spec; plan, Day 1 |
+| 6 | Pixel-accurate interface with a comparison pipeline | Pipeline exists for the old references; new region spec not written | Interface spec §5; Day 1 |
+| 7 | Home screen with only the Orb, clock and date on black | **Not implemented.** The current home is the full dashboard. | Interface spec §1; Day 1 |
+| 8 | 16 workspaces, hidden by default | 13 screens exist (cyan). 8 workspaces have no UI; Smart Home and Productivity have no backend. | Interface spec §2; Days 2, 5, 6 |
+| 9, 13 | Speech, gestures, camera, keyboard; permissions; indicators; opt-in biometrics | **Not implemented.** Keyboard only. | Voice integration §6; interface spec §3; Days 3–4 |
+| 10 | Free JARVIS-inspired voice | **Researched, staged and measured; not integrated.** No voice is active. | Voice research and integration docs; Days 3–4 |
+| 11 | 3D stack evaluation | **Done; no install** | `docs/3d-technology-evaluation.md` |
+| 12 | Orb zoom with progressive detail | Not implemented; limited honestly by the art's resolution | Orb spec §7; Day 2 |
+| 14 | Mobile companion | Not implemented; no capability registered | Feature registry F-14 (plan only) |
+| 15 | Smart Home and Lifestyle (local-first, Matter) | Not implemented; not registered | Feature registry F-12, F-15 |
+| 17 | Chromebook constraints | **Nothing has ever been measured on the reference Chromebook**, so no capability is M4 | Gates P-1 to P-3; needs the owner's device |
+
+## 7. Defects, technical debt, security and performance
+
+| # | Type | Finding | Evidence | Severity |
+|---|---|---|---|---|
+| 1 | Defect (against the new spec) | The Orb is procedural cyan with a pedestal, floor and red alert tint | `coreRenderer.ts:26-40,94`; `environment.ts` | P0 |
+| 2 | Defect (against the new spec) | The home screen shows the full dashboard; nothing is hidden by default | `Shell.tsx` | P0 |
+| 3 | Gap | No audio path at all (TTS, STT, mic indicator) | grep, §5 | P0 |
+| 4 | Debt | Frontend tests are thin: 65 tests in 3 files for 7k lines, and most screens have no direct test | `frontend/src/test/` | P1 |
+| 5 | Debt | Visual-QA fitting scripts (`fit_core`, `fit_shade`, `core_design`) and dev pages are specific to the superseded cyan orb | `scripts/visual_qa/`, `frontend/*.html` | P2 (retire after the new Orb passes its gates) |
+| 6 | Performance | The home screen loads a 513 kB three.js chunk to draw what will become a single textured quad | build output | P1 (fixed by the raw WebGL2 Orb) |
+| 7 | Performance | Unmeasured on the Celeron: FPS, RAM, startup and voice RTF | — | P0 for acceptance; needs the device |
+| 8 | Security | No encrypted secrets vault (`guardian.secrets` M1). Provider keys would come from the environment or `.env`. | registry | P1 before any real key |
+| 9 | Security | No code-execution sandbox (`guardian.sandbox` M1). Programming tools analyse statically and never execute. | registry; `docs/programming.md` | P2 (nothing executes today) |
+| 10 | Security | The camera will need a `permissions-policy` change. It must arrive with consent, an indicator and a review. | `api/security.py:22` | P1 when the Vision workspace starts |
+| 11 | Licensing | The repository has no LICENSE file. Optional voice engines are GPL-3.0 (piper-tts, espeak-ng); fine for private use, but obligations apply on distribution. | repository root; voice research §3 | P2 (decision for the owner) |
+| 12 | Gap | No job queue (`kernel.queue` M1). Long tasks (research, simulation) run in request workers. | registry | P2 |
+| 13 | Debt | `hud.energy_core` is recorded as M3 for a design the owner has now superseded. The registry should be updated when the new Orb lands. | registry | P1 (with Day 1) |

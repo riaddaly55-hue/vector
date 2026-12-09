@@ -1,0 +1,324 @@
+{
+ "schema": 1,
+ "generated": "2026-12-09",
+ "note": "Pinned voice model files. Weights are never committed to Git; fetch_voice_models.py downloads these exact revisions from Hugging Face and verifies size and SHA-256. The voice the owner uploaded as jarvis-high.onnx is deliberately absent (see docs/voice-model-research.md section 2).",
+ "sets": {
+  "supertonic-3": {
+   "repo": "supertone-oss-archive/supertonic-3",
+   "license": "OpenRAIL-M (BigScience, 2022-08-18) for the model; MIT for the sample code",
+   "role": "Selected default (provisional): Arabic and English, voice style M3",
+   "languages": [
+    "ar",
+    "en"
+   ]
+  },
+  "kokoro-en": {
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "license": "Apache-2.0",
+   "role": "Option B: British English voices (no Arabic)",
+   "languages": [
+    "en"
+   ]
+  },
+  "piper-low-power": {
+   "repo": "rhasspy/piper-voices",
+   "license": "Per voice: ar_JO-clartts CC-BY-4.0; en_GB-northern_english_male CC-BY-SA-4.0 (engine piper-tts is GPL-3.0-or-later)",
+   "role": "Option C: low-power Arabic and English",
+   "languages": [
+    "ar",
+    "en"
+   ]
+  },
+  "asr-eval": {
+   "repo": "Systran/faster-whisper-small",
+   "license": "MIT",
+   "role": "Evaluation only: ASR round-trip intelligibility check (not a product voice)",
+   "languages": [
+    "ar",
+    "en"
+   ]
+  },
+  "kokoro-en-fp32": {
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "license": "Apache-2.0",
+   "role": "Measured, not recommended: full-precision Kokoro (2x the memory of int8, same speed on CPU)",
+   "languages": [
+    "en"
+   ]
+  }
+ },
+ "files": [
+  {
+   "set": "piper-low-power",
+   "repo": "rhasspy/piper-voices",
+   "revision": "3aa81dc90fa03bbac332095ba85e1f705d495d13",
+   "path": "ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx",
+   "bytes": 63221984,
+   "sha256": "51b34b7b88800a6c76ec6e7ea9a6f968b7c8a76803ca7cf4410b0fc801bc8a09"
+  },
+  {
+   "set": "piper-low-power",
+   "repo": "rhasspy/piper-voices",
+   "revision": "3aa81dc90fa03bbac332095ba85e1f705d495d13",
+   "path": "ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx.json",
+   "bytes": 6064,
+   "sha256": "45a33261eefcb92547bda8a2dd3b3071dc3be1b55a9bdaed266a0dd2deb189bd"
+  },
+  {
+   "set": "piper-low-power",
+   "repo": "rhasspy/piper-voices",
+   "revision": "3aa81dc90fa03bbac332095ba85e1f705d495d13",
+   "path": "ar/ar_JO/clartts/medium/MODEL_CARD",
+   "bytes": 546,
+   "sha256": "68b981cddd95b10f36f71ae395d7c6210d844111073fee309381e1ed023ac1f7"
+  },
+  {
+   "set": "piper-low-power",
+   "repo": "rhasspy/piper-voices",
+   "revision": "3aa81dc90fa03bbac332095ba85e1f705d495d13",
+   "path": "en/en_GB/northern_english_male/medium/en_GB-northern_english_male-medium.onnx",
+   "bytes": 63221984,
+   "sha256": "41199d55776c142c151e018cf77bea80ca5f01b7b834f81cd781df5b751bf2fb"
+  },
+  {
+   "set": "piper-low-power",
+   "repo": "rhasspy/piper-voices",
+   "revision": "3aa81dc90fa03bbac332095ba85e1f705d495d13",
+   "path": "en/en_GB/northern_english_male/medium/en_GB-northern_english_male-medium.onnx.json",
+   "bytes": 6267,
+   "sha256": "0159d481609238e47e31114496d004b86d7b49d1f95a81adfb6e5ff758d99013"
+  },
+  {
+   "set": "piper-low-power",
+   "repo": "rhasspy/piper-voices",
+   "revision": "3aa81dc90fa03bbac332095ba85e1f705d495d13",
+   "path": "en/en_GB/northern_english_male/medium/MODEL_CARD",
+   "bytes": 447,
+   "sha256": "a27eec63b7d43f040b0a691c15a3d9a2aeceab266768290efcb30584a6af832f"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "LICENSE",
+   "bytes": 15007,
+   "sha256": "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "README.md",
+   "bytes": 9189,
+   "sha256": "d414e4b085fb9989ebfd2b64f868ff861694022b4bdb805b09e702386dbdc7d5"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "config.json",
+   "bytes": 174,
+   "sha256": "4099082b107a9d4029849ac76b89eca65e03732660969c2babe5bf308c7357f2"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/duration_predictor.onnx",
+   "bytes": 3700147,
+   "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/text_encoder.onnx",
+   "bytes": 36416150,
+   "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/vector_estimator.onnx",
+   "bytes": 256534781,
+   "sha256": "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/vocoder.onnx",
+   "bytes": 101424195,
+   "sha256": "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/tts.json",
+   "bytes": 8253,
+   "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/unicode_indexer.json",
+   "bytes": 277676,
+   "sha256": "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "voice_styles/M1.json",
+   "bytes": 291748,
+   "sha256": "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "voice_styles/M2.json",
+   "bytes": 292055,
+   "sha256": "b76cbf62bac707c710cf0ae5aba5e31eea1a6339a9734bfae33ab98499534a50"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "voice_styles/M3.json",
+   "bytes": 290198,
+   "sha256": "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "voice_styles/M4.json",
+   "bytes": 291522,
+   "sha256": "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303"
+  },
+  {
+   "set": "supertonic-3",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "voice_styles/M5.json",
+   "bytes": 291469,
+   "sha256": "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2"
+  },
+  {
+   "set": "kokoro-en",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "README.md",
+   "bytes": 10627,
+   "sha256": "b8fd888b4782f4d4ae85e2f1587cafd727037f4f138f72429ef1bd5908c0e9d8"
+  },
+  {
+   "set": "kokoro-en",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "config.json",
+   "bytes": 44,
+   "sha256": "df34b4f930b23447cd4dc410fabfb42eb3f24e803e6c3f97d618fb359380a36f"
+  },
+  {
+   "set": "kokoro-en",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "onnx/model_quantized.onnx",
+   "bytes": 92361116,
+   "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478"
+  },
+  {
+   "set": "kokoro-en-fp32",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "onnx/model.onnx",
+   "bytes": 325532232,
+   "sha256": "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb"
+  },
+  {
+   "set": "kokoro-en",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "voices/bm_george.bin",
+   "bytes": 522240,
+   "sha256": "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc"
+  },
+  {
+   "set": "kokoro-en",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "voices/bm_fable.bin",
+   "bytes": 522240,
+   "sha256": "f889083196807b4adb15e9204252165f503b8d33d3982e681c52443c49d798f1"
+  },
+  {
+   "set": "kokoro-en",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "voices/bm_lewis.bin",
+   "bytes": 522240,
+   "sha256": "b8f671cef828c30e66fdf0b0756a76bba58f6bb3398cbbf27058642acbcedb97"
+  },
+  {
+   "set": "kokoro-en",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "voices/bm_daniel.bin",
+   "bytes": 522240,
+   "sha256": "6b3194bbceffb746733cbc22c8f593dd44e401a71d53895a2dca891bc595a1e8"
+  },
+  {
+   "set": "kokoro-en",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "voices/am_michael.bin",
+   "bytes": 522240,
+   "sha256": "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1"
+  },
+  {
+   "set": "kokoro-en",
+   "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+   "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+   "path": "voices/am_fenrir.bin",
+   "bytes": 522240,
+   "sha256": "c27989f741f7ee34d273a39d8a595cc0837d35f5ced9a29b7cc162614616df43"
+  },
+  {
+   "set": "asr-eval",
+   "repo": "Systran/faster-whisper-small",
+   "revision": "536b0662742c02347bc0e980a01041f333bce120",
+   "path": "config.json",
+   "bytes": 2370,
+   "sha256": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"
+  },
+  {
+   "set": "asr-eval",
+   "repo": "Systran/faster-whisper-small",
+   "revision": "536b0662742c02347bc0e980a01041f333bce120",
+   "path": "model.bin",
+   "bytes": 483546902,
+   "sha256": "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"
+  },
+  {
+   "set": "asr-eval",
+   "repo": "Systran/faster-whisper-small",
+   "revision": "536b0662742c02347bc0e980a01041f333bce120",
+   "path": "tokenizer.json",
+   "bytes": 2203239,
+   "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+  },
+  {
+   "set": "asr-eval",
+   "repo": "Systran/faster-whisper-small",
+   "revision": "536b0662742c02347bc0e980a01041f333bce120",
+   "path": "vocabulary.txt",
+   "bytes": 459861,
+   "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+  }
+ ]
+}

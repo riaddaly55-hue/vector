@@ -1,0 +1,35 @@
+{
+ "note": "Fixed texts for the voice benchmarks. Each language has a short first sentence (time to first audio when streaming) and three test utterances, the third with spoken numbers. numbers_as_words maps digits an ASR may output to the words used in the text.",
+ "first_sentence": {
+  "en": "Good evening.",
+  "ar": "مساء الخير."
+ },
+ "utterances": {
+  "en": [
+   "Good evening. All systems are operational, and the overnight simulations have finished.",
+   "I have reviewed the thermal analysis. The margin is narrower than expected, so I recommend we revisit the enclosure design before proceeding.",
+   "The prototype draws three point two watts at five volts, so the battery should last roughly fourteen hours."
+  ],
+  "ar": [
+   "مساء الخير. جميع الأنظمة تعمل بكفاءة، وقد اكتملت المحاكاة الليلية.",
+   "راجعت التحليل الحراري. الهامش أضيق من المتوقع، لذلك أوصي بمراجعة تصميم الغلاف قبل المتابعة.",
+   "يستهلك النموذج الأولي ثلاثة فاصلة اثنين واط عند خمسة فولت، ويجب أن تدوم البطارية نحو أربع عشرة ساعة."
+  ]
+ },
+ "numbers_as_words": {
+  "en": {
+   "3.2": "three point two",
+   "14": "fourteen",
+   "5": "five",
+   "3": "three",
+   "2": "two"
+  },
+  "ar": {
+   "3.2": "ثلاثة فاصلة اثنين",
+   "14": "أربع عشرة",
+   "5": "خمسة",
+   "3": "ثلاثة",
+   "2": "اثنين"
+  }
+ }
+}

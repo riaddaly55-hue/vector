@@ -237,3 +237,13 @@ api_token
 
 # manual live research validation output (scripts/live_research_validation.py)
 .live-validation/
+
+# Model weights are never committed (docs/voice-model-integration.md, rule V-5). They are downloaded
+# and verified by scripts/voice/fetch_voice_models.py into a staging directory outside the repository.
+*.onnx
+*.onnx.data
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.gguf

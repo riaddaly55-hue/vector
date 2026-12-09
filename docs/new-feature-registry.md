@@ -1,0 +1,282 @@
+# New feature registry (directive of 2026-12-09)
+
+Every feature the directive introduces, plus a few proposals, recorded with the fields the directive requires.
+
+**Statuses:** Proposed → Under Review → Approved → Planned → Implemented → Verified; or Deferred / Rejected.
+**Planned** means the owner's directive requires the feature and it is scheduled in
+`docs/7-day-acceleration-plan.md`; work starts only after the owner reviews the plan. **Verified** needs the
+gates in `docs/capability-quality-gates.md`, including the reference Chromebook where a gate requires it.
+
+Existing capability IDs refer to `backend/src/vector/config/capabilities.yaml`. New IDs (marked *new*) are
+added to the registry when their work starts, at M1 and then M2. They are not added before, so that the
+registry keeps recording only what is built or approved for design.
+
+**Cost** is the monetary cost to the owner (always €0: no paid service, API or subscription), then the
+estimated build effort.
+
+## Summary
+
+| ID | Feature | Priority | Status | Plan day |
+|---|---|---|---|---|
+| F-01 | Orb identity renderer (one Orb, no pedestal) | P0 | Planned | 1 |
+| F-02 | Reference motion reconstruction | P0 | Planned | 2 |
+| F-03 | Idle home screen (Orb, clock, date) | P0 | Planned | 1 |
+| F-04 | Screenshot comparison pipeline for the new interface | P0 | Planned | 1 |
+| F-05 | Workspace system (hidden by default, available on demand) | P0 | Planned | 2 |
+| F-06 | The 16 workspaces | P1 | Planned (13 of 16 in 7 days); 3 Deferred | 5–6 |
+| F-07 | Voice output (free local TTS, explicit selection, no fallback) | P0 | Planned | 3 |
+| F-08 | Speech input (local STT, push-to-talk, mic indicator) | P0 | Planned | 4 |
+| F-09 | Permission and activity-indicator framework | P0 | Planned | 3 |
+| F-10 | Orb zoom with progressive detail | P1 | Planned | 2 |
+| F-11 | Wake word | P2 | Deferred | — |
+| F-12 | Smart Home (local-first, Matter) | P2 | Under Review (design only in 7 days) | 7 |
+| F-13 | Vision & Camera workspace | P2 | Under Review | — |
+| F-14 | Mobile companion | P2 | Proposed (plan only) | 7 |
+| F-15 | Productivity and Lifestyle | P2 | Proposed | — |
+| F-16 | Gesture control | P2 | Deferred | — |
+| F-17 | Opt-in biometrics (second factor only) | P2 | Proposed | — |
+| F-18 | Chromebook validation harness | P0 | Planned (needs the device) | 7 |
+| F-19 | Film-character voice clone (`jarvis-high.onnx`) | — | **Rejected** | — |
+| F-20 | Orb as ambient status (motion encodes system activity) | P2 | Proposed | — |
+
+---
+
+### F-01 Orb identity renderer
+- **Description:** Render the official art `orb-identity-1330x1183.webp` as the one Orb with raw WebGL2. Fallbacks are WebGL1 and then a static image; every path shows the same Orb. Nothing is drawn beneath it. It replaces the procedural cyan orb, the pedestal, the floor and the per-state tint.
+- **Objective:** One permanent visual identity in every state and workspace.
+- **Capabilities:** `hud.energy_core` (re-scoped; its M3 refers to the superseded design); *new* `hud.orb_identity`.
+- **Dependencies:** The official art (in the repository), and `docs/orb-identity-and-motion-spec.md` I-1 to I-7.
+- **Architecture impact:** A new `frontend/src/orb/` module. Three.js leaves the home screen (lazy-loaded only by 3D workspaces). The old `components/core/*` is retired after review.
+- **Privacy and security:** None. It is a static asset with no network access.
+- **Hardware:** Expected to cost less than the current scene; must be measured on the Celeron (P-1, P-2).
+- **Cost:** €0; about 0.5 day.
+- **Acceptance criteria:** V-2, V-3, V-4; C-1 to C-7.
+- **Status:** Planned.
+
+### F-02 Reference motion reconstruction
+- **Description:** Real-time, image-based animation of the art: a bounded flow map in polar bands, core swirl, body yaw, outer-shell sweep, brightness variation and an event burst. Parameters come from the frame-by-frame analysis. It does not invent an interior.
+- **Objective:** Exact reference motion within the measured tolerances, without changing identity.
+- **Capabilities:** *new* `hud.orb_motion`.
+- **Dependencies:** F-01; spec §5–§6.
+- **Architecture impact:** One shader and a parameter table. Voice and events modulate only intensity and timing.
+- **Privacy and security:** None.
+- **Hardware:** About 6 texture fetches per pixel inside the Orb box; must be measured on the device (P-2).
+- **Cost:** €0; about 1 day.
+- **Acceptance criteria:** M-1, M-2, M-3 (owner side-by-side); V-2 at motion phase 0.
+- **Status:** Planned. The period and burst-recovery assumptions are flagged in the spec.
+
+### F-03 Idle home screen
+- **Description:** Only the Orb, a live clock and a date on pure black, with the reference's accent bracket. It has a fixed fixture (21:47:36, Thu, Dec 10, 2026) for pixel tests, and AR/RTL mirroring.
+- **Objective:** The idle interface the owner specified.
+- **Capabilities:** `hud.shell` (re-scoped), `hud.i18n`.
+- **Dependencies:** F-01, F-04.
+- **Architecture impact:** `Shell.tsx` becomes the on-demand dashboard; the home route is a new minimal view.
+- **Privacy and security:** Activity indicators sit beside the clock (F-09).
+- **Hardware:** Negligible.
+- **Cost:** €0; about 0.5 day.
+- **Acceptance criteria:** V-1, V-3; vitest for clock and date formatting in en and ar.
+- **Status:** Planned.
+
+### F-04 Screenshot comparison pipeline
+- **Description:** A region spec `home-idle.json`, Orb identity metrics (NCC, ΔE), ink-box metrics for the text, accent-line metrics, a background histogram, and a state-matrix capture. It reuses `compare.py`, `shot.cjs` and `canonical.cjs`.
+- **Objective:** Evidence instead of claims ("no pixel-perfect without evidence").
+- **Capabilities:** QA tooling (not a product capability).
+- **Dependencies:** Playwright Chromium (pre-installed in CI images and here).
+- **Architecture impact:** `scripts/visual_qa/` only.
+- **Privacy and security:** None.
+- **Hardware:** CI or the development machine.
+- **Cost:** €0; about 0.5 day.
+- **Acceptance criteria:** Reports produced on every UI change; thresholds in V-1 to V-4.
+- **Status:** Planned.
+
+### F-05 Workspace system
+- **Description:** A command palette (`Ctrl/⌘+K`, Orb click, voice), one open workspace at a time, the Orb moved and scaled uniformly, `Esc` to return home, and reduced motion.
+- **Objective:** Hidden by default, available on demand.
+- **Capabilities:** `hud.shell`; *new* `hud.workspaces`.
+- **Dependencies:** F-01, F-03.
+- **Architecture impact:** It replaces the always-on dashboard and reuses `ScreenHost` for content.
+- **Privacy and security:** Workspaces cannot hide the activity indicators.
+- **Hardware:** One workspace mounted at a time.
+- **Cost:** €0; about 0.5 day.
+- **Acceptance criteria:** Keyboard-only navigation e2e; V-4 (the same Orb in every workspace).
+- **Status:** Planned.
+
+### F-06 The 16 workspaces
+- **Description:** Voice, Research, Task Execution, Guardian, Memory, Multi-Agent, Scientific Computing, Simulation, Engineering, Programming, Discovery, Smart Home, System Status, Vision & Camera, Productivity, Settings (`docs/immersive-interface-spec.md` §2.2).
+- **Objective:** On-demand access to every capability, in one visual language.
+- **Capabilities:** The existing engines (M2 and M3) listed per workspace.
+- **Dependencies:** F-05, and the backend APIs that already exist for 11 of them.
+- **Architecture impact:** Seven existing screens are restyled and wired; new UIs are built over the existing REST APIs; 3D views lazy-load three.js.
+- **Privacy and security:** The Guardian workspace surfaces approvals and the audit log. Vision, Smart Home and Voice follow F-09.
+- **Hardware:** One workspace at a time.
+- **Cost:** €0; about 2 days for 13 workspaces.
+- **Acceptance criteria:** Each workspace has a vitest render test with real API fixtures, shows the same Orb (V-4), and passes keyboard navigation.
+- **Status:** Planned for 13 (Voice, Research, Task Execution, Guardian, Memory, Multi-Agent, Scientific Computing, Simulation, Engineering, Programming, Discovery, System Status, Settings). **Deferred:** Smart Home, Vision & Camera and Productivity, which need new backends (F-12, F-13, F-15). They appear in the palette as "planned".
+
+### F-07 Voice output
+- **Description:** Local TTS through `vector.voice`. The provisional default is Supertonic 3, style M3, for Arabic and English. Selection is explicit, there is no fallback, sentences stream, playback can be interrupted (barge-in), and output level drives the Orb.
+- **Objective:** A free voice inspired by JARVIS's role, not a clone; replaceable only by the owner's explicit choice.
+- **Capabilities:** `voice.layer` (M1 → M2).
+- **Dependencies:** `onnxruntime` (new backend dependency; pinned, wheel size checked); the staged models (`scripts/voice/`).
+- **Architecture impact:** A new backend package and `/ws/voice`; a Settings ▸ Voice page.
+- **Privacy and security:** No network at synthesis time, Guardian audit of voice selection, the OpenRAIL-M restrictions mapped (voice research §6), and no cloning input.
+- **Hardware:** About 490–560 MB RSS while loaded (lazy load, idle unload). RTF 0.2 on the test CPU; the Celeron is unmeasured (P-3).
+- **Cost:** €0; about 1 day.
+- **Acceptance criteria:** A-1 to A-4; S-6, S-7.
+- **Status:** Planned. The voice choice is **Under Review** until the owner listens (A-1).
+
+### F-08 Speech input
+- **Description:** Push-to-talk microphone (an explicit gesture), Silero VAD and local STT. The candidate is faster-whisper small int8, or base if the Celeron requires it. Transcripts go into the existing chat pipeline. Voice commands open workspaces.
+- **Objective:** Natural voice interaction in Arabic and English.
+- **Capabilities:** `voice.layer`, `voice.conversation` (M1 → M2).
+- **Dependencies:** F-09, F-07 (for barge-in).
+- **Architecture impact:** Audio capture in the browser and STT in the backend worker.
+- **Privacy and security:** The mic opens only on explicit action, behind a persistent indicator. Recordings are not stored and there is no cloud. Voice cannot approve anything above R1.
+- **Hardware:** STT RAM and CPU on the Celeron are unmeasured. faster-whisper small is 486 MB on disk; base is the fallback the owner may choose.
+- **Cost:** €0; about 1 day.
+- **Acceptance criteria:** S-1, S-2; a WER test on recorded fixtures (synthetic TTS audio in CI with the mock); latency on the test CPU.
+- **Status:** Planned.
+
+### F-09 Permission and activity-indicator framework
+- **Description:** A single client and server model of sensor permissions (mic, camera, devices): grant, revoke and expiry, with indicators beside the clock that no workspace can hide. Guardian audits every grant.
+- **Objective:** "Never silently activate a camera or microphone."
+- **Capabilities:** `guardian.policy`, `guardian.audit` (extended).
+- **Dependencies:** None.
+- **Architecture impact:** A small permissions store and a HUD indicator component.
+- **Privacy and security:** This feature is the control itself.
+- **Hardware:** None.
+- **Cost:** €0; about 0.5 day.
+- **Acceptance criteria:** S-1, S-3, S-7.
+- **Status:** Planned.
+
+### F-10 Orb zoom with progressive detail
+- **Description:** Zoom into the art through a mip pyramid, up to its native resolution. Beyond that, either stop or show a "maximum detail" indicator; never generative upscaling.
+- **Objective:** Real detail on demand, honestly limited.
+- **Capabilities:** *new* `hud.orb_zoom`.
+- **Dependencies:** F-01. A higher-resolution master from the owner is optional.
+- **Architecture impact:** The texture pyramid and a zoom gesture or wheel.
+- **Privacy and security:** None.
+- **Hardware:** One texture (≈ 7 MB of GPU memory with mipmaps).
+- **Cost:** €0; about 0.25 day.
+- **Acceptance criteria:** No upscaling beyond native without the indicator; I-6.
+- **Status:** Planned.
+
+### F-11 Wake word
+- **Description:** Local wake-word detection (openWakeWord candidate), off by default.
+- **Objective:** Hands-free activation.
+- **Capabilities:** `voice.layer`.
+- **Dependencies:** F-08, and a licence check of the wake-word models.
+- **Architecture impact:** An always-listening local loop **while enabled**.
+- **Privacy and security:** Highest privacy sensitivity. Opt-in, with a permanent indicator while armed, and audio is never stored.
+- **Hardware:** Continuous CPU use on the Celeron; must be measured.
+- **Cost:** €0; about 1 day.
+- **Acceptance criteria:** False-accept and false-reject rates measured; S-1.
+- **Status:** Deferred (P2).
+
+### F-12 Smart Home (local-first, Matter)
+- **Description:** A device registry and control through a local Matter controller. Candidates such as python-matter-server, Home Assistant or a Matter SDK need licence and footprint checks. Simulated devices come first.
+- **Objective:** Home control without cloud dependence.
+- **Capabilities:** *new* `integrations.smart_home` (under `integrations.adapters`).
+- **Dependencies:** F-09, Guardian approvals, and a Matter controller on the owner's network.
+- **Architecture impact:** An adapter behind a port, and a device-state model.
+- **Privacy and security:** **No real device control without explicit per-device authorisation.** No automatic purchases. Actions above R1 need Guardian approval. No medical claims about environment or health data.
+- **Hardware:** A Matter or Thread border router may be needed; not owned or verified.
+- **Cost:** €0 software; any hardware is the owner's decision.
+- **Acceptance criteria:** Simulated-device tests; an authorisation test proving no command goes to a real device without a grant.
+- **Status:** Under Review. The 7-day plan delivers only the design and registry entries.
+
+### F-13 Vision & Camera workspace
+- **Description:** On-demand camera frames processed in the browser or locally (OCR, scene description through the existing vision tool plan).
+- **Objective:** Visual input on demand.
+- **Capabilities:** `tools.vision`, `perception.vision_advanced` (M1).
+- **Dependencies:** F-09, and a reviewed change of `permissions-policy` (`camera=()` today).
+- **Architecture impact:** A browser capture path; text found in images is tainted as untrusted.
+- **Privacy and security:** Consent, an indicator, frames never stored, no identification of bystanders.
+- **Hardware:** Webcam; CPU for local detection unmeasured.
+- **Cost:** €0; about 1–2 days.
+- **Acceptance criteria:** S-1, S-3; taint tests.
+- **Status:** Under Review (outside the 7 days).
+
+### F-14 Mobile companion
+- **Description:** A phone client on the local network: an installable PWA served by the backend, which pairs with a one-time code and shows notifications, approvals and voice push-to-talk.
+- **Objective:** Reach V.E.C.T.O.R. away from the Chromebook while it stays local-first.
+- **Capabilities:** `platform.cross` (M1).
+- **Dependencies:** Pairing and auth extension of `guardian.api_auth`. The loopback-only binding must change, which is a security decision.
+- **Architecture impact:** LAN exposure is a significant change and needs its own ADR.
+- **Privacy and security:** Device pairing, per-device tokens, approvals still on-screen, TLS on the LAN.
+- **Hardware:** The owner's phone.
+- **Cost:** €0; several days.
+- **Acceptance criteria:** An ADR approved by the owner before any code.
+- **Status:** Proposed (plan only).
+
+### F-15 Productivity and Lifestyle
+- **Description:** Calendar, notes, reminders and routines, local-first and without medical advice.
+- **Objective:** Daily usefulness.
+- **Capabilities:** `proactive.engine` (M1); *new* `productivity.*`.
+- **Dependencies:** `memory.short_long`, `kernel.queue` (reminders need a scheduler).
+- **Architecture impact:** A new package and a scheduler.
+- **Privacy and security:** Personal data stays local, under user control.
+- **Hardware:** Minimal.
+- **Cost:** €0; several days.
+- **Acceptance criteria:** Defined when it moves to Under Review.
+- **Status:** Proposed.
+
+### F-16 Gesture control
+- **Description:** In-browser hand tracking for navigation only.
+- **Objective:** Touchless navigation.
+- **Capabilities:** `interaction.gestures` (M1).
+- **Dependencies:** F-13 (camera), F-09.
+- **Architecture impact:** A WASM hand-tracking model in the browser.
+- **Privacy and security:** Gestures never authorise. They are limited to R0–R1 UI actions, and frames are never stored.
+- **Hardware:** About 15–25 FPS expected on the Celeron (registry note), unmeasured.
+- **Cost:** €0; about 1–2 days.
+- **Acceptance criteria:** S-2; false-trigger rate measured.
+- **Status:** Deferred (P2).
+
+### F-17 Opt-in biometrics
+- **Description:** Optional speaker or face verification as a **second factor** for convenience actions.
+- **Objective:** Convenience without weakening Guardian.
+- **Capabilities:** *new* `guardian.biometric_factor`.
+- **Dependencies:** F-08 or F-13.
+- **Architecture impact:** Templates encrypted at rest; needs `guardian.secrets` (M1) first.
+- **Privacy and security:** Off by default, enrolment only with consent, deletable, **never the sole factor for critical administrative actions**, and never used on bystanders.
+- **Hardware:** Unmeasured.
+- **Cost:** €0.
+- **Acceptance criteria:** S-4.
+- **Status:** Proposed. It is blocked by the secrets vault.
+
+### F-18 Chromebook validation harness
+- **Description:** Scripts that measure, on the reference device: home-screen startup, Orb FPS and frame-time percentiles per tier, tab memory, voice RTF, time to first audio, and RSS. Results are committed as evidence.
+- **Objective:** Turn "expected" into measured; it is the only route to M4.
+- **Capabilities:** `kernel.hardware`.
+- **Dependencies:** **The owner's Chromebook**; this cannot be done in the cloud container.
+- **Architecture impact:** `scripts/device/` only.
+- **Privacy and security:** Local measurements only.
+- **Hardware:** The reference Chromebook (Celeron, 4 GB).
+- **Cost:** €0; about 0.5 day plus the owner's time.
+- **Acceptance criteria:** P-1, P-2, P-3 recorded with raw numbers.
+- **Status:** Planned (needs the device).
+
+### F-19 Film-character voice clone
+- **Description:** Using `jarvis-high.onnx`, a Piper voice fine-tuned on 460 film dialogue clips, as V.E.C.T.O.R.'s voice.
+- **Objective:** —
+- **Capabilities:** —
+- **Dependencies:** —
+- **Architecture impact:** —
+- **Privacy and security:** It clones a real performer's voice without consent. The directive forbids it ("NOT unauthorized cloning of the film actor's exact voice").
+- **Hardware:** —
+- **Cost:** —
+- **Acceptance criteria:** —
+- **Status:** **Rejected.** It was measured for engineering comparison only; no audio was kept (voice research §2).
+
+### F-20 Orb as ambient status (proposal)
+- **Description:** System activity encoded in the Orb's existing motion intensity only: for example, a slightly faster shell while background research runs, or a single burst when an approval is waiting. Never colour or shape.
+- **Objective:** Glanceable status on a screen that otherwise shows only the Orb and the clock.
+- **Capabilities:** *new* `hud.orb_motion` (extension).
+- **Dependencies:** F-02, and system events from the existing event bus.
+- **Architecture impact:** Event → motion-parameter mapping.
+- **Privacy and security:** It must not reveal sensitive content; it shows activity only.
+- **Hardware:** None.
+- **Cost:** €0; about 0.25 day.
+- **Acceptance criteria:** Owner preference test; V-4 (identity unchanged).
+- **Status:** Proposed. It needs the owner's opinion, since it could distract.
