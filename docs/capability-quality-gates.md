@@ -34,6 +34,17 @@ deleted.
 | V-3 | Nothing beneath the Orb, in every capture | Every pixel below the Orb's bounding box, outside text and panels, ≤ 19/255. No floor, pedestal, base, shadow or reflection. |
 | V-4 | State matrix: 9 states × (home + every workspace) at motion phase 0 | Every Orb crop passes V-2; there is no per-state tint (ΔE between any two states ≤ 1) |
 
+**Calibration on the first real capture (Phase C Day 1, 2026-12-10). No threshold changed.**
+- **V-1 ceiling.** With the ECC registration of `scripts/visual_qa/compare_home.py`, the art registers at
+  0.90053 against the reference; the Phase A estimate was 0.895. The capture reaches that ceiling.
+- **Whole-frame metrics stay reported, not thresholded.** On Day 1: MAE 3.49, SSIM 0.950, edge F1 0.988. 97 % of
+  the difference is the reference's redder Orb, which the owner chose not to copy.
+- **V-3 has a stricter supporting check.** Outside the clock widget, |capture − art drawn by a CPU emulation of
+  the renderer| must be ≤ 2 levels with WebGL. It is reported only for the `<img>` fallback, where the
+  browser's own resampler draws.
+
+Evidence: `docs/verification/phase-c-day-1.md`.
+
 ## M: motion gates (the same analysis scripts, run on a captured renderer clip at the reference scale)
 
 | Gate | Check | Pass (*initial*) |

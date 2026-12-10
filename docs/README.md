@@ -7,12 +7,13 @@
 | `security/` | Guardian security model and threat notes |
 | `development.md` | Setup, commands, workflow, Chromebook notes |
 | `preview.md` | Online preview via GitHub Codespaces, smoke test |
-| `design/hud-fidelity.md` | HUD visual QA vs reference: scores, comparisons, deviations |
+| `design/hud-fidelity.md` | HUD visual QA vs the cyan reference: scores, comparisons, deviations (superseded in part on Phase C Day 1) |
 | `providers.md`, `router.md` | Provider layer (Day 3) and Model Router (Day 4) |
 | `core.md` | Core engine v0: understanding, context, lifecycle, chat WebSocket protocol (Day 5) |
 | `hud-conversation.md` | HUD conversation integration: client, lifecycle display, Energy Core mapping, e2e (Day 6) |
 | `current-project-state.md` | Audit of 2026-12-09: repository snapshot, test evidence, every registered capability classified with code paths and tests, renderer and audio findings, gaps against the 2026-12-09 directive, defects and debt |
-| `7-day-acceleration-plan.md` | The proposed seven-day plan (P0/P1/P2) after the 2026-12-09 directive, owner inputs and risks; under review |
+| `7-day-acceleration-plan.md` | The seven-day plan (P0/P1/P2) after the 2026-12-09 directive, approved on 2026-12-10, with the owner's decisions and the risks; Day 1 done |
+| `verification/phase-c-day-1.md`, `../scripts/visual_qa/home_qa.sh`, `../scripts/device/` | Phase C Day 1: the official Orb renderer, the idle home screen, the visual gates V-1 to V-3 (11 captures and a 9-state matrix), the retired cyan checks, and the Chromebook P-1/P-2 harness (prepared, not run on the device) |
 | `orb-identity-and-motion-spec.md`, `design/reference/official/` | The one Orb: identity rules (no pedestal, no recolouring), registration evidence, frame-by-frame motion measurements of the reference clip, the real-time reconstruction design, zoom, states, acceptance |
 | `immersive-interface-spec.md` | Idle home screen (Orb, clock, date on black) measured from the official reference, the 16 on-demand workspaces, permissions and indicators, the screenshot comparison pipeline |
 | `3d-technology-evaluation.md` | Rendering stack evaluation (raw WebGL2 for the Orb; three.js only for 3D workspaces; no R3F, GSAP or post-processing for now) |

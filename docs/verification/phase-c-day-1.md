@@ -24,7 +24,7 @@ Chromebook.**
 
 | # | Item | Result | Evidence |
 |---|---|---|---|
-| 1 | Remove the obsolete cyan Orb and pedestal | Done. `components/core/*` (9 files), its 3 dev pages and their 6 fitting tools are deleted, 29 files in all. The backdrop's spot, beams, floor and pool are gone, and the background tokens are `#000000`. three.js is in no chunk of the build. | *Removed*; build output |
+| 1 | Remove the obsolete cyan Orb and pedestal | Done. 29 files are deleted: `components/core/*` (9 files), the 3 core dev pages (6 files), and the core fitting tools (6 scripts plus `core_design/`, 14 files). The backdrop's spot, beams, floor and pool are gone, and the background tokens are `#000000`. three.js is in no chunk of the build. | *Removed*; build output |
 | 2 | Integrate the official art | Done. `frontend/src/orb/` renders `orb-identity-1330x1183.webp`, byte-identical to the reference (sha256 `2d449539…e826`), with raw WebGL2, then WebGL1, then `<img>`. The Orb is only translated and uniformly scaled. | V-2 |
 | 3 | Rebuild the idle home screen | Done. The app opens on `Home`: the Orb, the clock and the date. Ctrl/⌘+K or a click on the Orb opens the dashboard, and Esc returns home. | `app.test.tsx` › Home screen |
 | 4 | Place the clock and date exactly | Done. Ink boxes within ±1 px; text ΔE 0.088 and 0.784; accent line within 0.21 px | V-1 |
@@ -212,8 +212,11 @@ startup, idle, listening, thinking, processing, executing, responding, alert and
 By construction, `OrbLayer` has no state input. A state may later change only the intensity and timing of the
 motion (spec I-7, Day 2).
 
-The home screen subscribes to no event stream, so its Orb cannot change with state. This is the dashboard
-part of V-4; the full V-4 (home and every workspace, at motion phase 0) comes with the motion on Day 2.
+The home screen makes no backend request (asserted in `app.test.tsx`). It does not mount `Shell`, the only
+component that subscribes to `core.state` events, so its Orb cannot change with state.
+
+This is the dashboard part of V-4. The full V-4 (home and every workspace, at motion phase 0) comes with the
+motion on Day 2.
 
 ## No pedestal, base, floor or reflection
 
@@ -280,8 +283,8 @@ so that history stays comparable, but marks them "retired: not a target".
 | Test | Change | Reason |
 |---|---|---|
 | `app.test.tsx` › "EnergyCore › maps unknown states to idle and exposes state accessibly" | Removed. Its assertions moved to "Core slot › maps unknown states to idle, exposes the state accessibly and opens Core States". | The `EnergyCore` component is deleted; the state mapping and the accessible state now live in `CoreSlot` |
-| `app.test.tsx` › Core States screen | It asserts 6 `.vx-state-orb img` elements showing `ORB_ART.url`, instead of the cyan `.vx-state-fallback` cells | The cells show the official art in every state |
-| `app.test.tsx` and `chat.test.tsx` | A `renderApp()` helper opens the dashboard first (Ctrl+K) | The app now opens on the home screen |
+| `app.test.tsx` › "lists Guardian items in the planner and the live state in Core States" | It asserts 6 `.vx-state-orb img` elements showing `ORB_ART.url`, instead of the cyan `.vx-state-fallback` cells | The cells show the official art in every state |
+| `app.test.tsx` (`boot()`, plus a new `bootHome()`) and `chat.test.tsx` (`renderApp()`) | The helpers sign in and then open the dashboard by clicking the Orb, as the owner does | The app now opens on the home screen |
 
 New tests:
 
@@ -399,9 +402,9 @@ Counts: 19 × M3, 24 × M2, 30 × M1 (73).
 |---|---|
 | [`c1-home-1671x941.png`](../design/qa/c1-home-1671x941.png) | The home screen at the reference viewport (the measured capture) |
 | [`c1-reference-vs-home.jpg`](../design/qa/c1-reference-vs-home.jpg) | Reference and capture side by side |
-| [`c1-diff-heatmap.png`](../design/qa/c1-diff-heatmap.png) | Absolute difference heat map |
-| [`c1-clock-x4.png`](../design/qa/c1-clock-x4.png) | Clock, date and bracket at ×4: reference, capture, difference |
-| [`c1-orb-identity.jpg`](../design/qa/c1-orb-identity.jpg) | The Orb crop against the art |
+| [`c1-diff-heatmap.png`](../design/qa/c1-diff-heatmap.png) | \|reference − capture\| × 4 (maximum over the channels), greyscale |
+| [`c1-clock-x4.png`](../design/qa/c1-clock-x4.png) | Clock widget magnified ×4. Top to bottom: reference, capture, \|difference\| × 4 |
+| [`c1-orb-identity.jpg`](../design/qa/c1-orb-identity.jpg) | The Orb's box. Left to right: reference, capture, the art through a CPU emulation of the renderer's filter, \|capture − art\| × 32 |
 | [`c1-home-ar-1671x941.jpg`](../design/qa/c1-home-ar-1671x941.jpg) | Arabic home |
 | [`c1-dashboard-1600x900.jpg`](../design/qa/c1-dashboard-1600x900.jpg) | The dashboard, opened on demand, with the official Orb |
 
