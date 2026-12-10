@@ -2,7 +2,8 @@
   "_comment": "Design-sheet tiles (sheet px, = SHEET_FRAMES in frontend/src/components/screens/types.ts) and comparison regions inside each tile (tile px).",
   "reference": "docs/design/reference/hud-design-sheet-1536x1024.jpg",
   "tiles": {
-    "core": { "box": [5, 46, 1531, 156], "regions": { "label": [0, 0, 262, 110], "states": [262, 0, 1526, 110] } },
+    "core": { "box": [5, 46, 1531, 156], "regions": { "label": [0, 0, 262, 110], "states": [262, 0, 1526, 110] },
+      "retired": { "regions": ["states"], "reason": "Retired on Phase C Day 1 (docs/verification/phase-c-day-1.md): the six cyan Energy Core cells of the sheet are no longer targets; Core States shows the official Orb art, which compare_home.py measures." } },
     "models": { "box": [694, 163, 1093, 312], "regions": { "header": [0, 0, 399, 26], "nav": [14, 28, 102, 140], "content": [117, 33, 315, 117], "footer": [117, 120, 340, 140], "illustration": [325, 30, 391, 116] } },
     "agents": { "box": [1101, 164, 1531, 312], "regions": { "header": [0, 0, 430, 26], "nav": [14, 28, 97, 138], "content": [106, 29, 418, 138] } },
     "memory": { "box": [694, 318, 1093, 453], "regions": { "header": [0, 0, 399, 26], "nav": [18, 27, 103, 125], "content": [122, 31, 313, 122], "illustration": [327, 29, 389, 113] } },

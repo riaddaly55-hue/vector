@@ -54,7 +54,7 @@ const server = http.createServer((req, res) => {
   await page.goto(`${base}/sheet-qa.html?still=${STILL}&lang=${LANG}`);
   await page.evaluate(() => document.fonts.ready);
   // the Core States frames are rendered once by the production core renderer (or CSS fallbacks)
-  await page.waitForFunction(() => document.querySelectorAll(".vx-state-orb img, .vx-state-fallback").length === 6, null, { timeout: 60000 });
+  await page.waitForFunction(() => [...document.querySelectorAll(".vx-state-orb img")].filter((i) => i.complete && i.naturalWidth > 0).length === 6, null, { timeout: 60000 });
   await page.waitForTimeout(300);
   fs.mkdirSync(out, { recursive: true });
   const shot = path.join(out, `sheet-live${LANG === "ar" ? "-ar" : ""}.png`);

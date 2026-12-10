@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
 import { STILL_TIME } from "../../render/canonical";
-import type { CoreState } from "../core/EnergyCore";
+import type { CoreState } from "../../orb/states";
 import { MoreButton, Panel } from "./Panel";
 
 const BOX = { left: 1152, top: 119, width: 405, height: 136 };

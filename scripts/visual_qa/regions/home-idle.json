@@ -1,0 +1,15 @@
+{
+  "_comment": "Regions of the official home reference docs/design/reference/official/hud-idle-1671x941.webp, in its pixels (x0, y0, x1, y1; end-exclusive), for scripts/visual_qa/compare_home.py. orb_bbox is the Orb's bounding box measured in Phase A (docs/orb-identity-and-motion-spec.md section 2); phase_a_exclude is the top-left area hud_geom.py blanks before measuring the Orb; text boxes enclose the clock and date lines; bracket windows avoid the text and the corner.",
+  "size": [1671, 941],
+  "orb_bbox": [535, 148, 1141, 746],
+  "phase_a_exclude": [0, 0, 400, 120],
+  "clock_widget": [0, 0, 345, 85],
+  "text": {
+    "time": [96, 4, 250, 43],
+    "date": [96, 43, 250, 66]
+  },
+  "bracket": {
+    "horizontal": {"x": [130, 300], "y": [65, 84]},
+    "diagonal": {"x": [0, 100], "y": [8, 56], "at_y": 30}
+  }
+}

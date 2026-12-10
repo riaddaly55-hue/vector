@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
 import type { ApprovalItem, CapabilitiesResponse, SystemStatus } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
 import { chatCoreState } from "../../chat/energy";
-import { ChatStore } from "../../chat/store";
+import type { ChatStore } from "../../chat/store";
 import { ChatContext } from "../../chat/useChat";
 import { ConversationDrawer } from "../chat/ConversationDrawer";
-import { EnergyCore, toCoreState } from "../core/EnergyCore";
 import {
   IconAgents, IconBell, IconBrain, IconCube, IconHierarchy, IconDatabase, IconFolder, IconGear, IconGrid,
   IconHome, IconLayers, IconMic, IconNodes, IconSend, IconTerminal,
@@ -23,10 +22,11 @@ import { ICON } from "../../theme/tokens";
 import { TasksPanel } from "../panels/TasksPanel";
 import { ScreenHost } from "../screens/ScreenHost";
 import type { ScreenActions, ScreenData, ScreenId } from "../screens/types";
-import { applyAccent, DEFAULT_ACCENT, saveCoreTier, storedAccent, storedCoreTier, type CoreTierSetting } from "../../theme/accent";
+import { applyAccent, saveCoreTier, storedAccent, storedCoreTier, type CoreTierSetting } from "../../theme/accent";
+import { toCoreState } from "../../orb/states";
 import { Backdrop } from "./Backdrop";
-
-export const STAGE = { width: 1600, height: 900 };
+import { CoreSlot } from "./CoreSlot";
+import { stageStyle, type StageFit } from "./stage";
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
 
@@ -64,21 +64,22 @@ function useNow(): Date {
   return now;
 }
 
-/** Scale the 1600×900 design stage to fit the window, preserving proportions. */
-function useStageScale(): number {
-  const [scale, setScale] = useState(1);
-  useLayoutEffect(() => {
-    const fit = () => setScale(Math.min(window.innerWidth / STAGE.width, window.innerHeight / STAGE.height) || 1);
-    fit();
-    window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
-  }, []);
-  return scale;
-}
-
 type DrawerKind = "system" | "modules" | "guardian" | "graph" | "chat" | null;
 
-export function Shell() {
+interface ShellProps {
+  fit: StageFit;
+  /** The conversation, owned by the app so that it survives a return to the home screen. */
+  chat: ChatStore;
+  /** Return to the home screen (Esc when no drawer or screen is open). */
+  onHome: () => void;
+}
+
+/**
+ * The workspaces view: today the full dashboard and every screen it opens. It is never shown by default;
+ * the owner opens it from the home screen (Orb or Ctrl/⌘+K). The Orb in its centre is the app-level
+ * `OrbLayer` at `DASHBOARD_PLACEMENT`; this view draws no orb, pedestal or floor of its own.
+ */
+export function Shell({ fit, chat, onHome }: ShellProps) {
   const { t, lang } = useI18n();
   const status = usePolling<SystemStatus>("/system/status", 2000);
   const caps = usePolling<CapabilitiesResponse>("/capabilities", 60000);
@@ -86,14 +87,11 @@ export function Shell() {
   const approvals = usePolling<{ items: ApprovalItem[] }>("/guardian/approvals?include=approved", 3000);
   const coreEvent = useLatestEvent("core.state");
   const now = useNow();
-  const scale = useStageScale();
   const [drawer, setDrawer] = useState<DrawerKind>(null);
   const [screenId, setScreenId] = useState<ScreenId | null>(null);
   const [accent, setAccentState] = useState(storedAccent);
   const [coreTier, setCoreTierState] = useState<CoreTierSetting>(storedCoreTier);
   const [command, setCommand] = useState("");
-  const chat = useMemo(() => new ChatStore(), []);
-  useEffect(() => () => chat.dispose(), [chat]);
   const chatState = useSyncExternalStore(chat.subscribe, () => chatCoreState(chat.getState()));
   const chatConnection = useSyncExternalStore(chat.subscribe, () => chat.getState().connection);
 
@@ -114,6 +112,14 @@ export function Shell() {
   const locale = lang === "ar" ? "ar" : "en-US";
   const date = now.toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric", year: "numeric" }).toUpperCase();
   const time = now.toLocaleTimeString(locale, { hour12: false });
+  // Esc returns home only when nothing is open: drawers and screens close themselves on Esc first.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null) onHome();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawer, screenId, onHome]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -143,17 +149,12 @@ export function Shell() {
     },
   };
   const screenData: ScreenData = { status: s, caps: caps.data, approvals: openItems, coreState, canResolve, level };
-  const coreTierEffective = coreTier === "auto" ? s?.hardware.recommended_hud_tier : coreTier;
   const go = (to: ScreenId | null) => setScreenId(to);
   const bigGraph = useMemo(() => (drawer === "graph" && caps.data ? layoutCapabilityGraph(caps.data.items, 320, 1.8) : null), [drawer, caps.data]);
 
   return (
     <ChatContext.Provider value={chat}>
-    <div className="vx-viewport">
-      <div
-        className="vx-stage"
-        style={{ width: STAGE.width, height: STAGE.height, transform: `translate(-50%, -50%) scale(${scale})` }}
-      >
+      <div className="vx-stage vx-workspaces" style={stageStyle(fit)} data-view="workspaces">
         <Backdrop />
 
         <header className="vx-top">
@@ -203,7 +204,7 @@ export function Shell() {
         <ActivityPanel samples={s?.cpu_history ?? []} onMore={() => go("performance")} />
         <ModulesPanel data={caps.data} onMore={() => setDrawer("modules")} />
 
-        <EnergyCore state={coreState} tier={coreTierEffective} accent={accent === DEFAULT_ACCENT ? null : accent} onOpen={() => go("core")} />
+        <CoreSlot state={coreState} onOpen={() => go("core")} />
 
         <IntelligencePanel state={coreState} onMore={() => go("models")} />
         <TasksPanel
@@ -246,7 +247,7 @@ export function Shell() {
           <span className="vx-link-dot" data-level={status.error ? "danger" : "ok"} title={status.error ? t("status.offline") : t("link.live")} />
         </nav>
 
-        <ScreenHost id={screenId} stageScale={scale} data={screenData} actions={screenActions} />
+        <ScreenHost id={screenId} data={screenData} actions={screenActions} />
       </div>
 
       {drawer === "system" && s && (
@@ -301,7 +302,6 @@ export function Shell() {
           <GraphSvg nodes={bigGraph.nodes} edges={bigGraph.edges} width={1000} height={560} pad={30} labels />
         </Drawer>
       )}
-    </div>
     </ChatContext.Provider>
   );
 }

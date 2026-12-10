@@ -1,4 +1,4 @@
-import type { CoreState } from "../components/core/EnergyCore";
+import type { CoreState } from "../orb/states";
 import type { ChatState, LiveRequest } from "./store";
 import type { Phase } from "./types";
 

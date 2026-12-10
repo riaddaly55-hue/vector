@@ -10,8 +10,9 @@ const { chromium } = require("playwright");
   await page.goto(`${base}/#token=${token}`);
   await page.waitForTimeout(Number(wait));
   const info = await page.evaluate(() => ({
-    renderer: document.querySelector("[data-renderer]")?.getAttribute("data-renderer") ?? null,
-    state: document.querySelector("[data-renderer]")?.getAttribute("data-state") ?? null,
+    view: document.querySelector(".vx-viewport")?.getAttribute("data-view") ?? null,
+    renderer: document.querySelector(".vx-orb-layer")?.getAttribute("data-orb-renderer") ?? null,
+    state: document.querySelector(".vx-core-box")?.getAttribute("data-state") ?? null,
   }));
   await page.screenshot({ path: out });
   console.log(JSON.stringify({ ...info, errors }));

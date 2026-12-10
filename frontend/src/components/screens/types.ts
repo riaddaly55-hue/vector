@@ -1,6 +1,6 @@
 import type { ApprovalItem, CapabilitiesResponse, Capability, SystemStatus } from "../../api/types";
 import type { CoreTierSetting } from "../../theme/accent";
-import type { CoreState } from "../core/EnergyCore";
+import type { CoreState } from "../../orb/states";
 
 /** The secondary screens of the design sheet (docs/design/reference/hud-design-sheet-1536x1024.jpg). */
 export type ScreenId =

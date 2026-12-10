@@ -21,6 +21,11 @@ after the audit").
 - **What it draws.** A full-stage scene: a procedural cyan silk orb, a pedestal, a reflective floor, beams and haze, and per-state motifs and colours.
 - **Quality tiers.** static, low, balanced, ultra. Frame cap 30 fps except ultra; maximum pixel ratio 2, 1.25 or 0.85 by tier.
 - **Conflict.** All of this conflicts with the new identity rules (spec §4) and is replaced.
+- **Update (Phase C Day 1).** It has been replaced.
+  - The official Orb is a raw WebGL2 quad, with WebGL1 and `<img>` fallbacks, in `frontend/src/orb/`.
+  - `components/core/*` and `src/dev/coreLab.ts` are deleted.
+  - No build chunk contains three.js: the main bundle is 298.42 kB (94.69 kB gzip), and there is no lazy renderer chunk.
+  - `three` stays in `package.json` for the future 3D workspaces (§4.2), with nothing importing it.
 
 ## 3. Candidates
 

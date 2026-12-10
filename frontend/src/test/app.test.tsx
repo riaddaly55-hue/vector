@@ -1,8 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../App";
-import { EnergyCore, toCoreState } from "../components/core/EnergyCore";
+import { formatClockDate, formatClockTime } from "../components/home/clock";
 import { layoutCapabilityGraph } from "../components/panels/graphLayout";
+import { CoreSlot } from "../components/shell/CoreSlot";
 import { I18nProvider } from "../i18n/I18n";
+import { ORB_ART } from "../orb/art";
+import { toCoreState } from "../orb/states";
 import { caps, mockFetch, status, TOKEN } from "./fixtures";
 
 const routes = {
@@ -14,12 +17,22 @@ const routes = {
   "/api/v1/guardian/approvals/ap1": { status: "approved" },
 };
 
-function boot(overrides: Record<string, unknown> = {}) {
+/** Signs in and stays on the home screen, which is what the app shows first. */
+function bootHome(overrides: Record<string, unknown> = {}) {
   sessionStorage.setItem("vector.token", TOKEN);
   const spy = mockFetch({ ...routes, ...overrides });
   render(<App />);
   return spy;
 }
+
+/** Signs in and opens the workspaces (the dashboard) from the home screen, as the owner does. */
+function boot(overrides: Record<string, unknown> = {}) {
+  const spy = bootHome(overrides);
+  fireEvent.click(screen.getByRole("button", { name: "Open workspaces" }));
+  return spy;
+}
+
+const home = () => screen.queryByRole("main", { name: "V.E.C.T.O.R. home" });
 
 describe("App", () => {
   it("shows the connect screen without a token", () => {
@@ -214,8 +227,10 @@ describe("Design-sheet screens", () => {
     const core = await screen.findByRole("dialog", { name: "Core States" });
     const current = core.querySelector("[aria-current]");
     expect(current).toHaveAttribute("data-state", "idle");
-    // jsdom has no WebGL: CSS orbs stand in for the rendered frames
-    await waitFor(() => expect(core.querySelectorAll(".vx-state-fallback")).toHaveLength(6));
+    // every state shows the same official art: states never change the Orb's picture or colour
+    const arts = core.querySelectorAll(".vx-state-orb img");
+    expect(arts).toHaveLength(6);
+    for (const img of arts) expect(img).toHaveAttribute("src", ORB_ART.url);
   });
 
   it("applies and stores the accent and core style from Settings > Appearance", async () => {
@@ -246,15 +261,84 @@ describe("Design-sheet screens", () => {
   });
 });
 
-describe("EnergyCore", () => {
-  it("maps unknown states to idle and exposes state accessibly", () => {
+describe("Home screen", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("opens on the Orb, the clock and the date alone, with nothing of the dashboard", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 10, 21, 47, 36));
+    const spy = bootHome();
+    const main = home();
+    expect(main).toHaveAttribute("data-view", "home");
+    const clock = within(main!).getByTestId("home-clock");
+    expect(clock.querySelector(".vx-home-time")).toHaveTextContent("21:47:36");
+    expect(clock.querySelector(".vx-home-date")).toHaveTextContent("Thu, Dec 10, 2026");
+    // jsdom has no WebGL: the official art is shown as an image, never another orb
+    const orb = document.querySelector(".vx-orb-layer");
+    expect(orb).toHaveAttribute("data-orb-renderer", "img");
+    expect(orb!.querySelectorAll("img, canvas")).toHaveLength(1);
+    expect(orb!.querySelector("img")).toHaveAttribute("src", ORB_ART.url);
+    // no dashboard: no panels, command bar, notifications, status or Energy Core slot
+    expect(screen.queryByTestId("core-load")).toBeNull();
+    expect(screen.queryByTestId("status")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("img", { name: /^Core state/ })).toBeNull();
+    expect(document.querySelector(".vx-backdrop, .vx-top, .vx-rail, .vx-dock")).toBeNull();
+    // the Orb is the only control, and the idle screen makes no backend requests
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Open workspaces"]);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("opens the workspaces with Ctrl+K or the Orb, and Esc returns home", async () => {
+    bootHome();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(await screen.findByTestId("core-load")).toHaveTextContent("84%");
+    expect(home()).toBeNull();
+    expect(document.querySelectorAll(".vx-top, .vx-rail, .vx-dock")).toHaveLength(3);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(home()).toBeInTheDocument();
+    expect(screen.queryByTestId("core-load")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open workspaces" }));
+    expect(await screen.findByTestId("core-load")).toBeInTheDocument();
+  });
+
+  it("closes an open screen on Esc before returning home", async () => {
+    boot();
+    await screen.findByTestId("core-load");
+    fireEvent.click(screen.getByRole("button", { name: "Core States" }));
+    await screen.findByRole("dialog", { name: "Core States" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Core States" })).toBeNull());
+    expect(screen.getByTestId("core-load")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(home()).toBeInTheDocument();
+  });
+
+  it("formats the clock with Latin digits in English and Arabic", () => {
+    const d = new Date(2026, 11, 10, 21, 47, 36);
+    expect(formatClockTime(d)).toBe("21:47:36");
+    expect(formatClockTime(new Date(2026, 0, 2, 0, 5, 9))).toBe("00:05:09");
+    expect(formatClockDate(d, "en")).toBe("Thu, Dec 10, 2026");
+    const ar = formatClockDate(d, "ar");
+    expect(ar).toMatch(/\b10\b/);
+    expect(ar).toMatch(/2026/);
+    expect(ar).toMatch(/[\u0600-\u06FF]/); // Arabic words
+    expect(ar).not.toMatch(/[\u0660-\u0669\u06F0-\u06F9]/); // but no Arabic-Indic digits
+  });
+});
+
+describe("Core slot", () => {
+  it("maps unknown states to idle, exposes the state accessibly and opens Core States", () => {
     expect(toCoreState("thinking")).toBe("thinking");
     expect(toCoreState("hacked")).toBe("idle");
-    render(<I18nProvider initial="en"><EnergyCore state="alert" /></I18nProvider>);
+    const open = vi.fn();
+    render(<I18nProvider initial="en"><CoreSlot state="alert" onOpen={open} /></I18nProvider>);
     const core = screen.getByRole("img", { name: "Core state: alert" });
     expect(core).toHaveAttribute("data-state", "alert");
-    // jsdom has no WebGL: the CSS fallback must render instead of crashing.
-    expect(core).toHaveAttribute("data-renderer", "fallback");
+    // the slot draws nothing itself: the one Orb is the app-level layer
+    expect(core.querySelector("canvas, img, svg")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Core States" }));
+    expect(open).toHaveBeenCalledOnce();
   });
 });
 

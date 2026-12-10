@@ -61,6 +61,11 @@ In a workspace the Orb is moved and scaled uniformly with the same transform; it
 These files are not deleted until the owner has reviewed this spec (the directive: "Do not perform destructive
 changes before the review"). Day 1 of `docs/7-day-acceleration-plan.md` replaces them.
 
+**Update (Phase C Day 1).** After the owner approved, all of these files were deleted and replaced by
+`frontend/src/orb/`. That module draws the art unmodified, only translated and uniformly scaled, with no state
+input. Nothing is drawn beneath the Orb. Evidence: `docs/verification/phase-c-day-1.md` (V-2, V-3, the state
+matrix).
+
 ## 5. Reference motion, measured
 
 **Source:** `orb-motion-reference-416x368.mp4`. It has 39 frames at 50/3 fps (2.34 s), and frame 2 repeats

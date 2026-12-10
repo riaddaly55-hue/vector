@@ -1,7 +1,11 @@
 // Deterministic capture of the REAL production build (frontend/dist) in its canonical reference state.
 //
 //   node scripts/visual_qa/canonical.cjs <out.png> [options]
-//     --fixture <file>    QA fixture in scripts/visual_qa/fixtures (default reference-dashboard.json)
+//     --view home|workspaces
+//                         home: the idle home screen the app opens on (Orb, clock, date); workspaces (default):
+//                         the dashboard, opened from home with a click on the Orb as the owner does
+//     --fixture <file>    QA fixture in scripts/visual_qa/fixtures (default reference-dashboard.json;
+//                         home-idle.json for the official home reference)
 //     --size 1600x900     viewport in CSS px (default 1600x900)
 //     --dpr 1             device scale factor (default 1)
 //     --lang en|ar        UI language (default en)
@@ -11,7 +15,8 @@
 //     --screen <id>       open a design-sheet screen by clicking its real HUD entry point (SCREEN_ENTRY)
 //     --state <s>         core state pushed over the mocked event stream (default from fixture)
 //     --tier <t>          override the recommended HUD tier in the fixture (static|low|balanced|ultra)
-//     --hide-scene        hide the WebGL scene canvas (backdrop plate for compositing lab renders)
+//     --renderer <r>      auto (default) | webgl1 | img: force the Orb renderer's WebGL1 path or its <img>
+//                         fallback by making canvas.getContext() return null for the blocked context types
 //     --boxes <file>      also write the layout boxes of the HUD elements in BOX_SELECTORS (rtl_check.cjs)
 //     --resize-from WxH   load at this viewport, then resize the live page to --size before capturing
 //                         (checks the resize path against a fresh load at --size)
@@ -19,9 +24,10 @@
 // What makes it deterministic:
 //   * API responses and WebSocket events come from the fixture through Playwright interception; the
 //     fixture data never ships with the app, and the app code is unchanged.
-//   * The app's ?still=<t> canonical mode freezes the Energy Core and waveform at animation time t
-//     (it changes rendering only). Date, timers and requestAnimationFrame are faked (Playwright
-//     clock), so the clock text and polling are identical on every run.
+//   * The app's ?still=<t> canonical mode freezes the waveform at animation time t (it changes rendering
+//     only); the Orb has no motion yet (motion phase 0 = the unmodified art). Date, timers and
+//     requestAnimationFrame are faked (Playwright clock), so the clock text and polling are identical on
+//     every run.
 //   * Fixed viewport, device scale, timezone, locale, colour scheme and the same Chromium/SwiftShader.
 const { chromium } = require("playwright");
 const fs = require("fs");
@@ -47,6 +53,10 @@ const STILL = opt("still", "0");
 const SCREEN = opt("screen", "");
 const STATE = opt("state", "");
 const TIER = opt("tier", "");
+const VIEW = opt("view", "workspaces");
+const RENDERER = opt("renderer", "auto");
+if (!["home", "workspaces"].includes(VIEW)) throw new Error(`--view must be home or workspaces, not ${VIEW}`);
+if (!["auto", "webgl1", "img"].includes(RENDERER)) throw new Error(`--renderer must be auto, webgl1 or img, not ${RENDERER}`);
 const dist = path.join(root, "frontend", "dist");
 // Real HUD entry points (language-independent selectors) that open each design-sheet screen.
 const SCREEN_ENTRY = {
@@ -79,7 +89,7 @@ const routes = Object.fromEntries(Object.entries(fixture.routes).map(([k, v]) =>
 if (TIER && routes["/system/status"]) routes["/system/status"].hardware.recommended_hud_tier = TIER;
 const events = STATE ? fixture.events.map((e) => (e.topic === "core.state" ? { ...e, payload: { state: STATE } } : e)) : fixture.events;
 
-const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff": "font/woff", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg" };
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff": "font/woff", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp" };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   let file = path.join(dist, decodeURIComponent(url.pathname));
@@ -105,6 +115,15 @@ const server = http.createServer((req, res) => {
   await context.clock.install({ time: new Date(t0.getTime() - 1000) });
   await context.clock.pauseAt(t0);
   await context.addInitScript((lang) => localStorage.setItem("vector.lang", lang), LANG);
+  if (RENDERER !== "auto") {
+    await context.addInitScript((mode) => {
+      const blocked = mode === "img" ? ["webgl2", "webgl", "experimental-webgl"] : ["webgl2"];
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+        return blocked.includes(type) ? null : get.call(this, type, ...rest);
+      };
+    }, RENDERER);
+  }
   if (process.env.QA_DEBUG) {
     await context.addInitScript(() => {
       const raf = window.requestAnimationFrame.bind(window);
@@ -127,9 +146,14 @@ const server = http.createServer((req, res) => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && !/GPU stall|ReadPixels/.test(m.text()) && errors.push(m.text()));
   await page.goto(`${base}/${STILL === "live" ? "" : `?still=${STILL}`}#token=${fixture.token}`);
-  await page.waitForSelector("[data-testid=core-load]", { timeout: 30000 });
-  await page.waitForFunction(() => document.querySelector(".vx-core-box")?.getAttribute("data-renderer") !== "pending", null, { timeout: 30000 });
-  await page.evaluate(() => document.fonts.ready);
+  await page.waitForSelector(".vx-home .vx-orb-hit", { timeout: 30000 });
+  if (VIEW === "workspaces") {
+    await page.click(".vx-orb-hit");
+    await page.waitForSelector("[data-testid=core-load]", { timeout: 30000 });
+  }
+  await page.waitForFunction(() => document.querySelector(".vx-orb-layer")?.getAttribute("data-orb-ready") === "true", null, { timeout: 30000 });
+  // Fonts load on first use; wait for the faces this view uses, then for every pending load.
+  await page.evaluate(() => Promise.all(["300 28px Roboto", "400 14px Roboto", "400 14px Inter"].map((f) => document.fonts.load(f))).then(() => document.fonts.ready));
   if (FROM) {
     await page.waitForTimeout(500);
     await page.setViewportSize({ width: W, height: H });
@@ -139,7 +163,7 @@ const server = http.createServer((req, res) => {
     if (!steps) throw new Error(`unknown screen ${SCREEN}; one of ${Object.keys(SCREEN_ENTRY).join(", ")}`);
     for (const sel of steps) await page.click(sel);
     await page.waitForSelector(`.vx-win[data-screen=${SCREEN}]`, { timeout: 10000 });
-    if (SCREEN === "core") await page.waitForFunction(() => document.querySelectorAll(".vx-state-orb img, .vx-state-fallback").length === 6, null, { timeout: 60000 });
+    if (SCREEN === "core") await page.waitForFunction(() => [...document.querySelectorAll(".vx-state-orb img")].filter((i) => i.complete && i.naturalWidth > 0).length === 6, null, { timeout: 60000 });
   }
   // Let ResizeObservers / layout settle while fake time is paused, so every animation loop has
   // (re)started at exactly the fixture time before it is advanced.
@@ -149,7 +173,6 @@ const server = http.createServer((req, res) => {
   const after = await page.evaluate(() => ({ now: performance.now(), frames: window.__qaFrames ?? 0 }));
   if (process.env.QA_DEBUG) console.error(JSON.stringify({ before, after }));
   await page.waitForTimeout(1300); // CSS transitions run on real time
-  if (args.includes("--hide-scene")) await page.addStyleTag({ content: ".vx-scene-canvas{visibility:hidden!important}" });
   await page.screenshot({ path: out });
   if (BOXES) {
     const boxes = await page.evaluate((sels) => {
@@ -163,8 +186,37 @@ const server = http.createServer((req, res) => {
     }, BOX_SELECTORS);
     fs.writeFileSync(BOXES, JSON.stringify({ size: [W, H], lang: LANG, screen: SCREEN || null, boxes }, null, 1));
   }
-  const renderer = await page.evaluate(() => document.querySelector(".vx-core-box")?.getAttribute("data-renderer"));
-  console.log(JSON.stringify({ out, size: `${W}x${H}`, resizedFrom: FROM || null, dpr: DPR, lang: LANG, still: STILL, screen: SCREEN || null, renderer, errors }));
+  const orb = await page.evaluate(() => {
+    const layer = document.querySelector(".vx-orb-layer");
+    const frame = layer?.getAttribute("data-orb-frame");
+    const canvas = layer?.querySelector("canvas");
+    // The <img> fallback declares no frame. Chromium draws a replaced element into its pixel-snapped rect
+    // (each edge of the CSS box rounded to a whole device pixel), so that rect is the frame it shows; the
+    // exact CSS box is reported beside it (Day 1 measurement: docs/verification/phase-c-day-1.md).
+    const img = layer?.querySelector("img.vx-orb-img");
+    const d = window.devicePixelRatio;
+    const imgBox = img && img.naturalWidth ? (({ left, top, right, bottom }) => [left * d, top * d, right * d, bottom * d])(img.getBoundingClientRect()) : null;
+    const imgFrame = imgBox
+      ? (([l, t, r, b]) => [Math.round(l), Math.round(t), (Math.round(r) - Math.round(l)) / img.naturalWidth, (Math.round(b) - Math.round(t)) / img.naturalHeight])(imgBox)
+      : null;
+    return {
+      renderer: layer?.getAttribute("data-orb-renderer") ?? null,
+      ready: layer?.getAttribute("data-orb-ready") === "true",
+      // device px: art pixel (u, v) edge lands at origin + scale · (u, v)
+      frame: frame ? frame.split(",").map(Number) : imgFrame,
+      frameSource: frame ? "data-orb-frame" : imgFrame ? "img-pixel-snapped-rect" : null,
+      imgBox,
+      canvas: canvas ? [canvas.width, canvas.height] : null,
+      view: document.querySelector(".vx-viewport")?.getAttribute("data-view") ?? null,
+      roboto: document.fonts.check("300 28px Roboto") && document.fonts.check("400 14px Roboto"),
+      glRenderer: (() => {
+        const gl = document.createElement("canvas").getContext("webgl");
+        const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+        return gl ? String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : null;
+      })(),
+    };
+  });
+  console.log(JSON.stringify({ out, view: VIEW, size: `${W}x${H}`, resizedFrom: FROM || null, dpr: DPR, lang: LANG, still: STILL, screen: SCREEN || null, forced: RENDERER, orb, errors }));
   await browser.close();
   server.close();
 })().catch((e) => {

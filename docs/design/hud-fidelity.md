@@ -1,5 +1,16 @@
 # HUD visual fidelity report
 
+> **Superseded in part (Phase C Day 1, 2026-12-10).** This report measured the HUD against the cyan references,
+> which the owner has replaced as the visual target.
+> - The Energy Core, its pedestal, the floor and beams, and the core-fitting tools it cites (`fit_core.cjs`,
+>   `fit_shade.cjs`, `core_design/`, the core dev pages) were removed.
+> - The checks for them are retired explicitly (`"retired"` in `scripts/visual_qa/regions/dashboard.json` and
+>   `sheet.json`).
+> - The official Orb and the idle home screen are measured by `scripts/visual_qa/compare_home.py`; see
+>   [`../verification/phase-c-day-1.md`](../verification/phase-c-day-1.md).
+> - The dashboard chrome numbers below still describe the chrome's layout. Its tone changed when the background
+>   became pure black.
+
 **References:** [`reference/hud-dashboard-1600x900.jpg`](reference/hud-dashboard-1600x900.jpg) (main dashboard) and
 [`reference/hud-design-sheet-1536x1024.jpg`](reference/hud-design-sheet-1536x1024.jpg) (core states and 12 secondary
 screens). Every element of both is listed in the [reference inventory](reference-inventory.md).

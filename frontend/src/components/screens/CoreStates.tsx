@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
-import { STILL_TIME } from "../../render/canonical";
-import { webglAvailable, type CoreState } from "../core/EnergyCore";
+import { ORB_ART } from "../../orb/art";
+import type { CoreState } from "../../orb/states";
 import { at, mid } from "./ScreenWindow";
 import { SHEET_FRAMES, type ScreenProps } from "./types";
 
@@ -27,50 +26,24 @@ export const shownState = (s: CoreState): Shown =>
   : s === "alert" || s === "error" ? "alert"
   : "idle";
 
-/** Thumbnail = the stage around the orb (centre 816,378, radius 222), 2:1 so side motifs fit. */
-const WIN = { x: 816 - 440, y: 378 - 220, w: 880, h: 440 };
 const THUMB = { w: 132, h: 66 };
-
 /**
- * Renders each state once with the production core renderer (one short-lived WebGL context,
- * frozen time) and keeps the frames as images. Without WebGL a CSS orb stands in.
+ * Every state shows the same official Orb: states change only the motion's intensity and timing, never the
+ * picture (docs/orb-identity-and-motion-spec.md, I-7), so a still thumbnail is identical for all six. The
+ * art is scaled uniformly so its r95 is 30 px, anchored at the cell centre; `screen` blending makes its
+ * black surround transparent.
  */
-function useStateFrames(accent: string | null, scale: number): string[] | null {
-  const [frames, setFrames] = useState<string[] | null>(null);
-  useEffect(() => {
-    if (!webglAvailable()) {
-      setFrames([]);
-      return;
-    }
-    let cancelled = false;
-    import("../core/coreRenderer")
-      .then(({ createCoreRenderer }) => {
-        if (cancelled) return;
-        const canvas = document.createElement("canvas");
-        const r = createCoreRenderer(canvas, { tier: "balanced", reducedMotion: true, still: STILL_TIME ?? 0, window: WIN });
-        r.setAccent(accent);
-        r.resize(WIN.w, WIN.h, (THUMB.w * scale * (window.devicePixelRatio || 1)) / WIN.w);
-        const out = SHOWN.map(({ state }) => {
-          r.setState(state); // still mode: renders synchronously, so the frame can be read back now
-          return canvas.toDataURL("image/png");
-        });
-        r.dispose();
-        setFrames(out);
-      })
-      .catch(() => {
-        if (!cancelled) setFrames([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [accent, scale]);
-  return frames;
-}
+const ART_SCALE = 30 / ORB_ART.radius;
+const ART_BOX = {
+  left: THUMB.w / 2 - ORB_ART.anchor.x * ART_SCALE,
+  top: THUMB.h / 2 - ORB_ART.anchor.y * ART_SCALE,
+  width: ORB_ART.width * ART_SCALE,
+  height: ORB_ART.height * ART_SCALE,
+};
 
-export function CoreStatesScreen({ data, actions, scale = 1 }: ScreenProps & { scale?: number }) {
+export function CoreStatesScreen({ data }: ScreenProps) {
   const { t } = useI18n();
   const f = SHEET_FRAMES.core;
-  const frames = useStateFrames(actions.accent.toLowerCase() === "#63e8f3" ? null : actions.accent, scale);
   const current = shownState(data.coreState);
   return (
     <section className="vx-win vx-strip" data-screen="core" role="dialog" aria-modal="true" aria-label={t("scr.core.title")} tabIndex={-1} style={{ width: f.w, height: f.h }}>
@@ -82,14 +55,13 @@ export function CoreStatesScreen({ data, actions, scale = 1 }: ScreenProps & { s
       <ul className="vx-strip-cells">
         {SHOWN.map((s, i) => {
           const [x0, x1] = CELLS[i] ?? [0, 0];
-          const frame = frames?.[i];
           return (
             <li key={s.id} className="vx-state-cell" data-state={s.id} aria-current={current === s.id ? "true" : undefined} style={at(x0, 0, x1 - x0, f.h)}>
               <svg className="vx-brackets" width={x1 - x0} height={f.h} aria-hidden>
                 <path d={`M${12} ${23}v-6h6M${x1 - x0 - 16} 17h6v6M${x1 - x0 - 10} ${93}v6h-6M18 99h-6v-6`} />
               </svg>
               <span className="vx-state-orb" style={at(s.x - x0 - THUMB.w / 2, 43.5 - THUMB.h / 2, THUMB.w, THUMB.h)}>
-                {frame ? <img src={frame} alt="" width={THUMB.w} height={THUMB.h} /> : frames && <span className="vx-state-fallback" data-state={s.id} />}
+                <img src={ORB_ART.url} alt="" draggable={false} style={ART_BOX} />
               </span>
               <span className="vx-state-name" style={mid(s.x - x0 - 80, 82, 160, 16)}>{t(`scr.core.${s.id}` as MessageKey)}</span>
               <span className="vx-state-sub" style={mid(s.x - x0 - 80, 96, 160, 13)}>{t(`scr.core.${s.id}.sub` as MessageKey)}</span>

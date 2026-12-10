@@ -31,8 +31,8 @@ export const screenScale = (id: ScreenId) => {
 };
 
 /** One screen at scale 1 in window px (used by the host and by the QA sheet harness). */
-export function ScreenView({ id, scale = 1, ...props }: ScreenProps & { id: ScreenId; scale?: number }) {
-  if (id === "core") return <CoreStatesScreen {...props} scale={scale} />;
+export function ScreenView({ id, ...props }: ScreenProps & { id: ScreenId }) {
+  if (id === "core") return <CoreStatesScreen {...props} />;
   const Screen = SCREENS[id];
   return <Screen {...props} />;
 }
@@ -41,7 +41,7 @@ export function ScreenView({ id, scale = 1, ...props }: ScreenProps & { id: Scre
  * Modal host for the design-sheet screens on the HUD stage. Esc, the backdrop or the close
  * button dismiss it; focus moves into the window and returns to the opener afterwards.
  */
-export function ScreenHost({ id, stageScale, ...props }: ScreenProps & { id: ScreenId | null; stageScale: number }) {
+export function ScreenHost({ id, ...props }: ScreenProps & { id: ScreenId | null }) {
   const { t } = useI18n();
   const layer = useRef<HTMLDivElement>(null);
   const close = useRef(props.actions.close);
@@ -70,7 +70,7 @@ export function ScreenHost({ id, stageScale, ...props }: ScreenProps & { id: Scr
   return (
     <div className="vx-screen-layer" ref={layer} onMouseDown={(e) => e.target === e.currentTarget && close.current()} data-testid="screen-layer">
       <div className="vx-screen-pos" style={{ top: cy, width: f.w, height: f.h, transform: `translate(-50%, -50%) scale(${s})` }}>
-        <ScreenView id={id} scale={s * stageScale} {...props} />
+        <ScreenView id={id} {...props} />
       </div>
       {!OWN_CLOSE.has(id) && (
         <button

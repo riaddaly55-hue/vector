@@ -14,7 +14,7 @@ import "../theme/tokens.css";
 import "../theme/global.css";
 import "../theme/screens.css";
 import type { ApprovalItem, CapabilitiesResponse, SystemStatus } from "../api/types";
-import type { CoreState } from "../components/core/EnergyCore";
+import type { CoreState } from "../orb/states";
 import { ScreenView } from "../components/screens/ScreenHost";
 import { SCREEN_IDS, SHEET_FRAMES, type ScreenActions, type ScreenData, type ScreenId } from "../components/screens/types";
 import { I18nProvider } from "../i18n/I18n";
@@ -46,7 +46,7 @@ if (!qa) {
           const f = SHEET_FRAMES[id];
           return (
             <div key={id} data-tile={id} style={{ position: "absolute", left: f.x, top: f.y, width: f.w, height: f.h }}>
-              <ScreenView id={id} data={data} actions={actions} scale={1} />
+              <ScreenView id={id} data={data} actions={actions} />
             </div>
           );
         })}

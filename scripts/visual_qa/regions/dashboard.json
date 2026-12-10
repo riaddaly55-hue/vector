@@ -37,5 +37,10 @@
     [457, 136, 483, 150], [457, 324, 483, 338], [457, 475, 483, 489], [1509, 136, 1535, 150], [1509, 289, 1535, 303], [1523, 481, 1543, 499]
   ],
   "environment": [[690, 0, 940, 150], [0, 640, 1600, 900]],
-  "exclude_from_environment": ["pedestal", "command_bar", "dock", "modules", "knowledge_graph"]
+  "exclude_from_environment": ["pedestal", "command_bar", "dock", "modules", "knowledge_graph"],
+  "retired": {
+    "groups": ["core", "core_geometry", "core_material", "core_lighting", "pedestal", "environment_lighting", "lighting_r2", "background"],
+    "regions": ["energy_core", "pedestal"],
+    "reason": "Retired on Phase C Day 1 (docs/verification/phase-c-day-1.md): the cyan Energy Core, its pedestal, the beams and floor, and the navy background of this reference are no longer targets. The official Orb replaces the core, nothing may sit beneath it, and the background is pure black by the owner's decision. The official Orb is measured by compare_home.py (V-2, V-3). The dashboard chrome (panels, text, icons, navigation, command bar) is still compared until the workspaces are restyled: its layout and edges against this reference, while its tone and SSIM now differ because the background behind it is black."
+  }
 }

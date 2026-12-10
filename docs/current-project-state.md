@@ -5,6 +5,18 @@ inferred from plans or interfaces. The capability registry
 (`backend/src/vector/config/capabilities.yaml`) is the source of truth for maturity; this document adds code
 paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 
+> **Update (Phase C Day 1, 2026-12-10).** This audit is a dated snapshot and is kept as it was. Since then:
+> - The official Orb replaced the cyan Energy Core, its pedestal, floor and beams (`frontend/src/orb/`).
+> - The app opens on an idle home screen (the Orb, the clock and the date on pure black). The dashboard opens on
+>   demand.
+> - The visual gates V-1 to V-3 pass on the development machine.
+> - Registry: `hud.orb_identity` and `hud.home` are new at M2, and `hud.energy_core` is re-scoped to the state
+>   machine at M2. Counts: 19 × M3, 24 × M2, 30 × M1 (73).
+> - Frontend tests: 85.
+>
+> Rows changed by Day 1 are marked *Day 1* below. Evidence:
+> [`verification/phase-c-day-1.md`](verification/phase-c-day-1.md).
+
 ## 1. Repository snapshot
 
 | Item | Value |
@@ -21,7 +33,7 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 | Gate | Result |
 |---|---|
 | Backend tests | **1021 passed**, 1 warning, 453 s. Coverage **89 %** (36,437 statements, 2,994 missed). There are 33 test files; the largest are `test_proxy.py` (93), `test_scientific_ops.py` (79), `test_scientific.py` (64) and `test_core.py` (45). |
-| Frontend tests (vitest) | **65 passed** in 3 files (`app.test.tsx`, `chat.test.tsx`, `client.test.ts`) |
+| Frontend tests (vitest) | **65 passed** in 3 files (`app.test.tsx`, `chat.test.tsx`, `client.test.ts`). *Day 1:* 85 in 5 files (adds `orb.test.ts`, `device.test.ts`). |
 | `pnpm typecheck` | Pass |
 | `pnpm build` | Pass. `index` 287.75 kB (89.80 kB gzip); lazy `coreRenderer` 513.47 kB (131.77 kB gzip); CSS 51.63 kB |
 | ruff check, ruff format, mypy, lint-imports (Day 21 commit) | Clean; mypy found no issues in 278 source files; 24 import contracts kept |
@@ -34,7 +46,7 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 - **Frontend.** React 18.3.1 and TypeScript 5.6, built with Vite 6 and tested with Vitest 3; pnpm 10.28.
   - **Rendering:** three.js 0.170 used imperatively, with custom GLSL, lazy-loaded.
   - **HUD:** 13 secondary screens (`ScreenHost`), panels, a conversation drawer, AR/EN with RTL, and a chat store over WebSocket.
-  - **Dev pages:** `core-lab`, `core-gallery`, `core-perf`, `sheet-qa`.
+  - **Dev pages:** `core-lab`, `core-gallery`, `core-perf`, `sheet-qa`. *Day 1:* only `sheet-qa` remains; the three core pages were deleted with the cyan renderer.
 - **Visual QA tooling** (`scripts/visual_qa/`): deterministic capture (`canonical.cjs`, `shot.cjs`), region metrics (`compare.py`: MAE, SSIM, edge F1), sheet comparison, RTL and performance probes, and type and icon fitting. It is reusable for the new interface (`docs/immersive-interface-spec.md` §5).
 
 ## 4. Capability classification
@@ -54,7 +66,7 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 |---|---|---|---|---|---|
 | 1 | `api.gateway` HTTP/WebSocket gateway | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/api/app.py`<br>`vector/api/chat.py` | `test_api.py`, `test_chat_ws.py` |
 | 1 | `hud.conversation` HUD conversation (command bar, streaming, history) | M3 | Implemented + tested in CI (not verified on the Chromebook) | `frontend/chat/`<br>`frontend/components/chat/` | `chat.test.tsx`, `client.test.ts` |
-| 1 | `hud.energy_core` Energy Core (WebGL orb, state machine, tiers) | M3 | Implemented + tested in CI (not verified on the Chromebook) | `frontend/components/core/` | `app.test.tsx` |
+| 1 | `hud.energy_core` Energy Core (WebGL orb, state machine, tiers) | M3 | Implemented + tested in CI (not verified on the Chromebook). *Day 1:* re-scoped to the state machine, M2; the Orb is the new `hud.orb_identity` (M2), and the home screen is the new `hud.home` (M2). | `frontend/components/core/` (*Day 1:* deleted; `frontend/src/orb/`, `components/home/`) | `app.test.tsx` (*Day 1:* also `orb.test.ts`) |
 | 1 | `hud.shell` HUD shell & dashboard panels | M3 | Implemented + tested in CI (not verified on the Chromebook) | `frontend/components/shell/`<br>`frontend/components/panels/`<br>`frontend/components/screens/` | `app.test.tsx` |
 | 1 | `kernel.capabilities` Capability maturity registry | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/kernel/capabilities.py` | `test_kernel.py` |
 | 1 | `kernel.config` Configuration & profiles | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/kernel/config.py` | `test_config.py` |
@@ -126,7 +138,7 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 
 ## 5. Renderer and audio findings
 
-- **Energy Core renderer.** `frontend/src/components/core/` draws a procedural cyan orb, a pedestal, a reflective floor, beams, haze, per-state motifs and a red alert/error tint. Every one of these conflicts with the new identity rules: one Orb, no pedestal, no recolouring, a static camera. The details are in `docs/orb-identity-and-motion-spec.md` §4. Its registry status (`hud.energy_core` M3) describes the superseded design.
+- **Energy Core renderer.** *Day 1: resolved; the official Orb replaced it (`frontend/src/orb/`).* `frontend/src/components/core/` drew a procedural cyan orb, a pedestal, a reflective floor, beams, haze, per-state motifs and a red alert/error tint. Every one of these conflicts with the new identity rules: one Orb, no pedestal, no recolouring, a static camera. The details are in `docs/orb-identity-and-motion-spec.md` §4. Its registry status (`hud.energy_core` M3) describes the superseded design.
 - **Theme.** The HUD palette is cyan (`frontend/src/theme/`), matching the superseded references. The new references use an orange accent on black.
 - **Audio.** **None.** The frontend has no `getUserMedia`, `AudioContext` or `speechSynthesis`, and the backend has no voice module. The only traces are the "speech" role names in `providers/capabilities.py` and `router/types.py`, and a disabled voice button in the HUD.
 - **Camera.** None. The HTTP `permissions-policy` blocks the camera (`camera=()`) and allows the microphone for self (`vector/api/security.py:22`).
@@ -135,9 +147,9 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 
 | Directive part | Requirement | State | Where it is planned |
 |---|---|---|---|
-| 3–5 | One Orb from the official art; no pedestal; reference motion | **Not implemented.** The renderer shows a different, procedural orb with a pedestal. | Orb spec; plan, Day 1 |
-| 6 | Pixel-accurate interface with a comparison pipeline | Pipeline exists for the old references; new region spec not written | Interface spec §5; Day 1 |
-| 7 | Home screen with only the Orb, clock and date on black | **Not implemented.** The current home is the full dashboard. | Interface spec §1; Day 1 |
+| 3–5 | One Orb from the official art; no pedestal; reference motion | **Not implemented.** The renderer shows a different, procedural orb with a pedestal. *Day 1: the Orb and no pedestal are done; motion is Day 2.* | Orb spec; plan, Day 1 |
+| 6 | Pixel-accurate interface with a comparison pipeline | Pipeline exists for the old references; new region spec not written. *Day 1: `compare_home.py`, `home_qa.sh` and `regions/home-idle.json`.* | Interface spec §5; Day 1 |
+| 7 | Home screen with only the Orb, clock and date on black | **Not implemented.** The current home is the full dashboard. *Day 1: done (V-1).* | Interface spec §1; Day 1 |
 | 8 | 16 workspaces, hidden by default | 13 screens exist (cyan). 8 workspaces have no UI; Smart Home and Productivity have no backend. | Interface spec §2; Days 2, 5, 6 |
 | 9, 13 | Speech, gestures, camera, keyboard; permissions; indicators; opt-in biometrics | **Not implemented.** Keyboard only. | Voice integration §6; interface spec §3; Days 3–4 |
 | 10 | Free JARVIS-inspired voice | **Researched, staged and measured; not integrated.** No voice is active. | Voice research and integration docs; Days 3–4 |
@@ -151,16 +163,16 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 
 | # | Type | Finding | Evidence | Severity |
 |---|---|---|---|---|
-| 1 | Defect (against the new spec) | The Orb is procedural cyan with a pedestal, floor and red alert tint | `coreRenderer.ts:26-40,94`; `environment.ts` | P0 |
-| 2 | Defect (against the new spec) | The home screen shows the full dashboard; nothing is hidden by default | `Shell.tsx` | P0 |
+| 1 | Defect (against the new spec) | The Orb is procedural cyan with a pedestal, floor and red alert tint. *Day 1: fixed (V-2, V-3).* | `coreRenderer.ts:26-40,94`; `environment.ts` | P0 |
+| 2 | Defect (against the new spec) | The home screen shows the full dashboard; nothing is hidden by default. *Day 1: fixed (V-1).* | `Shell.tsx` | P0 |
 | 3 | Gap | No audio path at all (TTS, STT, mic indicator) | grep, §5 | P0 |
-| 4 | Debt | Frontend tests are thin: 65 tests in 3 files for 7k lines, and most screens have no direct test | `frontend/src/test/` | P1 |
-| 5 | Debt | Visual-QA fitting scripts (`fit_core`, `fit_shade`, `core_design`) and dev pages are specific to the superseded cyan orb | `scripts/visual_qa/`, `frontend/*.html` | P2 (retire after the new Orb passes its gates) |
-| 6 | Performance | The home screen loads a 513 kB three.js chunk to draw what will become a single textured quad | build output | P1 (fixed by the raw WebGL2 Orb) |
+| 4 | Debt | Frontend tests are thin: 65 tests in 3 files for 7k lines, and most screens have no direct test. *Day 1: 85 in 5 files; most screens still have no direct test.* | `frontend/src/test/` | P1 |
+| 5 | Debt | Visual-QA fitting scripts (`fit_core`, `fit_shade`, `core_design`) and dev pages are specific to the superseded cyan orb. *Day 1: deleted, and their checks retired explicitly.* | `scripts/visual_qa/`, `frontend/*.html` | P2 (retire after the new Orb passes its gates) |
+| 6 | Performance | The home screen loads a 513 kB three.js chunk to draw what will become a single textured quad. *Day 1: fixed; no chunk contains three.js.* | build output | P1 (fixed by the raw WebGL2 Orb) |
 | 7 | Performance | Unmeasured on the Celeron: FPS, RAM, startup and voice RTF | — | P0 for acceptance; needs the device |
 | 8 | Security | No encrypted secrets vault (`guardian.secrets` M1). Provider keys would come from the environment or `.env`. | registry | P1 before any real key |
 | 9 | Security | No code-execution sandbox (`guardian.sandbox` M1). Programming tools analyse statically and never execute. | registry; `docs/programming.md` | P2 (nothing executes today) |
 | 10 | Security | The camera will need a `permissions-policy` change. It must arrive with consent, an indicator and a review. | `api/security.py:22` | P1 when the Vision workspace starts |
 | 11 | Licensing | The repository has no LICENSE file. Optional voice engines are GPL-3.0 (piper-tts, espeak-ng); fine for private use, but obligations apply on distribution. | repository root; voice research §3 | P2 (decision for the owner) |
 | 12 | Gap | No job queue (`kernel.queue` M1). Long tasks (research, simulation) run in request workers. | registry | P2 |
-| 13 | Debt | `hud.energy_core` is recorded as M3 for a design the owner has now superseded. The registry should be updated when the new Orb lands. | registry | P1 (with Day 1) |
+| 13 | Debt | `hud.energy_core` is recorded as M3 for a design the owner has now superseded. The registry should be updated when the new Orb lands. *Day 1: done (re-scoped, M2).* | registry | P1 (with Day 1) |

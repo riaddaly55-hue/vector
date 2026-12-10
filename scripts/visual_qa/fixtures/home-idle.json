@@ -1,0 +1,8 @@
+{
+  "_comment": "QA-ONLY fixture for the official home reference docs/design/reference/official/hud-idle-1671x941.webp: the browser clock is paused at the reference's time (Thu 10 Dec 2026, 21:47:36, page time zone UTC). The home screen makes no API requests, so there are no routes. Served only by scripts/visual_qa/canonical.cjs through Playwright interception; never bundled with the application.",
+  "token": "qa-fixture-token-000000000000000000000000",
+  "clock": "2026-12-10T21:47:36Z",
+  "timezone": "UTC",
+  "routes": {},
+  "events": []
+}

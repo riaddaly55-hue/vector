@@ -18,10 +18,10 @@ estimated build effort.
 
 | ID | Feature | Priority | Status | Plan day |
 |---|---|---|---|---|
-| F-01 | Orb identity renderer (one Orb, no pedestal) | P0 | Planned | 1 |
+| F-01 | Orb identity renderer (one Orb, no pedestal) | P0 | Implemented (Day 1) | 1 |
 | F-02 | Reference motion reconstruction | P0 | Planned | 2 |
-| F-03 | Idle home screen (Orb, clock, date) | P0 | Planned | 1 |
-| F-04 | Screenshot comparison pipeline for the new interface | P0 | Planned | 1 |
+| F-03 | Idle home screen (Orb, clock, date) | P0 | Implemented (Day 1) | 1 |
+| F-04 | Screenshot comparison pipeline for the new interface | P0 | Implemented (Day 1) | 1 |
 | F-05 | Workspace system (hidden by default, available on demand) | P0 | Planned | 2 |
 | F-06 | The 16 workspaces | P1 | Planned (13 of 16 in 7 days); 3 Deferred | 5–6 |
 | F-07 | Voice output (free local TTS, explicit selection, no fallback) | P0 | Planned | 3 |
@@ -35,7 +35,7 @@ estimated build effort.
 | F-15 | Productivity and Lifestyle | P2 | Proposed | — |
 | F-16 | Gesture control | P2 | Deferred | — |
 | F-17 | Opt-in biometrics (second factor only) | P2 | Proposed | — |
-| F-18 | Chromebook validation harness | P0 | Planned (needs the device) | 7 |
+| F-18 | Chromebook validation harness | P0 | Planned; P-1/P-2 harness prepared on Day 1, not yet run on the device | 7 |
 | F-19 | Film-character voice clone (`jarvis-high.onnx`) | — | **Rejected** | — |
 | F-20 | Orb as ambient status (motion encodes system activity) | P2 | Proposed | — |
 
@@ -46,12 +46,16 @@ estimated build effort.
 - **Objective:** One permanent visual identity in every state and workspace.
 - **Capabilities:** `hud.energy_core` (re-scoped; its M3 refers to the superseded design); *new* `hud.orb_identity`.
 - **Dependencies:** The official art (in the repository), and `docs/orb-identity-and-motion-spec.md` I-1 to I-7.
-- **Architecture impact:** A new `frontend/src/orb/` module. Three.js leaves the home screen (lazy-loaded only by 3D workspaces). The old `components/core/*` is retired after review.
+- **Architecture impact:** A new `frontend/src/orb/` module. Three.js leaves the home screen (lazy-loaded only by 3D workspaces). The old `components/core/*` is retired after review. *Day 1:* `components/core/*` and its dev pages are deleted, and no chunk contains three.js.
 - **Privacy and security:** None. It is a static asset with no network access.
 - **Hardware:** Expected to cost less than the current scene; must be measured on the Celeron (P-1, P-2).
 - **Cost:** €0; about 0.5 day.
 - **Acceptance criteria:** V-2, V-3, V-4; C-1 to C-7.
-- **Status:** Planned.
+- **Status:** Implemented (Day 1).
+  - V-2 and V-3 pass in 11 captures and in the 9-state dashboard matrix.
+  - The dashboard part of V-4 passes: the Orb is pixel-identical in all 9 states. The full V-4 comes with the motion on Day 2.
+  - P-1 and P-2 are not yet measured on the Chromebook.
+  - Evidence: `docs/verification/phase-c-day-1.md`.
 
 ### F-02 Reference motion reconstruction
 - **Description:** Real-time, image-based animation of the art: a bounded flow map in polar bands, core swirl, body yaw, outer-shell sweep, brightness variation and an event burst. Parameters come from the frame-by-frame analysis. It does not invent an interior.
@@ -68,14 +72,17 @@ estimated build effort.
 ### F-03 Idle home screen
 - **Description:** Only the Orb, a live clock and a date on pure black, with the reference's accent bracket. It has a fixed fixture (21:47:36, Thu, Dec 10, 2026) for pixel tests, and AR/RTL mirroring.
 - **Objective:** The idle interface the owner specified.
-- **Capabilities:** `hud.shell` (re-scoped), `hud.i18n`.
+- **Capabilities:** `hud.shell` (re-scoped), `hud.i18n`; *new* `hud.home` (added on Day 1 at M2).
 - **Dependencies:** F-01, F-04.
 - **Architecture impact:** `Shell.tsx` becomes the on-demand dashboard; the home route is a new minimal view.
 - **Privacy and security:** Activity indicators sit beside the clock (F-09).
 - **Hardware:** Negligible.
 - **Cost:** €0; about 0.5 day.
 - **Acceptance criteria:** V-1, V-3; vitest for clock and date formatting in en and ar.
-- **Status:** Planned.
+- **Status:** Implemented (Day 1).
+  - V-1 passes at 1671×941: ink boxes within ±1 px; text ΔE ≤ 0.8; accent line within 0.21 px; background 99.94 % exactly black.
+  - The fixture is QA-only (`scripts/visual_qa/fixtures/home-idle.json`), injected by Playwright.
+  - The indicator slot comes with F-09.
 
 ### F-04 Screenshot comparison pipeline
 - **Description:** A region spec `home-idle.json`, Orb identity metrics (NCC, ΔE), ink-box metrics for the text, accent-line metrics, a background histogram, and a state-matrix capture. It reuses `compare.py`, `shot.cjs` and `canonical.cjs`.
@@ -87,7 +94,9 @@ estimated build effort.
 - **Hardware:** CI or the development machine.
 - **Cost:** €0; about 0.5 day.
 - **Acceptance criteria:** Reports produced on every UI change; thresholds in V-1 to V-4.
-- **Status:** Planned.
+- **Status:** Implemented (Day 1).
+  - `canonical.cjs --view home`, `compare_home.py`, `home_qa.sh` (11 captures) and `regions/home-idle.json`.
+  - The cyan checks of `compare.py` and `sheet_compare.py` are retired explicitly (`"retired"` in their region specs).
 
 ### F-05 Workspace system
 - **Description:** A command palette (`Ctrl/⌘+K`, Orb click, voice), one open workspace at a time, the Orb moved and scaled uniformly, `Esc` to return home, and reduced motion.
@@ -250,12 +259,16 @@ estimated build effort.
 - **Objective:** Turn "expected" into measured; it is the only route to M4.
 - **Capabilities:** `kernel.hardware`.
 - **Dependencies:** **The owner's Chromebook**; this cannot be done in the cloud container.
-- **Architecture impact:** `scripts/device/` only.
-- **Privacy and security:** Local measurements only.
+- **Architecture impact:** `scripts/device/`, plus a probe in the HUD (`frontend/src/device/`).
+  - The probe is a lazy chunk that loads only with `?bench=p1` or `?bench=p2`, after the first Orb frame.
+  - It must run in ChromeOS Chrome to measure the real browser.
+- **Privacy and security:** Local measurements only. The probe sends nothing; the owner downloads a JSON file.
 - **Hardware:** The reference Chromebook (Celeron, 4 GB).
 - **Cost:** €0; about 0.5 day plus the owner's time.
 - **Acceptance criteria:** P-1, P-2, P-3 recorded with raw numbers.
 - **Status:** Planned (needs the device).
+  - Day 1 prepared P-1 and P-2: the probe, `summarise.py` and the owner's procedure in `scripts/device/README.md`.
+  - They are self-tested on the development machine only, and no device result is claimed.
 
 ### F-19 Film-character voice clone
 - **Description:** Using `jarvis-high.onnx`, a Piper voice fine-tuned on 460 film dialogue clips, as V.E.C.T.O.R.'s voice.

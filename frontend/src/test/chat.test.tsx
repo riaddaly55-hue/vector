@@ -374,15 +374,53 @@ class GlobalSock extends Sock {
   }
 }
 
+/** The app opens on the home screen; the conversation is in the workspaces, opened with the Orb or Ctrl+K. */
+function renderApp() {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Open workspaces" }));
+}
+
 describe("HUD conversation", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", GlobalSock));
   afterEach(() => vi.stubGlobal("WebSocket", FakeWebSocket));
   const chatSock = () => Sock.all.find((s) => s.url.endsWith("/api/v1/chat"))!;
 
+  it("keeps a streaming answer and its connection across a return to the home screen", async () => {
+    const db = emptyDb();
+    backend(db);
+    renderApp();
+    const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
+    await waitFor(() => expect(input).toBeEnabled());
+    act(() => chatSock().ready());
+    fireEvent.change(input, { target: { value: "What is DNS?" } });
+    fireEvent.submit(input.closest("form")!);
+    await screen.findByRole("dialog", { name: "Conversation" });
+    const sock = chatSock();
+    const id = String(sock.frames("chat.send")[0]!.request_id);
+    act(() => {
+      stream(sock, id, "c10", ["Domain"]);
+    });
+    // close the conversation, then return home while the answer is still streaming
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Conversation" })).toBeNull());
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("main", { name: "V.E.C.T.O.R. home" })).toBeInTheDocument();
+    expect(sock.closed).toBe(false);
+    act(() => sock.push({ type: "chat.delta", index: 1, text: " Name System", request_id: id, task_id: `t-${id}`, conversation_id: "c10" }));
+    // back in the workspaces: the same connection, and the answer kept streaming meanwhile
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const again = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
+    fireEvent.submit(again.closest("form")!); // an empty bar opens the conversation
+    const dialog = await screen.findByRole("dialog", { name: "Conversation" });
+    await waitFor(() => expect(within(dialog).getByTestId("live-answer")).toHaveTextContent("Domain Name System"));
+    expect(Sock.all.filter((s) => s.url.endsWith("/api/v1/chat"))).toHaveLength(1);
+    expect(sock.closed).toBe(false);
+  });
+
   it("sends from the command bar, renders the real lifecycle and the streamed answer, and syncs the Energy Core", async () => {
     const db = emptyDb();
     backend(db);
-    render(<App />);
+    renderApp();
     const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
     await waitFor(() => expect(input).toBeEnabled());
     await waitFor(() => expect(chatSock()).toBeDefined());
@@ -428,7 +466,7 @@ describe("HUD conversation", () => {
   it("shows an honest notice when no provider exists and never a model answer", async () => {
     const db = emptyDb();
     backend(db);
-    render(<App />);
+    renderApp();
     const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
     await waitFor(() => expect(input).toBeEnabled());
     act(() => chatSock().ready());
@@ -463,7 +501,7 @@ describe("HUD conversation", () => {
   it("follows a reasoning request: real lifecycle, processing core, stored analysis labelled as checked model output", async () => {
     const db = emptyDb();
     backend(db);
-    render(<App />);
+    renderApp();
     const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
     await waitFor(() => expect(input).toBeEnabled());
     act(() => chatSock().ready());
@@ -500,7 +538,7 @@ describe("HUD conversation", () => {
   it("follows a planning lifecycle and labels a stored model plan as validated and not executed", async () => {
     const db = emptyDb();
     backend(db);
-    render(<App />);
+    renderApp();
     const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
     await waitFor(() => expect(input).toBeEnabled());
     act(() => chatSock().ready());
@@ -536,7 +574,7 @@ describe("HUD conversation", () => {
 
   it("keeps the command bar disabled where conversation is off (preview)", async () => {
     backend({ ...emptyDb(), status: { ...status, chat_enabled: false } });
-    render(<App />);
+    renderApp();
     await screen.findByTestId("core-load");
     expect(screen.getByRole("textbox")).toBeDisabled();
     expect(Sock.all.some((s) => s.url.endsWith("/api/v1/chat"))).toBe(false);
@@ -549,7 +587,7 @@ describe("HUD conversation", () => {
     db.tasks.c9 = [task("c9", "req-saved00001", "blocked", { result_message_id: "c9-m2", error: { code: "no_eligible_model", cause: "no_model_configured" } })];
     localStorage.setItem("vector.chat.active", "c9");
     backend(db);
-    render(<App />);
+    renderApp();
     const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
     await waitFor(() => expect(input).toBeEnabled());
     fireEvent.submit(input.closest("form")!); // empty bar opens the conversation

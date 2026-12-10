@@ -1,8 +1,9 @@
 /* Design tokens measured from the V.E.C.T.O.R. reference HUD (1600×900).
    ThemeManager (Phase 02) overrides these custom properties; components use tokens only. */
 :root {
-  --vx-bg: #04080b;
-  --vx-bg-deep: #010204;
+  /* pure black (docs/orb-identity-and-motion-spec.md, I-4) */
+  --vx-bg: #000000;
+  --vx-bg-deep: #000000;
   --vx-panel-fill: rgba(16, 24, 28, 0.3);
   --vx-panel-fill-2: rgba(6, 11, 14, 0.5);
   --vx-panel-border: rgba(214, 232, 238, 0.075);

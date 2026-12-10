@@ -20,6 +20,11 @@ core_lighting (low-frequency light distribution inside the disc and in the halo 
 
 None of these numbers is a "percentage of pixel-perfect": each one measures only what is stated.
 
+Retired checks: a spec may list "retired" groups and regions with a reason. They are still computed, so earlier
+reports stay comparable, but the report and the printout mark them as not targets. Since Phase C Day 1 the
+dashboard spec retires the cyan Energy Core, its pedestal, the environment (beams and floor) and the background
+(docs/verification/phase-c-day-1.md); the official Orb is measured by compare_home.py instead.
+
 Writes <prefix>-side.png, -overlay.png (50 %), -diff.png (heat-map with region boxes),
 -edges.png (reference edges red, live green, coincident yellow), -ssim.png (dark = dissimilar),
 -core.png (orb close-up strip, dashboard only) and -report.json.
@@ -169,6 +174,9 @@ def main(ref_p, shot_p, prefix, spec_p=None):
     report = {"reference": os.path.basename(ref_p), "live": os.path.basename(shot_p), "size": [shape[1], shape[0]],
               "overall": p.metrics(full), "regions": {}, "groups": {}}
     regions = spec["regions"] if spec else {}
+    retired = spec.get("retired", {}) if spec else {}
+    if retired:
+        report["retired"] = retired
     for k, bx in regions.items():
         report["regions"][k] = p.metrics(rect_mask(shape, [bx]))
     if spec and "orb" in spec:
@@ -207,11 +215,14 @@ def main(ref_p, shot_p, prefix, spec_p=None):
     Image.fromarray((np.clip(p.ssim, 0, 1) * 255).astype(np.uint8)).save(f"{prefix}-ssim.png")
     json.dump(report, open(f"{prefix}-report.json", "w"), indent=1)
     fmt = lambda v: " ".join(f"{m}={v[m]}" for m in ("mae", "ssim", "edge_f1", "structure") if m in v) if "mae" in v else json.dumps(v)
+    tag = lambda kind, k: "  (retired: not a target)" if k in retired.get(kind, []) else ""
     print("overall", fmt(report["overall"]))
     for k, v in report["groups"].items():
-        print(f"  [{k}] {fmt(v)}")
+        print(f"  [{k}] {fmt(v)}{tag('groups', k)}")
     for k, v in report["regions"].items():
-        print(f"  {k:16s} {fmt(v)}  luma ref/live {v['luma_ref']}/{v['luma_live']}")
+        print(f"  {k:16s} {fmt(v)}  luma ref/live {v['luma_ref']}/{v['luma_live']}{tag('regions', k)}")
+    if retired:
+        print("retired:", retired.get("reason", ""))
 
 if __name__ == "__main__":
     a = sys.argv[1:]

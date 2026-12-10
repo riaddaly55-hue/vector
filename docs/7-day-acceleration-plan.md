@@ -1,7 +1,8 @@
 # 7-day acceleration plan
 
-**Status:** Under Review. Proposed on 2026-12-09; **work starts only after the owner reviews it** (directive,
-Phase C). Day 1 is the first working day after approval.
+**Status:** Approved by the owner on 2026-12-10, with the decisions recorded under *Owner inputs*. Proposed on
+2026-12-09. **Day 1 is done:** [`verification/phase-c-day-1.md`](verification/phase-c-day-1.md). Day 2 starts only
+after the owner accepts Day 1's visual results.
 
 Each day ends with:
 - the gates in `docs/capability-quality-gates.md`;
@@ -26,6 +27,14 @@ Nothing is called verified on the Chromebook until a P gate has run there.
 - Registry: `hud.energy_core` notes updated; new IDs `hud.orb_identity` and `hud.home` added at M2.
 
 **Gates:** V-1, V-2, V-3, C-1 to C-7.
+
+**Status (2026-12-10): done.**
+- V-1, V-2 and V-3 pass in 11 captures; the Orb is pixel-identical in all 9 states on the dashboard.
+- C-1 to C-6 pass; C-7 is recorded in the verification doc.
+- Moved to later days:
+  - quality tiers and reduced motion go to Day 2 with the motion; there is no motion to tier yet;
+  - the indicator slot goes to F-09 (Day 3).
+- The fixture is the QA-only `scripts/visual_qa/fixtures/home-idle.json`, not an app parameter.
 
 **Tests:**
 - vitest: clock and date formatting in en and ar, fixture freezing, and that the renderer falls back to the same art.
@@ -61,7 +70,10 @@ Nothing is called verified on the Chromebook until a P gate has run there.
 
 **Gates:** A-2, A-3, A-4, S-6, S-7, C-*.
 
-**Owner action:** listen to the samples and choose a voice and style for A-1. The voice stays inactive until then.
+**Owner decision (2026-12-10):** Supertonic 3, M3, for Arabic and English. `supertonic3-M3-en.wav` is the approved
+reference, and the real model must synthesise. The voice stays inactive until the integration is technically
+verified (A-2 to A-4). A-1 is the owner's listening check of M3 synthesised by the integration; it is not a choice
+between alternatives.
 
 ## Day 4: speech input (P0)
 
@@ -113,11 +125,11 @@ mic, voice choice). *(F-06)*
 
 | Input | Needed by | Default if not given |
 |---|---|---|
-| Approve this plan and its priorities | Day 1 | No implementation starts |
-| Orb colour: the art unmodified, or the HUD's slightly redder grade (spec §2) | Day 1 | The art, unmodified |
-| Motion approach: bounded flow map that always returns to the exact art (spec §6) | Day 2 | Bounded flow map (identity first) |
-| Listen to the voice samples and choose: Supertonic M3 (default), M5 (deeper), or Kokoro British English | Day 3 | Voice stays inactive (no silent default) |
-| Arabic clock digits: Latin (as in the reference) or Arabic-Indic | Day 1 | Latin |
+| Approve this plan and its priorities | Day 1 | **Approved (2026-12-10)** |
+| Orb colour: the art unmodified, or the HUD's slightly redder grade (spec §2) | Day 1 | **Decided: the art, unmodified.** No state-based or alert colour. |
+| Motion approach: bounded flow map that always returns to the exact art (spec §6) | Day 2 | **Decided: the MP4 is the motion reference.** Fixed camera; swirl, body rotation, outer movement, acceleration and burst preserved; no added geometry or distortion; uniform scaling only; smooth return to baseline. |
+| Listen to the voice samples and choose: Supertonic M3 (default), M5 (deeper), or Kokoro British English | Day 3 | **Decided: Supertonic 3, M3, for Arabic and English** (`supertonic3-M3-en.wav` is the approved reference). The real model must synthesise; the voice stays inactive until the integration is technically verified. No alternative is offered or used as a fallback. |
+| Arabic clock digits: Latin (as in the reference) or Arabic-Indic | Day 1 | **Decided: Latin** |
 | Access to the reference Chromebook for P gates | Day 7 | P gates stay open; nothing is called Chromebook-verified |
 | A higher-resolution master of the Orb (optional) | Day 2 | Zoom limited to the current art's native resolution |
 

@@ -464,11 +464,48 @@ capabilities:
   - core.understanding
   - kernel.persistence
 - id: hud.energy_core
-  name: Energy Core (WebGL orb, state machine, tiers)
+  name: Energy Core states (state machine; the Orb is drawn by hud.orb_identity)
   phase: 1
-  maturity: M3
-  notes: three.js orb with per-state motifs, quality tiers and CSS fallback; not yet measured
-    on Chromebook hardware (M4) and no bloom pass
+  maturity: M2
+  notes: Re-scoped on Phase C Day 1 (docs/verification/phase-c-day-1.md). The three.js orb it
+    recorded at M3 (cyan, per-state motifs, pedestal, floor, beams, red alert tint) was removed;
+    the state machine (frontend/src/orb/states.ts) remains and drives the dashboard's Core slot
+    and the Core States screen. States change motion only, never colour (spec I-3); per-state
+    motion arrives with hud.orb_motion (Day 2).
+- id: hud.orb_identity
+  name: Official Orb identity renderer (WebGL2, WebGL1, image fallback)
+  phase: 1
+  maturity: M2
+  depends_on:
+  - hud.shell
+  feasibility: high
+  complexity: medium
+  priority: P0
+  hardware: Raw WebGL (no library); resampling runs only on resize. Chromebook frame times and
+    first frame not yet measured (gates P-1, P-2; scripts/device/).
+  security: Static, hash-pinned asset; no network access, no permissions.
+  notes: Phase C Day 1. Draws the owner-supplied art (sha256-pinned) unmodified, translated and
+    uniformly scaled, with a tent-filter resample on the device-pixel grid; WebGL1 and <img>
+    fallbacks show the same art. Nothing is drawn beneath it. V-1, V-2 and V-3 pass on the
+    development machine for every renderer, 6 viewports, Arabic and the dashboard. Motion,
+    zoom, tiers and the P gates on the Chromebook are not done.
+- id: hud.home
+  name: Idle home screen (Orb, clock and date on pure black)
+  phase: 1
+  maturity: M2
+  depends_on:
+  - hud.shell
+  - hud.orb_identity
+  - hud.i18n
+  feasibility: high
+  complexity: low
+  priority: P0
+  hardware: Negligible beyond the Orb; Roboto Light/Regular Latin subsets (about 22 kB each).
+  security: Makes no API call; the dashboard's data loads only when a workspace is summoned.
+  notes: Phase C Day 1. Matches the official reference at 1671x941 (gate V-1). The dashboard
+    is no longer shown at idle; Ctrl/Cmd+K or a click on the Orb summons it and Esc returns
+    home. The activity-indicator slot (F-09), the workspace system (Day 2) and the Chromebook
+    measurements are not done.
 - id: hud.knowledge_graph
   name: Knowledge graph visualisation
   phase: 5

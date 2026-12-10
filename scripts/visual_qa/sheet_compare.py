@@ -31,11 +31,11 @@ def main(ref_p, live_p, out, spec_p):
         ref.crop(box).save(rp)
         live.crop(box).save(lp)
         sp = os.path.join(out, f"{tid}-spec.json")
-        json.dump({"regions": t["regions"]}, open(sp, "w"))
+        json.dump({"regions": t["regions"], **({"retired": t["retired"]} if "retired" in t else {})}, open(sp, "w"))
         print(f"== {tid}")
         compare.main(rp, lp, os.path.join(out, tid), sp)
         rep = json.load(open(os.path.join(out, f"{tid}-report.json")))
-        summary[tid] = {"overall": rep["overall"], "regions": rep["regions"]}
+        summary[tid] = {"overall": rep["overall"], "regions": rep["regions"], **({"retired": rep["retired"]} if "retired" in rep else {})}
     a, b = np.asarray(ref, float), np.asarray(live, float)
     Image.fromarray(np.concatenate([a, b], 1).astype(np.uint8)).save(os.path.join(out, "sheet-side.png"))
     Image.fromarray(((a + b) / 2).astype(np.uint8)).save(os.path.join(out, "sheet-overlay.png"))
