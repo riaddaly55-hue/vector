@@ -155,8 +155,9 @@ B-2 is the share of coloured pixels in the gold/amber band (20–55°). It is re
 The home screen passes in both builds because it was already orange. The pixel exempted on it is at
 (784, 429), rgb(247, 253, 182), hue 65.1°: a highlight of the official art, which may not be recoloured.
 
-The dashboard's gold share stays near 0.69 because the Orb's deep orange (hue below 20°) fills much of the
-frame.
+The dashboard's gold share is 0.69 because of the Orb, not the interface. In the final English capture,
+all 22,499 coloured pixels outside the Orb's box are in the gold/amber band (a share of 1.0). Every hue outside
+the band is the Orb's own: 50,048 deep-orange pixels below 20° and 389 above 55°, all inside its box.
 
 ## B-3: visual regression (13 key views, `scripts/visual_qa/brand/baselines/`)
 
