@@ -3,6 +3,7 @@ import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
 import { STILL_TIME } from "../../render/canonical";
 import type { CoreState } from "../../orb/states";
+import { DEFAULT_ACCENT, mixHex } from "../../theme/accent";
 import { MoreButton, Panel } from "./Panel";
 
 const BOX = { left: 1152, top: 119, width: 405, height: 136 };
@@ -12,12 +13,19 @@ const AMPLITUDE: Record<CoreState, number> = {
   executing: 0.6, responding: 0.9, alert: 0.8, error: 0.1,
 };
 
-/** Live waveform driven by the Energy Core state (canvas 2D, ~0.2 ms/frame). */
-function Waveform({ state }: { state: CoreState }) {
+const rgbList = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
+
+/** Strand colours: the accent at the fading edges, its white-hot mix at the centre (the Orb's own ramp). */
+export const waveColours = (accent: string) => ({ edge: rgbList(accent), core: rgbList(mixHex(accent, "#ffffff", 0.55)) });
+
+/** Live waveform driven by the core state (canvas 2D, ~0.2 ms/frame), drawn in the accent's light. */
+function Waveform({ state, accent }: { state: CoreState; accent: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const amp = useRef(AMPLITUDE[state]);
   const target = useRef(AMPLITUDE[state]);
   target.current = AMPLITUDE[state];
+  const colours = useRef(waveColours(accent));
+  colours.current = waveColours(accent);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -52,13 +60,14 @@ function Waveform({ state }: { state: CoreState }) {
         { f: 3.1, s: -0.5, p: 3.2, a: -0.3, w: 0.8, o: 0.3 },
       ];
       const N = 140;
+      const { edge, core } = colours.current;
       const fade = (o: number) => {
         const g = ctx.createLinearGradient(0, 0, W, 0);
-        g.addColorStop(0, "rgba(110,225,240,0)");
-        g.addColorStop(0.18, `rgba(130,232,246,${o * 0.45})`);
-        g.addColorStop(0.5, `rgba(170,242,252,${o})`);
-        g.addColorStop(0.82, `rgba(130,232,246,${o * 0.45})`);
-        g.addColorStop(1, "rgba(110,225,240,0)");
+        g.addColorStop(0, `rgba(${edge},0)`);
+        g.addColorStop(0.18, `rgba(${edge},${o * 0.5})`);
+        g.addColorStop(0.5, `rgba(${core},${o})`);
+        g.addColorStop(0.82, `rgba(${edge},${o * 0.5})`);
+        g.addColorStop(1, `rgba(${edge},0)`);
         return g;
       };
       // translucent ribbon between the two main strands
@@ -71,7 +80,7 @@ function Waveform({ state }: { state: CoreState }) {
       ctx.shadowBlur = 0;
       ctx.fillStyle = fade(0.26);
       ctx.fill();
-      ctx.shadowColor = "rgba(120,230,245,0.7)";
+      ctx.shadowColor = `rgba(${edge},0.7)`;
       for (const l of strands) {
         ctx.beginPath();
         for (let i = 0; i <= N; i++) {
@@ -110,12 +119,12 @@ export const STATE_LABEL: Record<CoreState, MessageKey> = {
   alert: "state.alert", error: "state.error",
 };
 
-export function IntelligencePanel({ state, onMore }: { state: CoreState; onMore?: () => void }) {
+export function IntelligencePanel({ state, onMore, accent = DEFAULT_ACCENT }: { state: CoreState; onMore?: () => void; accent?: string }) {
   const { t } = useI18n();
   const more = onMore ? <MoreButton label={t("scr.models.title")} onClick={onMore} /> : <MoreButton label={t("planned")} disabled />;
   return (
-    <Panel title={t("panel.intelligence")} box={BOX} testId="intelligence-panel" className="vx-panel-lit" action={more}>
-      <Waveform state={state} />
+    <Panel title={t("panel.intelligence")} box={BOX} testId="intelligence-panel" tone="lit" action={more}>
+      <Waveform state={state} accent={accent} />
       <p className="vx-intel-state" data-testid="core-state-label">{t(STATE_LABEL[state])}</p>
     </Panel>
   );

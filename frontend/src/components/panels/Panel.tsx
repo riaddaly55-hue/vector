@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { Frame } from "../ui/Frame";
 
 export interface Box {
   left: number;
@@ -21,17 +22,24 @@ interface PanelProps {
   testId?: string;
   action?: ReactNode;
   className?: string;
+  /** "lit": the panel that follows the Orb's state (Intelligence) carries a gold outline. */
+  tone?: "panel" | "lit";
 }
 
-/** Glass panel positioned in 1600×900 stage coordinates. */
-export function Panel({ title, box, children, testId, action, className }: PanelProps) {
+/**
+ * Dashboard card positioned in 1600×900 stage coordinates: dark transparent glass inside the V.E.C.T.O.R.
+ * frame (chamfered hairline, gold accent line at the title's corner).
+ */
+export function Panel({ title, box, children, testId, action, className, tone = "panel" }: PanelProps) {
   return (
     <section
-      className={`vx-panel${className ? ` ${className}` : ""}`}
+      className={`vx-panel vx-framed${className ? ` ${className}` : ""}`}
       style={boxStyle(box)}
       aria-label={title}
       data-testid={testId}
+      data-tone={tone}
     >
+      <Frame w={box.width} h={box.height} tone={tone} accent={Math.round(box.width * 0.42)} />
       <header className="vx-panel-head">
         <h2>{title}</h2>
         {action}

@@ -23,7 +23,9 @@ None of these numbers is a "percentage of pixel-perfect": each one measures only
 Retired checks: a spec may list "retired" groups and regions with a reason. They are still computed, so earlier
 reports stay comparable, but the report and the printout mark them as not targets. Since Phase C Day 1 the
 dashboard spec retires the cyan Energy Core, its pedestal, the environment (beams and floor) and the background
-(docs/verification/phase-c-day-1.md); the official Orb is measured by compare_home.py instead.
+(docs/verification/phase-c-day-1.md); the official Orb is measured by compare_home.py instead. Since Phase C
+Day 1.1 the whole interface carries the gold V.E.C.T.O.R. identity, so every remaining group and region of both
+specs is retired (docs/verification/phase-c-day-1.1-rebrand.md); brand_check.py measures the identity instead.
 
 Writes <prefix>-side.png, -overlay.png (50 %), -diff.png (heat-map with region boxes),
 -edges.png (reference edges red, live green, coincident yellow), -ssim.png (dark = dissimilar),

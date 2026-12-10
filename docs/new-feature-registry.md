@@ -38,6 +38,7 @@ estimated build effort.
 | F-18 | Chromebook validation harness | P0 | Planned; P-1/P-2 harness prepared on Day 1, not yet run on the device | 7 |
 | F-19 | Film-character voice clone (`jarvis-high.onnx`) | — | **Rejected** | — |
 | F-20 | Orb as ambient status (motion encodes system activity) | P2 | Proposed | — |
+| F-21 | V.E.C.T.O.R. interface identity across the whole application (owner request) | P0 | Implemented (Day 1.1) | 1.1 |
 
 ---
 
@@ -97,6 +98,7 @@ estimated build effort.
 - **Status:** Implemented (Day 1).
   - `canonical.cjs --view home`, `compare_home.py`, `home_qa.sh` (11 captures) and `regions/home-idle.json`.
   - The cyan checks of `compare.py` and `sheet_compare.py` are retired explicitly (`"retired"` in their region specs).
+  - *Day 1.1:* every remaining cyan check is retired. The brand gates B-0 to B-3 (`brand.test.ts`, `brand_qa.sh`, `brand_check.py`) measure the new identity; see F-21.
 
 ### F-05 Workspace system
 - **Description:** A command palette (`Ctrl/⌘+K`, Orb click, voice), one open workspace at a time, the Orb moved and scaled uniformly, `Esc` to return home, and reduced motion.
@@ -293,3 +295,28 @@ estimated build effort.
 - **Cost:** €0; about 0.25 day.
 - **Acceptance criteria:** Owner preference test; V-4 (identity unchanged).
 - **Status:** Proposed. It needs the owner's opinion, since it could distract.
+
+### F-21 V.E.C.T.O.R. interface identity (Phase C Day 1.1)
+- **Description:** The whole application gets the official identity in place of the cyan/teal one. That means pure black, gold and amber accents, a controlled orange glow, white and neutral-grey type, dark transparent chamfered panels with thin lit borders, and the official Orb art wherever an orb appears.
+  - It covers the rail, top bar, panels, metrics, activity, modules, intelligence, tasks, knowledge graph, command bar and microphone, dock, dialogs and the 13 workspace windows, in English and Arabic.
+  - The existing screens are restyled, not duplicated. Their data and behaviour are unchanged.
+- **Objective:** The Orb and the interface read as one product.
+- **Capabilities:** `hud.shell` (restyle).
+- **Dependencies:** F-01 (the Orb itself is untouched).
+- **Architecture impact:**
+  - Central tokens in `frontend/src/theme/tokens.css`, with `BRAND` in `tokens.ts`.
+  - Shared components: `components/ui/Frame.tsx`, `Wordmark.tsx` and `theme/components.css`.
+  - The accent setting now accepts warm accents only; a stored retired accent is dropped.
+  - `src/orb/` reads no interface token.
+- **Privacy and security:** None. The Guardian approval controls, and the microphone and activity indicators, keep their behaviour.
+- **Hardware:** None. No new package.
+- **Cost:** €0.
+- **Acceptance criteria:**
+  - B-0: no cool colour literal in the interface source.
+  - B-1: 0 off-brand pixels in 44 rendered views.
+  - B-3: visual regression against 13 baselines.
+  - V-1, V-2 and V-3 still pass, and the idle home screen is unchanged.
+  - The owner's visual acceptance.
+- **Status:** Implemented (Day 1.1); waiting for the owner's visual acceptance.
+  - The golden/orange interface concept boards named in the request were not available, so the system follows the official Orb art, the idle home reference and the written design language.
+  - Design system: `docs/design/vector-design-system.md`. Evidence: `docs/verification/phase-c-day-1.1-rebrand.md`.

@@ -26,6 +26,10 @@ V-2  capture against the art. The WebGL renderer is emulated on the CPU (the sam
      NCC, mean Lab ΔE, and the mirrored control (E of the mirrored art at the same anchor), which must
      score < 0.5. Independently of the frame the page declares, the art is registered onto the capture
      (ECC, affine): scale x/y, rotation, shear and anchor position are compared with the declared frame.
+     On other views the Orb region is also limited to the Orb's box (the art's support, mapped by the
+     declared frame, plus the mask's 2 px dilation): since Phase C Day 1.1 the interface is gold, so orange
+     pixels elsewhere on the dashboard are interface, not Orb. The box holds every pixel the renderer can
+     draw; on the home screen nothing changes.
 V-3  nothing beneath the Orb: every pixel below the Orb's bounding box <= 19. The box is the art's own
      support at that threshold (every art pixel brighter than 19, mapped by the declared frame and widened
      by the filter's 1 px reach), so below it the art itself contributes nothing above 19. Also the non-art
@@ -354,7 +358,13 @@ def main():
     exp = emulate(art, frame, (w, h))
     ox, oy, sx, sy = frame
     mirrored = emulate(art[:, ::-1], (ox + sx * (2 * ANCHOR[0] - art.shape[1]), oy, sx, sy), (w, h))
-    m = orb_mask(shot, exp) & off_widget
+    v2_region = off_widget.copy()  # the Orb region of V-2: on other views, only the Orb's box (see the docstring)
+    if not home:
+        bx0, by0, bx1, by1 = support_box(art, frame, w, h, th=0)
+        orb_box = np.zeros((h, w), bool)
+        orb_box[max(0, by0 - 2):by1 + 2, max(0, bx0 - 2):bx1 + 2] = True
+        v2_region &= orb_box
+    m = orb_mask(shot, exp) & v2_region
     o_cap, o_exp = orange(shot), orange(exp)
     structure = (o_exp > 40) & off_widget
     de_mean, lab_cap, lab_exp = mean_lab_de(shot, exp, structure)
@@ -370,8 +380,8 @@ def main():
         "mean_lab_capture": lab_cap, "mean_lab_art": lab_exp,
         "mean_lab_delta_e2000": round(de_mean, 4),
         "per_pixel_delta_e2000": {"mean": round(float(de_px.mean()), 4), "p99": round(float(np.quantile(de_px, 0.99)), 4)},
-        "abs_diff_vs_emulation": {"max": int(resid[off_widget].max()), "share_0": round(float((resid[off_widget] == 0).mean()), 6),
-                                  "share_le_1": round(float((resid[off_widget] <= 1).mean()), 6), "share_le_2": round(float((resid[off_widget] <= 2).mean()), 6)},
+        "abs_diff_vs_emulation": {"max": int(resid[v2_region].max()), "share_0": round(float((resid[v2_region] == 0).mean()), 6),
+                                  "share_le_1": round(float((resid[v2_region] <= 1).mean()), 6), "share_le_2": round(float((resid[v2_region] <= 2).mean()), 6)},
         "registration": {"ecc": round(cc, 5), **geo},
         "declared": declared,
     }

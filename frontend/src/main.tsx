@@ -11,6 +11,7 @@ import "@fontsource/inter/700.css";
 import "@fontsource/roboto/latin-300.css";
 import "@fontsource/roboto/latin-400.css";
 import "./theme/tokens.css";
+import "./theme/components.css";
 import "./theme/global.css";
 import "./theme/screens.css";
 

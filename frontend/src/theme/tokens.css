@@ -1,46 +1,118 @@
-/* Design tokens measured from the V.E.C.T.O.R. reference HUD (1600×900).
-   ThemeManager (Phase 02) overrides these custom properties; components use tokens only. */
+/*
+ * V.E.C.T.O.R. design tokens: the one source of colour, light, line and type for the whole interface
+ * (docs/design/vector-design-system.md). Components use these custom properties, never raw colours.
+ *
+ * The palette is taken from the two official references, not from the superseded cyan sheet:
+ *   - the official Orb art (frontend/src/orb/art.ts), whose light runs from ember orange (175 85 0)
+ *     through orange (239 121 47) and gold (255 213 59) to a white-hot core (255 246 204);
+ *   - the idle home reference, whose accent line is gold 220 164 60 on pure black, with white and
+ *     neutral grey type (206 206 206, 182 182 182).
+ * Every chromatic value is warm (hue 0–65°): src/test/brand.test.ts fails on any cool colour.
+ */
 :root {
-  /* pure black (docs/orb-identity-and-motion-spec.md, I-4) */
+  /* ---- palette: gold ramp (the Orb's light, the home accent line) ---- */
+  --vx-gold-50: #fff6e0;   /* white-hot highlight */
+  --vx-gold-100: #ffe7b0;
+  --vx-gold-200: #ffd27a;  /* amber luminous highlight */
+  --vx-gold-300: #f2bd5c;  /* lit accent: hover, active icons */
+  --vx-gold-400: #dca43c;  /* the official accent line */
+  --vx-gold-500: #c48a2c;
+  --vx-gold-600: #9c6a20;
+  --vx-gold-700: #6b4716;
+  --vx-gold-800: #3a260c;
+  --vx-gold-900: #1a1106;
+  --vx-orange: #ef792f;    /* the Orb's orange: glow tint */
+  --vx-ember: #af5500;     /* the Orb's deepest light */
+
+  /* ---- palette: neutrals (pure grey, no tint) ---- */
+  --vx-white: #ffffff;
+  --vx-grey-50: #f4f4f4;
+  --vx-grey-100: #e4e4e4;
+  --vx-grey-200: #cecece;  /* home reference grey */
+  --vx-grey-300: #b6b6b6;  /* home reference secondary grey */
+  --vx-grey-400: #8f8f8f;
+  --vx-grey-500: #6b6b6b;
+  --vx-grey-600: #4a4a4a;
+  --vx-grey-700: #2e2e2e;
+  --vx-grey-800: #1a1a1a;
+  --vx-grey-900: #0d0d0d;
+
+  /* ---- surfaces: pure black (spec I-4), dark transparent glass on top of it ---- */
   --vx-bg: #000000;
   --vx-bg-deep: #000000;
-  --vx-panel-fill: rgba(16, 24, 28, 0.3);
-  --vx-panel-fill-2: rgba(6, 11, 14, 0.5);
-  --vx-panel-border: rgba(214, 232, 238, 0.075);
-  --vx-panel-border-lit: rgba(150, 236, 248, 0.2);
-  --vx-accent: #63e8f3;
-  --vx-accent-bright: #7ff6ff;
-  --vx-accent-glow: rgba(99, 232, 243, 0.45);
-  --vx-text: #eef3f5;
-  --vx-text-2: #c8cfd2;
-  --vx-text-dim: #8d9599;
-  --vx-text-faint: #5f676b;
-  --vx-ok: #63e8f3;
-  --vx-warn: #ffc857;
-  --vx-danger: #ff4d5e;
-  --vx-radius: 14px;
-  --vx-font: "Inter", "Noto Sans Arabic", "Segoe UI", system-ui, sans-serif;
-  --vx-font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
+  --vx-panel-fill: rgba(24, 20, 14, 0.46);
+  --vx-panel-fill-2: rgba(8, 7, 5, 0.7);
+  --vx-surface: rgba(12, 10, 8, 0.94);         /* dialogs and windows */
+  --vx-surface-raised: rgba(255, 244, 224, 0.035); /* boxes, rows, wells inside a surface */
+  --vx-scrim: rgba(0, 0, 0, 0.72);             /* behind dialogs and screens */
 
-  /* Typography: one style per text role, measured on the reference with
-     scripts/visual_qa/fit_type.cjs (Inter; joint fit per role, reference softness sigma 0.62 px).
-     Format: weight size/line-height, plus tracking. Where the shape fit and the measured ink
-     amount disagreed (dock, ring value, system values, status), the weight follows the ink
-     amount, because correlation is blind to brightness. */
-  --vx-t-wordmark: 600 26.13px/32px var(--vx-font);    --vx-ls-wordmark: 0.195em;
-  --vx-t-profile: 500 14.23px/22px var(--vx-font);     --vx-ls-profile: -0.03em;
-  --vx-t-status: 500 14.08px/22px var(--vx-font);      --vx-ls-status: -0.03em;
-  --vx-t-date: 500 13.96px/22px var(--vx-font);        --vx-ls-date: -0.026em;
-  --vx-t-clock: 500 18.5px/22px var(--vx-font);        --vx-ls-clock: 0.02em;
-  --vx-t-title: 500 15.68px/23px var(--vx-font);       --vx-ls-title: 0.027em;
-  --vx-t-ring-value: 500 15.5px/20px var(--vx-font);   --vx-ls-ring-value: 0em;
-  --vx-t-ring-label: 600 8.87px/11px var(--vx-font);   --vx-ls-ring-label: -0.055em;
-  --vx-t-sys-label: 500 13.29px/20px var(--vx-font);   --vx-ls-sys-label: -0.025em;
-  --vx-t-sys-value: 400 12.5px/20px var(--vx-font);    --vx-ls-sys-value: 0em;
-  --vx-t-module-name: 500 13.82px/20px var(--vx-font); --vx-ls-module-name: 0em;
-  --vx-t-module-state: 500 11.59px/16px var(--vx-font); --vx-ls-module-state: -0.05em;
-  --vx-t-intel-state: 400 15.3px/22px var(--vx-font);  --vx-ls-intel-state: -0.014em;
-  --vx-t-task: 500 14.6px/20px var(--vx-font);         --vx-ls-task: -0.024em;
-  --vx-t-placeholder: 400 20px/40px var(--vx-font);    --vx-ls-placeholder: -0.025em;
-  --vx-t-dock: 500 12.91px/24px var(--vx-font);        --vx-ls-dock: 0.012em;
+  /* ---- accent (Settings > Appearance overrides --vx-accent and --vx-accent-bright on <html>) ---- */
+  --vx-accent: var(--vx-gold-400);
+  --vx-accent-bright: var(--vx-gold-300);
+  --vx-accent-hot: var(--vx-gold-50);
+  --vx-accent-glow: color-mix(in srgb, var(--vx-accent) 45%, transparent);
+  --vx-accent-line: color-mix(in srgb, var(--vx-accent) 55%, transparent);
+  --vx-accent-soft: color-mix(in srgb, var(--vx-accent) 14%, transparent);
+  --vx-accent-faint: color-mix(in srgb, var(--vx-accent) 7%, transparent);
+  --vx-accent-ink: #120c03;                     /* text and glyphs on an accent fill */
+
+  /* ---- lines: precise hairlines, warm white at low alpha ---- */
+  --vx-line: rgba(255, 240, 220, 0.085);
+  --vx-line-2: rgba(255, 240, 220, 0.15);
+  --vx-line-3: rgba(255, 240, 220, 0.28);
+  --vx-panel-border: var(--vx-line);
+  --vx-panel-border-lit: var(--vx-accent-line);
+  --vx-hair: 1px;
+  --vx-chamfer: 10px;
+
+  /* ---- light: controlled glow ---- */
+  --vx-glow-sm: 0 0 6px var(--vx-accent-glow);
+  --vx-glow-md: 0 0 14px color-mix(in srgb, var(--vx-accent) 30%, transparent);
+  --vx-glow-lg: 0 0 32px color-mix(in srgb, var(--vx-orange) 16%, transparent);
+  --vx-glow-text: 0 0 8px color-mix(in srgb, var(--vx-accent) 40%, transparent);
+
+  /* ---- type colours: white and neutral grey ---- */
+  --vx-text: var(--vx-grey-50);
+  --vx-text-2: var(--vx-grey-200);
+  --vx-text-dim: var(--vx-grey-400);
+  --vx-text-faint: var(--vx-grey-500);
+
+  /* ---- status: gold is the healthy brand state; warn and danger stay distinct in hue ---- */
+  --vx-ok: var(--vx-gold-300);
+  --vx-warn: #ff8a3d;
+  --vx-danger: #ff5b4d;
+  --vx-danger-glow: rgba(255, 91, 77, 0.55);
+
+  /* ---- shape and motion ---- */
+  --vx-radius: 6px;
+  --vx-radius-sm: 4px;
+  --vx-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --vx-fast: 0.16s;
+
+  /* ---- type families ---- */
+  --vx-font: "Inter", "Noto Sans Arabic", "Segoe UI", system-ui, sans-serif;
+  --vx-font-clock: "Roboto", "Noto Sans Arabic", system-ui, sans-serif; /* the home clock face */
+  --vx-font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", monospace;
+
+  /* ---- type roles: weight size/line-height, plus tracking. Labels are small wide-tracked capitals,
+     values light and tabular, so the hierarchy reads by size and weight instead of colour. ---- */
+  --vx-t-wordmark: 500 25px/32px var(--vx-font);       --vx-ls-wordmark: 0.24em;
+  --vx-t-profile: 500 12px/22px var(--vx-font);        --vx-ls-profile: 0.16em;
+  --vx-t-status: 500 12px/22px var(--vx-font);         --vx-ls-status: 0.16em;
+  --vx-t-date: 400 13px/22px var(--vx-font-clock);     --vx-ls-date: 0.06em;
+  --vx-t-clock: 300 23px/26px var(--vx-font-clock);    --vx-ls-clock: 0.06em;
+  --vx-t-title: 500 12.5px/23px var(--vx-font);        --vx-ls-title: 0.2em;
+  --vx-t-ring-value: 300 21px/24px var(--vx-font);     --vx-ls-ring-value: 0.01em;
+  --vx-t-ring-label: 600 7.5px/10px var(--vx-font);    --vx-ls-ring-label: 0.18em;
+  --vx-t-sys-label: 500 11px/20px var(--vx-font);      --vx-ls-sys-label: 0.14em;
+  --vx-t-sys-value: 400 12.5px/20px var(--vx-font);    --vx-ls-sys-value: 0.02em;
+  --vx-t-module-name: 400 13.5px/20px var(--vx-font);  --vx-ls-module-name: 0.01em;
+  --vx-t-module-state: 600 9.5px/16px var(--vx-font);  --vx-ls-module-state: 0.14em;
+  --vx-t-intel-state: 400 13.5px/22px var(--vx-font);  --vx-ls-intel-state: 0.04em;
+  --vx-t-task: 400 14px/20px var(--vx-font);           --vx-ls-task: 0.005em;
+  --vx-t-placeholder: 300 19px/40px var(--vx-font);    --vx-ls-placeholder: 0.01em;
+  --vx-t-dock: 500 11.5px/24px var(--vx-font);         --vx-ls-dock: 0.16em;
+  --vx-t-label: 600 10px/14px var(--vx-font);          --vx-ls-label: 0.16em;
+  --vx-t-body: 400 13.5px/1.55 var(--vx-font);
+  --vx-t-small: 400 11.5px/1.45 var(--vx-font);
 }

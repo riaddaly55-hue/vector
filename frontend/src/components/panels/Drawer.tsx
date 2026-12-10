@@ -1,8 +1,9 @@
 import { useEffect, type ReactNode } from "react";
 import { useI18n } from "../../i18n/I18n";
 import { IconClose } from "../icons";
+import { Frame } from "../ui/Frame";
 
-/** Modal holographic sheet for panel details. Esc or the close button dismisses it. */
+/** Modal dialog for panel details, in the V.E.C.T.O.R. frame. Esc, the scrim or the close button dismisses it. */
 export function Drawer({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const { t } = useI18n();
   useEffect(() => {
@@ -13,13 +14,14 @@ export function Drawer({ title, onClose, children, wide }: { title: string; onCl
   return (
     <div className="vx-drawer-backdrop" onClick={onClose}>
       <section
-        className="vx-drawer"
+        className="vx-drawer vx-framed"
         data-wide={wide}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
       >
+        <Frame tone="dialog" cut={14} accent={260} />
         <header className="vx-panel-head">
           <h2>{title}</h2>
           <button className="vx-icon-btn" onClick={onClose} aria-label={t("close")} autoFocus>

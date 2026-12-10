@@ -2,6 +2,7 @@ import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
 import { ORB_ART } from "../../orb/art";
 import type { CoreState } from "../../orb/states";
+import { Frame } from "../ui/Frame";
 import { at, mid } from "./ScreenWindow";
 import { SHEET_FRAMES, type ScreenProps } from "./types";
 
@@ -46,7 +47,9 @@ export function CoreStatesScreen({ data }: ScreenProps) {
   const f = SHEET_FRAMES.core;
   const current = shownState(data.coreState);
   return (
-    <section className="vx-win vx-strip" data-screen="core" role="dialog" aria-modal="true" aria-label={t("scr.core.title")} tabIndex={-1} style={{ width: f.w, height: f.h }}>
+    <section className="vx-win vx-strip vx-framed" data-screen="core" role="dialog" aria-modal="true" aria-label={t("scr.core.title")} tabIndex={-1} style={{ width: f.w, height: f.h }}>
+      {/* the strip is shown at about its sheet size, so it keeps the dashboard's 1 px frame (cut = .vx-strip --vx-cut) */}
+      <Frame w={f.w} h={f.h} cut={12} tone="window" accent={420} />
       <svg className="vx-strip-tag" width="260" height="110" viewBox="0 0 260 110" aria-hidden>
         <path d="M252 21H37L17 55L37 89H252" />
       </svg>

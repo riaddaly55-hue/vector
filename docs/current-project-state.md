@@ -16,6 +16,17 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 >
 > Rows changed by Day 1 are marked *Day 1* below. Evidence:
 > [`verification/phase-c-day-1.md`](verification/phase-c-day-1.md).
+>
+> **Update (Phase C Day 1.1, 2026-12-10).** The whole interface now uses the V.E.C.T.O.R. design system
+> ([`design/vector-design-system.md`](design/vector-design-system.md)): pure black, a gold/orange accent, and
+> white and neutral grey type. This covers:
+> - the rail, the top bar, the panels and the command bar;
+> - the dock, the dialogs and the chat;
+> - the 13 workspace windows.
+>
+> No cyan, teal, blue, violet or green remains in the interface source (`frontend/src` outside the tests), which gate B-0 (`brand.test.ts`) enforces.
+> The renderings pass B-1 and B-3. Frontend tests: 95. Rows changed by Day 1.1 are marked *Day 1.1*.
+> Evidence: [`verification/phase-c-day-1.1-rebrand.md`](verification/phase-c-day-1.1-rebrand.md).
 
 ## 1. Repository snapshot
 
@@ -139,7 +150,7 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 ## 5. Renderer and audio findings
 
 - **Energy Core renderer.** *Day 1: resolved; the official Orb replaced it (`frontend/src/orb/`).* `frontend/src/components/core/` drew a procedural cyan orb, a pedestal, a reflective floor, beams, haze, per-state motifs and a red alert/error tint. Every one of these conflicts with the new identity rules: one Orb, no pedestal, no recolouring, a static camera. The details are in `docs/orb-identity-and-motion-spec.md` §4. Its registry status (`hud.energy_core` M3) describes the superseded design.
-- **Theme.** The HUD palette is cyan (`frontend/src/theme/`), matching the superseded references. The new references use an orange accent on black.
+- **Theme.** *Day 1.1: resolved. The design system replaced the cyan palette (`frontend/src/theme/`, `docs/design/vector-design-system.md`).* The HUD palette was cyan, matching the superseded references. The new references use an orange accent on black.
 - **Audio.** **None.** The frontend has no `getUserMedia`, `AudioContext` or `speechSynthesis`, and the backend has no voice module. The only traces are the "speech" role names in `providers/capabilities.py` and `router/types.py`, and a disabled voice button in the HUD.
 - **Camera.** None. The HTTP `permissions-policy` blocks the camera (`camera=()`) and allows the microphone for self (`vector/api/security.py:22`).
 
@@ -150,7 +161,7 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 | 3–5 | One Orb from the official art; no pedestal; reference motion | **Not implemented.** The renderer shows a different, procedural orb with a pedestal. *Day 1: the Orb and no pedestal are done; motion is Day 2.* | Orb spec; plan, Day 1 |
 | 6 | Pixel-accurate interface with a comparison pipeline | Pipeline exists for the old references; new region spec not written. *Day 1: `compare_home.py`, `home_qa.sh` and `regions/home-idle.json`.* | Interface spec §5; Day 1 |
 | 7 | Home screen with only the Orb, clock and date on black | **Not implemented.** The current home is the full dashboard. *Day 1: done (V-1).* | Interface spec §1; Day 1 |
-| 8 | 16 workspaces, hidden by default | 13 screens exist (cyan). 8 workspaces have no UI; Smart Home and Productivity have no backend. | Interface spec §2; Days 2, 5, 6 |
+| 8 | 16 workspaces, hidden by default | 13 screens exist (cyan). *Day 1.1: all 13 are restyled in the V.E.C.T.O.R. identity.* 8 workspaces have no UI; Smart Home and Productivity have no backend. | Interface spec §2; Days 2, 5, 6 |
 | 9, 13 | Speech, gestures, camera, keyboard; permissions; indicators; opt-in biometrics | **Not implemented.** Keyboard only. | Voice integration §6; interface spec §3; Days 3–4 |
 | 10 | Free JARVIS-inspired voice | **Researched, staged and measured; not integrated.** No voice is active. | Voice research and integration docs; Days 3–4 |
 | 11 | 3D stack evaluation | **Done; no install** | `docs/3d-technology-evaluation.md` |

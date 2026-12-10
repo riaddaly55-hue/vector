@@ -1,0 +1,98 @@
+/*
+ * Reusable V.E.C.T.O.R. components (docs/design/vector-design-system.md). Screens compose these classes;
+ * every colour, line and glow comes from tokens.css.
+ */
+
+/* ---------- focus, selection, scrollbars ---------- */
+::selection { background: color-mix(in srgb, var(--vx-accent) 40%, transparent); color: var(--vx-white); }
+:where(button, input, textarea, select, summary, a, [tabindex]):focus-visible {
+  outline: 1px solid var(--vx-accent-bright); outline-offset: 2px;
+}
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--vx-accent) 35%, transparent) transparent; }
+
+/* ---------- frame (components/ui/Frame.tsx): glass fill clipped to the chamfer, SVG lines on top ---------- */
+.vx-framed { isolation: isolate; --vx-cut: var(--vx-chamfer); }
+.vx-framed::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--vx-frame-fill, linear-gradient(180deg, var(--vx-panel-fill), var(--vx-panel-fill-2)));
+  clip-path: polygon(var(--vx-cut) 0, 100% 0, 100% calc(100% - var(--vx-cut)), calc(100% - var(--vx-cut)) 100%, 0 100%, 0 var(--vx-cut));
+}
+[dir="rtl"] .vx-framed::before {
+  clip-path: polygon(0 0, calc(100% - var(--vx-cut)) 0, 100% var(--vx-cut), 100% 100%, var(--vx-cut) 100%, 0 calc(100% - var(--vx-cut)));
+}
+.vx-framed[data-shape="hex"]::before, [dir] .vx-framed[data-shape="hex"]::before {
+  clip-path: polygon(var(--vx-cut) 0, calc(100% - var(--vx-cut)) 0, 100% 50%, calc(100% - var(--vx-cut)) 100%, var(--vx-cut) 100%, 0 50%);
+}
+.vx-frame { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; overflow: visible; pointer-events: none; }
+[dir="rtl"] .vx-frame[data-shape="chamfer"] { transform: scaleX(-1); }
+.vx-frame-line { fill: none; stroke: var(--vx-frame-line, rgba(255, 240, 220, 0.12)); }
+.vx-frame-tick { fill: none; stroke: var(--vx-line-3); }
+.vx-frame-tail { fill: none; stroke: var(--vx-accent); stroke-opacity: 0.5; }
+.vx-frame-accent, .vx-frame-glow { fill: none; }
+.vx-frame-glow { opacity: 0.6; }
+.vx-frame-accent-low { opacity: 0.5; }
+.vx-frame .vx-stop-hot { stop-color: var(--vx-accent-hot); }
+.vx-frame .vx-stop-bright { stop-color: var(--vx-accent-bright); }
+.vx-frame .vx-stop-accent { stop-color: var(--vx-accent); stop-opacity: 0.75; }
+.vx-frame .vx-stop-clear { stop-color: var(--vx-accent); stop-opacity: 0; }
+.vx-frame[data-tone="lit"] { --vx-frame-line: color-mix(in srgb, var(--vx-accent) 30%, transparent); }
+.vx-frame[data-tone="window"] { --vx-frame-line: color-mix(in srgb, var(--vx-accent) 36%, transparent); }
+.vx-frame[data-tone="dialog"] { --vx-frame-line: rgba(255, 240, 220, 0.16); }
+.vx-frame[data-tone="command"] { --vx-frame-line: color-mix(in srgb, var(--vx-accent) 60%, transparent); }
+.vx-frame[data-tone="command"] .vx-frame-glow { stroke: var(--vx-accent); opacity: 0.4; }
+
+/* ---------- wordmark (components/ui/Wordmark.tsx) ---------- */
+.vx-wordmark { white-space: nowrap; direction: ltr; unicode-bidi: isolate; }
+.vx-wordmark-dot { color: var(--vx-accent-bright); text-shadow: var(--vx-glow-text); }
+
+/* ---------- status dot ---------- */
+.vx-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--vx-warn); box-shadow: 0 0 6px color-mix(in srgb, var(--vx-warn) 55%, transparent); flex: none; }
+.vx-dot[data-level="ok"] { background: var(--vx-ok); box-shadow: 0 0 8px var(--vx-accent-glow), 0 0 2px var(--vx-accent-hot); }
+.vx-dot[data-level="danger"] { background: var(--vx-danger); box-shadow: 0 0 8px var(--vx-danger-glow); }
+
+/* ---------- icon button ---------- */
+.vx-icon-btn {
+  display: inline-grid; place-items: center; color: var(--vx-grey-300); border-radius: var(--vx-radius-sm);
+  transition: color var(--vx-fast) var(--vx-ease), filter var(--vx-fast) var(--vx-ease);
+}
+.vx-icon-btn:not(:disabled):hover, .vx-icon-btn:focus-visible { color: var(--vx-accent-bright); filter: drop-shadow(0 0 4px var(--vx-accent-glow)); }
+.vx-icon-btn:disabled { opacity: 0.4; }
+
+/* ---------- button ---------- */
+.vx-btn {
+  font: 500 12px/1.2 var(--vx-font); letter-spacing: 0.06em; padding: 7px 14px;
+  border-radius: var(--vx-radius-sm); border: 1px solid var(--vx-line-2); color: var(--vx-grey-100); background: var(--vx-surface-raised);
+  transition: color var(--vx-fast) var(--vx-ease), border-color var(--vx-fast) var(--vx-ease), background var(--vx-fast) var(--vx-ease), box-shadow var(--vx-fast) var(--vx-ease);
+}
+.vx-btn:hover:not(:disabled) { color: var(--vx-white); border-color: var(--vx-accent-line); background: var(--vx-accent-faint); box-shadow: 0 0 10px color-mix(in srgb, var(--vx-accent) 16%, transparent); }
+.vx-btn[aria-pressed="true"] { color: var(--vx-accent-hot); border-color: var(--vx-accent); background: var(--vx-accent-soft); }
+.vx-btn:disabled { opacity: 0.45; }
+
+/* ---------- tag ---------- */
+.vx-tag {
+  font: 600 9.5px/1.7 var(--vx-font); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap;
+  padding: 0 8px; border-radius: 2px; border: 1px solid var(--vx-line-2); color: var(--vx-text-dim);
+}
+.vx-tag[data-built="true"] { color: var(--vx-accent-bright); border-color: var(--vx-accent-line); background: var(--vx-accent-faint); }
+
+/* ---------- meter ---------- */
+.vx-meter { height: 4px; border-radius: 2px; background: rgba(255, 240, 220, 0.08); overflow: hidden; }
+.vx-meter span {
+  display: block; height: 100%; border-radius: 2px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--vx-accent) 35%, transparent), var(--vx-accent) 55%, var(--vx-accent-bright));
+  box-shadow: 0 0 6px var(--vx-accent-glow); transition: width 0.6s var(--vx-ease);
+}
+
+/* ---------- check ---------- */
+.vx-check { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--vx-line-3); display: grid; place-items: center; flex: none; }
+.vx-check[data-on="true"] { background: var(--vx-accent); border-color: var(--vx-accent-bright); color: var(--vx-accent-ink); box-shadow: 0 0 8px var(--vx-accent-glow); }
+.vx-check[data-on="true"] svg { stroke-width: 2.6; width: 16px; height: 16px; }
+
+/* ---------- small print ---------- */
+.vx-note { margin: 0; font: var(--vx-t-small); color: var(--vx-text-dim); }
+.vx-muted { color: var(--vx-text-dim); }
+.vx-error { color: var(--vx-danger); font: var(--vx-t-small); margin: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-meter span, .vx-icon-btn, .vx-btn { transition: none; }
+}

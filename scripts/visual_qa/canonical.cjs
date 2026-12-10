@@ -13,6 +13,10 @@
 //                         (default 0 = the fitted rest pose); "live" leaves the animation running
 //     --advance 100       ms of fake time to run after load (default 100)
 //     --screen <id>       open a design-sheet screen by clicking its real HUD entry point (SCREEN_ENTRY)
+//     --drawer <kind>     open a dashboard drawer the same way (DRAWER_ENTRY: system, modules, guardian, graph,
+//                         chat); chat merges fixtures/chat-drawer.json, turns chat on and answers the chat socket
+//                         with 'ready' (mock records only, no model is called)
+//     --hover <selector>  move the pointer over this element before the capture (hover states)
 //     --state <s>         core state pushed over the mocked event stream (default from fixture)
 //     --tier <t>          override the recommended HUD tier in the fixture (static|low|balanced|ultra)
 //     --renderer <r>      auto (default) | webgl1 | img: force the Orb renderer's WebGL1 path or its <img>
@@ -51,6 +55,8 @@ const LANG = opt("lang", "en");
 const ADVANCE = Number(opt("advance", "100"));
 const STILL = opt("still", "0");
 const SCREEN = opt("screen", "");
+const DRAWER = opt("drawer", "");
+const HOVER = opt("hover", "");
 const STATE = opt("state", "");
 const TIER = opt("tier", "");
 const VIEW = opt("view", "workspaces");
@@ -75,6 +81,17 @@ const SCREEN_ENTRY = {
   platforms: [".vx-top-icons button:nth-child(4)", ".vx-win[data-screen=settings] .vx-win-tab:nth-child(6)"],
 };
 
+// Real HUD entry points of the dashboard drawers, and the element that shows each drawer is ready.
+const DRAWER_ENTRY = {
+  system: ["[data-testid=system-panel] .vx-more", ".vx-drawer .vx-kv"],
+  modules: ["[data-testid=modules-panel] .vx-more", ".vx-drawer .vx-cap-list"],
+  guardian: ["[data-testid=tasks-panel] .vx-more", ".vx-drawer .vx-kv"],
+  graph: ["[data-testid=knowledge-panel] .vx-icon-btn", ".vx-drawer .vx-graph"],
+  chat: [".vx-send", ".vx-drawer [data-testid=chat-log] .vx-chat-verify"],
+};
+if (DRAWER && !DRAWER_ENTRY[DRAWER]) throw new Error(`unknown drawer ${DRAWER}; one of ${Object.keys(DRAWER_ENTRY).join(", ")}`);
+const chatFixture = DRAWER === "chat" ? JSON.parse(fs.readFileSync(path.join(fixtureDir, "chat-drawer.json"), "utf8")) : null;
+
 // HUD elements whose layout rtl_check.cjs verifies (element box and the box of its text content).
 const BOX_SELECTORS = [
   ".vx-panel", ".vx-rail-item", ".vx-dock > button", ".vx-dock-sep", ".vx-link-dot",
@@ -87,6 +104,10 @@ const BOXES = opt("boxes", "");
 const resolveBody = (v) => (typeof v === "string" && v.startsWith("@") ? JSON.parse(fs.readFileSync(path.join(fixtureDir, v.slice(1)), "utf8")) : v);
 const routes = Object.fromEntries(Object.entries(fixture.routes).map(([k, v]) => [k, resolveBody(v)]));
 if (TIER && routes["/system/status"]) routes["/system/status"].hardware.recommended_hud_tier = TIER;
+if (chatFixture) {
+  Object.assign(routes, chatFixture.routes);
+  routes["/system/status"] = { ...routes["/system/status"], chat_enabled: true };
+}
 const events = STATE ? fixture.events.map((e) => (e.topic === "core.state" ? { ...e, payload: { state: STATE } } : e)) : fixture.events;
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff": "font/woff", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp" };
@@ -115,6 +136,7 @@ const server = http.createServer((req, res) => {
   await context.clock.install({ time: new Date(t0.getTime() - 1000) });
   await context.clock.pauseAt(t0);
   await context.addInitScript((lang) => localStorage.setItem("vector.lang", lang), LANG);
+  if (chatFixture) await context.addInitScript((id) => localStorage.setItem("vector.chat.active", id), chatFixture.active);
   if (RENDERER !== "auto") {
     await context.addInitScript((mode) => {
       const blocked = mode === "img" ? ["webgl2", "webgl", "experimental-webgl"] : ["webgl2"];
@@ -141,6 +163,12 @@ const server = http.createServer((req, res) => {
     ws.onMessage(() => undefined);
     for (const e of events) ws.send(JSON.stringify(e));
   });
+  if (chatFixture) {
+    await context.routeWebSocket(/\/api\/v1\/chat/, (ws) => {
+      ws.onMessage(() => undefined);
+      ws.send(JSON.stringify({ type: "ready" }));
+    });
+  }
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -165,6 +193,13 @@ const server = http.createServer((req, res) => {
     await page.waitForSelector(`.vx-win[data-screen=${SCREEN}]`, { timeout: 10000 });
     if (SCREEN === "core") await page.waitForFunction(() => [...document.querySelectorAll(".vx-state-orb img")].filter((i) => i.complete && i.naturalWidth > 0).length === 6, null, { timeout: 60000 });
   }
+  if (DRAWER) {
+    const [entry, ready] = DRAWER_ENTRY[DRAWER];
+    if (DRAWER === "chat") await page.waitForSelector(".vx-send:not(:disabled)", { timeout: 10000 });
+    await page.click(entry);
+    await page.waitForSelector(ready, { timeout: 10000 });
+  }
+  if (HOVER) await page.hover(HOVER);
   // Let ResizeObservers / layout settle while fake time is paused, so every animation loop has
   // (re)started at exactly the fixture time before it is advanced.
   await page.waitForTimeout(800);
@@ -216,7 +251,7 @@ const server = http.createServer((req, res) => {
       })(),
     };
   });
-  console.log(JSON.stringify({ out, view: VIEW, size: `${W}x${H}`, resizedFrom: FROM || null, dpr: DPR, lang: LANG, still: STILL, screen: SCREEN || null, forced: RENDERER, orb, errors }));
+  console.log(JSON.stringify({ out, view: VIEW, size: `${W}x${H}`, resizedFrom: FROM || null, dpr: DPR, lang: LANG, still: STILL, screen: SCREEN || null, drawer: DRAWER || null, hover: HOVER || null, forced: RENDERER, orb, errors }));
   await browser.close();
   server.close();
 })().catch((e) => {

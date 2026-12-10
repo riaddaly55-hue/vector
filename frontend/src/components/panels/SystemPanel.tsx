@@ -8,12 +8,22 @@ function pct(v: number | null | undefined): string {
   return v === null || v === undefined ? "—" : `${Math.round(v)}%`;
 }
 
+/** Twelve hairline ticks between the ring and its outer frame, one every 30°. */
+const TICKS = Array.from({ length: 12 }, (_, i) => {
+  const a = (i / 12) * 2 * Math.PI;
+  const [sx, sy] = [Math.sin(a), -Math.cos(a)];
+  const p = (k: number) => `${(48 + sx * k).toFixed(2)} ${(48 + sy * k).toFixed(2)}`;
+  return `M${p(43.5)}L${p(46.5)}`;
+}).join("");
+
 function Ring({ value }: { value: number | null }) {
   const r = 39;
   const c = 2 * Math.PI * r;
   const v = value === null ? 0 : Math.max(0, Math.min(100, value));
   return (
     <svg className="vx-ring" width="96" height="96" viewBox="0 0 96 96" aria-hidden>
+      <circle cx="48" cy="48" r="47.5" className="vx-ring-frame" />
+      <path className="vx-ring-ticks" d={TICKS} />
       <circle cx="48" cy="48" r={r} className="vx-ring-track" />
       <circle
         cx="48"

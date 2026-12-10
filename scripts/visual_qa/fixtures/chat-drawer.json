@@ -1,0 +1,27 @@
+{
+  "_comment": "Conversation drawer QA data (canonical.cjs --drawer chat). Merged over the dashboard fixture's routes; /system/status gets chat_enabled: true and the chat socket answers 'ready'. Mock records only: no model was called.",
+  "active": "qa-c1",
+  "routes": {
+    "/conversations": {
+      "items": [
+        { "id": "qa-c1", "project_id": "qa-p1", "title": "Orbital transfer summary", "status": "active", "created_at": "2026-11-20T21:40:00Z", "updated_at": "2026-11-20T22:10:00Z", "message_count": 3 },
+        { "id": "qa-c2", "project_id": null, "title": "ملخص البحث الأسبوعي", "status": "active", "created_at": "2026-11-19T18:00:00Z", "updated_at": "2026-11-19T18:20:00Z", "message_count": 4 },
+        { "id": "qa-c3", "project_id": null, "title": "Sensor calibration notes", "status": "active", "created_at": "2026-11-18T09:00:00Z", "updated_at": "2026-11-18T09:30:00Z", "message_count": 2 }
+      ]
+    },
+    "/projects": { "items": [{ "id": "qa-p1", "name": "Mission design" }] },
+    "/conversations/qa-c1/messages": {
+      "items": [
+        { "id": "qa-m1", "conversation_id": "qa-c1", "seq": 1, "role": "user", "content": "Summarise the Hohmann transfer from LEO to GEO in three lines.", "metadata": { "request_id": "qa-r1" }, "created_at": "2026-11-20T22:00:00Z" },
+        { "id": "qa-m2", "conversation_id": "qa-c1", "seq": 2, "role": "assistant", "content": "Two impulsive burns move the craft between circular orbits.\nThe first raises apoapsis to GEO altitude; the second circularises there.\nTotal delta-v is about 3.9 km/s, with a transfer time near 5.3 hours.", "metadata": { "request_id": "qa-r1", "provider": "mock", "model": "mock-small", "status": "completed" }, "created_at": "2026-11-20T22:00:04Z" },
+        { "id": "qa-m3", "conversation_id": "qa-c1", "seq": 3, "role": "system", "content": "Guardian holds the export of this conversation until you approve it.", "metadata": { "request_id": "qa-r2" }, "created_at": "2026-11-20T22:10:00Z" }
+      ]
+    },
+    "/core/tasks": {
+      "items": [
+        { "id": "qa-t1", "conversation_id": "qa-c1", "request_id": "qa-r1", "state": "completed", "user_message_id": "qa-m1", "result_message_id": "qa-m2", "routing_decision_id": null, "provider": "mock", "model": "mock-small", "verification": { "status": "passed_with_warnings", "checks": [{ "name": "units", "status": "passed", "detail": "km/s and hours are consistent" }, { "name": "sources", "status": "warning", "detail": "no citation requested" }], "note": "" }, "error": {} },
+        { "id": "qa-t2", "conversation_id": "qa-c1", "request_id": "qa-r2", "state": "blocked", "user_message_id": null, "result_message_id": null, "routing_decision_id": null, "provider": null, "model": null, "verification": {}, "error": { "cause": "guardian_refused" } }
+      ]
+    }
+  }
+}

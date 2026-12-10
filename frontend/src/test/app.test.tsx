@@ -233,20 +233,41 @@ describe("Design-sheet screens", () => {
     for (const img of arts) expect(img).toHaveAttribute("src", ORB_ART.url);
   });
 
-  it("applies and stores the accent and core style from Settings > Appearance", async () => {
+  it("applies and stores a warm accent and the core style from Settings > Appearance", async () => {
     boot();
     await screen.findByTestId("core-load");
+    const orb = document.querySelector(".vx-orb-layer")?.outerHTML;
+    expect(orb).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const settings = await screen.findByRole("dialog", { name: "Settings & Customization" });
-    fireEvent.click(within(settings).getByRole("radio", { name: "Violet" }));
-    expect(document.documentElement.style.getPropertyValue("--vx-accent")).toBe("#a27bff");
-    expect(localStorage.getItem("vector.accent")).toBe("#a27bff");
-    expect(within(settings).getByRole("radio", { name: "Violet" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(within(settings).getByRole("radio", { name: "Cyan" }));
+    // the themes are the official gold and three warm variations of it; the retired cyan and violet are gone
+    expect(within(settings).getAllByRole("radio", { name: /^(Gold|Amber|Ember|Platinum)$/ })).toHaveLength(4);
+    expect(within(settings).queryByRole("radio", { name: /Cyan|Violet/ })).toBeNull();
+    expect(within(settings).getByRole("radio", { name: "Gold" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(settings).getByRole("radio", { name: "Ember" }));
+    expect(document.documentElement.style.getPropertyValue("--vx-accent")).toBe("#ef792f");
+    expect(localStorage.getItem("vector.accent")).toBe("#ef792f");
+    expect(within(settings).getByRole("radio", { name: "Ember" })).toHaveAttribute("aria-checked", "true");
+    // the accent restyles the interface only: the Orb and its Settings preview stay the official art
+    expect(document.querySelector(".vx-orb-layer")?.outerHTML).toBe(orb);
+    expect(settings.querySelector(".vx-big-orb img")).toHaveAttribute("src", ORB_ART.url);
+    fireEvent.click(within(settings).getByRole("radio", { name: "Gold" }));
     expect(document.documentElement.style.getPropertyValue("--vx-accent")).toBe("");
+    expect(localStorage.getItem("vector.accent")).toBe("#dca43c");
     fireEvent.click(within(settings).getByRole("radio", { name: "Low quality" }));
     expect(localStorage.getItem("vector.coreTier")).toBe("low");
     expect(within(settings).getByRole("radio", { name: "Low quality" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("drops a stored retired accent (the old cyan default) and starts in the official gold", async () => {
+    localStorage.setItem("vector.accent", "#63e8f3");
+    boot();
+    await screen.findByTestId("core-load");
+    expect(localStorage.getItem("vector.accent")).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--vx-accent")).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settings = await screen.findByRole("dialog", { name: "Settings & Customization" });
+    expect(within(settings).getByRole("radio", { name: "Gold" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("verifies the audit chain from Proactive through the API", async () => {

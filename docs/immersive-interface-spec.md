@@ -66,7 +66,8 @@ uniform transforms only (I-2).
 
 The capability IDs and maturity come from `backend/src/vector/config/capabilities.yaml` (M1 = design only,
 M2 = started, M3 = completed and tested in CI). "Existing UI" means one of the 13 current screens or panels.
-All existing UI is styled in the superseded cyan theme and must be restyled (§4).
+All existing UI is styled in the superseded cyan theme and must be restyled (§4). *Phase C Day 1.1: done for
+all existing UI (§4).*
 
 | # | Workspace | Backend capability (maturity) | Existing UI | Status |
 |---|---|---|---|---|
@@ -114,6 +115,12 @@ it:
 The current `theme/tokens` and `theme/accent` palette (cyan default plus user accents) is replaced. A user
 accent setting, if kept, must never tint the Orb (I-2). The superseded cyan sheets in `docs/design/reference/`
 remain as history only.
+
+*Phase C Day 1.1 implemented this section.* The rules and tokens are in
+[`design/vector-design-system.md`](design/vector-design-system.md):
+- the accent setting keeps only warm choices and never reaches the Orb;
+- every frame carries the clock bracket's accent line;
+- gates B-0 to B-3 keep cyan out.
 
 ## 5. Screenshot comparison pipeline (PART 6)
 

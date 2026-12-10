@@ -3,6 +3,7 @@ import { captureTokenFromLocation } from "./api/client";
 import { ChatStore } from "./chat/store";
 import { Home } from "./components/home/Home";
 import { Shell } from "./components/shell/Shell";
+import { Wordmark } from "./components/ui/Wordmark";
 import { useStageFit } from "./components/shell/stage";
 import { I18nProvider, useI18n } from "./i18n/I18n";
 import { OrbLayer } from "./orb/OrbLayer";
@@ -13,7 +14,7 @@ function Connect() {
   return (
     <div className="vx-connect">
       <div>
-        <h1 className="vx-logo">V.E.C.T.O.R.</h1>
+        <h1 className="vx-logo"><Wordmark /></h1>
         <h2>{t("connect.title")}</h2>
         <p className="vx-muted">{t("connect.body")}</p>
         <p>

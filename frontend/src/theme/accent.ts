@@ -1,27 +1,38 @@
 /**
- * Accent theme (Settings > Appearance). The default cyan comes from tokens.css; another accent
- * overrides the accent custom properties on <html> and tints the Energy Core. Persisted locally.
+ * Accent (Settings > Appearance). The official V.E.C.T.O.R. gold is the default and lives in tokens.css;
+ * every other choice is a warm variation of the same identity, so no setting can bring back the retired
+ * cyan look (docs/design/vector-design-system.md). Only the two base accent properties are set: every
+ * derived accent token (glow, line, soft fill) is a color-mix() of them in tokens.css.
+ *
+ * The accent changes interface chrome only. The Orb is the unmodified official art and reads no accent
+ * (docs/orb-identity-and-motion-spec.md, I-2). Persisted per browser; a stored value that is not one of
+ * the offered accents (for example the retired cyan default) is ignored and removed.
  */
-export const DEFAULT_ACCENT = "#63e8f3";
+export const DEFAULT_ACCENT = "#dca43c";
 const KEY = "vector.accent";
 
-/** Theme orbs of the reference settings screen. */
+/** Theme presets: the official gold and three warm variations. */
 export const THEMES = [
-  { id: "cyan", hex: DEFAULT_ACCENT },
-  { id: "violet", hex: "#a27bff" },
-  { id: "gold", hex: "#f2c14e" },
-  { id: "red", hex: "#ff4d5e" },
+  { id: "gold", hex: DEFAULT_ACCENT },
+  { id: "amber", hex: "#ffc24d" },
+  { id: "ember", hex: "#ef792f" },
+  { id: "platinum", hex: "#d9d4cc" },
 ] as const;
 
-/** Accent colour dots of the reference settings screen (sampled from the design sheet). */
-export const ACCENT_SWATCHES = ["#2ad8ec", "#2f9bff", "#7b5cff", "#d14cff", "#ff4fa3", "#ffb547", "#ffd23f"] as const;
+/** Accent swatches: gold, light gold, amber, champagne, the Orb's orange, copper and platinum. */
+export const ACCENT_SWATCHES = ["#dca43c", "#f0c060", "#ffc24d", "#ffe08a", "#ef792f", "#d2643a", "#d9d4cc"] as const;
 
-const isHex = (v: string | null): v is string => !!v && /^#[0-9a-f]{6}$/i.test(v);
+const OFFERED: ReadonlySet<string> = new Set([...THEMES.map((t) => t.hex), ...ACCENT_SWATCHES]);
+
+/** True for an accent this build offers (lower-case #rrggbb). */
+export const isOfferedAccent = (v: string | null | undefined): v is string => !!v && OFFERED.has(v.toLowerCase());
 
 export function storedAccent(): string {
   try {
     const v = localStorage.getItem(KEY);
-    return isHex(v) ? v.toLowerCase() : DEFAULT_ACCENT;
+    if (isOfferedAccent(v)) return v.toLowerCase();
+    if (v !== null) localStorage.removeItem(KEY); // retired or unknown accent: back to the official gold
+    return DEFAULT_ACCENT;
   } catch {
     return DEFAULT_ACCENT;
   }
@@ -32,25 +43,23 @@ export const mixHex = (hex: string, to: string, k: number) => {
   const a = rgb(hex), b = rgb(to);
   return "#" + a.map((v, i) => Math.round(v + ((b[i] ?? 0) - v) * k).toString(16).padStart(2, "0")).join("");
 };
-const rgba = (hex: string, a: number) => `rgba(${rgb(hex).join(", ")}, ${a})`;
 
-const PROPS = ["--vx-accent", "--vx-accent-bright", "--vx-accent-glow", "--vx-panel-border-lit"] as const;
+const PROPS = ["--vx-accent", "--vx-accent-bright"] as const;
 
-/** Apply (and persist) an accent. The default accent clears the overrides. */
+/** Apply (and persist) an offered accent. The default accent clears the overrides; anything else is ignored. */
 export function applyAccent(hex: string, persist = true) {
-  if (!isHex(hex)) return;
+  if (!isOfferedAccent(hex)) return;
+  const value = hex.toLowerCase();
   const style = document.documentElement.style;
-  if (hex.toLowerCase() === DEFAULT_ACCENT) {
+  if (value === DEFAULT_ACCENT) {
     for (const p of PROPS) style.removeProperty(p);
   } else {
-    style.setProperty("--vx-accent", hex);
-    style.setProperty("--vx-accent-bright", mixHex(hex, "#ffffff", 0.25));
-    style.setProperty("--vx-accent-glow", rgba(hex, 0.45));
-    style.setProperty("--vx-panel-border-lit", rgba(hex, 0.2));
+    style.setProperty("--vx-accent", value);
+    style.setProperty("--vx-accent-bright", mixHex(value, "#ffffff", 0.25));
   }
   if (persist) {
     try {
-      localStorage.setItem(KEY, hex.toLowerCase());
+      localStorage.setItem(KEY, value);
     } catch {
       /* storage unavailable: the accent still applies for this session */
     }

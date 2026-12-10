@@ -448,7 +448,10 @@ capabilities:
   name: HUD shell & dashboard panels
   phase: 1
   maturity: M3
-  notes: Real data only; layout matched to the 1600x900 reference (docs/design/hud-fidelity.md)
+  notes: Real data only; layout matched to the 1600x900 reference (docs/design/hud-fidelity.md).
+    Phase C Day 1.1 restyled every surface in the V.E.C.T.O.R. design system
+    (docs/design/vector-design-system.md) with the layout, data and functions unchanged; gates
+    B-0, B-1 and B-3 (docs/verification/phase-c-day-1.1-rebrand.md).
 - id: hud.conversation
   name: HUD conversation (command bar, streaming, history)
   phase: 1

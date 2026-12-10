@@ -43,7 +43,39 @@ deleted.
   the renderer| must be ≤ 2 levels with WebGL. It is reported only for the `<img>` fallback, where the
   browser's own resampler draws.
 
-Evidence: `docs/verification/phase-c-day-1.md`.
+**Phase C Day 1.1 (the gold interface). No threshold changed.**
+- **V-2's Orb region on other views is now limited to the Orb's box.**
+  - *Box:* the art's support mapped by the declared frame, plus the mask's 2 px dilation.
+  - *Why:* the region is defined as "orange (R − B > 40) outside the HUD boxes". That held while the interface was cyan. Once it turned gold, the backdrop's lit arc at the dashboard's left edge, about 800 px from the Orb, counted as Orb. NCC fell to 0.653 (English) and 0.670 (Arabic), although the Orb itself had a ΔE of 0.0.
+  - *Why this is not a loosening:* the box holds every pixel the renderer can draw. The home screen is measured exactly as before, and its figures are identical.
+  - *Result on the dashboard:* NCC 1.0, mirrored control 0.129, residual against the emulation ≤ 1 level.
+
+Evidence: `docs/verification/phase-c-day-1.md` and `docs/verification/phase-c-day-1.1-rebrand.md`.
+
+## B: brand identity gates (Phase C Day 1.1; `docs/design/vector-design-system.md`)
+
+| Gate | Check | Pass |
+|---|---|---|
+| B-0 | `frontend/src/test/brand.test.ts`, run inside C-5 (so CI runs it). It scans every `.css`, `.ts` and `.tsx` file of `frontend/src` except the tests. | Every colour literal is neutral (chroma < 0.03) or warm (hue 0–65° or 335–360°). There is no `hsl()` and no cool named colour. The palette constants equal `tokens.css`, every offered accent is warm, a retired accent is dropped, and `src/orb/` reads no interface token. |
+| B-1 | `scripts/visual_qa/brand_qa.sh`: 44 captures of the production build. These are the idle home screen; the dashboard, the 13 workspace windows and the 5 dialogs in English and Arabic; and 5 hover states. | 0 clearly coloured pixels (brightest channel ≥ 40 and chroma ≥ 24, of 255) with a hue outside the warm band. Only pixels that the official art itself carries are exempt, where the capture gives the stage Orb's frame; they are reported as `art_exempt_px`. |
+| B-2 | The same captures | The gold/amber share (hue 20–55°) of the coloured pixels. Reported, not gated. |
+| B-3 | 13 key views at half size against the lossless baselines in `scripts/visual_qa/brand/baselines/` | At most 0.2 % of the pixels differ by more than 24 levels. The mean absolute difference is ≤ 1.5 levels, and ≤ 1.0 level over the baseline's coloured pixels. |
+
+**Calibration on the first run (Phase C Day 1.1, 2026-12-10).**
+- **B-1 discriminates.** The old cyan build fails on 43 of its 44 views, with 6,136 to 274,671 off-brand pixels
+  each. The home screen passes because it was already orange. The new build has 0 everywhere. One home pixel
+  is a pale-yellow highlight of the art (hue 65.1°) and is exempt.
+- **B-3 is stable and sensitive.** A second run matches every baseline exactly (all three figures 0.0).
+  - A panel moved 3 px fails (0.32 % of pixels over 24 levels).
+  - Raising the green channel of the gold pixels by 8 % fails (1.357 levels over coloured pixels); 6 % passes
+    (0.987).
+  - The old cyan build fails on 12 of 13 views. Its home screen matches the new one exactly, which confirms
+    that the rebrand left the home screen untouched.
+- **Baselines belong to the capture toolchain:** the Playwright Chromium in the container, with SwiftShader.
+  After an intended design change or a toolchain change, regenerate them with `--update-baselines` and look
+  at every image before committing it.
+
+Evidence: `docs/verification/phase-c-day-1.1-rebrand.md`.
 
 ## M: motion gates (the same analysis scripts, run on a captured renderer clip at the reference scale)
 

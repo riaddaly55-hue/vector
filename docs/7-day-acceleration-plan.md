@@ -1,8 +1,10 @@
 # 7-day acceleration plan
 
 **Status:** Approved by the owner on 2026-12-10, with the decisions recorded under *Owner inputs*. Proposed on
-2026-12-09. **Day 1 is done:** [`verification/phase-c-day-1.md`](verification/phase-c-day-1.md). Day 2 starts only
-after the owner accepts Day 1's visual results.
+2026-12-09. **Day 1 is done:** [`verification/phase-c-day-1.md`](verification/phase-c-day-1.md). **Day 1.1 is
+done:** [`verification/phase-c-day-1.1-rebrand.md`](verification/phase-c-day-1.1-rebrand.md). The owner asked for
+it after reviewing Day 1: the whole interface in the V.E.C.T.O.R. identity. Day 2 starts only after the owner
+accepts the visual results.
 
 Each day ends with:
 - the gates in `docs/capability-quality-gates.md`;
@@ -39,6 +41,25 @@ Nothing is called verified on the Chromebook until a P gate has run there.
 **Tests:**
 - vitest: clock and date formatting in en and ar, fixture freezing, and that the renderer falls back to the same art.
 - Retired cyan sheet checks are listed, with reasons.
+
+## Day 1.1: the V.E.C.T.O.R. identity across the whole interface (P0, owner request)
+
+The owner saw that the dashboard still used the superseded cyan theme, and asked for the whole application in
+the official identity before Day 2.
+
+**Deliverables:**
+- A central design system: tokens, the `Frame` and `Wordmark` components and shared component classes
+  ([`design/vector-design-system.md`](design/vector-design-system.md)).
+- Every existing surface restyled in place, with its functions and data unchanged:
+  - the rail, top bar, panels, command bar, dock, dialogs and chat;
+  - the 13 workspace windows.
+- Drawn stand-in orbs are replaced by the official art.
+- Gates B-0 to B-3, 44 before and after captures, and lossless regression baselines.
+
+**Gates:** B-0, B-1, B-3, V-1 to V-3 (thresholds unchanged; on views other than home, V-2's Orb region is now limited to the Orb's box, because the gold interface is itself orange), C-1 to C-7.
+
+**Status (2026-12-10): done.** It does part of Day 5 early: every existing screen is already restyled. Day 5
+keeps the work of promoting the screens to workspaces and wiring them.
 
 ## Day 2: the reference motion, workspaces and zoom (P0, with zoom P1)
 
@@ -88,6 +109,9 @@ between alternatives.
 **Deliverables:** Research, Task Execution, Guardian (approvals and audit chain), Memory, Multi-Agent, System
 Status and Settings, in the orange-on-black language, wired to the existing APIs. Voice workspace (transcript,
 mic, voice choice). *(F-06)*
+
+*Day 1.1 restyled every existing screen in this language already ([design system](design/vector-design-system.md)).
+Day 5 builds on those components.*
 
 **Gates:** V-4 (every workspace), keyboard e2e, C-*.
 

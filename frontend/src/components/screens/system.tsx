@@ -6,9 +6,10 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
-import { ACCENT_SWATCHES, CORE_TIERS, DEFAULT_ACCENT, THEMES, type CoreTierSetting } from "../../theme/accent";
+import { ORB_ART } from "../../orb/art";
+import { ACCENT_SWATCHES, CORE_TIERS, THEMES, type CoreTierSetting } from "../../theme/accent";
 import { IconBox, IconCube, IconEye, IconLayers } from "../icons";
-import { CalendarCheck, CloudSync, DeviceFamily, HoloStand, SilkOrb } from "./illustrations";
+import { CalendarCheck, CloudSync, DeviceFamily, HoloStand, orbArtBox } from "./illustrations";
 import { at, mid, ScreenWindow, type HeaderSpec, type NavSpec } from "./ScreenWindow";
 import {
   IconAndroid, IconApple, IconAtom, IconCalendar, IconDrop, IconEyeCircle, IconFlask, IconFrame, IconGlobe,
@@ -19,13 +20,50 @@ import { capById, type ScreenProps } from "./types";
 
 /* ------------------------------------------------------------------ settings */
 
-const TIER_ORBS: Record<CoreTierSetting, { color: string; lines: number; dim?: boolean }> = {
-  auto: { color: "#5fe6f5", lines: 3 },
-  ultra: { color: "#4fd8f0", lines: 5 },
-  balanced: { color: "#36c6dc", lines: 3 },
-  low: { color: "#9b7bff", lines: 2 },
-  static: { color: "#c9d3da", lines: 1, dim: true },
-};
+/**
+ * Theme card: a miniature V.E.C.T.O.R. panel lit in the theme's accent (chamfered glass, the accent line,
+ * a status dot, two text lines and a meter), so the choice previews the interface it changes.
+ */
+function ThemePreview({ hex }: { hex: string }) {
+  return (
+    <svg width="35" height="26" viewBox="0 0 35 26" aria-hidden className="vx-ill">
+      <path d="M4.5 0.5H34.5V21.5L30.5 25.5H0.5V4.5Z" className="vx-theme-panel" />
+      <path d="M0.5 10V4.5L4.5 0.5H21" fill="none" stroke={hex} strokeWidth="1" />
+      <circle cx="7.5" cy="11.5" r="2" fill={hex} />
+      <path d="M12.5 10H28.5M12.5 13.5H23" stroke="var(--vx-grey-300)" strokeOpacity="0.65" strokeWidth="1.1" strokeLinecap="round" />
+      <rect x="5" y="18.5" width="24" height="2" rx="1" className="vx-theme-track" />
+      <rect x="5" y="18.5" width="15" height="2" rx="1" fill={hex} />
+    </svg>
+  );
+}
+
+/** Lit quality bars (of four) of each Core Style glyph; "auto" (chosen from the hardware) draws a circular arrow. */
+const TIER_LEVEL: Record<CoreTierSetting, number> = { auto: 0, ultra: 4, balanced: 3, low: 2, static: 1 };
+
+/**
+ * Core Style glyph: the rendering quality as bars inside a ring. It is deliberately not a picture of an orb:
+ * the Orb only ever appears as the official art (docs/orb-identity-and-motion-spec.md, I-2).
+ */
+function TierGlyph({ tier }: { tier: CoreTierSetting }) {
+  const level = TIER_LEVEL[tier];
+  return (
+    <svg width="29" height="29" viewBox="0 0 29 29" aria-hidden className="vx-ill">
+      <circle cx="14.5" cy="14.5" r="13.2" className="vx-tier-ring" />
+      {tier === "auto" ? (
+        <path className="vx-tier-auto" d="M20 14.5a5.5 5.5 0 1 1-1.61-3.89M17.94 8.05L18.39 10.61L15.83 10.16" />
+      ) : (
+        [0, 1, 2, 3].map((i) => {
+          const h = 3 + i * 2.6;
+          return <rect key={i} x={8.6 + i * 3.4} y={19.6 - h} width="2.2" height={h} rx="0.6" className="vx-tier-bar" data-on={i < level} />;
+        })
+      )}
+    </svg>
+  );
+}
+
+/** The Settings preview of the Core: the official Orb art, unaltered, at r95 28 px in its 71.4 px box. */
+const PREVIEW = 71.4;
+const PREVIEW_ART = orbArtBox(PREVIEW / 2, PREVIEW / 2, 28);
 
 export function SettingsScreen({ data, actions }: ScreenProps) {
   const { t, lang, setLang } = useI18n();
@@ -64,7 +102,7 @@ export function SettingsScreen({ data, actions }: ScreenProps) {
                   aria-label={t(`scr.settings.theme.${th.id}` as MessageKey)}
                   title={t(`scr.settings.theme.${th.id}` as MessageKey)}
                 >
-                  <SilkOrb r={12.5} color={th.hex} lines={2} />
+                  <ThemePreview hex={th.hex} />
                 </button>
               ))}
             </div>
@@ -98,7 +136,7 @@ export function SettingsScreen({ data, actions }: ScreenProps) {
                   aria-label={t(`scr.settings.tier.${tier}` as MessageKey)}
                   title={t(`scr.settings.tier.${tier}` as MessageKey)}
                 >
-                  <SilkOrb r={12.2} color={TIER_ORBS[tier].color} lines={TIER_ORBS[tier].lines} dim={TIER_ORBS[tier].dim} />
+                  <TierGlyph tier={tier} />
                 </button>
               ))}
             </div>
@@ -123,8 +161,11 @@ export function SettingsScreen({ data, actions }: ScreenProps) {
           </>
         )}
       </div>
-      <span className="vx-win-ill vx-big-orb" style={mid(395 - 35.7, 100.7, 71.4, 71.4)} aria-hidden>
-        <SilkOrb r={30} color={accent === DEFAULT_ACCENT ? "#7be7f5" : accent} lines={4} />
+      <span className="vx-win-ill vx-big-orb" style={mid(395 - PREVIEW / 2, 100.7, PREVIEW, PREVIEW)} aria-hidden>
+        <img src={ORB_ART.url} alt="" draggable={false} style={{ left: PREVIEW_ART.x, top: PREVIEW_ART.y, width: PREVIEW_ART.width, height: PREVIEW_ART.height }} />
+        <svg className="vx-big-orb-brackets" width={PREVIEW} height={PREVIEW} viewBox={`0 0 ${PREVIEW} ${PREVIEW}`}>
+          <path d="M0.5 9V0.5H9M62.4 0.5H70.9V9M70.9 62.4V70.9H62.4M9 70.9H0.5V62.4" />
+        </svg>
       </span>
     </ScreenWindow>
   );
@@ -253,11 +294,11 @@ function LoadRing({ value }: { value: number | null }) {
       <defs>
         <filter id="vx-ring-glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1.6" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
       </defs>
-      <circle cx="50" cy="50" r="48" fill="none" stroke="rgba(90,190,215,0.35)" strokeWidth="0.8" />
-      <circle cx="50" cy="50" r={r} fill="none" stroke="rgba(60,150,180,0.22)" strokeWidth="6.7" />
-      <circle cx="50" cy="50" r={r} fill="none" stroke="var(--vx-accent)" strokeWidth="6.7" strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 50 50)" filter="url(#vx-ring-glow)" />
+      <circle cx="50" cy="50" r="48" className="vx-pring-frame" />
+      <circle cx="50" cy="50" r={r} className="vx-pring-track" strokeWidth="6.7" />
+      <circle cx="50" cy="50" r={r} className="vx-pring-value" strokeWidth="6.7" strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 50 50)" filter="url(#vx-ring-glow)" />
       {[0.003, 0.25, 0.62].map((g) => (
-        <path key={g} d={`M${50 + Math.sin(g * 2 * Math.PI) * 37} ${50 - Math.cos(g * 2 * Math.PI) * 37}L${50 + Math.sin(g * 2 * Math.PI) * 46.5} ${50 - Math.cos(g * 2 * Math.PI) * 46.5}`} stroke="#03090d" strokeWidth="1.8" />
+        <path key={g} d={`M${50 + Math.sin(g * 2 * Math.PI) * 37} ${50 - Math.cos(g * 2 * Math.PI) * 37}L${50 + Math.sin(g * 2 * Math.PI) * 46.5} ${50 - Math.cos(g * 2 * Math.PI) * 46.5}`} className="vx-pring-gap" strokeWidth="1.8" />
       ))}
     </svg>
   );
@@ -274,14 +315,14 @@ function HistoryChart({ samples }: { samples: (number | null)[] }) {
       <defs>
         <filter id="vx-chart-glow" x="-10%" y="-20%" width="120%" height="140%"><feGaussianBlur stdDeviation="1.1" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
       </defs>
-      <g stroke="rgba(150,210,225,0.12)" strokeWidth="0.6">
+      <g className="vx-chart-grid">
         {[12, 29, 45, 62].map((y) => <path key={y} d={`M14 ${y}H190`} />)}
         {[40, 66, 92, 118, 144, 170].map((x) => <path key={x} d={`M${x} 12V78`} />)}
       </g>
-      <path d="M14 10V79H192" fill="none" stroke="rgba(190,225,235,0.55)" strokeWidth="0.8" />
-      {[14, 40, 66, 92, 118, 144, 170].map((x) => <circle key={x} cx={x} cy="79" r="0.9" fill="rgba(200,230,240,0.7)" />)}
-      <path d={line} fill="none" stroke="var(--vx-accent)" strokeWidth="1.5" strokeLinejoin="round" filter="url(#vx-chart-glow)" />
-      {pts.map(([i, v]) => <circle key={i} cx={X(i)} cy={Y(v)} r="1.2" fill="var(--vx-accent-bright)" />)}
+      <path d="M14 10V79H192" className="vx-chart-axis" />
+      {[14, 40, 66, 92, 118, 144, 170].map((x) => <circle key={x} cx={x} cy="79" r="0.9" className="vx-chart-tick" />)}
+      <path d={line} className="vx-chart-line" filter="url(#vx-chart-glow)" />
+      {pts.map(([i, v]) => <circle key={i} cx={X(i)} cy={Y(v)} r="1.2" className="vx-chart-point" />)}
     </svg>
   );
 }
@@ -359,7 +400,7 @@ export function Explain3dScreen({ data, actions }: ScreenProps) {
   const cap = capById(data.caps, "explain.interactive3d") ?? capById(data.caps, "hud.explain3d");
   const planned = `— ${t("planned")}`;
   return (
-    <ScreenWindow id="explain3d" title="scr.explain.title" header={header} nav={nav} theme="violet" onClose={actions.close}>
+    <ScreenWindow id="explain3d" title="scr.explain.title" header={header} nav={nav} onClose={actions.close}>
       <div className="vx-viewer" style={at(122, 40, 378, 227)} title={cap ? `${cap.name} · ${t("phase")} ${cap.phase} · ${cap.maturity}` : undefined}>
         <HoloStand />
         <span className="vx-viewer-empty">{t("scr.explain.viewer")}</span>

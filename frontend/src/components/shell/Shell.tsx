@@ -22,8 +22,10 @@ import { ICON } from "../../theme/tokens";
 import { TasksPanel } from "../panels/TasksPanel";
 import { ScreenHost } from "../screens/ScreenHost";
 import type { ScreenActions, ScreenData, ScreenId } from "../screens/types";
-import { applyAccent, saveCoreTier, storedAccent, storedCoreTier, type CoreTierSetting } from "../../theme/accent";
+import { applyAccent, isOfferedAccent, saveCoreTier, storedAccent, storedCoreTier, type CoreTierSetting } from "../../theme/accent";
 import { toCoreState } from "../../orb/states";
+import { Frame } from "../ui/Frame";
+import { Wordmark } from "../ui/Wordmark";
 import { Backdrop } from "./Backdrop";
 import { CoreSlot } from "./CoreSlot";
 import { stageStyle, type StageFit } from "./stage";
@@ -139,6 +141,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     },
     accent,
     setAccent: (hex) => {
+      if (!isOfferedAccent(hex)) return; // only the warm accents of the design system
       applyAccent(hex);
       setAccentState(hex.toLowerCase());
     },
@@ -158,7 +161,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         <Backdrop />
 
         <header className="vx-top">
-          <div className="vx-logo-box"><span className="vx-logo">V.E.C.T.O.R.</span></div>
+          <div className="vx-logo-box"><span className="vx-logo"><Wordmark /></span></div>
           <span className="vx-top-sep" />
           <div className="vx-top-meta">
           <span className="vx-profile" title={t("top.profile")}>{(s?.profile ?? "—").toUpperCase()}</span>
@@ -206,7 +209,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
 
         <CoreSlot state={coreState} onOpen={() => go("core")} />
 
-        <IntelligencePanel state={coreState} onMore={() => go("models")} />
+        <IntelligencePanel state={coreState} accent={accent} onMore={() => go("models")} />
         <TasksPanel
           approvals={openItems}
           canResolve={canResolve}
@@ -215,7 +218,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         />
         <KnowledgeGraphPanel data={caps.data} onExpand={() => setDrawer("graph")} />
 
-        <form className="vx-command" onSubmit={submitCommand} title={chatUsable ? t("command.hint") : t("command.unavailable")}>
+        <form className="vx-command vx-framed" data-shape="hex" onSubmit={submitCommand} title={chatUsable ? t("command.hint") : t("command.unavailable")}>
+          <Frame w={877} h={74} shape="hex" cut={22} accent={440} tone="command" />
           <button type="button" className="vx-mic" disabled aria-label={`${t("command.voice")} — ${t("planned")}`}><IconMic size={ICON.mic.size} strokeWidth={ICON.mic.stroke} /></button>
           <input
             // typed text follows its own script; the empty bar keeps the page direction (frozen design)

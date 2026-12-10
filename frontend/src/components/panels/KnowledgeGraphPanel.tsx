@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import type { CapabilitiesResponse } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
 import { ICON } from "../../theme/tokens";
@@ -11,6 +11,7 @@ const BOX = { left: 1152, top: 467, width: 410, height: 183 };
 export function GraphSvg({ nodes, edges, width, height, pad, labels }: {
   nodes: GNode[]; edges: GEdge[]; width: number; height: number; pad: number; labels?: boolean;
 }) {
+  const glow = `vx-node-glow-${useId().replace(/:/g, "")}`;
   const maxDeg = Math.max(1, ...nodes.map((n) => n.degree));
   const hubs = new Set([...nodes].sort((a, b) => b.degree - a.degree).slice(0, 2).map((n) => n.id));
   const px = (n: GNode) => pad + n.x * (width - 2 * pad);
@@ -18,12 +19,12 @@ export function GraphSvg({ nodes, edges, width, height, pad, labels }: {
   return (
     <svg className="vx-graph" viewBox={`0 0 ${width} ${height}`} width={width} height={height}>
       <defs>
-        <radialGradient id="vxNodeGlow">
-          <stop offset="0" stopColor="#bff6ff" stopOpacity=".9" />
-          <stop offset="1" stopColor="#5fe3f2" stopOpacity="0" />
+        <radialGradient id={glow}>
+          <stop offset="0" className="vx-graph-halo-in" />
+          <stop offset="1" className="vx-graph-halo-out" />
         </radialGradient>
       </defs>
-      <g stroke="#6fd9e6" strokeOpacity=".32" strokeWidth=".9">
+      <g className="vx-graph-edges">
         {edges.map((e, i) => (
           <line key={i} x1={px(nodes[e.a]!)} y1={py(nodes[e.a]!)} x2={px(nodes[e.b]!)} y2={py(nodes[e.b]!)} />
         ))}
@@ -35,8 +36,8 @@ export function GraphSvg({ nodes, edges, width, height, pad, labels }: {
         return (
           <g key={n.id}>
             <title>{n.name}</title>
-            {hub && <circle cx={px(n)} cy={py(n)} r={r * 3.2} fill="url(#vxNodeGlow)" />}
-            <circle cx={px(n)} cy={py(n)} r={r} fill={hub ? "#f2feff" : "#7fd0dc"} fillOpacity={hub ? 1 : 0.35 + w * 0.5} />
+            {hub && <circle cx={px(n)} cy={py(n)} r={r * 3.2} fill={`url(#${glow})`} />}
+            <circle cx={px(n)} cy={py(n)} r={r} className={hub ? "vx-graph-hub" : "vx-graph-node"} fillOpacity={hub ? 1 : 0.35 + w * 0.5} />
             {labels && (
               <text x={px(n) + r + 4} y={py(n) + 4} className="vx-graph-label">{n.name}</text>
             )}

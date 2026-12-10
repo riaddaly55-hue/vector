@@ -12,3 +12,22 @@ export const ICON = {
   send: { size: 30.4, stroke: 1.65 },
   expand: { size: 16.75, stroke: 2.1 },
 } as const;
+
+/**
+ * Brand colours for canvas drawing and SVG gradient stops, where a CSS custom property cannot be read.
+ * The same values as the palette in tokens.css (src/test/brand.test.ts checks that they agree).
+ */
+export const BRAND = {
+  gold50: "#fff6e0",
+  gold100: "#ffe7b0",
+  gold200: "#ffd27a",
+  gold300: "#f2bd5c",
+  gold400: "#dca43c",
+  gold500: "#c48a2c",
+  gold600: "#9c6a20",
+  gold700: "#6b4716",
+  gold800: "#3a260c",
+  gold900: "#1a1106",
+  orange: "#ef792f",
+  ember: "#af5500",
+} as const;

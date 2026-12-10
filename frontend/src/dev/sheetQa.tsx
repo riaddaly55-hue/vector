@@ -41,7 +41,7 @@ if (!qa) {
   const ids = only ? SCREEN_IDS.filter((id) => id === only) : SCREEN_IDS;
   createRoot(root).render(
     <I18nProvider initial={lang}>
-      <div style={{ position: "relative", width: 1536, height: 1024, overflow: "hidden", background: "#02080b" }}>
+      <div style={{ position: "relative", width: 1536, height: 1024, overflow: "hidden", background: "#000" }}>
         {ids.map((id) => {
           const f = SHEET_FRAMES[id];
           return (

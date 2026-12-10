@@ -10,6 +10,12 @@
 >   [`../verification/phase-c-day-1.md`](../verification/phase-c-day-1.md).
 > - The dashboard chrome numbers below still describe the chrome's layout. Its tone changed when the background
 >   became pure black.
+> - **Phase C Day 1.1:** the whole interface now carries the V.E.C.T.O.R. identity (black, gold and amber).
+>   Every position and size was kept, but no element is cyan any more. So every remaining check against
+>   the cyan references is retired (`dashboard.json` and `sheet.json`), and the colour numbers below are
+>   history. The identity is measured by the brand gates B-0 to B-3. See
+>   [`vector-design-system.md`](vector-design-system.md) and
+>   [`../verification/phase-c-day-1.1-rebrand.md`](../verification/phase-c-day-1.1-rebrand.md).
 
 **References:** [`reference/hud-dashboard-1600x900.jpg`](reference/hud-dashboard-1600x900.jpg) (main dashboard) and
 [`reference/hud-design-sheet-1536x1024.jpg`](reference/hud-design-sheet-1536x1024.jpg) (core states and 12 secondary

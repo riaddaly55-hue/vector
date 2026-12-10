@@ -378,12 +378,12 @@ export function ResearchScreen({ data, actions }: ScreenProps) {
       <svg className="vx-rgraph" width="288" height="142" viewBox="115 25 288 142" role="img" aria-label={t("scr.research.hint")}>
         <defs>
           <radialGradient id="vx-rg-hub">
-            <stop offset="0" stopColor="#ffffff" />
-            <stop offset="0.25" stopColor="var(--vx-accent-bright)" />
-            <stop offset="1" stopColor="var(--vx-accent)" stopOpacity="0" />
+            <stop offset="0" className="vx-rg-hub-core" />
+            <stop offset="0.25" className="vx-rg-hub-mid" />
+            <stop offset="1" className="vx-rg-hub-edge" />
           </radialGradient>
         </defs>
-        <circle cx={HUB[0]} cy={HUB[1]} r="21" fill="none" stroke="var(--vx-accent)" strokeOpacity="0.35" strokeWidth="1" />
+        <circle cx={HUB[0]} cy={HUB[1]} r="21" className="vx-rg-hub-ring" />
         <circle cx={HUB[0]} cy={HUB[1]} r="15" fill="url(#vx-rg-hub)" />
         {graph.map((g) => (
           <g key={g.group}>
