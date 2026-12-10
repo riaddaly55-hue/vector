@@ -381,7 +381,7 @@ Chromebook. The P-2 thresholds apply to the motion tiers (Day 2), and the Orb is
 | C-4 | `pytest --cov=vector` | **1021 passed**, 1 warning, 464.5 s. Coverage 89 % (36,437 statements, 2,994 missed), the same as before Phase C. The backend changed only in its registry YAML. |
 | C-5 | `pnpm typecheck`, `pnpm test`, `pnpm build` | Pass: 85 tests; bundle above |
 | C-6 | `python3 scripts/scan_secrets.py`; no weights; no new file > 5 MB | 614 files, 0 findings. No `*.onnx`, `*.bin` or `*.safetensors`. The largest new file is `c1-home-1671x941.png` (761 kB); the new QA images total 2.84 MB. |
-| C-7 | GitHub Actions on the pushed commit | CI_RESULT |
+| C-7 | GitHub Actions on the pushed commit | Run 48533388737 on `db8f052`: all 5 jobs passed. They are Backend (Python 3.12), Backend (Python 3.13), Backend scientific extras, simulation and engineering (Python 3.12), Frontend, and Security. |
 | V-1 | `home_qa.sh` (home en 1671×941) | Pass |
 | V-2, V-3 | `home_qa.sh` (11 captures) and the 9-state matrix | Pass in all 20 |
 | D-1, D-3 | Feature registry F-01, F-03, F-04, F-18; capability registry | Updated (below) |
