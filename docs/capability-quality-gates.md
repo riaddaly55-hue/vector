@@ -86,6 +86,38 @@ Evidence: `docs/verification/phase-c-day-1.1-rebrand.md`.
 | M-3 | The owner watches the renderer and the reference clip side by side | Owner's written acceptance, recorded in the verification doc |
 | M-4 | `prefers-reduced-motion` | The static art, with zero frame-to-frame change |
 
+**Phase C Day 2 (the first renderer measurement). No threshold changed.**
+- **Method.** The renderer is captured on a fake clock at the clip's 50/3 fps (`motion_capture.cjs`). It is
+  rescaled to the clip's geometry (`scripts/visual_qa/orb/rescale.py`) and measured with the clip's own
+  scripts (`analyze.py`, `analyze2.py`). `m_gates.py` applies the thresholds above.
+- **M-1 fails as defined.**
+  - Shell speeds E, S, W, N: 0.2, 0.3, 0.3 and 0.3 px/s against the clip's −0.4, −9.5, −19.1 and −0.6. E and N
+    pass; S and W fail.
+  - Body yaw: 0.07 px/s against 2.66 (fail).
+  - Core swirl: 0.44°/s (fail, below 0.5).
+  - Background flow and camera: static (pass).
+- **M-2 fails as defined.**
+  - Peak shell speed: 0.116 R/s against 0.9–1.3.
+  - Radius growth: 0.63 % against 7–10 % (the clip: 8.8 %).
+  - Duration: 0.12 s against 0.45–0.65 s.
+- **Why.** Both gates measure texture motion. The owner's identity rules forbid moving, warping or
+  re-proportioning the circuitry, and so forbid the burst's radius growth. So the renderer keeps the texture
+  fixed and moves light through it.
+- **Supplementary measure, reported and not a gate.** The motion report measures the light itself:
+  - shell −4.08°/s against −4.03°/s designed from the clip's phase A;
+  - core swirl 2.8°/s;
+  - the burst's light at 0.48 R/s.
+- **Not loosened or redefined.** Whether light motion is acceptable is gate M-3, the owner's side-by-side
+  decision. M-4 passes: every frame under reduced motion is the exact art.
+- **V-4.** It passes on the home screen and the dashboard in all 9 states (`scripts/visual_qa/state_matrix.sh`):
+  - the Orb's box is pixel-identical between every pair of states;
+  - V-2 and V-3 pass in all 18 captures;
+  - on the dashboard, every state changes the state text.
+
+  The 13 workspace windows were not captured separately, because their scrim covers the Orb.
+
+Evidence: `docs/verification/phase-c-day-2-motion.md`.
+
 ## A: voice gates
 
 | Gate | Check | Pass |

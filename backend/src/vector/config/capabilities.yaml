@@ -473,8 +473,8 @@ capabilities:
   notes: Re-scoped on Phase C Day 1 (docs/verification/phase-c-day-1.md). The three.js orb it
     recorded at M3 (cyan, per-state motifs, pedestal, floor, beams, red alert tint) was removed;
     the state machine (frontend/src/orb/states.ts) remains and drives the dashboard's Core slot
-    and the Core States screen. States change motion only, never colour (spec I-3); per-state
-    motion arrives with hud.orb_motion (Day 2).
+    and the Core States screen. States change motion only, never colour (spec I-3); since
+    Phase C Day 2 each state sets the Orb's motion through hud.orb_motion.
 - id: hud.orb_identity
   name: Official Orb identity renderer (WebGL2, WebGL1, image fallback)
   phase: 1
@@ -490,8 +490,31 @@ capabilities:
   notes: Phase C Day 1. Draws the owner-supplied art (sha256-pinned) unmodified, translated and
     uniformly scaled, with a tent-filter resample on the device-pixel grid; WebGL1 and <img>
     fallbacks show the same art. Nothing is drawn beneath it. V-1, V-2 and V-3 pass on the
-    development machine for every renderer, 6 viewports, Arabic and the dashboard. Motion,
-    zoom, tiers and the P gates on the Chromebook are not done.
+    development machine for every renderer, 6 viewports, Arabic and the dashboard. Motion and
+    quality tiers came on Phase C Day 2 (hud.orb_motion); zoom and the P gates on the
+    Chromebook are not done.
+- id: hud.orb_motion
+  name: Orb motion (light through the fixed circuitry, states, impulses, quality tiers)
+  phase: 1
+  maturity: M2
+  depends_on:
+  - hud.orb_identity
+  - hud.energy_core
+  feasibility: high
+  complexity: high
+  priority: P0
+  hardware: One fragment shader over the Orb's box and up to 72 point sprites; adaptive tiers
+    (ultra 60 fps, balanced 30, low 30 without detail, static). Measured only on SwiftShader in
+    the development container; Chromebook frame times not measured (gate P-2).
+  security: No sensor access. Voice and camera events are refused unless their indicators are
+    shown (frontend/src/motion/controller.ts).
+  notes: Phase C Day 2 (docs/design/vector-motion-system.md). Light moves through the official
+    art's fixed circuitry (light field, streams, pulses, glints, sparks, trails, bounded band
+    rotation of at most 2.2 degrees), and one motion controller drives the Orb and the
+    interface. Identity holds in every captured frame (silhouette IoU at least 0.97, nothing
+    beneath the Orb, the exact art under reduced motion). Gates M-1 and M-2 fail as defined,
+    because the clip's texture flow and burst growth are not reproduced under the identity
+    rules; M-3 waits for the owner (docs/verification/phase-c-day-2-motion.md).
 - id: hud.home
   name: Idle home screen (Orb, clock and date on pure black)
   phase: 1
@@ -507,8 +530,29 @@ capabilities:
   security: Makes no API call; the dashboard's data loads only when a workspace is summoned.
   notes: Phase C Day 1. Matches the official reference at 1671x941 (gate V-1). The dashboard
     is no longer shown at idle; Ctrl/Cmd+K or a click on the Orb summons it and Esc returns
-    home. The activity-indicator slot (F-09), the workspace system (Day 2) and the Chromebook
-    measurements are not done.
+    home. The workspace system came on Phase C Day 2 (hud.workspaces). The activity-indicator
+    slot (F-09) and the Chromebook measurements are not done.
+- id: hud.workspaces
+  name: On-demand workspaces (wake sequence, transitions, typed navigation commands)
+  phase: 1
+  maturity: M2
+  depends_on:
+  - hud.home
+  - hud.shell
+  - hud.orb_motion
+  feasibility: high
+  complexity: medium
+  priority: P0
+  hardware: Web Animations API and CSS only (no animation library); one workspace window at a
+    time; nothing animates while the page is hidden.
+  security: Typed navigation commands are parsed locally and never reach the conversation; they
+    cannot switch on a camera or microphone. A voice wake is refused without a visible
+    microphone indicator.
+  notes: Phase C Day 2. Ctrl/Cmd+K, a click on the Orb or a typed command ("Vector, open
+    Research") runs the five-stage wake into the workspaces; windows open and close with
+    reversible transitions, and Esc or "go home" returns to the minimal home screen. The voice
+    wake waits for the voice module (Days 3-4); promoting the 13 screens to workspaces is
+    Days 5-6. Not measured on the Chromebook.
 - id: hud.knowledge_graph
   name: Knowledge graph visualisation
   phase: 5

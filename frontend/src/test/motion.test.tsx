@@ -188,6 +188,10 @@ describe("Orb motion parameters", () => {
     expect(u.pulses.every((p) => p[2] === 0)).toBe(true);
     expect(stillUniforms(0, "ultra").env).toBe(0);
     expect(orbUniforms(input(12, [], IDLE_ACTIVITY, "static"))).toEqual({ ...IDENTITY_UNIFORMS, time: 12 });
+    // gate V-4 at the unit level: at phase 0 no state changes anything, whatever its level
+    for (const s of STATES) {
+      expect(orbUniforms(input(0, [], stateActivity(s, 1)))).toEqual({ ...IDENTITY_UNIFORMS, time: 0, octaves: 2 });
+    }
   });
 
   it("keeps every structural rotation within its bound in every state and impulse", () => {

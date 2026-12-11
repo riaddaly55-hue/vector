@@ -304,7 +304,7 @@ No test was removed, skipped or loosened. The count went from 85 on Day 1 to 95.
 | C-4 | `pytest` | **1021 passed**, 1 warning, 278 s, the same count as Day 1. The backend changed only in its registry YAML. In CI's base job (C-7): 914 passed and 107 skipped (the scientific extras, run in their own job), with 85 % coverage including branches. These figures are identical to Day 1's CI run. |
 | C-5 | `pnpm typecheck`, `pnpm test`, `pnpm build` | Pass: 6 files, 95 tests; bundle above |
 | C-6 | `python3 scripts/scan_secrets.py`; no weights; no new file > 5 MB | 651 files (every staged file), 0 findings. No `*.onnx`, `*.bin` or `*.safetensors`. The largest new file is `c2-all-views-after.jpg` (410 kB). The new images total 2.58 MB: 1.24 MB of composites and 1.34 MB of baselines. |
-| C-7 | GitHub Actions on the pushed commit | Run 48635216229 on `e7ed8fd`: all 5 jobs passed. They are Backend (Python 3.12), Backend (Python 3.13), Backend scientific extras, simulation and engineering (Python 3.12), Frontend, and Security. |
+| C-7 | GitHub Actions on the pushed commit | Run 48635216229 on `e7ed8fd`: all 5 jobs passed. They are Backend (Python 3.12), Backend (Python 3.13), Backend scientific extras, simulation and engineering (Python 3.12), Frontend, and Security. Run 48636319237 on `327fa01`, the commit that records these results, also passed all 5 jobs (noted on Phase C Day 2). |
 | B-0 | `brand.test.ts` | Pass |
 | B-1 | `brand_qa.sh` | Pass: 0 off-brand pixels in 44 views |
 | B-3 | `brand_qa.sh` | Pass: 13 / 13 |

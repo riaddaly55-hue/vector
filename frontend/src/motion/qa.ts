@@ -5,9 +5,9 @@
  * frame timing, and counts of running animations and loops (leak checks). With `?motionqa` in the URL the
  * page also becomes steppable: every animation is paused when it starts and driven from `performance.now()`,
  * which the capture harness controls with Playwright's fake clock, so a sequence can be captured frame by
- * frame and repeats from run to run (the one measured residual: the antialiased outermost column and 1-level
- * resampling of a layer while it scales). `emit` is offered only then; it cannot wake from the voice path, which
- * the controller refuses without a visible microphone.
+ * frame. Runs agree to within small, measured residuals: the page clock can start up to 16 ms apart, so moving
+ * elements shift by a fraction of a pixel (docs/verification/phase-c-day-2-motion.md). `emit` is offered
+ * only then; it cannot wake from the voice path, which the controller refuses without a visible microphone.
  */
 import { orbInfo } from "../orb/OrbLayer";
 import { liveAnimations, setAnimationSink } from "./animate";

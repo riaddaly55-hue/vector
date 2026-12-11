@@ -23,11 +23,11 @@
 // Every sequence except `timing` runs on Playwright's fake clock with `?motionqa`, which pauses each
 // animation as it starts and drives it from the page clock (src/motion/qa.ts); each step advances the clock
 // by one frame, waits until the page stops changing (React commits on a real-time message channel), moves
-// every animation to the page clock and takes a screenshot. Two runs of the same sequence then give the same
-// probes and the same frames, with one measured residual: while a window scales (the workspace close,
-// frames 51-57 of 76) its outermost antialiased pixel column can differ (up to 79 of 255, one column) and
-// its content by 1 level of 255 (consistent with Chromium's compositor choosing that layer's raster scale in real time;
-// the probes are equal) - docs/verification/phase-c-day-2-motion.md. Per frame it records the
+// every animation to the page clock and takes a screenshot. Runs of the same sequence agree to within small,
+// measured residuals (docs/verification/phase-c-day-2-motion.md): the page clock can start up to 16 ms apart,
+// which moves moving elements by a fraction of a pixel and can show the neighbouring 30 fps Orb frame; a
+// screenshot taken right after an input has once shown the next frame's pixels while its probe did not; and
+// while a window scales, its outermost antialiased column can differ. Per frame it records the
 // Orb's device frame and motion parameters, the controller's state, the running animations and the
 // effective opacity and transform of the interface elements in TRACK (frames.json). Analyse with
 // motion_report.py. Mock API data only (fixtures/); no model or sensor is ever used.

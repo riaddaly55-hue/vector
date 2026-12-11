@@ -3,8 +3,9 @@
 **Status:** Approved by the owner on 2026-12-10, with the decisions recorded under *Owner inputs*. Proposed on
 2026-12-09. **Day 1 is done:** [`verification/phase-c-day-1.md`](verification/phase-c-day-1.md). **Day 1.1 is
 done:** [`verification/phase-c-day-1.1-rebrand.md`](verification/phase-c-day-1.1-rebrand.md). The owner asked for
-it after reviewing Day 1: the whole interface in the V.E.C.T.O.R. identity. Day 2 starts only after the owner
-accepts the visual results.
+it after reviewing Day 1: the whole interface in the V.E.C.T.O.R. identity. **Day 2 is done except the Orb zoom**
+(carried forward): [`verification/phase-c-day-2-motion.md`](verification/phase-c-day-2-motion.md). The owner
+asked for it as the complete motion and interaction engine.
 
 Each day ends with:
 - the gates in `docs/capability-quality-gates.md`;
@@ -72,6 +73,24 @@ keeps the work of promoting the screens to workspaces and wiring them.
 **Gates:** M-1, M-2, M-4, V-4 (states on home), C-*.
 
 **Owner action:** watch the side-by-side comparison for M-3. This can happen any day after Day 2.
+
+**Status (2026-12-11): done, except the Orb zoom.** The owner asked for it as the complete motion and
+interaction engine ([`design/vector-motion-system.md`](design/vector-motion-system.md)).
+- **Light flow instead of the §6 flow map.** The owner's rules forbid changing the Orb's shape, geometry or
+  structure, so the art is never warped. Light moves through the fixed circuitry at the clip's measured flow
+  speeds (shell −4.08°/s measured against −4.03°/s designed), and the bands turn by at most 2.2°.
+- **States and impulses.** A state table covers the 9 states, and impulses cover the wake, a burst, a pulse and
+  a dim. One motion controller drives them, together with the interface motion.
+- **Wake and workspaces.** The five-stage wake, reversible window transitions and typed navigation commands.
+  One workspace is open at a time; `Esc` and "go home" return to the home screen.
+- **Motion capture tool** (`scripts/visual_qa/motion_capture.cjs`, `motion_report.py`) on a fake clock. Gates
+  M-1 and M-2 are measured with the clip's own scripts (`scripts/visual_qa/orb/rescale.py`, `m_gates.py`).
+- **Gates:**
+  - M-1 and M-2 fail as defined: they measure texture motion, and here the texture is fixed by the identity
+    rules.
+  - M-4 passes, and V-4 passes on home and the dashboard in all 9 states.
+  - M-3 waits for the owner's side-by-side review.
+- **Orb zoom (F-10): not started; carried forward.**
 
 ## Day 3: voice output and the permission framework (P0)
 
@@ -163,7 +182,7 @@ Day 5 builds on those components.*
 |---|---|---|---|
 | R-1 | Voice too slow on the Celeron: unmeasured; expected 2–4× slower than the test CPU | Medium / High | Fewer flow steps, int8 quantisation (re-validated), or the owner explicitly choosing Piper (option C). Never a silent switch. |
 | R-2 | Owner does not like any tested voice (I cannot listen) | Medium / Medium | Three engines and 12 voices staged; the selection UI makes switching explicit and cheap |
-| R-3 | Motion fidelity against identity: the clip morphs details that the art does not contain | High / Medium | Bounded flow map plus the owner's side-by-side review (M-3) |
+| R-3 | Motion fidelity against identity: the clip morphs details that the art does not contain | High / Medium | Bounded flow map plus the owner's side-by-side review (M-3). *Day 2: it occurred. The renderer moves light, not texture, so M-1 and M-2 fail as defined, and M-3 decides.* |
 | R-4 | 4 GB RAM: Chrome, backend, TTS (≈ 0.5 GB) and STT (≈ 0.5 GB) | Medium / High | Lazy load and idle unload, admission check, one model active at a time, measured on the device |
 | R-5 | 13 workspaces in 2 days is ambitious | Medium / Medium | Restyling reuses existing screens; new UIs start read-only over existing APIs; slippage goes to P2 and is reported |
 | R-6 | Supertonic upstream is archived; OpenRAIL-M restrictions | Low / Medium | Pinned hashes, in-house pre- and post-processing, restrictions mapped to controls |

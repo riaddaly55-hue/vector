@@ -171,7 +171,7 @@ The single constants worth tuning are `streamAmp` (0.6, the stream intensity) an
 | Rule | Check |
 |---|---|
 | Same picture on every path | WebGL2 → WebGL1 → `<img>`; exact art at envelope 0 (unit test; per-frame NCC 0.9998) |
-| Shape and silhouette | IoU ≥ 0.97 against the art in every captured frame (measured minimum 0.977, during the wake) |
+| Shape and silhouette | IoU ≥ 0.97 against the art in every captured frame (measured minimum 0.9779, during the wake) |
 | Rotation bounded | `MAX_ROTATION_DEG` 2.2, for every state and impulse (unit test) |
 | Nothing underneath (I-3) | ≤ 19/255 below the Orb in every home frame, every state |
 | Reduced motion | the Orb is the exact art in every frame (NCC 1.0, measured) |
@@ -253,15 +253,18 @@ own structure:
 - **Text.**
   - A status change cross-fades in with a 3 px rise (`vx-text-in`). In the Intelligence panel this happens in
     step with the Orb's change of state.
-  - A new value lights briefly (`vx-value-flash`).
+  - A live value (the System panel's load, CPU, memory and GPU) lights briefly when it changes, but not when
+    it first appears, so the wake's reveal does not flash every number (`LiveValue`, `vx-value-flash`).
   - Streaming answers carry a soft caret of light while `aria-busy`.
-  - Loading text breathes.
+  - Loading text breathes: the module states, until the capabilities arrive (`vx-loading`).
 - **Data.**
   - Activity bars and meters settle into new values over 360 ms instead of jumping.
   - Graph nodes scale in, and edges draw themselves.
 - **Voice.**
   - The Intelligence waveform's amplitude follows the Orb's state: idle 0.85, listening 1, thinking 0.7,
-    responding 0.9, error 0.1, eased in.
+    responding 0.9, error 0.1, eased in with a 0.33 s time constant.
+  - The waveform takes its frame rate from the controller's tier, like the Orb. Under reduced motion or the
+    static tier it shows one still frame at the state's level and runs no loop.
   - The microphone button has a `data-live="listening"` style: a ring scaled by the input level. It shows
     only while a real microphone is active and indicated. Today it never shows, because no voice input exists
     yet.
@@ -337,15 +340,18 @@ element's visibility for abrupt changes.
 ### 7.2 Cleanup
 
 - **Loops.** One rAF loop draws the Orb at its tier's rate. It pauses while the page is hidden and is
-  cancelled on unmount. The Intelligence panel's waveform is the only other loop: it runs only while the
-  workspaces are shown and the page is visible. Both register with `frameStats`, so the QA counts them:
+  cancelled on unmount. The Intelligence panel's waveform is the only other loop. It runs only while the
+  workspaces are shown, the page is visible and the tier animates, and it draws at the tier's rate. Both
+  register with `frameStats`, so the QA counts them:
   - at most 1 on the home screen;
   - at most 2 in the workspaces;
-  - unit test: mounting the panel adds 1; hiding the page, or unmounting, returns to the count before it
-    mounted; showing the page adds 1 again; a repeated event never counts twice.
+  - 0 under reduced motion or the static tier;
+  - unit tests: mounting the panel adds 1; hiding the page, or unmounting, returns to the count before it
+    mounted; showing the page adds 1 again; a repeated event never counts twice; reduced motion and the
+    static tier run no loop but still draw the waveform's frame.
 - **Animations.** Every scripted animation is tracked. At the end of every captured sequence the document
   has 0 running animations and the wrapper tracks 0.
-- **No new dependency.** JavaScript bundle: 349.7 kB (113.0 kB gzip).
+- **No new dependency.** JavaScript bundle: 350.2 kB (113.3 kB gzip).
 
 ### 7.3 What is not measured
 
@@ -358,7 +364,7 @@ The frame timings in the verification document come from Chromium with SwiftShad
 - **Reduced motion** (`prefers-reduced-motion: reduce`) keeps every function:
   - no travel, scale or rotation;
   - fades of at most 140 ms;
-  - the static Orb;
+  - the static Orb and a still waveform;
   - the glide light hidden;
   - the press scale removed;
   - feedback by colour and outline.
@@ -389,10 +395,11 @@ node scripts/visual_qa/motion_capture.cjs <out> --sequence <idle|wake|home|works
 - Every sequence except `timing` uses Playwright's fake clock and `?motionqa`. `src/motion/qa.ts` pauses
   each animation as it starts and drives it from the page clock. Before each screenshot the harness waits
   until the page stops changing, because React commits on a real-time message channel.
-- Two runs of a sequence give the same probes and the same frames, except for one measured residual. While
-  a window scales, its outermost antialiased pixel column can differ, and its content can differ by 1 level
-  of 255. It comes from rasterisation, not animation time: the probes are equal, and the columns inside
-  that edge match.
+- Runs of a sequence agree to within small, measured residuals. The page clock can start up to 16 ms apart,
+  so moving elements sit a fraction of a pixel apart and the 30 fps Orb can show its neighbouring frame. A
+  screenshot taken right after an input once showed the next frame's pixels while its probe did not. While
+  a window scales, its outermost antialiased column can differ. None of them changed a verdict; the
+  verification document gives the figures.
 - Per frame it records the screenshot, the Orb's device frame and shader parameters, the controller
   snapshot, the running animations, the render loops, the `getUserMedia` count, and the effective opacity,
   clip and transform of the tracked elements (pseudo-element scrims included).
@@ -422,11 +429,18 @@ A screenshot alone cannot prove an animation, so the report always works on whol
 ## 10. Deviations and limits
 
 - **No radius growth in the burst.** The reference clip's burst grows the Orb's radius by 8.8 % (spec §6.7).
-  The identity rules forbid changing the proportions, so the burst here is light only.
+  The identity rules forbid changing the proportions, so the burst here is light only. Its light runs at
+  0.48 R/s at the shell (§3.3). Its texture, measured with the clip's own scripts, peaks at 0.11 R/s, and
+  the radius changes by 0.6 %. So gate M-2 fails as defined.
 - **The clip's texture motion is replaced by light motion.** In the clip, the circuitry pattern itself
   changes from frame to frame (about 0.031 per-frame change). Here the circuitry is fixed and the light moves
   through it (0.005 at rest), because the identity rules forbid new or moving geometry. The light runs at the
   clip's measured speeds; the idle capture measures shell −4.08°/s against a design of −4.03°/s.
+  - Measured the way gate M-1 defines it, the circuitry hardly moves. The clip's optical-flow scripts, run on
+    the renderer at the reference scale, give shell speeds of 0.2–0.3 px/s against the clip's −9.5 (S) and
+    −19.1 px/s (W), so M-1 fails as defined.
+  - Optical flow follows texture, not light. Whether the moving light reads as the clip's motion is the
+    owner's call (gate M-3), on the side-by-side video.
 - **Assumed breathing period** of 5.6 s (see §3.1).
 - **No wake-word engine and no voice input yet.** Voice wake, listening and speaking sync are built and gated
   in the controller, but nothing feeds them: the voice module is later work and is not activated until

@@ -27,6 +27,24 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 > No cyan, teal, blue, violet or green remains in the interface source (`frontend/src` outside the tests), which gate B-0 (`brand.test.ts`) enforces.
 > The renderings pass B-1 and B-3. Frontend tests: 95. Rows changed by Day 1.1 are marked *Day 1.1*.
 > Evidence: [`verification/phase-c-day-1.1-rebrand.md`](verification/phase-c-day-1.1-rebrand.md).
+>
+> **Update (Phase C Day 2, 2026-12-11).** The interface has one motion system
+> ([`design/vector-motion-system.md`](design/vector-motion-system.md)):
+> - The Orb lives by light moving through its fixed circuitry. Its shape, colours and structure are the art's
+>   in every captured frame, and reduced motion shows the exact art.
+> - One motion controller (`frontend/src/motion/controller.ts`) turns the system's activity into the Orb's
+>   state and impulses. Motion tokens and a Web Animations wrapper drive every interface animation; no
+>   package was added.
+> - The five-stage wake, reversible workspace transitions and typed navigation commands ("Vector, open
+>   Research") open the workspaces from the home screen and return to it.
+> - Adaptive quality tiers; render loops pause when hidden and are counted; reduced motion keeps every function.
+> - Gates M-1 and M-2 fail as defined (they measure texture motion, which the identity rules forbid), M-3
+>   waits for the owner, and M-4 passes. All performance figures come from SwiftShader, not the Chromebook.
+> - Registry: `hud.orb_motion` and `hud.workspaces` are new at M2. Counts: 19 × M3, 26 × M2, 30 × M1 (75).
+> - Frontend tests: 128.
+>
+> Rows changed by Day 2 are marked *Day 2*. Evidence:
+> [`verification/phase-c-day-2-motion.md`](verification/phase-c-day-2-motion.md).
 
 ## 1. Repository snapshot
 
@@ -158,14 +176,14 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 
 | Directive part | Requirement | State | Where it is planned |
 |---|---|---|---|
-| 3–5 | One Orb from the official art; no pedestal; reference motion | **Not implemented.** The renderer shows a different, procedural orb with a pedestal. *Day 1: the Orb and no pedestal are done; motion is Day 2.* | Orb spec; plan, Day 1 |
+| 3–5 | One Orb from the official art; no pedestal; reference motion | **Not implemented.** The renderer shows a different, procedural orb with a pedestal. *Day 1: the Orb and no pedestal are done; motion is Day 2.* *Day 2: the Orb moves by light through its fixed circuitry, at the clip's measured flow speeds; identity holds in every captured frame. M-1 and M-2 fail as defined, and M-3 (the owner's comparison) is pending.* | Orb spec; plan, Days 1–2 |
 | 6 | Pixel-accurate interface with a comparison pipeline | Pipeline exists for the old references; new region spec not written. *Day 1: `compare_home.py`, `home_qa.sh` and `regions/home-idle.json`.* | Interface spec §5; Day 1 |
 | 7 | Home screen with only the Orb, clock and date on black | **Not implemented.** The current home is the full dashboard. *Day 1: done (V-1).* | Interface spec §1; Day 1 |
-| 8 | 16 workspaces, hidden by default | 13 screens exist (cyan). *Day 1.1: all 13 are restyled in the V.E.C.T.O.R. identity.* 8 workspaces have no UI; Smart Home and Productivity have no backend. | Interface spec §2; Days 2, 5, 6 |
-| 9, 13 | Speech, gestures, camera, keyboard; permissions; indicators; opt-in biometrics | **Not implemented.** Keyboard only. | Voice integration §6; interface spec §3; Days 3–4 |
+| 8 | 16 workspaces, hidden by default | 13 screens exist (cyan). *Day 1.1: all 13 are restyled in the V.E.C.T.O.R. identity.* 8 workspaces have no UI; Smart Home and Productivity have no backend. *Day 2: the workspaces open on request (the wake sequence, typed commands) and close back to the home screen with reversible transitions.* | Interface spec §2; Days 2, 5, 6 |
+| 9, 13 | Speech, gestures, camera, keyboard; permissions; indicators; opt-in biometrics | **Not implemented.** Keyboard only. *Day 2: the motion controller refuses voice and camera events unless their visible indicators are on; nothing requests a microphone or camera.* | Voice integration §6; interface spec §3; Days 3–4 |
 | 10 | Free JARVIS-inspired voice | **Researched, staged and measured; not integrated.** No voice is active. | Voice research and integration docs; Days 3–4 |
 | 11 | 3D stack evaluation | **Done; no install** | `docs/3d-technology-evaluation.md` |
-| 12 | Orb zoom with progressive detail | Not implemented; limited honestly by the art's resolution | Orb spec §7; Day 2 |
+| 12 | Orb zoom with progressive detail | Not implemented; limited honestly by the art's resolution. *Day 2: not started; carried forward.* | Orb spec §7; carried forward from Day 2 |
 | 14 | Mobile companion | Not implemented; no capability registered | Feature registry F-14 (plan only) |
 | 15 | Smart Home and Lifestyle (local-first, Matter) | Not implemented; not registered | Feature registry F-12, F-15 |
 | 17 | Chromebook constraints | **Nothing has ever been measured on the reference Chromebook**, so no capability is M4 | Gates P-1 to P-3; needs the owner's device |

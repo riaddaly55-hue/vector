@@ -19,15 +19,15 @@ estimated build effort.
 | ID | Feature | Priority | Status | Plan day |
 |---|---|---|---|---|
 | F-01 | Orb identity renderer (one Orb, no pedestal) | P0 | Implemented (Day 1) | 1 |
-| F-02 | Reference motion reconstruction | P0 | Planned | 2 |
+| F-02 | Reference motion reconstruction | P0 | Implemented (Day 2); not verified: M-1 and M-2 fail as defined, M-3 pending | 2 |
 | F-03 | Idle home screen (Orb, clock, date) | P0 | Implemented (Day 1) | 1 |
 | F-04 | Screenshot comparison pipeline for the new interface | P0 | Implemented (Day 1) | 1 |
-| F-05 | Workspace system (hidden by default, available on demand) | P0 | Planned | 2 |
+| F-05 | Workspace system (hidden by default, available on demand) | P0 | Implemented (Day 2) | 2 |
 | F-06 | The 16 workspaces | P1 | Planned (13 of 16 in 7 days); 3 Deferred | 5–6 |
 | F-07 | Voice output (free local TTS, explicit selection, no fallback) | P0 | Planned | 3 |
 | F-08 | Speech input (local STT, push-to-talk, mic indicator) | P0 | Planned | 4 |
 | F-09 | Permission and activity-indicator framework | P0 | Planned | 3 |
-| F-10 | Orb zoom with progressive detail | P1 | Planned | 2 |
+| F-10 | Orb zoom with progressive detail | P1 | Planned; not started on Day 2, carried forward | 2 → later |
 | F-11 | Wake word | P2 | Deferred | — |
 | F-12 | Smart Home (local-first, Matter) | P2 | Under Review (design only in 7 days) | 7 |
 | F-13 | Vision & Camera workspace | P2 | Under Review | — |
@@ -37,7 +37,7 @@ estimated build effort.
 | F-17 | Opt-in biometrics (second factor only) | P2 | Proposed | — |
 | F-18 | Chromebook validation harness | P0 | Planned; P-1/P-2 harness prepared on Day 1, not yet run on the device | 7 |
 | F-19 | Film-character voice clone (`jarvis-high.onnx`) | — | **Rejected** | — |
-| F-20 | Orb as ambient status (motion encodes system activity) | P2 | Proposed | — |
+| F-20 | Orb as ambient status (motion encodes system activity) | P2 | Proposed; the mapping exists in the motion controller (Day 2), most events not yet reported | — |
 | F-21 | V.E.C.T.O.R. interface identity across the whole application (owner request) | P0 | Implemented (Day 1.1) | 1.1 |
 
 ---
@@ -55,6 +55,7 @@ estimated build effort.
 - **Status:** Implemented (Day 1).
   - V-2 and V-3 pass in 11 captures and in the 9-state dashboard matrix.
   - The dashboard part of V-4 passes: the Orb is pixel-identical in all 9 states. The full V-4 comes with the motion on Day 2.
+  - *Day 2:* V-4 passes on the home screen and the dashboard in all 9 states at motion phase 0 (`scripts/visual_qa/state_matrix.sh`). The workspace windows cover the Orb with their scrim, so their part was not measured separately. Evidence: `docs/verification/phase-c-day-2-motion.md`.
   - P-1 and P-2 are not yet measured on the Chromebook.
   - Evidence: `docs/verification/phase-c-day-1.md`.
 
@@ -68,7 +69,12 @@ estimated build effort.
 - **Hardware:** About 6 texture fetches per pixel inside the Orb box; must be measured on the device (P-2).
 - **Cost:** €0; about 1 day.
 - **Acceptance criteria:** M-1, M-2, M-3 (owner side-by-side); V-2 at motion phase 0.
-- **Status:** Planned. The period and burst-recovery assumptions are flagged in the spec.
+- **Status:** Implemented (Day 2); **not verified.**
+  - *What was built differs from the description above.* The owner's Day 2 rules forbid changing the Orb's shape, geometry or structure, so there is no flow map that warps the art. Light moves through the fixed circuitry at the clip's measured speeds. The bands turn by at most 2.2°. There is no body yaw and no radius growth in the burst.
+  - M-1 and M-2 fail as defined, because they measure texture motion. Shell texture moves 0.2–0.3 px/s against the clip's −9.5 and −19.1 px/s. The burst's texture peaks at 0.116 R/s against 0.9–1.3 R/s, and its radius grows 0.63 % against 7–10 %. The light flow measures −4.08°/s at the shell against the −4.03°/s designed.
+  - M-3 is pending the owner's side-by-side review. M-4 passes: under reduced motion every frame is the exact art.
+  - The period and burst-recovery assumptions are still flagged in the spec.
+  - Evidence: `docs/verification/phase-c-day-2-motion.md`; design: `docs/design/vector-motion-system.md`.
 
 ### F-03 Idle home screen
 - **Description:** Only the Orb, a live clock and a date on pure black, with the reference's accent bracket. It has a fixed fixture (21:47:36, Thu, Dec 10, 2026) for pixel tests, and AR/RTL mirroring.
@@ -110,7 +116,11 @@ estimated build effort.
 - **Hardware:** One workspace mounted at a time.
 - **Cost:** €0; about 0.5 day.
 - **Acceptance criteria:** Keyboard-only navigation e2e; V-4 (the same Orb in every workspace).
-- **Status:** Planned.
+- **Status:** Implemented (Day 2).
+  - The workspaces open on request: `Ctrl/⌘+K`, an Orb click, or a typed command such as "Vector, open Research" in English or Arabic. There is no voice yet.
+  - Every step is part of the five-stage wake and reversible window transitions. One window is open at a time. `Esc` or "go home" returns to the minimal home screen.
+  - Keyboard paths are covered by `app.test.tsx` and `chat.test.tsx`; there is no browser e2e for them. V-4 passes on the home screen and the dashboard.
+  - Evidence: `docs/verification/phase-c-day-2-motion.md`.
 
 ### F-06 The 16 workspaces
 - **Description:** Voice, Research, Task Execution, Guardian, Memory, Multi-Agent, Scientific Computing, Simulation, Engineering, Programming, Discovery, Smart Home, System Status, Vision & Camera, Productivity, Settings (`docs/immersive-interface-spec.md` §2.2).
@@ -170,7 +180,7 @@ estimated build effort.
 - **Hardware:** One texture (≈ 7 MB of GPU memory with mipmaps).
 - **Cost:** €0; about 0.25 day.
 - **Acceptance criteria:** No upscaling beyond native without the indicator; I-6.
-- **Status:** Planned.
+- **Status:** Planned. It was planned for Day 2 but not started; carried forward.
 
 ### F-11 Wake word
 - **Description:** Local wake-word detection (openWakeWord candidate), off by default.
@@ -295,6 +305,7 @@ estimated build effort.
 - **Cost:** €0; about 0.25 day.
 - **Acceptance criteria:** Owner preference test; V-4 (identity unchanged).
 - **Status:** Proposed. It needs the owner's opinion, since it could distract.
+  - *Day 2:* the motion controller already maps activity to motion intensity: research, tasks, notifications and verification results each have an impulse, and the Orb's state follows the Core. Only the Core's state, the wake, home and workspace events are reported today. The rest are unit-tested but not wired (`docs/design/vector-motion-system.md` §2.1).
 
 ### F-21 V.E.C.T.O.R. interface identity (Phase C Day 1.1)
 - **Description:** The whole application gets the official identity in place of the cyan/teal one. That means pure black, gold and amber accents, a controlled orange glow, white and neutral-grey type, dark transparent chamfered panels with thin lit borders, and the official Orb art wherever an orb appears.
