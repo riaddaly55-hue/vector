@@ -22,7 +22,6 @@ import glob
 import json
 import math
 import sys
-
 from pathlib import Path
 
 import cv2
@@ -100,7 +99,9 @@ def main() -> int:
             tot = float(wgt.sum())
             if tot < 5:
                 continue
-            mean = lambda a: float((wgt * a).sum() / tot)  # noqa: E731
+            def mean(a: np.ndarray, w: np.ndarray = wgt, t: float = tot) -> float:
+                return float((w * a).sum() / t)
+
             rec = {
                 "u_R_s": round(mean(u) * FPS / R, 4),
                 "v_R_s": round(mean(v) * FPS / R, 4),
@@ -125,7 +126,8 @@ def main() -> int:
         mapx, mapy = xx - u, yy - v
         weights = {n: cv2.remap(weights[n], mapx, mapy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT) for n in LAYERS}
     out = {"source": src, "mode": mode, "art_to_frame": T.tolist(), "scale": round(sx, 5), "rotation_deg": round(rot, 3), "frames": rows}
-    json.dump(out, open(out_path, "w"), indent=1)
+    with open(out_path, "w") as fh:
+        json.dump(out, fh, indent=1)
     print(json.dumps({"scale": out["scale"], "rotation_deg": out["rotation_deg"], "frames": len(rows)}))
     return 0
 

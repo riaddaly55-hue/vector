@@ -41,7 +41,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from measure_layers import ART, REF, art_to_frame, orange  # noqa: E402
+from measure_layers import ART, REF, art_to_frame, orange
 
 FPS = 50 / 3
 PHASES = {"A": (3, 14), "B": (15, 23), "C": (24, 29), "AC": (3, 29), "D": (30, 39)}
@@ -115,8 +115,8 @@ def main() -> int:
         shell_w = cv2.remap(shell_w, mapx, mapy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
         inner_w = cv2.remap(inner_w, mapx, mapy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
 
-    vt_of = lambda f: (-dy * f["u"] + dx * f["v"]) / r  # noqa: E731
-    vr_of = lambda f: (dx * f["u"] + dy * f["v"]) / r  # noqa: E731
+    vt_of = lambda f: (-dy * f["u"] + dx * f["v"]) / r
+    vr_of = lambda f: (dx * f["u"] + dy * f["v"]) / r
 
     def fit_shell(rows: list[dict]) -> dict:
         # vt over the whole shell; vr only inside the limb (0.45-0.9 R) and without radial slope: at the

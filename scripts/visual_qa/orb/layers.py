@@ -62,7 +62,7 @@ def line_kernel(length: int, angle_deg: float) -> np.ndarray:
     c = (length - 1) / 2
     a = np.radians(angle_deg)
     for s in np.linspace(-c, c, 4 * length):
-        k[int(round(c + s * np.sin(a))), int(round(c + s * np.cos(a)))] = 1
+        k[round(c + s * np.sin(a)), round(c + s * np.cos(a))] = 1
     return k
 
 

@@ -230,11 +230,11 @@ uniform float uIters;        // reads of the field that invert it
 uniform float uShell;        // how far the shell's stroke has gone (s of phase-A motion)
 uniform vec4 uIn;            // inner field times its stroke: drift (x, y, R) and swirl (w0, w1, rad)
 uniform float uInK;          // inner expansion times the stroke
-uniform float uSpin;         // burst: angle of the shell band at the pattern's peak (rad, counter-clockwise)
+uniform float uSpin;         // burst: angle of the outer rib band at the pattern's peak (rad, counter-clockwise)
 uniform float uBlurLen;      // burst: the band's turn during the shutter at the pattern's peak (rad)
 uniform float uTaps;         // taps of the motion blur
 uniform float uGrowth;       // burst: uniform growth (0.088 = 8.8 %)
-uniform vec3 uPat;           // burst pattern: base, amplitude, angle of the peak (rad)
+uniform float uPeak;         // burst pattern: angle of its peak (rad, y down)
 uniform vec2 uBand;          // burst band: radius where the spin starts and where it is full (R)
 uniform vec2 uGain;          // core, shell brightness
 uniform vec2 uGlow;          // inner, outer glow
@@ -310,8 +310,9 @@ void main() {
   vec2 d = (pc - uCenter) / uR;
   float r = length(d);
 
-  // 1. undo the burst: the growth, then the turn of the shell band, theta = theta' - spin w(r') pat(theta')
-  // (Newton's method; the slope 1 + spin w amp sin(theta' - peak) stays above 0.6)
+  // 1. undo the burst: the growth, then the turn of the outer rib band, theta = theta' - spin w(r') pat(theta'),
+  // pat = c^2 with c = (1 + cos(theta' - peak)) / 2 (two fixed-point steps, then six Newton steps: within 0.0002
+  // degrees up to the spin's clamp, BURST.max, where the slope 1 + spin w c sin(theta' - peak) stays above 0.11)
   float rq = r / (1.0 + uGrowth);
   vec2 q = d / (1.0 + uGrowth);
   if (rq > 1.2) {
@@ -325,12 +326,18 @@ void main() {
     wb = smoothstep(uBand.x, uBand.y, rq);
     if (wb > 0.0) {
       float th = atan(d.y, d.x);
-      float tp = th;
-      for (int i = 0; i < 3; i++) {
-        float e = tp - uPat.z;
-        tp -= (tp - th - uSpin * wb * (uPat.x + uPat.y * cos(e))) / (1.0 + uSpin * wb * uPat.y * sin(e));
+      float sw = uSpin * wb;
+      float c = 0.5 + 0.5 * cos(th - uPeak);
+      float tp = th + sw * c * c;
+      c = 0.5 + 0.5 * cos(tp - uPeak);
+      tp = th + sw * c * c;
+      for (int i = 0; i < 6; i++) {
+        float e = tp - uPeak;
+        c = 0.5 + 0.5 * cos(e);
+        tp -= (tp - th - sw * c * c) / (1.0 + sw * c * sin(e));
       }
-      wb *= uPat.x + uPat.y * cos(tp - uPat.z);
+      c = 0.5 + 0.5 * cos(tp - uPeak);
+      wb *= c * c;
       q = rq * vec2(cos(tp), sin(tp));
     }
   }
@@ -763,7 +770,7 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
       g.uniform1f(mp.loc("uBlurLen"), tier.blur > 1 ? u.spinRate * BURST.shutter : 0);
       g.uniform1f(mp.loc("uTaps"), Math.min(5, tier.blur));
       g.uniform1f(mp.loc("uGrowth"), u.growth);
-      g.uniform3f(mp.loc("uPat"), BURST.pattern.base, BURST.pattern.amp, BURST.pattern.peak);
+      g.uniform1f(mp.loc("uPeak"), BURST.peak);
       g.uniform2f(mp.loc("uBand"), BURST.band[0], BURST.band[1]);
       // the layer map, for the particles' twinkle
       g.uniform1f(mp.loc("uHasMap"), layerMap ? 1 : 0);

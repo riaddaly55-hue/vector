@@ -19,7 +19,7 @@ import { Presence } from "../motion/Presence";
 import { DURATION, EASE, SPRING, STAGGER } from "../motion/tokens";
 import { BURST_GROWTH, CLIP_FPS, INNER_FIELD, SHELL_NODES, SHELL_SLOPES } from "../orb/fields";
 import {
-  adaptStart, adaptTier, BURST, BURST_LIFE, burstHold, burstLightAt, CYCLE, cycleEnvelope, cycleMotion, growthAt,
+  adaptStart, adaptTier, BURST, BURST_LIFE, burstHold, burstLightAt, burstPattern, CYCLE, cycleEnvelope, cycleMotion, growthAt,
   holdAt, IDENTITY_UNIFORMS, IDLE_ACTIVITY, IMPULSE_LIFE, initialAutoTier, lightAt, orbUniforms, pulseFronts,
   spinAt, stateActivity, stillUniforms, STROKE_MAX, TIERS, WAKE_BURST, WAKE_PULSE_DELAY,
   type Impulse, type MotionInput, type QualityTier,
@@ -250,7 +250,6 @@ describe("Orb motion parameters", () => {
       { kind: "burst", at: 3.2, strength: 1 },
       { kind: "burst", at: 7, strength: 1 },
     ];
-    const peakSpin = BURST.spin * (0.5 * BURST.rise + BURST.hold + 0.5 * BURST.fall);
     for (const s of STATES) {
       const act = stateActivity(s, 1);
       for (let t = 0; t < 12; t += 0.02) {
@@ -259,7 +258,8 @@ describe("Orb motion parameters", () => {
         expect(u.shell).toBeLessThanOrEqual(STROKE_MAX.shell + 1e-9);
         expect(u.inner).toBeGreaterThanOrEqual(0);
         expect(u.inner).toBeLessThanOrEqual(STROKE_MAX.inner + 1e-9);
-        expect(Math.abs(u.spin)).toBeLessThanOrEqual(peakSpin * (2 + WAKE_BURST) + 1e-9);
+        // (Day 2.1, burst re-fit) overlapping bursts add up only to the cap where the rib band would fold
+        expect(Math.abs(u.spin)).toBeLessThanOrEqual(BURST.max + 1e-9);
         expect(u.growth).toBeLessThanOrEqual(BURST_GROWTH.peak * (2 + WAKE_BURST) + 1e-9);
       }
     }
@@ -276,10 +276,32 @@ describe("Orb motion parameters", () => {
     for (let a = BURST.delay + BURST.rise + BURST.hold + BURST.fall + 0.01; a < BURST_LIFE; a += 0.01) {
       expect(Math.abs(spinAt(a).speed)).toBeLessThan(0.5);
     }
-    // counter-clockwise first (positive angle), the south quadrant leading
+    // counter-clockwise first (positive angle), on the lower left only, as the clip's sectors measure (burst
+    // re-fit): 120-180 degrees turn most, 90 and 210 about half as far, 0-30 and 270-330 stay still; and only
+    // the outer rib layer, beyond the gold ring
     expect(spinAt(0.3).angle).toBeGreaterThan(0);
-    expect(BURST.pattern.peak).toBeGreaterThan(Math.PI / 2);
-    expect(BURST.pattern.peak).toBeLessThan(Math.PI);
+    const pat = (deg: number) => burstPattern(deg * (Math.PI / 180));
+    expect(pat(150)).toBeCloseTo(1, 9);
+    expect(pat(120)).toBeGreaterThan(0.85);
+    expect(pat(180)).toBeGreaterThan(0.85);
+    expect(pat(90)).toBeGreaterThan(0.5);
+    expect(pat(210)).toBeGreaterThan(0.5);
+    expect(pat(0)).toBeLessThan(0.01);
+    expect(pat(30)).toBeLessThan(0.07);
+    expect(pat(270)).toBeLessThan(0.07);
+    expect(BURST.band[0]).toBeGreaterThanOrEqual(0.84);
+    // a single burst turns the band by at most the cap, and the cap keeps the turn invertible (no fold): the
+    // band's angular map 1 - spin pat'(θ) keeps a slope above 0.11, where the shader's inverse is exact
+    const fwd = BURST.spin * (0.5 * BURST.rise + BURST.hold + 0.5 * BURST.fall);
+    expect(fwd).toBeLessThanOrEqual(BURST.max + 1e-9);
+    let steepest = 0;
+    for (let d = 0; d < 360; d += 0.1) steepest = Math.max(steepest, Math.abs(pat(d + 0.05) - pat(d - 0.05)) / (0.1 * (Math.PI / 180)));
+    expect(1 - BURST.max * steepest).toBeGreaterThan(0.11);
+    const twice = orbUniforms(input(10.7, [
+      { kind: "burst", at: 10, strength: 1 },
+      { kind: "burst", at: 10.05, strength: 1 },
+    ], IDLE_ACTIVITY, "ultra", 3));
+    expect(twice.spin).toBeCloseTo(BURST.max, 9);
     expect(spinAt(BURST_LIFE - 1e-9).angle).toBeCloseTo(0, 6);
     expect(spinAt(BURST_LIFE)).toEqual({ angle: 0, speed: 0 });
     expect(growthAt(BURST_GROWTH.rise)).toBeCloseTo(0.088, 9);
@@ -310,7 +332,8 @@ describe("Orb motion parameters", () => {
     const during = (c as unknown as { cycle: number }).cycle;
     // the clock barely moves during the hold (it eases in over 80 ms)
     expect((during - before) * CYCLE.period).toBeLessThan(0.08);
-    for (let t = 1916; t <= 6000; t += 16) c.sample(t);
+    // (burst re-fit) once the burst is over, the clock runs again: a whole cycle more within 2.5 s
+    for (let t = 1916; t <= 1000 + BURST_LIFE * 1000 + 2500; t += 16) c.sample(t);
     expect((c as unknown as { cycle: number }).cycle).toBeGreaterThan(during + 1);
   });
 

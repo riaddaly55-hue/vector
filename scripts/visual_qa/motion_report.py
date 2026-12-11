@@ -15,9 +15,13 @@ A screenshot cannot prove an animation, so every check here reads the whole capt
   render loops are the Orb's (home) and, in the workspaces, the voice waveform's.
 - **Wake stages.** The controller's stage must run 1, 2, 3, 4, 5 and back to 0, in that order.
 - **Reduced motion.** The Orb is the exact art in every frame and no tracked element moves or scales.
-- **Light flow.** In an idle capture, the light that runs through the fixed circuitry is tracked around the
-  shell and the core (ratio of each frame to the exact art, sampled on a ring); its angular speed is compared
-  with the design speeds, which come from the reference clip (spec section 5).
+- **Structure motion and return** (Day 2.1). The renderer moves the art's own structure along the reference
+  clip's measured stroke; no light travels through fixed circuitry any more. In every frame the shell's left
+  limb, where the clip's stroke is strongest, is aligned with the exact art's (the turn on rings at 0.80-0.90 R
+  that best matches them). The stroke must turn it counter-clockwise on screen, follow the stroke uniform the
+  renderer reports, and be gone in every frame drawn at rest: those frames must be identical, pixel for pixel
+  in the Orb's neighbourhood, to the first one, so nothing accumulates from cycle to cycle or after a burst.
+  The comparison with the clip itself is the M-1 and M-2 gates' job (orb/m_gates.py).
 - **Frame timing** (timing captures, real time): rAF intervals at rest, during a wake and on the way home, the
   Orb loop's own frame statistics, dropped frames (over 1.5 target intervals) and long frames (over 50 ms).
 
@@ -52,6 +56,12 @@ RINGS = ((0, 0.2), (0.2, 0.45), (0.45, 0.7), (0.7, 0.9), (0.9, 1.0))
 # at the shell (spec section 6.7); the wake's pulse may lift one ring by at most 20 % while it passes. More than
 # that is bloom washing over the circuitry.
 RING_LIGHT_MAX = 1.20
+# While the structure moves (Day 2.1), the Orb may depart from the static art only as far as the reference clip
+# departs from its own frame 1 over its stroke (clip frames 1-29, scripts/visual_qa/orb/identity_envelope.py):
+# silhouette IoU at least 0.803 in every frame, NCC 0.518 on average. Frames without structural motion keep the
+# Day 2 limits (IoU 0.97, NCC 0.85).
+CLIP_IOU_MIN = 0.80
+CLIP_NCC_MEAN = 0.52
 VIEW_ELEMENTS = [
     "homeClock",
     "top",
@@ -69,8 +79,16 @@ VIEW_ELEMENTS = [
     "drawer",
     "drawerScrim",
 ]
-# design speeds of the light (frontend/src/orb/motion.ts STREAM_SPEED), degrees per second of flow
-DESIGN_DEG_S = {"shell": -0.06 / 0.9 * 180 / np.pi, "core": 2.0}
+# Structure motion (Day 2.1): rings in the shell, sampled over its left limb (screen angles, y down, so 180 is
+# the left limb and a negative turn is counter-clockwise on screen); turns searched up to +/-25 degrees
+SHELL_RINGS = (0.80, 0.85, 0.90)
+LIMB_DEG = (150.0, 210.0)
+TURN_MAX_DEG = 25.0
+TURN_STEP_DEG = 0.05
+# The reference clip's left limb turns -14.9 degrees on these rings over its stroke (clip frames 1-29, frame to
+# frame with limb_turn and summed: the clip's texture changes too much for one comparison with frame 1). The
+# renderer's peak turn must be within 20 % of it.
+CLIP_LIMB_TURN_DEG = -14.9
 
 
 def lum(a):
@@ -142,6 +160,19 @@ def silhouette(img, th=BG_MAX):
     return ndimage.binary_fill_holes(m)
 
 
+def moving(orb):
+    """Whether the renderer moved the art's structure in this frame (the idle stroke, a burst's spin or growth)."""
+    u = orb.get("uniforms") or {}
+    if orb.get("exact") or not u:
+        return False
+    return (
+        abs(u.get("shell", 0.0)) > 1e-3
+        or abs(u.get("inner", 0.0)) > 1e-3
+        or abs(u.get("spin", 0.0)) > 1e-4
+        or u.get("growth", 0.0) > 1e-4
+    )
+
+
 def orb_checks(cap_dir, frames, art):
     cache = {}
     rows = []
@@ -157,29 +188,41 @@ def orb_checks(cap_dir, frames, art):
             continue
         img = load_rgb(os.path.join(cap_dir, f["file"]))
         h, w = img.shape[:2]
+        pl = orb["placement"]
         key = tuple(
             round(v, 4)
             for v in (fr["originX"], fr["originY"], fr["scaleX"], fr["scaleY"])
         )
         if key not in cache:
             e = emulate(art, key, (w, h))
-            cache[key] = (e, orb_mask(e), silhouette(e))
-        e, m, sil_e = cache[key]
-        pl = orb["placement"]
+            sil = silhouette(e)
+            sy, sx = np.nonzero(sil)
+            # the art's farthest reach from the Orb's centre: a turn of the shell keeps every point's radius, so
+            # no moved structure can go farther (a burst's growth scales it)
+            reach = float(np.hypot(sx + 0.5 - pl["x"], sy + 0.5 - pl["y"]).max())
+            cache[key] = (e, orb_mask(e), sil, reach)
+        e, m, sil_e, reach = cache[key]
         R = R95_ART * pl["scale"]
+        u = orb.get("uniforms") or {}
+        grow = 1.0 + max(0.0, float(u.get("growth", 0.0)))
+        mov = moving(orb)
         # the Orb's own neighbourhood only (panels and windows elsewhere on the stage are not the Orb)
         yy, xx = np.mgrid[0:h, 0:w]
-        near = np.hypot(xx + 0.5 - pl["x"], yy + 0.5 - pl["y"]) < 1.25 * R
+        dist = np.hypot(xx + 0.5 - pl["x"], yy + 0.5 - pl["y"])
+        near = dist < 1.25 * R * grow
         sel = m & near
         n = ncc(lum(img)[sel], lum(e)[sel])
         sil_f = silhouette(img * near[..., None])
         inter = (sil_f & sil_e & near).sum()
         union = ((sil_f | sil_e) & near).sum()
         iou = float(inter / union) if union else 1.0
-        # strip under the Orb: from just below its silhouette to 0.35 R further down, across its width
+        # strip under the Orb, 0.35 R tall, across its width: at rest from just below the art's silhouette (spec
+        # I-3: no pedestal, base or floor); while the structure moves, from just beyond the art's farthest reach
+        # (grown by the burst), where the moved structure cannot be but a pedestal, base or floor would
         ys = np.nonzero(sil_e.any(axis=1))[0]
         xs = np.nonzero(sil_e.any(axis=0))[0]
         below = None
+        below_from = None
         # only on the home screen at rest: while the workspace leaves, its command bar and dock pass under the Orb
         ui = any(
             visible_fraction(els.get(k)) > 0.02
@@ -187,127 +230,173 @@ def orb_checks(cap_dir, frames, art):
             if k != "homeClock"
         )
         if f.get("view") == "home" and not ui and len(ys):
-            y0 = ys.max() + 3
+            y0 = int(np.ceil(pl["y"] + reach * grow)) + 3 if mov else ys.max() + 3
             y1 = min(h, int(y0 + 0.35 * R))
+            x0 = max(0, int(pl["x"] + (xs.min() - pl["x"]) * grow))
+            x1 = min(w, int(pl["x"] + (xs.max() + 1 - pl["x"]) * grow) + 1)
             if y1 > y0:
-                below = float(img[y0:y1, xs.min() : xs.max() + 1].max())
-        # light per ring (core to rim): mean luminance of the frame over that of the exact art
-        rr = np.hypot(xx + 0.5 - pl["x"], yy + 0.5 - pl["y"]) / R
+                below = float(img[y0:y1, x0:x1].max())
+                below_from = round((y0 - pl["y"]) / R, 4)
+        # light per ring (core to rim): mean luminance over the ring of the frame (at the Orb's drawn size, so a
+        # burst's growth does not carry the rim into the next ring) over that of the exact art
         li, le = lum(img), lum(e)
+        rf, re = dist / (R * grow), dist / R
         rings = []
         for a, b in RINGS:
-            mm = (rr >= a) & (rr < b) & (le > 8)
-            rings.append(
-                round(float(li[mm].mean() / max(1e-6, le[mm].mean())), 4)
-                if mm.any()
-                else 1.0
-            )
+            mf, me = (rf >= a) & (rf < b), (re >= a) & (re < b)
+            rings.append(round(float(li[mf].mean() / max(1e-6, le[me].mean())), 4))
         rows.append(
             {
                 "i": f["i"],
                 "t": f["now"],
                 "exact": bool(orb.get("exact")),
+                "moving": mov,
                 "ncc": round(n, 4),
                 "iou": round(iou, 4),
                 "below": below,
+                "below_from_R": below_from,
                 "rings": rings,
             }
         )
     return rows
 
 
-def ring(img, cx, cy, rad, n=1440):
-    th = np.linspace(-np.pi, np.pi, n, endpoint=False)
+def arc(img, cx, cy, rad, th_deg):
+    th = np.radians(th_deg)
     xs = cx - 0.5 + rad * np.cos(th)
     ys = cy - 0.5 + rad * np.sin(th)
     return ndimage.map_coordinates(img, [ys, xs], order=1)
 
 
-def light_flow(cap_dir, frames, art):
-    """Angular speed of the light that runs through the fixed circuitry, on rings in the shell and the core.
+def limb_turn(a, e, cx, cy, R):
+    """Turn of the frame's left limb against the exact art's, in degrees (negative: counter-clockwise on screen).
 
-    Each ring is sampled in every frame (as a ratio to the exact art, so the circuitry itself divides out) into
-    a kymograph, angle against motion time. The static part (the circuitry's residue and the small band
-    rotations, which only oscillate) is removed by subtracting each angle's mean over time. A velocity scan then
-    re-aligns the kymograph for each candidate speed v (an exact sub-sample shift in the Fourier domain) and
-    measures how much coherent pattern survives the average: light that really travels at v adds up, all else
-    averages out. The reported speed is the peak, with its prominence over the scan's median.
+    On each shell ring the frame's arc f(theta) is compared with the art's e(theta - d) for every candidate turn
+    d (normalised cross-correlation, summed over the rings); the best d is refined by a parabola through its
+    neighbours. Returns (turn, peak correlation).
     """
-    sel = [
-        f
-        for f in frames
-        if (f.get("orb") or {}).get("uniforms")
-        and f["orb"]["uniforms"].get("env", 0) >= 0.999
-    ]
-    if len(sel) < 30:
+    th = np.arange(LIMB_DEG[0], LIMB_DEG[1], TURN_STEP_DEG)
+    k = round(TURN_MAX_DEG / TURN_STEP_DEG)
+    wide = LIMB_DEG[0] + (np.arange(len(th) + 2 * k) - k) * TURN_STEP_DEG
+    score = np.zeros(2 * k + 1)
+    for r in SHELL_RINGS:
+        f = arc(a, cx, cy, r * R, th)
+        f = (f - f.mean()) / (f.std() + 1e-9)
+        ew = arc(e, cx, cy, r * R, wide)
+        win = np.lib.stride_tricks.sliding_window_view(
+            ew, len(th)
+        )  # row j: e(theta + (j - k) step)
+        win = (win - win.mean(axis=1, keepdims=True)) / (
+            win.std(axis=1, keepdims=True) + 1e-9
+        )
+        score += (win @ f) / len(th)
+    score /= len(SHELL_RINGS)
+    j = int(np.argmax(score))
+    off = 0.0
+    if 0 < j < len(score) - 1:
+        y0, y1, y2 = score[j - 1], score[j], score[j + 1]
+        den = y0 - 2 * y1 + y2
+        off = 0.5 * (y0 - y2) / den if den < 0 else 0.0
+    # row j holds e(theta + (j - k) step): f(theta) = e(theta - d) means d = -(j - k) step
+    return -(j - k + off) * TURN_STEP_DEG, float(score[j])
+
+
+def structure_motion(cap_dir, frames, art):
+    """The art's own structure moving along the clip's stroke (Day 2.1), and its exact return at rest.
+
+    Frames are taken on the home screen at the home placement, with nothing covering the Orb. For each one the
+    left limb's turn against the exact art is measured (limb_turn) next to the renderer's own stroke and burst
+    uniforms. Frames the renderer drew at rest (the exact art: the dwell between idle cycles, and rest after a
+    burst or a state) are compared pixel for pixel with the first of them in the Orb's neighbourhood (1.25 R):
+    any difference would be a transformation left over from an earlier cycle.
+    """
+    sel = []
+    for f in frames:
+        orb = f.get("orb") or {}
+        els = f.get("els") or {}
+        covered = any(
+            visible_fraction(els.get(k)) > 0.02
+            for k in ("window", "screenLayer", "drawer", "drawerScrim")
+        )
+        if orb.get("frame") and orb.get("placement") and not covered:
+            sel.append(f)
+    if len(sel) < 10:
         return None
-    pl = sel[0]["orb"]["placement"]
-    fr = sel[0]["orb"]["frame"]
-    img0 = load_rgb(os.path.join(cap_dir, sel[0]["file"]))
-    e = (
-        emulate(
-            art,
-            (fr["originX"], fr["originY"], fr["scaleX"], fr["scaleY"]),
-            (img0.shape[1], img0.shape[0]),
-        ).max(axis=2)
-        / 255
+    # the most common placement (the home one)
+    keys = [
+        tuple(
+            round(v, 3) for v in (f["orb"]["placement"][c] for c in ("x", "y", "scale"))
+        )
+        for f in sel
+    ]
+    home = max(set(keys), key=keys.count)
+    sel = [f for f, key in zip(sel, keys, strict=True) if key == home]
+    f0 = sel[0]
+    fr, pl = f0["orb"]["frame"], f0["orb"]["placement"]
+    img0 = load_rgb(os.path.join(cap_dir, f0["file"]))
+    h, w = img0.shape[:2]
+    e = lum(
+        emulate(art, (fr["originX"], fr["originY"], fr["scaleX"], fr["scaleY"]), (w, h))
     )
     R = R95_ART * pl["scale"]
-    ts = np.array([f["orb"]["uniforms"]["time"] for f in sel])
-    flow = np.array([f["orb"]["uniforms"]["flowPhase"] for f in sel])
-    core_phase = np.array([f["orb"]["uniforms"]["corePhase"] for f in sel])
-    n = 1440
-    rings = {"shell": (0.8, 0.85, 0.9), "core": (0.12, 0.15, 0.18)}
-    kym = {r: [] for rads in rings.values() for r in rads}
+    yy, xx = np.mgrid[0:h, 0:w]
+    near = np.hypot(xx + 0.5 - pl["x"], yy + 0.5 - pl["y"]) < 1.25 * R
+    rows = []
+    rest_ref = None
+    rest_diff = []
     for f in sel:
-        a = load_rgb(os.path.join(cap_dir, f["file"])).max(axis=2) / 255
-        ratio = np.clip(np.where(e > 0.06, (a + 0.03) / (e + 0.03), 1.0), 0.5, 2.0)
-        for r, rows in kym.items():
-            rows.append(ring(ratio, pl["x"], pl["y"], r * R, n))
-    k = np.fft.rfftfreq(n, d=1.0 / n)  # cycles per turn
-    speeds = np.linspace(-10, 10, 801)  # deg/s
-    out = {}
-    for name, rads in rings.items():
-        power = np.zeros_like(speeds)
-        for r in rads:
-            K = np.array(kym[r])
-            K = K - K.mean(axis=0, keepdims=True)
-            K = K - K.mean(axis=1, keepdims=True)
-            Fk = np.fft.rfft(K, axis=1)  # (T, n/2+1)
-            Fk[:, 0] = 0
-            Fk[:, k > 120] = (
-                0  # finer than the light streams: residue of the fine circuitry
-            )
-            dt = (ts - ts[0])[:, None]
-            for j in range(0, len(speeds), 50):
-                v = speeds[j : j + 50]
-                # shift row t by -v*t degrees: multiply by exp(+2 pi i k v t / 360)
-                ph = np.exp(
-                    2j
-                    * np.pi
-                    * k[None, None, :]
-                    * v[:, None, None]
-                    * dt[None, :, :]
-                    / 360.0
-                )
-                avg = (Fk[None, :, :] * ph).mean(axis=1)
-                power[j : j + 50] += (np.abs(avg) ** 2).sum(axis=1)
-        i = int(np.argmax(power))
-        motion_s = float(ts[-1] - ts[0])
-        flow_rate = (
-            float((flow[-1] - flow[0]) / motion_s)
-            if name == "shell"
-            else float((core_phase[-1] - core_phase[0]) / motion_s)
-        )
-        design = DESIGN_DEG_S[name] * flow_rate
-        out[name] = {
-            "measured_deg_s": round(float(speeds[i]), 3),
-            "prominence": round(float(power[i] / np.median(power)), 2),
-            "design_deg_s": round(design, 3),
-            "flow_rate": round(flow_rate, 3),
-            "frames": len(sel),
+        img = load_rgb(os.path.join(cap_dir, f["file"]))
+        u = f["orb"].get("uniforms") or {}
+        turn, corr = limb_turn(lum(img), e, pl["x"], pl["y"], R)
+        exact = bool(f["orb"].get("exact"))
+        row = {
+            "i": f["i"],
+            "t": f["now"],
+            "exact": exact,
+            "turn_deg": round(turn, 3),
+            "corr": round(corr, 4),
+            "shell": round(float(u.get("shell", 0.0)), 4),
+            "spin": round(float(u.get("spin", 0.0)), 4),
+            "growth": round(float(u.get("growth", 0.0)), 4),
         }
-    return out
+        if exact:
+            if rest_ref is None:
+                rest_ref = (f["i"], img)
+            else:
+                d = np.abs(img.astype(int) - rest_ref[1].astype(int))[near].max()
+                rest_diff.append({"i": f["i"], "max_diff": int(d)})
+        rows.append(row)
+    # the idle stroke alone (no burst spin or growth in the frame)
+    idle = [r for r in rows if abs(r["spin"]) < 1e-4 and r["growth"] < 1e-4]
+    turns = np.array([r["turn_deg"] for r in idle])
+    shell = np.array([r["shell"] for r in idle])
+    fit = None
+    if len(idle) >= 10 and shell.std() > 0:
+        slope = float(
+            (turns * shell).sum() / (shell * shell).sum()
+        )  # through the origin: no stroke, no turn
+        fit = {
+            "deg_per_unit_stroke": round(slope, 3),
+            "pearson": round(float(np.corrcoef(turns, shell)[0, 1]), 4),
+            "residual_rms_deg": round(
+                float(np.sqrt(np.mean((turns - slope * shell) ** 2))), 3
+            ),
+        }
+    rest = [r for r in rows if r["exact"]]
+    return {
+        "frames": len(rows),
+        "rest_frames": [r["i"] for r in rest],
+        "rest_reference": rest_ref[0] if rest_ref else None,
+        "rest_max_diff": max((d["max_diff"] for d in rest_diff), default=None),
+        "rest_turn_max_deg": round(
+            max((abs(r["turn_deg"]) for r in rest), default=0.0), 3
+        ),
+        "peak_turn_deg": round(float(turns[np.argmax(np.abs(turns))]), 3)
+        if len(turns)
+        else None,
+        "stroke_fit": fit,
+        "rows": rows,
+    }
 
 
 def interval_stats(ts, target):
@@ -441,30 +530,51 @@ def analyse(cap_dir, out_dir, art):
     rows = orb_checks(cap_dir, frames, art)
     res["orb"] = rows
     if rows:
-        ious = [r["iou"] for r in rows]
-        nccs = [r["ncc"] for r in rows]
+        still = [r for r in rows if not r["moving"]]
+        mov = [r for r in rows if r["moving"]]
         res["orb_summary"] = {
             "frames": len(rows),
-            "ncc_min": min(nccs),
-            "ncc_mean": round(float(np.mean(nccs)), 4),
-            "iou_min": min(ious),
+            "moving": len(mov),
+            "ncc_min": min(r["ncc"] for r in rows),
+            "ncc_mean": round(float(np.mean([r["ncc"] for r in rows])), 4),
+            "iou_min": min(r["iou"] for r in rows),
         }
-        C.append(
-            check(
-                "Orb silhouette IoU vs the art, every frame",
-                min(ious),
-                ">= 0.97",
-                min(ious) >= 0.97,
+        # frames where the structure is not moved: the art itself, as on Day 2
+        if still:
+            C.append(
+                check(
+                    "Orb silhouette IoU vs the art, every frame without structural motion",
+                    min(r["iou"] for r in still),
+                    ">= 0.97",
+                    min(r["iou"] for r in still) >= 0.97,
+                )
             )
-        )
-        C.append(
-            check(
-                "Orb NCC vs the art, mean over the sequence",
-                round(float(np.mean(nccs)), 4),
-                ">= 0.85",
-                np.mean(nccs) >= 0.85,
+            C.append(
+                check(
+                    "Orb NCC vs the art, mean over the frames without structural motion",
+                    round(float(np.mean([r["ncc"] for r in still])), 4),
+                    ">= 0.85",
+                    np.mean([r["ncc"] for r in still]) >= 0.85,
+                )
             )
-        )
+        # frames where it moves: no further from the art than the reference clip is from its own frame 1
+        if mov:
+            C.append(
+                check(
+                    "Orb silhouette IoU vs the art, every frame in motion (the clip's own minimum)",
+                    min(r["iou"] for r in mov),
+                    f">= {CLIP_IOU_MIN}",
+                    min(r["iou"] for r in mov) >= CLIP_IOU_MIN,
+                )
+            )
+            C.append(
+                check(
+                    "Orb NCC vs the art, mean over the frames in motion (the clip's own mean)",
+                    round(float(np.mean([r["ncc"] for r in mov])), 4),
+                    f">= {CLIP_NCC_MEAN}",
+                    np.mean([r["ncc"] for r in mov]) >= CLIP_NCC_MEAN,
+                )
+            )
         peak = max(max(r["rings"]) for r in rows)
         res["orb_summary"]["ring_light_max"] = peak
         C.append(
@@ -485,16 +595,20 @@ def analyse(cap_dir, out_dir, art):
                     min(r["ncc"] for r in exact) >= 0.99,
                 )
             )
-        below = [r["below"] for r in rows if r["below"] is not None]
-        if below:
-            C.append(
-                check(
-                    "nothing under the Orb on the home screen (max)",
-                    max(below),
-                    f"<= {BG_MAX}",
-                    max(below) <= BG_MAX,
+        for label, group in (
+            ("at rest, just below the art's silhouette", still),
+            ("in motion, beyond the art's farthest reach", mov),
+        ):
+            below = [r["below"] for r in group if r["below"] is not None]
+            if below:
+                C.append(
+                    check(
+                        f"nothing under the Orb on the home screen, {label} (max)",
+                        max(below),
+                        f"<= {BG_MAX}",
+                        max(below) <= BG_MAX,
+                    )
                 )
-            )
         if data["reduced"]:
             C.append(
                 check(
@@ -637,38 +751,42 @@ def analyse(cap_dir, out_dir, art):
                 )
             )
 
-    if seq == "idle":
-        res["light_flow"] = light_flow(cap_dir, frames, art)
-        lf = res["light_flow"]
-        if lf:
-            # spec section 9.2: shell speed within +/-20 % of phase A (here scaled by the flow actually run),
-            # core swirl within 0.5-3.5 deg/s; and in both a coherent travelling pattern, not noise
-            sh, co = lf["shell"], lf["core"]
-            m_s, d_s = sh["measured_deg_s"], sh["design_deg_s"]
+    # the structure's own motion and its exact return (Day 2.1): idle and state captures on the home screen
+    if seq in ("idle", "states") and not data["reduced"]:
+        sm = structure_motion(cap_dir, frames, art)
+        res["structure_motion"] = sm
+        if sm:
+            rest = sm["rest_frames"]
             C.append(
                 check(
-                    "shell light runs counter-clockwise at the phase-A speed (deg/s, measured vs design)",
-                    [m_s, d_s],
-                    "same sign, within 20 %",
-                    m_s * d_s > 0 and abs(m_s - d_s) <= 0.2 * abs(d_s),
+                    "frames drawn at rest are identical to the first one in the Orb's neighbourhood "
+                    "(max difference, 0-255; nothing accumulates between cycles or after a burst)",
+                    sm["rest_max_diff"],
+                    0,
+                    len(rest) >= 2 and sm["rest_max_diff"] == 0,
                 )
             )
-            C.append(
-                check(
-                    "core light swirls clockwise within the clip's range (deg/s)",
-                    co["measured_deg_s"],
-                    "0.5 to 3.5",
-                    0.5 <= co["measured_deg_s"] <= 3.5,
+            fit = sm["stroke_fit"]
+            if fit:
+                C.append(
+                    check(
+                        "the stroke turns the shell's left limb counter-clockwise as far as the clip's does "
+                        "(peak, degrees)",
+                        [sm["peak_turn_deg"], CLIP_LIMB_TURN_DEG],
+                        "same sign, within 20 %",
+                        sm["peak_turn_deg"] * CLIP_LIMB_TURN_DEG > 0
+                        and abs(sm["peak_turn_deg"] - CLIP_LIMB_TURN_DEG)
+                        <= 0.2 * abs(CLIP_LIMB_TURN_DEG),
+                    )
                 )
-            )
-            C.append(
-                check(
-                    "the travelling light is a coherent pattern (scan peak over median)",
-                    [sh["prominence"], co["prominence"]],
-                    ">= 2 each",
-                    sh["prominence"] >= 2 and co["prominence"] >= 2,
+                C.append(
+                    check(
+                        "the limb's turn follows the renderer's stroke (Pearson r over the idle frames)",
+                        fit["pearson"],
+                        "<= -0.95",
+                        fit["pearson"] <= -0.95,
+                    )
                 )
-            )
     return res
 
 
@@ -700,8 +818,13 @@ def main():
             lines.append(
                 f"- stage start times (ms after the wake key): {r['stage_start_ms']}"
             )
-        if r.get("light_flow"):
-            lines.append(f"- light flow: {r['light_flow']}")
+        sm = r.get("structure_motion")
+        if sm:
+            lines.append(
+                f"- structure motion: {sm['frames']} frames; peak limb turn {sm['peak_turn_deg']} deg; "
+                f"stroke fit {sm['stroke_fit']}; rest frames {sm['rest_frames']} "
+                f"(max difference {sm['rest_max_diff']} against frame {sm['rest_reference']})"
+            )
         if r.get("timing"):
             lines.append(f"- timing: {json.dumps(r['timing'])}")
         lines.append("")

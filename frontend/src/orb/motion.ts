@@ -238,32 +238,48 @@ export interface Impulse {
 }
 
 /**
- * The burst, timed on the clip's phase D (frames 30-39, ./fields.ts BURST_GROWTH):
- * - the spin: 0.03 s after the event its speed rises in 0.1 s, holds 0.48 s and falls in 0.1 s (above half
- *   its peak for about 0.58 s), then turns back gently for 1.6 s at 45 % of the peak, so that it ends exactly
- *   where it started and never again reaches half its peak;
- * - `spin` is the angular speed at the pattern's peak, rad/s, calibrated so that the clip's own tools measure
- *   1.1 R/s in the south quadrant (gate M-2: 0.9-1.3);
- * - the pattern (base + amp cos(θ - peak)) puts the fastest motion on the lower left, the south quadrant
- *   first and then west, as in the clip; `band` keeps the core and filaments still (rings take the shear,
- *   the ribs turn rigidly);
- * - the motion blur integrates the spin over `shutter` s, the look of the clip's phase D;
+ * The burst, measured on the clip's phase D (frames 30-39) by following the shell from frame to frame in 30-degree
+ * sectors (docs/verification/phase-c-day-2-1-motion-fidelity.md, "The burst"):
+ * - only the outermost rib layer moves (0.95-1.10 R); the gold ring inside it (0.72-0.85 R), the rings, the
+ *   filaments and the core stay where they are: `band` starts the turn at 0.84 R and makes it full by 0.95 R;
+ * - only its lower left turns, counter-clockwise: by frame 38 the arc from 120 to 180 degrees (screen angles,
+ *   y down) has turned by 65-67 degrees, 90 and 210 degrees by 34-35, 60 degrees by 22, while 0-30 and 240-330
+ *   degrees stay still. The pattern ((1 + cos(θ - peak)) / 2)^2 (`burstPattern`) is 1 at 150 degrees, 0.87 at
+ *   120 and 180, 0.56 at 90 and 210, 0.25 at 60 and 240 and under 0.07 from 270 to 30 degrees;
+ * - its speed rises in 0.15 s to `spin` (rad/s at the pattern's peak: 9.6 degrees per frame of the clip, whose
+ *   own frame steps are 10-13.6 degrees), holds 0.3 s and eases off over 0.2 s: 1.33 rad in all (the clip has
+ *   turned 1.13 rad by frame 38 and is still turning at its last frame);
+ * - the clip ends while the turn is still fast (it loops to its first frame), so it shows no way back. Here the
+ *   turn comes back gently over `ret` s at a quarter of the peak speed, so that it ends exactly where it started.
+ *   The turn is capped at `max` (rad at the pattern's peak): the steepest slope of the pattern is 0.65 per rad,
+ *   so the band's angular map keeps a slope of at least 1 - 0.65 max = 0.12 and never folds, even when bursts
+ *   overlap;
+ * - the motion blur integrates the turn over `shutter` s;
  * - the idle cycle's clock holds while a burst plays, easing in over `holdIn` and out over `holdOut`.
+ * The growth is uniform, 8.8 % (./fields.ts BURST_GROWTH), as specified.
  */
 export const BURST = {
   delay: 0.03,
-  rise: 0.1,
-  hold: 0.48,
-  fall: 0.1,
-  ret: 1.6,
-  ramp: 0.3,
-  spin: 1.15,
-  pattern: { base: 0.65, amp: 0.35, peak: 112.5 * DEG },
-  band: [0.42, 0.68] as readonly [number, number],
+  rise: 0.15,
+  hold: 0.3,
+  fall: 0.2,
+  ret: 2.4,
+  ramp: 0.4,
+  spin: 2.8,
+  max: 1.36,
+  peak: 150 * DEG,
+  band: [0.84, 0.95] as readonly [number, number],
   shutter: 1 / 30,
   holdIn: 0.08,
   holdOut: 0.3,
 } as const;
+
+/** How much of the burst's turn the outer band takes at screen angle θ (rad, y down): 1 at BURST.peak, 0 opposite. */
+export function burstPattern(theta: number): number {
+  const c = 0.5 + 0.5 * Math.cos(theta - BURST.peak);
+  return c * c;
+}
+
 export const BURST_LIFE = BURST.delay + BURST.rise + BURST.hold + BURST.fall + BURST.ret;
 const SPIN_FWD = 0.5 * BURST.rise + BURST.hold + 0.5 * BURST.fall;
 const SPIN_REV = SPIN_FWD / (BURST.ret - BURST.ramp);
@@ -289,7 +305,8 @@ const rcInt = (x: number, up: boolean) => 0.5 * x + ((up ? -1 : 1) * Math.sin(Ma
  * speed s (1 = peak). S is 0 before the spin and exactly 0 again from BURST_LIFE on.
  */
 export function spinAt(a: number): { angle: number; speed: number } {
-  if (!(a > BURST.delay) || a >= BURST_LIFE) return { angle: 0, speed: 0 };
+  // (the end is exact even when the age is computed as a difference of times a rounding error short of it)
+  if (!(a > BURST.delay) || a >= BURST_LIFE - 1e-9) return { angle: 0, speed: 0 };
   let t = a - BURST.delay;
   if (t < BURST.rise) {
     const x = t / BURST.rise;
@@ -494,6 +511,13 @@ export function orbUniforms(m: MotionInput): OrbUniforms {
       gainCore -= 0.08 * k;
       gainShell -= 0.056 * k;
     }
+  }
+
+  // overlapping bursts add their turns: cap the sum where the band would start to fold (each burst still closes
+  // exactly, so the sum comes back to 0 and the cap lets go before it does)
+  if (Math.abs(spin) > BURST.max) {
+    spin = Math.sign(spin) * BURST.max;
+    spinRate = 0;
   }
 
   const fronts = [...m.impulses];
