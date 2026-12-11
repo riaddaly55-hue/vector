@@ -5,14 +5,16 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IntelligencePanel } from "../components/panels/IntelligencePanel";
+import { ModulesPanel } from "../components/panels/ModulesPanel";
+import { LiveValue } from "../components/panels/SystemPanel";
 import { parseCommand } from "../components/shell/command";
 import { I18nProvider } from "../i18n/I18n";
 import { runningLoops } from "../motion/frameStats";
 import { conceal, reveal } from "../motion/choreo";
-import { MotionController, motion } from "../motion/controller";
+import { MotionController, motion, type MotionEvent } from "../motion/controller";
 import { Presence } from "../motion/Presence";
 import { DURATION, EASE, SPRING, STAGGER } from "../motion/tokens";
 import {
@@ -92,6 +94,30 @@ describe("motion controller", () => {
     c.setCameraIndicator(true);
     expect(c.emit({ type: "camera", active: true })).toBe(true);
     expect(c.snapshot().cameraIndicator).toBe(true);
+  });
+
+  it("answers every other event with its documented impulse and leaves the Orb's state alone", () => {
+    // docs/design/vector-motion-system.md §2.1: most of these are not wired to a module yet, so the table is
+    // checked here rather than in the captures
+    const cases: [MotionEvent, string, number][] = [
+      [{ type: "workspace.open", id: "research" }, "pulse", 0.7],
+      [{ type: "workspace.close", id: "research" }, "pulse", 0.4],
+      [{ type: "home" }, "pulse", 0.5],
+      [{ type: "camera", active: true }, "pulse", 0.3],
+      [{ type: "gesture", name: "swipe" }, "pulse", 0.4],
+      [{ type: "notification" }, "pulse", 0.6],
+      [{ type: "notification", level: "warn" }, "pulse", 0.8],
+      [{ type: "verification", ok: true }, "pulse", 0.6],
+      [{ type: "verification", ok: false }, "burst", 0.5],
+      [{ type: "error" }, "dim", 1],
+    ];
+    for (const [e, kind, strength] of cases) {
+      const d = new MotionController();
+      d.setCameraIndicator(true);
+      expect(d.emit(e)).toBe(true);
+      expect(d.activeImpulses).toEqual([expect.objectContaining({ kind, strength })]);
+      expect(d.state).toBe("idle");
+    }
   });
 
   it("runs the five wake stages from one timeline", () => {
@@ -429,6 +455,36 @@ describe("privacy", () => {
   });
 });
 
+describe("text and data feedback", () => {
+  it("lights a live value when it changes, not when it first appears", () => {
+    const view = render(<LiveValue text="42%" />);
+    const first = view.container.querySelector("span")!;
+    expect(first.className).toBe("");
+    view.rerender(<LiveValue text="42%" />);
+    expect(view.container.querySelector("span")).toBe(first); // same value: nothing happens
+    view.rerender(<LiveValue text="57%" />);
+    const lit = view.container.querySelector("span")!;
+    expect(lit).not.toBe(first); // a new element, so the flash plays again on every change
+    expect(lit.className).toBe("vx-value-flash");
+    expect(lit.textContent).toBe("57%");
+  });
+
+  it("lets loading text breathe until the data arrives", () => {
+    const panel = (data: Parameters<typeof ModulesPanel>[0]["data"]) => (
+      <I18nProvider initial="en"><ModulesPanel data={data} onMore={() => {}} /></I18nProvider>
+    );
+    const view = render(panel(null));
+    const states = () => [...view.container.querySelectorAll(".vx-module-state")];
+    expect(states().length).toBeGreaterThan(0);
+    expect(states().every((e) => e.classList.contains("vx-loading"))).toBe(true);
+    const reasoning = { id: "core.reasoning", name: "Reasoning", phase: 1, maturity: "M3", notes: "" };
+    view.rerender(panel({ labels: {}, items: [reasoning] } as unknown as Parameters<typeof ModulesPanel>[0]["data"]));
+    // the listed module settles; the ones the data does not list keep waiting
+    expect(states().map((e) => e.classList.contains("vx-loading"))).toEqual([false, true, true, true]);
+    expect(states()[0]!.textContent).not.toMatch(/loading/i);
+  });
+});
+
 describe("render loops", () => {
   // jsdom has no canvas: a 2D context that accepts the waveform's drawing calls and does nothing
   const fake2d = {
@@ -460,5 +516,34 @@ describe("render loops", () => {
     expect(runningLoops()).toBe(base + 1);
     view.unmount();
     expect(runningLoops()).toBe(base);
+  });
+
+  it("runs no waveform loop under reduced motion or the static tier, and still draws its frame", () => {
+    const base = runningLoops();
+    let strokes = 0;
+    const counting = { ...fake2d, stroke: () => { strokes += 1; } } as unknown as CanvasRenderingContext2D;
+    HTMLCanvasElement.prototype.getContext = (() => counting) as unknown as typeof realGetContext;
+    const panel = (state: CoreState) => <I18nProvider initial="en"><IntelligencePanel state={state} /></I18nProvider>;
+    act(() => motion.setReduced(true));
+    try {
+      const view = render(panel("idle"));
+      expect(runningLoops()).toBe(base);
+      expect(strokes).toBeGreaterThan(0); // the still frame
+      const drawn = strokes;
+      view.rerender(panel("thinking"));
+      expect(strokes).toBeGreaterThan(drawn); // a new state repaints it, still without a loop
+      expect(runningLoops()).toBe(base);
+      act(() => motion.setReduced(false));
+      expect(runningLoops()).toBe(base + 1); // motion again: the loop runs at the tier's rate
+      act(() => motion.setTierSetting("static"));
+      expect(runningLoops()).toBe(base);
+      view.unmount();
+      expect(runningLoops()).toBe(base);
+    } finally {
+      act(() => {
+        motion.setReduced(false);
+        motion.setTierSetting("auto");
+      });
+    }
   });
 });

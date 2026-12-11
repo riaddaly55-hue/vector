@@ -120,8 +120,10 @@ const flash = (dt: number, attack: number, release: number) =>
   dt < 0 ? 0 : dt < attack ? Math.sin((dt / attack) * (Math.PI / 2)) : Math.exp(-(dt - attack) / release);
 
 /**
- * Extra light-flow speed from impulses at motion time t (added to the activity's flow). A burst peaks near
- * the reference's phase D speed (about 1.1 R/s against the steady 0.1-0.15 R/s at the shell) for a moment.
+ * Extra light-flow speed from impulses at motion time t (added to the activity's flow). A burst of strength 1
+ * runs the shell's light at about 8 times its steady speed for a moment: 0.48 R/s at 0.9 R, measured in the
+ * states capture. That is between the reference's phase D median (0.23 R/s) and its one-quadrant peaks
+ * (1.0-1.2 R/s); a gain of 17 instead of 7 would reach 1.1 R/s (docs/design/vector-motion-system.md 3.3).
  */
 export function impulseFlow(impulses: readonly Impulse[], t: number): number {
   let f = 0;

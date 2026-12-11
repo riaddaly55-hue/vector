@@ -35,7 +35,8 @@ and [`docs/verification/phase-c-day-2-motion.md`](../verification/phase-c-day-2-
 ### 2.1 Events
 
 Every input of the system is one `emit` call. Each event can change the state the Orb expresses, add an
-impulse (§3.3), or both.
+impulse (§3.3), or both. Events marked *(not yet wired)* are handled and unit-tested in the controller, but no
+module reports them yet. They are ready for the modules named, which come later.
 
 | Event | Who reports it | Orb response |
 |---|---|---|
@@ -45,14 +46,14 @@ impulse (§3.3), or both.
 | `home` | Esc, a typed "go home" / "الرئيسية" | pulse 0.5 |
 | `workspace.open {id}` / `workspace.close {id}` | a window opens or closes | pulse 0.7 / 0.4 |
 | `activity {state}` | the Core's status and the conversation lifecycle | the state table (§3.2); alert → burst, error → dim, idle → thinking → pulse 0.8, responding → burst 0.5 |
-| `voice.input {active, level}` | the future voice module, only with a visible microphone | listening; pulse 0.5 when it starts |
-| `speech.output {active, level}` | the future voice output | responding; burst 0.6 when speech starts |
-| `research {active}`, `task {active}` | research and agent work | processing (from idle) / executing; pulse 0.6 when it starts |
-| `camera {active}` | the future perception module, only with a visible camera indicator | pulse 0.3 |
-| `gesture {name}` | the future gesture input | pulse 0.4 |
-| `notification {level}` | notifications | pulse 0.6 (warn 0.8) |
-| `verification {ok}` | verification results | pulse 0.6, or burst 0.5 on a failure |
-| `error` | errors | dim |
+| `voice.input {active, level}` | *(not yet wired)* the voice module, only with a visible microphone | listening; pulse 0.5 when it starts |
+| `speech.output {active, level}` | *(not yet wired)* the voice output | responding; burst 0.6 when speech starts |
+| `research {active}`, `task {active}` | *(not yet wired)* research and agent work | processing (from idle) / executing; pulse 0.6 when it starts |
+| `camera {active}` | *(not yet wired)* the perception module, only with a visible camera indicator | pulse 0.3 |
+| `gesture {name}` | *(not yet wired)* the gesture input | pulse 0.4 |
+| `notification {level}` | *(not yet wired)* notifications | pulse 0.6 (warn 0.8) |
+| `verification {ok}` | *(not yet wired)* verification results | pulse 0.6, or burst 0.5 on a failure |
+| `error` | *(not yet wired)* errors outside the Core's own state | dim |
 
 **State precedence.** The Orb shows the Core's error or alert first. Then come live speech (responding),
 live voice (listening), a running task (executing) and research (processing, when the Core is idle). Last
@@ -139,8 +140,11 @@ illumination and response intensity change.
 | pulse | — | 0.25 × strength | — | 0.14 | 1.3 s |
 | dim | core −8 %, shell −5.6 % | — | — | — | 1.6 s |
 
-Bursts and wakes also speed the light flow for a moment. A burst peaks near the reference's phase-D speed,
-about 1.1 R/s at the shell.
+Bursts and wakes also speed the light flow for a moment. A burst of strength 1 runs the shell's light at about
+8 times its steady speed: 0.48 R/s at 0.9 R, measured from the captured shader parameters. The reference's
+burst (phase D) has a median of 0.23 R/s, with peaks of 1.0–1.2 R/s in one quadrant. Here the light runs at
+one speed all round the shell, so the peak lies between those two figures. The gain is one constant
+(`impulseFlow`, 7): 17 would bring the peak to the clip's 1.1 R/s.
 
 ### 3.4 Light budget
 
@@ -337,7 +341,8 @@ element's visibility for abrupt changes.
   workspaces are shown and the page is visible. Both register with `frameStats`, so the QA counts them:
   - at most 1 on the home screen;
   - at most 2 in the workspaces;
-  - unit test: mounted → +1, hidden → back to 0, visible → +1, unmounted → 0.
+  - unit test: mounting the panel adds 1; hiding the page, or unmounting, returns to the count before it
+    mounted; showing the page adds 1 again; a repeated event never counts twice.
 - **Animations.** Every scripted animation is tracked. At the end of every captured sequence the document
   has 0 running animations and the wrapper tracks 0.
 - **No new dependency.** JavaScript bundle: 349.7 kB (113.0 kB gzip).
@@ -382,7 +387,12 @@ node scripts/visual_qa/motion_capture.cjs <out> --sequence <idle|wake|home|works
 
 - It runs the production build with mock data.
 - Every sequence except `timing` uses Playwright's fake clock and `?motionqa`. `src/motion/qa.ts` pauses
-  each animation as it starts and drives it from the page clock, so each frame is the same on every run.
+  each animation as it starts and drives it from the page clock. Before each screenshot the harness waits
+  until the page stops changing, because React commits on a real-time message channel.
+- Two runs of a sequence give the same probes and the same frames, except for one measured residual. While
+  a window scales, its outermost antialiased pixel column can differ, and its content can differ by 1 level
+  of 255. It comes from rasterisation, not animation time: the probes are equal, and the columns inside
+  that edge match.
 - Per frame it records the screenshot, the Orb's device frame and shader parameters, the controller
   snapshot, the running animations, the render loops, the `getUserMedia` count, and the effective opacity,
   clip and transform of the tracked elements (pseudo-element scrims included).

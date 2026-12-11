@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { SystemStatus } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
 import { MoreButton, Panel } from "./Panel";
@@ -6,6 +7,23 @@ const BOX = { left: 167, top: 119, width: 335, height: 166 };
 
 function pct(v: number | null | undefined): string {
   return v === null || v === undefined ? "—" : `${Math.round(v)}%`;
+}
+
+/**
+ * A live value that lights briefly when it changes, not when it first appears (`vx-value-flash`, motion.css):
+ * the eye is drawn to what just moved without the wake's reveal flashing every number.
+ */
+export function LiveValue({ text }: { text: string }) {
+  const [changes, setChanges] = useState(0);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    setChanges((n) => n + 1);
+  }, [text]);
+  return <span key={changes} className={changes ? "vx-value-flash" : undefined}>{text}</span>;
 }
 
 /** Twelve hairline ticks between the ring and its outer frame, one every 30°. */
@@ -51,7 +69,7 @@ export function SystemPanel({ status, onMore }: { status: SystemStatus | null; o
         <div className="vx-sys-ring" title={t("system.load_hint")} data-motion="icon">
           <Ring value={m?.load_percent ?? null} />
           <div className="vx-sys-ring-label">
-            <strong data-testid="core-load">{pct(m?.load_percent)}</strong>
+            <strong data-testid="core-load"><LiveValue text={pct(m?.load_percent)} /></strong>
             <span>{t("system.core_load")}</span>
           </div>
         </div>
@@ -62,7 +80,7 @@ export function SystemPanel({ status, onMore }: { status: SystemStatus | null; o
               <span className="vx-meter">
                 <span style={{ width: `${r.value ?? 0}%` }} />
               </span>
-              <span className="vx-sys-val" data-testid={`metric-${r.key}`}>{pct(r.value)}</span>
+              <span className="vx-sys-val" data-testid={`metric-${r.key}`}><LiveValue text={pct(r.value)} /></span>
             </div>
           ))}
         </div>

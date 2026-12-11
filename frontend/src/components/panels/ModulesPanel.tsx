@@ -41,7 +41,10 @@ export function ModulesPanel({ data, onMore }: { data: CapabilitiesResponse | nu
               >
                 <Icon size={ICON.module.size} strokeWidth={ICON.module.stroke} />
                 <span className="vx-module-name">{t(key)}</span>
-                <span className="vx-module-state" data-built={cap ? maturityKey(cap.maturity) === "modules.built" : false}>
+                <span
+                  className={cap ? "vx-module-state" : "vx-module-state vx-loading"}
+                  data-built={cap ? maturityKey(cap.maturity) === "modules.built" : false}
+                >
                   {t(maturityKey(cap?.maturity))}
                 </span>
               </button>

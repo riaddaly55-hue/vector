@@ -12,7 +12,7 @@ A screenshot cannot prove an animation, so every check here reads the whole capt
   is followed frame by frame. Every appearance and disappearance must take at least 100 ms, and nothing may go
   from hidden to fully visible (or back) between two frames.
 - **Cleanup.** After the sequence, no animation is left running, the animation wrapper tracks none, and the only
-  render loop is the Orb's.
+  render loops are the Orb's (home) and, in the workspaces, the voice waveform's.
 - **Wake stages.** The controller's stage must run 1, 2, 3, 4, 5 and back to 0, in that order.
 - **Reduced motion.** The Orb is the exact art in every frame and no tracked element moves or scales.
 - **Light flow.** In an idle capture, the light that runs through the fixed circuitry is tracked around the
