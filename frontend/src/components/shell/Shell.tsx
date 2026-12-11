@@ -232,7 +232,6 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         </header>
 
         <nav className="vx-rail" aria-label="primary" ref={rail} data-motion="panel" data-motion-from="start" data-motion-order="1">
-          <span className="vx-glide" data-axis="y" ref={railGlide} aria-hidden />
           {RAIL.map(({ key, Icon, x, y, to }) => (
             <button
               key={key}
@@ -249,6 +248,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
               <Icon size={ICON.rail.size} strokeWidth={ICON.rail.stroke} />
             </button>
           ))}
+          {/* after the items, so their :nth-child positions stay those of the items */}
+          <span className="vx-glide" data-axis="y" ref={railGlide} aria-hidden />
         </nav>
 
         <SystemPanel status={s} onMore={() => setDrawer("system")} />
@@ -300,7 +301,6 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         </form>
 
         <nav className="vx-dock" aria-label="sections" ref={dock} data-motion="panel" data-motion-from="bottom" data-motion-order="6">
-          <span className="vx-glide" data-axis="x" ref={dockGlide} aria-hidden />
           {DOCK.map(({ key, Icon, x, to }) => (
             <button
               key={key}
@@ -315,6 +315,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
               <span>{t(key)}</span>
             </button>
           ))}
+          {/* after the buttons, so their :nth-child positions stay those of the buttons */}
+          <span className="vx-glide" data-axis="x" ref={dockGlide} aria-hidden />
           {DOCK_DIVIDERS.map((x) => <span key={x} className="vx-dock-sep" style={{ insetInlineStart: x }} />)}
           <span className="vx-link-dot" data-level={status.error ? "danger" : "ok"} title={status.error ? t("status.offline") : t("link.live")} />
         </nav>

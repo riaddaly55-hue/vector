@@ -48,7 +48,7 @@ MIN_TRANSITION_MS = 100
 # rAF loops allowed per view: the Orb everywhere, plus the Intelligence panel waveform in the workspaces
 LOOPS_ALLOWED = {"home": 1, "workspaces": 2}
 RINGS = ((0, 0.2), (0.2, 0.45), (0.45, 0.7), (0.7, 0.9), (0.9, 1.0))
-# Light budget of the Orb (docs/design/vector-motion-system.md section 2): breathing is +/-3-4 %, a burst +6.6 %
+# Light budget of the Orb (docs/design/vector-motion-system.md §3.4): breathing is +/-3-4 %, a burst +6.6 %
 # at the shell (spec section 6.7); the wake's pulse may lift one ring by at most 20 % while it passes. More than
 # that is bloom washing over the circuitry.
 RING_LIGHT_MAX = 1.20
@@ -419,14 +419,10 @@ def analyse(cap_dir, out_dir, art):
             "heap_bytes": t["heap"],
         }
         after = t["after"]
-        C.append(
-            check(
-                "animations left after wake + home",
-                len(after["animations"]),
-                0,
-                len(after["animations"]) == 0,
-            )
-        )
+        # a count (older captures recorded the list of animations)
+        left = after["animations"]
+        left = left if isinstance(left, int) else len(left)
+        C.append(check("animations left after wake + home", left, 0, left == 0))
         C.append(
             check(
                 "render loops left on the home screen (the Orb's only)",

@@ -22,7 +22,12 @@
 //
 // Every sequence except `timing` runs on Playwright's fake clock with `?motionqa`, which pauses each
 // animation as it starts and drives it from the page clock (src/motion/qa.ts); each step advances the clock
-// by one frame and takes a screenshot, so the frames are identical on every run. Per frame it records the
+// by one frame, waits until the page stops changing (React commits on a real-time message channel), moves
+// every animation to the page clock and takes a screenshot. Two runs of the same sequence then give the same
+// probes and the same frames, with one measured residual: while a window scales (the workspace close,
+// frames 51-57 of 76) its outermost antialiased pixel column can differ (up to 79 of 255, one column) and
+// its content by 1 level of 255 (consistent with Chromium's compositor choosing that layer's raster scale in real time;
+// the probes are equal) - docs/verification/phase-c-day-2-motion.md. Per frame it records the
 // Orb's device frame and motion parameters, the controller's state, the running animations and the
 // effective opacity and transform of the interface elements in TRACK (frames.json). Analyse with
 // motion_report.py. Mock API data only (fixtures/); no model or sensor is ever used.
@@ -190,9 +195,35 @@ const probe = (track) => {
   const frames = [];
   let n = 0;
   const step = 1000 / FPS;
+  // React schedules its renders on a MessageChannel, which runs in real time, not on the fake clock: after an
+  // input or a timer, let that work finish (message round-trips until the DOM stops changing) before the
+  // screenshot, so the image and the probe that follows it see the same committed state.
+  const flush = () =>
+    page.evaluate(async () => {
+      const tick = () =>
+        new Promise((r) => {
+          const c = new MessageChannel();
+          c.port1.onmessage = () => r();
+          c.port2.postMessage(0);
+        });
+      let changed = true;
+      const mo = new MutationObserver(() => {
+        changed = true;
+      });
+      mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+      for (let k = 0; k < 60 && changed; k++) {
+        changed = false;
+        await tick();
+        await tick();
+      }
+      mo.disconnect();
+    });
   const shot = async (label) => {
     const file = path.join(outDir, `f${String(n).padStart(4, "0")}.png`);
-    if (fake) await page.evaluate(() => window.__vxMotion.sync?.());
+    if (fake) {
+      await flush();
+      await page.evaluate(() => window.__vxMotion.sync?.());
+    }
     await page.screenshot({ path: file });
     const meta = await page.evaluate(probe, TRACK);
     frames.push({ i: n, file: path.basename(file), label, ...meta });
