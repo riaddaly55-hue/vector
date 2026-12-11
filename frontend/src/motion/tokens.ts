@@ -1,7 +1,7 @@
 /**
  * Motion tokens: the one set of durations, easings, staggers, distances and scales that every animation in
  * the interface uses (docs/design/vector-motion-system.md). The same values are CSS custom properties in
- * `src/theme/motion.css`; `src/test/motion.test.ts` checks that the two agree.
+ * `src/theme/motion.css`; `src/test/motion.test.tsx` checks that the two agree.
  *
  * Hierarchy: the Orb and genuinely dynamic data move continuously; panels and controls move only in answer
  * to an event (wake, open, close, press, select) and then rest.

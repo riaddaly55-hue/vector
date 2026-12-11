@@ -66,7 +66,10 @@ export class FrameStats {
 /** Frames drawn by the Orb's loop. */
 export const orbFrames = new FrameStats();
 
-/** rAF loops owned by the motion system that are running now (a leak check: 0 or 1 when idle). */
+/**
+ * rAF loops running now: the Orb's, and the Intelligence panel's waveform while the workspaces are shown.
+ * A leak check: at most 1 on the home screen, at most 2 in the workspaces, 0 in a hidden tab.
+ */
 let loops = 0;
 export const loopStarted = () => {
   loops += 1;

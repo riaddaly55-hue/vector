@@ -5,6 +5,7 @@ import { layoutCapabilityGraph } from "../components/panels/graphLayout";
 import { CoreSlot } from "../components/shell/CoreSlot";
 import { I18nProvider } from "../i18n/I18n";
 import { ORB_ART } from "../orb/art";
+import { motion } from "../motion/controller";
 import { toCoreState } from "../orb/states";
 import { caps, mockFetch, status, TOKEN } from "./fixtures";
 
@@ -324,6 +325,26 @@ describe("Home screen", () => {
     expect(screen.queryByTestId("core-load")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open workspaces" }));
     expect(await screen.findByTestId("core-load")).toBeInTheDocument();
+  });
+
+  it("reports the wake and the return home to the motion controller, with their source", async () => {
+    motion.reset();
+    bootHome();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await screen.findByTestId("core-load");
+    expect(motion.snapshot().view).toBe("workspaces");
+    expect(motion.log.filter((l) => l.e.type === "wake").map((l) => l.e)).toEqual([{ type: "wake", source: "keyboard" }]);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(motion.snapshot()).toMatchObject({ view: "home", stage: 0 });
+    expect(motion.log.some((l) => l.e.type === "home")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Open workspaces" }));
+    await screen.findByTestId("core-load");
+    expect(motion.log.filter((l) => l.e.type === "wake").map((l) => l.e)).toEqual([
+      { type: "wake", source: "keyboard" },
+      { type: "wake", source: "pointer" },
+    ]);
+    // no wake ever came from a microphone, and none was asked for
+    expect(motion.snapshot().micIndicator).toBe(false);
   });
 
   it("closes an open screen on Esc before returning home", async () => {

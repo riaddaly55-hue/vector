@@ -157,7 +157,7 @@ export function pulseFronts(impulses: readonly Impulse[], t: number, max = 3): P
     const radius = dt * PULSE_SPEED;
     if (radius > 1.35) continue;
     const fade = 1 - smooth(0.9, 1.35, radius);
-    const s = i.kind === "wake" ? 0.5 : i.kind === "burst" ? 0.35 : 0.14;
+    const s = i.kind === "wake" ? 0.28 : i.kind === "burst" ? 0.22 : 0.14;
     out.push({ radius, width: 0.07 + 0.05 * radius, strength: s * i.strength * fade });
   }
   return out.sort((a, b) => b.strength - a.strength).slice(0, max);
@@ -238,6 +238,9 @@ export const STREAM_SPEED = { core: 2 * (Math.PI / 180), middle: 0.027, shell: -
 /** The middle drift pattern repeats every 64 cells of 0.06 R. */
 const DRIFT_PERIOD = 64 * 0.06;
 
+/** Strength of the light trails at the fastest flow (a wake or a burst). */
+export const TRAIL_MAX = 0.15;
+
 /** Largest structural rotation of any band, degrees (asserted by the tests and the per-frame QA). */
 export const MAX_ROTATION_DEG = 2.2;
 
@@ -273,23 +276,35 @@ export function orbUniforms(m: MotionInput): OrbUniforms {
   const beatPhase = (t % 2.8) / 2.8;
   const beat = 0.02 * a.core * Math.exp(-Math.pow((beatPhase - 0.08) / 0.05, 2));
 
-  let gainBoost = 0;
+  // Impulses light the circuitry (gain on the art's own pixels) far more than they bloom: bloom fills the dark
+  // gaps between circuits and would blur the fine detail (spec §6.7 budget: shell +6.6 %, core -4 % at a burst).
+  let gainCore = 0;
+  let gainShell = 0;
   let glowBoost = 0;
   let rotKick = 0;
   for (const i of m.impulses) {
     const dt = t - i.at;
     if (i.kind === "wake") {
-      gainBoost += 0.1 * i.strength * flash(dt, 0.09, 0.5); // stage 1: immediate luminous response
-      glowBoost += 0.9 * i.strength * flash(dt, 0.12, 0.6);
+      // stage 1: an immediate luminous response that starts in the core
+      const k = i.strength * flash(dt, 0.09, 0.5);
+      gainCore += 0.06 * k;
+      gainShell += 0.04 * k;
+      glowBoost += 0.35 * i.strength * flash(dt, 0.12, 0.6);
       rotKick += 0.8 * i.strength * flash(dt - 0.1, 0.25, 0.5);
     } else if (i.kind === "burst") {
-      gainBoost += 0.07 * i.strength * flash(dt, 0.1, 0.35);
-      glowBoost += 0.6 * i.strength * flash(dt, 0.1, 0.45);
+      // the reference's phase D: the shell brightens while the core dims a little. The measured burst is a
+      // change of gain, not of bloom, so its bloom stays close to the rest level.
+      const k = i.strength * flash(dt, 0.1, 0.35);
+      gainCore -= 0.04 * k;
+      gainShell += 0.066 * k;
+      glowBoost += 0.15 * i.strength * flash(dt, 0.1, 0.45);
       rotKick += 1.0 * i.strength * flash(dt, 0.15, 0.45);
     } else if (i.kind === "pulse") {
       glowBoost += 0.25 * i.strength * flash(dt, 0.1, 0.5);
     } else if (i.kind === "dim") {
-      gainBoost -= 0.08 * i.strength * flash(dt, 0.15, 0.6);
+      const k = i.strength * flash(dt, 0.15, 0.6);
+      gainCore -= 0.08 * k;
+      gainShell -= 0.056 * k;
     }
   }
 
@@ -316,11 +331,15 @@ export function orbUniforms(m: MotionInput): OrbUniforms {
       wrap(STREAM_SPEED.shell * m.flowPhase),
     ],
     streamAmp: spec.detail ? env * 0.6 * e : 0,
-    gain: [1 + env * (a.gain + breathCore * e + beat + gainBoost), 1 + env * (a.gain + breathShell * e + gainBoost * 0.7)],
-    // bloom rides on the energy: a faint rest level that the impulses raise (the shader adds the pulse fronts)
-    glow: [env * (0.03 * a.glow + 0.09 * glowBoost), spec.halo ? env * (0.035 * a.glow + 0.05 * glowBoost) : 0],
+    gain: [1 + env * (a.gain + breathCore * e + beat + gainCore), 1 + env * (a.gain + breathShell * e + gainShell)],
+    // bloom rides on the energy: a faint rest level that the impulses raise (the shader adds the pulse fronts).
+    // The wide halo follows the state only: an impulse never flares it, so the rim's glow never spills into
+    // the dark below the Orb (identity rule I-3: nothing under the Orb above the reference's 19/255).
+    glow: [env * (0.03 * a.glow + 0.09 * glowBoost), spec.halo ? env * 0.035 * a.glow : 0],
     shimmer: spec.detail ? env * 0.3 * e : 0,
-    trail: spec.detail ? env * Math.min(1, Math.max(0, (a.flow + impulseFlow(m.impulses, t) - 1.3) / 2.5)) : 0,
+    // fine light trails only when the flow runs fast: added light, so they stay faint (at full strength they
+    // would smear and brighten the circuitry)
+    trail: spec.detail ? env * TRAIL_MAX * Math.min(1, Math.max(0, (a.flow + impulseFlow(m.impulses, t) - 1.3) / 2.5)) : 0,
     pulses,
     sparks: spec.particles > 0 ? env * Math.min(1.4, 0.75 * e + glowBoost * 0.3) : 0,
     octaves: spec.octaves,

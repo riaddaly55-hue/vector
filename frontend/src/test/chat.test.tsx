@@ -594,6 +594,18 @@ describe("HUD conversation", () => {
     expect(Sock.all.some((s) => s.url.endsWith("/api/v1/chat"))).toBe(false);
   });
 
+  it("returns to the minimal home screen on a typed “Vector, go home”", async () => {
+    backend({ ...emptyDb(), status: { ...status, chat_enabled: false } });
+    renderApp();
+    await screen.findByTestId("core-load");
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Vector, go home" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByRole("button", { name: "Open workspaces" })).toBeInTheDocument();
+    expect(screen.queryByTestId("core-load")).toBeNull();
+    expect(Sock.all.some((s) => s.url.endsWith("/api/v1/chat"))).toBe(false);
+  });
+
   it("restores saved messages after a browser reload", async () => {
     const db = emptyDb();
     db.conversations = [conv("c9", "Saved", 2)];

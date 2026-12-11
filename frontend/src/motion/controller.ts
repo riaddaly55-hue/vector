@@ -5,8 +5,10 @@
  * runs an animation system of its own. The Orb looks the same whatever the system does: only its movement,
  * light and response intensity change.
  *
- * Privacy: a wake from the voice path is accepted only while the microphone is on and visibly indicated
- * (`setMicIndicator`, owned by the future voice module). Nothing here ever asks for the microphone or camera.
+ * Privacy: a wake from the voice path, and live voice input, are accepted only while the microphone is on and
+ * visibly indicated (`setMicIndicator`, owned by the future voice module); camera activity only while the
+ * camera indicator is shown (`setCameraIndicator`). So the Orb can never react to a sensor the user cannot see
+ * is on. Nothing here ever asks for the microphone or camera.
  */
 import {
   adaptStart, adaptTier, approach, IDLE_ACTIVITY, idlePulseTimes, IMPULSE_LIFE, impulseFlow, initialAutoTier,
@@ -53,6 +55,7 @@ export interface MotionSnapshot {
   tier: QualityTier;
   setting: TierSetting;
   micIndicator: boolean;
+  cameraIndicator: boolean;
 }
 
 type Listener = (e: MotionEvent, s: MotionSnapshot) => void;
@@ -82,6 +85,7 @@ export class MotionController {
   private setting: TierSetting = "auto";
   private reducedPref = prefersReduced();
   private mic = false;
+  private cam = false;
   private viewState: View = "home";
   /** the wake sequence in progress: wake time and when its panels, contents and end arrive (ms, absolute) */
   private seq: { at: number; panels: number; members: number; end: number } | null = null;
@@ -131,6 +135,7 @@ export class MotionController {
       tier: this.tier,
       setting: this.setting,
       micIndicator: this.mic,
+      cameraIndicator: this.cam,
     };
   }
 
@@ -179,6 +184,12 @@ export class MotionController {
    */
   setMicIndicator(on: boolean) {
     this.mic = on;
+    if (!on && this.live.voice) this.emit({ type: "voice.input", active: false });
+  }
+
+  /** The perception module reports whether the camera is on and its indicator is shown (none does yet). */
+  setCameraIndicator(on: boolean) {
+    this.cam = on;
   }
 
   // ---- events -----------------------------------------------------------------------------------------
@@ -188,9 +199,13 @@ export class MotionController {
     return () => this.listeners.delete(fn);
   }
 
-  /** Reports an event. Returns false when it was refused (a voice wake without a visible microphone). */
+  /**
+   * Reports an event. Returns false when it was refused: a voice wake or live voice input without a visible
+   * microphone, or camera activity without a visible camera indicator.
+   */
   emit(e: MotionEvent, nowMs = now()): boolean {
-    if (e.type === "wake" && e.source === "voice" && !this.mic) return false;
+    if (!this.mic && ((e.type === "wake" && e.source === "voice") || (e.type === "voice.input" && e.active))) return false;
+    if (!this.cam && e.type === "camera" && e.active) return false;
     const t = this.motionTime(nowMs);
     const push = (kind: ImpulseKind, strength: number) => this.impulses.push({ kind, at: t, strength });
     switch (e.type) {
@@ -351,6 +366,7 @@ export class MotionController {
     this.reducedPref = prefersReduced();
     this.adapt = adaptStart(autoStart(), 0);
     this.mic = false;
+    this.cam = false;
     this.viewState = "home";
     this.seq = null;
     this.log.length = 0;

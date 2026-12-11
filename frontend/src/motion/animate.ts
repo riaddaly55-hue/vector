@@ -62,23 +62,24 @@ const live = new Set<Animation>();
 /** Animations started through `play` that have not finished or been cancelled. */
 export const liveAnimations = () => live.size;
 
+/** The delay and duration `play` really uses: reduced motion makes every change a short, prompt fade. */
+export function effectiveTiming(duration: number, delay: number): { duration: number; delay: number } {
+  return motion.reduced ? { duration: Math.min(duration, DURATION.fast), delay: Math.min(delay, DURATION.instant) } : { duration, delay };
+}
+
 /**
  * Plays keyframes on an element. Returns the Animation, or null when nothing needs to run (no Web
  * Animations support, or reduced motion removed every animated property).
  */
 export function play(el: Element | null | undefined, frames: Keyframe[], o: PlayOptions = {}): Animation | null {
   if (!el || !canAnimate(el)) return null;
-  const reduced = motion.reduced;
   let kf = frames;
-  let duration = o.duration ?? DURATION.base;
-  let delay = o.delay ?? 0;
-  if (reduced) {
+  if (motion.reduced) {
     if (o.reduced === "skip") return null;
     kf = reduceFrames(frames);
     if (!kf.length) return null;
-    duration = Math.min(duration, DURATION.fast);
-    delay = Math.min(delay, DURATION.instant);
   }
+  const { duration, delay } = effectiveTiming(o.duration ?? DURATION.base, o.delay ?? 0);
   const a = el.animate(kf, {
     duration,
     delay,

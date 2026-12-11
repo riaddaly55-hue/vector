@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useI18n } from "../../i18n/I18n";
+import { loopStarted, loopStopped } from "../../motion/frameStats";
 import type { MessageKey } from "../../i18n/messages";
 import { STILL_TIME } from "../../render/canonical";
 import type { CoreState } from "../../orb/states";
@@ -95,17 +96,34 @@ function Waveform({ state, accent }: { state: CoreState; accent: string }) {
       }
       raf = requestAnimationFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
-    const onVis = () => {
+    // The loop is counted by the motion system's leak check (frameStats): it runs only while the panel
+    // is mounted and the page is visible, so on the home screen and in a hidden tab the count drops.
+    let running = false;
+    const start = () => {
+      if (!running) {
+        running = true;
+        loopStarted();
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    const stop = () => {
       cancelAnimationFrame(raf);
+      if (running) {
+        running = false;
+        loopStopped();
+      }
+    };
+    start();
+    const onVis = () => {
+      stop();
       if (document.visibilityState === "visible") {
         t0 = performance.now() - 1;
-        raf = requestAnimationFrame(draw);
+        start();
       }
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {
-      cancelAnimationFrame(raf);
+      stop();
       document.removeEventListener("visibilitychange", onVis);
     };
   }, []);

@@ -35,8 +35,10 @@ const TARGETS: [string[], Target][] = [
   [["home", "الرئيسية", "الشاشة الرئيسية"], "home"],
 ];
 
-const OPEN = /^(?:open|show|show me|go to|switch to|launch|bring up|افتح|اعرض|اذهب إلى|اذهب الى|انتقل إلى|انتقل الى)\s+/u;
+// longer phrases first: "show me" must not stop at "show"
+const OPEN = /^(?:show me|open up|open|show|go to|switch to|launch|bring up|افتح|اعرض|اذهب إلى|اذهب الى|انتقل إلى|انتقل الى)\s+/u;
 const CLOSE = /^(?:close|close it|close this|close window|dismiss|أغلق|اغلق|أغلقها|اغلقها|أغلق النافذة)$/u;
+const HOME = /^(?:go home|go back home|back home|return home|home|sleep|ارجع للرئيسية|ارجع إلى الرئيسية|ارجع الى الرئيسية|عد إلى الرئيسية|عد الى الرئيسية|الرئيسية)$/u;
 const WAKE = /^(?:(?:hey|ok|okay)\s+)?(?:vector|v\.e\.c\.t\.o\.r\.?|فيكتور)\s*[,،:]?\s*/u;
 const FILLER = /^(?:the|my|ال)\s+/u;
 const SUFFIX = /\s+(?:workspace|screen|window|panel|page|tab|please)$/u;
@@ -46,6 +48,7 @@ export function parseCommand(text: string): NavCommand | null {
   let s = text.trim().toLowerCase().replace(/[.!؟?]+$/u, "").replace(/\s+/gu, " ");
   s = s.replace(WAKE, "");
   if (CLOSE.test(s)) return { kind: "close" };
+  if (HOME.test(s)) return { kind: "home" };
   const m = OPEN.exec(s);
   if (!m) return null;
   let rest = s.slice(m[0].length).replace(FILLER, "");

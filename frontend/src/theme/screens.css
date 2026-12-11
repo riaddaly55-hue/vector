@@ -8,8 +8,10 @@
  */
 
 /* ---------------------------------------------------------------- host */
-.vx-screen-layer {
-  position: absolute; inset: 0; z-index: 40;
+.vx-screen-layer { position: absolute; inset: 0; z-index: 40; }
+/* the scrim is its own layer, so it can fade in and out without fading the window it holds */
+.vx-screen-layer::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
   background: radial-gradient(75% 75% at 50% 50%, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.84));
 }
 .vx-screen-pos { position: absolute; left: 800px; }

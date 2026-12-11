@@ -8,7 +8,7 @@
 //                command    workspaces -> "Vector, open Research" typed in the command bar -> Esc
 //                drawer     workspaces -> the System details dialog opens and closes
 //                press      a dock button pressed and released (press compression, spring release)
-//                nav        Research open -> Agents chosen on the rail (active selection moves)
+//                nav        rail: Research, Esc back to the dashboard, then Agents (the active light travels)
 //                states     the Orb through the Core states (idle, thinking, responding, alert, error)
 //                timing     real time, no fake clock: frame intervals of the Orb at rest and during a wake
 //     --fps 30              capture rate (default 30; idle 15)
@@ -58,7 +58,7 @@ const routes = Object.fromEntries(Object.entries(fixture.routes).map(([k, v]) =>
 
 // Interface elements whose visibility is followed frame by frame (abrupt-change and exit checks).
 const TRACK = {
-  homeClock: ".vx-home [data-testid=home-clock]",
+  homeClock: ".vx-home .vx-home-time",
   top: ".vx-top",
   rail: ".vx-rail",
   system: "[data-testid=system-panel]",
@@ -70,10 +70,13 @@ const TRACK = {
   command: ".vx-command",
   dock: ".vx-dock",
   window: ".vx-win",
-  screenLayer: ".vx-screen-layer",
+  screenLayer: ".vx-screen-layer::before",
   drawer: ".vx-drawer",
+  drawerScrim: ".vx-drawer-backdrop::before",
   dockActive: ".vx-dock button[aria-current=page]",
   railActive: ".vx-rail-item[aria-current=page]",
+  railGlide: ".vx-rail .vx-glide",
+  dockGlide: ".vx-dock .vx-glide",
   pressed: ".vx-dock button:nth-of-type(2)",
 };
 
@@ -89,20 +92,24 @@ const server = http.createServer((req, res) => {
 /** Per-frame state from the page: Orb, controller, animations, tracked elements. */
 const probe = (track) => {
   const m = window.__vxMotion;
-  const eff = (el) => {
+  const eff = (el, pseudo) => {
     if (!el || !el.isConnected) return null;
-    let o = 1;
+    let o = pseudo ? Number(getComputedStyle(el, pseudo).opacity) : 1;
     for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
       const cs = getComputedStyle(e);
       if (cs.display === "none" || cs.visibility === "hidden") return 0;
       o *= Number(cs.opacity);
     }
-    const cs = getComputedStyle(el);
+    const cs = getComputedStyle(el, pseudo);
     const r = el.getBoundingClientRect();
     return { opacity: Math.round(o * 1000) / 1000, translate: cs.translate, scale: cs.scale, rotate: cs.rotate, clip: cs.clipPath, filter: cs.filter, box: [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 10) / 10) };
   };
   const els = {};
-  for (const [k, sel] of Object.entries(track)) els[k] = eff(document.querySelector(sel));
+  for (const [k, sel] of Object.entries(track)) {
+    // "selector::before" follows a pseudo-element layer (the scrims)
+    const [base, pseudo] = sel.split(/(?=::before$)/);
+    els[k] = eff(document.querySelector(base), pseudo);
+  }
   return {
     now: performance.now(),
     orb: m.orb(),
@@ -111,6 +118,16 @@ const probe = (track) => {
     live: m.live(),
     loops: m.loops(),
     tracked: m.tracked ? m.tracked() : null,
+    gum: window.__vxGum ?? null,
+    // the few animations still running, named (for the leak check at the end of a sequence)
+    running:
+      typeof document.getAnimations === "function" && document.getAnimations().length <= 4
+        ? document.getAnimations().map((a) => {
+            const t = a.effect?.target;
+            const timing = a.effect?.getComputedTiming?.() ?? {};
+            return { name: a.animationName ?? a.constructor.name, target: t ? `${t.tagName.toLowerCase()}.${String(t.getAttribute("class") ?? "").split(" ")[0]}${a.effect.pseudoElement ?? ""}` : null, state: a.playState, end: timing.endTime, iterations: timing.iterations };
+          })
+        : null,
     view: document.querySelector(".vx-viewport")?.getAttribute("data-view") ?? null,
     els,
   };
@@ -139,6 +156,16 @@ const probe = (track) => {
   await context.addInitScript(([lang, tier]) => {
     localStorage.setItem("vector.lang", lang);
     localStorage.setItem("vector.coreTier", tier);
+    // Counts camera/microphone requests: no motion sequence may ever make one (privacy rule).
+    window.__vxGum = 0;
+    const md = navigator.mediaDevices;
+    if (md && typeof md.getUserMedia === "function") {
+      const real = md.getUserMedia.bind(md);
+      md.getUserMedia = (c) => {
+        window.__vxGum += 1;
+        return real(c);
+      };
+    }
   }, [LANG, TIER]);
   await context.route("**/api/v1/**", async (route) => {
     const p = new URL(route.request().url()).pathname.replace(/^\/api\/v1/, "");
@@ -165,6 +192,7 @@ const probe = (track) => {
   const step = 1000 / FPS;
   const shot = async (label) => {
     const file = path.join(outDir, `f${String(n).padStart(4, "0")}.png`);
+    if (fake) await page.evaluate(() => window.__vxMotion.sync?.());
     await page.screenshot({ path: file });
     const meta = await page.evaluate(probe, TRACK);
     frames.push({ i: n, file: path.basename(file), label, ...meta });
@@ -220,7 +248,7 @@ const probe = (track) => {
     case "workspace":
       await openWorkspaces();
       await shot("dashboard");
-      await page.click(".vx-rail-item:nth-child(2)");
+      await page.click(".vx-rail-item:nth-of-type(2)");
       await record(1500, "open");
       await page.keyboard.press("Escape");
       await record(1000, "close");
@@ -253,16 +281,22 @@ const probe = (track) => {
       await page.mouse.down();
       await record(300, "down");
       await page.mouse.up();
-      await record(700, "up");
+      // the release springs back, and the workspace it opens enters: record until both have settled
+      await record(1500, "up");
       break;
     }
     case "nav":
+      // the rail's active light travels to each new selection (an open window covers the rail, so the
+      // selection changes from the dashboard, as a user does it)
       await openWorkspaces();
-      await page.click(".vx-rail-item:nth-child(2)");
-      await settle(1800);
-      await shot("research");
-      await page.click(".vx-rail-item:nth-child(3)");
-      await record(1200, "agents");
+      await shot("dashboard");
+      await page.click(".vx-rail-item:nth-of-type(2)");
+      await record(900, "research");
+      await page.keyboard.press("Escape");
+      await record(900, "dashboard");
+      await page.click(".vx-rail-item:nth-of-type(3)");
+      // the window's frame finishes drawing at about 940 ms; record past it so the end state is settled
+      await record(1300, "agents");
       break;
     case "timing": {
       // Real time: the Orb at rest, then a wake sequence, measured from requestAnimationFrame in the page.

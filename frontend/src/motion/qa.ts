@@ -43,7 +43,10 @@ export function installMotionQA() {
       a.pause();
       tracked.set(a, performance.now());
     });
-    const step = () => {
+    // Adopts the animations that started since the last frame (CSS animations too) and moves every one to
+    // the page clock. The capture harness also calls it right before each screenshot, so an animation that
+    // started after the last frame is shown at its start, not wherever real time has carried it.
+    const sync = () => {
       const now = performance.now();
       if (typeof document.getAnimations === "function") {
         for (const a of document.getAnimations()) {
@@ -67,6 +70,10 @@ export function installMotionQA() {
           a.currentTime = t;
         }
       }
+    };
+    api.sync = sync;
+    const step = () => {
+      sync();
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);

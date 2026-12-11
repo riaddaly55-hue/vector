@@ -272,6 +272,11 @@ void main() {
   vec2 rd = vec2(ca * dd.x + sa * dd.y, -sa * dd.x + ca * dd.y);
   vec2 src = pc + (rd - dd);
   vec4 art = uSharp > 0.5 ? sharp(src) : texture2D(uSrc, src / uSrcSize);
+  float L = lum(art.rgb);
+  // the moving light lives on lit circuitry: the art's faint fringe (outside the rim, below the Orb
+  // included) and the dark gaps between circuits keep their own light, so the light field, the streams,
+  // the pulse fronts and the trails never lift them (identity rule I-3: nothing under the Orb above 19/255)
+  float lit = smoothstep(0.03, 0.15, L);
 
   vec2 vel = flowAt(d, r);
   float m = uField.x * field(d, vel, 4.0, uOffLow);
@@ -294,9 +299,10 @@ void main() {
     lanes = fade * st;
     laneMean = fade * (wc + wm + ws) * 0.125;
   }
-  float g = mix(uGain.x, uGain.y, smoothstep(0.25, 0.7, r)) * (1.0 + m) * (1.0 - laneMean);
+  lanes *= lit;
+  float g = mix(uGain.x, uGain.y, smoothstep(0.25, 0.7, r)) * (1.0 + m * lit) * (1.0 - laneMean * lit);
   float ps = pulse(r, uPulse0) + pulse(r, uPulse1) + pulse(r, uPulse2);
-  g += ps;
+  g += ps * lit;
 
   vec3 gs = texture2D(uGlowS, pc * uGlowSUV).rgb;
   if (uShimmer > 0.0) {
@@ -310,7 +316,6 @@ void main() {
 
   // brighter or dimmer, never another hue: the pixel's own colour is scaled. Above 1 the gain rolls off
   // towards full brightness, so near-white circuitry keeps its gradations instead of clipping flat.
-  float L = lum(art.rgb);
   float Lg = g <= 1.0 ? L * g : L * g / (1.0 + (g - 1.0) * L);
   vec3 col = L > 0.0 ? art.rgb * (Lg / L) : vec3(0.0);
   // the streams are light added in the art's own colour, so they exist only where there is circuitry; a
@@ -321,18 +326,21 @@ void main() {
 
   if (uTrail > 0.0) {
     // light trails: highlights upstream along the flow, fading
-    vec2 dir = normalize(vel + vec2(1e-6)) * uR * (0.01 + 0.018 * uTrail);
+    // fine: three short steps (at most about 2 % of R in all), on lit circuitry only (the lit weight), so a
+    // trail never draws light the Orb does not have. (lit is a weight rather than a branch: the texture
+    // reads stay in uniform control flow on every GPU.)
+    vec2 dir = normalize(vel + vec2(1e-6)) * uR * (0.004 + 0.016 * uTrail);
     vec3 tr = vec3(0.0);
     for (int k = 1; k <= 3; k++) {
       vec4 s = texture2D(uSrc, (src - dir * float(k)) / uSrcSize);
       tr += s.rgb * max(0.0, lum(s.rgb) - 0.55) * (0.6 / float(k));
     }
-    col += tr * uTrail;
+    col += tr * uTrail * lit;
   }
 
   // bloom follows the energy: a faint rest level, the travelling pulse fronts, and the impulses (uGlow.x
   // rises with them on the CPU). It never washes over the whole Orb, so the gaps between circuits stay dark.
-  col += gs * (uGlow.x + 0.45 * ps);
+  col += gs * (uGlow.x + 0.15 * ps);
   // the wide halo stays at the rim, outside the circuitry
   if (uGlow.y > 0.0) col += texture2D(uGlowL, pc * uGlowLUV).rgb * uGlow.y * smoothstep(0.72, 1.0, r);
   col = min(col, vec3(1.0));
@@ -355,7 +363,8 @@ void main() {
   float age = uTime / life + aSeed.z;
   float cycle = mod(floor(age), 997.0);
   float f = fract(age);
-  float r0 = 0.16 + 0.82 * sqrt(h(aSeed.x * 91.7 + cycle * 7.13));
+  // inside the circuitry: no spark ever drifts past the Orb's own edge
+  float r0 = 0.16 + 0.74 * sqrt(h(aSeed.x * 91.7 + cycle * 7.13));
   float th0 = 6.2831853 * h(aSeed.y * 57.3 + cycle * 3.71);
   float om = mix(0.05, -0.08, smoothstep(0.25, 0.7, r0));
   float th = th0 + om * uFlow * 1.4;
@@ -379,7 +388,7 @@ void main() {
   vec2 pc = vec2(gl_FragCoord.x, uCanvasH - gl_FragCoord.y) - uRegion;
   vec3 g = texture2D(uGlowS, pc * uGlowSUV).rgb;
   float l = max(g.r, max(g.g, g.b));
-  float gate = smoothstep(0.05, 0.3, l);
+  float gate = smoothstep(0.12, 0.35, l);
   vec2 q = gl_PointCoord * 2.0 - 1.0;
   float disc = exp(-4.0 * dot(q, q)) * step(dot(q, q), 1.0);
   vec3 hot = mix(g / max(l, 0.001), vec3(1.0, 0.93, 0.78), 0.45);

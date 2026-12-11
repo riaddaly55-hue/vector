@@ -15,7 +15,7 @@
  * and hold their last frame until the view unmounts. Everything moves with opacity, translation, scale,
  * clipping and light; nothing appears or vanishes in a single frame.
  */
-import { cancelAll, play, settled } from "./animate";
+import { cancelAll, effectiveTiming, play, settled } from "./animate";
 import { DISTANCE, DURATION, EASE, SCALE, STAGGER, STAGGER_CAP } from "./tokens";
 
 const GROUP_ROLES = new Set(["panel", "window"]);
@@ -111,49 +111,67 @@ const pathLength = (el: Element): number => {
   }
 };
 
-/** Keyframes of one element entering. */
-function enterFrames(el: Element, role: string, rtl: boolean): { frames: Keyframe[]; duration: number; easing: string } | null {
+interface Spec {
+  frames: Keyframe[];
+  duration: number;
+  easing: string;
+}
+
+/**
+ * Keyframes of one element entering. A panel or window enters as two animations on different properties:
+ * its travel (translation, scale) arrives quickly and settles gently, while its light (opacity and the clip
+ * that unfolds it) rises over the whole reveal with a softer curve, so it never pops in within a frame or two.
+ */
+function enterFrames(el: Element, role: string, rtl: boolean): Spec[] {
   switch (role) {
     case "panel":
     case "window": {
-      const dir = dirOf(el, role === "window" ? "none" : "start");
-      const d = role === "window" ? DISTANCE.near : DISTANCE.base;
-      return {
-        frames: [
-          { opacity: 0, translate: offset(dir, d, rtl), scale: role === "window" ? `${SCALE.enter}` : "0.985", clipPath: role === "window" ? "inset(46% 0 46% 0)" : "inset(0 0 100% 0)" },
-          { opacity: 1, offset: 0.55, clipPath: "inset(0 0 0 0)" },
-          { opacity: 1, translate: "0 0", scale: "1", clipPath: "inset(0 0 0 0)" },
-        ],
-        duration: role === "window" ? DURATION.deliberate : DURATION.slow + 80,
-        easing: EASE.enter,
-      };
+      const win = role === "window";
+      const dir = dirOf(el, win ? "none" : "start");
+      return [
+        {
+          frames: [{ translate: offset(dir, win ? DISTANCE.near : DISTANCE.base, rtl), scale: win ? `${SCALE.enter}` : "0.985" }, { translate: "0 0", scale: "1" }],
+          duration: win ? DURATION.deliberate : DURATION.slow + 80,
+          easing: EASE.enter,
+        },
+        {
+          frames: [
+            { opacity: 0, clipPath: win ? "inset(46% 0 46% 0)" : "inset(0 0 100% 0)" },
+            { opacity: 1, clipPath: "inset(0 0 0 0)" },
+          ],
+          duration: DURATION.slow,
+          easing: EASE.standard,
+        },
+      ];
     }
     case "item":
     case "text": {
       const dir = dirOf(el, "bottom");
-      return { frames: [{ opacity: 0, translate: offset(dir, DISTANCE.near, rtl) }, { opacity: 1, translate: "0 0" }], duration: DURATION.base, easing: EASE.enter };
+      return [{ frames: [{ opacity: 0, translate: offset(dir, DISTANCE.near, rtl) }, { opacity: 1, translate: "0 0" }], duration: DURATION.base, easing: EASE.enter }];
     }
     case "icon":
-      return { frames: [{ opacity: 0, scale: "0.72", rotate: "-14deg" }, { opacity: 1, scale: "1", rotate: "0deg" }], duration: DURATION.slow, easing: EASE.spring };
+      return [{ frames: [{ opacity: 0, scale: "0.72", rotate: "-14deg" }, { opacity: 1, scale: "1", rotate: "0deg" }], duration: DURATION.slow, easing: EASE.spring }];
     case "bar":
-      return { frames: [{ opacity: 0, scale: "1 0", transformOrigin: "50% 100%" }, { opacity: 1, scale: "1 1", transformOrigin: "50% 100%" }], duration: DURATION.slow, easing: EASE.enter };
+      return [{ frames: [{ opacity: 0, scale: "1 0", transformOrigin: "50% 100%" }, { opacity: 1, scale: "1 1", transformOrigin: "50% 100%" }], duration: DURATION.slow, easing: EASE.enter }];
     case "node":
-      return { frames: [{ opacity: 0, scale: "0", transformBox: "fill-box", transformOrigin: "50% 50%" }, { opacity: 1, scale: "1", transformBox: "fill-box", transformOrigin: "50% 50%" }], duration: DURATION.slow, easing: EASE.spring };
+      return [{ frames: [{ opacity: 0, scale: "0", transformBox: "fill-box", transformOrigin: "50% 50%" }, { opacity: 1, scale: "1", transformBox: "fill-box", transformOrigin: "50% 50%" }], duration: DURATION.slow, easing: EASE.spring }];
     case "edge":
     case "line": {
       const L = pathLength(el);
-      if (!L) return { frames: [{ opacity: 0 }, { opacity: 1 }], duration: DURATION.slow, easing: EASE.enter };
-      return {
-        frames: [
-          { strokeDasharray: `${L} ${L}`, strokeDashoffset: `${L}`, opacity: 0.2 },
-          { strokeDasharray: `${L} ${L}`, strokeDashoffset: "0", opacity: 1 },
-        ],
-        duration: role === "edge" ? DURATION.deliberate : DURATION.slow,
-        easing: EASE.standard,
-      };
+      if (!L) return [{ frames: [{ opacity: 0 }, { opacity: 1 }], duration: DURATION.slow, easing: EASE.enter }];
+      return [
+        {
+          frames: [
+            { strokeDasharray: `${L} ${L}`, strokeDashoffset: `${L}`, opacity: 0.2 },
+            { strokeDasharray: `${L} ${L}`, strokeDashoffset: "0", opacity: 1 },
+          ],
+          duration: role === "edge" ? DURATION.deliberate : DURATION.slow,
+          easing: EASE.standard,
+        },
+      ];
     }
     default:
-      return null;
+      return [];
   }
 }
 
@@ -189,32 +207,35 @@ export function reveal(root: Element | null | undefined, o: ChoreoOptions = {}):
   const stagger = o.stagger ?? STAGGER.loose;
   const base = o.delay ?? 0;
   const { groups, members, slot } = collect(root, o.self ?? false);
+  // the timeline as it really plays (reduced motion shortens it; nothing plays where nothing can animate)
   let end = 0;
-  let firstMember = Infinity;
-  const run = (el: Element, delay: number) => {
-    const spec = enterFrames(el, el.getAttribute("data-motion") ?? "", rtl);
-    if (!spec) return;
-    const a = play(el, spec.frames, { duration: spec.duration, delay, easing: spec.easing });
-    if (a) out.push(a);
-    end = Math.max(end, delay + spec.duration);
+  let groupsAt = Infinity;
+  let membersAt = Infinity;
+  const run = (el: Element, delay: number, group: boolean) => {
+    for (const spec of enterFrames(el, el.getAttribute("data-motion") ?? "", rtl)) {
+      const a = play(el, spec.frames, { duration: spec.duration, delay, easing: spec.easing });
+      if (!a) continue;
+      out.push(a);
+      const t = effectiveTiming(spec.duration, delay);
+      end = Math.max(end, t.delay + t.duration);
+      if (group) groupsAt = Math.min(groupsAt, t.delay);
+      else membersAt = Math.min(membersAt, t.delay);
+    }
   };
   groups.forEach((g) => {
     const gd = base + Math.min(slot.get(g) ?? 0, STAGGER_CAP) * stagger;
-    run(g, gd);
+    run(g, gd, true);
     lightUp(g, gd, out);
     // the contents follow once the frame is mostly open
-    const inside = members.get(g) ?? [];
-    if (inside.length) firstMember = Math.min(firstMember, gd + 140);
-    inside.forEach((m, j) => run(m, gd + 140 + Math.min(j, STAGGER_CAP) * STAGGER.tight));
+    (members.get(g) ?? []).forEach((m, j) => run(m, gd + 140 + Math.min(j, STAGGER_CAP) * STAGGER.tight, false));
   });
   // marked elements outside any group (the top bar's icons, the dock's items) after their own order
   (members.get(null) ?? [])
     .map((el, i) => ({ el, k: orderOf(el, i) }))
     .sort((a, b) => a.k - b.k)
-    .forEach(({ el }, i) => run(el, base + 80 + Math.min(i, STAGGER_CAP * 2) * STAGGER.tight));
-  if ((members.get(null) ?? []).length) firstMember = Math.min(firstMember, base + 80);
-  const groupsAt = groups.length ? base : firstMember === Infinity ? base : firstMember;
-  return choreography(out, end, groupsAt, firstMember === Infinity ? groupsAt : firstMember);
+    .forEach(({ el }, i) => run(el, base + 80 + Math.min(i, STAGGER_CAP * 2) * STAGGER.tight, false));
+  if (groupsAt === Infinity) groupsAt = membersAt === Infinity ? 0 : membersAt;
+  return choreography(out, end, groupsAt, membersAt === Infinity ? groupsAt : membersAt);
 }
 
 /** Plays the exit of everything marked under `root`, in reverse order; the last frame holds. */
