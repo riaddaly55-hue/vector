@@ -1,7 +1,8 @@
 # Phase C Day 2 verification: the motion and interaction engine
 
 **Base:** `327fa01` (Phase C Day 1.1 with its CI results). **Commits:** `cbd4145`, `235aeb9`, `7c1f4d1`,
-`71cd2a0`, `57cec66`, and the commit that adds this document.
+`71cd2a0`, `57cec66`, `d91c111` (this document and the gate tools), and the commit that records its CI
+results.
 
 **Request:** the owner's "complete motion & interaction engine", received after Day 1.1. The goal is a
 cinematic, refined motion system that makes the whole system feel alive. It names ten areas:
@@ -450,7 +451,7 @@ No test was removed, skipped or loosened. The count went from 95 on Day 1.1 to 1
 | C-4 | `pytest` | **1021 passed**, 1 warning, 273.55 s, the same count as Day 1.1. The backend changed only in its registry YAML. |
 | C-5 | `pnpm typecheck`, `pnpm test`, `pnpm build` | Pass: 7 files, 128 tests; the bundle above. The build is byte-identical to the one every capture in this document used (`index-D8mGND5g.js`, `index-CaE4BZG_.css`). |
 | C-6 | `python3 scripts/scan_secrets.py`; no weights; no binaries | 672 files (every staged file), 0 findings. No image, video, audio or weight file was added since `327fa01`. The largest new file is this document (33 kB). |
-| C-7 | GitHub Actions on the pushed commit | Recorded after the push |
+| C-7 | GitHub Actions on the pushed commit | Run 48757135051 on `d91c111`: all 5 jobs passed. They are Backend (Python 3.12), Backend (Python 3.13), Backend scientific extras, simulation and engineering (Python 3.12), Frontend, and Security. The Frontend job ran 7 files and 128 tests. The base backend jobs ran 914 passed and 107 skipped (the scientific extras run in their own job), with 85 % coverage including branches: the same figures as Day 1.1's CI. |
 | B-0 | `brand.test.ts` | Pass |
 | B-1 | `brand_qa.sh` | Pass: 0 off-brand pixels in 44 views |
 | B-3 | `brand_qa.sh` | Pass: 13 / 13, against Day 1.1's baselines |
