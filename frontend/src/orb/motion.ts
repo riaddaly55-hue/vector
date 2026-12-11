@@ -1,51 +1,69 @@
 /**
  * The Orb's motion model (docs/design/vector-motion-system.md §3; reference: docs/orb-identity-and-motion-spec.md
- * §5, measured on `orb-motion-reference-416x368.mp4`). Pure functions: given the motion time, the integrated
- * flow phases, the smoothed activity and the active impulses, they return the parameters the renderer's
- * motion shader reads. Nothing here touches the DOM, so every rule is unit-tested.
+ * §5-6, measured on `orb-motion-reference-416x368.mp4`). Pure functions: given the motion time, the cycle's
+ * integrated phase, the smoothed activity and the active impulses, they return the parameters that the
+ * renderer's motion shader reads. Nothing here touches the DOM, so every rule is unit-tested.
  *
- * What moves, and what never does:
- * - Light flows through the fixed circuitry: a smooth, hue-preserving brightness field advected along the
- *   reference flow (counter-clockwise shell, slower clockwise core, the measured downward-right drift), plus
- *   breathing, radial energy pulses from the core, filament shimmer, particles and glow. All of it multiplies
- *   or adds the art's own colours, so black stays black and no colour is introduced.
- * - Structure moves only by small bounded rotations of its own bands (shell, middle, core) about the Orb's
- *   centre, never by scaling, warping or translation, so the shape, silhouette and proportions hold.
- * - Every term is multiplied by an envelope that is exactly 0 at motion phase 0: the first frame, the QA
- *   still `?still=0`, reduced motion and the static tier are the official art, pixel for pixel.
+ * What moves, and how (the fields themselves are in ./fields.ts):
+ * - The art's own structures move, by the displacement fields measured on the clip. The inner body (core,
+ *   filaments, internal circles) drifts right and swirls clockwise; the shell (middle rings, outer ribs)
+ *   sweeps counter-clockwise on the left limb, faster towards the rim. An image-derived layer map
+ *   (ORB_LAYER_MAP) blends the two fields into one continuous warp, so layers never tear apart and nothing
+ *   new is drawn.
+ * - Idle is a cycle of the clip's length, 2.34 s: the exact art for one clip frame (the dwell), then the
+ *   clip's phases A to C as one forward stroke (1.62 s, with its measured slowdown and re-acceleration), then
+ *   a return to the exact art (0.66 s). Nothing accumulates from one cycle to the next. The states change how
+ *   fast the cycle's clock runs, never how far anything moves.
+ * - The burst is the clip's phase D: the shell whips counter-clockwise with motion blur while the whole Orb
+ *   grows by 8.8 % and comes back; then everything returns to exactly 0. While it plays, the idle cycle's
+ *   clock holds, so a burst has the same shape whatever the cycle was doing.
+ * - Light: the clip's own luminous breathing through the stroke, a faint glow, pulse fronts of light along
+ *   the circuitry, and a twinkle of the art's own particles. All of it scales the art's own colours, so
+ *   black stays black and no colour is introduced. Every light term is 0 in the dwell.
+ * - Whenever every term is exactly 0 (the dwell of each cycle without an impulse, the first frame, the QA
+ *   still `?still=0`, reduced motion and the static tier) the parameters are IDENTITY_UNIFORMS and the
+ *   renderer draws the official art, pixel for pixel.
  */
+import {
+  BURST_GROWTH, BURST_LIGHT, CLIP_CORE_VALUE, CLIP_FPS, CLIP_SHELL_PROFILE, CLIP_SHELL_VALUE, INNER_PROFILE, SHELL_DIP,
+} from "./fields";
 import type { CoreState } from "./states";
 
 /** Quality tiers (Settings > Appearance > Core style; "auto" adapts at run time). */
 export type QualityTier = "ultra" | "balanced" | "low" | "static";
 
 export interface TierSpec {
-  /** frames per second the loop aims for (0 = no loop: one frame at phase 0) */
+  /** frames per second the loop aims for (0 = no loop: the exact art) */
   fps: number;
-  /** spark particles drawn over the Orb */
-  particles: number;
-  /** octaves of the light-flow field (1 or 2) */
-  octaves: 1 | 2;
-  /** filament shimmer and light trails */
-  detail: boolean;
+  /** Catmull-Rom resampling of the art, which keeps the fine circuitry crisp (false: one bilinear tap) */
+  sharp: boolean;
+  /** taps of the burst's motion blur (1 = none) */
+  blur: number;
+  /**
+   * reads of the motion field that invert the warp: 4 put every pixel within 0.15 px of its exact source at
+   * the end of the stroke (the farthest point), 3 within 0.42 px
+   */
+  iterations: number;
+  /** the art's own particles twinkle */
+  twinkle: boolean;
   /** the wide outer glow (the small inner glow is kept on every animated tier) */
   halo: boolean;
 }
 
 export const TIERS: Record<QualityTier, TierSpec> = {
-  ultra: { fps: 60, particles: 72, octaves: 2, detail: true, halo: true },
-  balanced: { fps: 30, particles: 40, octaves: 2, detail: true, halo: true },
-  low: { fps: 30, particles: 12, octaves: 1, detail: false, halo: false },
-  static: { fps: 0, particles: 0, octaves: 1, detail: false, halo: false },
+  ultra: { fps: 60, sharp: true, blur: 5, iterations: 4, twinkle: true, halo: true },
+  balanced: { fps: 30, sharp: true, blur: 3, iterations: 3, twinkle: true, halo: true },
+  low: { fps: 30, sharp: false, blur: 1, iterations: 3, twinkle: false, halo: false },
+  static: { fps: 0, sharp: false, blur: 1, iterations: 0, twinkle: false, halo: false },
 };
 
 /** Activity multipliers, smoothed by the controller toward the target of the current state. */
 export interface Activity {
-  /** light-flow speed (1 = the reference clip's phase A) */
+  /** speed of the cycle's clock (1 = the reference clip); the distance anything moves never changes */
   flow: number;
-  /** core swirl and heartbeat */
+  /** core emphasis: the core brightens by 2 % per unit above 1 */
   core: number;
-  /** amplitude of the light field, breathing and shimmer */
+  /** depth of the luminous breathing and of the particles' twinkle */
   energy: number;
   /** brightness offset added to 1 (-0.1 = 10 % dimmer) */
   gain: number;
@@ -92,6 +110,122 @@ export function approach(a: Activity, b: Activity, dt: number, tau = 0.6): Activ
   };
 }
 
+const DEG = Math.PI / 180;
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+const smooth = (e0: number, e1: number, x: number) => {
+  const t = clamp01((x - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+};
+/** Piecewise-linear interpolation through (xs, ys), constant beyond the ends. */
+function interp(xs: readonly number[], ys: readonly number[], x: number): number {
+  if (x <= xs[0]!) return ys[0]!;
+  for (let i = 1; i < xs.length; i++) {
+    if (x <= xs[i]!) {
+      const x0 = xs[i - 1]!;
+      return ys[i - 1]! + ((ys[i]! - ys[i - 1]!) * (x - x0)) / (xs[i]! - x0);
+    }
+  }
+  return ys[ys.length - 1]!;
+}
+/** 1-2-1 smoothing that keeps the end values. */
+function smooth3(a: readonly number[]): number[] {
+  return a.map((v, i) => (i === 0 || i === a.length - 1 ? v : (a[i - 1]! + 2 * v + a[i + 1]!) / 4));
+}
+
+// ---- the idle cycle -------------------------------------------------------------------------------------
+
+/** The idle cycle, s: the clip's length, split into the dwell (exact art), the forward stroke and the return. */
+export const CYCLE = { period: 2.34, dwell: 0.06, stroke: 1.62, ease: 0.1, light: 0.3 } as const;
+/** Time of the return to the exact art, s. */
+export const RETURN_S = CYCLE.period - CYCLE.dwell - CYCLE.stroke;
+
+/** Ease of the stroke's speed at both ends, so the motion starts and stops without a jolt. */
+const strokeEase = (x: number) => smooth(0, 1, Math.min(x, CYCLE.stroke - x) / CYCLE.ease);
+
+/**
+ * Knots of the shell's speed through the stroke: the clip's profile (frames 3-29), smoothed, normalised to
+ * the phase-A mean and with SHELL_DIP of the phase-B slowdown. The flow between clip frames k-1 and k sits at
+ * stroke time (k - 2.5) / fps, the stroke starting at clip frame 2.
+ */
+function shellKnots(): { t: number[]; v: number[] } {
+  const s = smooth3(CLIP_SHELL_PROFILE);
+  const meanA = s.slice(0, 12).reduce((a, b) => a + b, 0) / 12;
+  const v = s.map((x) => 1 - (1 - x / meanA) * SHELL_DIP);
+  const t = v.map((_, i) => (i + 3 - 2.5) / CLIP_FPS);
+  return { t: [0, ...t, CYCLE.stroke], v: [v[0]!, ...v, v[v.length - 1]!] };
+}
+
+const STEP = 0.001;
+/** Displacement of a stroke (s at phase-A speed) every STEP s: the integral of its eased speed profile. */
+function strokeTable(t: readonly number[], v: readonly number[]): Float64Array {
+  const n = Math.round(CYCLE.stroke / STEP);
+  const out = new Float64Array(n + 1);
+  let prev = interp(t, v, 0) * strokeEase(0);
+  for (let i = 1; i <= n; i++) {
+    const x = i * STEP;
+    const cur = interp(t, v, x) * strokeEase(x);
+    out[i] = out[i - 1]! + ((prev + cur) / 2) * STEP;
+    prev = cur;
+  }
+  return out;
+}
+
+const SHELL_KNOTS = shellKnots();
+const SHELL_STROKE = strokeTable(SHELL_KNOTS.t, SHELL_KNOTS.v);
+const INNER_STROKE = strokeTable(INNER_PROFILE.t, INNER_PROFILE.v);
+/** Largest displacement of each stroke, s at phase-A speed (reached at the end of the forward stroke). */
+export const STROKE_MAX = { shell: SHELL_STROKE[SHELL_STROKE.length - 1]!, inner: INNER_STROKE[INNER_STROKE.length - 1]! };
+
+function lookup(table: Float64Array, x: number): number {
+  const f = clamp01(x / CYCLE.stroke) * (table.length - 1);
+  const i = Math.min(table.length - 2, Math.floor(f));
+  return table[i]! + (table[i + 1]! - table[i]!) * (f - i);
+}
+
+/**
+ * Where the strokes are at cycle time tau (s, in [0, period)): the displacement of the shell and inner fields,
+ * in seconds of phase-A motion. 0 in the dwell and at the cycle's end, so every cycle starts from the art.
+ */
+export function cycleMotion(tau: number): { shell: number; inner: number } {
+  if (tau < CYCLE.dwell) return { shell: 0, inner: 0 };
+  const ts = tau - CYCLE.dwell;
+  if (ts <= CYCLE.stroke) return { shell: lookup(SHELL_STROKE, ts), inner: lookup(INNER_STROKE, ts) };
+  const k = (1 + Math.cos(Math.PI * clamp01((ts - CYCLE.stroke) / RETURN_S))) / 2;
+  return { shell: STROKE_MAX.shell * k, inner: STROKE_MAX.inner * k };
+}
+
+/**
+ * The clip's luminous breathing at cycle time tau: core and shell brightness through the stroke (frame k
+ * shown at stroke time (k - 2) / fps), eased back to 1 in the return; exactly 1 in the dwell.
+ */
+export function lightAt(tau: number): [number, number] {
+  if (tau < CYCLE.dwell) return [1, 1];
+  const ts = tau - CYCLE.dwell;
+  const t = CLIP_CORE_VALUE.map((_, i) => (i + 3 - 2) / CLIP_FPS);
+  const c = smooth3(CLIP_CORE_VALUE);
+  const s = smooth3(CLIP_SHELL_VALUE);
+  const tt = [0, ...t, CYCLE.stroke];
+  const cc = [1, ...c, c[c.length - 1]!];
+  const ss = [1, ...s, s[s.length - 1]!];
+  if (ts <= CYCLE.stroke) return [interp(tt, cc, ts), interp(tt, ss, ts)];
+  const k = (1 + Math.cos(Math.PI * clamp01((ts - CYCLE.stroke) / RETURN_S))) / 2;
+  return [1 + (cc[cc.length - 1]! - 1) * k, 1 + (ss[ss.length - 1]! - 1) * k];
+}
+
+/** Envelope of the cycle's light (state gain, glow, twinkle): 0 in the dwell, eased in and out over 0.3 s. */
+export function cycleEnvelope(tau: number): number {
+  if (tau < CYCLE.dwell) return 0;
+  return smooth(CYCLE.dwell, CYCLE.dwell + CYCLE.light, tau) * (1 - smooth(CYCLE.period - CYCLE.light, CYCLE.period, tau));
+}
+
+/** Cycle time (s) and cycle number of an integrated phase (cycles). */
+export function cycleTime(phase: number): { tau: number; n: number } {
+  const n = Math.floor(phase);
+  return { tau: Math.min(CYCLE.period, Math.max(0, (phase - n) * CYCLE.period)), n };
+}
+
+// ---- impulses -----------------------------------------------------------------------------------------
+
 /** One-off events the Orb answers. */
 export type ImpulseKind = "wake" | "burst" | "pulse" | "dim";
 
@@ -103,38 +237,125 @@ export interface Impulse {
   strength: number;
 }
 
-/** How long each impulse lasts, s (after this it is dropped). */
-export const IMPULSE_LIFE: Record<ImpulseKind, number> = { wake: 1.8, burst: 1.4, pulse: 1.3, dim: 1.6 };
+/**
+ * The burst, timed on the clip's phase D (frames 30-39, ./fields.ts BURST_GROWTH):
+ * - the spin: 0.03 s after the event its speed rises in 0.1 s, holds 0.48 s and falls in 0.1 s (above half
+ *   its peak for about 0.58 s), then turns back gently for 1.6 s at 45 % of the peak, so that it ends exactly
+ *   where it started and never again reaches half its peak;
+ * - `spin` is the angular speed at the pattern's peak, rad/s, calibrated so that the clip's own tools measure
+ *   1.1 R/s in the south quadrant (gate M-2: 0.9-1.3);
+ * - the pattern (base + amp cos(θ - peak)) puts the fastest motion on the lower left, the south quadrant
+ *   first and then west, as in the clip; `band` keeps the core and filaments still (rings take the shear,
+ *   the ribs turn rigidly);
+ * - the motion blur integrates the spin over `shutter` s, the look of the clip's phase D;
+ * - the idle cycle's clock holds while a burst plays, easing in over `holdIn` and out over `holdOut`.
+ */
+export const BURST = {
+  delay: 0.03,
+  rise: 0.1,
+  hold: 0.48,
+  fall: 0.1,
+  ret: 1.6,
+  ramp: 0.3,
+  spin: 1.15,
+  pattern: { base: 0.65, amp: 0.35, peak: 112.5 * DEG },
+  band: [0.42, 0.68] as readonly [number, number],
+  shutter: 1 / 30,
+  holdIn: 0.08,
+  holdOut: 0.3,
+} as const;
+export const BURST_LIFE = BURST.delay + BURST.rise + BURST.hold + BURST.fall + BURST.ret;
+const SPIN_FWD = 0.5 * BURST.rise + BURST.hold + 0.5 * BURST.fall;
+const SPIN_REV = SPIN_FWD / (BURST.ret - BURST.ramp);
 
-const smooth = (e0: number, e1: number, x: number) => {
-  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
+/** A wake answers at once (stage 1) and sends its pulse through the circuitry this much later (stage 2), s. */
+export const WAKE_PULSE_DELAY = 0.12;
+/** Stage 2 of a wake also stirs the structure: a burst of this strength. */
+export const WAKE_BURST = 0.35;
+
+/** How long each impulse lasts, s (after this it is dropped). */
+export const IMPULSE_LIFE: Record<ImpulseKind, number> = {
+  wake: WAKE_PULSE_DELAY + BURST_LIFE,
+  burst: BURST_LIFE,
+  pulse: 1.3,
+  dim: 1.6,
 };
 
-/** Startup envelope: 0 at phase 0, eased to 1 over 1.2 s (spec §8 "startup"). */
-export const STARTUP_S = 1.2;
-export const envelope = (t: number) => smooth(0, STARTUP_S, t);
+/** Integral over [0, x] of the raised cosine rising from 0 to 1 on [0, 1] (falling from 1 to 0 if !up). */
+const rcInt = (x: number, up: boolean) => 0.5 * x + ((up ? -1 : 1) * Math.sin(Math.PI * x)) / (2 * Math.PI);
+
+/**
+ * The burst's spin at age a (s): its integral S (seconds at peak speed; the angle is BURST.spin S) and its
+ * speed s (1 = peak). S is 0 before the spin and exactly 0 again from BURST_LIFE on.
+ */
+export function spinAt(a: number): { angle: number; speed: number } {
+  if (!(a > BURST.delay) || a >= BURST_LIFE) return { angle: 0, speed: 0 };
+  let t = a - BURST.delay;
+  if (t < BURST.rise) {
+    const x = t / BURST.rise;
+    return { angle: BURST.rise * rcInt(x, true), speed: 0.5 - 0.5 * Math.cos(Math.PI * x) };
+  }
+  t -= BURST.rise;
+  if (t < BURST.hold) return { angle: 0.5 * BURST.rise + t, speed: 1 };
+  t -= BURST.hold;
+  if (t < BURST.fall) {
+    const x = t / BURST.fall;
+    return { angle: 0.5 * BURST.rise + BURST.hold + BURST.fall * rcInt(x, false), speed: 0.5 + 0.5 * Math.cos(Math.PI * x) };
+  }
+  const y = t - BURST.fall;
+  let q: number;
+  let qs: number;
+  if (y < BURST.ramp) {
+    const x = y / BURST.ramp;
+    q = BURST.ramp * rcInt(x, true);
+    qs = 0.5 - 0.5 * Math.cos(Math.PI * x);
+  } else if (y < BURST.ret - BURST.ramp) {
+    q = 0.5 * BURST.ramp + (y - BURST.ramp);
+    qs = 1;
+  } else {
+    const x = (y - (BURST.ret - BURST.ramp)) / BURST.ramp;
+    q = 0.5 * BURST.ramp + (BURST.ret - 2 * BURST.ramp) + BURST.ramp * rcInt(x, false);
+    qs = 0.5 + 0.5 * Math.cos(Math.PI * x);
+  }
+  return { angle: SPIN_FWD - SPIN_REV * q, speed: -SPIN_REV * qs };
+}
+
+/** Uniform growth of the Orb at burst age a: the clip's accelerating 8.8 % in 0.48 s, then back in 1 s. */
+export function growthAt(a: number): number {
+  if (!(a > 0)) return 0;
+  const g = BURST_GROWTH;
+  if (a <= g.rise) return g.peak * Math.pow(a / g.rise, g.exponent);
+  const x = clamp01((a - g.rise) / g.ret);
+  return g.peak * Math.pow(1 - x, 3);
+}
+
+/** Envelope of the burst's light (shell +6.6 %, core -4 % at its peak), on the growth's timing. */
+export function burstLightAt(a: number): number {
+  if (!(a > 0)) return 0;
+  const g = BURST_GROWTH;
+  if (a <= g.rise) return Math.pow(a / g.rise, 1.5);
+  return Math.pow(1 - clamp01((a - g.rise) / g.ret), 3);
+}
+
+/** How much a burst of age a holds the idle cycle's clock (0..1). */
+export function holdAt(a: number): number {
+  if (a < 0 || a >= BURST_LIFE) return 0;
+  return Math.min(smooth(0, BURST.holdIn, a), 1 - smooth(BURST_LIFE - BURST.holdOut, BURST_LIFE, a));
+}
+
+/** The idle cycle's hold at time t from every burst in play (a wake's burst included). */
+export function burstHold(impulses: readonly Impulse[], t: number): number {
+  let h = 0;
+  for (const i of impulses) {
+    if (i.kind === "burst") h = Math.max(h, holdAt(t - i.at));
+    else if (i.kind === "wake") h = Math.max(h, holdAt(t - i.at - WAKE_PULSE_DELAY));
+  }
+  return h;
+}
 
 /** Fast attack, exponential release: the shape of a luminous response. */
 const flash = (dt: number, attack: number, release: number) =>
   dt < 0 ? 0 : dt < attack ? Math.sin((dt / attack) * (Math.PI / 2)) : Math.exp(-(dt - attack) / release);
-
-/**
- * Extra light-flow speed from impulses at motion time t (added to the activity's flow). A burst of strength 1
- * runs the shell's light at about 8 times its steady speed for a moment: 0.48 R/s at 0.9 R, measured in the
- * states capture. That is between the reference's phase D median (0.23 R/s) and its one-quadrant peaks
- * (1.0-1.2 R/s); a gain of 17 instead of 7 would reach 1.1 R/s (docs/design/vector-motion-system.md 3.3).
- */
-export function impulseFlow(impulses: readonly Impulse[], t: number): number {
-  let f = 0;
-  for (const i of impulses) {
-    const dt = t - i.at;
-    if (i.kind === "burst") f += 7 * i.strength * flash(dt, 0.12, 0.3);
-    else if (i.kind === "wake") f += 4 * i.strength * flash(dt - 0.1, 0.18, 0.45);
-    else if (i.kind === "pulse") f += 1.2 * i.strength * flash(dt, 0.1, 0.4);
-  }
-  return f;
-}
 
 /** Pulse fronts travelling out from the core: radius (R), width (R), strength. */
 export interface PulseFront {
@@ -144,8 +365,6 @@ export interface PulseFront {
 }
 
 const PULSE_SPEED = 1.35; // R/s: crosses the Orb in about 0.8 s
-/** A wake answers at once (stage 1) and sends its pulse through the circuitry this much later (stage 2), s. */
-export const WAKE_PULSE_DELAY = 0.12;
 
 /** Radial pulse fronts of the impulses at time t (at most `max`, strongest first). */
 export function pulseFronts(impulses: readonly Impulse[], t: number, max = 3): PulseFront[] {
@@ -165,142 +384,109 @@ export function pulseFronts(impulses: readonly Impulse[], t: number, max = 3): P
   return out.sort((a, b) => b.strength - a.strength).slice(0, max);
 }
 
-/** Idle pulses: one every 6-10 s at a seeded, deterministic time (no randomness between runs). */
-export function idlePulseTimes(from: number, to: number, seed = 0x5eed): number[] {
-  const out: number[] = [];
-  let s = seed >>> 0;
-  let t = 3.5; // the first one after the startup ramp
-  while (t < to) {
-    if (t >= from) out.push(t);
-    s = (Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0;
-    t += 6 + ((s >>> 8) / 0xffffff) * 4;
-  }
-  return out;
+/** Cycle time at which an idle pulse leaves the core, s; it has crossed the Orb 1 s later, well inside the cycle. */
+export const IDLE_PULSE_AT = CYCLE.dwell + 0.25;
+
+/** Whether cycle n carries an idle pulse: about one cycle in three, at deterministic cycles (never the first). */
+export function idlePulseCycle(n: number): boolean {
+  if (n < 1) return false;
+  const h = (Math.imul(n ^ 0x5eed, 0x9e3779b1) >>> 0) ^ ((Math.imul(n, 0x85ebca6b) >>> 13) & 0xffff);
+  return h % 3 === 0;
 }
+
+// ---- the shader's parameters ----------------------------------------------------------------------------
 
 /** Uniform values of the motion shader for one frame. */
 export interface OrbUniforms {
-  /** 0..1 envelope: 0 = the exact art */
-  env: number;
+  /** 0 = the exact art (nothing moves, nothing is lit); 1 = the motion shader runs */
+  env: 0 | 1;
   /** motion time, s */
   time: number;
-  /** integrated flow phases, s at reference speed: shell/middle field and core field */
-  flowPhase: number;
-  corePhase: number;
-  /** band rotations, radians: core, middle, shell, and the extra swirl at the very centre */
-  rot: [number, number, number, number];
-  /** light field amplitude (low octave, high octave) */
-  field: [number, number];
-  /** energy-stream phases: core angle (rad, [0, 2π)), middle drift (R, [0, 3.84)), shell angle (rad) */
-  streams: [number, number, number];
-  /** energy-stream amplitude (0 = none) */
-  streamAmp: number;
-  /** brightness multipliers of core and shell, breathing included (1 = unchanged) */
+  /** the idle cycle's integrated phase (cycles) */
+  cycle: number;
+  /** displacement of the shell and inner fields, s of phase-A motion */
+  shell: number;
+  inner: number;
+  /** the burst's spin: angle at the pattern's peak (rad, counter-clockwise) and its angular speed (rad/s) */
+  spin: number;
+  spinRate: number;
+  /** uniform growth (0.088 = 8.8 % larger) */
+  growth: number;
+  /** brightness multipliers of core and shell (1 = unchanged) */
   gain: [number, number];
   /** glow strength (inner, outer) */
   glow: [number, number];
-  /** filament shimmer amplitude and light-trail strength */
-  shimmer: number;
-  trail: number;
+  /** twinkle of the art's particles: amplitude, and its clock (s; wraps only in a dwell, where it is 0) */
+  twinkle: number;
+  twinkleTime: number;
   /** up to 3 pulse fronts: radius, width, strength (strength 0 = none) */
   pulses: [number, number, number][];
-  /** particle brightness (0 = none) */
-  sparks: number;
-  octaves: 1 | 2;
 }
 
 export const IDENTITY_UNIFORMS: OrbUniforms = {
   env: 0,
   time: 0,
-  flowPhase: 0,
-  corePhase: 0,
-  rot: [0, 0, 0, 0],
-  field: [0, 0],
-  streams: [0, 0, 0],
-  streamAmp: 0,
+  cycle: 0,
+  shell: 0,
+  inner: 0,
+  spin: 0,
+  spinRate: 0,
+  growth: 0,
   gain: [1, 1],
   glow: [0, 0],
-  shimmer: 0,
-  trail: 0,
+  twinkle: 0,
+  twinkleTime: 0,
   pulses: [],
-  sparks: 0,
-  octaves: 1,
 };
-
-const DEG = Math.PI / 180;
-const TAU = 2 * Math.PI;
-const wrap = (a: number) => ((a % TAU) + TAU) % TAU;
-
-/**
- * Speeds of the energy streams per second of flow (spec §5.1): the shell's light runs counter-clockwise at
- * 0.060 R/s at 0.9 R (rad/s), the middle body's drifts right at 0.027 R/s (the clip's yaw, R/s), the core's
- * swirls clockwise at 2 °/s (rad/s).
- */
-export const STREAM_SPEED = { core: 2 * (Math.PI / 180), middle: 0.027, shell: -0.06 / 0.9 } as const;
-/** The middle drift pattern repeats every 64 cells of 0.06 R. */
-const DRIFT_PERIOD = 64 * 0.06;
-
-/** Strength of the light trails at the fastest flow (a wake or a burst). */
-export const TRAIL_MAX = 0.15;
-
-/** Largest structural rotation of any band, degrees (asserted by the tests and the per-frame QA). */
-export const MAX_ROTATION_DEG = 2.2;
 
 export interface MotionInput {
   /** motion time since the loop started, s */
   t: number;
-  flowPhase: number;
-  corePhase: number;
+  /** the idle cycle's integrated phase (cycles) */
+  cycle: number;
   activity: Activity;
   impulses: readonly Impulse[];
   tier: QualityTier;
 }
 
-/**
- * The shader parameters for one frame. Amplitudes are those of the reference clip where it was measured
- * (brightness ±6.5 %, spec §5) and the design choices of the motion system elsewhere; the breathing period
- * (5.6 s) is an assumption, labelled as such in the motion document.
- */
+/** The shader parameters for one frame. */
 export function orbUniforms(m: MotionInput): OrbUniforms {
   const spec = TIERS[m.tier];
   if (spec.fps === 0) return { ...IDENTITY_UNIFORMS, time: m.t };
-  const env = envelope(m.t);
-  if (env === 0) return { ...IDENTITY_UNIFORMS, time: m.t, octaves: spec.octaves };
   const a = m.activity;
   const t = m.t;
-  const e = a.energy;
+  const { tau, n } = cycleTime(m.cycle);
+  const stroke = cycleMotion(tau);
+  const [lc, ls] = lightAt(tau);
+  const e = cycleEnvelope(tau);
 
-  // breathing: the core leads, the shell follows 0.9 rad later
-  const w = (2 * Math.PI) / 5.6;
-  const breathCore = 0.032 * Math.sin(w * t);
-  const breathShell = 0.026 * Math.sin(w * t - 0.9);
-  // a quiet heartbeat in the core every 2.8 s
-  const beatPhase = (t % 2.8) / 2.8;
-  const beat = 0.02 * a.core * Math.exp(-Math.pow((beatPhase - 0.08) / 0.05, 2));
-
-  // Impulses light the circuitry (gain on the art's own pixels) far more than they bloom: bloom fills the dark
-  // gaps between circuits and would blur the fine detail (spec §6.7 budget: shell +6.6 %, core -4 % at a burst).
+  let spin = 0;
+  let spinRate = 0;
+  let growth = 0;
   let gainCore = 0;
   let gainShell = 0;
   let glowBoost = 0;
-  let rotKick = 0;
+  const burst = (age: number, s: number) => {
+    if (!(age > 0) || age >= BURST_LIFE) return;
+    const sp = spinAt(age);
+    spin += s * BURST.spin * sp.angle;
+    spinRate += s * BURST.spin * sp.speed;
+    growth += s * growthAt(age);
+    const k = s * burstLightAt(age);
+    gainCore += BURST_LIGHT.core * k;
+    gainShell += BURST_LIGHT.shell * k;
+  };
   for (const i of m.impulses) {
     const dt = t - i.at;
     if (i.kind === "wake") {
-      // stage 1: an immediate luminous response that starts in the core
+      // stage 1: an immediate luminous response that starts in the core; stage 2 stirs the structure
       const k = i.strength * flash(dt, 0.09, 0.5);
       gainCore += 0.06 * k;
       gainShell += 0.04 * k;
       glowBoost += 0.35 * i.strength * flash(dt, 0.12, 0.6);
-      rotKick += 0.8 * i.strength * flash(dt - 0.1, 0.25, 0.5);
+      burst(dt - WAKE_PULSE_DELAY, WAKE_BURST * i.strength);
     } else if (i.kind === "burst") {
-      // the reference's phase D: the shell brightens while the core dims a little. The measured burst is a
-      // change of gain, not of bloom, so its bloom stays close to the rest level.
-      const k = i.strength * flash(dt, 0.1, 0.35);
-      gainCore -= 0.04 * k;
-      gainShell += 0.066 * k;
-      glowBoost += 0.15 * i.strength * flash(dt, 0.1, 0.45);
-      rotKick += 1.0 * i.strength * flash(dt, 0.15, 0.45);
+      burst(dt, i.strength);
     } else if (i.kind === "pulse") {
       glowBoost += 0.25 * i.strength * flash(dt, 0.1, 0.5);
     } else if (i.kind === "dim") {
@@ -310,42 +496,39 @@ export function orbUniforms(m: MotionInput): OrbUniforms {
     }
   }
 
-  // bounded structural rotations (degrees): slow incommensurate oscillations, plus the burst's kick
-  const act = Math.min(1.35, Math.sqrt(Math.max(0, a.flow)));
-  const shell = (0.35 * act * Math.sin((2 * Math.PI * t) / 9.7 + 0.4) + 0.9 * rotKick) * -1; // counter-clockwise first, as the clip
-  const middle = 0.5 * act * Math.sin((2 * Math.PI * t) / 7.3 + 1.9) - 0.5 * rotKick;
-  const core = 1.0 * Math.min(1.6, a.core) * Math.sin((2 * Math.PI * t) / 6.1 + 3.1) * 0.7;
-  const swirl = 0.6 * Math.min(1.6, a.core) * Math.sin((2 * Math.PI * t) / 11.3 + 0.7);
-  const clampDeg = (v: number) => Math.max(-MAX_ROTATION_DEG, Math.min(MAX_ROTATION_DEG, v));
+  const fronts = [...m.impulses];
+  if (idlePulseCycle(n) && tau >= IDLE_PULSE_AT) fronts.push({ kind: "pulse", at: t - (tau - IDLE_PULSE_AT), strength: 0.9 });
+  const pulses: [number, number, number][] = pulseFronts(fronts, t).map((p) => [p.radius, p.width, p.strength]);
 
-  const pulses: [number, number, number][] = pulseFronts(m.impulses, t).map((p) => [p.radius, p.width, p.strength * env]);
-
-  return {
-    env,
+  const u: OrbUniforms = {
+    env: 1,
     time: t,
-    flowPhase: m.flowPhase,
-    corePhase: m.corePhase,
-    rot: [clampDeg(core) * DEG * env, clampDeg(middle) * DEG * env, clampDeg(shell) * DEG * env, clampDeg(swirl) * DEG * env],
-    field: [0.13 * e * env, spec.octaves === 2 ? 0.07 * e * env : 0],
-    streams: [
-      wrap(STREAM_SPEED.core * m.corePhase),
-      (STREAM_SPEED.middle * m.flowPhase) % DRIFT_PERIOD,
-      wrap(STREAM_SPEED.shell * m.flowPhase),
+    cycle: m.cycle,
+    shell: stroke.shell,
+    inner: stroke.inner,
+    spin,
+    spinRate,
+    growth,
+    gain: [
+      1 + (lc - 1) * a.energy + e * (a.gain + 0.02 * (a.core - 1)) + gainCore,
+      1 + (ls - 1) * a.energy + e * a.gain + gainShell,
     ],
-    streamAmp: spec.detail ? env * 0.6 * e : 0,
-    gain: [1 + env * (a.gain + breathCore * e + beat + gainCore), 1 + env * (a.gain + breathShell * e + gainShell)],
-    // bloom rides on the energy: a faint rest level that the impulses raise (the shader adds the pulse fronts).
-    // The wide halo follows the state only: an impulse never flares it, so the rim's glow never spills into
-    // the dark below the Orb (identity rule I-3: nothing under the Orb above the reference's 19/255).
-    glow: [env * (0.03 * a.glow + 0.09 * glowBoost), spec.halo ? env * 0.035 * a.glow : 0],
-    shimmer: spec.detail ? env * 0.3 * e : 0,
-    // fine light trails only when the flow runs fast: added light, so they stay faint (at full strength they
-    // would smear and brighten the circuitry)
-    trail: spec.detail ? env * TRAIL_MAX * Math.min(1, Math.max(0, (a.flow + impulseFlow(m.impulses, t) - 1.3) / 2.5)) : 0,
+    // bloom stays faint: a rest level that breathes with the cycle, raised by impulses. The wide halo follows
+    // the state only (never an impulse), so the rim's glow never spills into the dark below the Orb (I-3).
+    glow: [e * 0.03 * a.glow + 0.09 * glowBoost, spec.halo ? e * 0.035 * a.glow : 0],
+    twinkle: spec.twinkle ? e * 0.3 * Math.min(1.6, a.energy) : 0,
+    twinkleTime: (((n % 64) + 64) % 64) * CYCLE.period + tau,
     pulses,
-    sparks: spec.particles > 0 ? env * Math.min(1.4, 0.75 * e + glowBoost * 0.3) : 0,
-    octaves: spec.octaves,
   };
+  return atRest(u) ? { ...IDENTITY_UNIFORMS, time: t, cycle: m.cycle } : u;
+}
+
+/** True when the parameters change nothing: the renderer can draw the exact art. */
+export function atRest(u: OrbUniforms): boolean {
+  return (
+    u.shell === 0 && u.inner === 0 && u.spin === 0 && u.growth === 0 && u.gain[0] === 1 && u.gain[1] === 1 &&
+    u.glow[0] === 0 && u.glow[1] === 0 && u.twinkle === 0 && u.pulses.every((p) => p[2] === 0)
+  );
 }
 
 /**
@@ -405,10 +588,9 @@ export function initialAutoTier(cores: number | undefined, memoryGb: number | un
 }
 
 /**
- * Parameters at motion time t without a running loop (the QA still `?still=t`): idle activity, the flow phases
- * equal to t, and the idle pulses that would be travelling at t. `?still=0` is the exact art.
+ * Parameters at motion time t without a running loop (the QA still `?still=t`): idle activity, no impulse,
+ * the cycle's clock equal to t. `?still=0`, and any multiple of the period, is the exact art.
  */
 export function stillUniforms(t: number, tier: QualityTier): OrbUniforms {
-  const impulses: Impulse[] = idlePulseTimes(Math.max(0, t - IMPULSE_LIFE.pulse), t + 1e-9).map((at) => ({ kind: "pulse", at, strength: 0.9 }));
-  return orbUniforms({ t, flowPhase: t, corePhase: t, activity: IDLE_ACTIVITY, impulses, tier });
+  return orbUniforms({ t, cycle: t / CYCLE.period, activity: IDLE_ACTIVITY, impulses: [], tier });
 }

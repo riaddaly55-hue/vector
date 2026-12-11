@@ -5,7 +5,7 @@ import { easingFn } from "../motion/easing";
 import { loopStarted, loopStopped, orbFrames } from "../motion/frameStats";
 import { DURATION, EASE } from "../motion/tokens";
 import { STILL_TIME } from "../render/canonical";
-import { ORB_ART } from "./art";
+import { ORB_ART, ORB_LAYER_MAP } from "./art";
 import { markFirstOrbFrame } from "./firstFrame";
 import { stillUniforms, TIERS, type OrbUniforms } from "./motion";
 import { backingSize, cssArtBox, deviceFrame, type DeviceFrame, type OrbPlacement } from "./placement";
@@ -17,15 +17,23 @@ const hasWebGL = () =>
   typeof window !== "undefined" &&
   (typeof window.WebGL2RenderingContext !== "undefined" || typeof window.WebGLRenderingContext !== "undefined");
 
-function loadArt(): Promise<HTMLImageElement> {
+function loadImage(src: string): Promise<HTMLImageElement> {
   const img = new Image();
   img.decoding = "async";
-  img.src = ORB_ART.url;
+  img.src = src;
   if (typeof img.decode === "function") return img.decode().then(() => img);
   return new Promise((resolve, reject) => {
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("orb art failed to load"));
+    img.onerror = () => reject(new Error(`${src} failed to load`));
   });
+}
+
+/**
+ * The art, and its layer map (82 kB, loaded alongside it). Without the map the Orb still moves, blending its
+ * two motion fields by radius alone.
+ */
+function loadArt(): Promise<[HTMLImageElement, HTMLImageElement | null]> {
+  return Promise.all([loadImage(ORB_ART.url), loadImage(ORB_LAYER_MAP.url).catch(() => null)]);
 }
 
 interface Props {
@@ -136,9 +144,9 @@ export function OrbLayer({ placement, fit }: Props) {
     };
     canvas.addEventListener("webglcontextlost", onLost);
     loadArt()
-      .then((img) => {
+      .then(([img, map]) => {
         if (cancelled) return;
-        const r = createOrbRenderer(canvas, img);
+        const r = createOrbRenderer(canvas, img, map);
         if (!r) {
           setMode("img");
           return;

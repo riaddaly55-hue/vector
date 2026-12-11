@@ -11,8 +11,8 @@
  * is on. Nothing here ever asks for the microphone or camera.
  */
 import {
-  adaptStart, adaptTier, approach, IDLE_ACTIVITY, idlePulseTimes, IMPULSE_LIFE, impulseFlow, initialAutoTier,
-  orbUniforms, stateActivity, TIERS, WAKE_PULSE_DELAY,
+  adaptStart, adaptTier, approach, burstHold, CYCLE, IDLE_ACTIVITY, IMPULSE_LIFE, initialAutoTier, orbUniforms,
+  stateActivity, TIERS, WAKE_PULSE_DELAY,
   type Activity, type AdaptState, type Impulse, type ImpulseKind, type OrbUniforms, type QualityTier,
 } from "../orb/motion";
 import type { CoreState } from "../orb/states";
@@ -77,8 +77,8 @@ export class MotionController {
   private level = { voice: 0, speech: 0 };
   private impulses: Impulse[] = [];
   private act: Activity = { ...IDLE_ACTIVITY };
-  private flowPhase = 0;
-  private corePhase = 0;
+  /** the idle cycle's integrated phase, in cycles */
+  private cycle = 0;
   private lastT: number | null = null;
   private origin: number | null = null;
   private adapt: AdaptState;
@@ -322,16 +322,12 @@ export class MotionController {
     const dt = this.lastT === null ? 0 : Math.max(0, Math.min(0.1, t - this.lastT));
     const level = this.live.speech ? this.level.speech : this.level.voice;
     this.act = approach(this.act, stateActivity(this.state, level), dt);
-    if (this.lastT !== null) {
-      // a quiet pulse every 6-10 s keeps the core alive at rest
-      for (const at of idlePulseTimes(this.lastT, t)) this.impulses.push({ kind: "pulse", at, strength: 0.9 });
-    }
-    const extra = impulseFlow(this.impulses, t);
-    this.flowPhase += dt * (this.act.flow + extra);
-    this.corePhase += dt * (this.act.core + 0.4 * extra);
+    // the idle cycle's clock: the state sets its speed, never the distance anything moves; a burst holds it,
+    // so that a burst has the same shape whenever it comes and the cycle resumes where it was
+    this.cycle += (dt * this.act.flow * (1 - burstHold(this.impulses, t - dt / 2))) / CYCLE.period;
     this.impulses = this.impulses.filter((i) => t - i.at < IMPULSE_LIFE[i.kind]);
     this.lastT = t;
-    return orbUniforms({ t, flowPhase: this.flowPhase, corePhase: this.corePhase, activity: this.act, impulses: this.impulses, tier: this.tier });
+    return orbUniforms({ t, cycle: this.cycle, activity: this.act, impulses: this.impulses, tier: this.tier });
   }
 
   /** Feeds a drawn frame's interval to the "auto" tier; returns the tier for the next frame. */
@@ -357,8 +353,7 @@ export class MotionController {
     this.level = { voice: 0, speech: 0 };
     this.impulses = [];
     this.act = { ...IDLE_ACTIVITY };
-    this.flowPhase = 0;
-    this.corePhase = 0;
+    this.cycle = 0;
     this.lastT = null;
     this.origin = null;
     this.pausedAt = null;

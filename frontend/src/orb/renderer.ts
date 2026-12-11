@@ -1,7 +1,8 @@
 /**
  * Raw WebGL renderer of the official Orb art (no library; WebGL2, or WebGL1 with the same GLSL ES 1.00
  * shaders). It draws the art translated and uniformly scaled into a full-viewport canvas, and brings it to
- * life without changing what it is (docs/design/vector-motion-system.md §3).
+ * life by moving the art's own structures the way the reference clip does (docs/design/vector-motion-system.md
+ * §3; the motion itself is in src/orb/motion.ts and src/orb/fields.ts).
  *
  * Quality: the art is resampled to the exact device-pixel grid with a separable triangle (tent) filter whose
  * support widens with the minification, the standard antialiased "bilinear" downscale of image editors. It
@@ -10,16 +11,21 @@
  * own sRGB encoding, as in the reference. Resampling runs only when the size or placement changes: pass 1
  * filters rows into texture T1, pass 2 filters columns into T2.
  *
- * At motion phase 0 (and in the static tier) pass 3 copies T2 1:1 to the canvas: the official art, pixel for
- * pixel. In motion, pass 3 is the motion shader, which samples T2 and changes only light and the bounded
- * rotation of the art's own bands (src/orb/motion.ts); two small blurred copies of T2 give the glow, and a
- * point pass adds sparks that only show where the art already carries light.
+ * Whenever the motion parameters are at rest (the dwell of every idle cycle, the static tier, reduced motion)
+ * pass 3 copies T2 1:1 to the canvas: the official art, pixel for pixel. In motion, pass 3 is the motion
+ * shader. For every output pixel it finds where in the art that pixel comes from, by inverting the forward
+ * motion: first the burst (uniform growth and the spin of the shell band), then the idle warp, one continuous
+ * displacement field that blends the inner body's field and the shell's field by the layer map's motion weight
+ * (ORB_LAYER_MAP). It samples T2 there (Catmull-Rom, or along the burst's motion blur), scales that colour's
+ * brightness, and adds a faint glow sampled at the same place. Nothing is drawn that the art does not hold:
+ * no particle, stream or shape is generated, and the art's own particles only twinkle.
  *
  * Output is premultiplied with alpha = max(R, G, B): over the black page the result equals the art
  * exactly, and the art's black surround never covers anything drawn behind the canvas.
  */
-import { ORB_ART } from "./art";
-import { IDENTITY_UNIFORMS, type OrbUniforms, type TierSpec } from "./motion";
+import { ORB_ART, ORB_LAYER_MAP } from "./art";
+import { INNER_FIELD, SHELL_GAIN, SHELL_NODES, SHELL_SLOPES } from "./fields";
+import { BURST, IDENTITY_UNIFORMS, type OrbUniforms, type TierSpec } from "./motion";
 import type { DeviceFrame } from "./placement";
 
 export type OrbBackend = "webgl2" | "webgl";
@@ -44,10 +50,31 @@ export interface OrbRenderer {
 /** Most taps per filter pass: enough for scales down to 1/31 (an Orb ≈ 43 px wide). */
 const MAX_TAPS = 64;
 const MIN_SCALE = 2 / (MAX_TAPS - 2);
-/** Spark particles the renderer can draw (the tiers use up to 72). */
-export const MAX_SPARKS = 96;
-/** Margin around the art's content box for the glow in motion, in Orb radii. */
+/**
+ * Margin around the art's content box in motion, in Orb radii: the glow, and the burst's growth (8.8 % of the
+ * content box's farthest corner, 1.48 R from the centre, is 0.13 R).
+ */
 const GLOW_MARGIN = 0.16;
+
+/** The shell's field with its calibration gain (./fields.ts), for the FIELD pass. */
+const SHELL_VT = new Float32Array(SHELL_NODES.map((v) => v * SHELL_GAIN));
+const SHELL_SL = new Float32Array(SHELL_SLOPES.map((v) => v * SHELL_GAIN));
+/**
+ * Range of the shell's turn per unit of stroke, F = vt / r over 0.3-1.3 R, for its 16-bit code. F is linear in
+ * the angle between nodes and monotonic in the radius, so its extremes lie at the nodes and the two radii.
+ */
+const TURN = (() => {
+  let lo = 0;
+  let hi = 0;
+  for (let k = 0; k < 12; k++) {
+    for (const r of [0.3, 1.3]) {
+      const f = (SHELL_VT[k]! + SHELL_SL[k]! * (r - 0.85)) / r;
+      lo = Math.min(lo, f);
+      hi = Math.max(hi, f);
+    }
+  }
+  return { min: lo, step: (hi - lo) / 255 };
+})();
 
 const VERTEX = `
 attribute vec2 aPos;
@@ -145,97 +172,107 @@ void main() {
   gl_FragColor = acc / ws;
 }`;
 
-// The motion shader: light through the fixed circuitry, bounded band rotations, pulses, shimmer, trails, glow.
+// The shell's motion field, baked once per placement at T2's resolution (its shape never changes; only the
+// cycle's stroke scales it). R and G: the shell's turn per unit of stroke, F = vt / r, in 16 bits (V = 255 R
+// + G, linear in R and G, so bilinear filtering stays exact); B: how much the art there belongs to the shell.
+const FIELD = `
+precision highp float;
+uniform sampler2D uMap;
+uniform float uHasMap;
+uniform vec2 uMapA;          // map uv of the Orb's centre
+uniform vec2 uMapB;          // map uv per R
+uniform vec2 uCenter;        // Orb centre, region px (top-down; T2's rows are top-down)
+uniform float uR;
+uniform float uVt[12];       // shell field at the 12 nodes (every 30 deg from east), R/s
+uniform float uSl[12];       // its radial slopes
+uniform vec2 uTurn;          // F of code 0, and F per code unit
+void main() {
+  vec2 d = (floor(gl_FragCoord.xy) + 0.5 - uCenter) / uR;
+  float r = length(d);
+  // piecewise linear in the angle between the nodes, linear in the radius (a loop, because a fragment shader
+  // may index a uniform array only with a loop index)
+  float x = r > 1e-4 ? atan(d.y, d.x) * 1.9098593 : 0.0; // node units: 12 per turn
+  if (x < 0.0) x += 12.0;
+  float vt = 0.0;
+  for (int k = 0; k < 12; k++) {
+    float dx = x - float(k);
+    dx -= 12.0 * floor(dx / 12.0 + 0.5);
+    vt += max(0.0, 1.0 - abs(dx)) * (uVt[k] + uSl[k] * (r - 0.85));
+  }
+  // inside 0.3 R nothing belongs to the shell, so the turn there only needs to stay finite
+  float v = clamp((vt / max(r, 0.3) - uTurn.x) / uTurn.y, 0.0, 255.0);
+  float b = uHasMap > 0.5 ? texture2D(uMap, uMapA + d * uMapB).r : smoothstep(0.5, 0.58, r);
+  gl_FragColor = vec4(floor(v) / 255.0, fract(v), b, 1.0);
+}`;
+
+// The motion shader. Positions are in Orb radii (R) from the Orb's centre, y down; angles clockwise on screen.
 const MOTION = `
 precision highp float;
 uniform sampler2D uSrc;
 uniform sampler2D uGlowS;
 uniform sampler2D uGlowL;
+uniform sampler2D uMap;      // the layer map: R shell weight, G particles, B particle identity
 uniform vec2 uSrcSize;
 uniform vec2 uRegion;
 uniform float uCanvasH;
-uniform vec2 uGlowSUV;   // region px -> small glow uv
-uniform vec2 uGlowLUV;   // region px -> large glow uv
-uniform vec2 uCenter;    // Orb centre, region px (top-down)
-uniform float uR;        // r95, device px
-uniform vec4 uRot;       // core, middle, shell rotation, centre swirl (rad)
-uniform vec2 uField;     // light field amplitude: low, high octave
-uniform float uF0;       // position in the light field's 4 s cycle (0..1); the other phase is half a cycle on
-uniform vec4 uOffLow;    // per-cycle offsets of the low octave (phase 0 xy, phase 1 zw)
-uniform vec4 uOffHigh;   // the same for the high octave
-uniform float uSpin;     // rotation of the shimmer pattern (rad)
-uniform vec2 uTwinkle;   // shimmer step (integer) and the blend inside it
-uniform vec2 uGain;      // core, shell brightness
-uniform vec2 uGlow;      // inner, outer glow
-uniform float uShimmer;
-uniform float uTrail;
+uniform vec2 uGlowSUV;       // region px -> small glow uv
+uniform vec2 uGlowLUV;       // region px -> large glow uv
+uniform vec2 uCenter;        // Orb centre, region px (top-down)
+uniform float uR;            // r95, device px
+uniform float uHasMap;
+uniform vec2 uMapA;          // map uv of the Orb's centre
+uniform vec2 uMapB;          // map uv per R
+uniform vec2 uMapSize;       // map texels
+uniform sampler2D uField;    // the shell's turn per unit of stroke and its weight (FIELD), at T2's resolution
+uniform vec2 uTurn;          // decoding of the turn: F of code 0, F per code unit
+uniform float uWarp;         // 1: the idle warp is not zero
+uniform float uIters;        // reads of the field that invert it
+uniform float uShell;        // how far the shell's stroke has gone (s of phase-A motion)
+uniform vec4 uIn;            // inner field times its stroke: drift (x, y, R) and swirl (w0, w1, rad)
+uniform float uInK;          // inner expansion times the stroke
+uniform float uSpin;         // burst: angle of the shell band at the pattern's peak (rad, counter-clockwise)
+uniform float uBlurLen;      // burst: the band's turn during the shutter at the pattern's peak (rad)
+uniform float uTaps;         // taps of the motion blur
+uniform float uGrowth;       // burst: uniform growth (0.088 = 8.8 %)
+uniform vec3 uPat;           // burst pattern: base, amplitude, angle of the peak (rad)
+uniform vec2 uBand;          // burst band: radius where the spin starts and where it is full (R)
+uniform vec2 uGain;          // core, shell brightness
+uniform vec2 uGlow;          // inner, outer glow
+uniform vec2 uTwinkle;       // particles' twinkle: amplitude, clock (s)
 uniform vec3 uPulse0;
 uniform vec3 uPulse1;
 uniform vec3 uPulse2;
-uniform float uSharp;    // 1: Catmull-Rom resampling (keeps the fine circuitry crisp), 0: one bilinear tap
-uniform vec3 uStream;    // energy-stream phases: core angle (rad), middle drift (R), shell angle (rad), all wrapped
-uniform float uStreamAmp;
+uniform float uSharp;        // 1: Catmull-Rom resampling (keeps the fine circuitry crisp), 0: one bilinear tap
 
 float hash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
-vec2 hash2(float n) { return vec2(hash(vec2(n, 1.7)), hash(vec2(n, 9.2))); }
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 2.0 - 1.0;
-}
 float pulse(float r, vec3 P) {
   if (P.z <= 0.0) return 0.0;
   float x = (r - P.x) / P.y;
   return P.z * exp(-x * x) * (1.0 - smoothstep(1.05, 1.3, r));
 }
-// the reference flow (spec §5.2): counter-clockwise shell with a down-right drift, slower clockwise core
-vec2 flowAt(vec2 d, float r) {
-  vec2 shell = -0.0667 * vec2(-d.y, d.x) + vec2(0.036, 0.076);
-  vec2 core = 0.035 * vec2(-d.y, d.x);
-  return mix(core, shell, smoothstep(0.2, 0.7, r));
-}
-// a light field advected along the flow; two phases half a cycle apart keep it from ever smearing. The
-// cycle position and the per-cycle offsets come from the CPU in double precision, so the field never
-// degrades however long the Orb has been running.
-float field(vec2 d, vec2 vel, float freq, vec4 off) {
-  float T = 4.0;
-  float f0 = uF0;
-  float f1 = fract(uF0 + 0.5);
-  vec2 q0 = (d - vel * f0 * T) * freq + off.xy;
-  vec2 q1 = (d - vel * f1 * T) * freq + off.zw;
-  float w0 = 1.0 - abs(2.0 * f0 - 1.0);
-  float w1 = 1.0 - w0;
-  return (w0 * vnoise(q0) + w1 * vnoise(q1)) / sqrt(w0 * w0 + w1 * w1);
-}
 float lum(vec3 c) { return max(c.r, max(c.g, c.b)); }
-// Value noise periodic in x (n cells), so a shift by any wrapped phase is seamless and never needs a reset.
-float pnoise(float x, float y, float n) {
-  vec2 i = floor(vec2(x, y));
-  vec2 f = vec2(x, y) - i;
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float i0 = mod(i.x, n);
-  float i1 = mod(i.x + 1.0, n);
-  float a = hash(vec2(i0, i.y)), b = hash(vec2(i1, i.y));
-  float c = hash(vec2(i0, i.y + 1.0)), e = hash(vec2(i1, i.y + 1.0));
-  return mix(mix(a, b, u.x), mix(c, e, u.x), u.y) * 2.0 - 1.0;
+vec2 rot(vec2 v, float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
 }
-// Sparse highlights in thin lanes: mostly 0, bright where the noise peaks (about 12 % of the area). Its mean,
-// 0.125, is taken off the base light by the caller, so the Orb's average brightness does not change.
-float streak(float n) { return smoothstep(0.25, 0.85, n); }
-// Light running around a ring band: n cells around, lanes per R across, rotated by a wrapped phase.
-float ringStreams(float th, float r, float phase, float n, float lanes, float seed) {
-  return streak(pnoise(mod(th - phase, 6.2831853) / 6.2831853 * n, r * lanes + seed, n));
+// The same for the warp's small angles (under 0.5 rad), by Taylor polynomials: off by less than 2e-5 R (0.01 px
+// at the home screen's size), and much cheaper than sin and cos on a software GPU.
+vec2 rotSmall(vec2 v, float a) {
+  float a2 = a * a;
+  float c = 1.0 + a2 * (-0.5 + a2 * (0.041666667 - a2 * 0.0013888889));
+  float s = a * (1.0 + a2 * (-0.16666667 + a2 * 0.0083333333));
+  return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
 }
-// Catmull-Rom resampling of T2 at a texel-space position, in nine bilinear taps (the two middle taps of each
-// axis merge into one). A bilinear tap at a sub-pixel offset averages neighbouring texels and loses 10-17 %
-// of the circuitry's fine detail; this keeps it within a few per cent. At a whole-texel position (no rotation)
-// the weights are exactly 0, 1, 0, 0, so the texel comes back unchanged.
+// Catmull-Rom resampling of T2 at a texel-space position, in five bilinear taps: the two middle taps of each
+// axis merge into one, and the four corner taps, whose weights stay under 0.4 % each, are left out (and the
+// rest renormalised). A bilinear tap at a sub-pixel offset averages neighbouring texels and loses 10-17 % of
+// the circuitry's fine detail; this keeps it within a few per cent. At a whole-texel position the weights are
+// exactly 0, 1, 0, 0, so the texel comes back unchanged.
 vec4 sharp(vec2 pos) {
   vec2 tc = pos - 0.5;
   vec2 b = floor(tc);
@@ -248,69 +285,110 @@ vec4 sharp(vec2 pos) {
   vec2 t0 = (b - 0.5) / uSrcSize;
   vec2 t3 = (b + 2.5) / uSrcSize;
   vec2 t12 = (b + 0.5 + w2 / w12) / uSrcSize;
-  vec4 c = (texture2D(uSrc, vec2(t0.x, t0.y)) * w0.x + texture2D(uSrc, vec2(t12.x, t0.y)) * w12.x
-    + texture2D(uSrc, vec2(t3.x, t0.y)) * w3.x) * w0.y;
-  c += (texture2D(uSrc, vec2(t0.x, t12.y)) * w0.x + texture2D(uSrc, vec2(t12.x, t12.y)) * w12.x
-    + texture2D(uSrc, vec2(t3.x, t12.y)) * w3.x) * w12.y;
-  c += (texture2D(uSrc, vec2(t0.x, t3.y)) * w0.x + texture2D(uSrc, vec2(t12.x, t3.y)) * w12.x
-    + texture2D(uSrc, vec2(t3.x, t3.y)) * w3.x) * w3.y;
-  return clamp(c, 0.0, 1.0);
+  float a = w12.x * w0.y;
+  float l = w0.x * w12.y;
+  float m = w12.x * w12.y;
+  float rr = w3.x * w12.y;
+  float d = w12.x * w3.y;
+  vec4 c = texture2D(uSrc, vec2(t12.x, t0.y)) * a + texture2D(uSrc, vec2(t0.x, t12.y)) * l
+    + texture2D(uSrc, t12) * m + texture2D(uSrc, vec2(t3.x, t12.y)) * rr + texture2D(uSrc, vec2(t12.x, t3.y)) * d;
+  return clamp(c / (a + l + m + rr + d), 0.0, 1.0);
+}
+// The idle warp at s: x = its turn about the centre (rad, clockwise positive), y = its scale - 1, zw = its
+// drift (R). The shell turns (by the baked field times the stroke); the inner body swirls, grows slightly and
+// drifts; the shell weight b blends the two. Both are turns about the same centre, so blending their angles
+// (and the inner body's scale and drift) gives one continuous map: no structure can tear from its neighbours.
+vec4 warpAt(vec2 s) {
+  vec3 f = texture2D(uField, (uCenter + s * uR) / uSrcSize).rgb;
+  float turn = uShell * (uTurn.x + (f.r * 255.0 + f.g) * uTurn.y);
+  return vec4(mix(uIn.z + uIn.w * length(s), turn, f.b), (1.0 - f.b) * uInK, (1.0 - f.b) * uIn.xy);
 }
 
 void main() {
   vec2 p = vec2(floor(gl_FragCoord.x), uCanvasH - 1.0 - floor(gl_FragCoord.y)) - uRegion;
   vec2 pc = p + 0.5;
-  vec2 dd = pc - uCenter;
-  vec2 d = dd / uR;
+  vec2 d = (pc - uCenter) / uR;
   float r = length(d);
 
-  // bounded rotation of the art's own bands (no scaling, no warping): exactly pc when every angle is 0
-  float a = mix(mix(uRot.x, uRot.y, smoothstep(0.2, 0.3, r)), uRot.z, smoothstep(0.62, 0.74, r));
-  a += uRot.w * (1.0 - smoothstep(0.0, 0.25, r));
-  float ca = cos(a);
-  float sa = sin(a);
-  vec2 rd = vec2(ca * dd.x + sa * dd.y, -sa * dd.x + ca * dd.y);
-  vec2 src = pc + (rd - dd);
-  vec4 art = uSharp > 0.5 ? sharp(src) : texture2D(uSrc, src / uSrcSize);
-  float L = lum(art.rgb);
-  // the moving light lives on lit circuitry: the art's faint fringe (outside the rim, below the Orb
-  // included) and the dark gaps between circuits keep their own light, so the light field, the streams,
-  // the pulse fronts and the trails never lift them (identity rule I-3: nothing under the Orb above 19/255)
-  float lit = smoothstep(0.03, 0.15, L);
-
-  vec2 vel = flowAt(d, r);
-  float m = uField.x * field(d, vel, 4.0, uOffLow);
-  if (uField.y > 0.0) m += uField.y * field(d, vel, 9.5, uOffHigh);
-  float lanes = 0.0;
-  float laneMean = 0.0;
-  if (uStreamAmp > 0.0 && r > 0.03) {
-    // energy streams, at the reference clip's speeds: sparse light runs counter-clockwise around the shell
-    // in thin lanes, drifts right across the middle body (the clip's yaw) and swirls clockwise in the core.
-    // Only the light moves; the circuitry under it stays exactly where it is.
-    float th = atan(d.y, d.x);
-    float wc = (1.0 - smoothstep(0.2, 0.3, r)) * 0.7;
-    float ws = smoothstep(0.62, 0.74, r);
-    float wm = (smoothstep(0.2, 0.3, r) - ws) * 0.8;
-    float st = 0.0;
-    if (wc > 0.0) st += wc * ringStreams(th, r, uStream.x, 16.0, 22.0, 0.0);
-    if (wm > 0.0) st += wm * streak(pnoise((d.x - uStream.y) / 0.06, d.y / 0.022 + 31.7, 64.0));
-    if (ws > 0.0) st += ws * ringStreams(th, r, uStream.z, 96.0, 48.0, 13.1);
-    float fade = uStreamAmp * smoothstep(0.03, 0.1, r);
-    lanes = fade * st;
-    laneMean = fade * (wc + wm + ws) * 0.125;
+  // 1. undo the burst: the growth, then the turn of the shell band, theta = theta' - spin w(r') pat(theta')
+  // (Newton's method; the slope 1 + spin w amp sin(theta' - peak) stays above 0.6)
+  float rq = r / (1.0 + uGrowth);
+  vec2 q = d / (1.0 + uGrowth);
+  if (rq > 1.2) {
+    // beyond 1.2 R the art holds nothing above 2/255 and the shell's turn keeps every radius: one tap
+    vec4 c = texture2D(uSrc, (pc + (q - d) * uR) / uSrcSize);
+    gl_FragColor = vec4(c.rgb, lum(c.rgb));
+    return;
   }
-  lanes *= lit;
-  float g = mix(uGain.x, uGain.y, smoothstep(0.25, 0.7, r)) * (1.0 + m * lit) * (1.0 - laneMean * lit);
-  float ps = pulse(r, uPulse0) + pulse(r, uPulse1) + pulse(r, uPulse2);
-  g += ps * lit;
+  float wb = 0.0;
+  if (uSpin != 0.0 || uBlurLen != 0.0) {
+    wb = smoothstep(uBand.x, uBand.y, rq);
+    if (wb > 0.0) {
+      float th = atan(d.y, d.x);
+      float tp = th;
+      for (int i = 0; i < 3; i++) {
+        float e = tp - uPat.z;
+        tp -= (tp - th - uSpin * wb * (uPat.x + uPat.y * cos(e))) / (1.0 + uSpin * wb * uPat.y * sin(e));
+      }
+      wb *= uPat.x + uPat.y * cos(tp - uPat.z);
+      q = rq * vec2(cos(tp), sin(tp));
+    }
+  }
 
-  vec3 gs = texture2D(uGlowS, pc * uGlowSUV).rgb;
-  if (uShimmer > 0.0) {
-    // sparse glints travel along the fine filaments (pixels brighter than their own surroundings)
-    float fil = clamp((lum(art.rgb) - 1.1 * lum(gs)) * 2.5, 0.0, 1.0);
-    vec2 q = vec2(cos(uSpin) * d.x - sin(uSpin) * d.y, sin(uSpin) * d.x + cos(uSpin) * d.y) * 27.0;
-    float s = mix(vnoise(q + hash2(uTwinkle.x) * 19.0), vnoise(q + hash2(uTwinkle.x + 1.0) * 19.0), uTwinkle.y);
-    g += uShimmer * fil * smoothstep(0.35, 0.9, s);
+  // 2. undo the idle warp, q = (1 + k) Rot(A) s + t with A, k, t taken at s: solve for the turn a = A(s), with
+  // s(a) = Rot(-a) (q - t) / (1 + k). A secant step on g(a) = A(s(a)) - a, its slope estimate clamped to
+  // +-0.5 (the field's shear stays within that), converges to 0.15 px at the end of the stroke in four reads
+  // (a plain fixed-point iteration on s is still 12 px off there, because of the shell's radial shear).
+  vec2 s = q;
+  if (uWarp > 0.5) {
+    vec4 w = warpAt(q);
+    float a0 = 0.0;
+    float A0 = w.x;
+    float a = A0;
+    for (int i = 1; i < 4; i++) {
+      if (float(i) >= uIters) break;
+      w = warpAt(rotSmall((q - w.zw) / (1.0 + w.y), -a));
+      float da = a - a0;
+      float slope = abs(da) > 1e-7 ? clamp((w.x - A0) / da, -0.5, 0.5) : 0.0;
+      a0 = a;
+      A0 = w.x;
+      a += (w.x - a) / (1.0 - slope);
+    }
+    s = rotSmall((q - w.zw) / (1.0 + w.y), -a);
+  }
+  float rs = length(s);
+  vec2 src = pc + (s - d) * uR;   // T2 texel space; exactly pc when nothing moves
+
+  // 3. the art there; during a burst, averaged along the band's turn over the shutter (the clip's smear)
+  vec4 art = uSharp > 0.5 ? sharp(src) : texture2D(uSrc, src / uSrcSize);
+  if (uTaps > 1.5 && uBlurLen != 0.0) {
+    float blur = uBlurLen * wb;
+    vec4 acc = vec4(0.0);
+    for (int i = 0; i < 5; i++) {
+      if (float(i) >= uTaps) break;
+      vec2 t = rot(s, blur * (float(i) / (uTaps - 1.0) - 0.5));
+      acc += texture2D(uSrc, (pc + (t - d) * uR) / uSrcSize);
+    }
+    art = mix(art, acc / uTaps, smoothstep(0.25, 1.0, abs(blur) * rs * uR));
+  }
+
+  // 4. light, on the art's own colours. The light belongs to the structure, so it is placed by the source
+  // radius. Pulses and the particles' twinkle live on lit circuitry only: the art's faint fringe (outside the
+  // rim, below the Orb included) and the dark gaps between circuits keep their own light (identity rule I-3).
+  float L = lum(art.rgb);
+  float lit = smoothstep(0.03, 0.15, L);
+  float g = mix(uGain.x, uGain.y, smoothstep(0.25, 0.7, rs));
+  float ps = pulse(rs, uPulse0) + pulse(rs, uPulse1) + pulse(rs, uPulse2);
+  g += ps * lit;
+  if (uTwinkle.x > 0.0 && uHasMap > 0.5 && lit > 0.0) {
+    vec2 muv = uMapA + s * uMapB;
+    float part = texture2D(uMap, muv).g;
+    if (part > 0.0) {
+      float id = floor(texture2D(uMap, (floor(muv * uMapSize) + 0.5) / uMapSize).b * 31.875 + 0.5);
+      float tw = 0.5 + 0.5 * sin(6.2831853 * ((0.35 + 0.55 * hash(vec2(id, 3.1))) * uTwinkle.y + hash(vec2(id, 7.7))));
+      tw *= tw;
+      g += uTwinkle.x * part * tw * tw * lit;
+    }
   }
   g = max(g, 0.0);
 
@@ -318,82 +396,14 @@ void main() {
   // towards full brightness, so near-white circuitry keeps its gradations instead of clipping flat.
   float Lg = g <= 1.0 ? L * g : L * g / (1.0 + (g - 1.0) * L);
   vec3 col = L > 0.0 ? art.rgb * (Lg / L) : vec3(0.0);
-  // the streams are light added in the art's own colour, so they exist only where there is circuitry; a
-  // passing highlight may reach full brightness (the hue is kept), then moves on
-  col *= 1.0 + lanes;
-  float mx = lum(col);
-  if (mx > 1.0) col /= mx;
 
-  if (uTrail > 0.0) {
-    // light trails: highlights upstream along the flow, fading
-    // fine: three short steps (at most about 2 % of R in all), on lit circuitry only (the lit weight), so a
-    // trail never draws light the Orb does not have. (lit is a weight rather than a branch: the texture
-    // reads stay in uniform control flow on every GPU.)
-    vec2 dir = normalize(vel + vec2(1e-6)) * uR * (0.004 + 0.016 * uTrail);
-    vec3 tr = vec3(0.0);
-    for (int k = 1; k <= 3; k++) {
-      vec4 s = texture2D(uSrc, (src - dir * float(k)) / uSrcSize);
-      tr += s.rgb * max(0.0, lum(s.rgb) - 0.55) * (0.6 / float(k));
-    }
-    col += tr * uTrail * lit;
-  }
-
-  // bloom follows the energy: a faint rest level, the travelling pulse fronts, and the impulses (uGlow.x
-  // rises with them on the CPU). It never washes over the whole Orb, so the gaps between circuits stay dark.
-  col += gs * (uGlow.x + 0.15 * ps);
-  // the wide halo stays at the rim, outside the circuitry
-  if (uGlow.y > 0.0) col += texture2D(uGlowL, pc * uGlowLUV).rgb * uGlow.y * smoothstep(0.72, 1.0, r);
+  // bloom stays faint and moves with the structure: a rest level that breathes with the cycle, the pulse
+  // fronts and the impulses (uGlow.x rises with them on the CPU). It never washes over the whole Orb, so the
+  // gaps between circuits stay dark; the wide halo stays at the rim, outside the circuitry.
+  col += texture2D(uGlowS, src * uGlowSUV).rgb * (uGlow.x + 0.15 * ps);
+  if (uGlow.y > 0.0) col += texture2D(uGlowL, src * uGlowLUV).rgb * uGlow.y * smoothstep(0.72, 1.0, rs);
   col = min(col, vec3(1.0));
   gl_FragColor = vec4(col, lum(col));
-}`;
-
-// Sparks: points that travel with the light flow and show only where the art already glows.
-const SPARK_VERTEX = `
-attribute vec4 aSeed;
-uniform vec2 uCenter;    // canvas px, top-down
-uniform vec2 uCanvas;
-uniform float uR;
-uniform float uTime;
-uniform float uFlow;
-uniform float uPx;       // spark size scale: the Orb's size relative to the home screen at DPR 1
-varying float vAlpha;
-float h(float n) { return fract(sin(n) * 43758.5453); }
-void main() {
-  float life = 2.6 + 2.4 * aSeed.w;
-  float age = uTime / life + aSeed.z;
-  float cycle = mod(floor(age), 997.0);
-  float f = fract(age);
-  // inside the circuitry: no spark ever drifts past the Orb's own edge
-  float r0 = 0.16 + 0.74 * sqrt(h(aSeed.x * 91.7 + cycle * 7.13));
-  float th0 = 6.2831853 * h(aSeed.y * 57.3 + cycle * 3.71);
-  float om = mix(0.05, -0.08, smoothstep(0.25, 0.7, r0));
-  float th = th0 + om * uFlow * 1.4;
-  float rr = r0 + 0.012 * sin(uTime * (0.8 + aSeed.w) + aSeed.x * 6.28);
-  vec2 pos = uCenter + vec2(cos(th), sin(th)) * rr * uR;
-  gl_Position = vec4(pos.x / uCanvas.x * 2.0 - 1.0, 1.0 - pos.y / uCanvas.y * 2.0, 0.0, 1.0);
-  gl_PointSize = (1.4 + 1.8 * aSeed.y) * uPx * 2.0;
-  float s = sin(3.14159265 * f);
-  vAlpha = s * s;
-}`;
-
-const SPARK_FRAGMENT = `
-precision highp float;
-uniform sampler2D uGlowS;
-uniform vec2 uGlowSUV;
-uniform vec2 uRegion;
-uniform float uCanvasH;
-uniform float uSparks;
-varying float vAlpha;
-void main() {
-  vec2 pc = vec2(gl_FragCoord.x, uCanvasH - gl_FragCoord.y) - uRegion;
-  vec3 g = texture2D(uGlowS, pc * uGlowSUV).rgb;
-  float l = max(g.r, max(g.g, g.b));
-  float gate = smoothstep(0.12, 0.35, l);
-  vec2 q = gl_PointCoord * 2.0 - 1.0;
-  float disc = exp(-4.0 * dot(q, q)) * step(dot(q, q), 1.0);
-  vec3 hot = mix(g / max(l, 0.001), vec3(1.0, 0.93, 0.78), 0.45);
-  vec3 c = hot * vAlpha * gate * disc * uSparks * 0.85;
-  gl_FragColor = vec4(c, max(c.r, max(c.g, c.b)));
 }`;
 
 type GL = WebGLRenderingContext | WebGL2RenderingContext;
@@ -447,31 +457,14 @@ function texture(gl: GL, filter: number): WebGLTexture {
   return t;
 }
 
-/** Deterministic spark seeds (the same sparks on every run). */
-function sparkSeeds(n: number): Float32Array {
-  const out = new Float32Array(n * 4);
-  let s = 0x9e3779b9;
-  for (let i = 0; i < out.length; i++) {
-    s = (Math.imul(s ^ (s >>> 16), 0x45d9f3b) + 0x6d2b79f5) >>> 0;
-    out[i] = (s >>> 8) / 0x1000000;
-  }
-  return out;
-}
+type TargetKey = "rows" | "cols" | "down4" | "blurA" | "glowS" | "down8" | "blurB" | "glowL" | "field";
 
-/** Offset of the light field in one 4 s cycle (deterministic, in [0, 37) on both axes). */
-function cycleOffset(cycle: number, octave: number): [number, number] {
-  let s = (Math.imul((cycle | 0) ^ 0x2545f491, 0x9e3779b1) + octave * 0x632be5ab) >>> 0;
-  s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) >>> 0;
-  const a = (s >>> 8) / 0x1000000;
-  s = Math.imul(s ^ (s >>> 13), 0x297a2d39) >>> 0;
-  const b = (s >>> 8) / 0x1000000;
-  return [a * 37, b * 37];
-}
-
-type TargetKey = "rows" | "cols" | "down4" | "blurA" | "glowS" | "down8" | "blurB" | "glowL";
-
-/** Creates a renderer for `image` (the decoded official art) or returns null when WebGL cannot be used. */
-export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSource): OrbRenderer | null {
+/**
+ * Creates a renderer for `image` (the decoded official art) or returns null when WebGL cannot be used. `map` is
+ * the decoded layer map (ORB_LAYER_MAP); without it the motion blends the two fields by radius alone and the
+ * particles do not twinkle.
+ */
+export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSource, map: TexImageSource | null = null): OrbRenderer | null {
   const attrs: WebGLContextAttributes = {
     alpha: true,
     premultipliedAlpha: true,
@@ -509,16 +502,27 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
   } catch {
     return null;
   }
+  // the layer map: values, not colours (lossless, no profile), read with bilinear filtering
+  let layerMap: WebGLTexture | null = null;
+  if (map) {
+    try {
+      layerMap = texture(g, g.LINEAR);
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, map);
+    } catch {
+      if (layerMap) g.deleteTexture(layerMap);
+      layerMap = null;
+    }
+  }
   // The motion programs compile on first use: a GPU that cannot build them keeps the exact still art.
-  let motionProgs: { down: Program; blur: Program; motion: Program; spark: Program } | null | undefined;
+  let motionProgs: { down: Program; blur: Program; field: Program; motion: Program } | null | undefined;
   const motionPrograms = () => {
     if (motionProgs !== undefined) return motionProgs;
     try {
       motionProgs = {
         down: program(g, DOWN),
         blur: program(g, BLUR),
+        field: program(g, FIELD),
         motion: program(g, MOTION),
-        spark: program(g, SPARK_FRAGMENT, SPARK_VERTEX, "aSeed"),
       };
     } catch {
       motionProgs = null;
@@ -529,9 +533,6 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
   const quad = g.createBuffer();
   g.bindBuffer(g.ARRAY_BUFFER, quad);
   g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), g.STATIC_DRAW);
-  const sparks = g.createBuffer();
-  g.bindBuffer(g.ARRAY_BUFFER, sparks);
-  g.bufferData(g.ARRAY_BUFFER, sparkSeeds(MAX_SPARKS), g.STATIC_DRAW);
   g.disable(g.BLEND);
   g.disable(g.DEPTH_TEST);
 
@@ -617,9 +618,10 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
     drawQuad();
   };
 
-  /** Resampled art (and its glow) for the current frame and region; recomputed only when they change. */
+  /** Resampled art (its glow, the shell's field) for the current frame and region; recomputed only when they change. */
   let cacheKey = "";
   let glowReady = false;
+  let fieldReady = false;
 
   let disposed = false;
   return {
@@ -667,6 +669,7 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
         filterPass(rows.tex, rows.w, rows.h, cols, 1, originY, scaleY, y0, rowA, 0);
         cacheKey = key;
         glowReady = false;
+        fieldReady = false;
       }
 
       const u = motion?.u ?? IDENTITY_UNIFORMS;
@@ -695,7 +698,8 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
       const down8 = target("down8", lw, lh, true);
       const blurB = target("blurB", lw, lh, true);
       const glowL = target("glowL", lw, lh, true);
-      if (!down4 || !blurA || !glowS || !down8 || !blurB || !glowL) return null;
+      const field = target("field", w, h, true);
+      if (!down4 || !blurA || !glowS || !down8 || !blurB || !glowL || !field) return null;
       if (!glowReady) {
         downPass(progs.down, cols, down4, 4);
         blurPass(progs.blur, down4, blurA, 1, 0, 1.6);
@@ -709,6 +713,26 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
       // the Orb's centre and radius in region px
       const cx = originX + ORB_ART.anchor.x * scaleX - x0;
       const cy = originY + ORB_ART.anchor.y * scaleY - y0;
+      // the layer map covers the whole art: map uv = art px / art size
+      const mapA = [ORB_ART.anchor.x / ORB_ART.width, ORB_ART.anchor.y / ORB_ART.height] as const;
+      const mapB = [ORB_ART.radius / ORB_ART.width, ORB_ART.radius / ORB_ART.height] as const;
+      if (!fieldReady) {
+        // the shell's field at T2's resolution (only when T2 changed)
+        bindOutput(field);
+        const fp = progs.field;
+        g.useProgram(fp.p);
+        if (layerMap) useSource(fp, "uMap", 0, layerMap);
+        g.uniform1f(fp.loc("uHasMap"), layerMap ? 1 : 0);
+        g.uniform2f(fp.loc("uMapA"), mapA[0], mapA[1]);
+        g.uniform2f(fp.loc("uMapB"), mapB[0], mapB[1]);
+        g.uniform2f(fp.loc("uCenter"), cx, cy);
+        g.uniform1f(fp.loc("uR"), R);
+        g.uniform1fv(fp.loc("uVt"), SHELL_VT);
+        g.uniform1fv(fp.loc("uSl"), SHELL_SL);
+        g.uniform2f(fp.loc("uTurn"), TURN.min, TURN.step);
+        drawQuad();
+        fieldReady = true;
+      }
       setFilter(cols.tex, g.LINEAR);
       g.bindFramebuffer(g.FRAMEBUFFER, null);
       g.viewport(x0, ch - y1, w, h);
@@ -724,55 +748,39 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
       g.uniform2f(mp.loc("uGlowLUV"), 1 / (8 * lw), 1 / (8 * lh));
       g.uniform2f(mp.loc("uCenter"), cx, cy);
       g.uniform1f(mp.loc("uR"), R);
-      g.uniform4f(mp.loc("uRot"), u.rot[0], u.rot[1], u.rot[2], u.rot[3]);
-      g.uniform2f(mp.loc("uField"), u.field[0], u.field[1]);
-      const ph = u.flowPhase / 4;
-      const c0 = Math.floor(ph);
-      const c1 = Math.floor(ph + 0.5);
-      g.uniform1f(mp.loc("uF0"), ph - c0);
-      g.uniform4f(mp.loc("uOffLow"), ...cycleOffset(c0, 0), ...cycleOffset(c1, 1));
-      g.uniform4f(mp.loc("uOffHigh"), ...cycleOffset(c0, 2), ...cycleOffset(c1, 3));
-      g.uniform1f(mp.loc("uSpin"), (u.corePhase * 0.11) % (2 * Math.PI));
-      const tk = Math.floor(u.time * 2);
-      g.uniform2f(mp.loc("uTwinkle"), tk % 4096, u.time * 2 - tk);
+      const tier = motion!.tier;
+      // the idle warp: the fitted fields times how far the cycle's strokes have gone
+      useSource(mp, "uField", 4, field.tex);
+      g.uniform2f(mp.loc("uTurn"), TURN.min, TURN.step);
+      g.uniform1f(mp.loc("uShell"), u.shell);
+      const si = u.inner;
+      g.uniform4f(mp.loc("uIn"), si * INNER_FIELD.u0, si * INNER_FIELD.v0, si * INNER_FIELD.w0, si * INNER_FIELD.w1);
+      g.uniform1f(mp.loc("uInK"), si * INNER_FIELD.k);
+      g.uniform1f(mp.loc("uWarp"), u.shell !== 0 || u.inner !== 0 ? 1 : 0);
+      g.uniform1f(mp.loc("uIters"), tier.iterations);
+      // the burst
+      g.uniform1f(mp.loc("uSpin"), u.spin);
+      g.uniform1f(mp.loc("uBlurLen"), tier.blur > 1 ? u.spinRate * BURST.shutter : 0);
+      g.uniform1f(mp.loc("uTaps"), Math.min(5, tier.blur));
+      g.uniform1f(mp.loc("uGrowth"), u.growth);
+      g.uniform3f(mp.loc("uPat"), BURST.pattern.base, BURST.pattern.amp, BURST.pattern.peak);
+      g.uniform2f(mp.loc("uBand"), BURST.band[0], BURST.band[1]);
+      // the layer map, for the particles' twinkle
+      g.uniform1f(mp.loc("uHasMap"), layerMap ? 1 : 0);
+      if (layerMap) useSource(mp, "uMap", 3, layerMap);
+      g.uniform2f(mp.loc("uMapA"), mapA[0], mapA[1]);
+      g.uniform2f(mp.loc("uMapB"), mapB[0], mapB[1]);
+      g.uniform2f(mp.loc("uMapSize"), ORB_LAYER_MAP.width, ORB_LAYER_MAP.height);
+      // light
       g.uniform2f(mp.loc("uGain"), u.gain[0], u.gain[1]);
       g.uniform2f(mp.loc("uGlow"), u.glow[0], u.glow[1]);
-      g.uniform1f(mp.loc("uShimmer"), u.shimmer);
-      g.uniform1f(mp.loc("uTrail"), u.trail);
-      g.uniform1f(mp.loc("uSharp"), motion!.tier.detail ? 1 : 0);
-      g.uniform3f(mp.loc("uStream"), u.streams[0], u.streams[1], u.streams[2]);
-      g.uniform1f(mp.loc("uStreamAmp"), u.streamAmp);
+      g.uniform2f(mp.loc("uTwinkle"), u.twinkle, u.twinkleTime);
+      g.uniform1f(mp.loc("uSharp"), tier.sharp ? 1 : 0);
       for (let i = 0; i < 3; i++) {
         const p = u.pulses[i] ?? [0, 1, 0];
         g.uniform3f(mp.loc(`uPulse${i}`), p[0], p[1], p[2]);
       }
       drawQuad();
-
-      const count = Math.min(MAX_SPARKS, motion!.tier.particles);
-      if (count > 0 && u.sparks > 0) {
-        const sp = progs.spark;
-        g.viewport(0, 0, cw, ch);
-        g.enable(g.BLEND);
-        g.blendFunc(g.ONE, g.ONE);
-        g.useProgram(sp.p);
-        useSource(sp, "uGlowS", 0, glowS.tex);
-        g.uniform2f(sp.loc("uGlowSUV"), 1 / (4 * sw), 1 / (4 * sh));
-        g.uniform2f(sp.loc("uRegion"), x0, y0);
-        g.uniform1f(sp.loc("uCanvasH"), ch);
-        g.uniform1f(sp.loc("uSparks"), u.sparks);
-        g.uniform2f(sp.loc("uCenter"), cx + x0, cy + y0);
-        g.uniform2f(sp.loc("uCanvas"), cw, ch);
-        g.uniform1f(sp.loc("uR"), R);
-        // wrapped so single precision on the GPU stays exact; the sparks reshuffle once an hour
-        g.uniform1f(sp.loc("uTime"), u.time % 3600);
-        g.uniform1f(sp.loc("uFlow"), u.flowPhase % 3600);
-        g.uniform1f(sp.loc("uPx"), Math.max(0.5, scaleX / 0.669));
-        g.bindBuffer(g.ARRAY_BUFFER, sparks);
-        g.enableVertexAttribArray(0);
-        g.vertexAttribPointer(0, 4, g.FLOAT, false, 0, 0);
-        g.drawArrays(g.POINTS, 0, count);
-        g.disable(g.BLEND);
-      }
       return { region: { x: x0, y: y0, w, h }, exact: false };
     },
     dispose() {
@@ -784,7 +792,7 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
       }
       g.deleteTexture(art);
       g.deleteBuffer(quad);
-      g.deleteBuffer(sparks);
+      if (layerMap) g.deleteTexture(layerMap);
       g.deleteProgram(filter.p);
       g.deleteProgram(composite.p);
       if (motionProgs) for (const p of Object.values(motionProgs)) g.deleteProgram(p.p);

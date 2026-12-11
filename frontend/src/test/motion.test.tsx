@@ -17,9 +17,11 @@ import { conceal, reveal } from "../motion/choreo";
 import { MotionController, motion, type MotionEvent } from "../motion/controller";
 import { Presence } from "../motion/Presence";
 import { DURATION, EASE, SPRING, STAGGER } from "../motion/tokens";
+import { BURST_GROWTH, CLIP_FPS, INNER_FIELD, SHELL_NODES, SHELL_SLOPES } from "../orb/fields";
 import {
-  adaptStart, adaptTier, IDENTITY_UNIFORMS, IDLE_ACTIVITY, initialAutoTier, MAX_ROTATION_DEG, orbUniforms,
-  pulseFronts, stateActivity, stillUniforms, STREAM_SPEED, TRAIL_MAX, WAKE_PULSE_DELAY,
+  adaptStart, adaptTier, BURST, BURST_LIFE, burstHold, burstLightAt, CYCLE, cycleEnvelope, cycleMotion, growthAt,
+  holdAt, IDENTITY_UNIFORMS, IDLE_ACTIVITY, IMPULSE_LIFE, initialAutoTier, lightAt, orbUniforms, pulseFronts,
+  spinAt, stateActivity, stillUniforms, STROKE_MAX, TIERS, WAKE_BURST, WAKE_PULSE_DELAY,
   type Impulse, type MotionInput, type QualityTier,
 } from "../orb/motion";
 import type { CoreState } from "../orb/states";
@@ -27,7 +29,6 @@ import type { CoreState } from "../orb/states";
 // (a `new URL()` with a variable path would be rewritten by Vite's asset handling, as in brand.test.ts)
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = (rel: string) => join(SRC, rel);
-const DEG = Math.PI / 180;
 
 describe("motion tokens", () => {
   it("are the same in TypeScript and in CSS", () => {
@@ -169,46 +170,152 @@ describe("motion controller", () => {
 
 describe("Orb motion parameters", () => {
   const STATES: CoreState[] = ["idle", "listening", "thinking", "processing", "executing", "responding", "alert", "error"];
-  const input = (t: number, impulses: Impulse[] = [], activity = IDLE_ACTIVITY, tier: QualityTier = "balanced"): MotionInput => ({
+  // (Day 2.1) the cycle's clock replaces Day 2's flow and core phases; at idle activity it runs with time
+  const input = (t: number, impulses: Impulse[] = [], activity = IDLE_ACTIVITY, tier: QualityTier = "balanced", cycle = t / CYCLE.period): MotionInput => ({
     t,
-    flowPhase: t,
-    corePhase: t,
+    cycle,
     activity,
     impulses,
     tier,
   });
+  const atRestAt = (u: ReturnType<typeof orbUniforms>) =>
+    u.env === 0 && u.shell === 0 && u.inner === 0 && u.spin === 0 && u.growth === 0 && u.gain[0] === 1 && u.gain[1] === 1 &&
+    u.glow[0] === 0 && u.glow[1] === 0 && u.twinkle === 0 && u.pulses.length === 0;
 
   it("starts from the exact art: no motion at all at phase 0", () => {
+    // (Day 2.1) the parameters are the new model's (structure, burst, twinkle), not Day 2's rotations and streams
     const u = orbUniforms(input(0, [{ kind: "wake", at: 0, strength: 1 }]));
-    expect(u.env).toBe(0);
-    expect(u.rot).toEqual([0, 0, 0, 0]);
-    expect(u.gain).toEqual([1, 1]);
-    expect(u.glow).toEqual([0, 0]);
-    expect([u.streamAmp, u.shimmer, u.trail, u.sparks]).toEqual([0, 0, 0, 0]);
-    expect(u.pulses.every((p) => p[2] === 0)).toBe(true);
+    expect(atRestAt(u)).toBe(true);
     expect(stillUniforms(0, "ultra").env).toBe(0);
     expect(orbUniforms(input(12, [], IDLE_ACTIVITY, "static"))).toEqual({ ...IDENTITY_UNIFORMS, time: 12 });
     // gate V-4 at the unit level: at phase 0 no state changes anything, whatever its level
-    for (const s of STATES) {
-      expect(orbUniforms(input(0, [], stateActivity(s, 1)))).toEqual({ ...IDENTITY_UNIFORMS, time: 0, octaves: 2 });
-    }
+    for (const s of STATES) expect(orbUniforms(input(0, [], stateActivity(s, 1)))).toEqual(IDENTITY_UNIFORMS);
   });
 
-  it("keeps every structural rotation within its bound in every state and impulse", () => {
+  it("returns to the exact art at the start of every idle cycle and never accumulates", () => {
+    // (Day 2.1, new) the directive: "after each animation sequence, the Orb must return to its exact official
+    // artwork baseline". Every cycle opens with the dwell, where every parameter is exactly at rest.
+    for (const n of [1, 2, 7, 63, 64, 65, 1000, 123456]) {
+      for (const x of [0, 0.4, 0.8]) {
+        const tau = (x / 0.8) * (CYCLE.dwell - 1e-9);
+        const u = orbUniforms(input(0, [], IDLE_ACTIVITY, "ultra", n + tau / CYCLE.period));
+        expect(atRestAt(u)).toBe(true);
+      }
+    }
+    // the structure at a given point of the cycle is the same in every cycle: nothing carries over
+    for (const x of [0.1, 0.3, 0.55, 0.7, 0.9, 0.99]) {
+      const first = orbUniforms(input(0, [], IDLE_ACTIVITY, "ultra", x));
+      for (const n of [1, 5, 4321]) {
+        const later = orbUniforms(input(0, [], IDLE_ACTIVITY, "ultra", n + x));
+        expect(later.shell).toBeCloseTo(first.shell, 9);
+        expect(later.inner).toBeCloseTo(first.inner, 9);
+        expect(later.gain[0]).toBeCloseTo(first.gain[0], 9);
+        expect(later.gain[1]).toBeCloseTo(first.gain[1], 9);
+      }
+    }
+    // the stroke ends exactly where it started, and the light with it
+    expect(cycleMotion(0)).toEqual({ shell: 0, inner: 0 });
+    expect(cycleMotion(CYCLE.period)).toEqual({ shell: 0, inner: 0 });
+    expect(lightAt(CYCLE.period)).toEqual([1, 1]);
+    expect(cycleEnvelope(CYCLE.period)).toBe(0);
+    expect(cycleEnvelope(CYCLE.dwell / 2)).toBe(0);
+  });
+
+  it("moves the art's structure along the clip's measured stroke, within its range", () => {
+    // (Day 2.1, replaces "keeps every structural rotation within its bound"): the shell and the inner body move
+    // by the measured fields; the cycle reproduces the clip's phases A-C as one stroke, then returns
+    const end = CYCLE.dwell + CYCLE.stroke;
+    expect(cycleMotion(end - 1e-9).shell).toBeCloseTo(STROKE_MAX.shell, 6);
+    // phase A runs at the measured speed (1 s of phase-A motion per second, the profile's mean over frames 3-14)
+    const a = (cycleMotion(CYCLE.dwell + 0.65).shell - cycleMotion(CYCLE.dwell + 0.15).shell) / 0.5;
+    expect(a).toBeGreaterThan(0.95);
+    expect(a).toBeLessThan(1.15);
+    // phase B slows down (the clip's B runs at 0.82 of A; SHELL_DIP reproduces 0.6 of that dip)
+    const bSpeed = (cycleMotion(CYCLE.dwell + 1.0).shell - cycleMotion(CYCLE.dwell + 0.8).shell) / 0.2;
+    expect(bSpeed).toBeLessThan(a);
+    // the stroke takes the clip's A-C time and the return is shorter than the stroke
+    expect(CYCLE.stroke).toBeCloseTo((29 - 2) / CLIP_FPS, 6);
+    expect(CYCLE.period - CYCLE.dwell - CYCLE.stroke).toBeLessThan(CYCLE.stroke);
+    // the fitted fields: the shell turns counter-clockwise on the left limb (west, nodes 5-7), faster towards
+    // the rim; the inner body drifts right and swirls clockwise at its centre
+    for (const k of [5, 6, 7]) {
+      expect(SHELL_NODES[k]!).toBeLessThan(-0.08);
+      expect(SHELL_SLOPES[k]!).toBeLessThan(-0.4);
+    }
+    expect(INNER_FIELD.u0).toBeGreaterThan(0);
+    expect(INNER_FIELD.w0).toBeGreaterThan(0);
+    // bounded in every state and impulse: the states change the clock, never the distance anything moves
     const impulses: Impulse[] = [
       { kind: "wake", at: 3, strength: 1 },
       { kind: "burst", at: 3.2, strength: 1 },
       { kind: "burst", at: 7, strength: 1 },
     ];
+    const peakSpin = BURST.spin * (0.5 * BURST.rise + BURST.hold + 0.5 * BURST.fall);
     for (const s of STATES) {
-      const a = stateActivity(s, 1);
+      const act = stateActivity(s, 1);
       for (let t = 0; t < 12; t += 0.02) {
-        for (const r of orbUniforms(input(t, impulses, a, "ultra")).rot) expect(Math.abs(r)).toBeLessThanOrEqual(MAX_ROTATION_DEG * DEG + 1e-12);
+        const u = orbUniforms(input(t, impulses, act, "ultra", (t * act.flow) / CYCLE.period));
+        expect(u.shell).toBeGreaterThanOrEqual(0);
+        expect(u.shell).toBeLessThanOrEqual(STROKE_MAX.shell + 1e-9);
+        expect(u.inner).toBeGreaterThanOrEqual(0);
+        expect(u.inner).toBeLessThanOrEqual(STROKE_MAX.inner + 1e-9);
+        expect(Math.abs(u.spin)).toBeLessThanOrEqual(peakSpin * (2 + WAKE_BURST) + 1e-9);
+        expect(u.growth).toBeLessThanOrEqual(BURST_GROWTH.peak * (2 + WAKE_BURST) + 1e-9);
       }
     }
   });
 
+  it("times the burst like the clip's phase D and brings it back to exactly zero", () => {
+    // (Day 2.1, new) M-2 at the unit level: the spin stays above half its peak for 0.45-0.65 s, the Orb grows by
+    // 8.8 % with the clip's acceleration, everything comes back, and the turn closes exactly
+    let above = 0;
+    for (let a = 0; a < BURST_LIFE; a += 0.001) if (Math.abs(spinAt(a).speed) >= 0.5) above += 0.001;
+    expect(above).toBeGreaterThan(0.45);
+    expect(above).toBeLessThan(0.65);
+    // the reverse turn stays under half the peak, so it never reads as a second burst
+    for (let a = BURST.delay + BURST.rise + BURST.hold + BURST.fall + 0.01; a < BURST_LIFE; a += 0.01) {
+      expect(Math.abs(spinAt(a).speed)).toBeLessThan(0.5);
+    }
+    // counter-clockwise first (positive angle), the south quadrant leading
+    expect(spinAt(0.3).angle).toBeGreaterThan(0);
+    expect(BURST.pattern.peak).toBeGreaterThan(Math.PI / 2);
+    expect(BURST.pattern.peak).toBeLessThan(Math.PI);
+    expect(spinAt(BURST_LIFE - 1e-9).angle).toBeCloseTo(0, 6);
+    expect(spinAt(BURST_LIFE)).toEqual({ angle: 0, speed: 0 });
+    expect(growthAt(BURST_GROWTH.rise)).toBeCloseTo(0.088, 9);
+    expect(growthAt(BURST_GROWTH.rise / 2)).toBeLessThan(0.088 / 2); // accelerating, as in the clip
+    expect(growthAt(BURST_GROWTH.rise + BURST_GROWTH.ret)).toBe(0);
+    expect(burstLightAt(BURST_GROWTH.rise + BURST_GROWTH.ret)).toBe(0);
+    expect(IMPULSE_LIFE.burst).toBe(BURST_LIFE);
+    // after the burst every parameter is at rest again, and the next dwell draws the exact art
+    const u = orbUniforms(input(10 + BURST_LIFE, [{ kind: "burst", at: 10, strength: 1 }], IDLE_ACTIVITY, "ultra", 3));
+    expect(atRestAt(u)).toBe(true);
+  });
+
+  it("holds the idle cycle while a burst plays, so every burst has the same shape", () => {
+    // (Day 2.1, new)
+    expect(holdAt(-0.01)).toBe(0);
+    expect(holdAt(0)).toBe(0);
+    expect(holdAt(0.5)).toBe(1);
+    expect(holdAt(BURST_LIFE)).toBe(0);
+    expect(burstHold([{ kind: "wake", at: 0, strength: 1 }], 0.5 + WAKE_PULSE_DELAY)).toBe(1);
+    expect(burstHold([{ kind: "pulse", at: 0, strength: 1 }], 0.5)).toBe(0);
+    const c = new MotionController();
+    c.start(0);
+    c.sample(0);
+    for (let t = 16; t <= 1000; t += 16) c.sample(t);
+    c.emit({ type: "activity", state: "alert" }, 1000);
+    const before = (c as unknown as { cycle: number }).cycle;
+    for (let t = 1016; t <= 1900; t += 16) c.sample(t);
+    const during = (c as unknown as { cycle: number }).cycle;
+    // the clock barely moves during the hold (it eases in over 80 ms)
+    expect((during - before) * CYCLE.period).toBeLessThan(0.08);
+    for (let t = 1916; t <= 6000; t += 16) c.sample(t);
+    expect((c as unknown as { cycle: number }).cycle).toBeGreaterThan(during + 1);
+  });
+
   it("lights the circuitry within its budget: no bloom washes over the detail", () => {
+    // (Day 2.1) the trail checks are gone with the trails; the budgets are unchanged
     // difference from the same moment without the impulse
     const boost = (kind: Impulse["kind"]) => {
       let core: [number, number] = [0, 0];
@@ -216,7 +323,6 @@ describe("Orb motion parameters", () => {
       let glow = 0;
       let halo = 0;
       let front = 0;
-      let trail = 0;
       for (let t = 5; t < 8; t += 0.01) {
         const a = orbUniforms(input(t, [{ kind, at: 5, strength: 1 }]));
         const b = orbUniforms(input(t));
@@ -226,10 +332,9 @@ describe("Orb motion parameters", () => {
         shell = [Math.min(shell[0], ds), Math.max(shell[1], ds)];
         glow = Math.max(glow, a.glow[0]);
         halo = Math.max(halo, Math.abs(a.glow[1] - b.glow[1]));
-        trail = Math.max(trail, a.trail);
         front = Math.max(front, ...a.pulses.map((p) => p[2]));
       }
-      return { core, shell, glow, halo, front, trail };
+      return { core, shell, glow, halo, front };
     };
     const wake = boost("wake");
     // a wake starts in the core and stays a modest lift; its pulse front is light in the circuits, not a flash
@@ -240,10 +345,6 @@ describe("Orb motion parameters", () => {
     expect(wake.glow).toBeLessThanOrEqual(0.062);
     // the wide halo never flares with an impulse (it would spill light below the Orb, rule I-3)
     expect(wake.halo).toBe(0);
-    // the trails are fine: faint added light, even at the wake's fastest flow
-    expect(wake.trail).toBeGreaterThan(0);
-    expect(wake.trail).toBeLessThanOrEqual(TRAIL_MAX);
-    expect(TRAIL_MAX).toBeLessThanOrEqual(0.15);
     // the reference burst (spec §6.7): the shell brightens by about 6.6 % while the core dims by about 4 %
     const burst = boost("burst");
     expect(burst.shell[1]).toBeGreaterThan(0.06);
@@ -251,7 +352,7 @@ describe("Orb motion parameters", () => {
     expect(burst.core[0]).toBeLessThan(-0.035);
     expect(burst.core[1]).toBeLessThanOrEqual(1e-9);
     expect(burst.front).toBeLessThanOrEqual(0.22 + 1e-9);
-    // ...and it is a change of gain, not of bloom: the bloom stays close to its rest level (0.03)
+    // ...and it is a change of gain and of structure, not of bloom: the bloom stays at its rest level (0.03)
     expect(burst.glow).toBeLessThanOrEqual(0.044);
     expect(burst.halo).toBe(0);
   });
@@ -264,17 +365,16 @@ describe("Orb motion parameters", () => {
     expect(pulseFronts(w, 4)).toHaveLength(0); // gone once it has crossed the Orb
   });
 
-  it("runs the light the way the reference clip does, and wraps it without a seam", () => {
-    // shell counter-clockwise, core clockwise (spec §5)
-    expect(STREAM_SPEED.shell).toBeLessThan(0);
-    expect(STREAM_SPEED.core).toBeGreaterThan(0);
-    const u = orbUniforms({ ...input(30), flowPhase: 1e6, corePhase: 1e6 });
-    expect(u.streams[0]).toBeGreaterThanOrEqual(0);
-    expect(u.streams[0]).toBeLessThan(2 * Math.PI);
-    expect(u.streams[1]).toBeGreaterThanOrEqual(0);
-    expect(u.streams[1]).toBeLessThan(64 * 0.06);
-    expect(u.streams[2]).toBeGreaterThanOrEqual(0);
-    expect(u.streams[2]).toBeLessThan(2 * Math.PI);
+  it("twinkles only the art's own particles, on the animated tiers that can afford it", () => {
+    // (Day 2.1, replaces "runs the light the way the reference clip does": the light field and streams are gone)
+    const mid = CYCLE.dwell + CYCLE.stroke / 2;
+    expect(orbUniforms(input(mid, [], IDLE_ACTIVITY, "ultra")).twinkle).toBeGreaterThan(0);
+    expect(orbUniforms(input(mid, [], IDLE_ACTIVITY, "low")).twinkle).toBe(0);
+    expect(TIERS.low.twinkle).toBe(false);
+    // its clock wraps only at a cycle boundary, inside the dwell, where it is off
+    const u = orbUniforms(input(0, [], IDLE_ACTIVITY, "ultra", 64 + 0.5));
+    expect(u.twinkleTime).toBeCloseTo(0.5 * CYCLE.period, 9);
+    expect(TIERS.ultra.iterations).toBeGreaterThanOrEqual(TIERS.balanced.iterations);
   });
 
   it("adapts quality down on late frames, never below low, and back up after a clean run", () => {
