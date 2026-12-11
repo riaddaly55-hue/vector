@@ -25,7 +25,7 @@
  */
 import { ORB_ART, ORB_LAYER_MAP } from "./art";
 import { INNER_FIELD, SHELL_GAIN, SHELL_NODES, SHELL_SLOPES } from "./fields";
-import { BURST, IDENTITY_UNIFORMS, type OrbUniforms, type TierSpec } from "./motion";
+import { BURST, IDENTITY_UNIFORMS, newtonSteps, type OrbUniforms, type TierSpec } from "./motion";
 import type { DeviceFrame } from "./placement";
 
 export type OrbBackend = "webgl2" | "webgl";
@@ -235,6 +235,7 @@ uniform float uBlurLen;      // burst: the band's turn during the shutter at the
 uniform float uTaps;         // taps of the motion blur
 uniform float uGrowth;       // burst: uniform growth (0.088 = 8.8 %)
 uniform float uPeak;         // burst pattern: angle of its peak (rad, y down)
+uniform float uNewton;       // burst: Newton steps its inverse takes (2 to 6, by the spin; newtonSteps)
 uniform vec2 uBand;          // burst band: radius where the spin starts and where it is full (R)
 uniform vec2 uGain;          // core, shell brightness
 uniform vec2 uGlow;          // inner, outer glow
@@ -311,8 +312,9 @@ void main() {
   float r = length(d);
 
   // 1. undo the burst: the growth, then the turn of the outer rib band, theta = theta' - spin w(r') pat(theta'),
-  // pat = c^2 with c = (1 + cos(theta' - peak)) / 2 (two fixed-point steps, then six Newton steps: within 0.0002
-  // degrees up to the spin's clamp, BURST.max, where the slope 1 + spin w c sin(theta' - peak) stays above 0.11)
+  // pat = c^2 with c = (1 + cos(theta' - peak)) / 2 (two fixed-point steps, then up to six Newton steps, as
+  // many as the spin needs: within 0.0002 degrees up to the spin's clamp, BURST.max, where the slope
+  // 1 + spin w c sin(theta' - peak) stays above 0.11)
   float rq = r / (1.0 + uGrowth);
   vec2 q = d / (1.0 + uGrowth);
   if (rq > 1.2) {
@@ -332,6 +334,7 @@ void main() {
       c = 0.5 + 0.5 * cos(tp - uPeak);
       tp = th + sw * c * c;
       for (int i = 0; i < 6; i++) {
+        if (float(i) >= uNewton) break;
         float e = tp - uPeak;
         c = 0.5 + 0.5 * cos(e);
         tp -= (tp - th - sw * c * c) / (1.0 + sw * c * sin(e));
@@ -771,6 +774,7 @@ export function createOrbRenderer(canvas: HTMLCanvasElement, image: TexImageSour
       g.uniform1f(mp.loc("uTaps"), Math.min(5, tier.blur));
       g.uniform1f(mp.loc("uGrowth"), u.growth);
       g.uniform1f(mp.loc("uPeak"), BURST.peak);
+      g.uniform1f(mp.loc("uNewton"), newtonSteps(u.spin));
       g.uniform2f(mp.loc("uBand"), BURST.band[0], BURST.band[1]);
       // the layer map, for the particles' twinkle
       g.uniform1f(mp.loc("uHasMap"), layerMap ? 1 : 0);

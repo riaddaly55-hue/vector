@@ -280,6 +280,17 @@ export function burstPattern(theta: number): number {
   return c * c;
 }
 
+/**
+ * Newton steps the renderer's inverse of the burst takes at this spin (after its two fixed-point steps): one
+ * more than reaching 1e-5 rad needs (spin 0.3: 1, 0.7: 2, 1.0: 3, 1.2: 4, BURST.max: 5). The result stays
+ * within 1e-9 rad of the exact inverse (far below float32's resolution, so the image is the one six steps
+ * draw), and a small burst (a wake's) takes half the work.
+ */
+export function newtonSteps(spin: number): number {
+  const s = Math.abs(spin);
+  return s <= 0.3 ? 2 : s <= 0.7 ? 3 : s <= 1 ? 4 : s <= 1.2 ? 5 : 6;
+}
+
 export const BURST_LIFE = BURST.delay + BURST.rise + BURST.hold + BURST.fall + BURST.ret;
 const SPIN_FWD = 0.5 * BURST.rise + BURST.hold + 0.5 * BURST.fall;
 const SPIN_REV = SPIN_FWD / (BURST.ret - BURST.ramp);

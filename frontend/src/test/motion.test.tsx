@@ -20,7 +20,7 @@ import { DURATION, EASE, SPRING, STAGGER } from "../motion/tokens";
 import { BURST_GROWTH, CLIP_FPS, INNER_FIELD, SHELL_NODES, SHELL_SLOPES } from "../orb/fields";
 import {
   adaptStart, adaptTier, BURST, BURST_LIFE, burstHold, burstLightAt, burstPattern, CYCLE, cycleEnvelope, cycleMotion, growthAt,
-  holdAt, IDENTITY_UNIFORMS, IDLE_ACTIVITY, IMPULSE_LIFE, initialAutoTier, lightAt, orbUniforms, pulseFronts,
+  holdAt, IDENTITY_UNIFORMS, IDLE_ACTIVITY, IMPULSE_LIFE, initialAutoTier, lightAt, newtonSteps, orbUniforms, pulseFronts,
   spinAt, stateActivity, stillUniforms, STROKE_MAX, TIERS, WAKE_BURST, WAKE_PULSE_DELAY,
   type Impulse, type MotionInput, type QualityTier,
 } from "../orb/motion";
@@ -297,6 +297,37 @@ describe("Orb motion parameters", () => {
     let steepest = 0;
     for (let d = 0; d < 360; d += 0.1) steepest = Math.max(steepest, Math.abs(pat(d + 0.05) - pat(d - 0.05)) / (0.1 * (Math.PI / 180)));
     expect(1 - BURST.max * steepest).toBeGreaterThan(0.11);
+    // (Day 2.1, Newton steps by the spin) the renderer's inverse of the band's turn, taken as the shader takes it
+    // (two fixed-point steps, then newtonSteps(spin) Newton steps), lands within 1e-5 rad of the exact inverse
+    // for every band weight at every spin up to the cap (in fact within 1e-9 rad, far below float32's resolution,
+    // so the image is the one six steps draw); fewer steps only where the spin is small
+    const inverse = (th: number, sw: number, n: number) => {
+      let tp = th + sw * burstPattern(th);
+      tp = th + sw * burstPattern(tp);
+      for (let i = 0; i < n; i++) {
+        const e = tp - BURST.peak;
+        const c = 0.5 + 0.5 * Math.cos(e);
+        tp -= (tp - th - sw * c * c) / (1 + sw * c * Math.sin(e));
+      }
+      return tp;
+    };
+    const spins = [...Array.from({ length: 27 }, (_, i) => 0.05 * (i + 1)), BURST.max];
+    let worst = 0;
+    for (const spin of spins) {
+      for (const w of [0.25, 0.5, 0.75, 1]) {
+        for (let d = 0; d < 360; d += 0.5) {
+          const th = d * (Math.PI / 180);
+          const exact = inverse(th, spin * w, 40);
+          expect(Math.abs(exact - spin * w * burstPattern(exact) - th)).toBeLessThan(1e-12);
+          worst = Math.max(worst, Math.abs(inverse(th, spin * w, newtonSteps(spin)) - exact));
+        }
+      }
+    }
+    expect(worst).toBeLessThan(1e-9);
+    expect(newtonSteps(0.2)).toBe(2);
+    expect(newtonSteps(0.5)).toBe(3);
+    expect(newtonSteps(BURST.max)).toBe(6);
+    expect(newtonSteps(-BURST.max)).toBe(6);
     const twice = orbUniforms(input(10.7, [
       { kind: "burst", at: 10, strength: 1 },
       { kind: "burst", at: 10.05, strength: 1 },
