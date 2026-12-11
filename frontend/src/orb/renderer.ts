@@ -369,17 +369,19 @@ void main() {
   float rs = length(s);
   vec2 src = pc + (s - d) * uR;   // T2 texel space; exactly pc when nothing moves
 
-  // 3. the art there; during a burst, averaged along the band's turn over the shutter (the clip's smear)
+  // 3. the art there; during a burst, averaged along the band's turn over the shutter (the clip's smear). The
+  // taps are read only where the smear has weight: the band moves, the rest of the Orb (wb = 0) does not.
   vec4 art = uSharp > 0.5 ? sharp(src) : texture2D(uSrc, src / uSrcSize);
-  if (uTaps > 1.5 && uBlurLen != 0.0) {
-    float blur = uBlurLen * wb;
+  float blur = uBlurLen * wb;
+  float smear = uTaps > 1.5 ? smoothstep(0.25, 1.0, abs(blur) * rs * uR) : 0.0;
+  if (smear > 0.0) {
     vec4 acc = vec4(0.0);
     for (int i = 0; i < 5; i++) {
       if (float(i) >= uTaps) break;
       vec2 t = rot(s, blur * (float(i) / (uTaps - 1.0) - 0.5));
       acc += texture2D(uSrc, (pc + (t - d) * uR) / uSrcSize);
     }
-    art = mix(art, acc / uTaps, smoothstep(0.25, 1.0, abs(blur) * rs * uR));
+    art = mix(art, acc / uTaps, smear);
   }
 
   // 4. light, on the art's own colours. The light belongs to the structure, so it is placed by the source
