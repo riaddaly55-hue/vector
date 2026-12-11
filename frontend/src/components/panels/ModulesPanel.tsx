@@ -27,12 +27,12 @@ export function ModulesPanel({ data, onMore }: { data: CapabilitiesResponse | nu
   const [selected, setSelected] = useState(MODULES[0]!.id);
   const byId = new Map(data?.items.map((c) => [c.id, c]));
   return (
-    <Panel title={t("panel.modules")} box={BOX} testId="modules-panel" action={<MoreButton label={t("modules.all")} onClick={onMore} />}>
+    <Panel title={t("panel.modules")} box={BOX} testId="modules-panel" from="start" order={4} action={<MoreButton label={t("modules.all")} onClick={onMore} />}>
       <ul className="vx-modules">
         {MODULES.map(({ id, key, Icon }) => {
           const cap = byId.get(id);
           return (
-            <li key={id}>
+            <li key={id} data-motion="item" data-motion-from="start">
               <button
                 className="vx-module"
                 aria-pressed={selected === id}

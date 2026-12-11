@@ -142,12 +142,8 @@
 
 /* ---------- views in transition ---------- */
 [data-motion-state="leaving"] { pointer-events: none; }
-.vx-screen-layer[data-motion-state="leaving"] { animation: vx-scrim-out var(--vx-dur-slow) var(--vx-ease-exit) forwards; }
-.vx-screen-layer[data-motion-state="entering"] { animation: vx-scrim-in var(--vx-dur-slow) var(--vx-ease-enter); }
 @keyframes vx-scrim-in { from { opacity: 0; } }
 @keyframes vx-scrim-out { to { opacity: 0; } }
-.vx-drawer-backdrop[data-motion-state="leaving"] { animation: vx-scrim-out var(--vx-dur-base) var(--vx-ease-exit) forwards; }
-.vx-drawer-backdrop[data-motion-state="entering"] { animation: vx-scrim-in var(--vx-dur-base) var(--vx-ease-enter); }
 
 @media (prefers-reduced-motion: reduce) {
   :root { --vx-press-scale: 1; }
@@ -162,3 +158,24 @@
   .vx-glide { display: none; }
 }
 @keyframes vx-fade-in { from { opacity: 0; } }
+
+/* ---------- presence: a view, window or drawer on its way in or out (src/motion/Presence.tsx) ---------- */
+.vx-presence { display: contents; }
+.vx-presence[data-motion-state="leaving"] > .vx-screen-layer { animation: vx-scrim-out var(--vx-dur-slow) var(--vx-ease-exit) forwards; }
+.vx-presence[data-motion-state="entering"] > .vx-screen-layer { animation: vx-scrim-in var(--vx-dur-slow) var(--vx-ease-enter); }
+.vx-presence[data-motion-state="leaving"] > .vx-drawer-backdrop { animation: vx-scrim-out var(--vx-dur-base) var(--vx-ease-exit) forwards; }
+.vx-presence[data-motion-state="entering"] > .vx-drawer-backdrop { animation: vx-scrim-in var(--vx-dur-base) var(--vx-ease-enter); }
+/* live data settles into its new value instead of jumping */
+.vx-activity-bar { transition: height var(--vx-dur-slow) var(--vx-ease-standard), background-color var(--vx-dur-base) linear; }
+.vx-meter span { transition: width var(--vx-dur-slow) var(--vx-ease-standard); }
+@media (prefers-reduced-motion: reduce) {
+  .vx-presence[data-motion-state] > .vx-screen-layer, .vx-presence[data-motion-state] > .vx-drawer-backdrop { animation-duration: var(--vx-dur-fast); }
+  .vx-activity-bar, .vx-meter span { transition-duration: 1ms; }
+}
+
+/* ---------- command bar: what a typed command could not do, said in place (never a colour of its own) ---------- */
+.vx-command-note {
+  position: absolute; z-index: 5; bottom: calc(100% + 6px); inset-inline-start: 96px; margin: 0; max-width: 700px;
+  font-size: 12px; letter-spacing: 0.02em; color: var(--vx-grey-200);
+  animation: vx-text-in var(--vx-dur-base) var(--vx-ease-enter);
+}

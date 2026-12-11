@@ -58,7 +58,10 @@ describe("App", () => {
     const modules = await screen.findByTestId("modules-panel");
     await waitFor(() => expect(within(modules).getByRole("button", { name: /Memory/ })).toHaveTextContent("Built"));
     expect(within(modules).getByRole("button", { name: /Reasoning/ })).toHaveTextContent("Planned");
-    expect(screen.getByRole("textbox")).toBeDisabled();
+    // Changed (Phase C Day 2): the command bar takes local navigation commands ("open Research") in every
+    // profile, so it is no longer disabled in the preview; it says that conversation is not available here.
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(screen.getByRole("textbox")).toHaveAccessibleDescription(/conversation is not available in this profile/);
     expect(screen.getByRole("button", { name: /Voice input/ })).toBeDisabled();
   });
 

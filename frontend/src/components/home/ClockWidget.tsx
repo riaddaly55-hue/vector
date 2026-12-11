@@ -92,10 +92,15 @@ export function ClockWidget({ now }: { now: Date }) {
     <div className="vx-clock-widget" data-testid="home-clock">
       <svg width={1600} height={120} viewBox="0 0 1600 120" aria-hidden>
         <g transform={rtl ? "matrix(-1 0 0 1 1600 0)" : undefined}>
-          <Bracket />
+          <g data-motion="text" data-motion-from="top" data-motion-order="0">
+            <Bracket />
+          </g>
         </g>
         <text
           className="vx-home-time"
+          data-motion="text"
+          data-motion-from="start"
+          data-motion-order="1"
           x={x(CLOCK_TYPE.time.x)}
           y={CLOCK_TYPE.time.baseline}
           textAnchor={rtl ? "end" : "start"}
@@ -106,6 +111,9 @@ export function ClockWidget({ now }: { now: Date }) {
         </text>
         <text
           className="vx-home-date"
+          data-motion="text"
+          data-motion-from="start"
+          data-motion-order="2"
           x={x(CLOCK_TYPE.date.x)}
           y={CLOCK_TYPE.date.baseline}
           textAnchor="start"

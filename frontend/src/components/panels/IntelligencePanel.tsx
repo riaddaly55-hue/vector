@@ -123,9 +123,12 @@ export function IntelligencePanel({ state, onMore, accent = DEFAULT_ACCENT }: { 
   const { t } = useI18n();
   const more = onMore ? <MoreButton label={t("scr.models.title")} onClick={onMore} /> : <MoreButton label={t("planned")} disabled />;
   return (
-    <Panel title={t("panel.intelligence")} box={BOX} testId="intelligence-panel" tone="lit" action={more}>
+    <Panel title={t("panel.intelligence")} box={BOX} testId="intelligence-panel" tone="lit" from="end" order={2} action={more}>
       <Waveform state={state} accent={accent} />
-      <p className="vx-intel-state" data-testid="core-state-label">{t(STATE_LABEL[state])}</p>
+      <p className="vx-intel-state" data-testid="core-state-label" data-motion="text">
+        {/* a new state cross-fades in, in step with the Orb's change of motion */}
+        <span key={state} className="vx-text-in">{t(STATE_LABEL[state])}</span>
+      </p>
     </Panel>
   );
 }

@@ -15,6 +15,7 @@ export function Drawer({ title, onClose, children, wide }: { title: string; onCl
     <div className="vx-drawer-backdrop" onClick={onClose}>
       <section
         className="vx-drawer vx-framed"
+        data-motion="window"
         data-wide={wide}
         role="dialog"
         aria-modal="true"
@@ -24,7 +25,7 @@ export function Drawer({ title, onClose, children, wide }: { title: string; onCl
         <Frame tone="dialog" cut={14} accent={260} />
         <header className="vx-panel-head">
           <h2>{title}</h2>
-          <button className="vx-icon-btn" onClick={onClose} aria-label={t("close")} autoFocus>
+          <button className="vx-icon-btn" data-icon="close" onClick={onClose} aria-label={t("close")} autoFocus>
             <IconClose size={18} />
           </button>
         </header>
@@ -36,7 +37,7 @@ export function Drawer({ title, onClose, children, wide }: { title: string; onCl
 
 export function KV({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="vx-kv">
+    <div className="vx-kv" data-motion="item">
       <span>{label}</span>
       <span>{value}</span>
     </div>

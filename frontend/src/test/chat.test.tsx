@@ -572,11 +572,25 @@ describe("HUD conversation", () => {
     expect(within(dialog).queryByText(/^Model answer/)).toBeNull();
   });
 
-  it("keeps the command bar disabled where conversation is off (preview)", async () => {
+  // Changed (Phase C Day 2): was "keeps the command bar disabled where conversation is off (preview)". The bar
+  // now takes local navigation commands in every profile; where conversation is off, anything that is not a
+  // command is refused in place and still never reaches the conversation or opens its socket.
+  it("takes navigation commands but never converses where conversation is off (preview)", async () => {
     backend({ ...emptyDb(), status: { ...status, chat_enabled: false } });
     renderApp();
     await screen.findByTestId("core-load");
-    expect(screen.getByRole("textbox")).toBeDisabled();
+    const input = screen.getByRole("textbox");
+    expect(input).toBeEnabled();
+    fireEvent.change(input, { target: { value: "What is DNS?" } });
+    fireEvent.submit(input.closest("form")!);
+    const form = input.closest("form")!;
+    await waitFor(() => expect(within(form).getByRole("status")).toHaveTextContent(/That is not a command, and conversation is not available/));
+    expect(form.querySelector(".vx-command-note")).toHaveTextContent(/Try “open Research”/);
+    expect(screen.queryByRole("dialog", { name: "Conversation" })).toBeNull();
+    fireEvent.change(input, { target: { value: "Vector, open Research" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByRole("dialog", { name: "Research & Knowledge Graph" })).toBeInTheDocument();
+    expect(input).toHaveValue("");
     expect(Sock.all.some((s) => s.url.endsWith("/api/v1/chat"))).toBe(false);
   });
 

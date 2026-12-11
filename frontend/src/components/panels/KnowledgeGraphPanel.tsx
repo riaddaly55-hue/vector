@@ -25,8 +25,9 @@ export function GraphSvg({ nodes, edges, width, height, pad, labels }: {
         </radialGradient>
       </defs>
       <g className="vx-graph-edges">
+        {/* connection lines draw themselves from their source node when the graph is revealed */}
         {edges.map((e, i) => (
-          <line key={i} x1={px(nodes[e.a]!)} y1={py(nodes[e.a]!)} x2={px(nodes[e.b]!)} y2={py(nodes[e.b]!)} />
+          <line key={i} data-motion="edge" x1={px(nodes[e.a]!)} y1={py(nodes[e.a]!)} x2={px(nodes[e.b]!)} y2={py(nodes[e.b]!)} />
         ))}
       </g>
       {nodes.map((n) => {
@@ -34,7 +35,7 @@ export function GraphSvg({ nodes, edges, width, height, pad, labels }: {
         const r = 1.8 + w * 3.4;
         const hub = hubs.has(n.id);
         return (
-          <g key={n.id}>
+          <g key={n.id} data-motion="node">
             <title>{n.name}</title>
             {hub && <circle cx={px(n)} cy={py(n)} r={r * 3.2} fill={`url(#${glow})`} />}
             <circle cx={px(n)} cy={py(n)} r={r} className={hub ? "vx-graph-hub" : "vx-graph-node"} fillOpacity={hub ? 1 : 0.35 + w * 0.5} />
@@ -57,8 +58,10 @@ export function KnowledgeGraphPanel({ data, onExpand }: { data: CapabilitiesResp
       title={t("panel.knowledge")}
       box={BOX}
       testId="knowledge-panel"
+      from="end"
+      order={4}
       action={
-        <button className="vx-icon-btn" onClick={onExpand} aria-label={t("graph.expand")} title={t("graph.expand")} disabled={!graph}>
+        <button className="vx-icon-btn" data-icon="expand" onClick={onExpand} aria-label={t("graph.expand")} title={t("graph.expand")} disabled={!graph}>
           <IconExpand size={ICON.expand.size} strokeWidth={ICON.expand.stroke} />
         </button>
       }

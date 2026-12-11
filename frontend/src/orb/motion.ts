@@ -142,6 +142,8 @@ export interface PulseFront {
 }
 
 const PULSE_SPEED = 1.35; // R/s: crosses the Orb in about 0.8 s
+/** A wake answers at once (stage 1) and sends its pulse through the circuitry this much later (stage 2), s. */
+export const WAKE_PULSE_DELAY = 0.12;
 
 /** Radial pulse fronts of the impulses at time t (at most `max`, strongest first). */
 export function pulseFronts(impulses: readonly Impulse[], t: number, max = 3): PulseFront[] {
@@ -149,7 +151,7 @@ export function pulseFronts(impulses: readonly Impulse[], t: number, max = 3): P
   for (const i of impulses) {
     if (i.kind === "dim") continue;
     // a wake answers at once (stage 1) and sends its pulse a moment later (stage 2)
-    const start = i.at + (i.kind === "wake" ? 0.12 : 0);
+    const start = i.at + (i.kind === "wake" ? WAKE_PULSE_DELAY : 0);
     const dt = t - start;
     if (dt < 0) continue;
     const radius = dt * PULSE_SPEED;

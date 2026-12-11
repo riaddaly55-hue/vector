@@ -7,7 +7,8 @@
  *   node), `"edge"` (a graph line that draws itself), `"line"` (an SVG stroke that draws itself).
  * - `data-motion-from="start" | "end" | "top" | "bottom"`: the side it comes from ("start" is the reading
  *   start: left in English, right in Arabic).
- * - `data-motion-order="n"`: its place in the sequence (document order otherwise).
+ * - `data-motion-order="n"`: its place in the sequence (document order otherwise). Groups with the same order
+ *   arrive together, so the two columns of the dashboard open as a mirrored pair.
  *
  * Groups (panels, windows) enter in order with a stagger; the elements inside a group follow it with a tighter
  * stagger, so a panel's frame arrives, lights, and then its contents settle in. Exits run in reverse, faster,
@@ -25,6 +26,9 @@ export interface Choreography {
   cancel(): void;
   /** when the last element settles, ms after the start */
   duration: number;
+  /** when the first group and the first member inside a group start, ms after the start (entrances) */
+  groupsAt: number;
+  membersAt: number;
 }
 
 export interface ChoreoOptions {
@@ -89,8 +93,12 @@ function collect(root: Element, self: boolean) {
     list.push(el);
     members.set(group, list);
   }
-  groups.sort((a, b) => orderOf(a, all.indexOf(a)) - orderOf(b, all.indexOf(b)));
-  return { groups, members };
+  const key = new Map(groups.map((g) => [g, orderOf(g, all.indexOf(g))]));
+  groups.sort((a, b) => key.get(a)! - key.get(b)!);
+  // the slot of each group in the stagger: groups that share an order share a slot
+  const ranks = [...new Set(groups.map((g) => key.get(g)!))];
+  const slot = new Map(groups.map((g) => [g, ranks.indexOf(key.get(g)!)]));
+  return { groups, members, slot };
 }
 
 /** Path length for the stroke-drawing roles (0 when the browser cannot measure it). */
@@ -169,8 +177,8 @@ function lightUp(group: Element, delay: number, out: Animation[]) {
   if (glow) out.push(glow);
 }
 
-function choreography(animations: Animation[], duration: number): Choreography {
-  return { animations, finished: settled(animations), cancel: () => cancelAll(animations), duration };
+function choreography(animations: Animation[], duration: number, groupsAt = 0, membersAt = 0): Choreography {
+  return { animations, finished: settled(animations), cancel: () => cancelAll(animations), duration, groupsAt, membersAt };
 }
 
 /** Plays the entrance of everything marked under `root`. */
@@ -180,8 +188,9 @@ export function reveal(root: Element | null | undefined, o: ChoreoOptions = {}):
   const rtl = o.rtl ?? root.closest("[dir='rtl']") !== null;
   const stagger = o.stagger ?? STAGGER.loose;
   const base = o.delay ?? 0;
-  const { groups, members } = collect(root, o.self ?? false);
+  const { groups, members, slot } = collect(root, o.self ?? false);
   let end = 0;
+  let firstMember = Infinity;
   const run = (el: Element, delay: number) => {
     const spec = enterFrames(el, el.getAttribute("data-motion") ?? "", rtl);
     if (!spec) return;
@@ -189,19 +198,23 @@ export function reveal(root: Element | null | undefined, o: ChoreoOptions = {}):
     if (a) out.push(a);
     end = Math.max(end, delay + spec.duration);
   };
-  groups.forEach((g, i) => {
-    const gd = base + Math.min(i, STAGGER_CAP) * stagger;
+  groups.forEach((g) => {
+    const gd = base + Math.min(slot.get(g) ?? 0, STAGGER_CAP) * stagger;
     run(g, gd);
     lightUp(g, gd, out);
     // the contents follow once the frame is mostly open
-    (members.get(g) ?? []).forEach((m, j) => run(m, gd + 140 + Math.min(j, STAGGER_CAP) * STAGGER.tight));
+    const inside = members.get(g) ?? [];
+    if (inside.length) firstMember = Math.min(firstMember, gd + 140);
+    inside.forEach((m, j) => run(m, gd + 140 + Math.min(j, STAGGER_CAP) * STAGGER.tight));
   });
   // marked elements outside any group (the top bar's icons, the dock's items) after their own order
   (members.get(null) ?? [])
     .map((el, i) => ({ el, k: orderOf(el, i) }))
     .sort((a, b) => a.k - b.k)
     .forEach(({ el }, i) => run(el, base + 80 + Math.min(i, STAGGER_CAP * 2) * STAGGER.tight));
-  return choreography(out, end);
+  if ((members.get(null) ?? []).length) firstMember = Math.min(firstMember, base + 80);
+  const groupsAt = groups.length ? base : firstMember === Infinity ? base : firstMember;
+  return choreography(out, end, groupsAt, firstMember === Infinity ? groupsAt : firstMember);
 }
 
 /** Plays the exit of everything marked under `root`, in reverse order; the last frame holds. */
@@ -210,7 +223,7 @@ export function conceal(root: Element | null | undefined, o: ChoreoOptions = {})
   if (!root) return choreography(out, 0);
   const rtl = o.rtl ?? root.closest("[dir='rtl']") !== null;
   const base = o.delay ?? 0;
-  const { groups, members } = collect(root, o.self ?? false);
+  const { groups, members, slot } = collect(root, o.self ?? false);
   let end = 0;
   const loose = (members.get(null) ?? []).slice().reverse();
   loose.forEach((el, i) => {
@@ -223,9 +236,9 @@ export function conceal(root: Element | null | undefined, o: ChoreoOptions = {})
     if (a) out.push(a);
     end = Math.max(end, base + Math.min(i, STAGGER_CAP) * 10 + DURATION.fast);
   });
-  const n = groups.length;
-  groups.forEach((g, i) => {
-    const gd = base + Math.min(n - 1 - i, STAGGER_CAP) * STAGGER.tight;
+  const last = Math.max(0, ...groups.map((g) => slot.get(g) ?? 0));
+  groups.forEach((g) => {
+    const gd = base + Math.min(last - (slot.get(g) ?? 0), STAGGER_CAP) * STAGGER.tight;
     const role = g.getAttribute("data-motion") ?? "panel";
     const dir = dirOf(g, role === "window" ? "none" : "start");
     for (const m of members.get(g) ?? []) {

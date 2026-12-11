@@ -46,9 +46,9 @@ export function SystemPanel({ status, onMore }: { status: SystemStatus | null; o
     { key: "system.gpu", value: m?.gpu_percent, title: t("system.gpu_na") },
   ];
   return (
-    <Panel title={t("panel.system")} box={BOX} testId="system-panel" action={<MoreButton label={t("system.details")} onClick={onMore} />}>
+    <Panel title={t("panel.system")} box={BOX} testId="system-panel" from="start" order={2} action={<MoreButton label={t("system.details")} onClick={onMore} />}>
       <div className="vx-sys">
-        <div className="vx-sys-ring" title={t("system.load_hint")}>
+        <div className="vx-sys-ring" title={t("system.load_hint")} data-motion="icon">
           <Ring value={m?.load_percent ?? null} />
           <div className="vx-sys-ring-label">
             <strong data-testid="core-load">{pct(m?.load_percent)}</strong>
@@ -57,7 +57,7 @@ export function SystemPanel({ status, onMore }: { status: SystemStatus | null; o
         </div>
         <div className="vx-sys-bars">
           {rows.map((r) => (
-            <div className="vx-sys-row" key={r.key} title={r.title}>
+            <div className="vx-sys-row" key={r.key} title={r.title} data-motion="item" data-motion-from="start">
               <span className="vx-sys-label">{t(r.key)}</span>
               <span className="vx-meter">
                 <span style={{ width: `${r.value ?? 0}%` }} />

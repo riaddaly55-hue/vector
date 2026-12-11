@@ -13,12 +13,13 @@ export function ActivityPanel({ samples, onMore }: { samples: (number | null)[];
   const peak = Math.max(10, ...samples.map((v) => v ?? 0));
   const padded = [...Array(Math.max(0, ACTIVITY_SAMPLES - samples.length)).fill(null), ...samples].slice(-ACTIVITY_SAMPLES);
   return (
-    <Panel title={t("panel.activity")} box={BOX} testId="activity-panel" action={onMore ? <MoreButton label={t("scr.performance.title")} onClick={onMore} muted /> : <MoreButton label={t("planned")} disabled />}>
+    <Panel title={t("panel.activity")} box={BOX} testId="activity-panel" from="start" order={3} action={onMore ? <MoreButton label={t("scr.performance.title")} onClick={onMore} muted /> : <MoreButton label={t("planned")} disabled />}>
       <div className="vx-activity" title={t("activity.hint")}>
         {padded.map((v, i) => (
           <span
             key={i}
             className="vx-activity-bar"
+            data-motion="bar"
             data-empty={v === null}
             title={v === null ? undefined : `CPU ${Math.round(v)}%`}
             style={{ height: `${v === null ? 6 : Math.max(8, Math.min(100, (v / peak) * 100))}%` }}

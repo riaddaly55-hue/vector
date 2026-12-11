@@ -10,7 +10,7 @@
  */
 import {
   adaptStart, adaptTier, approach, IDLE_ACTIVITY, idlePulseTimes, IMPULSE_LIFE, impulseFlow, initialAutoTier,
-  orbUniforms, stateActivity, TIERS,
+  orbUniforms, stateActivity, TIERS, WAKE_PULSE_DELAY,
   type Activity, type AdaptState, type Impulse, type ImpulseKind, type OrbUniforms, type QualityTier,
 } from "../orb/motion";
 import type { CoreState } from "../orb/states";
@@ -23,6 +23,8 @@ export type MotionEvent =
   | { type: "wake"; source: WakeSource }
   /** a sequence finished and the interface is at rest (wake stage 5) */
   | { type: "ready" }
+  /** a wake or command while the interface is already open: the Orb answers, nothing else moves */
+  | { type: "acknowledge" }
   | { type: "home" }
   | { type: "workspace.open"; id: string }
   | { type: "workspace.close"; id: string }
@@ -42,7 +44,10 @@ export interface MotionSnapshot {
   /** what the Orb shows: the Core's state, with live voice, speech and work layered over it */
   state: CoreState;
   view: View;
-  /** wake sequence stage, 0 = at rest (docs/design/vector-motion-system.md §5) */
+  /**
+   * Wake sequence stage (docs/design/vector-motion-system.md §5): 1 recognition, 2 awakening pulse, 3 panels
+   * emerge, 4 staggered reveal of their contents, 5 settling until `ready`; 0 = at rest.
+   */
   stage: number;
   reduced: boolean;
   tier: QualityTier;
@@ -78,7 +83,8 @@ export class MotionController {
   private reducedPref = prefersReduced();
   private mic = false;
   private viewState: View = "home";
-  private stageNow = 0;
+  /** the wake sequence in progress: wake time and when its panels, contents and end arrive (ms, absolute) */
+  private seq: { at: number; panels: number; members: number; end: number } | null = null;
   /** recent events with their motion time, for QA and tests */
   readonly log: { t: number; e: MotionEvent }[] = [];
 
@@ -120,7 +126,7 @@ export class MotionController {
     return {
       state: this.state,
       view: this.viewState,
-      stage: this.stageNow,
+      stage: this.stageAt(),
       reduced: this.reducedPref,
       tier: this.tier,
       setting: this.setting,
@@ -144,8 +150,27 @@ export class MotionController {
     this.viewState = v;
   }
 
-  setStage(n: number) {
-    this.stageNow = n;
+  /**
+   * The interface reports when the wake's entrance will place its panels and their contents (ms from now) and
+   * when it settles, so the stage can be read at any moment.
+   */
+  sequence(panelsIn: number, membersIn: number, endIn: number, nowMs = now()) {
+    if (!this.seq) return;
+    this.seq.panels = nowMs + panelsIn;
+    this.seq.members = nowMs + membersIn;
+    this.seq.end = nowMs + endIn;
+  }
+
+  /** The wake stage at `nowMs` (0 when no sequence is running). */
+  stageAt(nowMs = now()): number {
+    const s = this.seq;
+    if (!s) return 0;
+    const dt = nowMs - s.at;
+    if (dt < WAKE_PULSE_DELAY * 1000) return 1;
+    if (nowMs < s.panels) return 2;
+    if (nowMs < s.members) return 3;
+    if (nowMs < s.end) return 4;
+    return 5;
   }
 
   /**
@@ -171,13 +196,17 @@ export class MotionController {
     switch (e.type) {
       case "wake":
         push("wake", 1);
-        this.stageNow = 1;
+        this.seq = { at: nowMs, panels: Infinity, members: Infinity, end: Infinity };
         break;
       case "ready":
-        this.stageNow = 0;
+        this.seq = null;
+        break;
+      case "acknowledge":
+        push("pulse", 0.6);
         break;
       case "home":
         push("pulse", 0.5);
+        this.seq = null;
         break;
       case "workspace.open":
         push("pulse", 0.7);
@@ -323,7 +352,7 @@ export class MotionController {
     this.adapt = adaptStart(autoStart(), 0);
     this.mic = false;
     this.viewState = "home";
-    this.stageNow = 0;
+    this.seq = null;
     this.log.length = 0;
   }
 

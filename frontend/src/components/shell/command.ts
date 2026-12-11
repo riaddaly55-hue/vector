@@ -1,0 +1,60 @@
+/**
+ * Local navigation commands typed in the command bar ("Vector, open Research", «فيكتور، افتح البحث»). They
+ * are recognised in the browser, need no model and no network, and only ever open or close views: a command
+ * can never start a tool, approve anything or switch on a microphone or camera. Anything else goes to the
+ * conversation (when the profile offers it). The future voice path will hand its transcript to the same
+ * parser, so speaking and typing behave the same way.
+ */
+import type { MessageKey } from "../../i18n/messages";
+import type { ScreenId } from "../screens/types";
+
+export type NavCommand =
+  | { kind: "open"; screen: ScreenId; label: MessageKey }
+  | { kind: "dashboard" }
+  | { kind: "close" }
+  | { kind: "home" };
+
+type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home";
+
+// every name a workspace answers to, lower case; Arabic names with and without the article
+const TARGETS: [string[], Target][] = [
+  [["research", "البحث", "بحث"], { screen: "research", label: "dock.research" }],
+  [["agents", "agent", "الوكلاء", "وكلاء"], { screen: "agents", label: "dock.agents" }],
+  [["memory", "memories", "الذاكرة", "ذاكرة"], { screen: "memory", label: "dock.memory" }],
+  [["projects", "project", "planner", "plans", "المشاريع", "مشاريع", "المخطط"], { screen: "planner", label: "dock.projects" }],
+  [["tools", "tool", "device", "devices", "الأدوات", "أدوات", "الأجهزة"], { screen: "device", label: "dock.tools" }],
+  [["models", "model", "intelligence", "brain", "النماذج", "نماذج", "الذكاء"], { screen: "models", label: "rail.brain" }],
+  [["settings", "preferences", "الإعدادات", "إعدادات"], { screen: "settings", label: "top.settings" }],
+  [["performance", "الأداء", "أداء"], { screen: "performance", label: "scr.performance.title" }],
+  [["notifications", "proactive", "alerts", "الإشعارات", "إشعارات", "التنبيهات"], { screen: "proactive", label: "scr.proactive.title" }],
+  [["platforms", "المنصات", "منصات"], { screen: "platforms", label: "scr.platforms.title" }],
+  [["perception", "vision", "الإدراك", "إدراك"], { screen: "perception", label: "scr.perception.title" }],
+  [["3d", "explain 3d", "explain", "ثلاثي الأبعاد"], { screen: "explain3d", label: "top.explain3d" }],
+  [["core", "core states", "orb", "النواة", "نواة"], { screen: "core", label: "scr.core.title" }],
+  [["dashboard", "dash", "workspaces", "workspace", "اللوحة", "لوحة التحكم"], "dashboard"],
+  [["home", "الرئيسية", "الشاشة الرئيسية"], "home"],
+];
+
+const OPEN = /^(?:open|show|show me|go to|switch to|launch|bring up|افتح|اعرض|اذهب إلى|اذهب الى|انتقل إلى|انتقل الى)\s+/u;
+const CLOSE = /^(?:close|close it|close this|close window|dismiss|أغلق|اغلق|أغلقها|اغلقها|أغلق النافذة)$/u;
+const WAKE = /^(?:(?:hey|ok|okay)\s+)?(?:vector|v\.e\.c\.t\.o\.r\.?|فيكتور)\s*[,،:]?\s*/u;
+const FILLER = /^(?:the|my|ال)\s+/u;
+const SUFFIX = /\s+(?:workspace|screen|window|panel|page|tab|please)$/u;
+
+/** The navigation command in `text`, or null when it is not one (then it is a message for the conversation). */
+export function parseCommand(text: string): NavCommand | null {
+  let s = text.trim().toLowerCase().replace(/[.!؟?]+$/u, "").replace(/\s+/gu, " ");
+  s = s.replace(WAKE, "");
+  if (CLOSE.test(s)) return { kind: "close" };
+  const m = OPEN.exec(s);
+  if (!m) return null;
+  let rest = s.slice(m[0].length).replace(FILLER, "");
+  while (SUFFIX.test(rest)) rest = rest.replace(SUFFIX, "");
+  for (const [names, target] of TARGETS) {
+    if (!names.includes(rest)) continue;
+    if (target === "dashboard") return { kind: "dashboard" };
+    if (target === "home") return { kind: "home" };
+    return { kind: "open", ...target };
+  }
+  return null;
+}

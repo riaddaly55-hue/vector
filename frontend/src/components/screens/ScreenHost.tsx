@@ -1,5 +1,7 @@
-import { useEffect, useRef, type ComponentType } from "react";
+import { useEffect, useLayoutEffect, useRef, type ComponentType } from "react";
 import { useI18n } from "../../i18n/I18n";
+import { motion } from "../../motion/controller";
+import { Presence } from "../../motion/Presence";
 import { IconClose } from "../icons";
 import { CoreStatesScreen } from "./CoreStates";
 import { Explain3dScreen, PerformanceScreen, PlatformsScreen, ProactiveScreen, SettingsScreen } from "./system";
@@ -37,32 +39,42 @@ export function ScreenView({ id, ...props }: ScreenProps & { id: ScreenId }) {
   return <Screen {...props} />;
 }
 
-/**
- * Modal host for the design-sheet screens on the HUD stage. Esc, the backdrop or the close
- * button dismiss it; focus moves into the window and returns to the opener afterwards.
- */
-export function ScreenHost({ id, ...props }: ScreenProps & { id: ScreenId | null }) {
+/** Marks a window's contents for its entrance: the header first, the nav from the reading start, then the rest. */
+function markContents(win: Element | null) {
+  if (!win) return;
+  win.setAttribute("data-motion", "window");
+  for (const el of win.children) {
+    if (el.hasAttribute("data-motion") || el.matches(".vx-frame")) continue;
+    if (el.matches(".vx-win-head")) {
+      el.setAttribute("data-motion", "item");
+      el.setAttribute("data-motion-from", "top");
+    } else if (el.matches(".vx-win-nav")) {
+      el.setAttribute("data-motion", "item");
+      el.setAttribute("data-motion-from", "start");
+    } else el.setAttribute("data-motion", "item");
+  }
+}
+
+/** One open window with its scrim, focus handling and Esc. */
+function ScreenLayer({ id, ...props }: ScreenProps & { id: ScreenId }) {
   const { t } = useI18n();
   const layer = useRef<HTMLDivElement>(null);
   const close = useRef(props.actions.close);
   close.current = props.actions.close;
 
+  // before the host's entrance runs (child effects first), so the window's contents arrive in sequence
+  useLayoutEffect(() => markContents(layer.current?.querySelector(".vx-win") ?? null), []);
+
   useEffect(() => {
-    if (!id) return;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const win = layer.current?.querySelector<HTMLElement>(".vx-win");
     (win?.querySelector<HTMLElement>(".vx-win-close") ?? win)?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close.current();
     };
     window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      if (opener?.isConnected) opener.focus();
-    };
-  }, [id]);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
-  if (!id) return null;
   const f = SHEET_FRAMES[id];
   const s = screenScale(id);
   const cy = id === "core" ? 64 + (f.h * s) / 2 : 450;
@@ -85,5 +97,35 @@ export function ScreenHost({ id, ...props }: ScreenProps & { id: ScreenId | null
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * Modal host for the design-sheet screens on the HUD stage. Esc, the backdrop or the close button dismiss
+ * it; focus moves into the window and returns to the opener as soon as it closes. A window opens with the
+ * workspace sequence (docs/design/vector-motion-system.md §6): the Orb answers, the scrim and the frame
+ * appear, the frame's light draws in, the contents follow in a stagger; closing plays it in reverse.
+ */
+export function ScreenHost({ id, ...props }: ScreenProps & { id: ScreenId | null }) {
+  const prev = useRef<ScreenId | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const was = prev.current;
+    prev.current = id;
+    if (was === id) return;
+    if (was) motion.emit({ type: "workspace.close", id: was });
+    if (id) {
+      if (!was) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      motion.emit({ type: "workspace.open", id });
+    } else {
+      // the window may still be folding away, but focus goes back at once
+      if (opener.current?.isConnected) opener.current.focus();
+      opener.current = null;
+    }
+  }, [id]);
+  return (
+    <Presence show={id !== null} contentKey={id ?? undefined}>
+      {id && <ScreenLayer key={id} id={id} {...props} />}
+    </Presence>
   );
 }

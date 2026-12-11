@@ -25,6 +25,8 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Record<string, boolean>>({});
+  // the row that just changed answers with light (approved) or a shake (failed); cleared when it has played
+  const [feedback, setFeedback] = useState<{ id: string; kind: "success" | "error" } | null>(null);
 
   const resolve = async (id: string, approve: boolean) => {
     setBusy(id);
@@ -32,17 +34,19 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
     try {
       await api.post(`/guardian/approvals/${encodeURIComponent(id)}`, { approve });
       setDone((d) => ({ ...d, [id]: approve }));
+      setFeedback({ id, kind: "success" });
     } catch (err) {
       setError((err as Error).message);
+      setFeedback({ id, kind: "error" });
     } finally {
       setBusy(null);
     }
   };
 
   return (
-    <Panel title={t("panel.tasks")} box={BOX} testId="tasks-panel" action={<MoreButton label={t("panel.guardian")} onClick={onMore} />}>
+    <Panel title={t("panel.tasks")} box={BOX} testId="tasks-panel" from="end" order={3} action={<MoreButton label={t("panel.guardian")} onClick={onMore} />}>
       {approvals.length === 0 && (
-        <div className="vx-tasks-empty" data-testid="tasks-empty">
+        <div className="vx-tasks-empty" data-testid="tasks-empty" data-motion="item" data-motion-from="end">
           <span className="vx-tasks-empty-icon"><IconShieldCheck size={22} /></span>
           <div className="vx-tasks-empty-text">
             <strong>{t("tasks.clear")}</strong>
@@ -64,15 +68,25 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
           const approved = a.status === "approved" || done[a.id] === true;
           const denied = done[a.id] === false;
           return (
-            <li key={a.id} className="vx-task" data-done={approved} data-denied={denied} title={`${a.actor} — ${a.tool} (${a.risk})${a.reason ? `: ${a.reason}` : ""}`}>
+            <li
+              key={a.id}
+              className="vx-task"
+              data-motion="item"
+              data-motion-from="end"
+              data-done={approved}
+              data-denied={denied}
+              data-feedback={feedback?.id === a.id ? feedback.kind : undefined}
+              onAnimationEnd={(e) => e.target === e.currentTarget && feedback?.id === a.id && setFeedback(null)}
+              title={`${a.actor} — ${a.tool} (${a.risk})${a.reason ? `: ${a.reason}` : ""}`}
+            >
               <span className="vx-check" data-on={approved}>{approved && <IconCheck size={14} />}</span>
               <span className="vx-task-name">{a.summary || a.tool}</span>
               {/* Risk and the decision buttons appear on hover / keyboard focus, as the reference row shows only the task. */}
               {canResolve && a.status === "pending" && done[a.id] === undefined && (
                 <span className="vx-task-actions">
                   <span className="vx-task-risk">{a.risk}</span>
-                  <button disabled={busy === a.id} onClick={() => void resolve(a.id, true)}>{t("guardian.approve")}</button>
-                  <button disabled={busy === a.id} onClick={() => void resolve(a.id, false)}>{t("guardian.deny")}</button>
+                  <button disabled={busy === a.id} aria-busy={busy === a.id || undefined} onClick={() => void resolve(a.id, true)}>{t("guardian.approve")}</button>
+                  <button disabled={busy === a.id} aria-busy={busy === a.id || undefined} onClick={() => void resolve(a.id, false)}>{t("guardian.deny")}</button>
                 </span>
               )}
             </li>

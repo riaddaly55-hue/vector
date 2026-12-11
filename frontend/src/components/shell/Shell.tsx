@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
 import type { ApprovalItem, CapabilitiesResponse, SystemStatus } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
@@ -26,7 +26,11 @@ import { applyAccent, isOfferedAccent, saveCoreTier, storedAccent, storedCoreTie
 import { toCoreState } from "../../orb/states";
 import { Frame } from "../ui/Frame";
 import { Wordmark } from "../ui/Wordmark";
+import { motion } from "../../motion/controller";
+import { Presence } from "../../motion/Presence";
+import { useGlide } from "../../motion/useGlide";
 import { Backdrop } from "./Backdrop";
+import { parseCommand } from "./command";
 import { CoreSlot } from "./CoreSlot";
 import { stageStyle, type StageFit } from "./stage";
 
@@ -94,6 +98,13 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [accent, setAccentState] = useState(storedAccent);
   const [coreTier, setCoreTierState] = useState<CoreTierSetting>(storedCoreTier);
   const [command, setCommand] = useState("");
+  // what the command bar last did, for screen readers and as a visible note when it could not help
+  const [commandNote, setCommandNote] = useState<{ text: string; failed: boolean } | null>(null);
+  const commandForm = useRef<HTMLFormElement>(null);
+  const rail = useRef<HTMLElement>(null);
+  const railGlide = useRef<HTMLSpanElement>(null);
+  const dock = useRef<HTMLElement>(null);
+  const dockGlide = useRef<HTMLSpanElement>(null);
   const chatState = useSyncExternalStore(chat.subscribe, () => chatCoreState(chat.getState()));
   const chatConnection = useSyncExternalStore(chat.subscribe, () => chat.getState().connection);
 
@@ -108,6 +119,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const level = status.error ? "danger" : !s ? "warn" : s.guardian.audit_ok ? "ok" : "danger";
   const label = status.error ? t("status.offline") : s?.guardian.audit_ok === false ? t("status.degraded") : t("status.operational");
   const coreState = status.error ? "error" : s && !s.guardian.audit_ok ? "alert" : (chatState ?? toCoreState(coreEvent?.payload.state));
+  // the Orb expresses the Core's state through the one motion controller (movement and light only)
+  useEffect(() => {
+    motion.emit({ type: "activity", state: coreState });
+  }, [coreState]);
   const openItems = approvals.data?.items ?? [];
   const pending = openItems.filter((a) => a.status === "pending");
   const canResolve = s?.admin_actions_enabled ?? false;
@@ -128,7 +143,30 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   }, [chat]);
   const submitCommand = (e: FormEvent) => {
     e.preventDefault();
-    if (!chatUsable) return;
+    // navigation commands work in every profile and never reach a model ("Vector, open Research")
+    const nav = parseCommand(command);
+    if (nav) {
+      setCommand("");
+      setCommandNote(null);
+      if (nav.kind === "home") onHome();
+      else if (nav.kind === "dashboard" || nav.kind === "close") {
+        setDrawer(null);
+        setScreenId(null);
+      } else {
+        setDrawer(null);
+        setScreenId(nav.screen);
+        setCommandNote({ text: `${t("command.opening")} ${t(nav.label)}`, failed: false });
+      }
+      return;
+    }
+    if (!chatUsable) {
+      if (command.trim()) {
+        setCommandNote({ text: t("command.unknown"), failed: true });
+        // the bar says no without colour of its own: a short shake, as every refused input
+        commandForm.current?.setAttribute("data-feedback", "error");
+      }
+      return;
+    }
     if (command.trim() && chat.send(command).ok) setCommand("");
     setDrawer("chat");
   };
@@ -149,10 +187,15 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     setCoreTier: (v) => {
       saveCoreTier(v);
       setCoreTierState(v);
+      motion.setTierSetting(v);
     },
   };
   const screenData: ScreenData = { status: s, caps: caps.data, approvals: openItems, coreState, canResolve, level };
   const go = (to: ScreenId | null) => setScreenId(to);
+  const railKey = (RAIL.find((r) => r.to === screenId) ?? RAIL[0]!).key;
+  const dockKey = (DOCK.find((d) => d.to === screenId) ?? DOCK[0]!).key;
+  useGlide(rail, railGlide, railKey, "y");
+  useGlide(dock, dockGlide, dockKey, "x");
   const bigGraph = useMemo(() => (drawer === "graph" && caps.data ? layoutCapabilityGraph(caps.data.items, 320, 1.8) : null), [drawer, caps.data]);
 
   return (
@@ -160,7 +203,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
       <div className="vx-stage vx-workspaces" style={stageStyle(fit)} data-view="workspaces">
         <Backdrop />
 
-        <header className="vx-top">
+        <header className="vx-top" data-motion="panel" data-motion-from="top" data-motion-order="0">
           <div className="vx-logo-box"><span className="vx-logo"><Wordmark /></span></div>
           <span className="vx-top-sep" />
           <div className="vx-top-meta">
@@ -168,30 +211,35 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
           <span className="vx-slash">/</span>
           <span className="vx-status" data-testid="status" title={s ? `${t("guardian.audit")}: ${s.guardian.audit_ok ? t("guardian.intact") : t("guardian.broken")}` : undefined}>
             <span className="vx-dot" data-level={level} />
-            {label}
+            {/* a new status cross-fades in instead of switching in one frame */}
+            <span key={label} className="vx-text-in">{label}</span>
           </span>
           </div>
           <div className="vx-top-icons">
-            <button className="vx-icon-btn" onClick={() => go("agents")} title={t("scr.agents.title")} aria-label={t("scr.agents.title")}><IconHierarchy size={ICON.top.size} strokeWidth={ICON.top.stroke} /></button>
-            <button className="vx-icon-btn" onClick={() => go("explain3d")} title={t("top.explain3d")} aria-label={t("top.explain3d")}><IconCube size={ICON.top.size} strokeWidth={ICON.top.stroke} /></button>
+            <button className="vx-icon-btn" data-motion="icon" onClick={() => go("agents")} title={t("scr.agents.title")} aria-label={t("scr.agents.title")}><IconHierarchy size={ICON.top.size} strokeWidth={ICON.top.stroke} /></button>
+            <button className="vx-icon-btn" data-motion="icon" onClick={() => go("explain3d")} title={t("top.explain3d")} aria-label={t("top.explain3d")}><IconCube size={ICON.top.size} strokeWidth={ICON.top.stroke} /></button>
             {/* The reference bell carries no badge: the pending count is in the label, Proactive, Tasks and the Guardian drawer. */}
-            <button className="vx-icon-btn" onClick={() => go("proactive")} title={`${t("scr.proactive.title")}: ${pending.length} ${t("guardian.pending").toLowerCase()}`} aria-label={`${t("top.notifications")} (${pending.length})`} data-pending={pending.length}>
+            <button className="vx-icon-btn" data-motion="icon" onClick={() => go("proactive")} title={`${t("scr.proactive.title")}: ${pending.length} ${t("guardian.pending").toLowerCase()}`} aria-label={`${t("top.notifications")} (${pending.length})`} data-pending={pending.length}>
               <IconBell size={ICON.top.size} strokeWidth={ICON.top.stroke} />
             </button>
-            <button className="vx-icon-btn" onClick={() => go("settings")} aria-label={t("top.settings")} title={t("top.settings")}>
+            <button className="vx-icon-btn" data-motion="icon" data-icon="gear" onClick={() => go("settings")} aria-label={t("top.settings")} title={t("top.settings")}>
               <IconGear size={ICON.top.size} strokeWidth={ICON.top.stroke} />
             </button>
           </div>
           <span className="vx-top-sep r" />
-          <span className="vx-date">{date}</span>
-          <span className="vx-clock">{time}</span>
+          <span className="vx-date" data-motion="text" data-motion-from="top">{date}</span>
+          <span className="vx-clock" data-motion="text" data-motion-from="top">{time}</span>
         </header>
 
-        <nav className="vx-rail" aria-label="primary">
+        <nav className="vx-rail" aria-label="primary" ref={rail} data-motion="panel" data-motion-from="start" data-motion-order="1">
+          <span className="vx-glide" data-axis="y" ref={railGlide} aria-hidden />
           {RAIL.map(({ key, Icon, x, y, to }) => (
             <button
               key={key}
               className="vx-rail-item"
+              data-motion="item"
+              data-motion-from="start"
+              data-glide-key={key}
               style={{ insetInlineStart: x - 26, top: y - 26 }}
               aria-current={screenId === to ? "page" : undefined}
               aria-label={t(key)}
@@ -218,27 +266,47 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         />
         <KnowledgeGraphPanel data={caps.data} onExpand={() => setDrawer("graph")} />
 
-        <form className="vx-command vx-framed" data-shape="hex" onSubmit={submitCommand} title={chatUsable ? t("command.hint") : t("command.unavailable")}>
+        <form
+          className="vx-command vx-framed"
+          data-shape="hex"
+          data-motion="panel"
+          data-motion-from="bottom"
+          data-motion-order="5"
+          ref={commandForm}
+          onSubmit={submitCommand}
+          onAnimationEnd={(e) => e.currentTarget.removeAttribute("data-feedback")}
+          title={chatUsable ? t("command.hint") : t("command.hint_off")}
+        >
           <Frame w={877} h={74} shape="hex" cut={22} accent={440} tone="command" />
           <button type="button" className="vx-mic" disabled aria-label={`${t("command.voice")} — ${t("planned")}`}><IconMic size={ICON.mic.size} strokeWidth={ICON.mic.stroke} /></button>
           <input
             // typed text follows its own script; the empty bar keeps the page direction (frozen design)
             dir={command ? "auto" : undefined}
             value={command}
-            onChange={(e) => setCommand(e.target.value)}
+            onChange={(e) => {
+              setCommand(e.target.value);
+              if (commandNote?.failed) setCommandNote(null);
+            }}
             placeholder={t("command.placeholder")}
             aria-label={t("command.placeholder")}
             aria-describedby="vx-cmd-note"
-            disabled={!chatUsable}
+            // navigation commands work in every profile; conversation only where the profile offers it
           />
-          <span id="vx-cmd-note" className="vx-sr">{chatUsable ? t("command.hint") : t("command.unavailable")}</span>
-          <button type="submit" className="vx-send" disabled={!chatUsable} aria-label={chatUsable ? t("command.send") : `${t("command.send")} — ${t("command.unavailable")}`}><IconSend size={ICON.send.size} strokeWidth={ICON.send.stroke} /></button>
+          <span id="vx-cmd-note" className="vx-sr">{chatUsable ? t("command.hint") : t("command.hint_off")}</span>
+          <span className="vx-sr" role="status" aria-live="polite">{commandNote?.text ?? ""}</span>
+          {/* the same words, shown in place; the status above is what screen readers hear */}
+          {commandNote?.failed && <p className="vx-command-note" key={commandNote.text} aria-hidden>{commandNote.text}</p>}
+          <button type="submit" className="vx-send" aria-label={chatUsable ? t("command.send") : `${t("command.send")} — ${t("command.hint_off")}`}><IconSend size={ICON.send.size} strokeWidth={ICON.send.stroke} /></button>
         </form>
 
-        <nav className="vx-dock" aria-label="sections">
+        <nav className="vx-dock" aria-label="sections" ref={dock} data-motion="panel" data-motion-from="bottom" data-motion-order="6">
+          <span className="vx-glide" data-axis="x" ref={dockGlide} aria-hidden />
           {DOCK.map(({ key, Icon, x, to }) => (
             <button
               key={key}
+              data-motion="item"
+              data-motion-from="bottom"
+              data-glide-key={key}
               style={{ insetInlineStart: x - ICON.dock.size / 2 }}
               aria-current={screenId === to ? "page" : undefined}
               onClick={() => go(to)}
@@ -254,7 +322,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         <ScreenHost id={screenId} data={screenData} actions={screenActions} />
       </div>
 
-      {drawer === "system" && s && (
+      <Presence show={drawer === "system" && !!s}>
+        {s && (
         <Drawer title={t("system.details")} onClose={close}>
           <KV label={t("system.profile")} value={`${s.profile} · v${s.version}`} />
           <KV label={t("system.environment")} value={s.environment} />
@@ -265,8 +334,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
           <KV label={t("system.tier")} value={s.hardware.recommended_hud_tier} />
           <KV label={t("system.uptime")} value={`${Math.round(s.uptime_s)} s`} />
         </Drawer>
-      )}
-      {drawer === "modules" && caps.data && (
+        )}
+      </Presence>
+      <Presence show={drawer === "modules" && !!caps.data}>
+        {caps.data && (
         <Drawer title={t("modules.all")} onClose={close} wide>
           <ul className="vx-cap-list">
             {caps.data.items.map((c) => (
@@ -279,8 +350,9 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
             ))}
           </ul>
         </Drawer>
-      )}
-      {drawer === "guardian" && (
+        )}
+      </Presence>
+      <Presence show={drawer === "guardian"}>
         <Drawer title={t("panel.guardian")} onClose={close}>
           {s && (
             <KV
@@ -298,14 +370,18 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
           ))}
           {s && !canResolve && <p className="vx-note">{t("guardian.readonly")}</p>}
         </Drawer>
-      )}
-      {drawer === "chat" && <ConversationDrawer onClose={close} />}
-      {drawer === "graph" && bigGraph && (
+      </Presence>
+      <Presence show={drawer === "chat"}>
+        <ConversationDrawer onClose={close} />
+      </Presence>
+      <Presence show={drawer === "graph" && !!bigGraph}>
+        {bigGraph && (
         <Drawer title={t("graph.title")} onClose={close} wide>
           <p className="vx-note">{t("graph.hint")}</p>
           <GraphSvg nodes={bigGraph.nodes} edges={bigGraph.edges} width={1000} height={560} pad={30} labels />
         </Drawer>
-      )}
+        )}
+      </Presence>
     </ChatContext.Provider>
   );
 }
