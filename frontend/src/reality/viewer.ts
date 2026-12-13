@@ -423,6 +423,12 @@ export class RealityViewer {
     this.dirty = true;
   }
 
+  /** The camera around the target: azimuth and polar angle in degrees, distance in scene units. */
+  view(): { azimuth: number; polar: number; distance: number } {
+    const sph = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target));
+    return { azimuth: (sph.theta * 180) / Math.PI, polar: (sph.phi * 180) / Math.PI, distance: sph.radius };
+  }
+
   /** Move the camera towards (factor < 1) or away from (> 1) the target, within the control limits. */
   dolly(factor: number): void {
     const offset = this.camera.position.clone().sub(this.controls.target);

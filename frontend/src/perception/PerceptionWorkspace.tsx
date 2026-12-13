@@ -158,9 +158,23 @@ export default function PerceptionWorkspace({ ask, onAnswered, onClose, onOpenMo
   // ---- gesture actions ------------------------------------------------------------------------------------
   const components = scene?.document.components.map((c) => c.id) ?? [];
   const selected = useRef(-1);
+  // the viewer's camera, stamped on its element after a gesture moves it (read by the browser tests)
+  const stamp = () => {
+    const v = viewer.current?.view(), el = viewerHost.current;
+    if (!v || !el) return;
+    el.dataset.azimuth = v.azimuth.toFixed(2);
+    el.dataset.polar = v.polar.toFixed(2);
+    el.dataset.distance = v.distance.toFixed(4);
+  };
   const handlers = useMemo(() => ({
-    "model.rotate": (dx: number, dy: number) => viewer.current?.orbit(dx * Math.PI * 2.2, dy * Math.PI * 1.4),
-    "model.zoom": (dy: number) => viewer.current?.dolly(Math.max(0.7, Math.min(1.4, 1 + dy * 3))),
+    "model.rotate": (dx: number, dy: number) => {
+      viewer.current?.orbit(dx * Math.PI * 2.2, dy * Math.PI * 1.4);
+      stamp();
+    },
+    "model.zoom": (dy: number) => {
+      viewer.current?.dolly(Math.max(0.7, Math.min(1.4, 1 + dy * 3)));
+      stamp();
+    },
     "model.play_pause": () => {
       if (viewer.current) viewer.current.playing = !viewer.current.playing;
     },
@@ -449,6 +463,7 @@ export default function PerceptionWorkspace({ ask, onAnswered, onClose, onOpenMo
       if (!alive) return;
       v.setScene(scene.document, g.components, scene.state.build.kinematics.laws);
       v.frame();
+      stamp();
     }).catch(() => undefined);
     return () => {
       alive = false;

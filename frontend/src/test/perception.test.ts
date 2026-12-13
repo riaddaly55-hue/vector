@@ -447,3 +447,20 @@ describe("command bar", () => {
     expect(parseCommand("افتح الكاميرا")).toBeNull();
   });
 });
+
+describe("third-party telemetry", () => {
+  it("the MediaPipe usage logger is found exactly once and disabled by the build", async () => {
+    const { MEDIAPIPE_LOGGER } = await import("../perception/telemetry");
+    const { readFileSync } = await import("node:fs");
+    const { createRequire } = await import("node:module");
+    const req = createRequire(import.meta.url);
+    const code = readFileSync(req.resolve("@mediapipe/tasks-vision"), "utf8");
+    expect(code).toContain("odml.pa.googleapis.com");
+    let out = code;
+    for (const [from, to] of MEDIAPIPE_LOGGER) {
+      expect(out.split(from).length).toBe(2);
+      out = out.replace(from, to);
+    }
+    expect(out).not.toContain("setInterval(()=>{this.flush()},6e4)");
+  });
+});

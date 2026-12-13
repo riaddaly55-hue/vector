@@ -108,16 +108,17 @@ second assistant, and the camera is off by default.
     established**.
   - `intent.py` — EN/AR perception requests ("observe my environment", "what do you see", "read this",
     «لاحظ بيئتي», «ماذا ترى», «اقرأ هذا»).
-- **Service and tools.** `tools/perception.py` (`PerceptionService`) has five tools under a new R0
-  capability, `perception.observe`:
-  - `perception.observe` (submit);
+- **Service and tools.** `tools/perception.py` (`PerceptionService`) has three read-only tools under a new
+  R0 capability, `perception.observe`:
+  - `perception.status`;
   - `perception.latest`;
-  - `perception.remember` (user only, through `MemoryService`, with no pixels);
-  - `perception.forget`;
-  - `perception.status`.
+  - `perception.describe` (the EN/AR explanation).
 
-  Observations live in memory per conversation with a short TTL. Nothing is persisted unless the user says
-  "remember".
+  Submitting, forgetting and remembering are REST endpoints the HUD calls on the user's action
+  (`POST/DELETE /api/v1/perception/observations`, `POST /api/v1/perception/remember`). Remembering goes
+  through `MemoryService` and stores text only, never pixels. No agent or model can submit an observation.
+  Observations live in memory, per conversation and for the owner's session, with a TTL (600 s by default).
+  Nothing is persisted unless the user presses "Remember".
 - **Camera events.** Consent, start, stop, pause, error, disconnect and gesture-mode changes are reported to
   `/api/v1/perception/events` and written to Guardian's audit log. The gateway refuses observations when no
   consent was recorded for the session, or when `perception_enabled` is false.

@@ -20,13 +20,14 @@ async function getWorker(): Promise<TWorker> {
   if (!worker) {
     worker = (async () => {
       const T = await import("tesseract.js");
-      return T.createWorker(["eng", "ara"], T.OEM.LSTM_ONLY, {
+      const w = await T.createWorker(["eng", "ara"], T.OEM.LSTM_ONLY, {
         ...PATHS,
         workerBlobURL: false,
         gzip: true,
         cacheMethod: "none",
         logger: () => undefined,
       });
+      return w; // automatic page segmentation: on whole camera frames it beat sparse-text mode (see recognise)
     })();
     worker.catch(() => {
       worker = null;
@@ -36,6 +37,7 @@ async function getWorker(): Promise<TWorker> {
 }
 
 const ARABIC = /[؀-ۿ]/;
+const BIDI_MARKS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const LATIN = /[A-Za-z]/;
 
 export function languageOf(text: string): TextBlock["language"] {
@@ -46,16 +48,22 @@ export function languageOf(text: string): TextBlock["language"] {
 export interface OcrResult { blocks: TextBlock[]; ms: number; text: string }
 
 /** Recognise text in a canvas (a still copy of the current frame, or a crop of it). */
-export async function recognise(canvas: HTMLCanvasElement, minConfidence = 0.35): Promise<OcrResult> {
+export async function recognise(source: HTMLCanvasElement, minConfidence = 0.35): Promise<OcrResult> {
   const t0 = performance.now();
   const w = await getWorker();
-  const { data } = await w.recognize(canvas, {}, { blocks: true, text: true });
+  // Camera frames are small for OCR: a sign held up in a 640×480 frame has letters ~10 px high. Measured on
+  // such frames, 2× upscaling (with automatic segmentation) read both the English and the Arabic line exactly,
+  // where the frame at its own size gave fragments. Boxes are normalised, so the scale cancels out.
+  const canvas = source.width < 1280 ? upscale(source, 2) : source;
   const W = canvas.width, H = canvas.height;
+  const { data } = await w.recognize(canvas, {}, { blocks: true, text: true });
+  if (canvas !== source) canvas.width = canvas.height = 0;
   const blocks: TextBlock[] = [];
   for (const b of data.blocks ?? []) {
     for (const p of b.paragraphs ?? []) {
       for (const line of p.lines ?? []) {
-        const text = line.text.replace(/\s+/g, " ").trim();
+        // tesseract inserts bidi marks (LRM/RLM, embeddings) that are not in the original text
+        const text = line.text.replace(BIDI_MARKS, "").replace(/\s+/g, " ").trim();
         const conf = line.confidence / 100;
         if (!text || conf < minConfidence || !/[\p{L}\p{N}]/u.test(text)) continue;
         const bb = line.bbox;
@@ -65,6 +73,18 @@ export async function recognise(canvas: HTMLCanvasElement, minConfidence = 0.35)
     }
   }
   return { blocks: blocks.slice(0, 60), ms: performance.now() - t0, text: data.text ?? "" };
+}
+
+function upscale(src: HTMLCanvasElement, k: number): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = src.width * k;
+  c.height = src.height * k;
+  const g = c.getContext("2d");
+  if (g) {
+    g.imageSmoothingQuality = "high";
+    g.drawImage(src, 0, 0, c.width, c.height);
+  }
+  return c;
 }
 
 export async function closeOcr(): Promise<void> {

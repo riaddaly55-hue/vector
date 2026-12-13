@@ -35,6 +35,9 @@ AR = ["هذه", " إجابة", " تجريبية", " ثابتة", " من", " خا
 
 class MockOllama(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # every request's messages are appended here (JSON lines) so a test can check what the
+    # gateway actually sent to the model (e.g. the <visual_observation> block)
+    request_log: Path | None = None
 
     def log_message(self, *_a: Any) -> None:
         pass
@@ -59,6 +62,10 @@ class MockOllama(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         req = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        if MockOllama.request_log is not None:
+            with MockOllama.request_log.open("a", encoding="utf-8") as f:
+                line = json.dumps({"messages": req.get("messages", [])}, ensure_ascii=False)
+                f.write(line + "\n")
         last = req["messages"][-1]["content"]
         parts = AR if any("؀" <= ch <= "ۿ" for ch in last) else EN
         delay = 1.5 if "SLOW" in last else 0.25
@@ -103,6 +110,7 @@ def main() -> None:
     data.mkdir(parents=True, exist_ok=True)
     extra: dict[str, Any] = {}
     if args.mode == "mock":
+        MockOllama.request_log = data / "mock_requests.jsonl"
         server = ThreadingHTTPServer(("127.0.0.1", 0), MockOllama)
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()

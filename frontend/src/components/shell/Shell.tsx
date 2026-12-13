@@ -131,9 +131,21 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   }, [chatScene]);
   // the Core asked to look: open the workspace so the user can answer (it shows the request; no camera starts)
   const perceptionAsk = useSyncExternalStore(chat.subscribe, () => chat.getState().perceptionRequest ?? null);
+  // The conversation dialog sits above workspaces: move it aside while the request is shown, and bring it
+  // back once the request is answered or declined so the reply is seen.
+  const askFromChat = useRef(false);
   useEffect(() => {
-    if (perceptionAsk) setSpatial(true);
+    if (!perceptionAsk) return;
+    setSpatial(true);
+    setDrawer((d) => {
+      if (d === "chat") askFromChat.current = true;
+      return d === "chat" ? null : d;
+    });
   }, [perceptionAsk]);
+  const askDone = useCallback(() => {
+    if (askFromChat.current) setDrawer("chat");
+    askFromChat.current = false;
+  }, []);
 
   // Accent chosen in Settings > Appearance (stored per browser); the default leaves tokens.css alone.
   useEffect(() => applyAccent(accent, false), [accent]);
@@ -409,11 +421,15 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
           <Suspense fallback={<p className="vx-sr" role="status">{t("sp.loading")}</p>}>
             <PerceptionWorkspace
               ask={perceptionAsk}
-              onAnswered={(id) => chat.clearPerceptionRequest(id)}
+              onAnswered={(id) => {
+                chat.clearPerceptionRequest(id);
+                askDone();
+              }}
               onClose={() => {
                 if (perceptionAsk) void perceptionApi.decline(perceptionAsk.id, "closed").catch(() => undefined);
                 if (perceptionAsk) chat.clearPerceptionRequest(perceptionAsk.id);
                 setSpatial(false);
+                askDone();
               }}
               onOpenModeling={(sceneId) => {
                 setSpatial(false);

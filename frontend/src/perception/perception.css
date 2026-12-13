@@ -1,15 +1,18 @@
 /* Spatial intelligence workspace (Phase C Day 5). Builds on the modelling workspace layer (.vx-model) and
    uses the design tokens only. The camera indicator is the one element that must always be legible. */
 
-.vx-sp { grid-template-columns: 1fr 360px; }
+/* two areas: camera (left) and panels (right). The selector outranks .vx-model, whose stylesheet loads later. */
+.vx-model.vx-sp { grid-template-columns: minmax(0, 1fr) 360px; }
 .vx-sp-main {
-  display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   min-width: 0;
   min-height: 0;
 }
-.vx-sp-side { grid-column: 2; }
+.vx-sp-side { grid-column: 2; grid-row: 2; min-height: 0; overflow-y: auto; }
 
 .vx-sp-cam {
   display: inline-flex;
@@ -57,7 +60,8 @@
 
 .vx-sp-stage {
   position: relative;
-  min-height: 0;
+  flex: 1 1 auto;
+  min-height: 240px;
   border: var(--vx-hair) solid var(--vx-line-2);
   border-radius: var(--vx-radius);
   overflow: hidden;

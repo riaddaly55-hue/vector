@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { MEDIAPIPE_LOGGER } from "./src/perception/telemetry";
 
 /**
  * The on-device perception runtimes (ADR-0026) need same-origin files at stable paths: MediaPipe's WASM
@@ -48,10 +49,33 @@ function perceptionAssets(): Plugin {
   };
 }
 
+/**
+ * MediaPipe's usage logger (odml.pa.googleapis.com) is disabled here, in dev and in builds; see
+ * src/perception/telemetry.ts. The build fails if the code to disable is not found (e.g. after an upgrade).
+ * The gateway's CSP (connect-src 'self') would also block the request; this removes it at the source.
+ */
+function noMediapipeTelemetry(): Plugin {
+  return {
+    name: "vector-no-mediapipe-telemetry",
+    enforce: "pre",
+    transform(code, id) {
+      if (!/@mediapipe[\\/]tasks-vision[\\/]vision_bundle\.m?js/.test(id)) return null;
+      let out = code;
+      for (const [from, to] of MEDIAPIPE_LOGGER) {
+        if (out.split(from).length !== 2) this.error(`MediaPipe usage logger not found in ${id}; review before upgrading`);
+        out = out.replace(from, to);
+      }
+      return { code: out, map: null };
+    },
+  };
+}
+
 const backend = process.env.VECTOR_BACKEND ?? "http://127.0.0.1:8765";
 
 export default defineConfig({
-  plugins: [react(), perceptionAssets()],
+  plugins: [react(), perceptionAssets(), noMediapipeTelemetry()],
+  // not pre-bundled, so the telemetry transform above also applies in dev
+  optimizeDeps: { exclude: ["@mediapipe/tasks-vision"] },
   server: {
     host: "127.0.0.1",
     port: 5173,

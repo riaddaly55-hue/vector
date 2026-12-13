@@ -87,24 +87,38 @@ export interface Classification {
 const ext = (f: FingerReading) => f.extension;
 const curl = (f: FingerReading) => 1 - f.extension;
 const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+const ramp = (x: number, lo: number, hi: number) => Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
+/**
+ * Every condition a gesture names must hold on its own: the mean of the terms, gated by the weakest one
+ * (0 at 0.35, full at 0.6). A hand with three of four fingers right is not the gesture.
+ */
+const all = (terms: number[]) => mean(terms) * ramp(Math.min(...terms), 0.35, 0.6);
 
 /**
  * The gesture of one hand. `lm` are world landmarks when available (else image landmarks).
  * Returns the best gesture whose score reaches 0.6, or null.
+ *
+ * Thresholds were set on half of the HaGRID evaluation subjects and checked on the other half
+ * (docs/verification/phase-c-day-5-spatial.md):
+ * - open palm: the four long fingers extended; the thumb is free (a "stop" palm holds it at ~0.55);
+ * - fist: the four curled **and** the thumb not extended (thumbs-up/down are not fists);
+ * - pinch: thumb and index tips within ~0.35 palm lengths while the hand is not a fist;
+ * - point and two-finger: the named fingers extended, every other long finger curled.
  */
 export function classify(lm: Landmark[]): Classification {
   if (lm.length !== 21) return { gesture: null, score: 0, fingers: fingers(Array(21).fill({ x: 0, y: 0, z: 0 })), pinchGap: 1 };
   const f = fingers(lm);
   const palm = Math.max(1e-6, dist(at(lm, 0), at(lm, 9)));
   const pinchGap = dist(at(lm, 4), at(lm, 8)) / palm;
-  const pinchClose = Math.max(0, Math.min(1, (0.45 - pinchGap) / 0.3)); // 0.15 → 1, 0.45 → 0
+  const pinchClose = ramp(0.55 - pinchGap, 0, 0.2); // ≤ 0.35 → 1, ≥ 0.55 → 0
+  const open = Math.max(ext(f.index), ext(f.middle), ext(f.ring), ext(f.pinky)); // not a fist
+  const thumbIn = ramp(0.65 - ext(f.thumb), 0, 0.15); // ≤ 0.5 → 1, ≥ 0.65 → 0
   const scores: Record<Gesture, number> = {
-    open_palm: mean([ext(f.thumb), ext(f.index), ext(f.middle), ext(f.ring), ext(f.pinky)]) * (1 - pinchClose),
-    fist: mean([curl(f.index), curl(f.middle), curl(f.ring), curl(f.pinky)]) * (pinchGap > 0.25 || f.thumb.extension < 0.5 ? 1 : 0.8),
-    // thumb and index tips together, the other fingers not curled into a fist
-    pinch: pinchClose * (0.6 + 0.4 * Math.max(ext(f.middle), ext(f.ring), ext(f.pinky), 0.5)),
-    point: mean([ext(f.index), curl(f.middle), curl(f.ring), curl(f.pinky)]) * (1 - pinchClose),
-    two_finger: mean([ext(f.index), ext(f.middle), curl(f.ring), curl(f.pinky)]) * (1 - pinchClose),
+    open_palm: all([ext(f.index), ext(f.middle), ext(f.ring), ext(f.pinky)]) * (1 - pinchClose),
+    fist: all([curl(f.index), curl(f.middle), curl(f.ring), curl(f.pinky), thumbIn]),
+    pinch: pinchClose * ramp(open, 0.35, 0.55),
+    point: all([ext(f.index), curl(f.middle), curl(f.ring), curl(f.pinky)]) * (1 - pinchClose),
+    two_finger: all([ext(f.index), ext(f.middle), curl(f.ring), curl(f.pinky)]) * (1 - pinchClose),
   };
   let best: Gesture | null = null;
   let score = 0;
@@ -178,7 +192,7 @@ export class LandmarkSmoother {
     if (!f) this.filters[i] = f = new OneEuro(this.minCutoff, this.beta);
     return f;
   }
-  constructor(private minCutoff = 1.2, private beta = 0.02) {}
+  constructor(private minCutoff = 1.2, private beta = 8) {}
   smooth(lm: Landmark[], tMs: number): Landmark[] {
     if (this.filters.length !== lm.length * 3) this.filters = Array.from({ length: lm.length * 3 }, () => new OneEuro(this.minCutoff, this.beta));
     return lm.map((p, i) => ({
