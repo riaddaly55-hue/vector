@@ -1,105 +1,111 @@
-# Voice model integration plan
+# Voice integration
 
-**Status:** Planned. Nothing here is implemented. The repository has no audio code: no `getUserMedia`,
-`AudioContext` or `speechSynthesis` in the frontend, and no voice module in the backend; only the "speech"
-role names in `providers/capabilities.py` and `router/types.py`. The voice choice and its evidence are in
-`docs/voice-model-research.md`. Registry entries: `voice.layer` (M1) and `voice.conversation` (M1).
+**Status:** Implemented on Phase C Day 3 (`vector.voice`, `/api/v1/voice`, the HUD microphone
+button). Measurements, evidence and limitations are in
+`docs/verification/phase-c-day-3-voice.md`. Why this voice was chosen: `docs/voice-model-research.md`.
+Registry entries: `voice.layer` and `voice.conversation`.
 
 ## 1. Non-negotiable behaviour
 
 | # | Rule | Enforced by |
 |---|---|---|
-| V-1 | The active voice is only ever the one the owner **explicitly selected**. Nothing switches it: not an error, not a language, not a missing file, not a model update. | `VoiceService` holds one selection. A test asserts that no other adapter is constructed after a failure. |
-| V-2 | **No fallback.** If the selected voice cannot load or synthesise, the response is shown as text and the HUD shows `Voice "<name>" unavailable: <cause>`. Browser `speechSynthesis` is never used. | A typed `VoiceUnavailable` error. The frontend contains no `speechSynthesis` reference, and a lint test greps for it. |
-| V-3 | Local and free. There is no network call at synthesis time and no paid API. | The adapter has no HTTP client; a test runs with networking disabled. |
-| V-4 | Models are verified before use: size and SHA-256 against `scripts/voice/voice-models.lock.json`. A mismatch is an error (V-2), never a silent re-download. | Hash check on first load, cached by (path, size, mtime) |
-| V-5 | Weights never enter Git | `.gitignore` covers the staging directory; the secret and size scan in CI |
-| V-6 | No cloning: only built-in voice styles. Reference-audio input is refused (OpenRAIL-M (g)). | The adapter API has no reference-audio parameter |
-| V-7 | Spoken content follows the same Guardian and content rules as text. No medical advice (OpenRAIL-M (l)). | Synthesis happens after the response passes the existing pipeline |
-| V-8 | The microphone is used only with consent, behind a **visible listening indicator**. It is never activated silently. Voice can never approve R4/R5 actions: those need on-screen confirmation. | See §6 |
+| V-1 | The only voice is **Supertonic 3, style M3**, which the owner selected (reference `supertonic3-M3-en.wav`). Nothing switches it: not an error, a language, a missing file or a model update. | `tts.SELECTED_STYLE = "M3"`. The manifest pins only `voice_styles/M3.json`, and the adapter cannot load another style. |
+| V-2 | **No fallback.** If M3 cannot load or synthesise, the reply stays as text and the HUD shows "The voice (Supertonic 3 M3) is unavailable; replies stay text". Browser speech synthesis is never used. | `VoiceUnavailable(component, cause)`. A frontend test fails on any `speechSynthesis` or `SpeechSynthesisUtterance` reference, and the browser e2e checks it at runtime. |
+| V-3 | Local and free: no network call when listening or speaking, and no paid API. | Every adapter has `location = "local"`. `_require_local` refuses any other location unless `voice_allow_cloud_audio` is set, and it is false by default. |
+| V-4 | Every model file is checked for size and SHA-256 against `vector/voice/models.json` before first use. A mismatch is an error (V-2), never a silent re-download. | `VoiceService.verify`. A test checks that the manifest equals `scripts/voice/voice-models.lock.json`. |
+| V-5 | Weights never enter Git | They are fetched into `<data_dir>/models/voice` by `scripts/voice/fetch_voice_models.py` |
+| V-6 | No cloning. The adapter has no reference-audio input. | `SupertonicVoice` takes text, language and speed only |
+| V-7 | Spoken content is Core's reply, after the same Guardian and content checks as text. | The session speaks only Core events (`chat.delta`, the clarification and blocked text) |
+| V-8 | The microphone opens only with explicit consent and a visible indicator, and closes with one click or Esc. Voice cannot approve sensitive actions. | §5 |
 
-## 2. Architecture (fits the modular monolith, ADR-0001)
+## 2. Architecture
 
 ```
-frontend (HUD)                                   backend (FastAPI, loopback only)
-┌──────────────────────────┐   /ws/voice (binary  ┌────────────────────────────────────────────┐
-│ VoicePlayer (Web Audio)  │◄── PCM chunks, seq) ─┤ vector.voice.api      (router, token auth) │
-│  ├ AnalyserNode → level ─┼─► Orb "responding"   │ vector.voice.service  (selection, queue,   │
-│  └ queue / barge-in stop │   intensity (spec §8)│                        sentence splitter)  │
-│ Settings ▸ Voice         │── select (explicit) ►│ vector.voice.ports    SpeechSynthesizer    │
-│  (licence, source, test) │                      │ vector.voice.adapters                      │
-│ Mic indicator (§6)       │                      │   supertonic (ONNX Runtime, in-process     │
-└──────────────────────────┘                      │     worker)                                │
-                                                  │   kokoro, piper (subprocess, by choice)    │
-                                                  │   mock (tests, CI)                         │
-                                                  └────────────────────────────────────────────┘
+HUD (browser)                                         gateway (FastAPI, loopback)
+┌───────────────────────────────┐  /api/v1/voice     ┌──────────────────────────────────────────┐
+│ mic button → startCapture()   │  WS vector.voice.v1│ api/voice.py  token+Host/Origin, schema   │
+│   getUserMedia (audio only)   │── JSON control ───►│   consent gate, frame validation          │
+│   AudioWorklet → 16 kHz PCM16 │── binary frames ──►│ voice/session.py  VoiceSession            │
+│ VoiceClient (state, buffering)│                    │   VAD → endpointer → (wake) → STT         │
+│ VoicePlayer (Web Audio, gap-  │◄─ tts.chunk+PCM ───│   → core.handle(ChatCommand) ─► Core      │
+│   less queue, stop on barge)  │◄─ events ──────────│   → SentenceStream → Supertonic M3        │
+│ indicator: lit mic, mute, note│                    │ voice/service.py  verify, admit, lazy load│
+└───────────────────────────────┘                    └──────────────────────────────────────────┘
 ```
 
-- **Port.** `SpeechSynthesizer.synthesize(text, lang, style) -> Iterator[AudioChunk]`, with `AudioChunk(pcm16: bytes, sample_rate: int, seq: int)`. Adapters are thin.
-- **Supertonic adapter.**
-  - It runs the four ONNX modules with ONNX Runtime, which is already maintained upstream.
-  - The small MIT pre- and post-processing from the `supertonic` package is reimplemented with attribution: the Unicode indexer, chunking and the flow-matching loop.
-  - The archived package is therefore not a runtime dependency. New backend dependency: `onnxruntime`, version pinned, wheel size checked against the Chromebook budget.
-- **Kokoro and Piper adapters** run as a **separate process** that speaks a JSON-lines protocol over stdin/stdout. espeak-ng and piper-tts are GPL-3.0, and process isolation keeps them out of the backend process. These adapters exist only if the owner picks option B or C.
-- **Import contracts.** A new `vector.voice` package is added to the lint-imports layers. Only `vector.api` may import it, and it may import `vector.kernel`.
+- **One brain.** The session does not reason. Each understood utterance becomes an ordinary `ChatCommand` (`request_id = "voice-…"`) passed to `core.handle`. Routing, Guardian checks, memory, audit and the conversation store are the same as for typed chat, and voice turns appear in the conversation list. Core's events go back to the client marked `source: "voice"`.
+- **Ports** (`voice/ports.py`): `VoiceActivityDetector`, `SpeechRecognizer`, `SpeechSynthesizer`. Each carries a `location` (`local`, `cloud` or `hybrid`). A cloud or hybrid adapter can be added later behind the same ports. The service refuses it unless the owner turns on `voice_allow_cloud_audio`.
+- **Adapters.**
+  - `SileroVad` (ONNX Runtime, one fresh instance per session).
+  - `WhisperRecognizer` (faster-whisper / CTranslate2 int8, with an optional separate Arabic model).
+  - `SupertonicVoice`: the four ONNX modules, run with ONNX Runtime. The MIT text preprocessing and the flow-matching loop are reimplemented with attribution, so the archived `supertonic` package is not a dependency.
+- **Layering.** `vector.voice` sits between `vector.api` and `vector.core` in the import-linter layers. `api` may import `voice`, `voice` may import `core`, and nothing below imports `voice`.
+- **Dependencies.** The optional `voice` extra: numpy, onnxruntime, faster-whisper, and av < 19 (PyAV 19.1 breaks faster-whisper 1.2's decoder). It is about 340 MB installed. Without it, `/voice/status` reports `dependency_missing` and the HUD keeps the microphone off.
 
-## 3. Synthesis pipeline
+## 3. Pipeline
 
-1. **Sentence splitting.** The assistant's final text is split into sentences, with Arabic and Latin punctuation, never splitting a number or an abbreviation. The first sentence is synthesised immediately; the measured time to first audio is 0.55 s for M3 on the test CPU.
-2. **Language per segment.** Arabic-script and Latin-script runs are tagged `ar` and `en`. The same voice style is used for both, so the speaker does not change mid-sentence.
-3. **Normalisation.** Numbers, units and abbreviations are expanded per language before synthesis. This is tested with the fixed texts in `scripts/voice/eval-texts.json`.
-4. **Streaming.** Each sentence's PCM is sent as a binary WebSocket frame with a sequence number. The HUD queues frames in an `AudioContext` and plays them gaplessly.
-5. **Barge-in.** When the user starts speaking, or presses Esc or Stop, the HUD stops playback immediately and sends `cancel`. The service drops queued sentences.
-6. **Orb coupling.** An `AnalyserNode` RMS level drives only the motion intensity of the "responding" state (`docs/orb-identity-and-motion-spec.md` §8), never colour or shape.
+1. **Capture.** `capture.ts` is the only `getUserMedia` caller. It requests audio only (`video: false`), with echo cancellation, noise suppression and AGC. An AudioWorklet decimates to 16 kHz and posts 512-sample PCM16 frames (32 ms).
+2. **Buffering before ready.** Loading the models takes several seconds on the first session. Frames heard in that time are kept in memory, at most 15 s, and sent after `session.start` and `mic.state`. The first words are therefore not lost. They are dropped on stop.
+3. **VAD and endpointing** (`endpoint.py`).
+   - Speech starts after 160 ms above 0.5.
+   - It ends after 800 ms below 0.35. The end threshold is lower, so a soft word does not end the turn.
+   - If the speech before a pause was a short burst (< 700 ms, as in "so…"), 500 ms more silence is needed.
+   - 320 ms of pre-roll is kept, so the first syllable is not cut off.
+   - Anything under 250 ms of speech (a cough or a click) is discarded. A turn is closed by force after 30 s.
+4. **Wake mode (optional).**
+   - It is off by default and is turned on per session by the owner (`wake.mode`). It works only while the microphone is on, lit and unmuted.
+   - Each closed segment is transcribed locally by Whisper base and fuzzily matched against `voice_wake_phrases` (`vector`, `فيكتور`). The match tolerates spelling variants and checks the first consonant.
+   - Speech without the phrase is discarded and never sent to Core. A phrase followed by a command becomes the turn; a bare phrase opens an 8 s window for the command.
+   - The camera is never involved.
+5. **STT.** faster-whisper small (int8, beam 1, no previous-text conditioning), with language detection restricted to Arabic and English. Partial transcripts are produced every 1.2 s while speaking.
+6. **Core.** The utterance goes to `core.handle` as a `ChatCommand`.
+7. **Speaking.**
+   - `SentenceStream` cuts Core's streamed text into sentences, using Arabic and Latin punctuation.
+   - Each sentence is split into Arabic-script and Latin-script runs, and each run is synthesised by M3 in its language. The speaker is the same throughout.
+   - The audio is sent as `tts.chunk` followed by one binary PCM16 frame at 44.1 kHz. `VoicePlayer` schedules the chunks gaplessly.
+   - Speed is adjustable from 0.7 to 2.0 (`voice_tts_speed`, default 1.05). There are 8 flow steps.
+8. **Barge-in.**
+   - While Vector is thinking or speaking, or while the client reports that playback is still running, 320 ms of speech above 0.6 interrupts it. The session stops playback (`playback.stop`), clears the speech queue and cancels the Core turn.
+   - The interrupting sentence is recorded from its first syllable (pre-roll) and becomes the next turn in the same conversation, without restarting the session.
+   - Esc, `turn.cancel` and the stop button do the same.
 
-## 4. Selection, installation and errors
+## 4. Models, installation and resources
 
-- **Settings ▸ Voice** lists only installed and verified voices. For each it shows the name, engine, languages, licence (with the OpenRAIL-M restrictions for Supertonic), source repository and revision, a "Play sample" button, and **Use this voice**. Selecting a voice needs an on-screen confirmation and writes a Guardian audit entry (`settings.voice.selected`, old → new).
-- **First run.** No voice is selected and voice output is off. The HUD offers "Install voice" with the exact command, because the backend does not download models by itself:
+- **Pinned set `voice-runtime`** (17 files, 1035 MB), from `scripts/voice/voice-models.lock.json`:
+  - Supertonic 3 (8 files, M3 style only; OpenRAIL-M weights, MIT code);
+  - Silero VAD v6.3 (MIT);
+  - faster-whisper small and base (MIT).
+
+  Optional measured sets: `voice-stt-large` (large-v3-turbo) and `voice-stt-egyptian-medium`. Fetch with:
 
   ```bash
-  python3 scripts/voice/fetch_voice_models.py --dest /path/on/usb/models/voice
+  python3 scripts/voice/fetch_voice_models.py --dest /path/to/data/models/voice
   ```
 
-- **Failure.** Missing file, hash mismatch, out of memory, ONNX error or timeout: the service emits `voice.error {voice, cause, hint}`. The HUD shows a red-text banner (the Orb's colour does not change) and keeps the text reply. The next utterance tries **the same voice** again. There is no automatic switch.
+- **Lazy load and unload.** Models load when the first session starts and unload `voice_idle_unload_s` (300 s) after the last session ends.
+- **Admission.** Loading is refused with `insufficient_memory` when less than `voice_min_free_mb` (900 MB) is available.
+- **Threads.** Two intra-op threads per model, and one decode at a time per recognizer.
+- **The preview profile** (`config/profiles/preview.yaml`) disables voice.
 
-## 5. Resources on the 4 GB Chromebook
+## 5. Privacy and authority
 
-- **Lazy load.** The model is loaded on first speech and unloaded after 5 idle minutes (configurable). Its measured RSS is about 490 MB and peak about 560 MB on the test CPU.
-- **Admission check.** Before loading, `kernel.hardware` must report available memory of at least the voice's measured peak plus 200 MB. Otherwise the service reports `voice.error cause=insufficient_memory`, with no fallback.
-- **CPU.** Two intra-op threads and one synthesis at a time. Synthesis runs at a lower OS priority than the API event loop.
-- **Unmeasured on the device.** RTF and time to first audio on the Celeron are unknown (gate P-3). If RTF > 0.8 on the device, the options, in order, are:
-  1. fewer flow steps (8 → 5), re-validated by ASR round-trip and listening;
-  2. int8 quantisation of `vector_estimator.onnx`, re-validated the same way;
-  3. the owner explicitly choosing option C (Piper).
+| Requirement | Implementation |
+|---|---|
+| Explicit permission | The microphone is requested only when the owner clicks the mic button. The browser's own permission prompt applies. `session.start` must carry `consent.microphone: true`, or no audio is accepted. |
+| Always indicated | The mic button is lit (`data-live="listening"`) from the moment the track is live until it stops. A mute button and a status note are visible while live, and the browser's own indicator also shows. |
+| Never secret | Nothing opens the microphone on load, on wake or from the server. The server cannot start capture. Frames are dropped unless the client reports the mic on and unmuted. No camera is requested (`video: false`), and a test enforces that. |
+| No raw audio stored | Audio lives in memory for one utterance and is dropped after transcription. Nothing is written to disk. The audit log records events and sizes, never audio or text. |
+| No external transmission | All adapters are local. Cloud adapters are refused unless `voice_allow_cloud_audio` is set (default false). |
+| Start, stop, mute | The mic button toggles. The mute button stops sending audio immediately (verified: 0 frames in 1.5 s). Esc and the stop button close the track and the socket. The page closing stops everything. |
+| Authority | Spoken requests are ordinary Core requests. Guardian classifies them exactly like typed ones, and anything needing approval still needs the on-screen confirmation. Voice cannot approve. |
 
-## 6. Microphone, listening and STT (for `voice.conversation`)
-
-- **Indicator and consent.**
-  - The microphone opens only after an explicit gesture: a click on the mic button, or a wake word the owner turned on in Settings.
-  - While it is open, a **persistent indicator** is shown: a mic glyph and the label "Listening", next to the clock on the home screen. Closing it is always one click or Esc.
-  - The browser's own indicator is also present (`permissions-policy: microphone=(self)` is already set in `vector/api/security.py`).
-- **Local STT.** The candidate is faster-whisper small int8 (MIT), already used for the round-trip test, or whisper.cpp base. It needs its own CPU and RAM measurement on the device. Silero VAD gates the input.
-- **Wake word.** openWakeWord: off by default and local only. Its licence and model must be checked before use.
-- **Recordings.** Not stored unless the owner enables it. There is no cloud streaming by default.
-- **Authority.** Spoken commands are classified like typed ones. Anything above R1 still needs on-screen Guardian approval.
-
-## 7. Tests (CI uses the mock adapter only)
+## 6. Tests
 
 | Test | What it proves |
 |---|---|
-| `test_voice_no_fallback` | After the selected adapter raises an error, no other adapter is constructed, the error event carries the cause, and the text reply is still delivered |
-| `test_voice_selection_explicit` | Without a selection, synthesis is refused. Selecting needs confirmation and writes an audit entry. |
-| `test_voice_hash_mismatch` | A tampered file gives `VoiceUnavailable(cause="hash_mismatch")` |
-| `test_voice_offline` | Synthesis makes no network call (socket guard) |
-| `test_sentence_split_ar_en` | Arabic and English splitting and normalisation, including numbers |
-| `voice.test.ts` (vitest) | Player queue, barge-in stop, indicator visible while the mic is open, no `speechSynthesis` usage |
-| Local only: `scripts/voice/bench_tts.py` + `asr_roundtrip.py` | Real models: RTF, memory, WER/CER. Gate thresholds are in `docs/capability-quality-gates.md`. |
-
-## 8. Activation checklist
-
-The voice becomes active only after all of the following:
-
-1. Gates A-1 (owner listening test), A-2 (intelligibility) and A-3 (latency and memory on the test CPU) pass.
-2. P-3 (Chromebook measurement) is either passed or explicitly waived by the owner, with the measured numbers recorded.
-3. The owner selects the voice in Settings.
+| `backend/tests/test_voice.py` (31) | Text cleaning and sentence and language splitting; wake matching; the endpointer (pauses, hesitations, discards, forced ends); the session with fakes (turn through Core, barge-in, mute drops frames, wake flow, no text in the audit log); service verification (missing, mismatch, cloud refused, memory); manifest equals lock; settings; WebSocket API (token, consent gate, frame validation, disabled profile). |
+| `backend/tests/test_voice_models.py` (4, local) | The real weights. M3 speech in English and Arabic is detected by Silero, recognised by Whisper in the right language, and the wake phrase is spotted. Skipped without `VECTOR_VOICE_TEST_MODELS`. |
+| `frontend/src/test/voice.test.tsx` (8) | Client consent order, buffering before ready, mute, stop, nothing sent after stop, playback stop, voice-unavailable; mic button states. |
+| `frontend/src/test/motion.test.tsx` | `getUserMedia` appears only in `voice/capture.ts`, with `video: false`; no `getDisplayMedia`, device enumeration, browser speech recognition or synthesis. |
+| `scripts/e2e/voice_e2e.cjs` | Real Chromium permission flow with a fake capture device fed from a WAV, against the real gateway and models: deny, grant and one full spoken turn, mute, stop, Esc. |
+| `scripts/voice/voice_ws_check.py`, `eval_stt.py` | Real-audio scenarios (latency, endpointing, barge-in, playback underruns, RSS and CPU) and STT accuracy on FLEURS and Egyptian speech |
