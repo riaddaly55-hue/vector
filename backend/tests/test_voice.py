@@ -138,6 +138,15 @@ def test_wake_phrases_match_and_extract_the_command() -> None:
     assert w.match("Victor, stop") is not None  # Whisper often writes the name this way
     for miss in ["I studied vector calculus", "Hector said hi", "", "the vector field"]:
         assert w.match(miss) is None, miss
+    # Recognizer habits seen on real output: the vocative fused on, the name split in two,
+    # "hey" heard as "a". None of these may open a turn for an ordinary sentence.
+    m = w.match("يفكتور عامل إيه النهارده")
+    assert m is not None and m.command == "عامل إيه النهارده"
+    m = w.match("يافيك تور افتح التقويم")
+    assert m is not None and m.command == "افتح التقويم"
+    assert w.match("A vector open my calendar") is not None
+    for miss in ["يفكر في الموضوع", "في كتب كثيرة", "a vectorial approach", "a factor of two"]:
+        assert w.match(miss) is None, miss
     assert normalize("إِزَّيك") == "ازيك"
     with pytest.raises(ValueError):
         WakePhrases([" ", ""])

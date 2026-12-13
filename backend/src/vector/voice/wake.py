@@ -29,7 +29,9 @@ _ALEF = str.maketrans(
     {"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ڤ": "ف", "ؤ": "و", "ئ": "ي"}
 )
 _WORD = re.compile(r"[\w']+", re.UNICODE)
-_LEADING_FILLER = {"hey", "ok", "okay", "hi", "يا", "اهلا", "هاي"}
+_ARABIC = re.compile(r"[\u0600-\u06ff]")
+_VOCATIVE = ("يا", "ي")  # longest first
+_LEADING_FILLER = {"hey", "a", "ok", "okay", "hi", "يا", "اهلا", "هاي"}
 # The first sound must agree: "Victor" still wakes "vector", "Hector" does not.
 _ONSET = [set("vfwفو"), set("bpب"), set("kcqgكقج"), set("tطت"), set("dدض"), set("sصسز")]
 
@@ -82,18 +84,41 @@ class WakePhrases:
             for i in range(max(start_limit, 0)):
                 if any(w not in _LEADING_FILLER for w in words[:i]):
                     break  # only fillers ("hey", "يا") may precede the phrase
-                cand = " ".join(words[i : i + n])
-                score = (
-                    SequenceMatcher(None, cand, phrase).ratio() if _onset_ok(cand, phrase) else 0.0
-                )
-                if score >= self.threshold and (best is None or score > best.score):
-                    best = WakeMatch(
-                        phrase=phrase,
-                        heard=cand,
-                        score=round(score, 3),
-                        command=_after(text, raw_words, i + n),
+                for cand, used in _candidates(words, i, n, phrase):
+                    score = (
+                        SequenceMatcher(None, cand, phrase).ratio()
+                        if _onset_ok(cand, phrase)
+                        and abs(len(cand) - len(phrase)) <= max(2, len(phrase) // 3)
+                        else 0.0
                     )
+                    if score >= self.threshold and (best is None or score > best.score):
+                        best = WakeMatch(
+                            phrase=phrase,
+                            heard=cand,
+                            score=round(score, 3),
+                            command=_after(text, raw_words, i + used),
+                        )
         return best
+
+
+def _candidates(words: list[str], i: int, n: int, phrase: str) -> list[tuple[str, int]]:
+    """Spellings of the words at ``i`` that may be the phrase, with how many words each uses.
+
+    Besides the plain window, two transcription habits are undone, both measured on real
+    recognizer output (docs/verification/phase-c-day-3-voice.md):
+    - the phrase split in two ("فيك تور", "vec tor"): the next word is joined on;
+    - for an Arabic phrase, the vocative fused onto it ("يفكتور", "يافكتور"): it is removed.
+    """
+    out = [(" ".join(words[i : i + n]), n)]
+    if i + n < len(words):
+        out.append(("".join(words[i : i + n + 1]), n + 1))
+    if _ARABIC.match(phrase):
+        for cand, used in list(out):
+            for prefix in _VOCATIVE:
+                if cand.startswith(prefix) and len(cand) > len(prefix) + 2:
+                    out.append((cand[len(prefix) :], used))
+                    break
+    return out
 
 
 def _after(text: str, raw_words: list[str], k: int) -> str:
