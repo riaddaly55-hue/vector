@@ -74,6 +74,22 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 >
 > Rows changed by Day 3 are marked *Day 3*. Evidence:
 > [`verification/phase-c-day-3-voice.md`](verification/phase-c-day-3-voice.md).
+>
+> **Update (Phase C Day 4, 2026-12-13): Reality Engine v0.**
+> - `vector.reality` is a pure-Python, renderer-independent engine: a versioned scene document with parameter
+>   provenance and a SHA-256 digest, validated meshes from exact involute gear profiles, PBR appearance kept
+>   apart from engineering data, a closed-form kinematics solver and a solver registry in which only rigid
+>   gear-train kinematics is implemented (ADR-0025, [`reality-engine.md`](reality-engine.md)).
+> - Six tools under the new R0 capability `reality.modeling`, migration `0018_reality`, REST under
+>   `/api/v1/reality`. Core builds a gear assembly from an EN/AR sentence with a deterministic parser, asks
+>   for the module instead of inventing it, and calls the tool path, so Guardian decides and audits.
+> - A lazy-loaded three.js modelling workspace, opened from the command bar or by a Core-built scene. The Orb
+>   and the idle home screen are unchanged, and the home bundle carries no three.js.
+> - Browser e2e against the real gateway: 16/16. Frame rates were measured only under software WebGL
+>   (about 3 fps at 2× scale); no GPU or Chromebook measurement exists yet.
+> - Registry: new `reality.engine` at M2. Counts: 19 × M3, 29 × M2, 28 × M1 (76).
+>
+> Evidence: [`verification/phase-c-day-4-reality.md`](verification/phase-c-day-4-reality.md).
 
 ## 1. Repository snapshot
 
@@ -174,6 +190,7 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 | 12 | `concepts.engine` Concept-to-Reality engine | M2 | Incomplete (started; tested parts in CI) | `vector/concepts/` | `test_concepts19.py`, `test_concepts191.py` |
 | 12 | `design.engine` Parametric engineering design and optimization engine | M2 | Incomplete (started; tested parts in CI) | `vector/design/` | `test_design20.py` |
 | 12 | `geometry.engine` Geometry and CAD intelligence (visualisation-grade geometric modelling) | M2 | Incomplete (started; tested parts in CI) | `vector/geometry/` | `test_geometry21.py` |
+| 12 | `reality.engine` Reality Engine (parametric modelling, assemblies, kinematics, 3D workspace) *Day 4* | M2 | Incomplete (started; tested parts in CI) | `vector/reality/`<br>`frontend/src/reality/` | `test_reality.py`, `test_reality_integration.py`, `reality.test.ts` |
 | 12 | `programming.intelligence` Programming intelligence | M2 | Incomplete (started; tested parts in CI) | `vector/programming/` | `test_programming.py` |
 | 13 | `discovery.engine` Discovery engine | M2 | Incomplete (started; tested parts in CI) | `vector/discovery/` | `test_discovery.py` |
 | 14 | `guardian.api_auth` Local API token auth, host & origin checks | M3 | Implemented + tested in CI (not verified on the Chromebook) | `vector/api/auth.py`<br>`vector/api/security.py` | `test_api.py`, `test_guardian.py` |

@@ -380,6 +380,30 @@ capabilities:
     user-only dimension values. Deferred - a CAD kernel (B-rep, booleans, fillets, STEP or IGES
     exchange, tolerances, drawings), exact interference for curved non-convex shapes, mass
     properties beyond volume. Not measured on the reference device.
+- id: reality.engine
+  name: Reality Engine (parametric modelling, assemblies, kinematics, 3D workspace)
+  phase: 12
+  maturity: M2
+  depends_on:
+  - geometry.engine
+  - tools.registry
+  - guardian.policy
+  - core.understanding
+  notes: Implementation started (Phase C Day 4, docs/reality-engine.md, ADR-0025). Implemented and
+    tested in CI - a renderer-independent scene document (reality.scene.v1, Z up, SI, canonical
+    JSON with a SHA-256 digest, parameter provenance, version history); validated closed meshes
+    from exact 2D profiles (involute spur gears, shafts, plates); PBR appearance kept separate
+    from engineering data with sources; a closed-form kinematics solver for fixed, revolute and
+    prismatic joints with gear couplings, deterministic in time and matched by the browser to
+    1e-12; gear pairs validated before being called meshed (module, pressure angle, centre
+    distance, contact ratio, clearances, sampled interference sweep); a solver registry where
+    only rigid gear-train kinematics is implemented and every other domain says not
+    implemented; six Guardian-checked tools at R0; Core builds a scene from an EN/AR sentence
+    with a deterministic parser and asks for missing critical values; a lazy-loaded three.js
+    workspace (inspect, hide, edit, materials, explode, section, play and reset). Deferred - 3D
+    booleans, B-rep and STEP, helical, bevel and internal gears, profile shift, dynamics, FEA and
+    every other solver, section caps. Frame rates measured under software WebGL only; not
+    measured on the reference device.
 - id: guardian.policy
   name: Guardian policy enforcement point
   phase: 14

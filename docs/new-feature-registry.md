@@ -339,3 +339,25 @@ estimated build effort.
 - **Status:** Implemented (Day 1.1); waiting for the owner's visual acceptance.
   - The golden/orange interface concept boards named in the request were not available, so the system follows the official Orb art, the idle home reference and the written design language.
   - Design system: `docs/design/vector-design-system.md`. Evidence: `docs/verification/phase-c-day-1.1-rebrand.md`.
+
+### F-22 Reality Engine and modelling workspace (Phase C Day 4)
+- **Objective:** Turn ideas into interactive, inspectable 3D models with constrained motion and honest simulation results.
+- **Capabilities:** `reality.engine` (new, M2); Guardian capability `reality.modeling` (R0).
+- **Dependencies:** `geometry.engine` (rigid transforms), `tools.registry`, Guardian, Core.
+- **Architecture impact:**
+  - New pure-Python library `vector.reality`, forbidden from importing Guardian, storage, web, numpy or CAD packages.
+  - Six tools, migration `0018_reality` and REST under `/api/v1/reality`.
+  - A `ModelingPort` injected into Core, wired to the tool path.
+  - A lazy-loaded frontend chunk `frontend/src/reality/` (three.js r170, already a dependency).
+- **Privacy and security:** Every create, edit and simulation goes through Guardian and is audited. Agents cannot create scenes or set parameters; only the user can. No model output is executed, and Core uses a deterministic parser.
+- **Hardware:** WebGL2. The view redraws only on change and lowers its pixel ratio while moving.
+- **Cost:** €0. No new package.
+- **Acceptance criteria:**
+  - Involute gear pair validated before it is called meshed, with ω₂/ω₁ = −z₁/z₂.
+  - Deterministic, versioned scene.
+  - Core asks instead of inventing critical dimensions.
+  - Interactive inspection, editing, exploded and section views.
+  - Unimplemented solvers say so.
+  - Real browser captures; frame rate on the reference device.
+- **Status:** Implemented (Day 4) and waiting for the owner's assessment. The frame rate was measured only under software WebGL, so the reference-device measurement is open. Docs: `docs/reality-engine.md`, ADR-0025. Evidence: `docs/verification/phase-c-day-4-reality.md`.
+
