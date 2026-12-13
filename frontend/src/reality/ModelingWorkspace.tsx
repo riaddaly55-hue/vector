@@ -226,7 +226,7 @@ export default function ModelingWorkspace({ sceneId, onClose }: ModelingWorkspac
         <h2>{t("model.title")}</h2>
         {doc && (
           <span className="vx-model-scene">
-            {doc.name} · {t("model.version")} {doc.version}
+            <bdi>{doc.name}</bdi> · {t("model.version")} <bdi>{doc.version}</bdi>
             <span className="vx-model-digest" title={scene?.digest}>{scene?.digest.slice(0, 10)}</span>
           </span>
         )}
@@ -348,8 +348,8 @@ export default function ModelingWorkspace({ sceneId, onClose }: ModelingWorkspac
               {t("model.section")}
             </label>
             <button onClick={() => viewer.current?.frame()}>{t("model.fit")}</button>
-            <span className="vx-model-fps" data-testid="model-fps" data-fps={stats ? stats.fps.toFixed(1) : ""} data-frame-ms={stats ? stats.frameMs.toFixed(2) : ""} data-triangles={stats?.triangles ?? ""}>
-              {stats ? `${stats.fps.toFixed(0)} ${t("model.fps")} · ${stats.triangles.toLocaleString()} △` : ""}
+            <span className="vx-model-fps" data-testid="model-fps" data-fps={stats ? stats.fps.toFixed(1) : ""} data-frame-ms={stats ? stats.frameMs.toFixed(2) : ""} data-triangles={stats?.triangles ?? ""} data-ratio={stats?.pixelRatio ?? ""}>
+              {stats ? `${stats.fps > 0 ? `${stats.fps.toFixed(stats.fps < 10 ? 1 : 0)} ${t("model.fps")}` : t("model.still")} · ${stats.triangles.toLocaleString()} △` : ""}
             </span>
           </div>
         )}

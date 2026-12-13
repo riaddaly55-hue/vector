@@ -370,6 +370,14 @@ def question(p: Parsed, lang: str) -> str:
     )
 
 
+_SIGNED = re.compile(r"(?<![\w.])-\d[\d.]*")
+
+
+def _isolate_ltr(text: str) -> str:
+    """Wrap negative numbers in LTR isolates so Arabic text shows "-8.00", not "8.00-"."""
+    return _SIGNED.sub(lambda m: f"\u2066{m.group(0)}\u2069", text)
+
+
 def explain(doc: Any, analyses: list[Any], lang: str) -> str:
     """A short templated explanation of a built gear scene (no model involved).
 
@@ -390,7 +398,7 @@ def explain(doc: Any, analyses: list[Any], lang: str) -> str:
     n = len(zs)
     if lang == "ar":
         teeth = " و".join(str(z) for z in zs)
-        return (
+        return _isolate_ltr(
             f"أنشأت مجموعة من {n} تروس عدلة بأسنان إنفوليوت ({teeth} سنًا)، "
             f"موديول {float(mod.value):g} مم وزاوية ضغط {float(pa.value):g}°. "
             f"تحققت من التعشيق قبل اعتباره صحيحًا: نسبة التلامس {eps_txt} ولا تداخل في المسح. "

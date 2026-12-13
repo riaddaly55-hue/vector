@@ -75,3 +75,14 @@ describe("render buffers", () => {
     expect(() => decode({ encoding: "hex", positions: "", normals: "", indices: "" })).toThrow();
   });
 });
+
+describe("modelling workspace invocation", () => {
+  it("opens from the command bar in English and Arabic without touching the home screen", async () => {
+    const { parseCommand } = await import("../components/shell/command");
+    for (const s of ["open modeling", "Vector, open the modelling workspace", "show reality engine", "افتح النمذجة", "فيكتور، افتح مساحة النمذجة"]) {
+      expect(parseCommand(s)).toEqual({ kind: "modeling" });
+    }
+    // a modelling *request* is not a navigation command: it goes to Core, which parses and builds
+    expect(parseCommand("Create a mechanical assembly with two interlocking gears")).toBeNull();
+  });
+});

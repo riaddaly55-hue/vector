@@ -511,4 +511,7 @@ def test_explanation_uses_values_from_the_scene(pair: tuple[SceneDocument, Any])
     doc, analyses = pair
     en = R.explain(doc, analyses, "en")
     assert "-0.6667" in en and "24, 36" in en and "not a structural" in en
-    assert "-0.6667" in R.explain(doc, analyses, "ar")
+    ar = R.explain(doc, analyses, "ar")
+    # negative numbers are isolated left-to-right so Arabic shows "-0.6667", not "0.6667-"
+    assert "\u2066-0.6667\u2069" in ar and "\u2066-8.00\u2069" in ar
+    assert "\u2066" not in en

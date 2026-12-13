@@ -220,3 +220,18 @@
 .vx-model-solvers li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .vx-model-solvers li[data-status="not_implemented"] span:first-child { color: var(--vx-text-faint); }
 .vx-model-solvers .vx-model-dim { font-size: 10px; text-align: end; }
+
+/* Values mix numbers, signs, units and Latin symbols: in Arabic each value keeps its own reading
+   order (first strong character decides), so "−8.00 rpm" never becomes "rpm 8.00-". */
+.vx-model dd,
+.vx-model output,
+.vx-model-time,
+.vx-model-digest,
+.vx-model-fps,
+.vx-model-msg {
+  unicode-bidi: plaintext;
+}
+.vx-model output {
+  direction: ltr;
+  unicode-bidi: isolate;
+}

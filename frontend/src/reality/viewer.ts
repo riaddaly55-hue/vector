@@ -15,8 +15,12 @@ import { coordinates, explodeOffset, worldPoses } from "./kinematics";
 import type { Appearance, BuiltComponent, MotionLaw, NormalDetail, SceneDocument } from "./types";
 
 export interface ViewerStats {
+  /** frames drawn per second while the view is moving (0 frames are drawn while it is still) */
   fps: number;
+  /** CPU time to submit one frame (the GPU finishes asynchronously, so this is not the frame time) */
   frameMs: number;
+  /** device pixels per CSS pixel the view currently renders at (adaptive) */
+  pixelRatio: number;
   triangles: number;
   drawCalls: number;
   geometries: number;
@@ -124,11 +128,14 @@ function applyAppearance(m: THREE.MeshPhysicalMaterial, a: Appearance): void {
   m.color.setStyle(a.base_color, THREE.SRGBColorSpace);
   m.metalness = a.metallic;
   m.roughness = a.roughness;
-  m.transmission = a.transmission;
+  // Transmission is drawn as plain see-through alpha: three.js's transmission costs a second render
+  // pass of the whole scene (measured: it halved the frame rate under software WebGL) and blurs the
+  // parts behind a clear plate, which is what the user needs to see.
+  m.transmission = 0;
   m.ior = a.ior;
-  m.thickness = a.transmission > 0 ? 0.003 : 0;
-  m.opacity = a.opacity;
-  m.transparent = a.opacity < 1 || a.transmission > 0;
+  m.opacity = Math.min(a.opacity, 1 - 0.78 * a.transmission);
+  m.transparent = m.opacity < 1;
+  m.depthWrite = m.opacity >= 1;
   m.clearcoat = a.clearcoat;
   m.clearcoatRoughness = a.clearcoat_roughness;
   m.emissive.setStyle(a.emissive, THREE.SRGBColorSpace);
@@ -166,8 +173,32 @@ export class RealityViewer {
   /** simulation time (s), advanced while playing */
   time = 0;
   speed = 1;
-  playing = true;
-  explode = 0;
+  private explodeValue = 0;
+  private playingValue = true;
+  /** something changed since the last frame was drawn */
+  private dirty = true;
+  /** pixel ratios the view steps through when frames are slow; a still view is redrawn at the first */
+  private ratios: number[];
+  private level = 0;
+  private slowWindows = 0;
+  private fastWindows = 0;
+  private sharp = false;
+  private restSince = 0;
+
+  get explode(): number {
+    return this.explodeValue;
+  }
+  set explode(v: number) {
+    this.explodeValue = v;
+    this.dirty = true;
+  }
+  get playing(): boolean {
+    return this.playingValue;
+  }
+  set playing(v: boolean) {
+    this.playingValue = v;
+    this.dirty = true;
+  }
 
   static supported(): boolean {
     return hasWebGL2();
@@ -175,7 +206,9 @@ export class RealityViewer {
 
   constructor(private host: HTMLElement, private opts: ViewerOptions = {}) {
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const best = Math.min(window.devicePixelRatio || 1, 2);
+    this.ratios = [best, ...[1.5, 1, 0.75].filter((r) => r < best)];
+    renderer.setPixelRatio(best);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
@@ -200,6 +233,7 @@ export class RealityViewer {
     this.controls.screenSpacePanning = true;
     this.controls.minDistance = 0.02;
     this.controls.maxDistance = 5;
+    this.controls.addEventListener("change", this.invalidate);
 
     this.scene.add(new THREE.HemisphereLight(0xfff6ea, 0x1a1612, 0.35));
     this.key = new THREE.DirectionalLight(KEY_LIGHT, 2.4);
@@ -240,6 +274,7 @@ export class RealityViewer {
 
   /** Show a scene. Geometry is reused by key, so an edit only replaces what was regenerated. */
   setScene(doc: SceneDocument, built: Record<string, BuiltComponent>, laws: Record<string, MotionLaw>): void {
+    this.dirty = true;
     const first = this.doc === null;
     this.doc = doc;
     this.laws = laws;
@@ -301,6 +336,7 @@ export class RealityViewer {
   }
 
   setVisible(id: string, visible: boolean): void {
+    this.dirty = true;
     const p = this.parts.get(id);
     if (p) p.group.visible = visible;
   }
@@ -312,6 +348,7 @@ export class RealityViewer {
   }
 
   private highlight(id: string, on: boolean): void {
+    this.dirty = true;
     const p = this.parts.get(id);
     const mat = this.doc?.components.find((c) => c.id === id);
     const app = mat ? this.doc?.materials[mat.material]?.appearance : undefined;
@@ -332,6 +369,7 @@ export class RealityViewer {
   }
 
   private applySection(): void {
+    this.dirty = true;
     for (const p of this.parts.values()) {
       p.material.clippingPlanes = this.section ? [this.section] : null;
       p.material.side = this.section ? THREE.DoubleSide : THREE.FrontSide;
@@ -341,6 +379,7 @@ export class RealityViewer {
 
   /** Fit the camera to the visible assembly. */
   frame(): void {
+    this.dirty = true;
     const box = new THREE.Box3();
     this.root.updateMatrixWorld(true);
     for (const p of this.parts.values()) if (p.group.visible) box.expandByObject(p.group);
@@ -372,6 +411,7 @@ export class RealityViewer {
   }
 
   reset(): void {
+    this.dirty = true;
     this.time = 0;
     this.pose();
   }
@@ -391,23 +431,69 @@ export class RealityViewer {
     }
   }
 
+  /** Ask for a redraw (the view draws only when something moved or changed). */
+  invalidate = (): void => {
+    this.dirty = true;
+  };
+
+  private setRatio(r: number): void {
+    if (this.renderer.getPixelRatio() === r) return;
+    this.renderer.setPixelRatio(r);
+    this.resize();
+  }
+
+  // Adaptive resolution: while moving, step the pixel ratio down after two slow windows (< 24 fps)
+  // and back up after five fast ones (> 50 fps). Simulation time does not depend on it.
+  private adapt(fps: number): void {
+    if (fps < 24) {
+      this.fastWindows = 0;
+      if (++this.slowWindows >= 2 && this.level < this.ratios.length - 1) {
+        this.level++;
+        this.slowWindows = 0;
+      }
+    } else if (fps > 50) {
+      this.slowWindows = 0;
+      if (++this.fastWindows >= 5 && this.level > 0) {
+        this.level--;
+        this.fastWindows = 0;
+      }
+    } else this.slowWindows = this.fastWindows = 0;
+    this.setRatio(this.ratios[this.level] ?? 1);
+  }
+
   private loop = (now: number): void => {
     this.raf = requestAnimationFrame(this.loop);
-    const dt = this.last ? Math.min((now - this.last) / 1000, 0.1) : 0;
+    // analytic motion: any time step is exact, so only a long pause (hidden tab) is clamped
+    const dt = this.last ? Math.min((now - this.last) / 1000, 1) : 0;
     this.last = now;
     if (this.playing) this.time += dt * this.speed;
-    this.pose();
-    this.controls.update();
-    const t0 = performance.now();
-    this.renderer.render(this.scene, this.camera);
-    this.frameAcc += performance.now() - t0;
-    this.frames++;
+    this.controls.update(); // emits "change" while damping, which marks the view dirty
+    const moving = this.playing || this.dirty;
     if (!this.statsAt) this.statsAt = now;
+    if (moving) {
+      this.restSince = now;
+      if (this.sharp) {
+        this.sharp = false;
+        this.setRatio(this.ratios[this.level] ?? 1);
+      }
+      this.dirty = false;
+      this.draw();
+    } else if (!this.sharp && now - this.restSince > 400) {
+      // at rest for 400 ms: one frame at full resolution, so a still image is never degraded (the delay
+      // keeps this possibly slow frame out of the way of the next click or drag)
+      this.sharp = true;
+      this.setRatio(this.ratios[0] ?? 1);
+      this.draw();
+      this.frames--; // not a motion frame
+    }
     if (now - this.statsAt >= 1000) {
       const info = this.renderer.info;
+      const fps = (this.frames * 1000) / (now - this.statsAt);
+      if (this.frames > 0) this.adapt(fps);
       this.opts.onStats?.({
-        fps: (this.frames * 1000) / (now - this.statsAt),
-        frameMs: this.frameAcc / this.frames,
+        fps,
+        frameMs: this.frames > 0 ? this.frameAcc / this.frames : 0,
+        pixelRatio: this.renderer.getPixelRatio(),
         triangles: info.render.triangles,
         drawCalls: info.render.calls,
         geometries: info.memory.geometries,
@@ -419,12 +505,21 @@ export class RealityViewer {
     }
   };
 
+  private draw(): void {
+    this.pose();
+    const t0 = performance.now();
+    this.renderer.render(this.scene, this.camera);
+    this.frameAcc += performance.now() - t0;
+    this.frames++;
+  }
+
   private resize(): void {
     const w = Math.max(1, this.host.clientWidth);
     const h = Math.max(1, this.host.clientHeight);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.dirty = true;
   }
 
   // ---- picking -----------------------------------------------------------------------------
