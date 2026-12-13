@@ -18,6 +18,9 @@ export default defineConfig({
     outDir: "dist",
     target: "es2022",
     sourcemap: false,
+    // The voice capture worklet must be a same-origin file: the gateway's CSP (script-src 'self') refuses
+    // a data: URL module, so it is never inlined.
+    assetsInlineLimit: (file) => (file.endsWith("pcm-worklet.js") ? false : undefined),
   },
   test: {
     environment: "jsdom",

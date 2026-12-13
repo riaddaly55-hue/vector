@@ -9,7 +9,7 @@ import { ChatContext } from "../../chat/useChat";
 import { ConversationDrawer } from "../chat/ConversationDrawer";
 import {
   IconAgents, IconBell, IconBrain, IconCube, IconHierarchy, IconDatabase, IconFolder, IconGear, IconGrid,
-  IconHome, IconLayers, IconMic, IconNodes, IconSend, IconTerminal,
+  IconHome, IconLayers, IconMic, IconMicOff, IconNodes, IconSend, IconTerminal,
 } from "../icons";
 import { ActivityPanel } from "../panels/ActivityPanel";
 import { Drawer, KV } from "../panels/Drawer";
@@ -33,8 +33,13 @@ import { Backdrop } from "./Backdrop";
 import { parseCommand } from "./command";
 import { CoreSlot } from "./CoreSlot";
 import { stageStyle, type StageFit } from "./stage";
+import { useVoice } from "../../voice/useVoice";
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
+
+const voiceProblemKeys: Record<string, true> = Object.fromEntries(
+  ["mic_denied", "mic_no_device", "mic_unsupported", "mic_failed", "socket_closed", "unavailable_tts", "unavailable_stt", "unavailable_vad"].map((k) => [`voice.problem.${k}`, true]),
+);
 
 // `to`: the design-sheet screen the item opens (null = the dashboard itself)
 const RAIL: { key: MessageKey; Icon: Icon; y: number; x: number; to: ScreenId | null }[] = [
@@ -115,6 +120,20 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   // Conversation is offered only when the backend says so (it is off in the preview profile).
   useEffect(() => chat.setEnabled(s?.chat_enabled), [chat, s?.chat_enabled]);
   const chatUsable = s?.chat_enabled === true && chatConnection !== "auth_failed" && chatConnection !== "disabled";
+  // Voice: the microphone switches on only from a click on the mic button, and its live state is always shown.
+  const voice = useVoice(chat);
+  const voiceLive = voice.view.status === "live" || voice.view.status === "starting";
+  const voiceUsable = chatUsable && voice.availability?.enabled === true && voice.availability.ready;
+  const voiceLabel = voiceLive
+    ? `${voice.view.muted ? t("voice.muted") : t("voice.live")} — ${t("voice.stop")}`
+    : voiceUsable
+      ? t("voice.start")
+      : `${t("command.voice")} — ${voice.availability?.enabled === false || !chatUsable ? t("voice.off_profile") : t("voice.not_ready")}`;
+  const voiceNote = voice.view.problem
+    ? t((`voice.problem.${voice.view.problem.code}` in voiceProblemKeys ? `voice.problem.${voice.view.problem.code}` : "voice.problem.other") as MessageKey)
+    : voiceLive
+      ? voice.view.heard || t(`voice.stage.${voice.view.stage}` as MessageKey)
+      : "";
 
   const level = status.error ? "danger" : !s ? "warn" : s.guardian.audit_ok ? "ok" : "danger";
   const label = status.error ? t("status.offline") : s?.guardian.audit_ok === false ? t("status.degraded") : t("status.operational");
@@ -132,11 +151,16 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   // Esc returns home only when nothing is open: drawers and screens close themselves on Esc first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && voice.client.state.status !== "off") {
+        voice.client.stop(); // Esc always switches the microphone off first
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, onHome]);
+  }, [drawer, screenId, onHome, voice.client]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -279,7 +303,30 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
           title={chatUsable ? t("command.hint") : t("command.hint_off")}
         >
           <Frame w={877} h={74} shape="hex" cut={22} accent={440} tone="command" />
-          <button type="button" className="vx-mic" disabled aria-label={`${t("command.voice")} — ${t("planned")}`}><IconMic size={ICON.mic.size} strokeWidth={ICON.mic.stroke} /></button>
+          <button
+            type="button"
+            className="vx-mic"
+            disabled={!voiceUsable && !voiceLive}
+            aria-pressed={voiceLive}
+            aria-label={voiceLabel}
+            title={voiceLabel}
+            data-live={voiceLive ? (voice.view.muted ? "muted" : "listening") : undefined}
+            onClick={() => (voiceLive ? voice.client.stop() : void voice.client.start())}
+          >
+            <IconMic size={ICON.mic.size} strokeWidth={ICON.mic.stroke} />
+          </button>
+          {voiceLive && (
+            <button
+              type="button"
+              className="vx-mic-mute"
+              aria-pressed={voice.view.muted}
+              aria-label={voice.view.muted ? t("voice.unmute") : t("voice.mute")}
+              title={voice.view.muted ? t("voice.unmute") : t("voice.mute")}
+              onClick={() => voice.client.setMuted(!voice.view.muted)}
+            >
+              <IconMicOff size={14} strokeWidth={1.6} />
+            </button>
+          )}
           <input
             // typed text follows its own script; the empty bar keeps the page direction (frozen design)
             dir={command ? "auto" : undefined}
@@ -288,13 +335,14 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
               setCommand(e.target.value);
               if (commandNote?.failed) setCommandNote(null);
             }}
-            placeholder={t("command.placeholder")}
+            placeholder={voiceNote || t("command.placeholder")}
             aria-label={t("command.placeholder")}
             aria-describedby="vx-cmd-note"
             // navigation commands work in every profile; conversation only where the profile offers it
           />
           <span id="vx-cmd-note" className="vx-sr">{chatUsable ? t("command.hint") : t("command.hint_off")}</span>
           <span className="vx-sr" role="status" aria-live="polite">{commandNote?.text ?? ""}</span>
+          {voiceNote && <span className="vx-sr" role="status" aria-live="polite" data-testid="voice-status">{voiceNote}</span>}
           {/* the same words, shown in place; the status above is what screen readers hear */}
           {commandNote?.failed && <p className="vx-command-note" key={commandNote.text} aria-hidden>{commandNote.text}</p>}
           <button type="submit" className="vx-send" aria-label={chatUsable ? t("command.send") : `${t("command.send")} — ${t("command.hint_off")}`}><IconSend size={ICON.send.size} strokeWidth={ICON.send.stroke} /></button>

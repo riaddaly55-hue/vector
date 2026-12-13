@@ -84,6 +84,10 @@ export const IconGear = (p: P) => (
 export const IconMic = (p: P) => (
   <Svg {...p}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></Svg>
 );
+/** the microphone, struck through: shown only on the mute control while voice is live */
+export const IconMicOff = (p: P) => (
+  <Svg {...p}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6M4 4l16 16" /></Svg>
+);
 export const IconSend = (p: P) => (
   <Svg {...p}><path d="M3.5 4 21 12 3.5 20l3-8z" /><path d="M6.5 12H21" /></Svg>
 );

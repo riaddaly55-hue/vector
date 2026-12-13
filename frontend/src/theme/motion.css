@@ -179,3 +179,11 @@
   font-size: 12px; letter-spacing: 0.02em; color: var(--vx-grey-200);
   animation: vx-text-in var(--vx-dur-base) var(--vx-ease-enter);
 }
+
+/* ---------- voice (Day 3): muted keeps a visible, dimmer ring; the mute control exists only while voice is live ---------- */
+.vx-mic[data-live="muted"] { color: var(--vx-grey-400); box-shadow: 0 0 0 1px var(--vx-accent); }
+.vx-mic-mute {
+  position: absolute; z-index: 5; inset-inline-start: 58px; top: 8px; width: 24px; height: 24px; border-radius: 50%;
+  display: grid; place-items: center; padding: 0; color: var(--vx-accent-bright); background: #070504; border: 1px solid var(--vx-line-2);
+}
+.vx-mic-mute[aria-pressed="true"] { color: var(--vx-accent-hot); border-color: var(--vx-accent); }

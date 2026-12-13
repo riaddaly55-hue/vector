@@ -604,12 +604,16 @@ describe("navigation commands", () => {
 });
 
 describe("privacy", () => {
-  it("no interface code asks for the camera or microphone", () => {
+  it("only the voice capture module asks for the microphone, and nothing asks for the camera or screen", () => {
     const root = src("");
-    const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.(ts|tsx)$/.test(f) && !f.split(/[\\/]/).includes("test"));
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.(ts|tsx|js)$/.test(f) && !f.split(/[\\/]/).includes("test"));
     expect(files.length).toBeGreaterThan(50);
-    const offenders = files.filter((f) => /getUserMedia|getDisplayMedia|enumerateDevices|SpeechRecognition/.test(readFileSync(join(root, f), "utf8")));
-    expect(offenders).toEqual([]);
+    const read = (f: string) => readFileSync(join(root, f), "utf8");
+    const mic = files.filter((f) => /getUserMedia/.test(read(f))).map((f) => f.replace(/\\/g, "/"));
+    expect(mic).toEqual(["voice/capture.ts"]); // Day 3: started only from the mic button (voice.test.ts)
+    expect(read("voice/capture.ts")).toMatch(/video: false/);
+    const others = files.filter((f) => /getDisplayMedia|enumerateDevices|SpeechRecognition|speechSynthesis|SpeechSynthesisUtterance/.test(read(f)));
+    expect(others).toEqual([]); // no camera, no screen capture, no browser recognizer, no fallback voice
   });
 });
 

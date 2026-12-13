@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated": "2026-12-09",
+ "generated": "2026-12-13",
  "note": "Pinned voice model files. Weights are never committed to Git; fetch_voice_models.py downloads these exact revisions from Hugging Face and verifies size and SHA-256. The voice the owner uploaded as jarvis-high.onnx is deliberately absent (see docs/voice-model-research.md section 2).",
  "sets": {
   "supertonic-3": {
@@ -43,6 +43,40 @@
    "license": "Apache-2.0",
    "role": "Measured, not recommended: full-precision Kokoro (2x the memory of int8, same speed on CPU)",
    "languages": [
+    "en"
+   ]
+  },
+  "voice-runtime": {
+   "repo": "several (see files)",
+   "license": "Supertonic 3: OpenRAIL-M (weights), MIT (code); Silero VAD: MIT; faster-whisper small/base: MIT",
+   "role": "Product runtime (Phase C Day 3): the M3 voice, VAD, speech recognition and wake spotter",
+   "languages": [
+    "ar",
+    "en"
+   ]
+  },
+  "voice-stt-egyptian": {
+   "repo": "moeshawky/faster-whisper-small-egyptian-arabic",
+   "license": "MIT",
+   "role": "Optional Arabic recognizer fine-tuned on Egyptian Arabic",
+   "languages": [
+    "ar"
+   ]
+  },
+  "voice-stt-egyptian-medium": {
+   "repo": "nabbra/whisper-medium-egyptian-arabic-ct2",
+   "license": "Apache-2.0",
+   "role": "Optional larger Egyptian Arabic recognizer (measured; heavier)",
+   "languages": [
+    "ar"
+   ]
+  },
+  "voice-stt-large": {
+   "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
+   "license": "MIT",
+   "role": "Optional large multilingual recognizer (measured; heavier)",
+   "languages": [
+    "ar",
     "en"
    ]
   }
@@ -319,6 +353,263 @@
    "path": "vocabulary.txt",
    "bytes": 459861,
    "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "Systran/faster-whisper-base",
+   "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+   "path": "config.json",
+   "bytes": 2309,
+   "sha256": "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "Systran/faster-whisper-base",
+   "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+   "path": "model.bin",
+   "bytes": 145217532,
+   "sha256": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "Systran/faster-whisper-base",
+   "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+   "path": "tokenizer.json",
+   "bytes": 2203239,
+   "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "Systran/faster-whisper-base",
+   "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+   "path": "vocabulary.txt",
+   "bytes": 459861,
+   "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "Systran/faster-whisper-small",
+   "revision": "536b0662742c02347bc0e980a01041f333bce120",
+   "path": "config.json",
+   "bytes": 2370,
+   "sha256": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "Systran/faster-whisper-small",
+   "revision": "536b0662742c02347bc0e980a01041f333bce120",
+   "path": "model.bin",
+   "bytes": 483546902,
+   "sha256": "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "Systran/faster-whisper-small",
+   "revision": "536b0662742c02347bc0e980a01041f333bce120",
+   "path": "tokenizer.json",
+   "bytes": 2203239,
+   "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "Systran/faster-whisper-small",
+   "revision": "536b0662742c02347bc0e980a01041f333bce120",
+   "path": "vocabulary.txt",
+   "bytes": 459861,
+   "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+  },
+  {
+   "set": "voice-stt-egyptian",
+   "repo": "moeshawky/faster-whisper-small-egyptian-arabic",
+   "revision": "2e9e3b121068c1c6326aabb762b2e89092f62bbc",
+   "path": "config.json",
+   "bytes": 2348,
+   "sha256": "707bcfea9f540464f702957e4c974a262cd378df563f25c96da0778e3b9f7b84"
+  },
+  {
+   "set": "voice-stt-egyptian",
+   "repo": "moeshawky/faster-whisper-small-egyptian-arabic",
+   "revision": "2e9e3b121068c1c6326aabb762b2e89092f62bbc",
+   "path": "model.bin",
+   "bytes": 483546977,
+   "sha256": "eef2cbde70d256f29b6e3432c85b92becd26f804650e855cc4ff7e66f12122b0"
+  },
+  {
+   "set": "voice-stt-egyptian",
+   "repo": "moeshawky/faster-whisper-small-egyptian-arabic",
+   "revision": "2e9e3b121068c1c6326aabb762b2e89092f62bbc",
+   "path": "preprocessor_config.json",
+   "bytes": 315,
+   "sha256": "ba2e601484abc80f4cded977f9a4fd4a53175b7d35c2f2511f0cfc3a32ad2499"
+  },
+  {
+   "set": "voice-stt-egyptian",
+   "repo": "moeshawky/faster-whisper-small-egyptian-arabic",
+   "revision": "2e9e3b121068c1c6326aabb762b2e89092f62bbc",
+   "path": "tokenizer.json",
+   "bytes": 3930494,
+   "sha256": "7b469ff15eb7816315aa45eec391f5943d639b9d73d110f5c003df5192fd54e3"
+  },
+  {
+   "set": "voice-stt-egyptian",
+   "repo": "moeshawky/faster-whisper-small-egyptian-arabic",
+   "revision": "2e9e3b121068c1c6326aabb762b2e89092f62bbc",
+   "path": "vocabulary.json",
+   "bytes": 1068103,
+   "sha256": "5ad28279db5e546349708b9a74736e2c018737ac5a600f1048f1f26c99b85b47"
+  },
+  {
+   "set": "voice-stt-egyptian-medium",
+   "repo": "nabbra/whisper-medium-egyptian-arabic-ct2",
+   "revision": "907c2404e0cc125b9d86d6fe834230ff5e830313",
+   "path": "config.json",
+   "bytes": 2257,
+   "sha256": "3622a2ddc41ec0e0fd4e68c13c6830f03b90c38d89aaad184de02c8c642cf807"
+  },
+  {
+   "set": "voice-stt-egyptian-medium",
+   "repo": "nabbra/whisper-medium-egyptian-arabic-ct2",
+   "revision": "907c2404e0cc125b9d86d6fe834230ff5e830313",
+   "path": "model.bin",
+   "bytes": 1527906453,
+   "sha256": "ddb3f3149bc5c9682af4cf9cf22e215a8bf047ca7772190ad2a58129bfeeca2d"
+  },
+  {
+   "set": "voice-stt-egyptian-medium",
+   "repo": "nabbra/whisper-medium-egyptian-arabic-ct2",
+   "revision": "907c2404e0cc125b9d86d6fe834230ff5e830313",
+   "path": "preprocessor_config.json",
+   "bytes": 356,
+   "sha256": "994838f1fa6462c8b9b3c90edada831f11f3dd8b4664634e18f4694d005c9dbf"
+  },
+  {
+   "set": "voice-stt-egyptian-medium",
+   "repo": "nabbra/whisper-medium-egyptian-arabic-ct2",
+   "revision": "907c2404e0cc125b9d86d6fe834230ff5e830313",
+   "path": "tokenizer.json",
+   "bytes": 3930494,
+   "sha256": "7b469ff15eb7816315aa45eec391f5943d639b9d73d110f5c003df5192fd54e3"
+  },
+  {
+   "set": "voice-stt-egyptian-medium",
+   "repo": "nabbra/whisper-medium-egyptian-arabic-ct2",
+   "revision": "907c2404e0cc125b9d86d6fe834230ff5e830313",
+   "path": "vocabulary.json",
+   "bytes": 1068103,
+   "sha256": "5ad28279db5e546349708b9a74736e2c018737ac5a600f1048f1f26c99b85b47"
+  },
+  {
+   "set": "voice-stt-large",
+   "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
+   "revision": "4df90f75321148c3a29a9e2351b7ddf8f5b115a8",
+   "path": "config.json",
+   "bytes": 2263,
+   "sha256": "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e"
+  },
+  {
+   "set": "voice-stt-large",
+   "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
+   "revision": "4df90f75321148c3a29a9e2351b7ddf8f5b115a8",
+   "path": "model.bin",
+   "bytes": 1617884929,
+   "sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+  },
+  {
+   "set": "voice-stt-large",
+   "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
+   "revision": "4df90f75321148c3a29a9e2351b7ddf8f5b115a8",
+   "path": "preprocessor_config.json",
+   "bytes": 340,
+   "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"
+  },
+  {
+   "set": "voice-stt-large",
+   "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
+   "revision": "4df90f75321148c3a29a9e2351b7ddf8f5b115a8",
+   "path": "tokenizer.json",
+   "bytes": 2710337,
+   "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd"
+  },
+  {
+   "set": "voice-stt-large",
+   "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
+   "revision": "4df90f75321148c3a29a9e2351b7ddf8f5b115a8",
+   "path": "vocabulary.json",
+   "bytes": 1068114,
+   "sha256": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "snakers4/silero-vad",
+   "revision": "63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01",
+   "path": "src/silero_vad/data/silero_vad.onnx",
+   "bytes": 2204103,
+   "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+   "host": "github"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "LICENSE",
+   "bytes": 15007,
+   "sha256": "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/duration_predictor.onnx",
+   "bytes": 3700147,
+   "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/text_encoder.onnx",
+   "bytes": 36416150,
+   "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/vector_estimator.onnx",
+   "bytes": 256534781,
+   "sha256": "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/vocoder.onnx",
+   "bytes": 101424195,
+   "sha256": "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/tts.json",
+   "bytes": 8253,
+   "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "onnx/unicode_indexer.json",
+   "bytes": 277676,
+   "sha256": "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f"
+  },
+  {
+   "set": "voice-runtime",
+   "repo": "supertone-oss-archive/supertonic-3",
+   "revision": "aafc6e32416a594460b32413efc49d7fe4ce6d46",
+   "path": "voice_styles/M3.json",
+   "bytes": 290198,
+   "sha256": "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b"
   }
  ]
 }

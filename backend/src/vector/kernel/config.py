@@ -199,6 +199,27 @@ class Settings(BaseSettings):
     core_history_messages: int = Field(default=40, ge=0, le=500)
     chat_max_concurrent_per_connection: int = Field(default=4, ge=1, le=32)
 
+    # Voice (Phase C Day 3). Needs the optional ``voice`` extra and the pinned model files
+    # (scripts/voice/fetch_voice_models.py); without them the status reports what is missing and
+    # no other voice or recognizer is substituted. The microphone opens only on an explicit user
+    # action in the browser; audio is never stored and never leaves this machine.
+    voice_enabled: bool = True
+    voice_models_dir: Path | None = None  # None -> <data_dir>/models/voice
+    voice_stt_model: str = "Systran/faster-whisper-small"
+    voice_stt_arabic_model: str | None = None  # an Arabic-only model for Arabic turns (optional)
+    voice_wake_model: str = "Systran/faster-whisper-base"
+    voice_wake_phrases: list[str] = Field(default_factory=lambda: ["vector", "فيكتور"])
+    voice_tts_speed: float = Field(default=1.05, ge=0.7, le=2.0)
+    voice_tts_steps: int = Field(default=8, ge=1, le=32)
+    voice_threads: int = Field(default=2, ge=1, le=16)
+    voice_end_silence_ms: int = Field(default=800, ge=300, le=3000)
+    voice_idle_unload_s: int = Field(default=300, ge=0, le=86_400)
+    voice_verify_models: bool = True  # SHA-256 of every model file before its first load
+    voice_min_free_mb: int = Field(default=900, ge=0, le=65_536)
+    # There is no cloud speech adapter. If one is ever added it stays refused unless this is
+    # switched on deliberately; nothing sends audio off the machine today.
+    voice_allow_cloud_audio: bool = False
+
     # Accept the GitHub Codespaces port-forwarding hostname for this codespace only.
     # Codespaces forwarded ports are private (GitHub login required) unless made public.
     trust_codespaces_proxy: bool = False

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Download and verify the pinned voice models (standard library only).
 
-    python3 scripts/voice/fetch_voice_models.py                # the selected set (supertonic-3)
+    python3 scripts/voice/fetch_voice_models.py                # the product runtime (voice-runtime)
     python3 scripts/voice/fetch_voice_models.py --set kokoro-en --set piper-low-power
     python3 scripts/voice/fetch_voice_models.py --verify-only  # re-check files already on disk
     python3 scripts/voice/fetch_voice_models.py --list
 
 Every file in ``voice-models.lock.json`` is pinned to a Hugging Face repository revision and
 verified against its byte size and SHA-256. Files are downloaded from
-``https://huggingface.co/<repo>/resolve/<revision>/<path>`` into a staging directory: by default
+``https://huggingface.co/<repo>/resolve/<revision>/<path>`` (or, for entries with
+``"host": "github"``, ``https://raw.githubusercontent.com/<repo>/<commit>/<path>``) into a staging
+directory: by default
 ``$XDG_DATA_HOME/vector/models/voice`` (``~/.local/share/vector/models/voice``). On the reference
 Chromebook, point ``--dest`` at the USB drive (ADR-0007). A file that fails verification is deleted
 and the script exits non-zero: it never leaves an unverified model behind and never substitutes
@@ -28,7 +30,8 @@ from pathlib import Path
 
 LOCK = Path(__file__).with_name("voice-models.lock.json")
 HF = "https://huggingface.co"
-DEFAULT_SET = "supertonic-3"
+DEFAULT_SET = "voice-runtime"
+GITHUB_RAW = "https://raw.githubusercontent.com"
 CHUNK = 1 << 20
 
 
@@ -67,7 +70,10 @@ def verify(path: Path, entry: dict) -> str | None:
 
 
 def download(entry: dict, path: Path) -> None:
-    url = f"{HF}/{entry['repo']}/resolve/{entry['revision']}/{entry['path']}"
+    if entry.get("host", "huggingface") == "github":
+        url = f"{GITHUB_RAW}/{entry['repo']}/{entry['revision']}/{entry['path']}"
+    else:
+        url = f"{HF}/{entry['repo']}/resolve/{entry['revision']}/{entry['path']}"
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".part")
     if not url.startswith("https://"):

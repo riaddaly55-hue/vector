@@ -39,6 +39,7 @@ from vector.api import routing as routing_routes
 from vector.api import science as science_routes
 from vector.api import simulations as simulation_routes
 from vector.api import tools as tool_routes
+from vector.api import voice as voice_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
 from vector.core import CoreConfig, CoreEngine
@@ -68,6 +69,7 @@ from vector.providers import (
     ProviderRegistry,
 )
 from vector.research import ResearchEngine
+from vector.voice.service import VoiceConfig, VoiceService
 from vector.research.sources import default_providers
 from vector.router import LocalityConfig, ModelRouter, RoutingPolicy
 from vector.scientific import ComputeEngine, WorkerExecutor
@@ -116,8 +118,10 @@ class AppContext:
     core: CoreEngine
     tools: ToolService
     research: ResearchEngine
+    voice: VoiceService
 
     def close(self) -> None:
+        self.voice.close()  # loads nothing; releases models a voice session loaded
         WorkerExecutor.kill_all()  # no computation worker outlives the application
         self.db.close()
         self.guardian.audit.close()
@@ -378,6 +382,7 @@ def build_context(settings: Settings) -> AppContext:
         core=core,
         tools=tools,
         research=research,
+        voice=VoiceService(VoiceConfig.from_settings(settings)),  # no model loads here
     )
 
 
@@ -540,7 +545,9 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(design_routes.build_router(API, [Depends(require_token)]))
     app.include_router(geometry_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(voice_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
+    app.add_api_websocket_route(f"{API}/voice", voice_routes.voice_socket)
 
     dist = settings.frontend_dist or _default_dist()
     if dist is not None and (dist / "index.html").is_file():
