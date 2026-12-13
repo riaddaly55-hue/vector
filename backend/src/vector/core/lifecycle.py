@@ -27,7 +27,11 @@ _ABORT = {S.FAILED, S.CANCELLED}
 
 TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     S.RECEIVED: frozenset({S.UNDERSTANDING, *_ABORT}),
-    S.UNDERSTANDING: frozenset({S.CONTEXT_LOADING, S.WAITING_FOR_CLARIFICATION, *_ABORT}),
+    # EXECUTING straight from UNDERSTANDING: a deterministic modelling request (no model is
+    # selected; the Reality Engine runs through the tool service and Guardian).
+    S.UNDERSTANDING: frozenset(
+        {S.CONTEXT_LOADING, S.EXECUTING, S.WAITING_FOR_CLARIFICATION, *_ABORT}
+    ),
     S.CONTEXT_LOADING: frozenset({S.MODEL_SELECTION, S.BLOCKED, *_ABORT}),
     S.MODEL_SELECTION: frozenset({S.EXECUTING, S.REASONING, S.PLANNING, S.BLOCKED, *_ABORT}),
     S.EXECUTING: frozenset({S.VERIFYING, S.BLOCKED, *_ABORT}),

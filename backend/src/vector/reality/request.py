@@ -374,7 +374,8 @@ def explain(doc: Any, analyses: list[Any], lang: str) -> str:
     """A short templated explanation of a built gear scene (no model involved).
 
     ``doc`` is a :class:`~vector.reality.scene.SceneDocument`; ``analyses`` the pair analyses
-    from :func:`~vector.reality.templates.build_gear_train`. Every number comes from the scene.
+    from :func:`~vector.reality.templates.build_gear_train` (objects or their ``as_dict``).
+    Every number comes from the scene.
     """
     zs = [int(p.value) for p in doc.parameters if re.fullmatch(r"z\d+", p.id)]
     mod = doc.parameter("module")
@@ -384,7 +385,7 @@ def explain(doc: Any, analyses: list[Any], lang: str) -> str:
     out_rpm = float(doc.parameter("output_speed").value)
     assumed = [p.label for p in doc.parameters if p.source in ("default", "assumed_by_request")]
     assumed_ar = [p.id for p in doc.parameters if p.source in ("default", "assumed_by_request")]
-    eps = [a.values.get("contact_ratio") for a in analyses]
+    eps = [(a if isinstance(a, dict) else a.values).get("contact_ratio") for a in analyses]
     eps_txt = ", ".join(f"{e:.2f}" for e in eps if e is not None)
     n = len(zs)
     if lang == "ar":

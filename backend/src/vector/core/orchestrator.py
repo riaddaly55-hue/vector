@@ -24,6 +24,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field
 
 from vector.agents import CATALOGUE, AgentRegistry, Coordinator, RuleExecutor
+from vector.core import modeling as MODELING
 from vector.core.context import (
     ContextBundle,
     ContextManager,
@@ -160,8 +161,11 @@ class CoreEngine:
         clock: Callable[[], datetime] | None = None,
         tools: Mapping[str, ToolInfo] | None = None,
         memory: MemoryService | None = None,
+        modeling: MODELING.ModelingPort | None = None,
     ) -> None:
         self.store = store
+        # Reality Engine (Day 4, Phase C): injected by the API (tool service + Guardian).
+        self.modeling = modeling
         self.conversations = conversations
         self.router = router
         self.locality = locality
@@ -225,7 +229,8 @@ class CoreEngine:
             "catalog_models": len(models),
             "models_with_declared_roles": sum(1 for m in models if m.capabilities),
             "local_models_known": len(local),
-            "tools": [],  # no tools are available to the Core in V0
+            # The Core runs no tools itself; a modelling request goes through the injected port.
+            "tools": ["reality.create"] if self.modeling is not None else [],
             "long_term_memory": True,
             "semantic_vector_search": False,
         }
@@ -357,6 +362,10 @@ class CoreEngine:
             await self._send(
                 h, {"type": "task.understanding", "understanding": u.model_dump(mode="json")}
             )
+            if self.modeling is not None:
+                intent = MODELING.read(cmd.content, self._pending_model(h, user_msg))
+                if intent is not None:
+                    return await self._model(h, u, intent, actor, started)
             question = u.clarification()
             if question is not None:
                 return await self._notice(
@@ -1624,12 +1633,14 @@ class CoreEngine:
         kind: str,
         text: str,
         error: dict[str, Any],
+        metadata: dict[str, Any] | None = None,
     ) -> TaskOutcome:
         message = self._store_message(
             h,
             "system",
             text,
             {
+                **(metadata or {}),
                 "kind": kind,
                 "task_id": h.record.id,
                 "request_id": h.record.request_id,
@@ -1651,6 +1662,153 @@ class CoreEngine:
             h,
             {"type": event_type, **self._result_refs(h), "text": text, "error": error},
         )
+        return self._outcome(h, text)
+
+    # ---- modelling (Reality Engine) ---------------------------------------------------
+
+    def _pending_model(self, h: _Handle, user_msg: Message) -> dict[str, Any] | None:
+        """The pending modelling request, when the message just before this one asked for it."""
+        if user_msg.seq <= 1:
+            return None
+        with self.store.read() as uow:
+            prev = list(
+                uow.messages.list(h.record.conversation_id, after_seq=user_msg.seq - 2, limit=1)
+            )
+        if not prev or prev[0].role != "system":
+            return None
+        meta = prev[0].metadata or {}
+        if meta.get("code") != MODELING.PENDING_CODE or not isinstance(meta.get("pending"), dict):
+            return None
+        pending: dict[str, Any] = meta["pending"]
+        return pending
+
+    async def _model(
+        self,
+        h: _Handle,
+        u: Understanding,
+        intent: MODELING.Intent,
+        actor: str,
+        started: float,
+    ) -> TaskOutcome:
+        assert self.modeling is not None
+        lang = "ar" if _msg(u, "en", "ar") == "ar" else "en"
+        await self._send(
+            h,
+            {
+                "type": "reality.intent",
+                "parsed": intent.parsed.as_dict(),
+                "missing": intent.missing,
+                "merged": intent.merged,
+            },
+        )
+        if intent.missing:
+            return await self._notice(
+                h,
+                TaskState.WAITING_FOR_CLARIFICATION,
+                "clarification",
+                MODELING.question(intent.parsed, lang),
+                {"code": MODELING.PENDING_CODE, "fields": intent.missing},
+                {"pending": intent.parsed.as_dict()},
+            )
+        await self._transition(
+            h, TaskState.EXECUTING, {"mode": "modeling", "tool": "reality.create", "model": None}
+        )
+        try:
+            request = intent.parsed.to_request().model_dump(mode="json")
+        except ValueError as exc:
+            msg = str(exc).splitlines()[0][:300]
+            return await self._notice(
+                h,
+                TaskState.BLOCKED,
+                "notice",
+                _msg(u, f"I can't model that: {msg}", f"لا يمكنني نمذجة ذلك: {msg}"),
+                {"code": "invalid_model_request", "cause": "invalid_request", "message": msg},
+            )
+        res = await self.modeling.create(
+            request, actor=actor, conversation_id=h.record.conversation_id, task_id=h.record.id
+        )
+        await self._event(
+            h,
+            {"modeling": res.status, "execution_id": res.execution_id, "scene_id": res.scene_id},
+        )
+        if res.status != "completed" or res.scene_id is None:
+            why = str(res.error.get("message") or res.status)[:300]
+            return await self._notice(
+                h,
+                TaskState.BLOCKED,
+                "notice",
+                _msg(
+                    u,
+                    f"The model was not created ({res.status}): {why}",
+                    f"لم يُنشأ النموذج ({res.status}): {why}",
+                ),
+                {
+                    "code": "modeling_" + res.status,
+                    "cause": res.status,
+                    "message": why,
+                    "execution_id": res.execution_id,
+                },
+            )
+        text = res.explanation.get(lang) or res.explanation.get("en", "")
+        h.parts.append(text)
+        await self._send(h, {"type": "chat.delta", "text": text})
+        await self._transition(h, TaskState.VERIFYING)
+        message = self._store_message(
+            h,
+            "assistant",
+            text,
+            {
+                "kind": "reality.scene",
+                "status": "completed",
+                "task_id": h.record.id,
+                "request_id": h.record.request_id,
+                "generated_by": RULES,
+                "scene_id": res.scene_id,
+                "execution_id": res.execution_id,
+            },
+        )
+        ov = res.overview
+        checks = [
+            Check(
+                name="scene_valid",
+                status="passed" if ov.get("meshed") else "failed",
+                detail=f"scene {res.scene_id}: gears meshed={ov.get('meshed')}, "
+                f"contact ratios {ov.get('contact_ratios')}",
+            ),
+            Check(
+                name="parameters_from_user",
+                status="passed"
+                if ov.get("teeth") == request["teeth"]
+                and ov.get("module_mm") == request["module_mm"]
+                else "failed",
+                detail=f"teeth {ov.get('teeth')} and module {ov.get('module_mm')} mm as requested",
+            ),
+            self._readback(h, message, text),
+        ]
+        verification = Verification(status=summarize(checks), checks=checks)
+        final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
+        self._save(h, result_message_id=message.id, verification=verification.to_dict())
+        await self._send(
+            h,
+            {
+                "type": "reality.scene",
+                "scene_id": res.scene_id,
+                "overview": ov,
+                "execution_id": res.execution_id,
+            },
+        )
+        await self._finish_checks(h, verification, final, started)
+        if final is TaskState.COMPLETED:
+            await self._send(
+                h,
+                {
+                    "type": "chat.complete",
+                    **self._result_refs(h),
+                    "stop_reason": "rules",
+                    "usage": None,
+                    "verification": verification.to_dict(),
+                },
+            )
         return self._outcome(h, text)
 
     async def _partial(self, h: _Handle, status: str, why: str) -> None:

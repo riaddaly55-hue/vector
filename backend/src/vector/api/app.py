@@ -33,6 +33,7 @@ from vector.api import memory as memory_routes
 from vector.api import models as model_routes
 from vector.api import plans as plan_routes
 from vector.api import programming as programming_routes
+from vector.api import reality as reality_routes
 from vector.api import reasoning as reasoning_routes
 from vector.api import research as research_routes
 from vector.api import routing as routing_routes
@@ -82,6 +83,7 @@ from vector.tools import (
     GeometryService,
     NetPolicy,
     ProgrammingService,
+    RealityService,
     SearchBackend,
     Summarizer,
     ToolContext,
@@ -265,6 +267,7 @@ def build_tools(
     concepts = ConceptService(db, router=router, research_enabled=settings.research_enabled)
     design = DesignService(db)
     geometry = GeometryService(db)
+    reality = RealityService(db)
     service = ToolService(
         db,
         registry,
@@ -282,6 +285,7 @@ def build_tools(
             concepts=concepts,
             design=design,
             geometry=geometry,
+            reality=reality,
         ),
     )
     engineering.tools = service
@@ -335,6 +339,10 @@ def build_context(settings: Settings) -> AppContext:
         log.warning("marked %d interrupted core task(s) as failed", recovered)
     tools = build_tools(settings, db, guardian, router)
     core.coordinator.tools = tools  # agents propose; the tool service + Guardian decide
+    if tools.base.reality is not None:  # modelling requests: reality.create via Guardian
+        core.modeling = reality_routes.ToolModelingPort(
+            tools, guardian, enabled=settings.tools_enabled
+        )
     if tools.base.engineering is not None:
         tools.base.engineering.memory = core.memory  # user-initiated memory references
     if tools.base.programming is not None:
@@ -558,6 +566,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(concept_routes.build_router(API, [Depends(require_token)]))
     app.include_router(design_routes.build_router(API, [Depends(require_token)]))
     app.include_router(geometry_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.include_router(voice_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)

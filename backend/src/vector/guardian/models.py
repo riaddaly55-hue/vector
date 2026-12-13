@@ -122,6 +122,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "export, report); no CAD kernel, code, files, network or processes; a volume "
             "cross-check is a separate tool call that Guardian decides on its own",
         ),
+        CapabilitySpec(
+            "reality.modeling",
+            Risk.R0,
+            description="Reality Engine modelling of a validated structured request (scene "
+            "document, parametric meshes, gear-pair validation, constrained kinematics, "
+            "registered solvers); no code, files, network or processes",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

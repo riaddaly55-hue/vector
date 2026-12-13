@@ -69,6 +69,8 @@ from vector.persistence.models import (
     PlanVersionRecord,
     ProgrammingRecordRow,
     Project,
+    RealitySceneRow,
+    RealityVersionRow,
     ReasoningRecord,
     ReasoningStageRow,
     ResearchCitationRow,
@@ -2222,6 +2224,51 @@ class SqliteGeometry(SqliteResearch):
         )
 
 
+class SqliteReality(SqliteResearch):
+    """Reality Engine scenes and their append-only document versions (Day 4, Phase C)."""
+
+    _JSON = frozenset({"document", "state", "changes"})
+    _BOOL = frozenset()
+
+    def insert_scene(self, row: RealitySceneRow) -> None:
+        self._insert("reality_scene", row)
+
+    def update_scene(self, row: RealitySceneRow, *, expected_version: int) -> bool:
+        data = row.model_dump()
+        ident = data.pop("id")
+        sets = ", ".join(f"{k} = ?" for k in data)
+        cur = self.c.execute(
+            f"UPDATE reality_scene SET {sets} WHERE id = ? AND version = ?",  # noqa: S608
+            (*(_encode(v) for v in data.values()), ident, expected_version),
+        )
+        return cur.rowcount == 1
+
+    def get_scene(self, scene_id: str) -> RealitySceneRow | None:
+        rows = self._all(RealitySceneRow, "SELECT * FROM reality_scene WHERE id = ?", (scene_id,))
+        return rows[0] if rows else None
+
+    def scenes(self, *, limit: int = 50, offset: int = 0) -> Sequence[RealitySceneRow]:
+        return self._all(
+            RealitySceneRow,
+            "SELECT * FROM reality_scene ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+
+    def delete_scene(self, scene_id: str) -> bool:
+        cur = self.c.execute("DELETE FROM reality_scene WHERE id = ?", (scene_id,))
+        return cur.rowcount == 1
+
+    def insert_version(self, row: RealityVersionRow) -> None:
+        self._insert("reality_version", row)
+
+    def versions(self, scene_id: str) -> Sequence[RealityVersionRow]:
+        return self._all(
+            RealityVersionRow,
+            "SELECT * FROM reality_version WHERE scene_id = ? ORDER BY scene_version",
+            (scene_id,),
+        )
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -2247,6 +2294,7 @@ class SqliteUnitOfWork:
     concepts: SqliteConcepts = field(init=False)
     design: SqliteDesign = field(init=False)
     geometry: SqliteGeometry = field(init=False)
+    reality: SqliteReality = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -2263,6 +2311,7 @@ class SqliteUnitOfWork:
         self.concepts = SqliteConcepts(self.conn)
         self.design = SqliteDesign(self.conn)
         self.geometry = SqliteGeometry(self.conn)
+        self.reality = SqliteReality(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

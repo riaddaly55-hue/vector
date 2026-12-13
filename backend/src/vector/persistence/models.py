@@ -835,6 +835,33 @@ class DesignVersionRow(_Record):
     created_at: datetime
 
 
+class RealitySceneRow(_Record):
+    id: str
+    name: str
+    template: str
+    scene_version: int = 1
+    digest: str
+    conversation_id: str | None = None
+    actor: str
+    version: int = 1
+    document: dict[str, Any] = Field(default_factory=dict)
+    state: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class RealityVersionRow(_Record):
+    id: str
+    scene_id: str
+    scene_version: int
+    digest: str
+    actor: str
+    reason: str
+    changes: dict[str, Any] = Field(default_factory=dict)
+    document: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
 class GeometryProjectRow(_Record):
     id: str
     name: str
