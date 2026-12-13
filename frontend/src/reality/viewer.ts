@@ -410,6 +410,29 @@ export class RealityViewer {
     this.controls.update();
   }
 
+  /** Turn the view around the target (radians); used by the gesture actions, like a mouse drag. */
+  orbit(dTheta: number, dPhi: number): void {
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const sph = new THREE.Spherical().setFromVector3(offset);
+    sph.theta -= dTheta;
+    sph.phi = Math.min(Math.PI - 0.05, Math.max(0.05, sph.phi - dPhi));
+    offset.setFromSpherical(sph);
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.camera.lookAt(this.controls.target);
+    this.controls.update();
+    this.dirty = true;
+  }
+
+  /** Move the camera towards (factor < 1) or away from (> 1) the target, within the control limits. */
+  dolly(factor: number): void {
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const d = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, offset.length() * factor));
+    offset.setLength(d);
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.controls.update();
+    this.dirty = true;
+  }
+
   reset(): void {
     this.dirty = true;
     this.time = 0;

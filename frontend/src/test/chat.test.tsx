@@ -127,6 +127,26 @@ beforeEach(() => {
 // ---- store ------------------------------------------------------------------------------
 
 describe("ChatStore", () => {
+  it("turns a Core perception request into a prompt, and only for known kinds", () => {
+    backend(emptyDb());
+    const store = makeStore();
+    store.setEnabled(true);
+    const sock = last();
+    sock.ready();
+    store.send("observe my environment");
+    const ref = { request_id: "req-aaaaaaaa01", task_id: "t1", conversation_id: "c1" };
+    sock.push({ type: "perception.request", ...ref, kind: "unknown" } as ServerEvent);
+    expect(store.getState().perceptionRequest ?? null).toBeNull();
+    sock.push({ type: "perception.request", ...ref, perception_request_id: "pr_1", kind: "read_text", language: "ar", timeout_s: 30 } as ServerEvent);
+    expect(store.getState().perceptionRequest).toMatchObject({
+      id: "pr_1", kind: "read_text", language: "ar", conversationId: "c1", requestId: "req-aaaaaaaa01", timeoutS: 30,
+    });
+    store.clearPerceptionRequest("other");
+    expect(store.getState().perceptionRequest?.id).toBe("pr_1");
+    store.clearPerceptionRequest("pr_1");
+    expect(store.getState().perceptionRequest).toBeNull();
+  });
+
   it("authenticates with a subprotocol, streams incrementally and replaces the live copy with stored records", async () => {
     const db = emptyDb();
     const spy = backend(db);

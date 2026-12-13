@@ -67,6 +67,11 @@ export interface ServerEvent {
   error?: TaskError | null;
   code?: string;
   result_message_id?: string | null;
+  /** `perception.request`: the Core asks the browser for a camera observation (Phase C Day 5). */
+  perception_request_id?: string;
+  kind?: string;
+  language?: string;
+  timeout_s?: number;
   /** `reality.scene`: the Reality Engine scene a modelling request created (Phase C Day 4). */
   scene_id?: string;
   max_concurrent?: number;

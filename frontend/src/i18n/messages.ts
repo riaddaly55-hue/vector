@@ -1,4 +1,5 @@
 import { chatAr, chatEn } from "./chatMessages";
+import { perceptionAr, perceptionEn } from "./perceptionMessages";
 import { realityAr, realityEn } from "./realityMessages";
 import { screenAr, screenEn } from "./screenMessages";
 
@@ -123,6 +124,7 @@ export const messages = {
     ...screenEn,
     ...chatEn,
     ...realityEn,
+    ...perceptionEn,
   },
   ar: {
     "app.subtitle": "المحرك الرؤيوي للنظرية الحسابية والعمليات والبحث",
@@ -242,6 +244,7 @@ export const messages = {
     ...screenAr,
     ...chatAr,
     ...realityAr,
+    ...perceptionAr,
   },
 } as const;
 

@@ -34,11 +34,15 @@ import { parseCommand } from "./command";
 import { CoreSlot } from "./CoreSlot";
 import { stageStyle, type StageFit } from "./stage";
 import { useVoice } from "../../voice/useVoice";
+import { perceptionApi } from "../../perception/api";
+import { camera } from "../../perception/camera";
+import "../../perception/perception.css";
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
 
 // The modelling workspace and three.js load only when it is opened (a separate chunk).
 const ModelingWorkspace = lazy(() => import("../../reality/ModelingWorkspace"));
+const PerceptionWorkspace = lazy(() => import("../../perception/PerceptionWorkspace"));
 
 const voiceProblemKeys: Record<string, true> = Object.fromEntries(
   ["mic_denied", "mic_no_device", "mic_unsupported", "mic_failed", "socket_closed", "unavailable_tts", "unavailable_stt", "unavailable_vad"].map((k) => [`voice.problem.${k}`, true]),
@@ -105,6 +109,9 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [screenId, setScreenId] = useState<ScreenId | null>(null);
   // the modelling workspace: closed (null) or open on a scene (or on none yet)
   const [modeling, setModeling] = useState<{ sceneId: string | null } | null>(null);
+  // the spatial intelligence workspace (camera perception, Day 5); the camera itself starts only from its button
+  const [spatial, setSpatial] = useState(false);
+  const cameraView = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [accent, setAccentState] = useState(storedAccent);
   const [coreTier, setCoreTierState] = useState<CoreTierSetting>(storedCoreTier);
   const [command, setCommand] = useState("");
@@ -122,6 +129,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   useEffect(() => {
     if (chatScene) setModeling({ sceneId: chatScene.sceneId });
   }, [chatScene]);
+  // the Core asked to look: open the workspace so the user can answer (it shows the request; no camera starts)
+  const perceptionAsk = useSyncExternalStore(chat.subscribe, () => chat.getState().perceptionRequest ?? null);
+  useEffect(() => {
+    if (perceptionAsk) setSpatial(true);
+  }, [perceptionAsk]);
 
   // Accent chosen in Settings > Appearance (stored per browser); the default leaves tokens.css alone.
   useEffect(() => applyAccent(accent, false), [accent]);
@@ -166,11 +178,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, onHome, voice.client]);
+  }, [drawer, screenId, modeling, spatial, onHome, voice.client]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -183,7 +195,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
       setCommand("");
       setCommandNote(null);
       if (nav.kind === "home") onHome();
-      else if (nav.kind === "modeling") {
+      else if (nav.kind === "spatial") {
+        setDrawer(null);
+        setSpatial(true);
+        setCommandNote({ text: `${t("command.opening")} ${t("sp.title")}`, failed: false });
+      } else if (nav.kind === "modeling") {
         setDrawer(null);
         setModeling((m) => m ?? { sceneId: null });
         setCommandNote({ text: `${t("command.opening")} ${t("model.title")}`, failed: false });
@@ -388,6 +404,31 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
           <Suspense fallback={<p className="vx-sr" role="status">{t("model.loading")}</p>}>
             <ModelingWorkspace sceneId={modeling.sceneId} onClose={() => setModeling(null)} />
           </Suspense>
+        )}
+        {spatial && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("sp.loading")}</p>}>
+            <PerceptionWorkspace
+              ask={perceptionAsk}
+              onAnswered={(id) => chat.clearPerceptionRequest(id)}
+              onClose={() => {
+                if (perceptionAsk) void perceptionApi.decline(perceptionAsk.id, "closed").catch(() => undefined);
+                if (perceptionAsk) chat.clearPerceptionRequest(perceptionAsk.id);
+                setSpatial(false);
+              }}
+              onOpenModeling={(sceneId) => {
+                setSpatial(false);
+                setModeling({ sceneId });
+              }}
+            />
+          </Suspense>
+        )}
+        {/* the camera indicator over every view: shown exactly while a capture track is live */}
+        {cameraView.capturing && (
+          <div className="vx-sp-pill" role="status" data-testid="camera-pill">
+            <span className="vx-sp-dot" aria-hidden />
+            {cameraView.paused ? t("sp.cam.paused") : t("sp.cam.on")}
+            <button type="button" onClick={() => camera.stop("user")}>{t("sp.cam.stop")}</button>
+          </div>
         )}
       </div>
 

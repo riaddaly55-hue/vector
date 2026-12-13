@@ -57,6 +57,16 @@ export interface LiveRequest {
   reattached?: boolean;
 }
 
+export interface PerceptionAsk {
+  id: string;
+  kind: "observe" | "read_text";
+  language: "en" | "ar";
+  conversationId: string | null;
+  requestId: string;
+  timeoutS: number;
+  at: number;
+}
+
 export interface ChatState {
   connection: Connection;
   conversations: Conversation[];
@@ -71,6 +81,8 @@ export interface ChatState {
   loadError: string | null;
   /** The last scene a modelling request created (opens the modelling workspace). */
   scene?: { sceneId: string; requestId: string } | null;
+  /** the Core asked to look through the camera (Phase C Day 5); the workspace answers or the user declines */
+  perceptionRequest?: PerceptionAsk | null;
 }
 
 export interface SocketLike {
@@ -367,6 +379,11 @@ export class ChatStore {
     this.set({ draftProjectId: projectId });
   }
 
+  /** The camera request was answered (or declined); the workspace stops showing it. */
+  clearPerceptionRequest(id: string): void {
+    if (this.state.perceptionRequest?.id === id) this.set({ perceptionRequest: null });
+  }
+
   dismissAlert(): void {
     if (this.state.alert) this.set({ alert: null });
   }
@@ -486,6 +503,21 @@ export class ChatStore {
         return this.finish(id, "incomplete", { error: ev.error ?? { cause: "stream_incomplete" } });
       case "chat.blocked":
         return this.finish(id, "blocked", { notice: ev.text, error: ev.error });
+      case "perception.request":
+        if (ev.perception_request_id && (ev.kind === "observe" || ev.kind === "read_text")) {
+          this.set({
+            perceptionRequest: {
+              id: ev.perception_request_id,
+              kind: ev.kind,
+              language: ev.language === "ar" ? "ar" : "en",
+              conversationId: ev.conversation_id ?? live.conversationId,
+              requestId: id,
+              timeoutS: ev.timeout_s ?? 60,
+              at: Date.now(),
+            },
+          });
+        }
+        return;
       case "reality.scene":
         if (ev.scene_id) this.set({ scene: { sceneId: ev.scene_id, requestId: id } });
         return;

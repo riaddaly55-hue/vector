@@ -26,7 +26,7 @@ const FINGERS: [FingerName, number, number, number, number][] = [
 
 const O: Landmark = { x: 0, y: 0, z: 0 };
 /** landmark `i` (a zero point when missing; callers check the length first) */
-export const at = (lm: readonly Landmark[], i: number): Landmark => at(lm, i) ?? O;
+export const at = (lm: readonly Landmark[], i: number): Landmark => lm[i] ?? O;
 
 type V = [number, number, number];
 const v = (l: Landmark): V => [l.x, l.y, l.z];
@@ -141,7 +141,9 @@ export class OneEuro {
   private x: number | null = null;
   private dx = 0;
   private t = 0;
-  constructor(private minCutoff = 1.2, private beta = 0.02, private dCutoff = 1.0) {}
+  // beta is per unit of speed in frame widths per second: 8 lifts the cutoff to ~6 Hz for a hand crossing 60% of
+  // the frame in a second (lag ~0.016 of the frame) while a still hand keeps the 1.2 Hz cutoff.
+  constructor(private minCutoff = 1.2, private beta = 8, private dCutoff = 1.0) {}
 
   private static alpha(cutoff: number, dt: number): number {
     const tau = 1 / (2 * Math.PI * cutoff);

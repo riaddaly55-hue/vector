@@ -164,9 +164,9 @@ class PerceptionService:
         for k, v in list(self._obs.items()):
             if v.age(now) > self.ttl_s:
                 del self._obs[k]
-        return self._obs.get(conversation_id or GLOBAL) or (
-            None if conversation_id else self._obs.get(GLOBAL)
-        )
+        # one owner: an observation made outside a conversation (the workspace's "Observe"
+        # button) is also the latest one for any conversation
+        return self._obs.get(conversation_id or GLOBAL) or self._obs.get(GLOBAL)
 
     def forget(self, conversation_id: str | None) -> int:
         if conversation_id is None:
