@@ -13,12 +13,21 @@ People are counted, never described or identified.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, TypedDict
 
 from vector.perception import relations as rel
 from vector.perception.observation import Observation
 
 Lang = Literal["en", "ar"]
+
+
+class Explanation(TypedDict):
+    language: str
+    summary: str
+    observed: list[str]
+    inferred: list[str]
+    not_established: list[str]
+
 
 LABEL_AR: dict[str, str] = {
     "person": "شخص",
@@ -276,7 +285,7 @@ def _parts(obs: Observation, lang: Lang) -> tuple[list[str], list[str]]:
     return observed, inferred
 
 
-def explain(obs: Observation, lang: Lang = "en") -> dict[str, object]:
+def explain(obs: Observation, lang: Lang = "en") -> Explanation:
     """Observed / inferred / not established, plus one readable paragraph."""
     observed, inferred = _parts(obs, lang)
     ar = lang == "ar"

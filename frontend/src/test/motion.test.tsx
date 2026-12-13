@@ -604,16 +604,21 @@ describe("navigation commands", () => {
 });
 
 describe("privacy", () => {
-  it("only the voice capture module asks for the microphone, and nothing asks for the camera or screen", () => {
+  it("only the voice module asks for the microphone, only the camera module for the camera, and nothing for the screen", () => {
     const root = src("");
     const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.(ts|tsx|js)$/.test(f) && !f.split(/[\\/]/).includes("test"));
     expect(files.length).toBeGreaterThan(50);
     const read = (f: string) => readFileSync(join(root, f), "utf8");
     const mic = files.filter((f) => /getUserMedia/.test(read(f))).map((f) => f.replace(/\\/g, "/"));
-    expect(mic).toEqual(["voice/capture.ts"]); // Day 3: started only from the mic button (voice.test.ts)
+    // Day 3: the microphone, started only from the mic button (voice.test.ts); Day 5: the camera, started only
+    // from the workspace's "Allow and start" button after consent (perception.test.ts)
+    expect(mic.sort()).toEqual(["perception/camera.ts", "voice/capture.ts"]);
     expect(read("voice/capture.ts")).toMatch(/video: false/);
-    const others = files.filter((f) => /getDisplayMedia|enumerateDevices|SpeechRecognition|speechSynthesis|SpeechSynthesisUtterance/.test(read(f)));
-    expect(others).toEqual([]); // no camera, no screen capture, no browser recognizer, no fallback voice
+    expect(read("perception/camera.ts")).toMatch(/getUserMedia\(\{ video, audio: false \}\)/);
+    const devices = files.filter((f) => /enumerateDevices/.test(read(f))).map((f) => f.replace(/\\/g, "/"));
+    expect(devices).toEqual(["perception/camera.ts"]); // camera selection; labels never leave the page
+    const others = files.filter((f) => /getDisplayMedia|SpeechRecognition|speechSynthesis|SpeechSynthesisUtterance|FaceDetector/.test(read(f)));
+    expect(others).toEqual([]); // no screen capture, no face detection, no browser recognizer, no fallback voice
   });
 });
 

@@ -129,6 +129,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "document, parametric meshes, gear-pair validation, constrained kinematics, "
             "registered solvers); no code, files, network or processes",
         ),
+        CapabilitySpec(
+            "perception.observe",
+            Risk.R0,
+            description="Read structured camera observations that the user's browser produced "
+            "after the user started the camera (labels, image positions, hand summaries, "
+            "recognised text); no frames, no face or identity recognition, no device control",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

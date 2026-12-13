@@ -8,12 +8,6 @@ no I/O, no Guardian, no web framework.
 
 from vector.perception.observation import SCHEMA, Observation
 
-TOOL_IDS = (
-    "perception.status",
-    "perception.latest",
-    "perception.describe",
-    "perception.remember",
-    "perception.forget",
-)
+TOOL_IDS = ("perception.status", "perception.latest", "perception.describe")
 
 __all__ = ["SCHEMA", "TOOL_IDS", "Observation"]

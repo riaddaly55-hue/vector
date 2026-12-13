@@ -22,6 +22,7 @@ ToolCategory = Literal[
     "design",
     "geometry",
     "reality",
+    "perception",
 ]
 SideEffect = Literal["none", "local_write", "network_read", "compute"]
 ImplStatus = Literal["implemented", "partial", "planned"]

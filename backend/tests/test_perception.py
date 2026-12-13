@@ -256,26 +256,26 @@ def test_scene_structure() -> None:
 
 def test_explanation_english_separates_observed_inferred_unknown() -> None:
     e = EX.explain(DESK, "en")
-    assert e["summary"].startswith("I can see")  # type: ignore[union-attr]
-    assert "not measurements" in e["summary"]  # type: ignore[operator]
-    assert any("laptop (93%)" in o for o in e["observed"])  # type: ignore[union-attr]
-    assert any("right hand: open palm (91%)" in o for o in e["observed"])  # type: ignore[union-attr]
-    assert any("appears to be on" in i and "assumption" in i for i in e["inferred"])  # type: ignore[union-attr]
-    ne = " ".join(e["not_established"])  # type: ignore[arg-type]
+    assert e["summary"].startswith("I can see")
+    assert "not measurements" in e["summary"]
+    assert any("laptop (93%)" in o for o in e["observed"])
+    assert any("right hand: open palm (91%)" in o for o in e["observed"])
+    assert any("appears to be on" in i and "assumption" in i for i in e["inferred"])
+    ne = " ".join(e["not_established"])
     assert "no face or identity recognition" in ne and "depth" in ne
 
 
 def test_explanation_arabic() -> None:
     e = EX.explain(DESK, "ar")
-    assert "حاسوب محمول" in e["summary"]  # type: ignore[operator]
-    assert any("كف مفتوحة" in o for o in e["observed"])  # type: ignore[union-attr]
-    assert any("يبدو أنه على" in i for i in e["inferred"])  # type: ignore[union-attr]
+    assert "حاسوب محمول" in e["summary"]
+    assert any("كف مفتوحة" in o for o in e["observed"])
+    assert any("يبدو أنه على" in i for i in e["inferred"])
     assert len(EX.LABEL_AR) == 80
 
 
 def test_explanation_empty_scene_is_honest() -> None:
     e = EX.explain(make(), "en")
-    assert "found nothing" in e["summary"]  # type: ignore[operator]
+    assert "found nothing" in e["summary"]
     assert e["observed"] == [] and e["inferred"] == []
 
 

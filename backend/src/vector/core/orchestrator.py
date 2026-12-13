@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from vector.agents import CATALOGUE, AgentRegistry, Coordinator, RuleExecutor
 from vector.core import modeling as MODELING
+from vector.core import perception as PERCEPTION
 from vector.core.context import (
     ContextBundle,
     ContextManager,
@@ -162,8 +163,12 @@ class CoreEngine:
         tools: Mapping[str, ToolInfo] | None = None,
         memory: MemoryService | None = None,
         modeling: MODELING.ModelingPort | None = None,
+        perception: PERCEPTION.PerceptionPort | None = None,
     ) -> None:
         self.store = store
+        # Camera perception (Day 5, Phase C): injected by the API; observations come from the
+        # user's browser after the user started the camera.
+        self.perception = perception
         # Reality Engine (Day 4, Phase C): injected by the API (tool service + Guardian).
         self.modeling = modeling
         self.conversations = conversations
@@ -362,6 +367,11 @@ class CoreEngine:
             await self._send(
                 h, {"type": "task.understanding", "understanding": u.model_dump(mode="json")}
             )
+            if self.perception is not None and self.perception.enabled:
+                seen = self.perception.latest(h.record.conversation_id)
+                pintent = PERCEPTION.read_intent(cmd.content, has_observation=seen is not None)
+                if pintent is not None and pintent.kind != "scene_question":
+                    return await self._perceive(h, u, pintent, seen, started)
             if self.modeling is not None:
                 intent = MODELING.read(cmd.content, self._pending_model(h, user_msg))
                 if intent is not None:
@@ -382,6 +392,7 @@ class CoreEngine:
             # 3. load context
             await self._transition(h, TaskState.CONTEXT_LOADING)
             g = self.context.gather(user_msg, cmd.context)
+            self._visual_context(h, g)
             privacy = strictest(u.privacy, g.context_privacy)  # type: ignore[arg-type]
             privacy = self._memory_privacy(h, cmd, u, g, privacy)
             raised = PRIVACY_ORDER[privacy] > PRIVACY_ORDER[u.privacy]
@@ -1662,6 +1673,163 @@ class CoreEngine:
             h,
             {"type": event_type, **self._result_refs(h), "text": text, "error": error},
         )
+        return self._outcome(h, text)
+
+    # ---- camera perception -----------------------------------------------------------
+
+    def _visual_context(self, h: _Handle, g: Gathered) -> None:
+        """Attach the latest observation of this conversation as prompt data. A camera
+        observation of the user's surroundings is personal data: the context privacy is raised
+        accordingly, so routing treats it like other personal context."""
+        if self.perception is None or not self.perception.enabled:
+            return
+        seen = self.perception.latest(h.record.conversation_id)
+        if seen is None:
+            return
+        g.visual = PERCEPTION.context_block(seen)
+        g.context_privacy = strictest(g.context_privacy, "personal")  # type: ignore[arg-type]
+
+    async def _perceive(
+        self,
+        h: _Handle,
+        u: Understanding,
+        intent: PERCEPTION.PerceptionIntent,
+        seen: PERCEPTION.Seen | None,
+        started: float,
+    ) -> TaskOutcome:
+        assert self.perception is not None
+        lang = intent.language
+        if intent.kind == "model_object":
+            await self._transition(
+                h, TaskState.EXECUTING, {"mode": "perception", "kind": intent.kind, "model": None}
+            )
+            return await self._rules_answer(
+                h,
+                PERCEPTION.model_answer(seen, lang),
+                "perception.model_object",
+                [
+                    Check(
+                        name="no_invented_geometry",
+                        status="passed",
+                        detail="no 3D model was created from a single camera frame",
+                    )
+                ],
+                started,
+                {"observation_age_s": None if seen is None else round(seen.age_s, 1)},
+            )
+        pending = self.perception.open(intent.kind, lang, h.record.conversation_id)
+        rid = self.perception.request_id(pending)
+        await self._transition(
+            h, TaskState.EXECUTING, {"mode": "perception", "kind": intent.kind, "model": None}
+        )
+        await self._send(
+            h,
+            {
+                "type": "perception.request",
+                "perception_request_id": rid,
+                "kind": intent.kind,
+                "language": lang,
+                "timeout_s": self.perception.wait_s,
+            },
+        )
+        out = await self.perception.wait(pending)
+        await self._event(h, {"perception": out.reason or "observed", "request": rid})
+        if out.seen is None:
+            why = {
+                "declined": (
+                    "You declined the camera request; nothing was captured.",
+                    "رفضت طلب الكاميرا؛ لم يُلتقط شيء.",
+                ),
+                "timeout": (
+                    "No observation arrived in time. The camera starts only when you "
+                    "allow it in the workspace.",
+                    "لم تصل أي ملاحظة في الوقت المحدد. لا تعمل الكاميرا إلا بإذنك.",
+                ),
+            }.get(out.reason, (f"No observation: {out.reason}.", f"لا توجد ملاحظة: {out.reason}."))
+            return await self._notice(
+                h,
+                TaskState.BLOCKED,
+                "notice",
+                why[1] if lang == "ar" else why[0],
+                {
+                    "code": "perception_" + (out.reason or "none"),
+                    "cause": out.reason,
+                    "message": why[0],
+                },
+            )
+        text = PERCEPTION.answer(intent.kind, out.seen, lang)
+        obs = out.seen.observation
+        checks = [
+            Check(
+                name="observation_fresh",
+                status="passed" if out.seen.age_s <= 60 else "failed",
+                detail=f"observation {out.seen.age_s:.1f} s old",
+            ),
+            Check(
+                name="processed_locally",
+                status="passed" if obs.processing == "local_browser" else "failed",
+                detail=f"processing {obs.processing}; frames are not sent to the server",
+            ),
+            Check(
+                name="request_matched",
+                status="passed" if obs.request_id == rid else "failed",
+                detail=f"observation answers request {rid}",
+            ),
+        ]
+        await self._send(
+            h,
+            {
+                "type": "perception.observation",
+                "perception_request_id": rid,
+                "summary": obs.summary(),
+                "counts": obs.label_counts(),
+            },
+        )
+        return await self._rules_answer(
+            h, text, "perception." + intent.kind, checks, started, {"observation": obs.summary()}
+        )
+
+    async def _rules_answer(
+        self,
+        h: _Handle,
+        text: str,
+        kind: str,
+        checks: list[Check],
+        started: float,
+        extra: dict[str, Any],
+    ) -> TaskOutcome:
+        h.parts.append(text)
+        await self._send(h, {"type": "chat.delta", "text": text})
+        await self._transition(h, TaskState.VERIFYING)
+        message = self._store_message(
+            h,
+            "assistant",
+            text,
+            {
+                **extra,
+                "kind": kind,
+                "status": "completed",
+                "task_id": h.record.id,
+                "request_id": h.record.request_id,
+                "generated_by": RULES,
+            },
+        )
+        checks = [*checks, self._readback(h, message, text)]
+        verification = Verification(status=summarize(checks), checks=checks)
+        final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
+        self._save(h, result_message_id=message.id, verification=verification.to_dict())
+        await self._finish_checks(h, verification, final, started)
+        if final is TaskState.COMPLETED:
+            await self._send(
+                h,
+                {
+                    "type": "chat.complete",
+                    **self._result_refs(h),
+                    "stop_reason": "rules",
+                    "usage": None,
+                    "verification": verification.to_dict(),
+                },
+            )
         return self._outcome(h, text)
 
     # ---- modelling (Reality Engine) ---------------------------------------------------

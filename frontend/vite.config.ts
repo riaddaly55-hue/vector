@@ -1,10 +1,57 @@
-import { defineConfig } from "vitest/config";
+import { defineConfig, type Plugin } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { createRequire } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+/**
+ * The on-device perception runtimes (ADR-0026) need same-origin files at stable paths: MediaPipe's WASM
+ * loader, tesseract's worker and core, and the OCR language data. They come from the pinned npm packages and
+ * are copied into `dist/perception/` (served in dev by the same middleware). Nothing is fetched from a CDN.
+ */
+function perceptionAssets(): Plugin {
+  const req = createRequire(import.meta.url);
+  // the package root: the directory of its entry point that holds its package.json (some packages do not
+  // export "./package.json")
+  const pkg = (name: string, from?: string) => {
+    let d = dirname(req.resolve(name, from ? { paths: [from] } : undefined));
+    while (!existsSync(join(d, "package.json")) && dirname(d) !== d) d = dirname(d);
+    return d;
+  };
+  const mp = pkg("@mediapipe/tasks-vision");
+  const tjs = pkg("tesseract.js");
+  const core = pkg("tesseract.js-core", tjs);
+  const files: Record<string, string> = {
+    "perception/mediapipe/vision_wasm_internal.js": join(mp, "wasm/vision_wasm_internal.js"),
+    "perception/mediapipe/vision_wasm_internal.wasm": join(mp, "wasm/vision_wasm_internal.wasm"),
+    "perception/tesseract/worker.min.js": join(tjs, "dist/worker.min.js"),
+    "perception/tesseract/tesseract-core-simd-lstm.wasm.js": join(core, "tesseract-core-simd-lstm.wasm.js"),
+    "perception/tessdata/eng.traineddata.gz": join(pkg("@tesseract.js-data/eng"), "4.0.0_best_int/eng.traineddata.gz"),
+    "perception/tessdata/ara.traineddata.gz": join(pkg("@tesseract.js-data/ara"), "4.0.0_best_int/ara.traineddata.gz"),
+  };
+  const type = (f: string) =>
+    f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".js") ? "text/javascript" : "application/octet-stream";
+  return {
+    name: "vector-perception-assets",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const key = ((req.url ?? "").split("?")[0] ?? "").replace(/^\//, "");
+        const src = files[key];
+        if (!src) return next();
+        res.setHeader("Content-Type", type(key));
+        res.end(readFileSync(src));
+      });
+    },
+    generateBundle() {
+      for (const [fileName, src] of Object.entries(files)) this.emitFile({ type: "asset", fileName, source: readFileSync(src) });
+    },
+  };
+}
 
 const backend = process.env.VECTOR_BACKEND ?? "http://127.0.0.1:8765";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), perceptionAssets()],
   server: {
     host: "127.0.0.1",
     port: 5173,

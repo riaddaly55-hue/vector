@@ -27,8 +27,9 @@ _ABORT = {S.FAILED, S.CANCELLED}
 
 TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     S.RECEIVED: frozenset({S.UNDERSTANDING, *_ABORT}),
-    # EXECUTING straight from UNDERSTANDING: a deterministic modelling request (no model is
-    # selected; the Reality Engine runs through the tool service and Guardian).
+    # EXECUTING straight from UNDERSTANDING: a deterministic modelling or perception request (no
+    # model is selected; the Reality Engine runs through the tool service and Guardian, a camera
+    # observation comes from the user's browser).
     S.UNDERSTANDING: frozenset(
         {S.CONTEXT_LOADING, S.EXECUTING, S.WAITING_FOR_CLARIFICATION, *_ABORT}
     ),

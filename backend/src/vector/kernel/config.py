@@ -213,6 +213,14 @@ class Settings(BaseSettings):
     voice_tts_steps: int = Field(default=8, ge=1, le=32)
     voice_threads: int = Field(default=2, ge=1, le=16)
     voice_end_silence_ms: int = Field(default=800, ge=300, le=3000)
+
+    # Camera perception (Phase C Day 5, ADR-0026). The camera starts only on an explicit user
+    # action in the browser, which runs the detectors locally; only structured observations (no
+    # frames) reach the gateway, kept in memory for ``perception_observation_ttl_s``.
+    perception_enabled: bool = True
+    perception_models_dir: Path | None = None  # None -> <data_dir>/models/perception
+    perception_observation_ttl_s: float = Field(default=600.0, ge=10.0, le=3600.0)
+    perception_request_timeout_s: float = Field(default=60.0, ge=5.0, le=300.0)
     voice_idle_unload_s: int = Field(default=300, ge=0, le=86_400)
     voice_verify_models: bool = True  # SHA-256 of every model file before its first load
     voice_min_free_mb: int = Field(default=900, ge=0, le=65_536)
