@@ -85,15 +85,17 @@ describe("voice client", () => {
     expect(s.protocols).toEqual(["vector.voice.v1", `token.${TOKEN}`]);
     expect(s.url).not.toContain(TOKEN); // the token never travels in the URL
     h.capture.onFrame(frame());
-    expect(s.frames()).toBe(0); // socket not open yet
+    expect(s.frames()).toBe(0); // socket not open yet: kept in memory
     s.open();
     expect(s.json()[0]).toEqual({ type: "session.start", consent: { microphone: true }, wake_mode: false });
     h.capture.onFrame(frame());
     expect(s.frames()).toBe(0); // not ready yet: the gateway has not accepted the session
     s.push({ type: "ready", voice: "supertonic-3/M3", wake_mode: false });
     expect(s.json().at(-1)).toEqual({ type: "mic.state", on: true, muted: false });
+    expect(s.frames()).toBe(2); // the first words, heard while the models loaded, follow consent and mic.state
+    expect(s.sent.indexOf(s.sent.find((d) => d instanceof ArrayBuffer)!)).toBeGreaterThan(1);
     h.capture.onFrame(frame());
-    expect(s.frames()).toBe(1);
+    expect(s.frames()).toBe(3);
   });
 
   it("mute stops the audio, stop switches everything off", async () => {
@@ -108,6 +110,7 @@ describe("voice client", () => {
     h.capture.onFrame(frame());
     expect(s.frames()).toBe(0);
     act(() => h.client.stop());
+    expect(s.sent.at(-1)).toBe(JSON.stringify({ type: "session.stop" })); // nothing after stop
     const tail = s.json().slice(-2);
     expect(tail).toEqual([{ type: "mic.state", on: false }, { type: "session.stop" }]);
     expect(h.capture.stopped).toBe(true);

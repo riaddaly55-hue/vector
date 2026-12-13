@@ -280,9 +280,9 @@ class Harness:
         for f in fs:
             await self.session.on_frame(f)
 
-    async def settle(self, until: Callable[[], bool], timeout: float = 5.0) -> None:
+    async def settle(self, until: Callable[[], bool], limit_s: float = 5.0) -> None:
         loop = asyncio.get_running_loop()
-        end = loop.time() + timeout
+        end = loop.time() + limit_s
         while not until():
             assert loop.time() < end, f"timed out; events: {self.kinds()}"
             await asyncio.sleep(0.01)

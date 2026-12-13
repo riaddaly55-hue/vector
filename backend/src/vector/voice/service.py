@@ -213,7 +213,7 @@ class VoiceService:
             wake_mode=wake_mode,
         )
 
-    # ---- lifetime ----------------------------------------------------------------------------------
+    # ---- lifetime ---------------------------------------------------------------------------
     def acquire(self) -> None:
         self._sessions += 1
         if self._unload_handle is not None:

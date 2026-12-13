@@ -10,8 +10,9 @@ Client -> server, JSON text frames:
   {"type": "speak.text", "text": "...", "language"?: "ar"|"en"}
   {"type": "turn.cancel"} | {"type": "playback.state", "playing": bool}
   {"type": "session.stop"} | {"type": "ping"}
-Client -> server, binary frames: PCM16 little-endian mono 16 kHz, whole 512-sample frames; accepted
-only after ``session.start`` with consent and while the client reports the microphone on and unmuted.
+Client -> server, binary frames: PCM16 little-endian mono 16 kHz, whole 512-sample frames;
+accepted only after ``session.start`` with consent and while the client reports the microphone
+on and unmuted.
 
 Server -> client, JSON: ``ready``, ``voice.state``, ``vad.start``, ``vad.end``, ``vad.discard``,
 ``stt.partial``, ``stt.final``, ``wake.detected``, Core's ``task.*``/``chat.*`` events (marked

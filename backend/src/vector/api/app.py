@@ -69,7 +69,6 @@ from vector.providers import (
     ProviderRegistry,
 )
 from vector.research import ResearchEngine
-from vector.voice.service import VoiceConfig, VoiceService
 from vector.research.sources import default_providers
 from vector.router import LocalityConfig, ModelRouter, RoutingPolicy
 from vector.scientific import ComputeEngine, WorkerExecutor
@@ -94,6 +93,7 @@ from vector.tools import (
 )
 from vector.tools.proxy import ProxyConfig, from_environment, parse_proxy_url
 from vector.tools.scholarly import PROVIDERS, ScholarlyBackend
+from vector.voice.service import VoiceConfig, VoiceService
 
 log = logging.getLogger(__name__)
 

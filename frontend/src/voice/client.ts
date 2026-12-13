@@ -74,6 +74,10 @@ const OFF: VoiceView = {
   voiceAvailable: true, wakeMode: false,
 };
 
+/** audio heard while the gateway loads its models (first use: several seconds) is kept, in memory only, so the
+ * first words are not lost; at most this many 32 ms frames (15 s), discarded on stop */
+const MAX_PENDING_FRAMES = 469;
+
 const TERMINAL = new Set(["chat.complete", "chat.incomplete", "chat.blocked", "chat.clarification", "chat.failed", "chat.cancelled"]);
 
 export class VoiceClient {
@@ -85,6 +89,7 @@ export class VoiceClient {
   private ready = false;
   private pendingAudio: { sampleRate: number } | null = null;
   private generation = 0;
+  private pendingFrames: ArrayBuffer[] = [];
 
   constructor(private readonly deps: VoiceDeps = {}, private readonly hooks: VoiceHooks = {}) {}
 
@@ -185,12 +190,13 @@ export class VoiceClient {
 
   private teardown(): void {
     this.ready = false;
+    this.pendingFrames = [];
+    const s = this.socket;
+    this.socket = null; // first: nothing more is sent once stop has been decided
     this.capture?.stop();
     this.capture = null;
     this.player?.close();
     this.player = null;
-    const s = this.socket;
-    this.socket = null;
     if (s) {
       s.onclose = null;
       s.onmessage = null;
@@ -210,7 +216,12 @@ export class VoiceClient {
   }
 
   private sendFrame(pcm: ArrayBuffer): void {
-    if (!this.ready || this.view.muted || !this.socket || this.socket.readyState !== 1) return;
+    if (this.view.muted || !this.socket) return;
+    if (!this.ready || this.socket.readyState !== 1) {
+      this.pendingFrames.push(pcm);
+      if (this.pendingFrames.length > MAX_PENDING_FRAMES) this.pendingFrames.shift();
+      return;
+    }
     this.socket.send(pcm);
   }
 
@@ -237,6 +248,7 @@ export class VoiceClient {
         this.ready = true;
         this.set({ voiceAvailable: ev.voice != null, wakeMode: Boolean(ev.wake_mode) });
         this.json({ type: "mic.state", on: true, muted: this.view.muted });
+        for (const f of this.pendingFrames.splice(0)) this.socket?.send(f);
         break;
       case "voice.state":
         this.set({ stage: ev.state as VoiceStage });
