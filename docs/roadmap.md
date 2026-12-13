@@ -44,7 +44,7 @@ Levels as defined in `vector.kernel.capabilities`: **M1** approved design (nothi
 **M3** implementation completed, **M4** tested and verified (CI *and* the reference
 Chromebook), **M5** production-ready. A capability whose V0 exists is M2 even when most of it
 is deferred; the registry notes say what is implemented and what is deferred.
-The registry is authoritative; counts: **19 × M3, 26 × M2, 30 × M1, none at M4** (M4 needs
+The registry is authoritative; counts: **19 × M3, 28 × M2, 28 × M1, none at M4** (M4 needs
 verification on the reference Chromebook, which has not been done for anything).
 
 | Status | Capabilities |

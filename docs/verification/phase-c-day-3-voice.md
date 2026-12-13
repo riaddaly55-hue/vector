@@ -300,6 +300,11 @@ Final local gate run, after all code changes: backend pytest 1,057 passed and 5 
 run separately above); mypy clean on 290 files; import-linter 24 contracts kept; frontend vitest 140 passed;
 `tsc --noEmit` and the production build clean; ruff check and format clean; secret scan 0 findings.
 
+CI run 49110687310 on `c7159d0` (the docs commit) failed one test, `test_roadmap_counts_match_the_registry`: the
+roadmap still stated the old maturity counts after the two voice capabilities moved to M2. The local run had
+been made before the registry change. The roadmap counts were corrected in the next commit, and the full
+suite passed again locally (1,057 passed).
+
 ## Commands
 
 ```bash
