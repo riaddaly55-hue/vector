@@ -541,6 +541,24 @@ def test_cancel_turn_speak_text_and_empty_transcripts() -> None:
     run(go())
 
 
+def test_spoken_text_streams_sentence_by_sentence_in_each_language() -> None:
+    async def go() -> None:
+        h = Harness([])
+        await h.session.start()
+        await h.session.speak("تمام، التقرير جاهز. The summary is on your screen. هل أرسله؟")
+        await h.settle(lambda: "tts.end" in h.kinds())
+        # three items, each synthesised and sent on its own (not the paragraph as one block)
+        assert h.tts.spoken == [
+            ("ar", "تمام، التقرير جاهز."),
+            ("en", "The summary is on your screen."),
+            ("ar", "هل أرسله؟"),
+        ]
+        assert sum(k == "tts.chunk" for k in h.kinds()) == 3
+        await h.session.close()
+
+    run(go())
+
+
 def test_wake_mode_needs_a_spotter() -> None:
     async def go() -> None:
         h = Harness([])

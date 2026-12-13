@@ -43,7 +43,12 @@ from vector.voice.ports import (
     VoiceActivityDetector,
     VoiceUnavailable,
 )
-from vector.voice.text import SentenceStream, clean_for_speech, detect_script_language
+from vector.voice.text import (
+    SentenceStream,
+    clean_for_speech,
+    detect_script_language,
+    split_sentences,
+)
 from vector.voice.wake import WakeSpotter
 
 log = logging.getLogger(__name__)
@@ -366,9 +371,12 @@ class VoiceSession:
         return request_id
 
     def _queue(self, gen: int, text: str, lang_hint: str) -> None:
-        cleaned = clean_for_speech(text)
-        if cleaned.strip():
-            self._speech_q.put_nowait((gen, (detect_script_language(cleaned, lang_hint), cleaned)))
+        # One queue item per sentence: the speaker synthesises an item completely before sending
+        # it, so a paragraph queued whole would be heard only after all of it was synthesised.
+        for sentence in split_sentences(clean_for_speech(text)):
+            if sentence.strip():
+                lang = detect_script_language(sentence, lang_hint)
+                self._speech_q.put_nowait((gen, (lang, sentence)))
 
     async def speak(self, text: str, language: str | None = None) -> None:
         """Speak text that did not come from a voice turn (e.g. "read this reply aloud")."""

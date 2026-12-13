@@ -31,7 +31,12 @@ from pathlib import Path
 from typing import Any
 
 from vector.voice.ports import AudioChunk, Location, VoiceInfo, VoiceUnavailable
-from vector.voice.text import clean_for_speech, language_runs, split_sentences
+from vector.voice.text import (
+    clean_for_speech,
+    detect_script_language,
+    language_runs,
+    split_sentences,
+)
 
 SELECTED_STYLE = "M3"
 VOICE_ID = "supertonic-3/M3"
@@ -246,7 +251,7 @@ class SupertonicVoice:
                 sample_rate=self.sample_rate,
                 seq=seq,
                 text=sentence,
-                language=language,
+                language=detect_script_language(sentence, language),
                 synth_s=round(time.perf_counter() - t0, 3),
             )
             seq += 1
