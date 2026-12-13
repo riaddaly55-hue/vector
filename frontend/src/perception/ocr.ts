@@ -47,18 +47,33 @@ export function languageOf(text: string): TextBlock["language"] {
 
 export interface OcrResult { blocks: TextBlock[]; ms: number; text: string }
 
-/** Recognise text in a canvas (a still copy of the current frame, or a crop of it). */
+/**
+ * Recognise text in a canvas (a still copy of the current frame, or a crop of it).
+ *
+ * Camera frames are small for OCR: a sign held up in a 640×480 frame has letters ~10 px high. Measured on
+ * such frames, 2× upscaling read both the English and the Arabic line exactly where the frame at its own
+ * size gave fragments; on tight, blurred crops of single Arabic lines the opposite held. So a source under
+ * 1280 px wide is read at both scales and the pass with more confident text is kept (the sum over kept
+ * lines of confidence × letters). Boxes are normalised, so the scale cancels out.
+ */
 export async function recognise(source: HTMLCanvasElement, minConfidence = 0.35): Promise<OcrResult> {
   const t0 = performance.now();
   const w = await getWorker();
-  // Camera frames are small for OCR: a sign held up in a 640×480 frame has letters ~10 px high. Measured on
-  // such frames, 2× upscaling (with automatic segmentation) read both the English and the Arabic line exactly,
-  // where the frame at its own size gave fragments. Boxes are normalised, so the scale cancels out.
-  const canvas = source.width < 1280 ? upscale(source, 2) : source;
+  let best = await pass(w, source, minConfidence);
+  if (source.width < 1280) {
+    const big = upscale(source, 2);
+    const other = await pass(w, big, minConfidence);
+    big.width = big.height = 0;
+    if (other.weight > best.weight) best = other;
+  }
+  return { blocks: best.blocks.slice(0, 60), ms: performance.now() - t0, text: best.text };
+}
+
+async function pass(w: TWorker, canvas: HTMLCanvasElement, minConfidence: number): Promise<{ blocks: TextBlock[]; text: string; weight: number }> {
   const W = canvas.width, H = canvas.height;
   const { data } = await w.recognize(canvas, {}, { blocks: true, text: true });
-  if (canvas !== source) canvas.width = canvas.height = 0;
   const blocks: TextBlock[] = [];
+  let weight = 0;
   for (const b of data.blocks ?? []) {
     for (const p of b.paragraphs ?? []) {
       for (const line of p.lines ?? []) {
@@ -69,10 +84,11 @@ export async function recognise(source: HTMLCanvasElement, minConfidence = 0.35)
         const bb = line.bbox;
         const box = W && H ? { x: bb.x0 / W, y: bb.y0 / H, w: Math.max(1e-3, (bb.x1 - bb.x0) / W), h: Math.max(1e-3, (bb.y1 - bb.y0) / H) } : null;
         blocks.push({ text: text.slice(0, 2000), language: languageOf(text), confidence: Math.round(conf * 1000) / 1000, box });
+        weight += conf * (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0);
       }
     }
   }
-  return { blocks: blocks.slice(0, 60), ms: performance.now() - t0, text: data.text ?? "" };
+  return { blocks, text: data.text ?? "", weight };
 }
 
 function upscale(src: HTMLCanvasElement, k: number): HTMLCanvasElement {

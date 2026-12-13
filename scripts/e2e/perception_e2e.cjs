@@ -239,6 +239,7 @@ const IMAGE_RE = /data:image|base64,|"pixels"|"image"\s*:|\/9j\/|iVBORw0KGgo/;
   // ------------------------------------------------------------------------- phase 2: gestures, model
   await (async () => {
     const { browser, ctx, page, errors, external } = await launch(gestureVideo, "gestures");
+    const phaseStart = new Date().toISOString(); // the audit log persists across runs; count only this one
     await page.goto(url);
     await page.waitForTimeout(1500);
     // a Reality scene for the screen-space viewer (Guardian-mediated tool through the API)
@@ -278,11 +279,13 @@ const IMAGE_RE = /data:image|base64,|"pixels"|"image"\s*:|\/9j\/|iVBORw0KGgo/;
     await page.waitForFunction(() => /play_pause|Pause|Play|تشغيل|إيقاف/.test(document.querySelector('[data-testid="gesture-last"]')?.textContent ?? ""), null, { timeout: 30000, polling: 200 }).catch(() => undefined);
     const last = await page.getByTestId("gesture-last").innerText();
     console.log("  last gesture action:", last);
-    const audit = (await api(page, "/api/v1/guardian/audit?limit=300")).body.items.filter((r) => r.action === "perception.gesture_action");
+    const audit = (await api(page, "/api/v1/guardian/audit?limit=300")).body.items.filter((r) => r.action === "perception.gesture_action" && r.ts >= phaseStart);
     const acts = audit.map((r) => r.payload?.action ?? r.payload?.detail?.action).filter(Boolean);
     console.log("  gesture actions audited:", acts.join(", "));
     metrics.gesture_actions = acts;
     check(acts.length > 0 && acts.every((a) => ["model.play_pause", "model.reset", "model.select_next", "workspace.open_modeling"].includes(a)), "only allow-listed gesture actions were audited");
+    await page.evaluate(() => { const d = document.querySelector('[data-testid="diagnostics"]'); if (d) d.open = true; });
+    await page.waitForTimeout(1500);
     const diag = await page.getByTestId("diagnostics").innerText().catch(() => "");
     metrics.diagnostics = diag.replace(/\n+/g, " | ");
     await page.getByTestId("camera-stop").click();

@@ -230,13 +230,19 @@ export interface TrackerOptions {
   holdMs: number;
   /** after a hold or swipe fires, the same event is ignored for this long */
   cooldownMs: number;
+  /**
+   * after a hold fires, it cannot fire again until no hand has shown that gesture for this long, so a
+   * fist that flickers in and out of confirmation (or a hand whose left/right id flips) does not toggle
+   * the same action repeatedly
+   */
+  releaseMs: number;
   /** palm displacement (fraction of the frame width) within `swipeMs` that counts as a swipe */
   swipeDistance: number;
   swipeMs: number;
 }
 
 export const DEFAULT_TRACKER: TrackerOptions = {
-  window: 6, confirm: 4, minScore: 0.7, activateMs: 800, idleMs: 8000, holdMs: 1000, cooldownMs: 1200,
+  window: 6, confirm: 4, minScore: 0.7, activateMs: 800, idleMs: 8000, holdMs: 1000, cooldownMs: 1200, releaseMs: 600,
   swipeDistance: 0.22, swipeMs: 450,
 };
 
@@ -265,6 +271,8 @@ export class GestureTracker {
   private hands = new Map<string, HandTrack>();
   private lastSeen = 0;
   private cooldown = new Map<string, number>();
+  /** gesture → last time any hand showed it confirmed, for holds that have fired and not been released */
+  private latched = new Map<Gesture, number>();
   /** frames seen and events emitted, for diagnostics and the false-activation measurements */
   stats = { frames: 0, confirmed: 0, actions: 0 };
 
@@ -273,7 +281,10 @@ export class GestureTracker {
   setMode(mode: GestureMode): GestureEvent[] {
     if (mode === this.mode) return [];
     this.mode = mode;
-    if (mode === "off") this.hands.clear();
+    if (mode === "off") {
+      this.hands.clear();
+      this.latched.clear();
+    }
     return [{ type: "mode", mode }];
   }
 
@@ -292,6 +303,7 @@ export class GestureTracker {
     const o = this.opts;
     if (frame.length) this.lastSeen = t;
     else if (this.mode === "active" && t - this.lastSeen > o.idleMs) out.push(...this.setMode("armed"));
+    for (const [g, last] of this.latched) if (t - last >= o.releaseMs) this.latched.delete(g);
     const seen = new Set<string>();
     for (const h of frame) {
       seen.add(h.id);
@@ -320,6 +332,7 @@ export class GestureTracker {
       }
       const g = tr.confirmed;
       if (!g) continue;
+      if (this.latched.has(g)) this.latched.set(g, t);
       const held = t - tr.since;
       // arming: an open palm held long enough switches armed → active
       if (this.mode === "armed") {
@@ -330,8 +343,9 @@ export class GestureTracker {
         continue;
       }
       // active mode: holds, drags and swipes
-      if ((g === "fist" || g === "point") && held >= o.holdMs && !tr.holdFired && this.cool(`hold:${g}`, t)) {
+      if ((g === "fist" || g === "point") && held >= o.holdMs && !tr.holdFired && !this.latched.has(g) && this.cool(`hold:${g}`, t)) {
         tr.holdFired = true;
+        this.latched.set(g, t);
         out.push({ type: "hold", gesture: g, hand: h.id, ms: held });
       }
       if (g === "pinch" || g === "two_finger") {

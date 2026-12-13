@@ -186,6 +186,19 @@ describe("gesture tracker", () => {
     expect(ev.filter((e) => e.type === "hold")).toHaveLength(1);
   });
 
+  it("a fist that drops out briefly, or changes hand id, does not fire again until released", () => {
+    const t = new GestureTracker();
+    t.mode = "active";
+    // 1.3 s fist, 3 lost frames (~100 ms), 1.3 s fist on the other hand id, 3 lost frames, 1.3 s fist
+    const seg = (id: string) => Array(40).fill(frame("fist", 0.9, undefined, id)) as HandFrame[][];
+    const gap = Array(3).fill(frame(null)) as HandFrame[][];
+    const ev = run(t, [...seg("r"), ...gap, ...seg("l"), ...gap, ...seg("r")]);
+    expect(ev.filter((e) => e.type === "hold")).toHaveLength(1);
+    // released for longer than releaseMs: the next fist hold fires
+    const later = run(t, [...Array(25).fill([]), ...seg("r")], 5000);
+    expect(later.filter((e) => e.type === "hold")).toHaveLength(1);
+  });
+
   it("flickering single frames never confirm (false activation)", () => {
     const t = new GestureTracker();
     t.mode = "active";

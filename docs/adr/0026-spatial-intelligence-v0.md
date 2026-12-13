@@ -172,3 +172,11 @@ second assistant, and the camera is off by default.
   - **Spatial:** no metric depth, no world tracking and no plane detection in this environment. The spatial
     model represents them and refuses to fake them.
   - **Hardware:** performance is measured on the container CPU; the Celeron is not measured.
+- **Third-party telemetry:** `@mediapipe/tasks-vision` 1.4.0 contains a usage logger that would POST to
+  `odml.pa.googleapis.com` every 60 s. The CSP blocks it. The build also removes it (`noMediapipeTelemetry`
+  in `frontend/vite.config.ts`), and fails if the library's code no longer matches, so an upgrade has to
+  re-check it.
+- **OCR on camera frames:** frames under 1280 px wide are read at their own size and at 2×, keeping the
+  more confident pass. This costs about twice the time and was the only setting that read both the English
+  and the Arabic line of a sign in a 640×480 frame without hurting blurred Arabic lines.
+- **Measured results** are in [verification/phase-c-day-5-spatial.md](../verification/phase-c-day-5-spatial.md).

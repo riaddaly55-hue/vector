@@ -90,6 +90,22 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 > - Registry: new `reality.engine` at M2. Counts: 19 × M3, 29 × M2, 28 × M1 (76).
 >
 > Evidence: [`verification/phase-c-day-4-reality.md`](verification/phase-c-day-4-reality.md).
+>
+> **Update (Phase C Day 5, 2026-12-13): Spatial Intelligence v0.**
+> - The camera, object detection (EfficientDet-Lite0), hand landmarks (MediaPipe) and English/Arabic OCR
+>   (tesseract.js) all run in the browser, only after consent and with a visible indicator.
+>   - Only structured observations reach the gateway; they are held in memory for 10 minutes.
+>   - The permissions policy is now `camera=(self)` (ADR-0026, [`spatial-intelligence.md`](spatial-intelligence.md)).
+> - Gestures: five poses plus swipes, off/armed/active modes, and an allow-list of safe UI actions with no
+>   path to tools or approvals.
+> - Core answers "observe my environment" from an observation, and later prompts carry it as a data block.
+> - Measured on COCO and HaGRID subsets and in a browser e2e with a fake camera playing recorded photos
+>   (38/38). No physical camera or Chromebook measurement exists yet.
+> - MediaPipe's built-in usage logger was found and removed from the bundle.
+> - Registry: `tools.vision`, `perception.vision_advanced` and `interaction.gestures` are M2. Counts:
+>   19 × M3, 32 × M2, 25 × M1 (76).
+>
+> Evidence: [`verification/phase-c-day-5-spatial.md`](verification/phase-c-day-5-spatial.md).
 
 ## 1. Repository snapshot
 
@@ -171,12 +187,12 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 | 6 | `autopilot.project` Project autopilot | M1 | Not implemented (design only) | — | — |
 | 6 | `hud.proactive` Proactive intelligence | M1 | Not implemented (design only) | `frontend/components/screens/system.tsx` | — |
 | 6 | `proactive.engine` Proactive intelligence engine | M1 | Not implemented (design only) | — | — |
-| 7 | `perception.vision_advanced` Advanced multimodal vision | M1 | Not implemented (design only) | — | — |
+| 7 | `perception.vision_advanced` Advanced multimodal vision *Day 5* | M2 | Incomplete (started; tested parts in CI) | `vector/perception/`<br>`vector/core/perception.py` | `test_perception.py`, `test_perception_integration.py` |
 | 7 | `tools.files` Scoped file tools | M2 | Incomplete (started; tested parts in CI) | `vector/tools/files.py` | `test_tools.py` |
 | 7 | `tools.mcp` MCP interoperability | M1 | Not implemented (design only) | — | — |
 | 7 | `tools.registry` Tool registry | M2 | Incomplete (started; tested parts in CI) | `vector/tools/registry.py`<br>`vector/tools/service.py` | `test_tools.py` |
 | 7 | `tools.system` System integration tools | M1 | Not implemented (design only) | — | — |
-| 7 | `tools.vision` Vision / OCR | M1 | Not implemented (design only) | — | — |
+| 7 | `tools.vision` Vision / OCR *Day 5* | M2 | Incomplete (started; tested parts in CI) | `vector/tools/perception.py`<br>`frontend/src/perception/` | `test_perception_integration.py`, `perception.test.ts` |
 | 7 | `tools.web` Web tools | M2 | Incomplete (started; tested parts in CI) | `vector/tools/web.py`<br>`vector/tools/net.py`<br>`vector/tools/proxy.py` | `test_tools.py`, `test_proxy.py`, `test_research_tools.py` |
 | 8 | `research.engine` Research engine | M2 | Incomplete (started; tested parts in CI) | `vector/research/` | `test_research.py`, `test_research_quality.py`, `test_research_tools.py` |
 | 8 | `research.workspace` Research workspace | M1 | Not implemented (design only) | — | — |
@@ -204,7 +220,7 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 | 15 | `learning.engine` Learning and improvement engine | M1 | Not implemented (design only) | — | — |
 | 16 | `kernel.sync` Local-first sync engine | M2 | Incomplete (started; tested parts in CI) | `vector/persistence/hlc.py` | `test_persistence.py` |
 | 16 | `runtime.hybrid` Local/cloud/hybrid placement | M1 | Not implemented (design only) | — | — |
-| 17 | `interaction.gestures` Hand gesture control | M1 | Not implemented (design only) | — | — |
+| 17 | `interaction.gestures` Hand gesture control *Day 5* | M2 | Incomplete (prototype; tested parts in CI) | `frontend/src/perception/gestures.ts`<br>`frontend/src/perception/actions.ts` | `perception.test.ts` |
 | 17 | `voice.conversation` Natural voice interaction | M1 | Not implemented (design only). *Day 3: M2; spoken turns through Core, VAD endpointing, barge-in, wake mode, streamed replies.* | `vector/voice/session.py`<br>`vector/api/voice.py`<br>`frontend/src/voice/` | `test_voice.py`, `voice.test.tsx`, `voice_e2e.cjs` |
 | 17 | `voice.layer` Voice (STT, TTS, wake word, AR/EN) | M1 | Not implemented (design only). *Day 3: M2; Supertonic 3 M3, faster-whisper, Silero VAD, wake spotter; real-audio measured, not on the Chromebook.* | `vector/voice/` | `test_voice.py`, `test_voice_models.py` (local) |
 | 18 | `integrations.adapters` External integrations | M1 | Not implemented (design only) | — | — |
@@ -216,7 +232,7 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 - **Energy Core renderer.** *Day 1: resolved; the official Orb replaced it (`frontend/src/orb/`).* `frontend/src/components/core/` drew a procedural cyan orb, a pedestal, a reflective floor, beams, haze, per-state motifs and a red alert/error tint. Every one of these conflicts with the new identity rules: one Orb, no pedestal, no recolouring, a static camera. The details are in `docs/orb-identity-and-motion-spec.md` §4. Its registry status (`hud.energy_core` M3) describes the superseded design.
 - **Theme.** *Day 1.1: resolved. The design system replaced the cyan palette (`frontend/src/theme/`, `docs/design/vector-design-system.md`).* The HUD palette was cyan, matching the superseded references. The new references use an orange accent on black.
 - **Audio.** **None.** The frontend has no `getUserMedia`, `AudioContext` or `speechSynthesis`, and the backend has no voice module. The only traces are the "speech" role names in `providers/capabilities.py` and `router/types.py`, and a disabled voice button in the HUD.
-- **Camera.** None. The HTTP `permissions-policy` blocks the camera (`camera=()`) and allows the microphone for self (`vector/api/security.py:22`).
+- **Camera.** None. The HTTP `permissions-policy` blocks the camera (`camera=()`) and allows the microphone for self (`vector/api/security.py:22`). *Day 5: `camera=(self)`; browser-local detection, OCR and gestures after explicit consent, with a visible indicator; only structured observations reach the gateway (ADR-0026, `docs/spatial-intelligence.md`).*
 
 ## 6. Gaps against the directive
 

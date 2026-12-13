@@ -217,14 +217,14 @@ estimated build effort.
 ### F-13 Vision & Camera workspace
 - **Description:** On-demand camera frames processed in the browser or locally (OCR, scene description through the existing vision tool plan).
 - **Objective:** Visual input on demand.
-- **Capabilities:** `tools.vision`, `perception.vision_advanced` (M1).
-- **Dependencies:** F-09, and a reviewed change of `permissions-policy` (`camera=()` today).
+- **Capabilities:** `tools.vision`, `perception.vision_advanced` (M1; M2 since Day 5).
+- **Dependencies:** F-09, and a reviewed change of `permissions-policy` (`camera=()` today). *Day 5: changed to `camera=(self)` in ADR-0026; capabilities now M2. See `docs/verification/phase-c-day-5-spatial.md`.*
 - **Architecture impact:** A browser capture path; text found in images is tainted as untrusted.
 - **Privacy and security:** Consent, an indicator, frames never stored, no identification of bystanders.
 - **Hardware:** Webcam; CPU for local detection unmeasured.
 - **Cost:** €0; about 1–2 days.
 - **Acceptance criteria:** S-1, S-3; taint tests.
-- **Status:** Under Review (outside the 7 days).
+- **Status:** Implemented (Phase C Day 5), partly verified: recorded images through a fake camera device, not a physical camera; see `docs/verification/phase-c-day-5-spatial.md`.
 
 ### F-14 Mobile companion
 - **Description:** A phone client on the local network: an installable PWA served by the backend, which pairs with a one-time code and shows notifications, approvals and voice push-to-talk.
@@ -253,14 +253,14 @@ estimated build effort.
 ### F-16 Gesture control
 - **Description:** In-browser hand tracking for navigation only.
 - **Objective:** Touchless navigation.
-- **Capabilities:** `interaction.gestures` (M1).
+- **Capabilities:** `interaction.gestures` (M1; M2 since Day 5).
 - **Dependencies:** F-13 (camera), F-09.
 - **Architecture impact:** A WASM hand-tracking model in the browser.
 - **Privacy and security:** Gestures never authorise. They are limited to R0–R1 UI actions, and frames are never stored.
 - **Hardware:** About 15–25 FPS expected on the Celeron (registry note), unmeasured.
 - **Cost:** €0; about 1–2 days.
 - **Acceptance criteria:** S-2; false-trigger rate measured.
-- **Status:** Deferred (P2).
+- **Status:** Implemented as a prototype (Phase C Day 5): five poses and swipes, temporal confirmation, off/armed/active modes and an allow-list of safe UI actions; measured on HaGRID stills and recorded footage only.
 
 ### F-17 Opt-in biometrics
 - **Description:** Optional speaker or face verification as a **second factor** for convenience actions.

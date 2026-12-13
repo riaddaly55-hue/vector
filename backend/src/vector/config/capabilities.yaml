@@ -224,7 +224,12 @@ capabilities:
 - id: tools.vision
   name: Vision / OCR
   phase: 7
-  maturity: M1
+  maturity: M2
+  notes: 'Phase C Day 5 (ADR-0026): camera, object detection (EfficientDet-Lite0, 80 COCO classes)
+    and OCR (tesseract.js, English and Arabic) run in the browser; only structured observations reach
+    the gateway (in memory, 10 minutes). perception.status/latest/describe tools. COCO mini-500 mAP50
+    0.443; Arabic OCR weaker than English and mixed-direction lines come back in reversed run order.
+    Verified with recorded images through a fake camera device, not a physical camera.'
 - id: tools.mcp
   name: MCP interoperability
   phase: 7
@@ -605,7 +610,7 @@ capabilities:
 - id: interaction.gestures
   name: Hand gesture control
   phase: 17
-  maturity: M1
+  maturity: M2
   depends_on:
   - hud.shell
   - guardian.policy
@@ -618,7 +623,12 @@ capabilities:
   security: Explicit camera consent and visible indicator; frames processed in the browser and never stored
     or uploaded; gestures limited to R0-R1 UI actions, anything higher still needs on-screen Guardian
     approval.
-  notes: Touchless navigation, panel control, 3D model manipulation. Off by default.
+  notes: 'Phase C Day 5: MediaPipe hand landmarks in the browser, own classifier for open palm, fist,
+    pinch, point and two fingers plus swipes, temporal confirmation, off/armed/active modes and an
+    allow-list of safe UI actions (rotate, zoom, play/pause, select, reset, open workspace); nothing
+    sensitive is reachable. Held-out HaGRID recall: palm 0.96, two fingers 0.90, point 0.87, fist 0.63,
+    pinch 0.60; a single non-gesture frame matches some gesture 22% of the time before temporal
+    confirmation. Not measured on the Chromebook or with a live person.'
 - id: identity.personality_engine
   name: Personality engine
   phase: 2
@@ -659,7 +669,7 @@ capabilities:
 - id: perception.vision_advanced
   name: Advanced multimodal vision
   phase: 7
-  maturity: M1
+  maturity: M2
   depends_on:
   - tools.vision
   - router.providers
@@ -671,7 +681,10 @@ capabilities:
     on the Celeron; GPU node for heavier local models.
   security: 'Images may contain personal data: privacy class per image, local-only option, no retention
     by default. Text found in images is untrusted (taint) to block visual prompt injection.'
-  notes: Image understanding, visual scene analysis, object recognition (extends tools.vision).
+  notes: 'Image understanding, visual scene analysis, object recognition (extends tools.vision). Phase
+    C Day 5: structured scene observations separating observed objects from assumptions, image-plane
+    relations, four spatial levels with only image_2d and relative estimates implemented; Core answers
+    "observe my environment" from them. No cloud vision model, no depth, no WebXR.'
 - id: voice.conversation
   name: Natural voice interaction
   phase: 17

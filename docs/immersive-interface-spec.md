@@ -95,7 +95,7 @@ all existing UI (§4).*
   - a camera glyph with "Camera on" while frames are captured.
 
   They cannot be hidden by workspaces, themes or fullscreen.
-- **Never silent.** The mic and camera open only after an explicit action. The browser's own permission prompt and indicator also apply. The HTTP `permissions-policy` currently allows `microphone=(self)` and blocks `camera=()` (`backend/src/vector/api/security.py:22`). Enabling the camera is a reviewed security change made with the Vision workspace.
+- **Never silent.** The mic and camera open only after an explicit action. The browser's own permission prompt and indicator also apply. The HTTP `permissions-policy` currently allows `microphone=(self)` and blocks `camera=()` (`backend/src/vector/api/security.py:22`). Enabling the camera is a reviewed security change made with the Vision workspace. *Day 5: the policy is now `camera=(self)`; the camera starts only after consent in the Spatial workspace and a camera pill is shown while any track is live (ADR-0026).*
 - **Authority.**
   - Voice and gestures can navigate and request.
   - Approving an R2+ action needs the on-screen Guardian approval flow.
