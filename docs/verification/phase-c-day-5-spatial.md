@@ -264,3 +264,13 @@ The screenshots and videos were delivered to the owner and are not committed.
   - A frame takes 1–2 s on this CPU.
 - **Calibration** is advisory (diagnostics and advice). There is no per-user threshold calibration.
 - **Not built:** WebXR AR (unsupported here), depth estimation, and a cloud vision model.
+
+## 9. Gates and CI
+- **Local (development container):**
+  - backend: full pytest 1,197 passed, 5 skipped; ruff, format, mypy (314 files) and import contracts
+    (26 kept) all clean;
+  - frontend: vitest 188 passed in 10 files; `tsc` clean; production build OK.
+- **CI run 49170058890 on `20ebbbf`:** all five jobs pass (Security; Backend on Python 3.12 and 3.13;
+  scientific extras; Frontend). Backend: 1,090 passed, 113 skipped; coverage 85%.
+- The previous run, on `179e435`, failed once on Python 3.13 because of the memory UUID bug in §7. It is
+  fixed in `20ebbbf`.
