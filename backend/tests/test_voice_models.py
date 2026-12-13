@@ -124,3 +124,25 @@ def test_wake_phrase_is_spotted_in_real_speech(service: Any) -> None:
     assert "time" in match.command.lower()
     _, other = speak(service, "The weather is nice today.", "en")
     assert spotter.spot(other)[0] is None
+
+
+def test_synthesis_and_recognition_open_no_socket(
+    service: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gate S-6: the real models run with the network cut. Any connect attempt fails the test."""
+    import socket
+
+    attempts: list[object] = []
+
+    def refuse(self: socket.socket, address: object) -> None:
+        attempts.append(address)
+        raise OSError("network is not allowed in the voice path")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: refuse(None, a))  # type: ignore[arg-type]
+    _, pcm16 = speak(service, "Offline check.", "en")
+    service.recognizer().transcribe(pcm16, language=None)
+    spotter = WakeSpotter(service.wake_recognizer(), WakePhrases(("vector",)))
+    spotter.spot(pcm16)
+    assert attempts == []
