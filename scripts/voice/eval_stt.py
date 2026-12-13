@@ -91,6 +91,18 @@ def mix(clean: np.ndarray, noise: np.ndarray, snr_db: float) -> np.ndarray:
     return (out / max(1.0, float(np.abs(out).max()))).astype(np.float32)
 
 
+def decode_guards(seconds: float) -> dict[str, object]:
+    """Copy of vector.voice.stt.decode_guards (this script runs outside the backend package)."""
+    return {
+        "temperature": 0.0,
+        "no_repeat_ngram_size": 4,
+        "max_new_tokens": min(440, int(TOKENS_PER_S * seconds) + 16),
+    }
+
+
+TOKENS_PER_S = 12
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -104,6 +116,11 @@ def main() -> None:
     ap.add_argument("--compute", default="int8")
     ap.add_argument("--noise", default="", help="white:SNR or babble:SNR")
     ap.add_argument("--out", type=Path)
+    ap.add_argument(
+        "--guard",
+        action="store_true",
+        help="decode with the product's loop guards (vector.voice.stt.decode_guards)",
+    )
     args = ap.parse_args()
 
     lang = "en" if args.set == "fleurs-en" else "ar"
@@ -139,6 +156,7 @@ def main() -> None:
             beam_size=args.beam,
             vad_filter=False,
             condition_on_previous_text=False,
+            **(decode_guards(len(audio) / 16000) if args.guard else {}),
         )
         hyp = " ".join(s.text.strip() for s in segs)
         dec = time.perf_counter() - ts
@@ -161,7 +179,7 @@ def main() -> None:
                 f.write(
                     json.dumps(
                         {
-                            "model": args.model.name,
+                            "model": args.model.name + ("+guard" if args.guard else ""),
                             "set": args.set,
                             "noise": args.noise,
                             "id": uid,
@@ -181,7 +199,7 @@ def main() -> None:
     print(
         json.dumps(
             {
-                "model": args.model.name,
+                "model": args.model.name + ("+guard" if args.guard else ""),
                 "set": args.set,
                 "noise": args.noise or "clean",
                 "n": tot["n"],

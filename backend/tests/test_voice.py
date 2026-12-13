@@ -36,6 +36,7 @@ from vector.voice.service import (
     load_manifest,
 )
 from vector.voice.session import SessionConfig, VoiceSession
+from vector.voice.stt import decode_guards
 from vector.voice.text import (
     SentenceStream,
     clean_for_speech,
@@ -127,6 +128,14 @@ def test_endpointer_discards_clicks_and_forces_long_turns() -> None:
     ep2 = Endpointer(EndpointConfig(max_utterance_s=2))
     out = [e for f in frames(3000, True) for e in ep2.push(f, prob(f))]
     assert [e.kind for e in out][:2] == ["start", "end"] and out[1].forced  # then a new turn
+
+
+def test_decode_guards_bound_the_work_by_the_audio_length() -> None:
+    g = decode_guards(2.0)
+    assert g["temperature"] == 0.0 and g["no_repeat_ngram_size"] == 4
+    assert g["max_new_tokens"] == 40
+    assert decode_guards(10.0)["max_new_tokens"] == 136  # above the 10.2 tokens/s measured peak
+    assert decode_guards(60.0)["max_new_tokens"] == 440  # Whisper's own window limit
 
 
 def test_wake_phrases_match_and_extract_the_command() -> None:

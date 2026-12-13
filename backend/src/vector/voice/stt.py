@@ -25,6 +25,23 @@ from typing import Any
 from vector.voice.audio import SAMPLE_RATE
 from vector.voice.ports import Location, Transcript, TranscriptSegment, VoiceUnavailable
 
+TOKENS_PER_S = 12  # measured references peak at 10.2 tokens/s (Egyptian), 8.5 (FLEURS Arabic)
+
+
+def decode_guards(seconds: float) -> dict[str, Any]:
+    """Options that stop Whisper's repetition loops from stalling a turn.
+
+    On colloquial speech Whisper can repeat a phrase until its 448-token limit, and the temperature
+    fallback then decodes it all again (one measured 16 s Egyptian clip took 22 s). Greedy
+    decoding without fallback, no repeated 4-grams and a token budget proportional to the audio
+    bound the work. The effect on accuracy is measured in docs/verification/phase-c-day-3-voice.md.
+    """
+    return {
+        "temperature": 0.0,
+        "no_repeat_ngram_size": 4,
+        "max_new_tokens": min(440, int(TOKENS_PER_S * seconds) + 16),
+    }
+
 
 class WhisperRecognizer:
     location: Location = "local"
@@ -103,6 +120,7 @@ class WhisperRecognizer:
                 condition_on_previous_text=False,
                 initial_prompt=prompt,
                 without_timestamps=fast,
+                **decode_guards(dur),
             )
             segments = tuple(TranscriptSegment(s.start, s.end, s.text.strip()) for s in segs)
         text = " ".join(s.text for s in segments if s.text).strip()

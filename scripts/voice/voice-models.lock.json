@@ -58,7 +58,7 @@
   "voice-stt-egyptian": {
    "repo": "moeshawky/faster-whisper-small-egyptian-arabic",
    "license": "MIT",
-   "role": "Optional Arabic recognizer fine-tuned on Egyptian Arabic",
+   "role": "Measured and rejected on Day 3: identical output to the base small model on 100/100 FLEURS clips; Egyptian WER 0.631 vs 0.653. Kept only to reproduce the measurement.",
    "languages": [
     "ar"
    ]
@@ -66,7 +66,7 @@
   "voice-stt-egyptian-medium": {
    "repo": "nabbra/whisper-medium-egyptian-arabic-ct2",
    "license": "Apache-2.0",
-   "role": "Optional larger Egyptian Arabic recognizer (measured; heavier)",
+   "role": "Measured and rejected on Day 3: Egyptian WER 0.488 at RTF 1.07, worse and slower than large-v3-turbo. Kept only to reproduce the measurement.",
    "languages": [
     "ar"
    ]
@@ -74,7 +74,7 @@
   "voice-stt-large": {
    "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
    "license": "MIT",
-   "role": "Optional large multilingual recognizer (measured; heavier)",
+   "role": "Optional Arabic recognizer (voice_stt_arabic_model): Egyptian WER 0.409 and FLEURS Arabic WER 0.096, against 0.653 and 0.251 for small; needs more memory and CPU.",
    "languages": [
     "ar",
     "en"
