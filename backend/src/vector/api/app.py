@@ -514,15 +514,29 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
             return
         await ws.accept(subprotocol=WS_PROTOCOL)
         sub = c.bus.subscribe(topic)
+
+        async def until_client_leaves() -> None:
+            # The client never sends; reading is how its departure is noticed. Without this the
+            # handler waits for the next bus event forever after the tab closes, keeping its
+            # subscription and blocking server shutdown.
+            while (await ws.receive())["type"] != "websocket.disconnect":
+                pass
+
+        gone = asyncio.create_task(until_client_leaves())
         try:
             for event in c.bus.history(topic, limit=20):
                 await ws.send_text(event.model_dump_json())
             while True:
-                event = await sub.get()
-                await ws.send_text(event.model_dump_json())
-        except (WebSocketDisconnect, asyncio.CancelledError):
+                nxt = asyncio.create_task(sub.get())
+                await asyncio.wait({nxt, gone}, return_when=asyncio.FIRST_COMPLETED)
+                if not nxt.done():
+                    nxt.cancel()
+                    break
+                await ws.send_text(nxt.result().model_dump_json())
+        except (WebSocketDisconnect, RuntimeError, asyncio.CancelledError):
             pass
         finally:
+            gone.cancel()
             sub.close()
 
     app.include_router(public)

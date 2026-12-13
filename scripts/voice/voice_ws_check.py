@@ -105,6 +105,7 @@ async def run_one(url: str, token: str, wav: Path, args: argparse.Namespace) -> 
                 if ev["type"] == "tts.chunk":
                     pending_meta = ev
                 elif ev["type"] == "playback.stop":
+                    ev["was_playing"] = player["playing"] and player["end"] > t
                     player["end"] = t
                     if player["playing"]:
                         player["playing"] = False
@@ -148,6 +149,17 @@ async def run_one(url: str, token: str, wav: Path, args: argparse.Namespace) -> 
                 w.setframerate(sr)
                 w.writeframes(bytes(buf))
     return summarize(wav, events, player, before, after, len(pcm) / 32000)
+
+
+def barge_detail(events: list[dict[str, Any]], stop: dict[str, Any]) -> dict[str, Any]:
+    """How fast an interruption cut V.E.C.T.O.R. off, measured from the interrupting speech."""
+    starts = [e["t"] for e in events if e["type"] == "vad.start" and e["t"] <= stop["t"]]
+    onset = max(starts, default=None)
+    return {
+        "reason": stop.get("reason"),
+        "while_audio_playing": stop.get("was_playing"),
+        "vad_start_to_stop_ms": round(1000 * (stop["t"] - onset)) if onset is not None else None,
+    }
 
 
 def summarize(
@@ -225,6 +237,7 @@ def summarize(
         "vad_ends": sum(e["type"] == "vad.end" for e in events),
         "discards": sum(e["type"] == "vad.discard" for e in events),
         "barge_ins": [e.get("reason") for e in events if e["type"] == "playback.stop"],
+        "barge_in_detail": [barge_detail(events, e) for e in events if e["type"] == "playback.stop"],
         "wake": [e for e in events if e["type"] == "wake.detected"],
         "unavailable": [e for e in events if e["type"] == "voice.unavailable"],
         "errors": [e for e in events if e["type"] == "error"],

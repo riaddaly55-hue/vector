@@ -1,5 +1,7 @@
+import asyncio
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -109,6 +111,48 @@ def test_websocket_requires_token_subprotocol(client: TestClient, ctx: AppContex
         assert first["topic"] == "core.state"
         ctx.bus.emit("test.ping", {"n": 1})
         assert json.loads(ws.receive_text())["topic"] == "test.ping"
+
+
+def test_event_socket_ends_when_the_client_leaves(ctx: AppContext) -> None:
+    # The handler waits for bus events; it must also notice the client going away (a real server
+    # delivers websocket.disconnect, it does not cancel the handler), or each closed HUD tab leaves
+    # a subscription behind and the server cannot shut down. Driven at the ASGI level for that.
+    app = create_app(ctx.settings, ctx)
+    sent: list[dict[str, Any]] = []
+    inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    async def receive() -> dict[str, Any]:
+        return await inbox.get()
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+        if message["type"] == "websocket.accept":
+            await inbox.put({"type": "websocket.disconnect", "code": 1001})  # tab closed
+
+    scope = {
+        "type": "websocket",
+        "asgi": {"version": "3.0"},
+        "scheme": "ws",
+        "path": "/api/v1/events",
+        "raw_path": b"/api/v1/events",
+        "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1:8765")],
+        "subprotocols": ["vector.v1", f"token.{ctx.token}"],
+        "client": ("127.0.0.1", 50000),
+        "server": ("127.0.0.1", 8765),
+        "state": {},
+    }
+
+    async def go() -> None:
+        before = ctx.bus.subscriber_count
+        await inbox.put({"type": "websocket.connect"})
+        task = asyncio.create_task(app(scope, receive, send))
+        done, _ = await asyncio.wait({task}, timeout=3)
+        assert task in done, "the handler is still waiting for events after the client left"
+        assert any(m["type"] == "websocket.accept" for m in sent)
+        assert ctx.bus.subscriber_count == before
+
+    asyncio.run(go())
 
 
 def test_websocket_bad_host_rejected(client: TestClient, ctx: AppContext) -> None:
