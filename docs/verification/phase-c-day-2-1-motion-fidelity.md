@@ -498,7 +498,7 @@ These are not committed (videos and images stay out of Git); they were delivered
 | C-4 | `pytest` | **1021 passed**, 1 warning (272 s), the same count as Day 2. The backend changed only in its registry YAML. |
 | C-5 | `pnpm typecheck`, `pnpm test`, `pnpm build` | `tsc --noEmit` clean; **7 files, 132 tests pass**; the build succeeds, byte-identical to the captured bundle |
 | C-6 | `python3 scripts/scan_secrets.py`; no weights; no binaries beyond the layer map | 0 findings in 680 files. The only binary added since Day 2 is the layer map (82 kB); no weights, videos or captures |
-| C-7 | GitHub Actions on the pushed commit | Recorded in the next commit, once the run on this one finishes |
+| C-7 | GitHub Actions on the pushed commit | Run 49078600875 on `886dc8a`: all 5 jobs passed. They are Backend (Python 3.12), Backend (Python 3.13), Backend scientific extras, simulation and engineering (Python 3.12), Frontend, and Security. The Frontend job ran 7 files and 132 tests, and built. The base backend jobs ran 914 passed and 107 skipped (the scientific extras run in their own job: 19 and 79 passed), with 85 % coverage including branches: the same figures as Day 2's CI. The Security job's audits found no known vulnerabilities. |
 | B-0 | `brand.test.ts` | Pass (part of `pnpm test`) |
 | B-1, B-3 | `brand_qa.sh` | Pass: 0 off-brand pixels in 44 views; 13 / 13 baselines |
 | V-1, V-2, V-3 | `home_qa.sh` | Pass: 11 / 11 captures |
