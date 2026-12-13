@@ -21,6 +21,9 @@ _AR_ASSIGN = re.compile(
     r"الباسورد|باسورد"
 )
 _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
+# Record ids are UUIDs; their dash-separated digit runs can pass the Luhn check by chance (about one
+# in ten), and a UUID is never a card number, so they are removed before looking for cards.
+_UUID = re.compile(r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b")
 _AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
@@ -45,7 +48,7 @@ def secret_reasons(text: str) -> list[str]:
         reasons.append("contains an API key, token or private key")
     if _ASSIGN.search(t) or _AR_ASSIGN.search(t):
         reasons.append("mentions a password, PIN, key or other credential")
-    for m in _CARD.finditer(t):
+    for m in _CARD.finditer(_UUID.sub(" ", t)):
         digits = re.sub(r"\D", "", m.group())
         if 13 <= len(digits) <= 19 and _luhn(digits):
             reasons.append("contains a payment card number")

@@ -238,6 +238,11 @@ The screenshots and videos were delivered to the owner and are not committed.
   - The conversation drawer covered the Core's camera request. The drawer now closes while the request is
     shown and reopens afterwards.
 - **Third-party telemetry** in MediaPipe: removed (above).
+- **Memory secret filter:** an existing bug, surfaced when CI on Python 3.13 failed in
+  `test_programming.py`. The filter could reject a note that contains a record UUID as a "payment card
+  number": the UUID's dash-separated digits pass the Luhn check about one time in ten. UUIDs are now
+  removed before the card check, and a regression test uses the failing id; real card numbers are still
+  rejected.
 
 ## 8. Limitations
 - **Evidence:**

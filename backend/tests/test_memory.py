@@ -207,6 +207,13 @@ def test_secrets_are_detected(text: str) -> None:
     assert is_secret(text)
 
 
+def test_record_ids_are_not_card_numbers() -> None:
+    # "3667051-5876-4441" inside this UUID passes the Luhn check; it once failed CI intermittently
+    uid = "c3667051-5876-4441-b29d-8521d2cf7423"
+    assert not is_secret(f"Prefer explicit loops in shop.cart (re programming record {uid})")
+    assert is_secret(f"record {uid} paid with 4111-1111-1111-1111")
+
+
 def test_secrets_never_stored(env: Env) -> None:
     c = env.chat()
     report, _ = env.say("Remember that my password is hunter2. My PIN is 4821.", c)
