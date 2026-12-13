@@ -232,7 +232,10 @@ class VoiceSession:
 
         async def run() -> None:
             try:
-                tr = await self._transcribe(audio, fast=True)
+                # Partials run on the small wake model when there is one, so the final
+                # transcript never waits behind a partial for the main recognizer.
+                spotter = self.wake.recognizer if self.wake is not None else None
+                tr = await self._transcribe(audio, fast=True, recognizer=spotter)
                 if tr.text and self.endpointer.in_speech:
                     await self._send_event(
                         {"type": "stt.partial", "text": tr.text, "language": tr.language}
@@ -505,9 +508,11 @@ class VoiceSession:
             }
         )
 
-    async def _transcribe(self, audio: bytes, *, fast: bool) -> Transcript:
+    async def _transcribe(
+        self, audio: bytes, *, fast: bool, recognizer: SpeechRecognizer | None = None
+    ) -> Transcript:
         call = functools.partial(
-            self.stt.transcribe,
+            (recognizer or self.stt).transcribe,
             audio,
             language=None,
             allowed_languages=self.cfg.languages,

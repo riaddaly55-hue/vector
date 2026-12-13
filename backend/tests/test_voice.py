@@ -36,7 +36,7 @@ from vector.voice.service import (
     load_manifest,
 )
 from vector.voice.session import SessionConfig, VoiceSession
-from vector.voice.stt import decode_guards
+from vector.voice.stt import _EncoderReuse, decode_guards
 from vector.voice.text import (
     SentenceStream,
     clean_for_speech,
@@ -136,6 +136,39 @@ def test_decode_guards_bound_the_work_by_the_audio_length() -> None:
     assert g["max_new_tokens"] == 40
     assert decode_guards(10.0)["max_new_tokens"] == 136  # above the 10.2 tokens/s measured peak
     assert decode_guards(60.0)["max_new_tokens"] == 440  # Whisper's own window limit
+
+
+def test_encoder_output_is_reused_only_for_identical_input() -> None:
+    np = pytest.importorskip("numpy")
+
+    class Fx:
+        nb_max_frames = 8
+
+        def __call__(self, audio: Any) -> Any:
+            return np.tile(np.asarray(audio, dtype=np.float32), (2, 1))
+
+    class Model:
+        feature_extractor = Fx()
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def encode(self, features: Any) -> Any:
+            self.calls += 1
+            return ("encoded", float(features.sum()))
+
+    m = Model()
+    reuse = _EncoderReuse(m, np)
+    out = reuse.first_window(m, [1, 2, 3, 4])  # 4 frames: 3 used (last dropped), padded to 8
+    window = np.pad(np.tile(np.float32([1, 2, 3]), (2, 1)), ((0, 0), (0, 5)))
+    assert m.encode(window) is out and m.calls == 1 and reuse.hits == 1
+    assert m.encode(window) == ("encoded", 12.0) and m.calls == 2  # one-shot
+    reuse.first_window(m, [1, 2, 3, 4])
+    assert m.encode(window + 1)[1] != out[1] and reuse.hits == 1  # different input: re-encoded
+    reuse.first_window(m, [1, 2, 3, 4])
+    reuse.forget()
+    m.encode(window)
+    assert reuse.hits == 1
 
 
 def test_wake_phrases_match_and_extract_the_command() -> None:
@@ -322,6 +355,29 @@ def test_frames_are_dropped_unless_mic_is_on_and_unmuted() -> None:
         await h.utter()
         assert h.stt.calls == 0 and "vad.start" not in h.kinds()
         assert h.session.stats.frames_dropped == h.session.stats.frames_in
+        await h.session.close()
+
+    run(go())
+
+
+def test_partials_use_the_wake_model_so_the_final_never_waits_behind_them() -> None:
+    async def go() -> None:
+        small = FakeStt([], partials=True)
+        h = Harness(
+            ["the final words"],
+            config=SessionConfig(partial_interval_s=0.5),
+            wake=WakeSpotter(small, WakePhrases(["vector"])),
+        )
+        await h.session.start()
+        await h.session.set_mic(True)
+        await h.feed(frames(800, True))
+        await h.settle(lambda: "stt.partial" in h.kinds())
+        await h.feed(frames(1000, False))
+        await h.settle(lambda: "stt.final" in h.kinds())
+        assert small.calls >= 1
+        assert h.stt.calls == 1  # the main recognizer only ever ran the final transcript
+        final = next(e for e in h.events if e["type"] == "stt.final")
+        assert final["text"] == "the final words"
         await h.session.close()
 
     run(go())

@@ -100,7 +100,7 @@ async def run_one(url: str, token: str, wav: Path, args: argparse.Namespace) -> 
                 ev = json.loads(msg)
                 ev["t"] = t
                 if ev["type"] == "chat.delta":
-                    continue  # tokens: counted via chat.complete
+                    ev.pop("text", None)  # only its time is kept: Core's first token
                 events.append(ev)
                 if ev["type"] == "tts.chunk":
                     pending_meta = ev
@@ -192,10 +192,23 @@ def summarize(
             ),
             None,
         )
+        token = next(
+            (e["t"] for e in events if e["type"] == "chat.delta" and turn["t_final"] < e["t"] < lim),
+            None,
+        )
         se = turn["speech_end"]
+        # Core's own time (the model): with the mock provider this is a fixed 0.25 s per token.
+        turn["transcript_to_core_first_token_s"] = round(token - turn["t_final"], 3) if token else None
+        turn["core_s"] = round(done["t"] - turn["t_final"], 3) if done else None
+        turn["core_done_to_first_audio_s"] = (
+            round(first - done["t"], 3) if first and done and first > done["t"] else None
+        )
         turn["speech_end_to_transcript_s"] = round(turn["t_final"] - se, 3) if se else None
         turn["speech_end_to_first_audio_s"] = round(first - se, 3) if first and se else None
         turn["core_outcome"] = done["type"] if done else None
+        if first and turn["core_s"] is not None and se:
+            # what the voice layer itself adds: everything except Core's (model) time
+            turn["voice_overhead_s"] = round(first - se - turn["core_s"], 3)
     resources = None
     if before and after:
         resources = {

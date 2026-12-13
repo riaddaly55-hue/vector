@@ -1,13 +1,14 @@
 """Speech recognition with Whisper on CTranslate2 (faster-whisper, MIT), locally, on the CPU.
 
 - **Language detection** is Whisper's own, restricted to the languages the owner speaks (``ar``,
-``en`` by
-  default), so a short or noisy utterance is never transcribed as a third language.
-- **Arabic routing.** An optional second model can be configured for Arabic (``arabic_model``), e.g.
-a
-  fine-tune for Egyptian colloquial speech. The main model detects the language; Arabic audio is
-  then transcribed by the Arabic model. Which models are used, and why, is recorded in
-  ``docs/verification/phase-c-day-3-voice.md``.
+  ``en`` by default), so a short or noisy utterance is never transcribed as a third language.
+- **One encoder pass.** Whisper always encodes a 30 s window, which is most of the cost of a short
+  utterance (1.4 s of 1.8 s for small on two threads). Language detection and transcription share
+  that pass instead of computing it twice (see ``_EncoderReuse``).
+- **Arabic routing.** An optional second model can be configured for Arabic (``arabic_model``),
+  e.g. large-v3-turbo, which is far more accurate on Arabic but heavier. The main model detects the
+  language; Arabic audio is then transcribed by the Arabic model. Which models are used, and why,
+  is recorded in ``docs/verification/phase-c-day-3-voice.md``.
 - **Punctuation and segmentation** come from Whisper's output (it writes punctuation); sentences are
   split afterwards by ``vector.voice.text``.
 - Models load lazily on first use and are verified by the service's manifest before that.
@@ -43,6 +44,53 @@ def decode_guards(seconds: float) -> dict[str, Any]:
     }
 
 
+class _EncoderReuse:
+    """Hands the encoder output computed for language detection to the transcription that follows.
+
+    ``WhisperModel.transcribe`` encodes its first 30 s window again after ``detect_language`` did
+    exactly that. Wrapping the model's ``encode`` lets the second call return the first result, but
+    only when its input is identical (compared element by element); anything else is encoded
+    normally, so the transcript cannot change, only the time it takes.
+    """
+
+    def __init__(self, model: Any, np: Any) -> None:
+        self._np = np
+        self._encode = model.encode
+        self._pending: tuple[Any, Any] | None = None
+        self.hits = 0  # encoder passes saved
+        model.encode = self.encode
+
+    def first_window(self, model: Any, audio: Any) -> Any:
+        fx = model.feature_extractor
+        features = fx(audio)
+        # the same slice WhisperModel.transcribe takes for its first window (last frame dropped)
+        frames = min(fx.nb_max_frames, max(features.shape[-1] - 1, 1))
+        window = self._pad(features[:, :frames], fx.nb_max_frames)
+        output = self._encode(window)
+        self._pending = (window, output)
+        return output
+
+    def forget(self) -> None:
+        self._pending = None
+
+    def encode(self, features: Any) -> Any:
+        pending, self._pending = self._pending, None
+        if (
+            pending is not None
+            and features.shape == pending[0].shape
+            and self._np.array_equal(features, pending[0])
+        ):
+            self.hits += 1
+            return pending[1]
+        return self._encode(features)
+
+    def _pad(self, features: Any, frames: int) -> Any:
+        np = self._np
+        if features.shape[-1] >= frames:
+            return features[:, :frames]
+        return np.pad(features, ((0, 0), (0, frames - features.shape[-1])))
+
+
 class WhisperRecognizer:
     location: Location = "local"
 
@@ -69,16 +117,23 @@ class WhisperRecognizer:
         self._compute = compute_type
         self._beam = beam_size
         self._models: dict[str, Any] = {}
+        self._reuse: dict[str, _EncoderReuse] = {}
         self._lock = threading.Lock()  # one decode at a time per model set (CPU-bound)
 
     def _model(self, key: str) -> Any:
         if key not in self._models:
             d = self._dirs[key]
             assert d is not None
-            self._models[key] = self._fw.WhisperModel(
+            model = self._fw.WhisperModel(
                 str(d), device="cpu", compute_type=self._compute, cpu_threads=self._threads
             )
+            self._reuse[key] = _EncoderReuse(model, self._np)
+            self._models[key] = model
         return self._models[key]
+
+    @property
+    def encoder_passes_saved(self) -> int:
+        return sum(r.hits for r in self._reuse.values())
 
     def load(self) -> None:
         with self._lock:
@@ -87,8 +142,10 @@ class WhisperRecognizer:
                 self._model("ar")
 
     def detect(self, audio: Any, allowed: Sequence[str]) -> tuple[str, float]:
-        res = self._model("main").detect_language(audio)
-        probs = dict(res[2]) if len(res) > 2 and res[2] else {res[0]: res[1]}
+        model = self._model("main")
+        output = self._reuse["main"].first_window(model, audio)
+        results = model.model.detect_language(output)[0]  # [(token "<|en|>", probability), ...]
+        probs = {token[2:-2]: float(p) for token, p in results}
         best = max(allowed, key=lambda lang: probs.get(lang, 0.0))
         total = sum(probs.get(lang, 0.0) for lang in allowed) or 1.0
         return best, probs.get(best, 0.0) / total
@@ -112,6 +169,8 @@ class WhisperRecognizer:
             else:
                 lprob = 1.0
             key = "ar" if language == "ar" and self._dirs["ar"] is not None else "main"
+            if key != "main":
+                self._reuse["main"].forget()  # another model transcribes: nothing to share
             segs, _info = self._model(key).transcribe(
                 audio,
                 language=language,
@@ -123,6 +182,8 @@ class WhisperRecognizer:
                 **decode_guards(dur),
             )
             segments = tuple(TranscriptSegment(s.start, s.end, s.text.strip()) for s in segs)
+            for r in self._reuse.values():
+                r.forget()
         text = " ".join(s.text for s in segments if s.text).strip()
         return Transcript(
             text=text,
