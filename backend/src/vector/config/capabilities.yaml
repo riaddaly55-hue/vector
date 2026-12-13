@@ -429,7 +429,11 @@ capabilities:
 - id: voice.layer
   name: Voice (STT, TTS, wake word, AR/EN)
   phase: 17
-  maturity: M1
+  maturity: M2
+  notes: 'Phase C Day 3: vector.voice with local adapters only. Supertonic 3 style M3 is the only voice
+    (no fallback); faster-whisper small STT (optional large-v3-turbo for Arabic); Silero VAD; Whisper-base
+    wake phrase spotter. Real-audio measured on the development CPU (EN WER 0.06, MSA 0.25, Egyptian 0.62);
+    A-1 pending, A-2 failed in one of two runs; not measured on the Chromebook.'
 - id: integrations.adapters
   name: External integrations
   phase: 18
@@ -647,7 +651,7 @@ capabilities:
 - id: voice.conversation
   name: Natural voice interaction
   phase: 17
-  maturity: M1
+  maturity: M2
   depends_on:
   - voice.layer
   - core.understanding
@@ -655,14 +659,16 @@ capabilities:
   feasibility: medium
   complexity: high
   priority: P2
-  hardware: 'Microphone captured in the browser. Local: Silero VAD + whisper.cpp tiny/base (near or below
-    real time on Celeron) + Piper TTS (~100 MB). Cloud STT/TTS for best Arabic quality. Wake word via
-    openWakeWord.'
+  hardware: 'Microphone captured in the browser. Local: Silero VAD + faster-whisper small (int8) + Supertonic
+    3 M3; about 1.6 GB RSS with all models loaded, lazy load and idle unload. Wake phrases spotted locally
+    by Whisper base (openWakeWord rejected: non-commercial model licence). Celeron unmeasured.'
   security: Mic consent and visible listening indicator; wake word runs locally; no always-on cloud streaming
     by default; voice cannot approve R4/R5 actions (on-screen confirmation required); recordings not stored
     unless enabled.
-  notes: Continuous conversations with barge-in, speech recognition and synthesis in Arabic and English
-    (extends voice.layer).
+  notes: 'Phase C Day 3: spoken turns go through core.handle like typed chat; VAD endpointing with natural
+    pauses, barge-in (stops playback and cancels the turn in about 320 ms, same session), optional wake mode
+    inside an owner-started mic session, sentence-streamed M3 replies (first audio 0.6 s). Core latency so
+    far measured only with the mock model. Evidence: docs/verification/phase-c-day-3-voice.md.'
 - id: explain.interactive3d
   name: Interactive 3D explanations
   phase: 10

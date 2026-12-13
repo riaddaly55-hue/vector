@@ -24,11 +24,11 @@ estimated build effort.
 | F-04 | Screenshot comparison pipeline for the new interface | P0 | Implemented (Day 1) | 1 |
 | F-05 | Workspace system (hidden by default, available on demand) | P0 | Implemented (Day 2) | 2 |
 | F-06 | The 16 workspaces | P1 | Planned (13 of 16 in 7 days); 3 Deferred | 5–6 |
-| F-07 | Voice output (free local TTS, explicit selection, no fallback) | P0 | Planned | 3 |
-| F-08 | Speech input (local STT, push-to-talk, mic indicator) | P0 | Planned | 4 |
-| F-09 | Permission and activity-indicator framework | P0 | Planned | 3 |
+| F-07 | Voice output (free local TTS, explicit selection, no fallback) | P0 | Implemented (Day 3): Supertonic 3 M3; A-1 pending, A-2 failed 1 of 2 runs | 3 |
+| F-08 | Speech input (local STT, push-to-talk, mic indicator) | P0 | Implemented (Day 3): Egyptian accuracy weak | 3 |
+| F-09 | Permission and activity-indicator framework | P0 | Partial (Day 3): microphone only | 3 |
 | F-10 | Orb zoom with progressive detail | P1 | Planned; not started on Day 2, carried forward | 2 → later |
-| F-11 | Wake word | P2 | Deferred | — |
+| F-11 | Wake word | P2 | Implemented (Day 3) inside an owner-started mic session; no always-on listening | 3 |
 | F-12 | Smart Home (local-first, Matter) | P2 | Under Review (design only in 7 days) | 7 |
 | F-13 | Vision & Camera workspace | P2 | Under Review | — |
 | F-14 | Mobile companion | P2 | Proposed (plan only) | 7 |
@@ -152,7 +152,7 @@ estimated build effort.
 - **Hardware:** About 490–560 MB RSS while loaded (lazy load, idle unload). RTF 0.2 on the test CPU; the Celeron is unmeasured (P-3).
 - **Cost:** €0; about 1 day.
 - **Acceptance criteria:** A-1 to A-4; S-6, S-7.
-- **Status:** Planned. The voice choice is **Under Review** until the owner listens (A-1).
+- **Status:** Implemented (Phase C Day 3). Supertonic 3 M3 is the production voice, streamed sentence by sentence (first audio 0.6 s, RTF 0.22–0.25, about 500 MB). A-3 and A-4 pass; A-2 passed in run 1 and failed in run 2 (one English word blurred); A-1, the owner's listening, is pending. M3 speaks Arabic as written, with no Egyptian accent. Evidence: `docs/verification/phase-c-day-3-voice.md`.
 
 ### F-08 Speech input
 - **Description:** Push-to-talk microphone (an explicit gesture), Silero VAD and local STT. The candidate is faster-whisper small int8, or base if the Celeron requires it. Transcripts go into the existing chat pipeline. Voice commands open workspaces.
@@ -164,7 +164,7 @@ estimated build effort.
 - **Hardware:** STT RAM and CPU on the Celeron are unmeasured. faster-whisper small is 486 MB on disk; base is the fallback the owner may choose.
 - **Cost:** €0; about 1 day.
 - **Acceptance criteria:** S-1, S-2; a WER test on recorded fixtures (synthetic TTS audio in CI with the mock); latency on the test CPU.
-- **Status:** Planned.
+- **Status:** Implemented (Phase C Day 3). faster-whisper small with VAD endpointing, partials and barge-in; transcripts go through `core.handle`. WER: English 0.064, MSA 0.25, Egyptian 0.62 (0.41 with the optional large-v3-turbo). The mic is click-to-toggle rather than push-to-talk. Evidence: `docs/verification/phase-c-day-3-voice.md`.
 
 ### F-09 Permission and activity-indicator framework
 - **Description:** A single client and server model of sensor permissions (mic, camera, devices): grant, revoke and expiry, with indicators beside the clock that no workspace can hide. Guardian audits every grant.
@@ -176,7 +176,7 @@ estimated build effort.
 - **Hardware:** None.
 - **Cost:** €0; about 0.5 day.
 - **Acceptance criteria:** S-1, S-3, S-7.
-- **Status:** Planned.
+- **Status:** Partial (Phase C Day 3). The microphone has explicit consent, a lit indicator for the whole live period, mute and stop, and Guardian audit entries for consent, mic and wake-mode changes. There is no general sensor store yet (no camera exists), and grants do not expire.
 
 ### F-10 Orb zoom with progressive detail
 - **Description:** Zoom into the art through a mip pyramid, up to its native resolution. Beyond that, either stop or show a "maximum detail" indicator; never generative upscaling.
@@ -200,7 +200,7 @@ estimated build effort.
 - **Hardware:** Continuous CPU use on the Celeron; must be measured.
 - **Cost:** €0; about 1 day.
 - **Acceptance criteria:** False-accept and false-reject rates measured; S-1.
-- **Status:** Deferred (P2).
+- **Status:** Implemented (Phase C Day 3) in a privacy-first form. Configurable phrases are spotted locally by Whisper base, only while the owner has the mic on (no background listening); openWakeWord was rejected for its non-commercial model licence. 42/45 English and 23/25 Arabic synthetic positives, 0 false wakes in 61 min of human speech. Evidence: `docs/verification/phase-c-day-3-voice.md`.
 
 ### F-12 Smart Home (local-first, Matter)
 - **Description:** A device registry and control through a local Matter controller. Candidates such as python-matter-server, Home Assistant or a Matter SDK need licence and footprint checks. Simulated devices come first.

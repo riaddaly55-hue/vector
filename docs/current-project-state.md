@@ -56,6 +56,24 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 >
 > Rows changed by Day 2.1 are marked *Day 2.1*. Evidence:
 > [`verification/phase-c-day-2-1-motion-fidelity.md`](verification/phase-c-day-2-1-motion-fidelity.md).
+>
+> **Update (Phase C Day 3, 2026-12-13): voice intelligence foundation.**
+> - `vector.voice` adds local voice on top of the existing Core. Spoken turns go through `core.handle`, the same
+>   Guardian, routing and memory path as typed chat.
+> - Supertonic 3 style M3 is the only voice, with no fallback. faster-whisper small does recognition, with
+>   large-v3-turbo as an optional Arabic recognizer. Silero VAD endpoints speech, and Whisper base spots wake
+>   phrases.
+> - Barge-in, sentence-streamed replies and an explicit-consent microphone with a lit indicator, mute and stop.
+> - Measured on real audio in the development container: English WER 0.064, MSA 0.25, Egyptian 0.62.
+>   Voice's own latency share is 2.7–4.2 s, first M3 audio 0.6 s, 0 playback underruns.
+> - A-1 is pending, and A-2 failed in one of two runs. The Chromebook is not measured, and no physical microphone
+>   was available.
+> - A pre-existing shutdown hang (events WebSocket) was found and fixed.
+> - Registry: `voice.layer` and `voice.conversation` are M2. Counts: 19 × M3, 28 × M2, 28 × M1 (75).
+> - Backend tests in CI: 949 passed, 112 skipped (the five local real-model voice tests are among the skips).
+>
+> Rows changed by Day 3 are marked *Day 3*. Evidence:
+> [`verification/phase-c-day-3-voice.md`](verification/phase-c-day-3-voice.md).
 
 ## 1. Repository snapshot
 
@@ -170,8 +188,8 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 | 16 | `kernel.sync` Local-first sync engine | M2 | Incomplete (started; tested parts in CI) | `vector/persistence/hlc.py` | `test_persistence.py` |
 | 16 | `runtime.hybrid` Local/cloud/hybrid placement | M1 | Not implemented (design only) | — | — |
 | 17 | `interaction.gestures` Hand gesture control | M1 | Not implemented (design only) | — | — |
-| 17 | `voice.conversation` Natural voice interaction | M1 | Not implemented (design only) | — | — |
-| 17 | `voice.layer` Voice (STT, TTS, wake word, AR/EN) | M1 | Not implemented (design only) | — | — |
+| 17 | `voice.conversation` Natural voice interaction | M1 | Not implemented (design only). *Day 3: M2; spoken turns through Core, VAD endpointing, barge-in, wake mode, streamed replies.* | `vector/voice/session.py`<br>`vector/api/voice.py`<br>`frontend/src/voice/` | `test_voice.py`, `voice.test.tsx`, `voice_e2e.cjs` |
+| 17 | `voice.layer` Voice (STT, TTS, wake word, AR/EN) | M1 | Not implemented (design only). *Day 3: M2; Supertonic 3 M3, faster-whisper, Silero VAD, wake spotter; real-audio measured, not on the Chromebook.* | `vector/voice/` | `test_voice.py`, `test_voice_models.py` (local) |
 | 18 | `integrations.adapters` External integrations | M1 | Not implemented (design only) | — | — |
 | 18 | `interface.universal` Universal interface | M1 | Not implemented (design only) | — | — |
 | 19 | `platform.cross` Cross-platform shells & portable bundle | M1 | Not implemented (design only) | — | — |
@@ -191,8 +209,8 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 | 6 | Pixel-accurate interface with a comparison pipeline | Pipeline exists for the old references; new region spec not written. *Day 1: `compare_home.py`, `home_qa.sh` and `regions/home-idle.json`.* | Interface spec §5; Day 1 |
 | 7 | Home screen with only the Orb, clock and date on black | **Not implemented.** The current home is the full dashboard. *Day 1: done (V-1).* | Interface spec §1; Day 1 |
 | 8 | 16 workspaces, hidden by default | 13 screens exist (cyan). *Day 1.1: all 13 are restyled in the V.E.C.T.O.R. identity.* 8 workspaces have no UI; Smart Home and Productivity have no backend. *Day 2: the workspaces open on request (the wake sequence, typed commands) and close back to the home screen with reversible transitions.* | Interface spec §2; Days 2, 5, 6 |
-| 9, 13 | Speech, gestures, camera, keyboard; permissions; indicators; opt-in biometrics | **Not implemented.** Keyboard only. *Day 2: the motion controller refuses voice and camera events unless their visible indicators are on; nothing requests a microphone or camera.* | Voice integration §6; interface spec §3; Days 3–4 |
-| 10 | Free JARVIS-inspired voice | **Researched, staged and measured; not integrated.** No voice is active. | Voice research and integration docs; Days 3–4 |
+| 9, 13 | Speech, gestures, camera, keyboard; permissions; indicators; opt-in biometrics | **Not implemented.** Keyboard only. *Day 2: the motion controller refuses voice and camera events unless their visible indicators are on; nothing requests a microphone or camera.* *Day 3: speech works with explicit consent, a lit indicator, mute and stop; gestures, camera and biometrics are not started.* | Voice integration §6; interface spec §3; Days 3–4 |
+| 10 | Free JARVIS-inspired voice | **Researched, staged and measured; not integrated.** No voice is active. *Day 3: Supertonic 3 M3 integrated as the only voice; A-1 (the owner listens) pending.* | Voice research and integration docs; Days 3–4 |
 | 11 | 3D stack evaluation | **Done; no install** | `docs/3d-technology-evaluation.md` |
 | 12 | Orb zoom with progressive detail | Not implemented; limited honestly by the art's resolution. *Day 2: not started; carried forward.* | Orb spec §7; carried forward from Day 2 |
 | 14 | Mobile companion | Not implemented; no capability registered | Feature registry F-14 (plan only) |
@@ -205,7 +223,7 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 |---|---|---|---|---|
 | 1 | Defect (against the new spec) | The Orb is procedural cyan with a pedestal, floor and red alert tint. *Day 1: fixed (V-2, V-3).* | `coreRenderer.ts:26-40,94`; `environment.ts` | P0 |
 | 2 | Defect (against the new spec) | The home screen shows the full dashboard; nothing is hidden by default. *Day 1: fixed (V-1).* | `Shell.tsx` | P0 |
-| 3 | Gap | No audio path at all (TTS, STT, mic indicator) | grep, §5 | P0 |
+| 3 | Gap | No audio path at all (TTS, STT, mic indicator). *Day 3: fixed (`vector/voice/`, `frontend/src/voice/`).* | grep, §5 | P0 |
 | 4 | Debt | Frontend tests are thin: 65 tests in 3 files for 7k lines, and most screens have no direct test. *Day 1: 85 in 5 files; most screens still have no direct test.* | `frontend/src/test/` | P1 |
 | 5 | Debt | Visual-QA fitting scripts (`fit_core`, `fit_shade`, `core_design`) and dev pages are specific to the superseded cyan orb. *Day 1: deleted, and their checks retired explicitly.* | `scripts/visual_qa/`, `frontend/*.html` | P2 (retire after the new Orb passes its gates) |
 | 6 | Performance | The home screen loads a 513 kB three.js chunk to draw what will become a single textured quad. *Day 1: fixed; no chunk contains three.js.* | build output | P1 (fixed by the raw WebGL2 Orb) |

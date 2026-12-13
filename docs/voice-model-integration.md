@@ -57,12 +57,16 @@ HUD (browser)                                         gateway (FastAPI, loopback
    - Each closed segment is transcribed locally by Whisper base and fuzzily matched against `voice_wake_phrases` (`vector`, `فيكتور`). The match tolerates spelling variants and checks the first consonant.
    - Speech without the phrase is discarded and never sent to Core. A phrase followed by a command becomes the turn; a bare phrase opens an 8 s window for the command.
    - The camera is never involved.
-5. **STT.** faster-whisper small (int8, beam 1, no previous-text conditioning), with language detection restricted to Arabic and English. Partial transcripts are produced every 1.2 s while speaking.
+5. **STT.** faster-whisper small (int8, beam 1, no previous-text conditioning), with language detection restricted to Arabic and English.
+   - **One encoder pass per utterance.** faster-whisper's `detect_language` and `transcribe` each run the 30 s encoder. `_EncoderReuse` (`stt.py`) keeps the first window's encoder output and hands it back only for byte-identical features, which saves 1.2–1.5 s per utterance with identical transcripts.
+   - **Decode guards.** Temperature 0 only, `no_repeat_ngram_size` 4, and at most 12 tokens per second of audio + 16 (cap 440). Whisper's repetition loops on dialect speech took up to 58.7 s on one 16 s clip; with the guards the worst case is 8.6 s.
+   - **Optional Arabic recognizer.** `voice_stt_arabic_model` (for example large-v3-turbo) re-transcribes utterances detected as Arabic. It is off by default, because it costs about 1.8 GB of extra RAM.
+   - **Partials.** Partial transcripts are produced every 1.2 s while speaking, on the wake model (base) when one is loaded, so the final transcript never queues behind a partial on the main model.
 6. **Core.** The utterance goes to `core.handle` as a `ChatCommand`.
 7. **Speaking.**
-   - `SentenceStream` cuts Core's streamed text into sentences, using Arabic and Latin punctuation.
+   - `SentenceStream` cuts Core's streamed text into sentences, using Arabic and Latin punctuation. Text given directly (`speak.text`) is also queued one sentence at a time, so the first sentence plays while the rest are synthesised (first audio 0.6 s for a six-sentence reply).
    - Each sentence is split into Arabic-script and Latin-script runs, and each run is synthesised by M3 in its language. The speaker is the same throughout.
-   - The audio is sent as `tts.chunk` followed by one binary PCM16 frame at 44.1 kHz. `VoicePlayer` schedules the chunks gaplessly.
+   - The audio is sent as `tts.chunk` (labelled with the language of its own sentence) followed by one binary PCM16 frame at 44.1 kHz. `VoicePlayer` schedules the chunks gaplessly.
    - Speed is adjustable from 0.7 to 2.0 (`voice_tts_speed`, default 1.05). There are 8 flow steps.
 8. **Barge-in.**
    - While Vector is thinking or speaking, or while the client reports that playback is still running, 320 ms of speech above 0.6 interrupts it. The session stops playback (`playback.stop`), clears the speech queue and cancels the Core turn.
@@ -76,7 +80,7 @@ HUD (browser)                                         gateway (FastAPI, loopback
   - Silero VAD v6.3 (MIT);
   - faster-whisper small and base (MIT).
 
-  Optional measured sets: `voice-stt-large` (large-v3-turbo) and `voice-stt-egyptian-medium`. Fetch with:
+  Optional set: `voice-stt-large` (large-v3-turbo, the optional Arabic recognizer). The two Egyptian fine-tunes measured on Day 3 are kept in the lock file as rejected, with their results, and are not in the runtime manifest. Fetch with:
 
   ```bash
   python3 scripts/voice/fetch_voice_models.py --dest /path/to/data/models/voice
@@ -103,9 +107,11 @@ HUD (browser)                                         gateway (FastAPI, loopback
 
 | Test | What it proves |
 |---|---|
-| `backend/tests/test_voice.py` (31) | Text cleaning and sentence and language splitting; wake matching; the endpointer (pauses, hesitations, discards, forced ends); the session with fakes (turn through Core, barge-in, mute drops frames, wake flow, no text in the audit log); service verification (missing, mismatch, cloud refused, memory); manifest equals lock; settings; WebSocket API (token, consent gate, frame validation, disabled profile). |
-| `backend/tests/test_voice_models.py` (4, local) | The real weights. M3 speech in English and Arabic is detected by Silero, recognised by Whisper in the right language, and the wake phrase is spotted. Skipped without `VECTOR_VOICE_TEST_MODELS`. |
+| `backend/tests/test_voice.py` (35) | Text cleaning and sentence and language splitting; wake matching (vocative, split name, fillers, near-miss words); decode guards; encoder reuse only for identical input; partials on the wake model; sentence-by-sentence speaking with per-sentence language; the endpointer (pauses, hesitations, discards, forced ends); the session with fakes (turn through Core, barge-in, mute drops frames, wake flow, no text in the audit log); service verification (missing, mismatch, cloud refused, memory); manifest equals lock; settings; WebSocket API (token, consent gate, frame validation, disabled profile). |
+| `backend/tests/test_voice_models.py` (5, local) | The real weights. M3 speech in English and Arabic is detected by Silero, recognised by Whisper in the right language, and the wake phrase is spotted. Loading, synthesis, recognition and wake spotting open no socket (gate S-6). Skipped without `VECTOR_VOICE_TEST_MODELS`. |
 | `frontend/src/test/voice.test.tsx` (8) | Client consent order, buffering before ready, mute, stop, nothing sent after stop, playback stop, voice-unavailable; mic button states. |
 | `frontend/src/test/motion.test.tsx` | `getUserMedia` appears only in `voice/capture.ts`, with `video: false`; no `getDisplayMedia`, device enumeration, browser speech recognition or synthesis. |
 | `scripts/e2e/voice_e2e.cjs` | Real Chromium permission flow with a fake capture device fed from a WAV, against the real gateway and models: deny, grant and one full spoken turn, mute, stop, Esc. |
 | `scripts/voice/voice_ws_check.py`, `eval_stt.py` | Real-audio scenarios (latency, endpointing, barge-in, playback underruns, RSS and CPU) and STT accuracy on FLEURS and Egyptian speech |
+
+Measurements, decisions and limitations: [`verification/phase-c-day-3-voice.md`](verification/phase-c-day-3-voice.md).
