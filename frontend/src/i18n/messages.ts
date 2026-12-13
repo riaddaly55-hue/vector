@@ -1,4 +1,5 @@
 import { chatAr, chatEn } from "./chatMessages";
+import { realityAr, realityEn } from "./realityMessages";
 import { screenAr, screenEn } from "./screenMessages";
 
 export type Lang = "en" | "ar";
@@ -121,6 +122,7 @@ export const messages = {
     "error": "Error",
     ...screenEn,
     ...chatEn,
+    ...realityEn,
   },
   ar: {
     "app.subtitle": "المحرك الرؤيوي للنظرية الحسابية والعمليات والبحث",
@@ -239,6 +241,7 @@ export const messages = {
     "error": "خطأ",
     ...screenAr,
     ...chatAr,
+    ...realityAr,
   },
 } as const;
 

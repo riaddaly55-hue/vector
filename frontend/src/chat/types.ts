@@ -67,6 +67,8 @@ export interface ServerEvent {
   error?: TaskError | null;
   code?: string;
   result_message_id?: string | null;
+  /** `reality.scene`: the Reality Engine scene a modelling request created (Phase C Day 4). */
+  scene_id?: string;
   max_concurrent?: number;
   /** `reasoning.stage` events and reasoning `chat.complete` (docs/reasoning.md). */
   reasoning_id?: string;

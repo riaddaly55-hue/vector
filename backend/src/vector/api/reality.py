@@ -166,7 +166,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             "critical_inputs": ["teeth (every gear)", "module"],
             "conventions": {
                 "units": "SI (metres, radians, seconds, kilograms)",
-                "axes": "right-handed, Y up (glTF)",
+                "axes": "right-handed, Z up (a glTF viewer rotates the root -90° about X)",
                 "rotation": "unit quaternion (x, y, z, w)",
             },
             "limits": {

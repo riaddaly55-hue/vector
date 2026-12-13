@@ -69,6 +69,8 @@ export interface ChatState {
   live: LiveRequest[];
   alert: { cause: string; requestId?: string } | null;
   loadError: string | null;
+  /** The last scene a modelling request created (opens the modelling workspace). */
+  scene?: { sceneId: string; requestId: string } | null;
 }
 
 export interface SocketLike {
@@ -484,6 +486,9 @@ export class ChatStore {
         return this.finish(id, "incomplete", { error: ev.error ?? { cause: "stream_incomplete" } });
       case "chat.blocked":
         return this.finish(id, "blocked", { notice: ev.text, error: ev.error });
+      case "reality.scene":
+        if (ev.scene_id) this.set({ scene: { sceneId: ev.scene_id, requestId: id } });
+        return;
       case "chat.clarification":
         return this.finish(id, "clarification", { notice: ev.text });
       case "chat.failed":

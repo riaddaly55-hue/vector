@@ -1,0 +1,222 @@
+/* Modelling workspace (Phase C Day 4). Its own full-stage layer over the workspaces view; it uses the
+   design tokens only (tokens.css), so the accent, surfaces and type follow the rest of the interface. */
+
+.vx-model {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: 300px 1fr 330px;
+  grid-template-rows: 52px 1fr;
+  gap: 10px;
+  padding: 14px 18px 18px;
+  background: var(--vx-scrim);
+  backdrop-filter: blur(6px);
+  color: var(--vx-text);
+  font-size: 12px;
+  animation: vx-model-in 280ms var(--vx-ease) both;
+}
+@keyframes vx-model-in {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vx-model { animation: none; }
+}
+
+.vx-model-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 14px;
+  border: var(--vx-hair) solid var(--vx-line-2);
+  border-radius: var(--vx-radius);
+  background: var(--vx-surface);
+}
+.vx-model-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vx-accent-bright);
+}
+.vx-model-emblem {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--vx-accent);
+  transform: rotate(45deg);
+  box-shadow: var(--vx-glow-sm);
+}
+.vx-model-scene { color: var(--vx-text-2); }
+.vx-model-digest { margin-inline-start: 8px; color: var(--vx-text-faint); font-family: ui-monospace, monospace; font-size: 11px; }
+.vx-model-note-head { margin-inline-start: auto; color: var(--vx-text-dim); font-size: 11px; max-width: 520px; text-align: end; }
+.vx-model-x {
+  width: 30px;
+  height: 30px;
+  border: var(--vx-hair) solid var(--vx-line-2);
+  border-radius: var(--vx-radius-sm);
+  background: transparent;
+  color: var(--vx-text);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.vx-model-x:hover, .vx-model-x:focus-visible { border-color: var(--vx-accent-line); color: var(--vx-accent-bright); }
+
+.vx-model-left, .vx-model-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.vx-model-box {
+  padding: 10px 12px 12px;
+  border: var(--vx-hair) solid var(--vx-line-2);
+  border-radius: var(--vx-radius);
+  background: var(--vx-surface);
+}
+.vx-model-box h3 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--vx-accent);
+}
+.vx-model-dim { color: var(--vx-text-dim); }
+
+.vx-model-tree { list-style: none; margin: 0; padding: 0; }
+.vx-model-tree li { display: flex; align-items: center; gap: 6px; border-radius: var(--vx-radius-sm); }
+.vx-model-tree li[data-depth="1"] { padding-inline-start: 16px; }
+.vx-model-tree li[aria-current="true"] { background: var(--vx-accent-soft); }
+.vx-model-row {
+  flex: 1;
+  text-align: start;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--vx-text-2);
+  cursor: pointer;
+}
+.vx-model-row:hover, .vx-model-row:focus-visible { color: var(--vx-accent-hot); }
+.vx-model-eye {
+  width: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--vx-accent);
+  cursor: pointer;
+}
+.vx-model-eye[aria-pressed="false"] { color: var(--vx-text-faint); }
+
+.vx-model-params label, .vx-model-create label {
+  display: grid;
+  grid-template-columns: 1fr 74px 36px;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 6px;
+  margin-bottom: 6px;
+}
+.vx-model-create label { grid-template-columns: 1fr 90px; }
+.vx-model-plabel { color: var(--vx-text-2); }
+.vx-model-unit { color: var(--vx-text-faint); font-size: 11px; }
+.vx-model-src { grid-column: 1 / -1; color: var(--vx-text-faint); font-size: 10px; letter-spacing: 0.04em; }
+.vx-model-params label[data-source="user"] .vx-model-src { color: var(--vx-accent); }
+.vx-model-params label[data-source="assumed_by_request"] .vx-model-src { color: var(--vx-warn); }
+.vx-model-params output { color: var(--vx-text-dim); font-variant-numeric: tabular-nums; }
+
+.vx-model input[type="number"], .vx-model select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: var(--vx-hair) solid var(--vx-line-2);
+  border-radius: var(--vx-radius-sm);
+  background: var(--vx-surface-raised);
+  color: var(--vx-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.vx-model select option { background: var(--vx-grey-900); }
+.vx-model input:focus-visible, .vx-model select:focus-visible, .vx-model button:focus-visible {
+  outline: 1px solid var(--vx-accent);
+  outline-offset: 1px;
+}
+.vx-model-box > button, .vx-model-create button, .vx-model-bar button, .vx-model-solvers button, .vx-model-recent button {
+  padding: 5px 12px;
+  border: var(--vx-hair) solid var(--vx-accent-line);
+  border-radius: var(--vx-radius-sm);
+  background: var(--vx-accent-faint);
+  color: var(--vx-accent-hot);
+  font: inherit;
+  cursor: pointer;
+}
+.vx-model button:disabled { opacity: 0.45; cursor: default; }
+.vx-model-recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.vx-model-recent button { width: 100%; text-align: start; background: transparent; border-color: var(--vx-line-2); color: var(--vx-text-2); }
+
+.vx-model-msg { margin: 0; padding: 8px 10px; border-radius: var(--vx-radius-sm); background: var(--vx-accent-faint); color: var(--vx-text-2); }
+.vx-model-msg[data-failed="true"] { background: color-mix(in srgb, var(--vx-danger) 14%, transparent); color: var(--vx-text); }
+
+.vx-model-view {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border: var(--vx-hair) solid var(--vx-line-2);
+  border-radius: var(--vx-radius);
+  overflow: hidden;
+  background: var(--vx-bg);
+}
+.vx-model-canvas-host { position: absolute; inset: 0; }
+.vx-model-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.vx-model-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 40px;
+  text-align: center;
+  color: var(--vx-text-dim);
+  pointer-events: none;
+}
+.vx-model-overlay[data-failed="true"] { color: var(--vx-danger); }
+.vx-model-bar {
+  position: absolute;
+  inset-inline: 10px;
+  bottom: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: var(--vx-hair) solid var(--vx-line-2);
+  border-radius: var(--vx-radius);
+  background: var(--vx-panel-fill-2);
+  backdrop-filter: blur(4px);
+}
+.vx-model-bar label { display: inline-flex; align-items: center; gap: 6px; color: var(--vx-text-2); }
+.vx-model-bar select { width: auto; }
+.vx-model-bar input[type="range"] { width: 110px; accent-color: var(--vx-accent); }
+.vx-model-check input { accent-color: var(--vx-accent); }
+.vx-model-time { min-width: 84px; color: var(--vx-text); font-variant-numeric: tabular-nums; }
+.vx-model-fps { margin-inline-start: auto; color: var(--vx-text-faint); font-variant-numeric: tabular-nums; font-size: 11px; }
+
+.vx-model-kv {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 4px 8px;
+  margin: 0 0 8px;
+}
+.vx-model-kv dt { color: var(--vx-text-dim); }
+.vx-model-kv dd { margin: 0; color: var(--vx-text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.vx-model-kv dd[data-ok="true"] { color: var(--vx-ok); }
+.vx-model-kv dd[data-ok="false"] { color: var(--vx-danger); }
+.vx-model-explain { margin: 6px 0 0; color: var(--vx-text-2); line-height: 1.45; }
+
+.vx-model-solvers { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; }
+.vx-model-solvers li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.vx-model-solvers li[data-status="not_implemented"] span:first-child { color: var(--vx-text-faint); }
+.vx-model-solvers .vx-model-dim { font-size: 10px; text-align: end; }

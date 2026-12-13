@@ -11,10 +11,12 @@ import type { ScreenId } from "../screens/types";
 export type NavCommand =
   | { kind: "open"; screen: ScreenId; label: MessageKey }
   | { kind: "dashboard" }
+  /** the modelling workspace (Reality Engine): its own layer, not a design-sheet screen */
+  | { kind: "modeling" }
   | { kind: "close" }
   | { kind: "home" };
 
-type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home";
+type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling";
 
 // every name a workspace answers to, lower case; Arabic names with and without the article
 const TARGETS: [string[], Target][] = [
@@ -31,6 +33,7 @@ const TARGETS: [string[], Target][] = [
   [["perception", "vision", "الإدراك", "إدراك"], { screen: "perception", label: "scr.perception.title" }],
   [["3d", "explain 3d", "explain", "ثلاثي الأبعاد"], { screen: "explain3d", label: "top.explain3d" }],
   [["core", "core states", "orb", "النواة", "نواة"], { screen: "core", label: "scr.core.title" }],
+  [["modeling", "modelling", "modeler", "reality", "reality engine", "النمذجة", "نمذجة", "مساحة النمذجة"], "modeling"],
   [["dashboard", "dash", "workspaces", "workspace", "اللوحة", "لوحة التحكم"], "dashboard"],
   [["home", "الرئيسية", "الشاشة الرئيسية"], "home"],
 ];
@@ -57,6 +60,7 @@ export function parseCommand(text: string): NavCommand | null {
     if (!names.includes(rest)) continue;
     if (target === "dashboard") return { kind: "dashboard" };
     if (target === "home") return { kind: "home" };
+    if (target === "modeling") return { kind: "modeling" };
     return { kind: "open", ...target };
   }
   return null;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
 import type { ApprovalItem, CapabilitiesResponse, SystemStatus } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
@@ -36,6 +36,9 @@ import { stageStyle, type StageFit } from "./stage";
 import { useVoice } from "../../voice/useVoice";
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
+
+// The modelling workspace and three.js load only when it is opened (a separate chunk).
+const ModelingWorkspace = lazy(() => import("../../reality/ModelingWorkspace"));
 
 const voiceProblemKeys: Record<string, true> = Object.fromEntries(
   ["mic_denied", "mic_no_device", "mic_unsupported", "mic_failed", "socket_closed", "unavailable_tts", "unavailable_stt", "unavailable_vad"].map((k) => [`voice.problem.${k}`, true]),
@@ -100,6 +103,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const now = useNow();
   const [drawer, setDrawer] = useState<DrawerKind>(null);
   const [screenId, setScreenId] = useState<ScreenId | null>(null);
+  // the modelling workspace: closed (null) or open on a scene (or on none yet)
+  const [modeling, setModeling] = useState<{ sceneId: string | null } | null>(null);
   const [accent, setAccentState] = useState(storedAccent);
   const [coreTier, setCoreTierState] = useState<CoreTierSetting>(storedCoreTier);
   const [command, setCommand] = useState("");
@@ -112,6 +117,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const dockGlide = useRef<HTMLSpanElement>(null);
   const chatState = useSyncExternalStore(chat.subscribe, () => chatCoreState(chat.getState()));
   const chatConnection = useSyncExternalStore(chat.subscribe, () => chat.getState().connection);
+  // a modelling request answered in the conversation opens its scene
+  const chatScene = useSyncExternalStore(chat.subscribe, () => chat.getState().scene ?? null);
+  useEffect(() => {
+    if (chatScene) setModeling({ sceneId: chatScene.sceneId });
+  }, [chatScene]);
 
   // Accent chosen in Settings > Appearance (stored per browser); the default leaves tokens.css alone.
   useEffect(() => applyAccent(accent, false), [accent]);
@@ -156,11 +166,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, onHome, voice.client]);
+  }, [drawer, screenId, modeling, onHome, voice.client]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -173,7 +183,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
       setCommand("");
       setCommandNote(null);
       if (nav.kind === "home") onHome();
-      else if (nav.kind === "dashboard" || nav.kind === "close") {
+      else if (nav.kind === "modeling") {
+        setDrawer(null);
+        setModeling((m) => m ?? { sceneId: null });
+        setCommandNote({ text: `${t("command.opening")} ${t("model.title")}`, failed: false });
+      } else if (nav.kind === "dashboard" || nav.kind === "close") {
         setDrawer(null);
         setScreenId(null);
       } else {
@@ -370,6 +384,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         </nav>
 
         <ScreenHost id={screenId} data={screenData} actions={screenActions} />
+        {modeling && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("model.loading")}</p>}>
+            <ModelingWorkspace sceneId={modeling.sceneId} onClose={() => setModeling(null)} />
+          </Suspense>
+        )}
       </div>
 
       <Presence show={drawer === "system" && !!s}>
