@@ -21,6 +21,8 @@ A screenshot cannot prove an animation, so every check here reads the whole capt
   that best matches them). The stroke must turn it counter-clockwise on screen, follow the stroke uniform the
   renderer reports, and be gone in every frame drawn at rest: those frames must be identical, pixel for pixel
   in the Orb's neighbourhood, to the first one, so nothing accumulates from cycle to cycle or after a burst.
+  A capture that drew fewer than two frames at rest (the 0.06 s dwell can fall between frames at 15 fps)
+  reports that comparison as not checked; the run fails unless at least one capture compares two or more.
   The comparison with the clip itself is the M-1 and M-2 gates' job (orb/m_gates.py).
 - **Frame timing** (timing captures, real time): rAF intervals at rest, during a wake and on the way home, the
   Orb loop's own frame statistics, dropped frames (over 1.5 target intervals) and long frames (over 50 ms).
@@ -475,6 +477,12 @@ def check(name, value, limit, ok):
     return {"name": name, "value": value, "limit": limit, "pass": bool(ok)}
 
 
+REST_CHECK = (
+    "frames drawn at rest are identical to the first one in the Orb's neighbourhood "
+    "(max difference, 0-255; nothing accumulates between cycles or after a burst)"
+)
+
+
 def analyse(cap_dir, out_dir, art):
     with open(os.path.join(cap_dir, "frames.json")) as fh:
         data = json.load(fh)
@@ -757,15 +765,21 @@ def analyse(cap_dir, out_dir, art):
         res["structure_motion"] = sm
         if sm:
             rest = sm["rest_frames"]
-            C.append(
-                check(
-                    "frames drawn at rest are identical to the first one in the Orb's neighbourhood "
-                    "(max difference, 0-255; nothing accumulates between cycles or after a burst)",
-                    sm["rest_max_diff"],
-                    0,
-                    len(rest) >= 2 and sm["rest_max_diff"] == 0,
+            if len(rest) >= 2:
+                C.append(
+                    check(
+                        REST_CHECK,
+                        sm["rest_max_diff"],
+                        0,
+                        sm["rest_max_diff"] == 0,
+                    )
                 )
-            )
+            else:
+                # the 0.06 s dwell can fall between two frames at 15 fps: nothing to compare in this capture
+                # (the run as a whole fails below unless some capture compares two or more rest frames)
+                res.setdefault("not_checked", []).append(
+                    f"{REST_CHECK}: {len(rest)} frame drawn at rest in this capture, nothing to compare"
+                )
             fit = sm["stroke_fit"]
             if fit:
                 C.append(
@@ -810,6 +824,8 @@ def main():
             lines.append(
                 f"- {'PASS' if c['pass'] else 'FAIL'} {c['name']}: {c['value']} (limit {c['limit']})"
             )
+        for note in r.get("not_checked", []):
+            lines.append(f"- NOT CHECKED {note}")
         if "orb_summary" in r:
             lines.append(
                 f"- Orb over {r['orb_summary']['frames']} frames: NCC min {r['orb_summary']['ncc_min']}, mean {r['orb_summary']['ncc_mean']}; IoU min {r['orb_summary']['iou_min']}"
@@ -833,7 +849,11 @@ def main():
     fails = [
         (r["capture"], c["name"]) for r in results for c in r["checks"] if not c["pass"]
     ]
-    print(json.dumps({"captures": len(results), "fails": fails}, indent=1))
+    # the return to the exact art must be shown by at least one capture whenever the structure moves
+    rest_checked = [r["capture"] for r in results for c in r["checks"] if c["name"] == REST_CHECK]
+    if any(r.get("structure_motion") for r in results) and not rest_checked:
+        fails.append(("all captures", f"{REST_CHECK}: no capture drew two or more frames at rest"))
+    print(json.dumps({"captures": len(results), "fails": fails, "rest_identity_checked_on": rest_checked}, indent=1))
 
 
 if __name__ == "__main__":

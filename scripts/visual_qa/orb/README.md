@@ -41,6 +41,29 @@ python -I scripts/visual_qa/orb/m_gates.py $REF /tmp/orb/idle.json /tmp/orb/idle
 ```
 
 The transform `790.19,425.28,280.98` is the Orb's centroid and r95 in the 1600×900 capture, measured on the
-idle capture's frame 40 (it is printed by the first `rescale.py`). The optical-flow scripts measure texture.
-The renderer moves light through a fixed texture, which they cannot see. The light itself is measured by
-`scripts/visual_qa/motion_report.py` (see `docs/verification/phase-c-day-2-motion.md`).
+idle capture's frame 40, a rest frame (it is printed by the first `rescale.py`). The optical-flow scripts
+measure texture. Since Day 2.1 the renderer moves the art's own structure, so they see its motion as they see
+the clip's; light alone would be invisible to them.
+
+## Layers, fitted fields and the burst (Day 2.1)
+
+These tools decompose the art into image-derived layers, fit the clip's motion per layer and measure the
+burst structure by structure. `docs/verification/phase-c-day-2-1-motion-fidelity.md` gives every result.
+
+```bash
+ART=docs/design/reference/official/orb-identity-1330x1183.webp
+# the layers (core, filaments, internal circles, rings, ribs, particles) as masks from the art's own pixels;
+# the third argument writes the renderer's layer map (frontend/src/orb/assets)
+python -I scripts/visual_qa/orb/layers.py $ART /tmp/orb/layers
+# the two motion fields (inner body, shell) fitted to the clip's optical flow
+python -I scripts/visual_qa/orb/fit_motion.py /tmp/orb/frames /tmp/orb/layers/layers.npz /tmp/orb/fit.json
+# per-layer motion: the clip, then a rescaled capture (idle frames 2-29; the burst: clip 30-39, capture 4-13)
+python -I scripts/visual_qa/orb/measure_layers.py /tmp/orb/frames /tmp/orb/layers/layers.npz /tmp/orb/clip-layers.json clip 2 29
+python -I scripts/visual_qa/orb/measure_layers.py /tmp/orb/idle /tmp/orb/layers/layers.npz /tmp/orb/idle-layers.json render 2 29
+# the outer ribs' turn per 30-degree sector, frame to frame (steps on the search limit are reported and left
+# out); for a capture, its frames.json and the capture index of frame 1 undo the uniform growth
+python -I scripts/visual_qa/orb/burst_sectors.py /tmp/orb/frames 29 39 /tmp/orb/clip-sectors.json
+python -I scripts/visual_qa/orb/burst_sectors.py /tmp/orb/burst 3 13 /tmp/orb/burst-sectors.json /tmp/orb/r-states/frames.json 114
+# how far each sequence departs from its own first frame (silhouette IoU, NCC, bottom excursion, limb turn)
+python -I scripts/visual_qa/orb/identity_envelope.py /tmp/orb/frames /tmp/orb/idle /tmp/orb/identity.json
+```

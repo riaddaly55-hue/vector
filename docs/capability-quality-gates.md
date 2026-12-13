@@ -118,6 +118,29 @@ Evidence: `docs/verification/phase-c-day-1.1-rebrand.md`.
 
 Evidence: `docs/verification/phase-c-day-2-motion.md`.
 
+**Phase C Day 2.1 (the owner's motion fidelity refinement). No threshold changed.**
+- **What changed.** The renderer now moves the art's own structures by the motion measured on the clip,
+  through an image-derived layer map, and returns them to the exact art. Day 2's light-only motion is gone.
+  The method is the same: a capture on a fake clock at 50/3 fps, rescaled with `rescale.py`, measured with
+  `analyze.py` and `analyze2.py`, and gated by `m_gates.py`.
+- **M-1 passes.**
+  - Shell speeds E, S, W, N: −0.4, −9.8, −16.85 and 0.5 px/s, against the clip's −0.4, −9.5, −19.1 and −0.6.
+  - Body yaw: 2.515 px/s against 2.655.
+  - Core swirl: 1.11°/s.
+  - Background flow: 0.0475 and 0.039 px per frame (limit 0.05); the camera is static.
+- **M-2 passes.**
+  - Peak shell speed: 1.021 R/s (the clip: 1.175).
+  - Radius growth: 7.45 % at r95 (the clip: 8.8 %). The model's growth is a uniform 8.8 %; a 16.67 fps
+    capture of the 30 fps renderer never shows its peak frame.
+  - Duration: 0.48 s.
+  - After recovery every frame drawn at rest is identical to the first one (maximum difference 0).
+- **M-3** waits for the owner's review of the side-by-side videos. **M-4** passes: under reduced motion every
+  frame is the exact art.
+- **Light is never counted as motion.** Both gates measure texture motion, which light alone cannot produce.
+  The light budget is unchanged (ring light at most 1.14 × the art's, limit 1.20).
+
+Evidence: `docs/verification/phase-c-day-2-1-motion-fidelity.md`.
+
 ## A: voice gates
 
 | Gate | Check | Pass |

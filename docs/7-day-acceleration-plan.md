@@ -92,6 +92,19 @@ interaction engine ([`design/vector-motion-system.md`](design/vector-motion-syst
   - M-3 waits for the owner's side-by-side review.
 - **Orb zoom (F-10): not started; carried forward.**
 
+**Day 2.1 (2026-12-11): motion fidelity refinement.** The owner did not accept Day 2's motion fidelity and
+asked for the reference motion on the art's own structure before any further phase. Day 3 waits for the
+owner's review of the result.
+- **Structure, not light.** Six layers made from the official art's own pixels (core, inner filaments, internal
+  circles, middle rings, outer ribs, particles) move by fields fitted to the clip's optical flow. The burst
+  whips the outer ribs counter-clockwise on the lower left, with the clip's smear and 8.8 % uniform growth.
+  Every cycle and every burst returns to the exact art. No geometry is generated.
+- **Gates.** M-1 and M-2 pass with the clip's own scripts, with no threshold changed. M-4 passes. M-3 waits for
+  the owner's review of the side-by-side videos. The motion report shows 0 failed checks on 17 captures.
+- **Performance.** On the same tier the Orb draws in about half Day 2's time under SwiftShader. A slower wake
+  under a 4× CPU throttle was found and fixed (the burst's inverse and smear now do only the work they need).
+- Evidence: [`verification/phase-c-day-2-1-motion-fidelity.md`](verification/phase-c-day-2-1-motion-fidelity.md).
+
 ## Day 3: voice output and the permission framework (P0)
 
 **Deliverables:**
@@ -182,7 +195,7 @@ Day 5 builds on those components.*
 |---|---|---|---|
 | R-1 | Voice too slow on the Celeron: unmeasured; expected 2–4× slower than the test CPU | Medium / High | Fewer flow steps, int8 quantisation (re-validated), or the owner explicitly choosing Piper (option C). Never a silent switch. |
 | R-2 | Owner does not like any tested voice (I cannot listen) | Medium / Medium | Three engines and 12 voices staged; the selection UI makes switching explicit and cheap |
-| R-3 | Motion fidelity against identity: the clip morphs details that the art does not contain | High / Medium | Bounded flow map plus the owner's side-by-side review (M-3). *Day 2: it occurred. The renderer moves light, not texture, so M-1 and M-2 fail as defined, and M-3 decides.* |
+| R-3 | Motion fidelity against identity: the clip morphs details that the art does not contain | High / Medium | Bounded flow map plus the owner's side-by-side review (M-3). *Day 2: it occurred. The renderer moves light, not texture, so M-1 and M-2 fail as defined, and M-3 decides.* *Day 2.1: the art's own layers move by the clip's measured motion; M-1 and M-2 pass, and M-3 decides.* |
 | R-4 | 4 GB RAM: Chrome, backend, TTS (≈ 0.5 GB) and STT (≈ 0.5 GB) | Medium / High | Lazy load and idle unload, admission check, one model active at a time, measured on the device |
 | R-5 | 13 workspaces in 2 days is ambitious | Medium / Medium | Restyling reuses existing screens; new UIs start read-only over existing APIs; slippage goes to P2 and is reported |
 | R-6 | Supertonic upstream is archived; OpenRAIL-M restrictions | Low / Medium | Pinned hashes, in-house pre- and post-processing, restrictions mapped to controls |

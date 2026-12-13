@@ -8,8 +8,8 @@ an idle run, and a run whose frames start a few frames before an alert burst. Th
 the committed measurements (phase A: frames 3-14; phase D: frames 30-39). Prints one JSON object with each
 measure, the clip's value, the limit and the verdict; exit status 1 if a gate fails.
 
-Measured texture moves; light moving through a fixed texture is invisible to optical flow, which is why the
-motion report (motion_report.py) measures the light flow separately.
+Optical flow measures texture motion. Since Day 2.1 the renderer moves the art's own structure, so both gates
+see it; light alone would be invisible to them, which is why a gate never accepts light in place of motion.
 """
 
 from __future__ import annotations

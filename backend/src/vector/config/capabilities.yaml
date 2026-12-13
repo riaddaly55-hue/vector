@@ -494,7 +494,7 @@ capabilities:
     quality tiers came on Phase C Day 2 (hud.orb_motion); zoom and the P gates on the
     Chromebook are not done.
 - id: hud.orb_motion
-  name: Orb motion (light through the fixed circuitry, states, impulses, quality tiers)
+  name: Orb motion (the art's own layers moving as the reference clip measures, states, impulses, quality tiers)
   phase: 1
   maturity: M2
   depends_on:
@@ -503,18 +503,23 @@ capabilities:
   feasibility: high
   complexity: high
   priority: P0
-  hardware: One fragment shader over the Orb's box and up to 72 point sprites; adaptive tiers
-    (ultra 60 fps, balanced 30, low 30 without detail, static). Measured only on SwiftShader in
-    the development container; Chromebook frame times not measured (gate P-2).
+  hardware: One fragment shader over the Orb's box; adaptive tiers (ultra 60 fps, balanced 30,
+    low 30 without detail, static). Measured only on SwiftShader in the development container;
+    Chromebook frame times not measured (gate P-2).
   security: No sensor access. Voice and camera events are refused unless their indicators are
     shown (frontend/src/motion/controller.ts).
-  notes: Phase C Day 2 (docs/design/vector-motion-system.md). Light moves through the official
-    art's fixed circuitry (light field, streams, pulses, glints, sparks, trails, bounded band
-    rotation of at most 2.2 degrees), and one motion controller drives the Orb and the
-    interface. Identity holds in every captured frame (silhouette IoU at least 0.97, nothing
-    beneath the Orb, the exact art under reduced motion). Gates M-1 and M-2 fail as defined,
-    because the clip's texture flow and burst growth are not reproduced under the identity
-    rules; M-3 waits for the owner (docs/verification/phase-c-day-2-motion.md).
+  notes: Phase C Day 2 (docs/design/vector-motion-system.md), refined on Day 2.1
+    (docs/verification/phase-c-day-2-1-motion-fidelity.md). The official art's own structures
+    move by the motion measured on the reference clip, through an image-derived layer map. At
+    idle the inner body swirls clockwise and drifts, and the shell sweeps counter-clockwise on
+    the left limb. The burst whips the outer ribs counter-clockwise on the lower left, with the
+    clip's smear and 8.8 % uniform growth. Every cycle and every burst returns to the exact art.
+    Gates M-1 and M-2 pass with the clip's own scripts. M-3 (the owner's review of the
+    side-by-side videos) is pending. Identity holds in every captured frame. The silhouette
+    stays closer to the art than the clip stays to its own first frame (IoU 0.95 or more over
+    the idle stroke and 0.85 or more at the burst's peak, against the clip's 0.80), nothing
+    appears beneath the Orb, and the art is exact at rest, under reduced motion and on the
+    static tier.
 - id: hud.home
   name: Idle home screen (Orb, clock and date on pure black)
   phase: 1

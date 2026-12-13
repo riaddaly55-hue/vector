@@ -19,7 +19,7 @@ estimated build effort.
 | ID | Feature | Priority | Status | Plan day |
 |---|---|---|---|---|
 | F-01 | Orb identity renderer (one Orb, no pedestal) | P0 | Implemented (Day 1) | 1 |
-| F-02 | Reference motion reconstruction | P0 | Implemented (Day 2); not verified: M-1 and M-2 fail as defined, M-3 pending | 2 |
+| F-02 | Reference motion reconstruction | P0 | Implemented (Day 2, refined on Day 2.1): M-1 and M-2 pass; M-3 pending | 2 |
 | F-03 | Idle home screen (Orb, clock, date) | P0 | Implemented (Day 1) | 1 |
 | F-04 | Screenshot comparison pipeline for the new interface | P0 | Implemented (Day 1) | 1 |
 | F-05 | Workspace system (hidden by default, available on demand) | P0 | Implemented (Day 2) | 2 |
@@ -69,12 +69,20 @@ estimated build effort.
 - **Hardware:** About 6 texture fetches per pixel inside the Orb box; must be measured on the device (P-2).
 - **Cost:** €0; about 1 day.
 - **Acceptance criteria:** M-1, M-2, M-3 (owner side-by-side); V-2 at motion phase 0.
-- **Status:** Implemented (Day 2); **not verified.**
-  - *What was built differs from the description above.* The owner's Day 2 rules forbid changing the Orb's shape, geometry or structure, so there is no flow map that warps the art. Light moves through the fixed circuitry at the clip's measured speeds. The bands turn by at most 2.2°. There is no body yaw and no radius growth in the burst.
-  - M-1 and M-2 fail as defined, because they measure texture motion. Shell texture moves 0.2–0.3 px/s against the clip's −9.5 and −19.1 px/s. The burst's texture peaks at 0.116 R/s against 0.9–1.3 R/s, and its radius grows 0.63 % against 7–10 %. The light flow measures −4.08°/s at the shell against the −4.03°/s designed.
+- **Status:** Implemented (Day 2, refined on Day 2.1). **M-1 and M-2 pass; M-3 is pending.**
+  - *Day 2* moved light through the fixed circuitry, so M-1 and M-2 failed as defined. The owner did not accept
+    that fidelity and asked for the clip's motion on the art's own structure (Day 2.1).
+  - *Day 2.1.* Six image-derived layers of the official art, and fields fitted to the clip's optical flow, move
+    the existing structure: the shell turns counter-clockwise on the left limb and the inner body swirls and
+    drifts. The burst whips the outer ribs on the lower left with 8.8 % uniform growth. Every cycle and burst
+    returns to the exact art. No geometry is generated.
+  - M-1: shell speeds −0.4, −9.8, −16.85 and 0.5 px/s against the clip's −0.4, −9.5, −19.1 and −0.6. M-2: peak
+    1.021 R/s, growth 7.45 % at r95, duration 0.48 s.
   - M-3 is pending the owner's side-by-side review. M-4 passes: under reduced motion every frame is the exact art.
-  - The period and burst-recovery assumptions are still flagged in the spec.
-  - Evidence: `docs/verification/phase-c-day-2-motion.md`; design: `docs/design/vector-motion-system.md`.
+  - The return after the burst is designed (the clip ends mid-burst), and the breathing period is still an
+    assumption.
+  - Evidence: `docs/verification/phase-c-day-2-1-motion-fidelity.md` (Day 2: `phase-c-day-2-motion.md`);
+    design: `docs/design/vector-motion-system.md`.
 
 ### F-03 Idle home screen
 - **Description:** Only the Orb, a live clock and a date on pure black, with the reference's accent bracket. It has a fixed fixture (21:47:36, Thu, Dec 10, 2026) for pixel tests, and AR/RTL mirroring.

@@ -17,11 +17,13 @@ and [`docs/verification/phase-c-day-2-motion.md`](../verification/phase-c-day-2-
 - **The Orb's identity never moves.** Its shape, silhouette, geometry, proportions, colours, central
   structure and circuitry are those of the official art in every frame. There is no pedestal, base, support,
   platform, floor, reflection or light pool.
-  - Life comes from light moving through the fixed circuitry: brightness, flowing light, pulses, glints,
-    sparks and bounded rotations of the art's own bands (at most 2.2°).
-  - The art is never warped, scaled per band, recoloured or replaced.
+  - Since Day 2.1, life comes from the art's own structures moving as the reference clip shows them move,
+    through image-derived layers (§3.1). Light follows the clip's own breathing. Nothing new is drawn, and
+    nothing is recoloured or replaced.
+  - Movement is allowed only where the clip shows it, and every cycle and every burst ends on the exact art.
   - The supplied reference clip (`docs/design/reference/official/orb-motion-reference-416x368.mp4`) sets the
-    speeds and amplitudes. Its measurements are in the identity spec, §5–§6.
+    directions, speeds, timing and amplitudes. Its measurements are in the identity spec, §5–§6, and in
+    `docs/verification/phase-c-day-2-1-motion-fidelity.md`.
 - **Nothing appears or vanishes in one frame.** Every appearance and disappearance lasts at least 100 ms. The
   frame-by-frame QA measures this (§9).
 - **No animation library.** Motion uses the Web Animations API, CSS and the existing WebGL renderer, with no
@@ -88,32 +90,83 @@ These gates are enforced in `emit` and covered by `src/test/motion.test.tsx`.
 
 ## 3. The Orb
 
-The motion model is `frontend/src/orb/motion.ts`, the shader is `renderer.ts`, and the loop is
-`OrbLayer.tsx`.
+The motion model is `frontend/src/orb/motion.ts`, the measured fields are `fields.ts`, the shader is
+`renderer.ts`, and the loop is `OrbLayer.tsx`. Day 2 moved light through the fixed circuitry. Day 2.1 (the
+owner's motion fidelity refinement) replaced that with the clip's measured structural motion. Every number
+below is reproduced by `docs/verification/phase-c-day-2-1-motion-fidelity.md`.
 
 ### 3.1 What moves
 
-All of the following multiply or add light on the official art. At motion-envelope 0 (the first frame, the
-static tier, reduced motion, `?still=0`) the output is the exact art. That is unit-tested, and per-frame NCC
-against the art is 0.9998 in the captures.
+**Layers.** `scripts/visual_qa/orb/layers.py` splits the official art into six image-derived layers, by
+radius and by the art's own pixels:
+- core;
+- inner filaments;
+- internal circles;
+- middle circuitry rings;
+- outer radial ribs;
+- particles.
 
-| Element | Behaviour | Source |
+The renderer reads one map of them, `assets/orb-layer-map-665x592.webp`, made from the art itself:
+- R: how much of each pixel belongs to the shell (rings and ribs);
+- G: the particles;
+- B: the particles' identities.
+
+No geometry is generated. Each frame samples the art at displaced positions.
+
+**Idle.** A cycle of the clip's length, 2.34 s:
+
+| Phase | Length | What the Orb does |
 |---|---|---|
-| Light field | advected low- and high-frequency brightness (amplitude 0.13 / 0.07 × energy) | clip, spec §5 (±6.5 %) |
-| Energy streams | sparse light runs counter-clockwise round the shell (0.067 rad/s, 3.8°/s), drifts right across the middle (0.027 R/s) and swirls clockwise in the core (2°/s), each at the state's flow speed; amplitude 0.6 × energy | clip phase A (spec §6) |
-| Breathing | core ±3.2 %, shell ±2.6 % (0.9 rad behind), period 5.6 s; heartbeat +2 % in the core every 2.8 s | the period is an **assumption**: the clip is too short to measure one |
-| Pulses | radial fronts from the core at 1.35 R/s (crossing in about 0.8 s); idle every 6–10 s | design |
-| Band rotation | core, middle, shell and core swirl oscillate on incommensurate periods (6.1–11.3 s); a burst or wake adds a kick; every band is clamped to ±2.2° | clip (bands turn, never deform) |
-| Glints | sparse highlights travelling along fine filaments (pixels brighter than their surroundings) | design |
-| Sparks | GL_POINTS travelling with the flow, seeded inside 0.9 R and drawn only where the art already glows | design |
-| Trails | three short upstream steps (at most about 2 % of R), strength ≤ 0.15, only when the flow runs fast | design |
-| Bloom | small glow at rest 0.03 (× the state's glow), raised by impulses and pulse fronts | design |
-| Halo | the wide outer glow at the rim, following the state only | design |
+| Dwell | 0.06 s (one clip frame) | the exact art |
+| Stroke | 1.62 s | the clip's phases A–C as one forward stroke, with its measured slowdown and re-acceleration |
+| Return | 0.66 s | eases back to the exact art |
 
-The light field, streams, pulse fronts and trails act **on lit circuitry only**: the weight is
-`smoothstep(0.03, 0.15, L)` of the art's own luminance. The art's faint fringe and the dark gaps between
-circuits keep their own light. Before this weighting, those effects lifted the fringe just below the Orb
-to 22/255 during an alert burst, which broke rule I-3. Now the maximum there is 17/255 in every state.
+During the stroke two measured fields move the layers (fitted by `fit_motion.py` on the clip's optical flow):
+- The shell turns counter-clockwise on the left limb, faster towards the rim. It follows a field with nodes
+  every 30° (`SHELL_NODES`, `SHELL_SLOPES`).
+- The inner body (core, filaments, circles) swirls clockwise, drifts right and grows slightly
+  (`INNER_FIELD`).
+
+The layer map blends the two fields into one continuous polar warp, so no layer tears from its neighbours.
+The shader inverts the warp per pixel (a secant solve: 4 reads on ultra, 3 on the other tiers). Nothing
+accumulates: each cycle starts from the art.
+
+**Burst** (the clip's phase D, on an alert):
+- The outer ribs whip counter-clockwise on the lower left. The pattern peaks at 150° and is 0.87 of its peak
+  at 120° and 180°, about half at 90° and 210°, and still from 270° round to 30°.
+- Only the band beyond the gold ring moves: its weight rises from 0.84 R to full at 0.95 R.
+- The turn rises over 0.15 s to 2.8 rad/s, holds for 0.3 s and eases off over 0.2 s, reaching 1.33 rad at the
+  peak angle. Overlapping bursts are capped at 1.36 rad, where the band's map still has a slope of at least
+  0.11, so it never folds.
+- The band is smeared along its turn over a 1/30 s shutter: 5 taps on ultra, 3 on balanced, none on low.
+- The whole Orb grows uniformly by up to 8.8 %, accelerating over 0.48 s, then returns over 1.0 s.
+- The band then turns back over 2.4 s, at a quarter of the speed. The idle cycle's clock holds for the
+  burst's 3.08 s.
+- After that every parameter is exactly 0 again, and the next dwell draws the exact art.
+
+The shader inverts the burst per pixel: two fixed-point steps, then 2 to 6 Newton steps, as many as the spin
+needs. This stays within 1e-9 rad of the exact inverse.
+
+**Light.** Light scales the art's own colours, so black stays black and no colour is introduced:
+- The clip's own luminous breathing through the stroke (core and shell brightness, `CLIP_CORE_VALUE` and
+  `CLIP_SHELL_VALUE`), times the state's energy.
+- A faint bloom (0.03 × the state's glow at rest).
+- A halo at the rim (0.035 × glow; ultra and balanced only).
+- Radial pulse fronts from the core at 1.35 R/s, including an idle pulse in about one cycle in three.
+- A twinkle of the art's own particles (0.3 × energy; ultra and balanced only).
+
+Pulses and twinkle act on lit circuitry only, weighted by `smoothstep(0.03, 0.15, L)` of the art's own
+luminance. Every light term is 0 in the dwell.
+
+At motion envelope 0, the output is the exact art, pixel for pixel. Envelope 0 covers:
+- the dwell without an impulse;
+- the first frame;
+- the static tier;
+- reduced motion;
+- `?still=0`.
+
+This is unit-tested. In the captures, every frame drawn at rest is identical to the first one, with a
+maximum difference of 0.
 
 ### 3.2 States
 
@@ -127,24 +180,26 @@ to 22/255 during an alert burst, which broke rule I-3. Now the maximum there is 
 | alert | 1.1 | 1.1 | 1.1 | 0 | 1.1 |
 | error | 0.4 | 0.4 | 0.6 | −0.1 | 0.7 |
 
-Flow and core are speed multipliers. Energy scales the light field, streams and shimmer. Gain is added
-brightness, and glow multiplies the bloom and halo. The Orb looks the same in every state; only its movement,
-illumination and response intensity change.
+The columns:
+- Flow is the speed of the cycle's clock. A state changes how fast the cycle runs, never how far anything
+  moves.
+- Core brightens the core by 2 % per unit above 1.
+- Energy scales the breathing and the twinkle.
+- Gain is added brightness.
+- Glow multiplies the bloom and halo.
+
+The Orb looks the same in every state. Only its movement, illumination and response intensity change.
 
 ### 3.3 Impulses
 
-| Impulse | Light | Bloom boost | Rotation kick | Pulse front | Life |
+| Impulse | Light | Bloom boost | Structure | Pulse front | Life |
 |---|---|---|---|---|---|
-| wake | core +6 %, shell +4 % (attack 0.09 s, release 0.5 s) | 0.35 | 0.8 | 0.28, 0.12 s after the wake | 1.8 s |
-| burst | shell +6.6 %, core −4 % (0.1 s / 0.35 s), as the reference's phase D | 0.15 | 1.0 | 0.22 | 1.4 s |
+| wake | core +6 %, shell +4 % (attack 0.09 s, release 0.5 s) | 0.35 | a burst of strength 0.35, 0.12 s after the wake | 0.28, 0.12 s after the wake | 3.2 s |
+| burst | shell +6.6 %, core −4 %, as the reference's phase D | — | the burst of §3.1 | 0.22 | 3.08 s |
 | pulse | — | 0.25 × strength | — | 0.14 | 1.3 s |
 | dim | core −8 %, shell −5.6 % | — | — | — | 1.6 s |
 
-Bursts and wakes also speed the light flow for a moment. A burst of strength 1 runs the shell's light at about
-8 times its steady speed: 0.48 R/s at 0.9 R, measured from the captured shader parameters. The reference's
-burst (phase D) has a median of 0.23 R/s, with peaks of 1.0–1.2 R/s in one quadrant. Here the light runs at
-one speed all round the shell, so the peak lies between those two figures. The gain is one constant
-(`impulseFlow`, 7): 17 would bring the peak to the clip's 1.1 R/s.
+A burst's strength scales its turn and its growth, never its timing.
 
 ### 3.4 Light budget
 
@@ -152,29 +207,30 @@ The user's rule is: avoid bloom that destroys the fine circuitry. In numbers:
 
 - Unit tests (`motion.test.tsx`, "lights the circuitry within its budget"):
   - The wake lifts the core by at most 6.1 % and more than the shell, and the shell by at most 4.1 %.
-  - Its front is at most 0.28, its bloom at most 0.062, and its trails at most 0.15.
-  - The burst raises the shell by 6–6.7 % and dims the core by more than 3.5 %. Its bloom is at most 0.044 and
-    its front at most 0.22.
+  - Its front is at most 0.28 and its bloom at most 0.062.
+  - The burst raises the shell by 6–6.7 % and dims the core by more than 3.5 %. Its bloom is at most 0.044
+    and its front at most 0.22.
   - Neither impulse changes the wide halo.
 - Per frame (`motion_report.py`):
-  - The mean light of each of five rings (core to rim) is at most 1.20 × the art's.
-  - Nothing under the Orb exceeds 19/255.
-  - The silhouette IoU with the art is at least 0.97.
+  - The mean light of each of five rings (core to rim) is at most 1.20 × the art's. The measured maximum was
+    1.14.
+  - Nothing under the Orb exceeds 19/255. The measured value was 10 just below the art's silhouette at rest
+    (the art's own fringe) and 2 below the moving silhouette.
 - Bloom (`col += glow × (rest + 0.15 × pulse)`) is the faint part. Brightening comes from gain on the art's
   own pixels, which keeps the gaps between circuits dark.
 
-The single constants worth tuning are `streamAmp` (0.6, the stream intensity) and the bloom levels in
-`orbUniforms` (rest 0.03, wake boost 0.35, burst boost 0.15).
+Movement is never replaced by light. The M gates measure texture motion, which light alone cannot produce.
 
 ### 3.5 Identity checks
 
 | Rule | Check |
 |---|---|
-| Same picture on every path | WebGL2 → WebGL1 → `<img>`; exact art at envelope 0 (unit test; per-frame NCC 0.9998) |
-| Shape and silhouette | IoU ≥ 0.97 against the art in every captured frame (measured minimum 0.9779, during the wake) |
-| Rotation bounded | `MAX_ROTATION_DEG` 2.2, for every state and impulse (unit test) |
+| Same picture on every path | WebGL2 → WebGL1 → `<img>`; exact art at envelope 0 (unit test); frames drawn at rest identical to the first one (maximum difference 0) |
+| Shape and silhouette | IoU against the art ≥ 0.97 in still frames (measured 0.9997). In moving frames it must be at least the clip's own 0.80 against its first frame: measured 0.957 over the idle stroke and 0.855 at the burst's peak. |
+| Structure bounded | Only where the clip moves. The idle limb turn is −13.2° (the clip's −14.9°). The burst turns the outer ribs by at most 1.36 rad at its peak angle, without folding. |
 | Nothing underneath (I-3) | ≤ 19/255 below the Orb in every home frame, every state |
-| Reduced motion | the Orb is the exact art in every frame (NCC 1.0, measured) |
+| Reduced motion | the Orb is the exact art in every frame |
+| Return | each cycle and each burst ends on the exact art; nothing accumulates |
 
 ## 4. Interface motion
 
@@ -322,12 +378,15 @@ element's visibility for abrupt changes.
 
 ### 7.1 Quality tiers
 
-| Tier | Orb fps | Particles | Detail (streams, glints, trails) | Halo |
-|---|---|---|---|---|
-| ultra | 60 | 72 | yes | yes |
-| balanced | 30 | 40 | yes | yes |
-| low | 30 | 12 | no | no |
-| static | no loop | — | — | — |
+| Tier | Orb fps | Detail (Catmull-Rom sampling) | Burst smear taps | Warp solve reads | Twinkle, halo |
+|---|---|---|---|---|---|
+| ultra | 60 | yes | 5 | 4 | yes |
+| balanced | 30 | yes | 3 | 3 | yes |
+| low | 30 | no | none | 3 | no |
+| static | no loop | — | — | — | — |
+
+Every tier but static moves the same structure by the same distances. The lower tiers draw it with less
+detail. (Day 2's tiers set particle sprites and light streams instead; both are gone since Day 2.1.)
 
 - "Auto" starts at balanced on machines with 4 cores or fewer, or 4 GB of memory or less (the reference
   Chromebook), and at ultra otherwise.

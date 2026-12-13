@@ -45,6 +45,17 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 >
 > Rows changed by Day 2 are marked *Day 2*. Evidence:
 > [`verification/phase-c-day-2-motion.md`](verification/phase-c-day-2-motion.md).
+>
+> **Update (Phase C Day 2.1, 2026-12-11): motion fidelity refinement.**
+> - The Orb now moves its own structure, as the reference clip does. Six image-derived layers of the official
+>   art are moved by fields fitted to the clip's optical flow. The burst whips the outer ribs with 8.8 % uniform
+>   growth. Every cycle and burst ends on the exact art, and no geometry is generated.
+> - Gates M-1 and M-2 pass with the clip's own scripts; M-3 waits for the owner, and M-4 passes. Day 3 waits
+>   for the owner's review.
+> - Frontend tests: 132. Backend: unchanged except the registry text of `hud.orb_motion`.
+>
+> Rows changed by Day 2.1 are marked *Day 2.1*. Evidence:
+> [`verification/phase-c-day-2-1-motion-fidelity.md`](verification/phase-c-day-2-1-motion-fidelity.md).
 
 ## 1. Repository snapshot
 
@@ -176,7 +187,7 @@ or in `frontend/src/test/` for `.tsx`/`.ts` files.
 
 | Directive part | Requirement | State | Where it is planned |
 |---|---|---|---|
-| 3–5 | One Orb from the official art; no pedestal; reference motion | **Not implemented.** The renderer shows a different, procedural orb with a pedestal. *Day 1: the Orb and no pedestal are done; motion is Day 2.* *Day 2: the Orb moves by light through its fixed circuitry, at the clip's measured flow speeds; identity holds in every captured frame. M-1 and M-2 fail as defined, and M-3 (the owner's comparison) is pending.* | Orb spec; plan, Days 1–2 |
+| 3–5 | One Orb from the official art; no pedestal; reference motion | **Not implemented.** The renderer shows a different, procedural orb with a pedestal. *Day 1: the Orb and no pedestal are done; motion is Day 2.* *Day 2: the Orb moves by light through its fixed circuitry, at the clip's measured flow speeds; identity holds in every captured frame. M-1 and M-2 fail as defined, and M-3 (the owner's comparison) is pending.* *Day 2.1: the art's own layers move by the clip's measured motion and return to the exact art; M-1 and M-2 pass; M-3 is pending.* | Orb spec; plan, Days 1–2 |
 | 6 | Pixel-accurate interface with a comparison pipeline | Pipeline exists for the old references; new region spec not written. *Day 1: `compare_home.py`, `home_qa.sh` and `regions/home-idle.json`.* | Interface spec §5; Day 1 |
 | 7 | Home screen with only the Orb, clock and date on black | **Not implemented.** The current home is the full dashboard. *Day 1: done (V-1).* | Interface spec §1; Day 1 |
 | 8 | 16 workspaces, hidden by default | 13 screens exist (cyan). *Day 1.1: all 13 are restyled in the V.E.C.T.O.R. identity.* 8 workspaces have no UI; Smart Home and Productivity have no backend. *Day 2: the workspaces open on request (the wake sequence, typed commands) and close back to the home screen with reversible transitions.* | Interface spec §2; Days 2, 5, 6 |
