@@ -222,3 +222,36 @@ def test_a_repeat_mission_is_offered_the_verified_outcome_of_the_first(
     offered = second["memory_used"]
     assert [o["id"] for o in offered] == kept[:1], (kept, offered)
     assert first["id"] in offered[0]["missions"] and "earlier verified run" in offered[0]["why"]
+
+
+def test_a_stated_value_that_contradicts_the_standard_relation_is_caught_on_real_engines(
+    client: Any, auth: dict[str, str]
+) -> None:
+    """Real engines, no fixtures. 70.5 mm is buildable (the Reality Engine accepts it), but it
+    is not m(z1+z2)/2 = 70 mm for these unshifted gears: the Verification agent's gate stops the
+    solver run and everything after it. (75 mm is refused by the Reality Engine itself: its
+    contact ratio would be negative.)"""
+
+    def run(centre: str) -> dict[str, Any]:
+        objective = GEARS.replace("module 2 mm", f"module 2 mm, centre distance {centre} mm")
+        r = client.post("/api/v1/missions", headers=auth,
+                        json={"objective": objective, "template": TEAM, "research": False})  # fmt: skip
+        assert r.status_code == 201, r.text
+        client.post(f"/api/v1/missions/{r.json()['id']}/start", headers=auth)
+        return _wait(client, auth, r.json()["id"], {"completed", "completed_with_issues", "failed"})
+
+    m = run("70.5")
+    steps = {s["id"]: s for s in m["steps"]}
+    assert steps["S1"]["status"] == "completed", steps["S1"]
+    gate = {g["id"]: g for g in m["gate_results"]}["centre_1_2"]
+    assert gate["status"] == "failed" and gate["owner"] == "verification"
+    assert gate["observed"] == pytest.approx(70.5) and gate["expected"] == pytest.approx(70.0)
+    assert steps["S2"]["error"]["code"] == "verification_gate_failed"
+    assert steps["S4"]["error"]["root_cause"]["gate"] == "centre_1_2"
+    assert m["status"] == "failed" and not m["verification"]["objective_achieved"]
+    agents = {a["agent"]: a for a in m["outcome"]["agents"]}
+    assert agents["verification"]["gates_failed"] == 1
+
+    refused = run("75")  # the engine's own validation, reported as it happened
+    s1 = refused["steps"][0]
+    assert s1["status"] == "failed" and "contact ratio" in s1["error"]["message"]

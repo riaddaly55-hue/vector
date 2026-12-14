@@ -266,6 +266,22 @@ def _gear_team(text: str, *, research: bool) -> dict[str, Any]:
     cross: list[CrossCheck] = base["cross_checks"]
     n = len(base["interpretation"]["teeth"])
     s1, s2, s3 = steps
+    if not any(c.id.startswith("centre_") for c in cross):
+        # a stated centre distance is built as stated; the Verification agent still compares
+        # it with the standard relation for unshifted gears before the solver may run
+        cross += [
+            CrossCheck(
+                id=f"centre_{i}_{i + 1}",
+                description=f"modelled centre distance of gears {i} and {i + 1} equals the "
+                "standard m(z1+z2)/2 for unshifted gears (the stated value is checked, not "
+                "replaced)",
+                left=f"S1.data.analyses.{i - 1}.centre_distance_m",
+                right=f"S3.result.cases.0.values.a_{i}_{i + 1}",
+                scale=1000.0,
+                rel_tol=1e-9,
+            )
+            for i in range(1, n)
+        ]
     centre = [c.id for c in cross if c.id.startswith("centre_")]
     s2.arguments = {**s2.arguments, "steps": 21}
     s2.depends_on = ["S1", "S3"] if centre else ["S1"]
