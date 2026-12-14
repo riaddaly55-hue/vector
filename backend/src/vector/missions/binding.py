@@ -316,6 +316,44 @@ def derived_scale(
     return f, f"{lu} -> {ru}"
 
 
+def resolve_output(
+    ref: str, steps: Mapping[str, str], formulas: Mapping[str, Sequence[str]]
+) -> tuple[str | None, str]:
+    """Check a cross-check side ``<step>.<path>`` against what that step's tool declares.
+
+    Returns (resolved, message). A path that matches a declared output is kept; a path that
+    ends with exactly one declared output (missing a prefix such as ``data.``) is completed and
+    the message says so; anything else is rejected with the outputs the tool does declare.
+    Tools without a contract are not checked here (their output schema is not documented)."""
+    sid, _, path = ref.partition(".")
+    tool = steps.get(sid, "")
+    c = CONTRACTS.get(tool)
+    if c is None or not path:
+        return ref, ""
+    if c.formulas:
+        names = list(formulas.get(sid, ()))
+        tail = path.rsplit(".", 1)[-1]
+        if path == f"result.cases.0.values.{tail}" and tail in names:
+            return ref, ""
+        return None, (
+            f"{ref}: {sid} defines the formulas {', '.join(names) or 'none'}; "
+            f"write {sid}.<formula name>"
+        )
+    pats = [(p, _pattern(p)) for p in c.outputs]
+    if any(rx.match(path) for _, rx in pats):
+        return ref, ""
+    full = None
+    for cand in ("data." + path, "data.outputs." + path.removeprefix("outputs."), "result." + path):
+        if any(rx.match(cand) for _, rx in pats):
+            full = cand
+            break
+    if full is not None:
+        return f"{sid}.{full}", f"{ref} completed to {sid}.{full}"
+    return None, (
+        f"{ref}: {tool} ({sid}) has no such output; its outputs are " + ", ".join(c.outputs)
+    )
+
+
 def slot_help(contract: OutputContract) -> str:
     parts = []
     for s in contract.slots:

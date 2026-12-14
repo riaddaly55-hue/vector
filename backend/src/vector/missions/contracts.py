@@ -50,6 +50,7 @@ class OutputContract:
     formulas: bool = False  # takes model-written formulas over stated values (no numbers)
     fixed: dict[str, Any] = field(default_factory=dict)  # constant non-physical arguments
     summary: str = ""  # what the tool does, for planners (overrides the registry's first sentence)
+    convention: str = ""  # sign or unit conventions of the outputs, shown on bindable cards
 
     @property
     def bindable(self) -> bool:
@@ -143,6 +144,8 @@ CONTRACTS: dict[str, OutputContract] = {
             ),
         ),
         units={"data.outputs.joint_speeds_rpm.j_shaft_{n}": "rpm"},
+        convention="speeds are signed: each external mesh reverses the direction, so shaft 2 "
+        "of a gear pair turns at a negative speed when the driver's is positive",
         note='Arguments: {"scene_id": {"$ref": "S1.scene_id"}}. Speeds are signed: each '
         "external mesh reverses the direction, so shaft 2 of a pair turns negative.",
     ),

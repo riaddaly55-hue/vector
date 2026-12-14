@@ -43,6 +43,7 @@ from vector.missions.binding import (
     derived_scale,
     expand_formula_ref,
     ident,
+    resolve_output,
     slot_help,
     stated_names,
 )
@@ -183,7 +184,7 @@ def build_cards(
                 user_only=user_only,
                 args=compact_schema(ins),
                 outputs=outputs,
-                note=(c.note if c and not c.bindable else ""),
+                note=(c.note if c and not c.bindable else (c.convention if c else "")),
                 checkable=c is not None,
                 inputs=_inputs_text(c) if c and c.bindable else "",
             )
@@ -734,6 +735,12 @@ def mission_from_plan(
                     else f"{sid}: arguments must be an object"
                 )
                 args = {}
+            if contract is not None and contract.formulas:  # names defined in raw arguments
+                formula_units[sid] = {
+                    str(d.get("name")): ""
+                    for d in args.get("definitions") or []
+                    if isinstance(d, dict) and d.get("name")
+                }
         step_tools[sid] = tid
         # references written as strings "S1.scene_id" -> {"$ref": ...} is NOT guessed: say so
         settings = settings_for(tid)
@@ -785,6 +792,18 @@ def mission_from_plan(
         if bad:
             errors.append(f"cross_check {j}: {bad} must be '<step id>.<output path>' of a step")
             continue
+        names = {k: list(v) for k, v in formula_units.items()}
+        sides = []
+        for x in (left, right):
+            got, msg = resolve_output(x, step_tools, names)
+            if got is None:
+                errors.append(f"cross_check {j}: {msg}")
+            elif msg:
+                notes.append(f"cross_check {j}: {msg}")
+            sides.append(got)
+        if None in sides:
+            continue
+        left, right = str(sides[0]), str(sides[1])
         derived, why = derived_scale(left, right, step_tools, formula_units)
         scale = c.get("scale", 1.0)
         if derived is not None:

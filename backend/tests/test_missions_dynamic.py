@@ -252,7 +252,8 @@ def test_a_number_the_model_computed_is_rejected_and_repaired() -> None:
         (_step(1, id="S7"), "id must be S2"),
         (_step(0, arguments={"request": {"module_mm": 2}}), "request.teeth: field required"),
         (_with(cross_checks=[{"id": "x", "left": "S9.a", "right": "S3.b"}]), "must be '<step id>"),
-        (_with(cross_checks=[{"id": "x", "left": "S1.a", "right": "S3.b", "scale": 0}]),
+        (_with(cross_checks=[{"id": "x", "left": "S1.data.analyses.0.centre_distance_m",
+                              "right": "S3.result.cases.0.values.a_1_2", "scale": 0}]),
          "non-zero"),
         (_with(steps=[]), "no steps"),
     ],
@@ -691,3 +692,27 @@ def test_plan_schema_requires_the_body_each_tool_kind_needs() -> None:
     by_body = {v["required"][-1]: v["properties"]["tool_id"]["enum"] for v in variants}
     assert by_body["formulas"] == ["science.evaluate_model"]
     assert set(by_body["inputs"]) == {"reality.create", "reality.simulate"}
+
+
+def test_cross_check_paths_must_name_declared_outputs() -> None:
+    # the cross-checks real-model run 10 wrote: a missing "data." prefix is completed (noted);
+    # a quantity read from the wrong step and a "formulas.0.name" side are rejected
+    plan = _sketch()
+    plan["cross_checks"] = [
+        {"id": "c1", "description": "speed", "left": "S2.outputs.joint_speeds_rpm.j_shaft_2",
+         "right": "S3.formulas.0.name"},
+        {"id": "c2", "description": "centre",
+         "left": "S2.outputs.data.analyses.0.centre_distance_m", "right": "S3.a_mm"},
+    ]  # fmt: skip
+    with pytest.raises(MissionError) as exc:
+        _plan(ScriptedModel(UNDERSTANDING, plan, plan, plan))
+    errs = exc.value.detail["errors"]
+    assert any("S3 defines the formulas n_out, a_mm" in e for e in errs), errs
+    assert any("reality.simulate (S2) has no such output" in e for e in errs), errs
+    fixed = _sketch()
+    fixed["cross_checks"][0]["left"] = "S2.outputs.joint_speeds_rpm.j_shaft_2"
+    m = _plan(ScriptedModel(UNDERSTANDING, fixed))
+    assert m.cross_checks[0].left == "S2.data.outputs.joint_speeds_rpm.j_shaft_2"
+    assert any("completed to" in n for n in m.planning["notes"])
+    card = {c.id: c for c in build_cards(TOOLS, AGENT_TOOLS)}["reality.simulate"]
+    assert "signed" in card.render()  # the sign convention is shown on the bindable card
