@@ -198,6 +198,13 @@ describe("missions workspace", () => {
     expect(screen.getByTestId("mission-outcome-none").textContent).toContain("no_model");
   });
 
+  it("renders a templated mission whose planning record is empty", async () => {
+    api.get.mockResolvedValue(mission({ origin: "template", planning: {} as Mission["planning"], status: "completed" }));
+    ui();
+    await screen.findByTestId("step-S1");
+    expect(screen.queryByTestId("model-calls")).toBeNull();
+  });
+
   it("starts the specialist team template when asked", async () => {
     api.get.mockResolvedValue(mission());
     api.create.mockResolvedValue(mission({ id: "msn_2" }));

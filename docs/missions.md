@@ -130,6 +130,46 @@ gateway with `openai_compat_base_url=http://127.0.0.1:8088/v1`, `openai_compat_i
 model declared in `<data_dir>/models.local.yaml`. `scripts/e2e/chat_stack.py --mode local` does all of
 this for tests.
 
+## Collaboration between specialist agents (Wave 1)
+
+The Mission Engine itself is the collaboration engine; there is no separate orchestrator. The
+mission document (`mission.v0`) gained additive, optional fields. A mission that does not use
+them keeps its definition digest.
+
+| Mechanism | Where | What it does |
+|---|---|---|
+| Task graph | `Step.depends_on` | Steps whose dependencies are complete run together (`asyncio.gather`); the others wait. |
+| Structured handoffs | `Mission.handoffs` | Every `$ref` a step consumes is recorded: producer step and agent, consumer step and agent, path, kind, size, preview. Each value is validated before the consumer's tool is called: it must be present, finite and non-empty. An invalid handoff fails the consumer (`handoff_invalid`) and the tool is never submitted. |
+| Agent output contracts | tool output models + `Step.checks` | Each step's output must pass its acceptance checks; a `check_failed` step hands nothing on. |
+| Verification gates | `Step.gates`, `CrossCheck.owner`, `Mission.gate_results` | A gate is a cross-check that must pass before the steps naming it may run. It is owned by an agent (verification by default) and evaluated mid-mission, once. A failed gate skips the step (`verification_gate_failed`). Gates are validated before the mission runs: they must compare steps the gated step depends on. |
+| Failure and refusal propagation | `Step.error.root_cause` | A skipped step names the upstream step or gate that actually failed, followed through chains of skips. |
+| Bounded retries | `RETRYABLE`, `MAX_ATTEMPTS = 3` | Only transient tool failures are retried; everything else is reported as it happened. |
+| Coordinator consolidation | `api/missions.py::_conclude` | Runs after every finished mission (templated or planned). It produces grounding-checked text when a model answers, plus the per-agent record. |
+| Per-agent record | `agents/mission_work.py` → `outcome.agents` | Per agent: steps assigned, completed, failed and refused; checks; cross-checks; handoffs sent, received and invalid; gates; tool time; attempts. Derived from recorded results only. |
+| Shared knowledge | `Mission.memory_used` | Verified outcomes of earlier runs of the same mission (same stated values and objective) are offered with their memory and mission ids. Context only: nothing in the plan comes from them. |
+
+### `gear_train_team`
+
+```
+S1 user          reality.create          build the stated geometry ─┐
+S3 mathematics   science.evaluate_model  ratio, speed, centre      ─┤ in parallel
+   verification  gate centre_1_2         modelled distance = m(z1+z2)/2
+S2 engineering   reality.simulate        only after the gate (21 samples)
+S4 data_analysis science.statistics      regression of the handed-off angle series
+   verification  output_speed, trajectory_speed (+ gates for S5)
+S5 research      web.search_scholarly    optional, gated, Guardian approval
+   coordinator   consolidation           model text (if a model answers) + agent record
+```
+
+The data analysis agent's slope (rad/s → rpm) is a third, independent estimate of the output
+speed, taken from the solver's sampled trajectory rather than its speed field.
+
+A stated centre distance is built as stated, then the gate compares it with m(z1+z2)/2:
+- 70.5 mm for 20/50 teeth, module 2: the Reality Engine builds it, and the gate stops the solver.
+- 75 mm: the Reality Engine refuses it itself (negative contact ratio).
+
+Guardian is unchanged: every step runs as its owning agent through the tool service; the Coordinator's model call waits for the owner's per-call approval; no autonomy was added.
+
 ## Limits (v0)
 - Without the optional scientific extras, S3 reports `computed` rather than `numerically_verified`. The
   gear mission then ends `completed_with_issues`, by design.

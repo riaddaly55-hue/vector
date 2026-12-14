@@ -50,7 +50,8 @@ const fmt = (v: unknown): string => {
 };
 
 function Calls({ trace, label }: { trace: PlanTrace; label: string }) {
-  if (!trace.calls.length) return null;
+  // a templated mission carries an empty planning record ({}): no model calls to show
+  if (!trace?.calls?.length) return null;
   return (
     <div className="vx-ms-calls" data-testid="model-calls">
       <h4>{label}</h4>

@@ -39,6 +39,8 @@ and Core launch. These use a scripted model and are **not** real-model evidence.
 | plan14 | unseen objective (conveyor, 960 rpm, 16/64 teeth, module 3 mm) | Understand 59 s (718→282), plan 124 s + 2 repairs. First attempt: one value bound to the wrong input (rpm as teeth, rejected by the unit check) and formulas using an undeclared name. After one repair those were fixed. **Failure** caused by a binder defect: long value names (`number_of_teeth_of_the_pinion`) exceeded the evaluator's 24-character variable names. Fixed: names are capped at 24 characters and kept distinct. |
 | plan15 | unseen conveyor objective again, after the name cap; sampled decoding | Understand 50 s (718→287), plan 136 s (1133→724) + 2 repairs ~150 s (~720 output tokens each). **Failure.** The tools were right. Errors: a formula wrote `driver_rpm` (the build tool's input name) instead of the stated `motor_speed` that the same plan had bound to that input; a cross-check compared a speed with a dimensionless "direction" formula (refused by the unit check). The repairs repeated the same errors. Cause: **input binding**. The model mixes the tool's input names with the objective's value names. |
 | plan16 | repeat of the gear objective; sampled decoding | **Failure.** A `unit_convert` input was given another step's output path (`S4.result.cases.0.values.centre_distance`) where a stated value name belongs. Cause: **input binding**. The decoding schema let any string through where only a stated name can bind. |
+| plan17 | conveyor objective; schema-limited inputs + input-name rewrite + fixed sampling | Understand 52 s (718→296), plan 147 s (1122→765) + 2 repairs ~150 s (~750 out). **Failure.** The rewrite applied where it could (a formula's `module_mm` → the stated `module`, recorded), and the schema produced no path inputs. Remaining errors: `driver_rpm` was used in a formula but never bound in S1 (so there was nothing to rewrite to), and a formula used `shaft_distance`, a name defined in another formula step. Fixed sampling made all three replies identical. |
+| plan18 | gear objective; same corrections | Understand 46 s (709→257), plan 151 s (1113→766) + 2 repairs 240 s and 207 s. **Failure on one error:** `output_speed` was defined in two formula steps, so the cross-check could not pick one. All three replies were identical. |
 
 Observed generation speed: ~6.5–8.8 tok/s idle, ~3–4 tok/s under CPU load.
 
@@ -70,6 +72,26 @@ Verdict: **Run 8 failed.** After it, unrestricted planning attempts stopped. Eac
 | Binder defects (mine) | run 13: `unit_convert` had no slots; run 14: value names longer than the evaluator's 24 characters | fixed, with tests |
 
 Validation and Guardian were not weakened by any of these: every argument is still checked against the tool's input model, every cross-check against declared outputs, and every model and tool call goes through Guardian.
+
+## End of the bounded validation (runs 15–18)
+
+Per the owner's instruction, unrestricted Qwen3-4B planning attempts have stopped. After runs 9–18:
+
+- **Fixed and no longer seen:**
+  - tool selection;
+  - invented numbers;
+  - schema-invalid arguments for tools with contracts;
+  - output-path wiring;
+  - value inputs that are not stated names.
+- **Still failing, in every run:** consistency of names across the plan (a value used without being bound, a formula referencing a name from another step, a name defined twice). That is cross-step reasoning, which this 4B model does not do reliably at temperature 0.
+- **Why repairs did not help:** with fixed sampling, a repair that receives the same errors returns the same plan.
+
+The next corrections supported by this evidence, neither implemented:
+
+1. Merge all formulas into one calculation step that the binder assembles. The model would then list only `name = expression` lines, removing the cross-step and duplicate-name classes.
+2. A stronger planning model, which needs the owner's approval (paid/hosted).
+
+**Real-model success so far:** run 12 planned and executed end to end; runs 10 and 12 produced valid plans. Run 12 is not reproducible under sampled decoding.
 
 ## Honest limits (so far)
 
