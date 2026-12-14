@@ -453,7 +453,8 @@ by a second, independent method when the objective asks for checking. Return JSO
 COORDINATOR_SYSTEM = """You are the Coordinator agent of V.E.C.T.O.R. Write the consolidated
 outcome of a finished mission for the user in at most 6 sentences of plain text. Use ONLY the
 facts given: quote numbers exactly as given, say which results were cross-checked, and state
-failures, refusals and open issues plainly. Do not add new numbers or claims."""
+failures, refusals and open issues plainly; never call a failed check minor (a sign difference
+means opposite directions). Do not add new numbers or claims."""
 
 
 def _memory_block(memories: Sequence[Mapping[str, Any]]) -> str:
