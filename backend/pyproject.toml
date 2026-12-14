@@ -38,6 +38,14 @@ voice = [
     "faster-whisper>=1.1,<1.3",
     "av>=11,<19",
 ]
+# Secrets vault (Guardian): provider keys encrypted at rest with AES-256-GCM; the master key lives
+# in the operating system keyring (Secret Service, macOS Keychain, Windows Credential Locker),
+# never on disk next to the vault. About 15 MB installed.
+#   uv sync --extra vault
+vault = [
+    "cryptography>=44,<52",
+    "keyring>=25,<26",
+]
 
 [project.scripts]
 vector = "vector.cli:main"

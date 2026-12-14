@@ -438,9 +438,11 @@ capabilities:
 - id: guardian.secrets
   name: Encrypted secrets vault
   phase: 14
-  maturity: M1
-  notes: Vault not started. Interim - provider keys only from env/.env as SecretStr, never
-    from profile files, scrubbed from errors and logs, never returned by the API.
+  maturity: M2
+  notes: AES-256-GCM vault file with the master key in the OS keyring (ADR-0030), optional
+    vault extra; environment keys take precedence; owner-only audited REST and CLI; locked
+    rather than re-keyed when the key is missing. Tested with an in-memory keyring only; no
+    real OS keyring verified yet.
 - id: guardian.sandbox
   name: Code execution sandbox
   phase: 14

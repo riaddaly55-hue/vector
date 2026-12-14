@@ -53,14 +53,14 @@ jobs:
         with:
           enable-cache: true
       - name: Install (with sympy, numpy, scipy, pint)
-        run: uv sync --python 3.12 --locked --extra scientific
+        run: uv sync --python 3.12 --locked --extra scientific --extra vault
       - name: Type check
         run: uv run mypy
       - name: Scientific, simulation, engineering and mission tests (real isolated worker)
         run: >-
           uv run pytest tests/test_scientific.py tests/test_scientific_ops.py tests/test_simulation.py
           tests/test_engineering.py tests/test_missions.py tests/test_missions_team.py
-          tests/test_missions_restart.py -v
+          tests/test_missions_restart.py tests/test_vault.py -v
       - name: "Coverage A: operation logic, measured in process"
         run: >-
           uv run pytest -q tests/test_scientific_ops.py tests/test_simulation.py -k "in_process or handle_ or interpret"

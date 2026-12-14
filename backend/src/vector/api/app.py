@@ -43,6 +43,7 @@ from vector.api import routing as routing_routes
 from vector.api import science as science_routes
 from vector.api import simulations as simulation_routes
 from vector.api import tools as tool_routes
+from vector.api import vault as vault_routes
 from vector.api import voice as voice_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
@@ -58,6 +59,7 @@ from vector.guardian import (
     PermissionDenied,
 )
 from vector.guardian.models import CAPABILITIES
+from vector.guardian.vault import VAULT_FILENAME, SecretsVault
 from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
 from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
@@ -129,6 +131,8 @@ class AppContext:
     research: ResearchEngine
     voice: VoiceService
     missions: Any = None  # MissionService, created on first use (vector.api.missions)
+    vault: Any = None  # SecretsVault (vector.guardian.vault)
+    vault_loaded: tuple[str, ...] = ()  # names this process took from the vault
 
     def close(self) -> None:
         self.voice.close()  # loads nothing; releases models a voice session loaded
@@ -339,6 +343,12 @@ def _sync_memory_index(memory: MemoryService) -> None:
 
 def build_context(settings: Settings) -> AppContext:
     settings.ensure_directories()
+    # Secrets vault: keys the environment did not set are read from the encrypted vault (master
+    # key in the OS keyring). The environment always wins; values are never logged.
+    vault = SecretsVault(settings.data_dir / VAULT_FILENAME)
+    settings, from_vault = vault.apply(settings)
+    if from_vault:
+        log.info("secrets from the vault: %s", ", ".join(from_vault))
     bus = EventBus()
     audit = AuditLog(settings.data_dir / "audit.db")
     guardian = Guardian(
@@ -441,6 +451,8 @@ def build_context(settings: Settings) -> AppContext:
         tools=tools,
         research=research,
         voice=VoiceService(VoiceConfig.from_settings(settings)),  # no model loads here
+        vault=vault,
+        vault_loaded=tuple(from_vault),
     )
     # explicit "mission: ..." requests: steps run as agents through the tool service
     core.missions = mission_routes.CoreMissionPort(lambda: mission_routes.service(ctx))
@@ -609,6 +621,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(reasoning_routes.build_router(API, [Depends(require_token)]))
     app.include_router(plan_routes.build_router(API, [Depends(require_token)]))
     app.include_router(memory_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(vault_routes.build_router(API, [Depends(require_token)]))
     app.include_router(agent_routes.build_router(API, [Depends(require_token)]))
     app.include_router(tool_routes.build_router(API, [Depends(require_token)]))
     app.include_router(science_routes.build_router(API, [Depends(require_token)]))

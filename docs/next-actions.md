@@ -21,7 +21,8 @@ not here. The mapping from the final vision to the catalog is in
    pgvector adapter for the cloud profile (same port).
 2. `core.context.results` follow-up: engines that do not yet record their results in memory
    (simulation, scientific computations, concepts, reasoning) and full-record retrieval on demand.
-3. `guardian.policy.secrets`: blocked on owner decision 5 (vault master key and dependency).
+3. Secrets vault follow-up: verify on a machine with a real OS keyring (`vector secrets set`,
+   restart, provider uses the key); key rotation.
 4. `platform.db.queue`: durable job queue for long mission steps (SQLite first; Redis/Celery only if
    measured need).
 5. Memory workspace (temporary functional UI): inspect, correct, delete, export.
@@ -41,9 +42,6 @@ not here. The mapping from the final vision to the catalog is in
 3. Whether approved-but-unused approvals should keep surviving a restart (today they are reloaded and
    stay usable until their original deadline).
 4. Approval storage: keep in `audit.db` or move to `vector.db`.
-5. Secrets vault (`guardian.policy.secrets`): it needs a new crypto dependency (`cryptography` is
-   not installed) and a choice of master key: the OS keyring, a passphrase asked at start-up, or a
-   key file with owner-only permissions. Today provider keys come only from env/.env as SecretStr.
 
 ## Deferred by owner
 

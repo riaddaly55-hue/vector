@@ -55,6 +55,45 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return run_doctor(_settings(args), as_json=args.json)
 
 
+def cmd_secrets(args: argparse.Namespace) -> int:
+    """Store, list or delete secrets in the encrypted vault (master key in the OS keyring).
+    Values are read without echo and never printed; every change is audited by name only."""
+    import getpass
+    import json
+
+    from vector.guardian.audit import AuditLog
+    from vector.guardian.vault import VAULT_FILENAME, SecretsVault, VaultError
+
+    settings = _settings(args)
+    vault = SecretsVault(settings.data_dir / VAULT_FILENAME)
+    if args.secrets_command == "status":
+        print(json.dumps(vault.status(), indent=2))
+        return 0
+    action = f"vault.{args.secrets_command}"
+    outcome, detail, code = "ok", {"name": args.name, "via": "cli"}, 0
+    try:
+        if args.secrets_command == "set":
+            value = sys.stdin.readline() if args.stdin else getpass.getpass(f"{args.name}: ")
+            vault.set(args.name, value)
+            print(f"stored {args.name}; restart the gateway to use it")
+        elif vault.delete(args.name):
+            print(f"deleted {args.name}; restart the gateway to stop using it")
+        else:
+            print(f"{args.name} is not stored", file=sys.stderr)
+            outcome, code = "refused", 1
+            detail["code"] = "not_found"
+    except VaultError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        outcome, code = "refused", 1
+        detail["code"] = exc.code
+    audit = AuditLog(settings.data_dir / "audit.db")
+    try:
+        audit.append("user:owner", action, outcome, detail)
+    finally:
+        audit.close()
+    return code
+
+
 def cmd_db(args: argparse.Namespace) -> int:
     import json
     from pathlib import Path
@@ -165,6 +204,15 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("file")
     restore.add_argument("--yes", action="store_true", help="confirm the restore")
     db.set_defaults(func=cmd_db)
+    sec = sub.add_parser("secrets", help="encrypted secrets vault (master key in the OS keyring)")
+    sec_sub = sec.add_subparsers(dest="secrets_command", required=True)
+    sec_sub.add_parser("status", help="vault availability and stored names (never values)")
+    sec_set = sec_sub.add_parser("set", help="store a secret (prompted without echo)")
+    sec_set.add_argument("name")
+    sec_set.add_argument("--stdin", action="store_true", help="read the value from stdin")
+    sec_del = sec_sub.add_parser("delete", help="delete a stored secret")
+    sec_del.add_argument("name")
+    sec.set_defaults(func=cmd_secrets)
     sub.add_parser("token-path", help="print where the API token is stored").set_defaults(
         func=cmd_token_path
     )

@@ -8,7 +8,7 @@ Columns: **W** weight 1-5 · **M** maturity M0-M4 · **I** integration · **V** 
 · **P** performance · **S** security · **D** demonstration (each 0-4, n/a when not
 applicable) · **Sched** now / next / later / deferred.
 
-233 requirements: 38 × M0, 48 × M1, 78 × M2, 69 × M3, 0 × M4.
+233 requirements: 38 × M0, 47 × M1, 79 × M2, 69 × M3, 0 × M4.
 
 ## A. Unified intelligence and routing
 
@@ -231,7 +231,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `guardian.policy.agents` | Agent permissions; no agent privilege escalation | sup §24, §38 | 5 | M3 | 3 | 2 | n/a | 2 | 1 | now | Agents never execute today, so escalation is untested under execution |
 | `guardian.policy.smarthome` | Smart-home action permissions | sup §24 | 3 | M0 | 0 | 0 | n/a | 0 | 0 | later | — |
 | `guardian.policy.taint` | Untrusted-content taint propagation | registry | 4 | M2 | 3 | 2 | n/a | 2 | 1 | next | — |
-| `guardian.policy.secrets` | Encrypted secrets vault | registry; sup §38 | 4 | M1 | 0 | 0 | n/a | 1 | 0 | now | Needed before any real provider key |
+| `guardian.policy.secrets` | Encrypted secrets vault | registry; sup §38 | 4 | M2 | 3 | 2 | n/a | 3 | 3 | now | Tested with an in-memory keyring only; not yet verified against a real OS keyring (none in this container); changes need a restart; no key rotation |
 | `guardian.policy.sandbox` | Code-execution sandbox | registry; sup §24 | 4 | M1 | 0 | 0 | n/a | 1 | 0 | next | — |
 | `guardian.policy.shared` | One security layer shared by all engines | sup §24 | 5 | M3 | 3 | 2 | n/a | 3 | 1 | later | — |
 | `evolution.engine.evaluate` | Capability evaluation, performance analysis, weakness identification | v1 §16; sup §25 | 3 | M1 | 0 | 0 | 0 | 1 | 0 | next | — |
