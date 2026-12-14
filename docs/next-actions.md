@@ -19,7 +19,8 @@ not here. The mapping from the final vision to the catalog is in
 
 1. Semantic memory follow-ups: a larger bilingual evaluation set; Arabic-to-English recall; a
    pgvector adapter for the cloud profile (same port).
-2. `core.context.results`: feed verified mission and tool results into Core context with provenance.
+2. `core.context.results` follow-up: engines that do not yet record their results in memory
+   (simulation, scientific computations, concepts, reasoning) and full-record retrieval on demand.
 3. `guardian.policy.secrets`: secret detection on tool inputs and outputs before they are stored.
 4. `platform.db.queue`: durable job queue for long mission steps (SQLite first; Redis/Celery only if
    measured need).

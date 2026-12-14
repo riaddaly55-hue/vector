@@ -47,6 +47,21 @@ class ContextOverflow(Exception):
     pass
 
 
+def origin(m: Retrieved) -> str:
+    """When the memory was recorded and, for an engine result, which run recorded it (ids from
+    provenance, never from model text), so a later answer can cite it or call it outdated."""
+    out = f"; recorded {m.updated_at.date().isoformat()}"
+    refs = (m.record.get("provenance") or {}).get("references") or {}
+    if isinstance(refs, dict) and refs:
+        parts = []
+        shown = [(k, v) for k, v in sorted(refs.items()) if not k.endswith("_key")]  # hashes
+        for k, v in shown[:3]:
+            vals = v if isinstance(v, list) else [v]
+            parts.append(f"{k} {', '.join(str(x)[:40] for x in vals[-2:])}")
+        out += "; from " + "; ".join(parts)
+    return out
+
+
 def token_bound(text: str) -> int:
     """Upper bound on tokens for ``text`` (same rule the router uses for cost holds)."""
     return len(text.encode()) + MESSAGE_OVERHEAD_TOKENS
@@ -142,7 +157,8 @@ class ContextManager:
                 conversation_id=conv_id,
                 limit=MAX_MEMORY_ITEMS,
             )
-            g.memory_status = "lexical and metadata retrieval (no embedding model configured)"
+            semantic = self.memory.capabilities()["retrieval"]["semantic_vector"]
+            g.memory_status = f"lexical and metadata retrieval; semantic: {semantic}"
         return g
 
     def select_memories(self, g: Gathered, allowed_privacy: str) -> None:
@@ -211,7 +227,11 @@ class ContextManager:
                 "system_configuration": ["current date (UTC)", "capability limits"],
                 "memory": {
                     "status": g.memory_status,
-                    "semantic_vector_search": "unavailable: no embedding model is configured",
+                    "semantic_vector_search": (
+                        self.memory.capabilities()["retrieval"]["semantic_vector"]
+                        if self.memory is not None
+                        else "unavailable: memory is not configured"
+                    ),
                     "included": [
                         {
                             "id": m.id,
@@ -366,7 +386,7 @@ def system_prompt(u: Understanding, g: Gathered, now: datetime) -> str:
                 if m.conflicted
                 else ""
             )
-            lines.append(f"- [{m.category}/{m.kind}; {label}{flag}] {m.content}")
+            lines.append(f"- [{m.category}/{m.kind}; {label}{origin(m)}{flag}] {m.content}")
         lines.append("</memory>")
     if g.visual:
         lines += [

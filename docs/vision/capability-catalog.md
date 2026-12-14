@@ -8,7 +8,7 @@ Columns: **W** weight 1-5 · **M** maturity M0-M4 · **I** integration · **V** 
 · **P** performance · **S** security · **D** demonstration (each 0-4, n/a when not
 applicable) · **Sched** now / next / later / deferred.
 
-233 requirements: 38 × M0, 49 × M1, 77 × M2, 69 × M3, 0 × M4.
+233 requirements: 38 × M0, 48 × M1, 78 × M2, 69 × M3, 0 × M4.
 
 ## A. Unified intelligence and routing
 
@@ -21,9 +21,9 @@ applicable) · **Sched** now / next / later / deferred.
 | `core.understand.missing` | Missing-information detection and clarification requests | v1 §4.1; sup §4 | 4 | M3 | 3 | 2 | 0 | n/a | 2 | next | Generic and per-engine; not driven by a model |
 | `core.understand.spec` | Structured task specification handed to engines | sup §4 | 4 | M2 | 2 | 2 | 0 | n/a | 1 | now | Each engine has its own spec; no shared task-spec contract |
 | `core.context.conversation` | Conversation and short-term context | v1 §4.2; sup §4 | 4 | M3 | 3 | 2 | 1 | 2 | 2 | next | — |
-| `core.context.memory` | Long-term and project memory retrieval into context | v1 §4.2; sup §4 | 5 | M2 | 3 | 2 | 0 | 2 | 1 | now | Lexical retrieval only; no semantic index |
+| `core.context.memory` | Long-term and project memory retrieval into context | v1 §4.2; sup §4 | 5 | M2 | 3 | 2 | 0 | 2 | 1 | now | Lexical plus optional local semantic retrieval (ADR-0029); small evaluation set; no knowledge-graph context |
 | `core.context.documents` | Document context | v1 §4.2; sup §4 | 3 | M2 | 2 | 2 | 0 | 2 | 1 | next | User-supplied text and tool outputs; no document store retrieved by Core |
-| `core.context.results` | Relevant previous task results in context | v1 §4.2; sup §4 | 4 | M1 | 1 | 0 | 0 | n/a | 0 | now | Engine records exist but Core does not retrieve them |
+| `core.context.results` | Relevant previous task results in context | v1 §4.2; sup §4 | 4 | M2 | 3 | 2 | 0 | 2 | 2 | now | Mission, engineering, research and task outcomes reach context as episodic system records labelled with their run id and date (provenance, not model text); retrieval is by relevance only, results are summaries rather than full engine records, and not every engine records its results |
 | `core.context.visual` | Visual context from perception | sup §4 | 3 | M2 | 3 | 3 | 1 | 2 | 3 | next | Mock model only |
 | `core.context.voice` | Voice-session context | sup §4 | 2 | M2 | 3 | 2 | 1 | 2 | 2 | later | Spoken turns enter the same conversation; no speaker or prosody context |
 | `core.context.graph` | Knowledge-graph context | sup §4 | 3 | M0 | 0 | 0 | 0 | n/a | 0 | next | No knowledge graph exists |

@@ -22,14 +22,14 @@ motion, final interface refinement). *Full vision* includes them.
 
 | Scope | Reqs | Implementation | Integration | Verification | Production readiness | Coverage M≥1 | Coverage M≥2 | Coverage M≥3 |
 |---|---|---|---|---|---|---|---|---|
-| In scope | 228 | 47.7% | 47.6% | 42.1% | 10.6% | 87.7% | 68.9% | 34.3% |
-| Full vision | 233 | 47.6% | 47.6% | 42.0% | 10.6% | 87.7% | 68.9% | 33.9% |
+| In scope | 228 | 47.8% | 47.9% | 42.3% | 10.6% | 87.7% | 69.4% | 34.3% |
+| Full vision | 233 | 47.7% | 47.9% | 42.3% | 10.6% | 87.7% | 69.4% | 33.9% |
 
 ## By workstream (in scope)
 
 | Workstream | Reqs | Implementation | Integration | Verification | Readiness | Coverage M≥2 |
 |---|---|---|---|---|---|---|
-| A. Unified intelligence and routing | 41 | 54.7% | 64.4% | 51.7% | 7.1% | 89.4% |
+| A. Unified intelligence and routing | 41 | 55.3% | 65.7% | 53.0% | 7.1% | 91.9% |
 | B. Memory, knowledge and agents | 22 | 53.0% | 56.5% | 50.3% | 7.3% | 83.9% |
 | C. Research, scientific computing and discovery | 33 | 52.0% | 44.3% | 42.8% | 6.3% | 75.7% |
 | D. Engineering, reality and simulation | 40 | 36.5% | 33.3% | 32.3% | 5.8% | 47.4% |
@@ -42,8 +42,8 @@ motion, final interface refinement). *Full vision* includes them.
 | Maturity | Requirements | Weight |
 |---|---|---|
 | M0 | 38 | 99 |
-| M1 | 49 | 151 |
-| M2 | 77 | 281 |
+| M1 | 48 | 147 |
+| M2 | 78 | 285 |
 | M3 | 69 | 272 |
 | M4 | 0 | 0 |
 
@@ -111,9 +111,9 @@ every direct dependency has a weighted mean maturity of at least M2.
 | `programming.repo` | C | 2 | 2.57 | 3 | 1 | yes | 0 |
 | `ui.home` | G | 3 | 2.73 | 3 | 1 | yes | 0 |
 | `programming.dev` | C | 8 | 0.96 | 51 | 0 | no | 0 |
-| `core.context` | A | 7 | 1.75 | 30 | 0 | no | 2 |
 | `smarthome.devices` | F | 4 | 0.00 | 30 | 0 | no | 0 |
 | `earth.twin` | D | 4 | 0.30 | 27 | 0 | no | 0 |
+| `core.context` | A | 7 | 1.92 | 26 | 0 | no | 2 |
 | `discovery.flow` | C | 6 | 1.70 | 26 | 0 | no | 0 |
 | `engineering.outputs` | D | 4 | 0.83 | 26 | 0 | no | 0 |
 | `arbody.track` | E | 3 | 0.33 | 24 | 0 | no | 0 |
@@ -132,7 +132,7 @@ every direct dependency has a weighted mean maturity of at least M2.
 | ID | Requirement | M | Gap |
 |---|---|---|---|
 | `agents.net.roster` | Research, scientific, mathematics, engineering, programming, data, planning, verification, coordinator agents | M2 | Deterministic rule behaviours; no real model has run an agent |
-| `core.context.memory` | Long-term and project memory retrieval into context | M2 | Lexical retrieval only; no semantic index |
+| `core.context.memory` | Long-term and project memory retrieval into context | M2 | Lexical plus optional local semantic retrieval (ADR-0029); small evaluation set; no knowledge-graph context |
 | `core.exec.multistep` | Multi-step task execution | M2 | Two templates (gear train, concept investigation); no general objective-to-mission compiler |
 | `core.exec.tools` | Authorized tool execution from a plan | M2 | Missions bind tools to steps from two deterministic templates; free-form plans from the planning engine are not compiled into missions |
 | `core.verify.completion` | Completion assessment against criteria, with evidence | M2 | Per-template acceptance checks and cross-checks decide completion; no criteria derived from free-form plans; consistency, not physical validation |
@@ -150,9 +150,9 @@ every direct dependency has a weighted mean maturity of at least M2.
 | `guardian.policy.agents` | Agent permissions; no agent privilege escalation | M3 | Agents never execute today, so escalation is untested under execution |
 | `research.flow.epistemic` | Distinguish facts, findings, math results, inferences, hypotheses, speculation, unverified claims | M3 | Labels differ between engines; no shared epistemic type |
 | `scicomp.ops.verify` | Independent verification of important results (not LLM arithmetic) | M3 | Core does not route model calculations through it |
-| `core.context.results` | Relevant previous task results in context | M1 | Engine records exist but Core does not retrieve them |
 | `guardian.policy.secrets` | Encrypted secrets vault | M1 | Needed before any real provider key |
 | `platform.db.queue` | Background workers (Redis/Celery where justified, local queue first) | M1 | Long tasks run in request workers |
+| `core.context.results` | Relevant previous task results in context | M2 | Mission, engineering, research and task outcomes reach context as episodic system records labelled with their run id and date (provenance, not model text); retrieval is by relevance only, results are summaries rather than full engine records, and not every engine records its results |
 | `core.exec.async` | Asynchronous operations and progress tracking | M2 | Missions run as background tasks with a persisted event log; a mission cut off by a restart is reconciled as interrupted (never re-run) and one waiting for the owner still waits; no durable job queue, so interrupted work is not resumed automatically |
 | `core.exec.recovery` | Error handling, recovery and retry policies | M2 | Failures, refusals and failed gates propagate to every dependant with their root cause, and an expired approval is reported as expired; up to 3 attempts for transient tool errors; a mission cut off by a restart is reconciled as interrupted, never re-run; no alternative-route recovery |
 | `core.plan.assign` | Resource planning and agent assignment | M2 | Tools named in tasks; no agent assignment executed |

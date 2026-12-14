@@ -65,7 +65,9 @@ The manifest's `sources.memory` lists every included and withheld memory with it
 - Token bound: UTF-8 bytes + 8 per message (an over-estimate for every tokenizer).
 - Project and supplied context go into the system prompt inside tagged blocks marked as data,
   not instructions; retrieved memories go into a `<memory>` block labelled with each item's
-  epistemic status. The system prompt states that there are no tools or internet, that the
+  epistemic status and the date it was recorded. Previous engine results (missions, engineering
+  analyses, research, task outcomes) are episodic system records; their label names the run that
+  produced them from provenance (for example `from mission m_…`), never from model text. The system prompt states that there are no tools or internet, that the
   model cannot change memory, and that proposed actions are never executed.
 - History privacy = strictest stored judgement of the included turns; it can raise the task's
   privacy (`privacy_raised_by_context`).

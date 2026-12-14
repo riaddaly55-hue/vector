@@ -907,3 +907,31 @@ def test_memory_export_is_complete_owner_only_audited_and_never_includes_deleted
     assert sorted(a.outcome for a in audits) == ["ok", "ok", "refused"]
     assert "metric" not in str([a.payload for a in audits])
     assert {a.payload.get("count") for a in audits if a.outcome == "ok"} == {2, 1}
+
+
+def test_a_previous_mission_result_reaches_a_later_request_with_its_run_id(tmp_path: Path) -> None:
+    """core.context.results: a finished mission is kept as an episodic system record; a later,
+    related request carries it in model context, labelled with the mission id from provenance
+    (not from model text) and the date it was recorded."""
+    local = Scripted("local", Script(deltas=["ok"]))
+    rig = make_rig(tmp_path / "c.db", [local], [local_model()])
+    rep = rig.core.memory.observe_mission(
+        SourceRef(source_kind="task_result"),
+        mission_id="m_gear42",
+        title="Gear train check",
+        objective="Check the gear train centre distance",
+        status="completed",
+        values=["module 2 mm", "z1 20", "z2 40"],
+        results=["centre distance 60 mm (passed: equals m(z1+z2)/2)"],
+    )
+    assert rep.created
+    out = rig.send("What centre distance did the gear train check give?", "req-res-1", mode="chat")
+    assert out.state is TaskState.COMPLETED
+    system = _system(local)
+    line = next(ln for ln in system.splitlines() if "centre distance 60 mm" in ln)
+    assert "system record" in line or "episodic" in line
+    assert "from mission m_gear42" in line and "mission_key" not in line
+    assert "recorded 20" in line
+    manifest = rig.core.task(out.task_id)[0].context_manifest  # type: ignore[index]
+    assert manifest["sources"]["memory"]["status"].startswith("lexical and metadata retrieval")
+    rig.db.close()
