@@ -102,7 +102,7 @@ class E5Embedder:
         self._lock = threading.Lock()
 
     def embed(self, texts: Sequence[str], kind: Kind) -> list[list[float]]:
-        import numpy as np
+        np: Any = importlib.import_module("numpy")  # optional extra (voice)
 
         if not texts:
             return []
