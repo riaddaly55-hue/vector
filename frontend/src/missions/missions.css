@@ -173,3 +173,13 @@
 .vx-ms-outcome[data-grounded="true"] { border-color: var(--vx-ok); }
 .vx-ms-outcome p { margin: 0 0 4px; color: var(--vx-text); font-size: 12px; }
 .vx-ms-outcome p.vx-ms-dim { color: var(--vx-text-dim); font-size: 11px; }
+
+/* collaboration: handoffs, gates, agent activity */
+.vx-ms-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--vx-text-2); text-transform: none; letter-spacing: 0; }
+.vx-ms-hand { margin: 4px 0 0; font-size: 11px; color: var(--vx-text-2); overflow-wrap: anywhere; }
+.vx-ms-hand[data-status="invalid"] { color: var(--vx-danger); }
+.vx-ms-gate { color: var(--vx-accent-bright); }
+.vx-ms-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.vx-ms-table th, .vx-ms-table td { padding: 4px 6px; border-bottom: var(--vx-hair) solid var(--vx-line); text-align: start; }
+.vx-ms-table th { color: var(--vx-text-dim); font-weight: 500; }
+.vx-ms-list li[data-status="invalid"] { color: var(--vx-danger); }

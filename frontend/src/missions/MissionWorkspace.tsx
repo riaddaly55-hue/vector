@@ -17,7 +17,10 @@ import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
 import { motion } from "../motion/controller";
 import { ACTIVE, PLANNING, depths, missionsApi } from "./api";
-import type { CheckResult, Mission, MissionBrief, MissionStep, ModelApproval, PlanJob, PlanTrace } from "./types";
+import type { CheckResult, Handoff, Mission, MissionBrief, MissionStep, ModelApproval, PlanJob, PlanTrace } from "./types";
+
+/** the gear-train investigation run as a team of specialists with verification gates */
+const TEAM_TEMPLATE = "gear_train_team";
 import "./missions.css";
 
 export interface MissionWorkspaceProps {
@@ -119,6 +122,7 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
   const [job, setJob] = useState<PlanJob | null>(null);
   const [jobId, setJobId] = useState<string | null>(planId);
   const [modelReady, setModelReady] = useState(false);
+  const [team, setTeam] = useState(false);
   const st = (s: string) => t(`ms.st.${s}` as MessageKey);
 
   useEffect(() => setId(missionId), [missionId]);
@@ -243,7 +247,7 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
     e?.preventDefault();
     const text = objective.trim();
     if (!text) return;
-    void act(() => missionsApi.create(text, start));
+    void act(() => (team ? missionsApi.create(text, start, TEAM_TEMPLATE) : missionsApi.create(text, start)));
   };
 
   const columns = useMemo(() => {
@@ -254,6 +258,12 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
     return cols.filter(Boolean);
   }, [mission]);
   const waiting = mission?.steps.filter((s) => s.status === "awaiting_approval") ?? [];
+  const agents = mission?.outcome?.agents ?? [];
+  const handIn = useMemo(() => {
+    const out: Record<string, Handoff[]> = {};
+    for (const h of mission?.handoffs ?? []) (out[h.to_step] ??= []).push(h);
+    return out;
+  }, [mission]);
   const sceneId = mission?.steps.map((s) => s.artifacts?.scene_id).find(Boolean);
   const v = mission?.verification ?? {};
 
@@ -286,6 +296,10 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
             placeholder={t("ms.placeholder")}
             onChange={(e) => setObjective(e.target.value)}
           />
+          <label className="vx-ms-check">
+            <input type="checkbox" data-testid="mission-team" checked={team} onChange={(e) => setTeam(e.target.checked)} />
+            {t("ms.team")}
+          </label>
           <div className="vx-ms-row">
             <button type="button" disabled={busy || !objective.trim()} onClick={() => submit(false)()}>{t("ms.compile")}</button>
             {modelReady && (
@@ -357,6 +371,9 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
             <p className="vx-ms-objective">
               “{mission.objective}”{mission.origin === "dynamic" && <span className="vx-ms-pill" data-status="dynamic"> {t("ms.dynamic")}</span>}
             </p>
+            <p className="vx-ms-dim" data-testid="mission-origin">
+              {t(mission.origin === "dynamic" ? "ms.origin.dynamic" : "ms.origin.template")}
+            </p>
             {mission.outcome?.pending_approval && (
               <ModelAsk ask={mission.outcome.pending_approval} busy={busy} label={t("ms.model_ask")}
                 onDecide={(ok) => void decideModel(mission.outcome!.pending_approval!.approval_id, ok)} />
@@ -398,8 +415,19 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
                       </dl>
                       {s.summary && <p className="vx-ms-sum">{s.summary}</p>}
                       {s.error?.message && <p className="vx-ms-err">{s.error.message}</p>}
+                      {s.error?.root_cause && (
+                        <p className="vx-ms-err" data-testid={`cause-${s.id}`}>
+                          {t("ms.cause")}: {s.error.root_cause.gate ?? s.error.root_cause.step} ({s.error.root_cause.agent} · {s.error.root_cause.status})
+                        </p>
+                      )}
+                      {(handIn[s.id] ?? []).map((h) => (
+                        <p key={h.ref} className="vx-ms-hand" data-status={h.status}>
+                          ⇠ {h.from_step} · {h.from_agent}: <code>{h.ref.split(".").slice(1).join(".")}</code> {h.preview}
+                        </p>
+                      ))}
                       <footer>
                         {s.depends_on.length > 0 && <span>← {s.depends_on.join(", ")}</span>}
+                        {s.gates && s.gates.length > 0 && <span className="vx-ms-gate">⛉ {s.gates.join(", ")}</span>}
                         {s.duration_ms !== null && s.duration_ms !== undefined && <span>{s.duration_ms} ms</span>}
                       </footer>
                     </article>
@@ -407,6 +435,45 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
                 </div>
               ))}
             </div>
+            {agents.length > 0 && (
+              <>
+                <h3>{t("ms.agents")}</h3>
+                <table className="vx-ms-table" data-testid="mission-agents">
+                  <thead>
+                    <tr>
+                      <th>{t("ms.col.agent")}</th><th>{t("ms.col.steps")}</th><th>{t("ms.col.in")}</th>
+                      <th>{t("ms.col.out")}</th><th>{t("ms.col.gates")}</th><th>{t("ms.col.cross")}</th><th>{t("ms.col.ms")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {agents.map((a) => (
+                      <tr key={a.agent} data-testid={`agent-${a.agent}`}>
+                        <td>{a.agent === "user" ? t("ms.user") : a.agent}</td>
+                        <td>{a.steps_completed}/{a.steps_assigned}{a.steps_failed + a.steps_refused ? ` (✕${a.steps_failed + a.steps_refused})` : ""}</td>
+                        <td>{a.handoffs_received ?? 0}{a.handoffs_invalid ? ` (✕${a.handoffs_invalid})` : ""}</td>
+                        <td>{a.handoffs_sent ?? 0}</td>
+                        <td>{(a.gates_passed ?? 0) + (a.gates_failed ?? 0) ? `${a.gates_passed ?? 0}✓ ${a.gates_failed ?? 0}✕` : "—"}</td>
+                        <td>{a.cross_checks_passed}✓ {a.cross_checks_failed}✕</td>
+                        <td>{a.duration_ms ? `${Math.round(a.duration_ms)} ms` : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+            {(mission.handoffs?.length ?? 0) > 0 && (
+              <>
+                <h3>{t("ms.handoffs")}</h3>
+                <ol className="vx-ms-list" data-testid="mission-handoffs">
+                  {mission.handoffs!.map((h, i) => (
+                    <li key={i} data-status={h.status}>
+                      {h.from_step} ({h.from_agent}) → {h.to_step} ({h.to_agent}) · <code>{h.ref}</code> · {h.kind}
+                      {h.size ? ` ×${h.size}` : ""} · {h.preview} · <b>{h.status}</b>{h.detail ? ` — ${h.detail}` : ""}
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
             {mission.report && (
               <details className="vx-ms-report" data-testid="mission-report">
                 <summary>{t("ms.report")}</summary>
@@ -441,6 +508,25 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
                 ) : null}
               </div>
             )}
+            {(mission.gate_results?.length ?? 0) > 0 && (
+              <div className="vx-ms-checks" data-testid="mission-gates">
+                <h4>{t("ms.gates")}</h4>
+                <ul>
+                  {mission.gate_results!.map((g) => (
+                    <li key={g.id} data-status={g.status}>
+                      <span className="vx-ms-cid">{g.id}</span>
+                      <span className="vx-ms-cdesc">{g.owner} · {st(g.status === "passed" ? "completed" : "failed")} · {t("ms.blocks")} {g.blocks.join(", ")}</span>
+                      <span className="vx-ms-cval">{fmt(g.observed)} <span className="vx-ms-vs">vs</span> {fmt(g.expected)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {!mission.outcome?.text && mission.outcome?.error && (
+              <p className="vx-ms-dim" data-testid="mission-outcome-none">
+                {t("ms.outcome_none")} ({mission.outcome.error.code})
+              </p>
+            )}
             <Checks label={t("ms.cross")} items={mission.cross_check_results} />
             <Checks label={t("ms.checks")} items={mission.steps.flatMap((s) => s.check_results.map((c) => ({ ...c, id: `${s.id}.${c.id}` })))} />
             {sceneId && onOpenModeling && (
@@ -462,7 +548,7 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
             )}
             {mission.memory_used && mission.memory_used.length > 0 && (
               <>
-                <h4>{t("ms.memory")}</h4>
+                <h4>{t(mission.origin === "dynamic" ? "ms.memory" : "ms.memory_prior")}</h4>
                 <ul className="vx-ms-list" data-testid="mission-memory">
                   {mission.memory_used.map((x) => <li key={x.id}>{x.text}</li>)}
                 </ul>

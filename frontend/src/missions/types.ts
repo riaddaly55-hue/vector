@@ -44,8 +44,62 @@ export interface MissionStep {
   summary: string;
   artifacts: Record<string, string>;
   check_results: CheckResult[];
-  error: { code?: string; message?: string };
+  error: { code?: string; message?: string; root_cause?: RootCause };
   duration_ms: number | null;
+  gates?: string[];
+  attempts?: number;
+}
+
+/** Why a step could not run: the upstream step or verification gate that failed first. */
+export interface RootCause {
+  step?: string;
+  gate?: string;
+  agent?: string;
+  status?: string;
+  code?: string;
+}
+
+/** A value passed from one agent's step to another's, validated before the consumer ran. */
+export interface Handoff {
+  from_step: string;
+  from_agent: string;
+  to_step: string;
+  to_agent: string;
+  ref: string;
+  kind: string;
+  preview: string;
+  size: number;
+  status: "valid" | "invalid";
+  detail: string;
+}
+
+export interface GateResult {
+  id: string;
+  owner: string;
+  status: "passed" | "failed" | "not_evaluable";
+  observed: unknown;
+  expected: unknown;
+  detail: string;
+  blocks: string[];
+}
+
+/** Per-agent record, derived from the mission's recorded results (never from model text). */
+export interface AgentWork {
+  agent: string;
+  step_ids: string[];
+  tools: string[];
+  steps_assigned: number;
+  steps_completed: number;
+  steps_failed: number;
+  steps_refused: number;
+  cross_checks_passed: number;
+  cross_checks_failed: number;
+  handoffs_sent?: number;
+  handoffs_received?: number;
+  handoffs_invalid?: number;
+  gates_passed?: number;
+  gates_failed?: number;
+  duration_ms?: number;
 }
 
 /** One language-model call made while planning or consolidating (as the router recorded it). */
@@ -107,6 +161,7 @@ export interface MissionOutcome {
   model?: string;
   latency_ms?: number;
   memory?: string[];
+  agents?: AgentWork[];
   pending_approval?: ModelApproval;
   error?: { code?: string; message?: string };
 }
@@ -119,7 +174,7 @@ export interface Mission {
   origin?: "template" | "dynamic";
   values?: StatedValue[];
   planning?: PlanTrace;
-  memory_used?: { id: string; text: string; why?: string }[];
+  memory_used?: { id: string; text: string; why?: string; missions?: string[] }[];
   outcome?: MissionOutcome;
   status: MissionStatus;
   running: boolean;
@@ -129,6 +184,8 @@ export interface Mission {
   limitations: string[];
   steps: MissionStep[];
   cross_check_results: CheckResult[];
+  handoffs?: Handoff[];
+  gate_results?: GateResult[];
   verification: {
     objective_achieved?: boolean;
     statement?: string;

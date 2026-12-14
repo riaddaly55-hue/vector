@@ -8,7 +8,8 @@ const id = (m: string) => encodeURIComponent(m);
 export const missionsApi = {
   list: () => api.get<{ items: MissionBrief[] }>(`${BASE}?limit=12`),
   get: (m: string) => api.get<Mission>(`${BASE}/${id(m)}`),
-  create: (objective: string, start: boolean) => api.post<Mission>(BASE, { objective, start }),
+  create: (objective: string, start: boolean, template?: string) =>
+    api.post<Mission>(BASE, template ? { objective, start, template } : { objective, start }),
   start: (m: string) => api.post<Mission>(`${BASE}/${id(m)}/start`, {}),
   decide: (m: string, approve: string[], deny: string[]) =>
     api.post<Mission>(`${BASE}/${id(m)}/approvals`, { approve, deny }),

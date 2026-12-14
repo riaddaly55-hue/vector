@@ -164,4 +164,47 @@ describe("missions workspace", () => {
     expect(Object.keys(missionAr).sort()).toEqual(Object.keys(missionEn).sort());
     for (const v of Object.values(missionAr)) expect(v.trim()).not.toBe("");
   });
+
+  it("shows the team's handoffs, verification gates, root causes and per-agent activity", async () => {
+    api.get.mockResolvedValue(mission({
+      status: "completed_with_issues", template: "gear_train_team", origin: "template",
+      steps: [
+        step("S2", { status: "completed", gates: ["centre_1_2"], duration_ms: 12 }),
+        step("S4", { owner: "data_analysis", tool_id: "science.statistics", depends_on: ["S2"], status: "completed" }),
+        step("S5", { owner: "research", tool_id: "web.search_scholarly", depends_on: ["S4"], status: "skipped", gates: ["trajectory_speed"],
+          error: { code: "verification_gate_failed", message: "gate trajectory_speed failed",
+            root_cause: { gate: "trajectory_speed", agent: "verification", status: "failed" } } }),
+      ],
+      handoffs: [{ from_step: "S2", from_agent: "engineering", to_step: "S4", to_agent: "data_analysis",
+        ref: "S2.data.outputs.times_s", kind: "list", preview: "[0, 0.1, 0.2, …] (21 items)", size: 21, status: "valid", detail: "" }],
+      gate_results: [{ id: "trajectory_speed", owner: "verification", status: "failed", observed: 600, expected: -600, detail: "", blocks: ["S5"] }],
+      outcome: { error: { code: "no_model" }, agents: [
+        { agent: "engineering", step_ids: ["S2"], tools: ["reality.simulate"], steps_assigned: 1, steps_completed: 1, steps_failed: 0,
+          steps_refused: 0, cross_checks_passed: 1, cross_checks_failed: 0, handoffs_sent: 1, duration_ms: 12 },
+        { agent: "verification", step_ids: [], tools: [], steps_assigned: 0, steps_completed: 0, steps_failed: 0,
+          steps_refused: 0, cross_checks_passed: 1, cross_checks_failed: 1, gates_passed: 0, gates_failed: 1 },
+      ] },
+    }));
+    ui();
+    await screen.findByTestId("mission-agents");
+    expect(screen.getByTestId("mission-origin").textContent).toContain("deterministic template");
+    expect(screen.getByTestId("mission-handoffs").textContent).toContain("S2 (engineering) → S4 (data_analysis)");
+    expect(screen.getByTestId("step-S4").textContent).toContain("S2 · engineering");
+    expect(screen.getByTestId("cause-S5").textContent).toContain("trajectory_speed (verification · failed)");
+    expect(screen.getByTestId("step-S2").textContent).toContain("⛉ centre_1_2");
+    expect(screen.getByTestId("mission-gates").textContent).toContain("trajectory_speed");
+    expect(screen.getByTestId("agent-verification").textContent).toContain("0✓ 1✕");
+    expect(screen.getByTestId("agent-engineering").textContent).toContain("12 ms");
+    expect(screen.getByTestId("mission-outcome-none").textContent).toContain("no_model");
+  });
+
+  it("starts the specialist team template when asked", async () => {
+    api.get.mockResolvedValue(mission());
+    api.create.mockResolvedValue(mission({ id: "msn_2" }));
+    ui({ missionId: null });
+    fireEvent.change(screen.getByTestId("mission-objective"), { target: { value: "gears 20/50, module 2 mm, 1500 rpm" } });
+    fireEvent.click(screen.getByTestId("mission-team"));
+    fireEvent.click(screen.getByTestId("mission-start"));
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith("gears 20/50, module 2 mm, 1500 rpm", true, "gear_train_team"));
+  });
 });
