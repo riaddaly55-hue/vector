@@ -15,6 +15,7 @@ Missing critical values are reported (``needs_input``) instead of being invented
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime
 from typing import Any
@@ -23,7 +24,7 @@ from uuid import uuid4
 from vector.missions.schema import Check, CrossCheck, Mission, MissionError, Step
 from vector.reality import request as RQ
 
-TEMPLATES = ("gear_train_investigation", "concept_investigation")
+TEMPLATES = ("gear_train_investigation", "concept_investigation", "gear_train_team")
 REF = "$ref"
 
 
@@ -51,7 +52,11 @@ def compile_objective(
     )
     if chosen not in TEMPLATES:
         raise MissionError("unknown_template", f"unknown template {chosen!r}", templates=TEMPLATES)
-    build = _gear_train if chosen == "gear_train_investigation" else _concept
+    build = {
+        "gear_train_investigation": _gear_train,
+        "gear_train_team": _gear_team,
+        "concept_investigation": _concept,
+    }[chosen]
     fields = build(text, research=research)
     return Mission(
         id=mission_id or str(uuid4()),
@@ -234,6 +239,100 @@ def _gear_train(text: str, *, research: bool) -> dict[str, Any]:
         "limitations": [
             "kinematics only: no loads, torque, stress, efficiency or dynamics are computed",
             "a virtual prototype from idealised geometry; not a validated or manufacturable design",
+        ],
+        "steps": steps,
+        "cross_checks": cross,
+    }
+
+
+# ---- gear train, as a team of specialists ------------------------------------------------------
+
+
+def _gear_team(text: str, *, research: bool) -> dict[str, Any]:
+    """The gear-train investigation as coordinated work between specialists and two engines.
+
+    S1 user          Reality Engine   builds the stated geometry          ─┐
+    S3 mathematics   Scientific       calculates ratio, speed, distances  ─┤ (in parallel)
+       verification  gate             model centre distance = m(z1+z2)/2  ─┘
+    S2 engineering   Reality Engine   simulates the kinematics (only after the gate passes)
+    S4 data_analysis Scientific       regresses the simulated angle series it is handed:
+                                      the slope is an independent estimate of the output speed
+       verification  final checks     solver speed = calculation = trajectory estimate
+    S5 research      web (optional)   literature, only once both speed checks pass (gated)
+
+    Every value a step consumes is another step's recorded output (a validated handoff)."""
+    base = _gear_train(text, research=False)
+    steps: list[Step] = base["steps"]
+    cross: list[CrossCheck] = base["cross_checks"]
+    n = len(base["interpretation"]["teeth"])
+    s1, s2, s3 = steps
+    centre = [c.id for c in cross if c.id.startswith("centre_")]
+    s2.arguments = {**s2.arguments, "steps": 21}
+    s2.depends_on = ["S1", "S3"] if centre else ["S1"]
+    s2.gates = centre
+    s2.purpose += (
+        " Runs only after the Verification agent's gate confirms the modelled centre "
+        "distances equal the independent calculation."
+        if centre
+        else ""
+    )
+    s4 = Step(
+        id="S4",
+        title="Estimate the output speed from the simulated trajectory",
+        purpose="The data analysis agent receives the solver's sampled time series and fits "
+        "angle against time by least squares. The slope is the output shaft's speed, estimated "
+        "from the samples rather than read from the solver's speed field.",
+        owner="data_analysis",
+        tool_id="science.statistics",
+        arguments={
+            "analysis": "regression",
+            "x": ref("S2", "data.outputs.times_s"),
+            "y": ref("S2", f"data.outputs.joint_angles_rad.j_shaft_{n}"),
+        },
+        depends_on=["S2"],
+        epistemic="calculated",
+        checks=[
+            Check(
+                id="linear",
+                description="the output angle is linear in time (constant speed): R² ≥ 0.999999",
+                path="result.descriptive.r_squared",
+                op="gte",
+                value=0.999999,
+            ),
+            Check(
+                id="samples",
+                description="the fit used every sample handed over (21)",
+                path="result.descriptive.n",
+                op="eq",
+                value=21,
+            ),
+        ],
+    )
+    cross.append(
+        CrossCheck(
+            id="trajectory_speed",
+            description="output speed estimated from the simulated trajectory (rad/s → rpm) "
+            "equals the independently calculated speed",
+            left="S4.result.descriptive.slope",
+            right="S3.result.cases.0.values.n_out",
+            scale=60.0 / (2.0 * math.pi),
+            rel_tol=1e-6,
+        )
+    )
+    steps = [s1, s3, s2, s4]
+    if research:
+        r = _research_step("S5", "involute spur gear train kinematics contact ratio")
+        r.depends_on = ["S2", "S3", "S4"]
+        r.gates = ["output_speed", "trajectory_speed"]
+        r.purpose += " Gated: it runs only after both speed checks pass."
+        steps.append(r)
+    return {
+        **base,
+        "title": base["title"] + " (specialist team)",
+        "assumptions": [
+            *base["assumptions"],
+            "the trajectory estimate fits the solver's sampled angles; agreement shows the "
+            "sampled motion and the calculation are consistent, not that the model is physical",
         ],
         "steps": steps,
         "cross_checks": cross,

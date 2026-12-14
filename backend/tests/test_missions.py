@@ -388,7 +388,8 @@ def test_gear_mission_through_the_platform(client: Any, auth: dict[str, str], ct
     assert "Mission report" in report and "kinematics.gear_train" in report
     ev = [e["kind"] for e in client.get(f"/api/v1/missions/{mid}/events", headers=auth).json()
           ["items"]]  # fmt: skip
-    assert ev[0] == "created" and "awaiting_approval" in ev and ev[-1] == "finished"
+    assert ev[0] == "created" and "awaiting_approval" in ev and "finished" in ev
+    assert ev[-1] == "outcome"  # the Coordinator's consolidation follows every finished mission
     listed = client.get("/api/v1/missions", headers=auth).json()["items"]
     assert listed[0]["id"] == mid and listed[0]["status"] == DONE
     acts = [e.action for e in ctx.guardian.audit.recent(400)]

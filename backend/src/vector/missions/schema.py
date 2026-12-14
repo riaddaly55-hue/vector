@@ -98,6 +98,40 @@ class CrossCheck(_M):
     scale: float = 1.0
     rel_tol: float = Field(default=1e-9, ge=0, le=1)
     abs_tol: float = Field(default=0.0, ge=0)
+    # the agent accountable for the comparison (it is evaluated by deterministic rules; the
+    # owner is who answers for it in the per-agent record)
+    owner: str = Field(default="verification", min_length=1, max_length=40)
+
+
+class Handoff(_M):
+    """One value passed from a producing step to a consuming step (a resolved ``$ref``).
+    Recorded when the consumer starts; validated before the consumer's tool is called."""
+
+    from_step: str
+    from_agent: str
+    to_step: str
+    to_agent: str
+    ref: str
+    kind: Literal["number", "text", "list", "object", "bool", "null"]
+    preview: str = Field(default="", max_length=160)
+    size: int = 0  # list length or text length
+    status: Literal["valid", "invalid"]
+    detail: str = ""
+    at: datetime | None = None
+
+
+class GateResult(_M):
+    """A verification gate: a cross-check evaluated mid-mission, before the steps that need
+    it may run. The same comparison is evaluated again at the end with every output."""
+
+    id: str
+    owner: str
+    status: Literal["passed", "failed", "not_evaluable"]
+    observed: Any = None
+    expected: Any = None
+    detail: str = ""
+    blocks: list[str] = Field(default_factory=list)  # step ids waiting on this gate
+    at: datetime | None = None
 
 
 class Decision(_M):
@@ -118,6 +152,9 @@ class Step(_M):
     checks: list[Check] = Field(default_factory=list, max_length=20)
     epistemic: Epistemic
     required: bool = True  # a failed required step means the objective was not achieved
+    # verification gates: ids of cross-checks that must pass before this step may run. Their
+    # steps must be ancestors of this step; a failed gate skips it (and its dependants).
+    gates: list[str] = Field(default_factory=list, max_length=10)
     # runtime
     status: StepStatus = "pending"
     execution_id: str | None = None
@@ -159,6 +196,10 @@ class Mission(_M):
     outcome: dict[str, Any] = Field(default_factory=dict)
     status: MissionStatus = "draft"
     cross_check_results: list[CheckResult] = Field(default_factory=list)
+    # collaboration trace: every value handed from one agent's step to another's, and every
+    # verification gate evaluated mid-mission
+    handoffs: list[Handoff] = Field(default_factory=list, max_length=400)
+    gate_results: list[GateResult] = Field(default_factory=list, max_length=40)
     verification: dict[str, Any] = Field(default_factory=dict)
     report: str = ""
     created_at: datetime
@@ -175,17 +216,26 @@ class Mission(_M):
     def definition_digest(self) -> str:
         """SHA-256 over what the user approves when starting the mission: the objective and
         every step's binding (tool, owner, arguments, dependencies, checks)."""
-        body = {
+        steps = []
+        for s in self.steps:
+            d = s.model_dump(
+                mode="json",
+                include={"id", "owner", "tool_id", "arguments", "depends_on", "checks"},
+            )
+            if s.gates:  # bound only when used, so earlier missions keep their digest
+                d["gates"] = list(s.gates)
+            steps.append(d)
+        cross = []
+        for c in self.cross_checks:
+            d = c.model_dump(mode="json", exclude={"owner"})
+            if c.owner != "verification":
+                d["owner"] = c.owner
+            cross.append(d)
+        body: dict[str, Any] = {
             "objective": self.objective,
             "template": self.template,
-            "steps": [
-                s.model_dump(
-                    mode="json",
-                    include={"id", "owner", "tool_id", "arguments", "depends_on", "checks"},
-                )
-                for s in self.steps
-            ],
-            "cross_checks": [c.model_dump(mode="json") for c in self.cross_checks],
+            "steps": steps,
+            "cross_checks": cross,
         }
         if self.values:  # dynamic missions also bind the values and where each came from
             body["values"] = self.values

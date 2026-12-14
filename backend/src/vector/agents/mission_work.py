@@ -67,6 +67,16 @@ class AgentMissionWork:
     cross_checks_passed: int = 0
     cross_checks_failed: int = 0
     cross_checks_not_evaluable: int = 0
+    # collaboration: values this agent's steps handed to / received from other steps, and the
+    # verification gates it answers for
+    handoffs_sent: int = 0
+    handoffs_received: int = 0
+    handoffs_invalid: int = 0
+    gates_passed: int = 0
+    gates_failed: int = 0
+    # performance: tool time of its steps (Guardian wait excluded) and submissions (retries)
+    duration_ms: float = 0.0
+    attempts: int = 0
 
 
 @dataclass
@@ -106,6 +116,12 @@ def mission_agent_work(mission: Any) -> MissionAgentWork:
             w.steps_refused += 1
         else:
             w.steps_not_run += 1
+        ms = _get(step, "duration_ms")
+        if isinstance(ms, int | float):
+            w.duration_ms = round(w.duration_ms + float(ms), 1)
+        att = _get(step, "attempts")
+        if isinstance(att, int):
+            w.attempts += att
         checks = _tally(str(_get(c, "status", "")) for c in _items(step, "check_results"))
         w.checks_passed += checks["passed"]
         w.checks_failed += checks["failed"]
@@ -125,6 +141,10 @@ def mission_agent_work(mission: Any) -> MissionAgentWork:
         if not involved:
             unattributed.append(status)
             continue
+        accountable = _get(definition, "owner") if definition else None
+        if accountable and str(accountable) not in involved:  # the agent that answers for it
+            involved.append(str(accountable))
+            by_agent.setdefault(str(accountable), AgentMissionWork(agent=str(accountable)))
         for agent in involved:
             w = by_agent[agent]
             if status == "passed":
@@ -133,6 +153,23 @@ def mission_agent_work(mission: Any) -> MissionAgentWork:
                 w.cross_checks_failed += 1
             else:
                 w.cross_checks_not_evaluable += 1
+    for h in _items(mission, "handoffs"):
+        src = str(_get(h, "from_agent", "") or "")
+        dst = str(_get(h, "to_agent", "") or "")
+        if src:
+            by_agent.setdefault(src, AgentMissionWork(agent=src)).handoffs_sent += 1
+        if dst:
+            w = by_agent.setdefault(dst, AgentMissionWork(agent=dst))
+            w.handoffs_received += 1
+            if str(_get(h, "status", "")) == "invalid":
+                w.handoffs_invalid += 1
+    for g in _items(mission, "gate_results"):
+        owner = str(_get(g, "owner", "") or "verification")
+        w = by_agent.setdefault(owner, AgentMissionWork(agent=owner))
+        if str(_get(g, "status", "")) == "passed":
+            w.gates_passed += 1
+        else:
+            w.gates_failed += 1
     return MissionAgentWork(
         mission_id=str(_get(mission, "id", "")),
         mission_status=str(_get(mission, "status", "")),

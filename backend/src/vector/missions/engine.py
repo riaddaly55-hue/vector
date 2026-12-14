@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -26,6 +27,8 @@ from vector.missions.schema import (
     TERMINAL_MISSION,
     TERMINAL_STEP,
     Decision,
+    GateResult,
+    Handoff,
     Mission,
     MissionError,
     Step,
@@ -94,6 +97,61 @@ def _ancestors(mission: Mission, step_id: str) -> set[str]:
     return seen
 
 
+def root_cause(by_id: dict[str, Step], step_id: str) -> dict[str, Any]:
+    """Follow skipped steps upstream to the step (or gate) that actually failed or was
+    refused, so a dependant reports why, not only that, it could not run."""
+    seen: set[str] = set()
+    s = by_id[step_id]
+    while s.status == "skipped" and s.id not in seen:
+        seen.add(s.id)
+        rc = s.error.get("root_cause")
+        if isinstance(rc, dict) and rc:
+            return rc
+        nxt = next((d for d in s.depends_on if by_id[d].status != "completed"), None)
+        if nxt is None:
+            break
+        s = by_id[nxt]
+    return {
+        "step": s.id,
+        "agent": s.owner,
+        "status": s.status,
+        "code": str(s.error.get("code", "")) if s.error else "",
+    }
+
+
+def _inspect(value: Any) -> tuple[str, int, str]:
+    if refs.is_missing(value) or value is None:
+        return "null", 0, "no value"
+    if isinstance(value, bool):
+        return "bool", 0, ""
+    if isinstance(value, int | float):
+        return "number", 0, "" if math.isfinite(value) else "not a finite number"
+    if isinstance(value, str):
+        return "text", len(value), "" if value.strip() else "empty text"
+    if isinstance(value, list):
+        if not value:
+            return "list", 0, "empty list"
+        bad = [
+            i for i, v in enumerate(value)
+            if isinstance(v, float) and not math.isfinite(v)
+        ]  # fmt: skip
+        return "list", len(value), f"non-finite numbers at {bad[:5]}" if bad else ""
+    if isinstance(value, dict):
+        return "object", len(value), ""
+    return "text", 0, ""
+
+
+def _preview(value: Any) -> str:
+    if refs.is_missing(value):
+        return ""
+    if isinstance(value, list):
+        head = ", ".join(_preview(v) for v in value[:3])
+        return f"[{head}{', …' if len(value) > 3 else ''}] ({len(value)} items)"[:160]
+    if isinstance(value, float):
+        return f"{value:.6g}"
+    return str(value)[:160]
+
+
 def validate(mission: Mission, tools: ToolPort, agents: AgentDirectory) -> None:
     """Structural and authorization checks before a mission may run."""
     ids = [s.id for s in mission.steps]
@@ -137,11 +195,28 @@ def validate(mission: Mission, tools: ToolPort, agents: AgentDirectory) -> None:
                 "cannot extend an agent's tools",
                 status=403,
             )
+    by_cc = {cc.id: cc for cc in mission.cross_checks}
+    if len(by_cc) != len(mission.cross_checks):
+        raise MissionError("invalid_mission", "duplicate cross-check ids")
     for cc in mission.cross_checks:
         for side in (cc.left, cc.right):
             step, _ = refs.split_ref(side)
             if step not in known:
                 raise MissionError("invalid_mission", f"cross-check {cc.id}: unknown {step}")
+        if cc.owner != "verification" and agents.tools_of(cc.owner) is None:
+            raise MissionError("unknown_agent", f"cross-check {cc.id}: agent {cc.owner} unknown")
+    for s in mission.steps:
+        for g in s.gates:
+            gate = by_cc.get(g)
+            if gate is None:
+                raise MissionError("invalid_mission", f"{s.id}: gate {g} is not a cross-check")
+            sides = {refs.split_ref(x)[0] for x in (gate.left, gate.right)}
+            if not sides <= _ancestors(mission, s.id):
+                raise MissionError(
+                    "invalid_mission",
+                    f"{s.id}: gate {g} compares {sorted(sides)}, which must all be steps it "
+                    "depends on",
+                )
     # cycles (Kahn)
     deps = {s.id: set(s.depends_on) for s in mission.steps}
     done: set[str] = set()
@@ -234,6 +309,7 @@ class MissionEngine:
 
     async def advance(self, mission: Mission) -> Mission:
         while mission.id not in self._cancelled:
+            before = [s.status for s in mission.steps]
             by_id = {s.id: s for s in mission.steps}
             for s in mission.steps:  # a dependency without a usable output skips its dependants
                 if s.status == "pending" and any(
@@ -247,6 +323,7 @@ class MissionEngine:
                         error={
                             "code": "dependency_incomplete",
                             "message": f"depends on {', '.join(bad)}, which did not complete",
+                            "root_cause": root_cause(by_id, bad[0]),
                         },
                     )
                     self.save(mission, "step", {"step": s.id, "status": "skipped"})
@@ -256,7 +333,10 @@ class MissionEngine:
                 if s.status == "pending"
                 and all(by_id[d].status == "completed" for d in s.depends_on)
             ]
+            ready = [s for s in ready if self._gates_pass(mission, s)]
             if not ready:
+                if [s.status for s in mission.steps] != before:
+                    continue  # a gate skipped a step: propagate to its dependants
                 break
             outputs = self._outputs(mission)
             await asyncio.gather(*(self._run(mission, s, outputs) for s in ready))
@@ -287,6 +367,19 @@ class MissionEngine:
             self._finish(step, "failed", error=exc.to_dict())
             self.save(mission, "step", {"step": step.id, "status": "failed"})
             return
+        invalid = self._handoffs(mission, step, outputs)
+        if invalid:
+            self._finish(
+                step,
+                "failed",
+                error={
+                    "code": "handoff_invalid",
+                    "message": "an upstream value failed validation before this step ran: "
+                    + "; ".join(invalid),
+                },
+            )
+            self.save(mission, "step", {"step": step.id, "status": "failed"})
+            return
         step.resolved_arguments_digest = _digest(args)
         self.save(mission, "step", {"step": step.id, "status": "running"})
         t0 = time.perf_counter()
@@ -311,6 +404,88 @@ class MissionEngine:
                 continue
             break
         self._apply(mission, step, ex, t0)
+
+    def _handoffs(self, mission: Mission, step: Step, outputs: dict[str, Any]) -> list[str]:
+        """Record every value this step receives from another step and validate it: it must
+        exist, numbers must be finite, lists and texts must be non-empty, and a list of
+        numbers may hold only finite numbers. Returns the problems (empty when all valid)."""
+        owners = {s.id: s.owner for s in mission.steps}
+        problems: list[str] = []
+        now = self._clock()
+        for r in refs.refs_in(step.arguments):
+            src, path = refs.split_ref(r)
+            value = refs.get_path(outputs.get(src, {}), path)
+            kind, size, issue = _inspect(value)
+            if issue:
+                problems.append(f"{r}: {issue}")
+            mission.handoffs.append(
+                Handoff(
+                    from_step=src,
+                    from_agent=owners.get(src, "?"),
+                    to_step=step.id,
+                    to_agent=step.owner,
+                    ref=r,
+                    kind=kind,
+                    preview=_preview(value),
+                    size=size,
+                    status="invalid" if issue else "valid",
+                    detail=issue,
+                    at=now,
+                )
+            )
+        if refs.refs_in(step.arguments):
+            self.save(
+                mission,
+                "handoff",
+                {"step": step.id, "count": len(refs.refs_in(step.arguments)),
+                 "invalid": len(problems)},
+            )  # fmt: skip
+        return problems
+
+    def _gates_pass(self, mission: Mission, step: Step) -> bool:
+        """Evaluate this step's verification gates (once each). A failed or unevaluable gate
+        skips the step with the gate's result as the cause."""
+        if not step.gates:
+            return True
+        by_cc = {c.id: c for c in mission.cross_checks}
+        done = {g.id: g for g in mission.gate_results}
+        outputs = self._outputs(mission)
+        failed: list[GateResult] = []
+        for gid in step.gates:
+            g = done.get(gid)
+            if g is None:
+                cc = by_cc[gid]
+                r = refs.cross_check(cc, outputs)
+                g = GateResult(
+                    id=gid,
+                    owner=cc.owner,
+                    status=r.status,
+                    observed=r.observed,
+                    expected=r.expected,
+                    detail=r.detail,
+                    at=self._clock(),
+                )
+                mission.gate_results.append(g)
+                done[gid] = g
+                self.save(mission, "gate", {"gate": gid, "status": g.status, "step": step.id})
+            if step.id not in g.blocks:
+                g.blocks.append(step.id)
+            if g.status != "passed":
+                failed.append(g)
+        if not failed:
+            return True
+        g = failed[0]
+        self._finish(
+            step,
+            "skipped",
+            error={
+                "code": "verification_gate_failed",
+                "message": f"verification gate {g.id} ({g.owner}) {g.status}: {g.detail}",
+                "root_cause": {"gate": g.id, "agent": g.owner, "status": g.status},
+            },
+        )
+        self.save(mission, "step", {"step": step.id, "status": "skipped"})
+        return False
 
     def _apply(self, mission: Mission, step: Step, ex: Execution, t0: float) -> None:
         step.execution_id = ex.execution_id
@@ -354,6 +529,7 @@ class MissionEngine:
         step.status = status  # type: ignore[assignment]
         step.finished_at = self._clock()
         if error:
-            step.error = {k: v for k, v in error.items() if k in ("code", "message", "errors")}
+            keep = ("code", "message", "errors", "root_cause")
+            step.error = {k: v for k, v in error.items() if k in keep}
         if ms is not None:
             step.duration_ms = round(ms, 1)

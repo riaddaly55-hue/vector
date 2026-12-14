@@ -330,8 +330,9 @@ class MissionService:
         async def run() -> None:
             try:
                 await coro
-                if m.origin == "dynamic" and m.status in ("completed", "completed_with_issues",
-                                                          "failed"):  # fmt: skip
+                # every finished mission (planned or templated) gets the Coordinator's
+                # consolidation, the per-agent record and, when verified, project knowledge
+                if m.status in ("completed", "completed_with_issues", "failed"):
                     await self._conclude(m)
             except Exception as exc:  # recorded, never silently lost
                 m.status = "failed"

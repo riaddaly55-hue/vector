@@ -277,7 +277,15 @@ def test_agent_mission_work() -> None:
     work = mission_agent_work(m)
     assert work.mission_id == "m-7" and work.mission_status == "completed_with_issues"
     by = {w.agent: w for w in work.agents}
-    assert [w.agent for w in work.agents] == ["mechanical", "simulation", "analysis"]
+    # the Verification agent owns every cross-check by default and answers for each one it
+    # can attribute to steps (it runs no steps itself)
+    assert [w.agent for w in work.agents] == ["mechanical", "simulation", "analysis",
+                                              "verification"]  # fmt: skip
+    ver = by["verification"]
+    attributed = len(m.cross_check_results) - 1  # one compares no step: unattributed
+    assert ver.steps_assigned == 0 and attributed == (
+        ver.cross_checks_passed + ver.cross_checks_failed + ver.cross_checks_not_evaluable
+    )
     mech, sim, ana = by["mechanical"], by["simulation"], by["analysis"]
     assert mech.step_ids == ["S1", "S3", "S6"] and mech.tools == ["gear.ratio", "cad.part"]
     assert (mech.steps_assigned, mech.steps_run, mech.steps_completed, mech.steps_failed) == (
