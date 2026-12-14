@@ -124,6 +124,22 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 > - Registry: `core.execution` M1 → M2. Counts: 19 × M3, 33 × M2, 24 × M1 (76).
 >
 > Evidence: [`verification/master-wave1-missions.md`](verification/master-wave1-missions.md).
+>
+> **Update (2026-12-14, later): collaboration engine, restart safety, memory export.**
+> - Wave 1 added a dynamic planner (local 4B model; valid plans in runs 10 and 12 only), a hybrid
+>   binder and per-call Guardian approval for every model call.
+> - The Mission Engine runs multi-agent missions: handoffs, a task graph, output contracts,
+>   verification gates, refusal propagation, at most 3 attempts per transient error, and a Coordinator
+>   consolidation. A browser demo with 4 agents, 3 engines and the local model passed 17/17
+>   ([`verification/wave1-collaboration.md`](verification/wave1-collaboration.md)). The plan in that
+>   demo is a template, not model-planned.
+> - An approval that expires is reported as `approval_expired`, never as the owner's refusal.
+>   Expiry and reload are audited.
+> - After a gateway restart, missions waiting on approval keep waiting; runs cut off mid-step are
+>   reported `failed` with code `interrupted` and audited.
+> - `GET /memory/export`: owner-only, audited, never includes deleted records.
+> - Final-vision traceability: [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
+>   Next actions and blockers: [`next-actions.md`](next-actions.md).
 
 ## 1. Repository snapshot
 

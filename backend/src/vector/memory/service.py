@@ -44,7 +44,7 @@ from vector.memory.models import (
     SourceRef,
     strictest,
 )
-from vector.memory.retrieval import Retriever
+from vector.memory.retrieval import SEMANTIC_FLOOR, Retriever
 from vector.memory.secrets import secret_reasons
 from vector.memory.text import digest, language, term_string, terms
 from vector.memory.vector_index import VectorIndex
@@ -111,6 +111,10 @@ def require_user(actor: str) -> None:
         raise MemoryServiceError("forbidden", "memory can only be changed by the user", 403)
 
 
+# statuses whose content may be retrieved, so whose vectors are kept (never deleted or rejected)
+INDEXED = ("active", "candidate", "archived", "superseded", "expired")
+
+
 class MemoryService:
     def __init__(
         self,
@@ -118,10 +122,34 @@ class MemoryService:
         *,
         clock: Callable[[], datetime] | None = None,
         index: VectorIndex | None = None,
+        semantic_floor: float = SEMANTIC_FLOOR,
     ) -> None:
         self.store = store
         self._clock = clock or (lambda: datetime.now(UTC))
-        self.retriever = Retriever(index)
+        self.retriever = Retriever(index, semantic_floor=semantic_floor)
+
+    def sync_index(self, *, embed: bool = True) -> dict[str, int]:
+        """Bring the vector index in line with the store: drop vectors of memories that are no
+        longer retrievable (deleted, rejected, emptied) and, with ``embed``, embed the rest.
+        Safe to run at start-up in the background; a no-op without an embedding model."""
+        index = self.retriever.index
+        if not index.available:
+            return {"kept": 0, "pruned": 0, "embedded": 0}
+        live: list[tuple[str, str, str]] = []
+        with self.store.transaction() as uow:
+            offset = 0
+            while True:
+                page = uow.memory.find(statuses=list(INDEXED), limit=500, offset=offset)
+                live.extend((r.id, r.digest, r.content) for r in page if r.content)
+                if len(page) < 500:
+                    break
+                offset += 500
+        pruned = index.prune(m for m, _, _ in live)
+        embedded = 0
+        if embed:
+            for start in range(0, len(live), 128):
+                embedded += index.ensure(live[start : start + 128])
+        return {"kept": len(live), "pruned": pruned, "embedded": embedded}
 
     def capabilities(self) -> dict[str, Any]:
         return {
@@ -717,7 +745,7 @@ class MemoryService:
         conversation_id: str | None,
         limit: int = 8,
     ) -> builtins.list[Retrieved]:
-        """Memories relevant to the current objective (lexical match required), plus at most
+        """Memories relevant to the current objective (a lexical or semantic match), plus at most
         ``MAX_STANDING`` standing user preferences. Only active memories, never candidates."""
         relevant = self.search(
             MemoryQuery(
@@ -789,6 +817,51 @@ class MemoryService:
                     c.model_dump(mode="json") for c in uow.memory.conflicts(memory_id=memory_id)
                 ],
             }
+
+    EXPORT_FORMAT = "vector.memory.export.v1"
+    EXPORTABLE = ("active", "candidate", "archived", "superseded", "expired", "rejected")
+
+    def export(self, statuses: Sequence[str] | None = None) -> dict[str, Any]:
+        """Everything the user asked to keep, in one portable document: each record with its
+        provenance, sources, version history and links, across all projects. Deleted records
+        are never exported (their content was erased). Read-only; the caller audits it."""
+        wanted = [s for s in (statuses or ("active", "candidate", "archived", "superseded"))]
+        bad = [s for s in wanted if s not in self.EXPORTABLE]
+        if bad:
+            raise MemoryServiceError("invalid_status", f"cannot export status {bad}", 422)
+        items: builtins.list[dict[str, Any]] = []
+        with self.store.read() as uow:
+            offset = 0
+            while True:
+                page = uow.memory.find(statuses=wanted, projects=None, limit=500, offset=offset)
+                for r in page:
+                    items.append(
+                        {
+                            "memory": r.model_dump(mode="json", exclude={"terms", "digest"}),
+                            "sources": [
+                                x.model_dump(mode="json") for x in uow.memory.sources(r.id)
+                            ],
+                            "versions": [
+                                x.model_dump(mode="json") for x in uow.memory.versions(r.id)
+                            ],
+                            "links": [x.model_dump(mode="json") for x in uow.memory.links(r.id)],
+                        }
+                    )
+                if len(page) < 500:
+                    break
+                offset += 500
+        counts: dict[str, int] = {}
+        for it in items:
+            st = it["memory"]["status"]
+            counts[st] = counts.get(st, 0) + 1
+        return {
+            "format": self.EXPORT_FORMAT,
+            "exported_at": datetime.now(UTC).isoformat(),
+            "statuses": wanted,
+            "count": len(items),
+            "counts": counts,
+            "items": items,
+        }
 
     def list(
         self,

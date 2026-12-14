@@ -20,7 +20,8 @@ with provenance are kept; the conversation itself stays in the conversation tabl
 | `dedup.py` | Duplicates (digest), similar grouping (Jaccard >= 0.8), tombstones |
 | `conflicts.py` | Same-subject conflict policy (same / supersede / conflict) |
 | `retrieval.py` | Unified retrieval (`MemoryQuery`) with scope rules and reasons |
-| `vector_index.py` | `VectorIndex` protocol + `NoEmbeddings` (reports unavailable) |
+| `vector_index.py` | `VectorIndex` port, `NoEmbeddings` (reports why it is unavailable), `SqliteVectorIndex` |
+| `embeddings.py` | pinned local multilingual-e5-small ONNX embedder (optional) |
 | `service.py` | `MemoryService`: ingestion, retrieval for context, access log, management |
 | persistence `SqliteMemory` | Repository for the six memory tables |
 
@@ -96,8 +97,39 @@ scope, conversation scope, source filters, `recent` and `important` orderings. E
 carries reasons. Scope rules cannot be disabled: other projects' memories are never visible,
 short-term memories only in their conversation, expired items never.
 
-**Not available:** semantic vector search. `capabilities()` reports
-`semantic_vector: "unavailable: no embedding model is configured"`.
+## Semantic retrieval
+
+Text queries (`keyword` and `auto` mode, and `for_context`, which feeds model context) are
+hybrid when the local embedding model is installed ([ADR-0029](adr/0029-semantic-memory-local-embeddings.md)):
+
+- `embeddings.py`: the pinned multilingual-e5-small ONNX model (MIT, 384 dimensions, 118 MB,
+  CPU). Size and SHA-256 are checked before loading. Install it with:
+  `python3 scripts/voice/fetch_voice_models.py --lock scripts/memory/embedding-models.lock.json`
+  (it needs the `voice` extra).
+- `vector_index.py`: `SqliteVectorIndex` stores vectors in `<data_dir>/memory-vectors.db`, keyed by
+  content digest, and uses exact cosine search.
+- Scope rules are applied first; similarity is computed only for rows that lexical retrieval could
+  also see. A similarity above `memory_semantic_floor` (default 0.80) adds
+  `3 × (sim − floor)/(1 − floor)` and counts as a match. The reason says
+  `semantic similarity 0.85`.
+- Deleting, rejecting or clearing removes the vector. At start-up a background sync prunes orphans
+  and embeds memories not yet indexed.
+- Without the model or the extra, retrieval is lexical and `capabilities()` reports why (for
+  example `unavailable: embedding model not verified (missing …)`). `memory_semantic = false`
+  switches it off.
+
+Measured with `scripts/memory/eval_semantic.py` (16 memories, English and Arabic, on this container's CPU):
+
+| | paraphrase hit@1 | paraphrase hit@3 | lexical hit@3 | unrelated queries with a result |
+|---|---|---|---|---|
+| lexical only | 1/16 | 1/16 | 6/6 | 1/10 (a standing preference) |
+| floor 0.78 | 11/16 | 14/16 | 6/6 | 5/10 |
+| **floor 0.80 (default)** | 9/16 | 12/16 | 6/6 | 2/10 |
+| floor 0.82 | 8/16 | 9/16 | 6/6 | 1/10 |
+
+Embedding takes about 4 ms per memory and a query about 7 ms. The set is small (32 queries), so the
+floor is a measured trade-off, not a guarantee. Misses at 0.80 include an Arabic question about an
+English memory and "food I must avoid" → "allergic to peanuts".
 
 ## Deduplication and conflicts
 
@@ -129,6 +161,7 @@ REST under `/api/v1/memory` (bearer token required; actor `user:owner`):
 | PATCH | `/memory/{id}` | edit content/importance/privacy with `expected_version` (409 if stale) |
 | POST | `/memory/{id}/archive`, `/restore`, `/confirm`, `/reject` | status changes |
 | DELETE | `/memory/{id}` | delete (tombstone) with reason |
+| GET | `/memory/export` | every kept record (all projects) with provenance, sources, versions and links as one JSON document, `vector.memory.export.v1`; `status` (repeatable) narrows it; deleted records are never exported (422 if asked); audited as `memory.export` without content |
 | GET | `/memory/candidates` | candidates awaiting review |
 | GET | `/memory/conflicts`, POST `/memory/conflicts/{id}/resolve` | conflict review |
 | GET | `/memory/projects/{id}/summary` | rule-based project summary |
@@ -225,7 +258,8 @@ privacy withholding vs. local use, and the REST API with audit.
 ## Limitations
 
 - Rule-based extraction: limited recall, misses paraphrases; English and Arabic only.
-- No embeddings, FTS5 or semantic search; scoring scans scoped rows in Python.
+- Semantic search needs the optional model. Exact cosine and lexical scoring scan the scoped rows
+  in Python (no FTS5, no approximate index); no pgvector or Qdrant adapter yet.
 - No importance decay, consolidation or summarisation (project summary is a grouping).
 - No HUD screen for memory yet (the HUD design is frozen); management is REST-only.
 - Not evaluated on real conversations; not run with a real model.

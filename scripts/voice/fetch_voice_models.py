@@ -5,6 +5,7 @@
     python3 scripts/voice/fetch_voice_models.py --set kokoro-en --set piper-low-power
     python3 scripts/voice/fetch_voice_models.py --verify-only  # re-check files already on disk
     python3 scripts/voice/fetch_voice_models.py --list
+    python3 scripts/voice/fetch_voice_models.py --lock scripts/memory/embedding-models.lock.json
 
 Every file in ``voice-models.lock.json`` is pinned to a Hugging Face repository revision and
 verified against its byte size and SHA-256. Files are downloaded from
@@ -35,9 +36,9 @@ GITHUB_RAW = "https://raw.githubusercontent.com"
 CHUNK = 1 << 20
 
 
-def default_dest() -> Path:
+def default_dest(subdir: str = "voice") -> Path:
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(base) / "vector" / "models" / "voice"
+    return Path(base) / "vector" / "models" / subdir
 
 
 def local_path(dest: Path, entry: dict) -> Path:
@@ -86,7 +87,11 @@ def download(entry: dict, path: Path) -> None:
 
 
 def main() -> int:
-    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--lock", type=Path, default=LOCK)
+    lock_path: Path = pre.parse_known_args()[0].lock
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    default_set = lock.get("default_set", DEFAULT_SET)
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -94,9 +99,15 @@ def main() -> int:
         "--set",
         action="append",
         choices=sorted(lock["sets"]),
-        help=f"model set (default {DEFAULT_SET})",
+        help=f"model set (default {default_set})",
     )
-    ap.add_argument("--dest", type=Path, default=default_dest(), help="staging directory")
+    ap.add_argument("--lock", type=Path, default=LOCK, help="lock file (default: the voice lock)")
+    ap.add_argument(
+        "--dest",
+        type=Path,
+        default=default_dest(lock.get("dest_subdir", "voice")),
+        help="staging directory",
+    )
     ap.add_argument(
         "--verify-only", action="store_true", help="check files on disk, download nothing"
     )
@@ -111,7 +122,7 @@ def main() -> int:
             print(f"{'':16s} {meta['role']}")
         return 0
 
-    sets = args.set or [DEFAULT_SET]
+    sets = args.set or [default_set]
     dest: Path = args.dest
     dest.mkdir(parents=True, exist_ok=True)
     entries = [f for f in lock["files"] if f["set"] in sets]

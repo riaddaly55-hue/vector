@@ -7,8 +7,13 @@ Python with a BM25-style term weight, plus small bonuses for importance, recency
 epistemic strength and one-hop concept links. Every result carries the reasons it was
 returned.
 
-Not implemented: semantic vector search. No embedding model is configured, so
-``capabilities()`` reports it as unavailable and no score ever claims semantic similarity.
+Semantic similarity (optional): when a local embedding model is configured
+(``vector.memory.embeddings`` + ``SqliteVectorIndex``), text queries are hybrid. The scoped,
+visible rows are scored by cosine similarity too; a similarity above ``semantic_floor`` adds a
+bonus and lets a paraphrase match without a shared term (reason: "semantic similarity 0.87").
+Scope rules are applied before any similarity is computed, so semantic search can never reach a
+memory that lexical search could not. Without a model, ``capabilities()`` reports it as
+unavailable and no score ever claims semantic similarity.
 
 Scope rules (applied to every query, they cannot be switched off by a caller):
 * a project's memories are visible only in that project's scope; ``project_id=None`` sees
@@ -40,11 +45,19 @@ EPISTEMIC_WEIGHT = {
     "hypothesis": 0.3,
 }
 SCAN_LIMIT = 5000  # V0 scans the scoped rows; fine for a personal store, see docs/memory.md
+SEMANTIC_FLOOR = (
+    0.80  # e5 cosine of unrelated text is ~0.70-0.80; chosen by scripts/memory/eval_semantic.py
+)
+SEMANTIC_WEIGHT = 3.0  # a near-paraphrase is worth about one rare shared term
 
 
 class Retriever:
-    def __init__(self, index: VectorIndex | None = None) -> None:
+    def __init__(
+        self, index: VectorIndex | None = None, *, semantic_floor: float = SEMANTIC_FLOOR
+    ) -> None:
         self.index: VectorIndex = index or NoEmbeddings()
+        self.semantic_floor = semantic_floor
+        self.last_semantic_error: str | None = None
 
     def capabilities(self) -> dict[str, Any]:
         return {
@@ -55,7 +68,7 @@ class Retriever:
             "recency": "available",
             "importance": "available",
             "source_aware": "available",
-            "semantic_vector": "available" if self.index.available else self.index.status,
+            "semantic_vector": self.index.status,
         }
 
     def search(self, repo: MemoryRepository, q: MemoryQuery, *, now: datetime) -> list[Retrieved]:
@@ -120,11 +133,15 @@ class Retriever:
         n = max(1, len(rows))
         df = {t: sum(1 for d in docs.values() if t in d) for t in query_terms}
         avg_len = sum(len(d) for d in docs.values()) / n or 1.0
+        sims = self._semantic(q.text or "", rows)
+        floor = self.semantic_floor
         scored: list[tuple[float, MemoryRecord, list[str]]] = []
         for r in rows:
             d = docs[r.id]
             matched = [t for t in query_terms if t in d]
-            if not matched and q.require_match:
+            sim = sims.get(r.id)
+            semantic = max(0.0, (sim - floor) / (1 - floor)) if sim is not None else 0.0
+            if not matched and not semantic and q.require_match:
                 continue
             lexical = 0.0
             for t in matched:
@@ -137,7 +154,10 @@ class Retriever:
                 + 0.3 * math.exp(-age_days / 30)
                 + 0.5 * EPISTEMIC_WEIGHT.get(r.epistemic, 0.3)
             )
+            score += SEMANTIC_WEIGHT * semantic
             reasons = [f"matched terms: {', '.join(matched)}"] if matched else []
+            if semantic:
+                reasons.append(f"semantic similarity {sim:.2f}")
             reasons.append(f"importance {r.importance}")
             if age_days < 1:
                 reasons.append("recent")
@@ -158,6 +178,19 @@ class Retriever:
             rescored.append((score, r, reasons))
         rescored.sort(key=lambda x: (-x[0], -x[1].updated_at.timestamp(), x[1].id))
         return [self._item(r, s, why) for s, r, why in rescored][: q.limit]
+
+    def _semantic(self, text: str, rows: list[MemoryRecord]) -> dict[str, float]:
+        """Similarities for already-scoped rows; any failure leaves retrieval lexical and is
+        recorded (never raised into the chat path)."""
+        if not self.index.available or not text.strip() or not rows:
+            return {}
+        try:
+            sims = self.index.similarities(text, [(r.id, r.digest, r.content) for r in rows])
+        except Exception as exc:  # the model is optional; lexical retrieval must still work
+            self.last_semantic_error = f"{type(exc).__name__}: {exc}"[:200]
+            return {}
+        self.last_semantic_error = None
+        return sims
 
     @staticmethod
     def _item(r: MemoryRecord, score: float, reasons: list[str]) -> Retrieved:

@@ -7,6 +7,7 @@ import contextlib
 import logging
 import os
 import ssl
+import threading
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -62,6 +63,9 @@ from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
 from vector.kernel.hardware import detect
 from vector.kernel.metrics import MetricsSampler
+from vector.memory import MemoryService
+from vector.memory.embeddings import load_embedder
+from vector.memory.vector_index import NoEmbeddings, SqliteVectorIndex, VectorIndex
 from vector.persistence import DB_FILENAME, ConversationService, Database
 from vector.planning import ToolInfo
 from vector.providers import (
@@ -308,6 +312,31 @@ def build_tools(
     return service
 
 
+def build_memory(settings: Settings, db: Database) -> MemoryService:
+    """Memory with semantic retrieval when the local embedding model is installed and verified;
+    otherwise lexical retrieval, and the capabilities say why."""
+    index: VectorIndex
+    if not settings.memory_semantic:
+        index = NoEmbeddings("unavailable: switched off (memory_semantic = false)")
+    else:
+        models_dir = settings.memory_models_dir or (settings.data_dir / "models" / "embeddings")
+        embedder, why = load_embedder(models_dir)
+        if embedder is None:
+            index = NoEmbeddings(why)
+        else:
+            index = SqliteVectorIndex(settings.data_dir / "memory-vectors.db", embedder)
+    log.info("memory semantic retrieval: %s", index.status)
+    return MemoryService(db, index=index, semantic_floor=settings.memory_semantic_floor)
+
+
+def _sync_memory_index(memory: MemoryService) -> None:
+    try:
+        counts = memory.sync_index()
+        log.info("memory vector index synced: %s", counts)
+    except Exception:  # retrieval stays lexical for rows not yet embedded
+        log.exception("memory vector index sync failed")
+
+
 def build_context(settings: Settings) -> AppContext:
     settings.ensure_directories()
     bus = EventBus()
@@ -345,6 +374,7 @@ def build_context(settings: Settings) -> AppContext:
         ),
         bus=bus,
         tools=planning_tools(),
+        memory=build_memory(settings, db),
     )
     recovered = core.recover_interrupted()
     if recovered:
@@ -391,6 +421,10 @@ def build_context(settings: Settings) -> AppContext:
     expired = core.memory.expire()
     if expired:
         log.info("expired %d short-term memory item(s)", expired)
+    if core.memory.retriever.index.available:  # prune and embed off the request path
+        threading.Thread(
+            target=_sync_memory_index, args=(core.memory,), name="memory-index", daemon=True
+        ).start()
     ctx = AppContext(
         settings=settings,
         bus=bus,

@@ -228,6 +228,13 @@ class Settings(BaseSettings):
     # switched on deliberately; nothing sends audio off the machine today.
     voice_allow_cloud_audio: bool = False
 
+    # Semantic memory retrieval. Needs numpy, onnxruntime and tokenizers (the ``voice`` extra) and
+    # the pinned embedding model (scripts/memory/embedding-models.lock.json). Without them memory
+    # retrieval stays lexical and its capabilities say why. Embeddings run on this machine only.
+    memory_semantic: bool = True
+    memory_models_dir: Path | None = None  # None -> <data_dir>/models/embeddings
+    memory_semantic_floor: float = Field(default=0.80, ge=0.5, le=0.99)
+
     # Accept the GitHub Codespaces port-forwarding hostname for this codespace only.
     # Codespaces forwarded ports are private (GitHub login required) unless made public.
     trust_codespaces_proxy: bool = False

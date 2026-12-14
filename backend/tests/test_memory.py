@@ -862,3 +862,48 @@ def test_deleting_a_project_removes_its_memories(env: Env) -> None:
     env.conv.delete_project(p)
     assert env.mem.search(MemoryQuery(text="caching", project_id=p)) == []
     assert [r.kind for r in env.active()] == ["preference"]  # global memory survives
+
+
+def test_memory_export_is_complete_owner_only_audited_and_never_includes_deleted(
+    client: TestClient, auth: dict[str, str], ctx: AppContext
+) -> None:
+    assert client.get("/api/v1/memory/export").status_code == 401
+    project = client.post("/api/v1/projects", headers=auth, json={"name": "Gearbox"}).json()
+    kept = client.post(
+        "/api/v1/memory", headers=auth,
+        json={"content": "I prefer metric units", "kind": "preference"},
+    ).json()["created"][0]  # fmt: skip
+    in_project = client.post(
+        "/api/v1/memory", headers=auth,
+        json={"content": "The gearbox uses module 2 gears", "project_id": project["id"]},
+    ).json()["created"][0]  # fmt: skip
+    gone = client.post(
+        "/api/v1/memory", headers=auth, json={"content": "My locker code is the blue one"}
+    ).json()["created"][0]
+    client.request("DELETE", f"/api/v1/memory/{gone}", headers=auth, json={"reason": "x"})
+    client.post(f"/api/v1/memory/{in_project}/archive", headers=auth)
+
+    r = client.get("/api/v1/memory/export", headers=auth)
+    assert r.status_code == 200
+    assert r.headers["content-disposition"].startswith('attachment; filename="vector-memory-')
+    doc = r.json()
+    assert doc["format"] == "vector.memory.export.v1"
+    by_id = {it["memory"]["id"]: it for it in doc["items"]}
+    # every kept record, across projects, with provenance, sources and history
+    assert set(by_id) == {kept, in_project} and doc["count"] == 2
+    assert doc["counts"] == {"active": 1, "archived": 1}
+    assert by_id[in_project]["memory"]["project_id"] == project["id"]
+    assert by_id[kept]["memory"]["content"] == "I prefer metric units"
+    assert by_id[kept]["sources"] and by_id[kept]["versions"][0]["actor"] == "user:owner"
+    assert "digest" not in by_id[kept]["memory"] and "terms" not in by_id[kept]["memory"]
+    # a deleted memory is never exported, whatever is asked for
+    assert "locker" not in r.text
+    asked = client.get("/api/v1/memory/export", headers=auth, params={"status": ["deleted"]})
+    assert asked.status_code == 422
+    only = client.get("/api/v1/memory/export", headers=auth, params={"status": ["archived"]})
+    assert [it["memory"]["id"] for it in only.json()["items"]] == [in_project]
+    # audited without the content
+    audits = [a for a in ctx.guardian.audit.recent(50) if a.action == "memory.export"]
+    assert sorted(a.outcome for a in audits) == ["ok", "ok", "refused"]
+    assert "metric" not in str([a.payload for a in audits])
+    assert {a.payload.get("count") for a in audits if a.outcome == "ok"} == {2, 1}

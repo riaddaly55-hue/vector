@@ -8,7 +8,7 @@ Columns: **W** weight 1-5 · **M** maturity M0-M4 · **I** integration · **V** 
 · **P** performance · **S** security · **D** demonstration (each 0-4, n/a when not
 applicable) · **Sched** now / next / later / deferred.
 
-233 requirements: 39 × M0, 50 × M1, 75 × M2, 69 × M3, 0 × M4.
+233 requirements: 38 × M0, 49 × M1, 77 × M2, 69 × M3, 0 × M4.
 
 ## A. Unified intelligence and routing
 
@@ -38,7 +38,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `core.plan.criteria` | Validation criteria and expected outputs per task | v1 §4.4; sup §4 | 4 | M3 | 2 | 2 | 0 | n/a | 1 | now | Not checked against results because nothing executes |
 | `core.exec.tools` | Authorized tool execution from a plan | v1 §4.5; sup §4 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Missions bind tools to steps from two deterministic templates; free-form plans from the planning engine are not compiled into missions |
 | `core.exec.multistep` | Multi-step task execution | v1 §2.5; sup §4 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Two templates (gear train, concept investigation); no general objective-to-mission compiler |
-| `core.exec.async` | Asynchronous operations and progress tracking | sup §4 | 4 | M2 | 3 | 3 | 1 | n/a | 3 | now | Missions run as background tasks with a persisted event log; no durable job queue, and a running mission is not resumed after a restart |
+| `core.exec.async` | Asynchronous operations and progress tracking | sup §4 | 4 | M2 | 3 | 3 | 1 | n/a | 3 | now | Missions run as background tasks with a persisted event log; a mission cut off by a restart is reconciled as interrupted (never re-run) and one waiting for the owner still waits; no durable job queue, so interrupted work is not resumed automatically |
 | `core.exec.recovery` | Error handling, recovery and retry policies | sup §4 | 4 | M2 | 3 | 3 | 0 | n/a | 2 | now | Failures, refusals and failed gates propagate to every dependant with their root cause, and an expired approval is reported as expired; up to 3 attempts for transient tool errors; a mission cut off by a restart is reconciled as interrupted, never re-run; no alternative-route recovery |
 | `core.exec.approval` | Human approval checkpoints during execution | sup §4 | 5 | M3 | 3 | 3 | 0 | 2 | 3 | now | Pending approvals pause a mission and resume it, survive a gateway restart (expiry and reload audited) and lapse as expired, never as a refusal; a mission waiting for the owner still waits after a restart and continues on the owner's decision; a model call's approval prompt does not survive a restart; no mission-scoped approval (owner decision) |
 | `core.verify.output` | Output validation and consistency checks | v1 §4.6; sup §4 | 4 | M2 | 3 | 2 | 0 | n/a | 1 | next | Execution-integrity checks, not correctness |
@@ -54,7 +54,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `router.models.usage` | Usage tracking | v1 §5; sup §5 | 2 | M3 | 3 | 2 | 0 | 2 | 1 | later | — |
 | `router.local.models` | Lightweight local models through the router | v1 §5, §17.1; sup §5 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | A local 4B model (llama.cpp, OpenAI-compatible) runs through the Router under Guardian on the development container: 3-9 tok/s on CPU, minutes per structured call; it did not produce valid mission plans; no installer, no GPU or target-hardware measurement |
 | `router.local.specialised` | Vision, embedding, speech and scientific models behind the router | v1 §5; sup §5 | 3 | M1 | 1 | 0 | 0 | n/a | 0 | next | Speech and vision models run outside the router |
-| `product.proof.realmodel` | Real-model verification of the unified flow (not mocks) | sup §41, final principles 4 | 5 | M0 | 0 | 0 | 0 | n/a | 0 | now | Every Core, agent and engine model path has been tested only with mocks |
+| `product.proof.realmodel` | Real-model verification of the unified flow (not mocks) | sup §41, final principles 4 | 5 | M2 | 3 | 3 | 1 | n/a | 3 | now | A local 4B model has run the Planning agent (valid plans in runs 10 and 12, run 12 executed end to end but not reproducible; runs 15-18 failed) and the Coordinator (grounded consolidation of two real missions) through the Router under Guardian, in the browser; the other agents, research and engine model paths are still verified with mocks only |
 
 ## B. Memory, knowledge and agents
 
@@ -65,10 +65,10 @@ applicable) · **Sched** now / next / later / deferred.
 | `memory.store.project` | Project memory (objectives, decisions, files, issues, tasks) | v1 §6.3; sup §6 | 4 | M2 | 2 | 2 | 0 | 2 | 1 | next | Project isolation exists; no automatic capture of decisions or files |
 | `memory.store.episodic` | Episodic memory | v1 §6.5; sup §6 | 3 | M2 | 2 | 2 | 0 | 2 | 1 | later | Category exists; little is written to it |
 | `memory.store.management` | Extraction, classification, dedup, conflicts, updating | v1 §6.6; sup §6 | 4 | M3 | 3 | 2 | 0 | 2 | 2 | later | — |
-| `memory.store.control` | User inspection and deletion | v1 §6.6; sup §6 | 4 | M3 | 2 | 2 | 0 | 2 | 2 | later | — |
+| `memory.store.control` | User inspection, correction, export and deletion | v1 §6.6; sup §6; final §06 | 4 | M3 | 2 | 2 | 0 | 2 | 1 | now | REST only (list, inspect, patch, archive, delete, audited JSON export with provenance; deleted records never exported); no interactive memory workspace in the web app and no import |
 | `memory.store.kinds` | Distinguish permanent, temporary, project, hypothesis and verified knowledge | sup §6 | 4 | M2 | 2 | 2 | 0 | n/a | 1 | next | Hypothesis and verified-finding classes live in engines, not memory |
 | `memory.store.crossengine` | Memory shared across engines | sup §6 | 5 | M2 | 3 | 2 | 0 | 2 | 1 | now | Verified mission outcomes (Reality Engine and scientific results together) are kept with mission provenance and offered to later runs of the same mission; engines outside missions still do not recall each other's findings |
-| `memory.semantic.vectors` | Semantic indexing and vector retrieval (pgvector/Qdrant abstraction) | v1 §3.6, §6.4; sup §6 | 5 | M1 | 1 | 1 | 0 | n/a | 0 | now | Port only; no embedding model |
+| `memory.semantic.vectors` | Semantic indexing and vector retrieval (pgvector/Qdrant abstraction) | v1 §3.6, §6.4; sup §6; final §06 | 5 | M2 | 3 | 2 | 1 | n/a | 3 | now | Local multilingual embeddings + SQLite vector index wired into retrieval and model context; measured on a small 32-query set only (Arabic-to-English recall weak); no pgvector or Qdrant adapter; exact scan, no approximate index |
 | `memory.semantic.graph` | Interconnected knowledge graph and linking | v1 §6.4; sup §6 | 4 | M1 | 0 | 0 | 0 | n/a | 1 | next | The HUD panel shows the capability graph, not knowledge |
 | `memory.semantic.scientific` | Scientific knowledge base of findings, models, results and open questions | v1 Part II §7 | 4 | M1 | 1 | 1 | 0 | n/a | 0 | next | Per-engine records; no shared scientific knowledge base |
 | `agents.net.roster` | Research, scientific, mathematics, engineering, programming, data, planning, verification, coordinator agents | v1 §7; sup §7 | 5 | M2 | 2 | 2 | 0 | 2 | 2 | now | Deterministic rule behaviours; no real model has run an agent |

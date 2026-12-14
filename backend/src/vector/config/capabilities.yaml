@@ -169,10 +169,12 @@ capabilities:
 - id: memory.retrieval
   name: Hybrid retrieval (FTS5 + sqlite-vec)
   phase: 5
-  maturity: M1
-  notes: Day 9 delivered lexical + metadata retrieval over memories (BM25-style scoring in
-    Python, no FTS5 index) and a VectorIndex abstraction that reports itself unavailable. No
-    embedding model, sqlite-vec or FTS5 yet, so hybrid retrieval is not built.
+  maturity: M2
+  notes: Lexical + metadata retrieval (BM25-style in Python) and, when the pinned local
+    multilingual-e5-small ONNX model is installed, semantic similarity over a SQLite vector
+    index behind the VectorIndex port (ADR-0029). Scope applied before similarity; vectors are
+    deleted with their memory. Measured on a 32-query bilingual set (paraphrase hit@3 1/16 ->
+    12/16). No FTS5, sqlite-vec, pgvector or Qdrant adapter; exact scan of scoped rows.
 - id: memory.knowledge_graph
   name: Knowledge graph
   phase: 5

@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from vector.api.data import Ctx
@@ -223,6 +224,19 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             raise refused(c, "memory.create", exc) from exc
         audit(c, "memory.create", "ok", {k: v for k, v in report.as_dict().items() if v})
         return report.as_dict()
+
+    @router.get("/export")
+    def export(c: Ctx, status: Annotated[list[str] | None, Query()] = None) -> JSONResponse:
+        """Download every kept memory with its provenance, sources, versions and links, as
+        one JSON document (``vector.memory.export.v1``). Deleted memories are never included.
+        Owner-only (the API token), read-only, and audited."""
+        try:
+            doc = svc(c).export(status)
+        except MemoryServiceError as exc:
+            raise refused(c, "memory.export", exc) from exc
+        audit(c, "memory.export", "ok", {"count": doc["count"], "statuses": doc["statuses"]})
+        name = f"vector-memory-{doc['exported_at'][:10]}.json"
+        return JSONResponse(doc, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @router.get("/{memory_id}")
     def get(memory_id: str, c: Ctx) -> dict[str, Any]:

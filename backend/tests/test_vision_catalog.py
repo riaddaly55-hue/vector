@@ -33,9 +33,12 @@ def test_catalog_is_valid_and_generated_docs_are_current(catalog: ModuleType) ->
 def test_no_requirement_claims_production_or_real_model_verification(catalog: ModuleType) -> None:
     reqs, _, _ = catalog.load()
     by_id = {r["id"]: r for r in reqs}
-    # Nothing is production-ready, and no model path has been verified with a real model.
+    # Nothing is production-ready. Real-model runs exist (planner runs 10/12, Coordinator in the
+    # collaboration demo) but most model paths are still mock-verified, so the proof stays partial.
     assert all(r["m"] < 4 for r in reqs)
-    assert by_id["product.proof.realmodel"]["m"] == 0
+    proof = by_id["product.proof.realmodel"]
+    assert proof["m"] <= 2
+    assert "mocks only" in proof["gap"]
     # Owner decisions: smart glasses and final interface/animation work stay deferred.
     for rid in ("platform.release.glasses", "identity.orb.motion", "ui.hud.final"):
         assert by_id[rid]["sched"] == "deferred"
