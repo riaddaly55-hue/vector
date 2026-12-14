@@ -59,6 +59,16 @@ through an ADR.
 | **3** | Hybrid runtime placement; model-assisted understanding | Knowledge graph; agent failure recovery and handoffs | Interactive research workspace; dataset ingestion | Structural FE / thermal field solver; STEP interchange; field visualisation | Real-device camera validation; Egyptian Arabic voice quality | Integrations framework; first validated smart-home bridge (authorized) |
 | **4** | Evolution proposals from mission outcomes | Long-term research projects | Discovery pattern mining | Earth-twin federation architecture | Spatial tracking on capable devices; body pose | Full application; sync; release process |
 
+**Wave 1 status (2026-12-14).**
+- **Delivered: Workstream A item, and the agent-ownership and approval-checkpoint parts of B and F.**
+  See [master-wave1-missions.md](../verification/master-wave1-missions.md).
+- **Not delivered in wave 1:**
+  - binding free-form planning-engine plans to missions;
+  - "results remembered" (no memory write-back);
+  - durable resumption after a restart;
+  - the epistemic-type and solver-contract ADRs.
+- **Next:** these move to the head of wave 2, next to real-model verification.
+
 Deferred and not scheduled: smart glasses; final Orb motion and interface refinement
 ([deferred-and-future-capabilities.md](../vision/deferred-and-future-capabilities.md)). The
 official Orb and the default home screen stay protected.

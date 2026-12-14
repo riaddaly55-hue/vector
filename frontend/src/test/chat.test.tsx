@@ -147,6 +147,20 @@ describe("ChatStore", () => {
     expect(store.getState().perceptionRequest).toBeNull();
   });
 
+  it("opens the missions workspace on a mission the Core launched", () => {
+    backend(emptyDb());
+    const store = makeStore();
+    store.setEnabled(true);
+    const sock = last();
+    sock.ready();
+    store.send("mission: create two gears");
+    const ref = { request_id: "req-aaaaaaaa01", task_id: "t2", conversation_id: "c1" };
+    sock.push({ type: "mission.started", ...ref } as ServerEvent);
+    expect(store.getState().mission ?? null).toBeNull();
+    sock.push({ type: "mission.started", ...ref, mission_id: "msn_1" } as ServerEvent);
+    expect(store.getState().mission).toEqual({ missionId: "msn_1", requestId: "req-aaaaaaaa01" });
+  });
+
   it("authenticates with a subprotocol, streams incrementally and replaces the live copy with stored records", async () => {
     const db = emptyDb();
     const spy = backend(db);

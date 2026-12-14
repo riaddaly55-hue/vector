@@ -81,6 +81,8 @@ export interface ChatState {
   loadError: string | null;
   /** The last scene a modelling request created (opens the modelling workspace). */
   scene?: { sceneId: string; requestId: string } | null;
+  /** The last mission the Core launched from the conversation (opens the missions workspace). */
+  mission?: { missionId: string; requestId: string } | null;
   /** the Core asked to look through the camera (Phase C Day 5); the workspace answers or the user declines */
   perceptionRequest?: PerceptionAsk | null;
 }
@@ -517,6 +519,9 @@ export class ChatStore {
             },
           });
         }
+        return;
+      case "mission.started":
+        if (ev.mission_id) this.set({ mission: { missionId: ev.mission_id, requestId: id } });
         return;
       case "reality.scene":
         if (ev.scene_id) this.set({ scene: { sceneId: ev.scene_id, requestId: id } });

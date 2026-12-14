@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS mission_event;
+DROP TABLE IF EXISTS mission;

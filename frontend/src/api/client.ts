@@ -12,6 +12,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** the structured error detail, when the gateway sent one (e.g. a mission's `question`) */
+    readonly detail: Record<string, unknown> | null = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -47,14 +49,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "omit" });
   if (!res.ok) {
     let detail = res.statusText;
+    let structured: Record<string, unknown> | null = null;
     try {
       const d = ((await res.json()) as { detail?: string | { message?: string } }).detail;
+      if (d && typeof d === "object") structured = d as Record<string, unknown>;
       detail = (typeof d === "string" ? d : d?.message) ?? detail;
     } catch {
       /* non-JSON error body */
     }
     if (res.status === 401) clearToken();
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, detail, structured);
   }
   return (await res.json()) as T;
 }

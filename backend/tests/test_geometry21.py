@@ -891,7 +891,7 @@ def test_capabilities_registry_and_engineering_agent() -> None:
     from vector.kernel.capabilities import CapabilityRegistry
 
     eng = next(a for a in CATALOGUE if a.id == "engineering")
-    assert set(TOOL_IDS) <= set(eng.tools) and eng.version == "0.7.0"
+    assert set(TOOL_IDS) <= set(eng.tools) and eng.version >= "0.7.0"
     cap = CapabilityRegistry.load().get("geometry.engine")
     assert cap is not None and cap.maturity == "M2"
     assert convert.CONVENTION["cylinder"]["radius"] == ("radius", "diameter")

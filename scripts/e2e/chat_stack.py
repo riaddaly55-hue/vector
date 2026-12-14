@@ -105,6 +105,12 @@ def main() -> None:
     ap.add_argument(
         "--voice-models-dir", help="pinned voice models (fetch_voice_models.py) for voice tests"
     )
+    ap.add_argument(
+        "--scholarly",
+        action="append",
+        choices=["openalex", "arxiv"],
+        help="allow a free, key-less scholarly provider (live network; off by default)",
+    )
     args = ap.parse_args()
     data = Path(args.data_dir)
     data.mkdir(parents=True, exist_ok=True)
@@ -133,6 +139,8 @@ def main() -> None:
             "ollama_base_url": f"http://127.0.0.1:{server.server_address[1]}",
             "local_model_max_params_b": 1.0,
         }
+    if args.scholarly:
+        extra["scholarly_providers"] = args.scholarly
     if args.voice_models_dir:
         extra["voice_models_dir"] = args.voice_models_dir
     dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"

@@ -145,3 +145,23 @@ auto fallback, invalid model output, invented evidence, and the API.
 - Detection is lexical and can miss or over-select categories; unmatched needs are reported.
 - Execution is in-process; a run is tied to the request that started it (no job queue yet).
 - No HUD view (the HUD is frozen); inspection is through the API.
+
+## Mission step ownership (2026-12-14, ADR-0027)
+
+Agents now execute tools, but only when they own a step of a mission ([missions.md](missions.md)):
+- The step is submitted as `agent:<id>` through the tool service, and Guardian decides it at the
+  agent's autonomy level (L1, so network steps need the user's approval).
+- The mission is validated before it runs. The step's tool must be in the agent's registry entry, and
+  the agent must be enabled.
+
+Privilege lists added for the mission templates:
+
+| Agent | Version | Added tools |
+|---|---|---|
+| research | 0.2.0 | `web.search_scholarly` |
+| mathematics | 0.5.0 | `science.evaluate_model` |
+| engineering | 0.8.0 | `reality.simulate`, `reality.inspect`, `reality.state` |
+
+Engineering does not get `reality.create`: scene creation stays user-only. Coordinator agent runs
+still only propose.
+

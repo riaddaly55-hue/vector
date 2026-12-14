@@ -43,6 +43,7 @@ type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
 // The modelling workspace and three.js load only when it is opened (a separate chunk).
 const ModelingWorkspace = lazy(() => import("../../reality/ModelingWorkspace"));
 const PerceptionWorkspace = lazy(() => import("../../perception/PerceptionWorkspace"));
+const MissionWorkspace = lazy(() => import("../../missions/MissionWorkspace"));
 
 const voiceProblemKeys: Record<string, true> = Object.fromEntries(
   ["mic_denied", "mic_no_device", "mic_unsupported", "mic_failed", "socket_closed", "unavailable_tts", "unavailable_stt", "unavailable_vad"].map((k) => [`voice.problem.${k}`, true]),
@@ -111,6 +112,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [modeling, setModeling] = useState<{ sceneId: string | null } | null>(null);
   // the spatial intelligence workspace (camera perception, Day 5); the camera itself starts only from its button
   const [spatial, setSpatial] = useState(false);
+  // the missions workspace (Mission Engine v0): closed (null) or open, optionally on one mission
+  const [missions, setMissions] = useState<{ missionId: string | null } | null>(null);
   const cameraView = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [accent, setAccentState] = useState(storedAccent);
   const [coreTier, setCoreTierState] = useState<CoreTierSetting>(storedCoreTier);
@@ -129,6 +132,13 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   useEffect(() => {
     if (chatScene) setModeling({ sceneId: chatScene.sceneId });
   }, [chatScene]);
+  // a mission launched from the conversation opens the missions workspace on it
+  const chatMission = useSyncExternalStore(chat.subscribe, () => chat.getState().mission ?? null);
+  useEffect(() => {
+    if (!chatMission) return;
+    setDrawer(null); // the workspace shows the mission; the Core's reply stays in the conversation
+    setMissions({ missionId: chatMission.missionId });
+  }, [chatMission]);
   // the Core asked to look: open the workspace so the user can answer (it shows the request; no camera starts)
   const perceptionAsk = useSyncExternalStore(chat.subscribe, () => chat.getState().perceptionRequest ?? null);
   // The conversation dialog sits above workspaces: move it aside while the request is shown, and bring it
@@ -190,11 +200,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, onHome, voice.client]);
+  }, [drawer, screenId, modeling, spatial, missions, onHome, voice.client]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -211,6 +221,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setSpatial(true);
         setCommandNote({ text: `${t("command.opening")} ${t("sp.title")}`, failed: false });
+      } else if (nav.kind === "missions") {
+        setDrawer(null);
+        setMissions((m) => m ?? { missionId: null });
+        setCommandNote({ text: `${t("command.opening")} ${t("ms.title")}`, failed: false });
       } else if (nav.kind === "modeling") {
         setDrawer(null);
         setModeling((m) => m ?? { sceneId: null });
@@ -415,6 +429,18 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         {modeling && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("model.loading")}</p>}>
             <ModelingWorkspace sceneId={modeling.sceneId} onClose={() => setModeling(null)} />
+          </Suspense>
+        )}
+        {missions && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("ms.loading")}</p>}>
+            <MissionWorkspace
+              missionId={missions.missionId}
+              onClose={() => setMissions(null)}
+              onOpenModeling={(sceneId) => {
+                setMissions(null);
+                setModeling({ sceneId });
+              }}
+            />
           </Suspense>
         )}
         {spatial && (

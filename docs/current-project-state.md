@@ -106,6 +106,24 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 >   19 × M3, 32 × M2, 25 × M1 (76).
 >
 > Evidence: [`verification/phase-c-day-5-spatial.md`](verification/phase-c-day-5-spatial.md).
+>
+> **Update (master acceleration wave 1, 2026-12-14): Mission Engine v0.**
+> - `vector.missions` compiles an objective into bound steps using one of two deterministic templates
+>   (gear train, concept investigation). Each step is owned by an agent (or by the user, for stated
+>   values) and runs through the tool service and Guardian.
+> - Network steps pause for approval. Acceptance checks and cross-checks between engines decide the
+>   outcome. Events are persisted (migration 0019).
+> - Missions can be started from a missions workspace or from the conversation (ADR-0027,
+>   [`missions.md`](missions.md)).
+> - The agents can now execute tools as step owners:
+>   - research: `web.search_scholarly`
+>   - mathematics: `science.evaluate_model`
+>   - engineering: `reality.simulate`, `reality.inspect` and `reality.state`
+> - Browser run in the real app: 23/23, including live OpenAlex after approval. No language model is
+>   involved.
+> - Registry: `core.execution` M1 → M2. Counts: 19 × M3, 33 × M2, 24 × M1 (76).
+>
+> Evidence: [`verification/master-wave1-missions.md`](verification/master-wave1-missions.md).
 
 ## 1. Repository snapshot
 

@@ -377,6 +377,20 @@ ignore_imports = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "Mission Engine is a pure library: tools, agents and storage only through its ports"
+type = "forbidden"
+source_modules = ["vector.missions"]
+forbidden_modules = [
+    "vector.guardian", "vector.persistence", "vector.router", "vector.providers",
+    "vector.reasoning", "vector.planning", "vector.agents", "vector.tools", "vector.research",
+    "vector.core", "vector.api", "vector.cli", "vector.voice", "vector.scientific",
+    "vector.simulation", "vector.programming", "vector.memory", "vector.discovery",
+    "vector.concepts", "vector.design", "vector.geometry", "vector.engineering",
+    "vector.perception", "fastapi", "uvicorn", "httpx", "subprocess", "socket", "urllib", "http",
+    "os", "shutil", "importlib", "multiprocessing", "ctypes", "pickle", "runpy", "code", "codeop",
+]
+
+[[tool.importlinter.contracts]]
 name = "Perception is a pure library: no Guardian, storage, model, web, process or image decoding"
 type = "forbidden"
 source_modules = ["vector.perception"]

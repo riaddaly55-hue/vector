@@ -125,3 +125,27 @@ The highest-priority implementation that is ready is the mission engine v0 on th
 registry and service (M3), Guardian (M2–M3) and SQLite persistence (M3) — are usable now. See the
 [roadmap](../roadmap/master-acceleration-roadmap.md), Wave 1. Its own verification document
 records what was built and demonstrated.
+
+## 6. After wave 1 (Mission Engine v0, 2026-12-14)
+
+The mission engine v0 has been implemented and demonstrated. Evidence is in
+[master-wave1-missions.md](master-wave1-missions.md), and the catalog has been regenerated.
+
+| Scope | Implementation | Integration | Verification | Readiness | Coverage M≥2 |
+|---|---|---|---|---|---|
+| In scope, baseline | 44.3% | 42.5% | 37.3% | 9.0% | 61.7% |
+| In scope, after wave 1 | 46.5% | 46.0% | 40.6% | 9.7% | 66.5% |
+
+**Maturity distribution:**
+- M0: 44 → 39
+- M1: 55 → 52
+- M2: 70 → 76
+- M3: 64 → 66
+- M4: still none.
+
+**Critical path:** the same groups. The remaining weighted gap falls from 193 to 127.
+`core.exec` rises from a mean M of 0.78 to 2.04, and `missions.engine` from 0.00 to 1.78.
+
+`product.proof.realmodel` is still M0. Every model path, including the Core's, is verified only with
+mocks; the missions themselves use no model. Real-model verification is the first item of wave 2.
+

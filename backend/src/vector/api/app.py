@@ -30,6 +30,7 @@ from vector.api import discovery as discovery_routes
 from vector.api import engineering as engineering_routes
 from vector.api import geometry as geometry_routes
 from vector.api import memory as memory_routes
+from vector.api import missions as mission_routes
 from vector.api import models as model_routes
 from vector.api import perception as perception_routes
 from vector.api import plans as plan_routes
@@ -123,6 +124,7 @@ class AppContext:
     tools: ToolService
     research: ResearchEngine
     voice: VoiceService
+    missions: Any = None  # MissionService, created on first use (vector.api.missions)
 
     def close(self) -> None:
         self.voice.close()  # loads nothing; releases models a voice session loaded
@@ -385,7 +387,7 @@ def build_context(settings: Settings) -> AppContext:
     expired = core.memory.expire()
     if expired:
         log.info("expired %d short-term memory item(s)", expired)
-    return AppContext(
+    ctx = AppContext(
         settings=settings,
         bus=bus,
         guardian=guardian,
@@ -402,6 +404,9 @@ def build_context(settings: Settings) -> AppContext:
         research=research,
         voice=VoiceService(VoiceConfig.from_settings(settings)),  # no model loads here
     )
+    # explicit "mission: ..." requests: steps run as agents through the tool service
+    core.missions = mission_routes.CoreMissionPort(lambda: mission_routes.service(ctx))
+    return ctx
 
 
 def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
@@ -577,6 +582,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(design_routes.build_router(API, [Depends(require_token)]))
     app.include_router(geometry_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(mission_routes.build_router(API, [Depends(require_token)]))
     app.include_router(perception_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.include_router(voice_routes.build_router(API, [Depends(require_token)]))

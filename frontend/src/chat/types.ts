@@ -74,6 +74,8 @@ export interface ServerEvent {
   timeout_s?: number;
   /** `reality.scene`: the Reality Engine scene a modelling request created (Phase C Day 4). */
   scene_id?: string;
+  /** `mission.started`: the Core launched a mission (Mission Engine v0); the workspace opens on it. */
+  mission_id?: string;
   max_concurrent?: number;
   /** `reasoning.stage` events and reasoning `chat.complete` (docs/reasoning.md). */
   reasoning_id?: string;

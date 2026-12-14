@@ -117,8 +117,13 @@ capabilities:
 - id: core.execution
   name: Execution engine
   phase: 3
-  maturity: M1
-  notes: Day 14
+  maturity: M2
+  notes: Mission Engine v0 (2026-12-14, ADR 0027) runs bound multi-step missions from two
+    deterministic templates (gear train, concept investigation); each step runs as its owning
+    agent through the tool service and Guardian, with approval checkpoints, acceptance checks,
+    cross-checks between engines, a persisted event log and a verification report. Free-form
+    plans from the planning engine are not yet compiled into missions; no retry policy; a
+    mission awaiting approval does not resume after a gateway restart.
 - id: core.verification
   name: Verification engine
   phase: 3

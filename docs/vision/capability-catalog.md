@@ -8,7 +8,7 @@ Columns: **W** weight 1-5 · **M** maturity M0-M4 · **I** integration · **V** 
 · **P** performance · **S** security · **D** demonstration (each 0-4, n/a when not
 applicable) · **Sched** now / next / later / deferred.
 
-233 requirements: 44 × M0, 55 × M1, 70 × M2, 64 × M3, 0 × M4.
+233 requirements: 39 × M0, 52 × M1, 76 × M2, 66 × M3, 0 × M4.
 
 ## A. Unified intelligence and routing
 
@@ -36,15 +36,15 @@ applicable) · **Sched** now / next / later / deferred.
 | `core.plan.parallel` | Parallel task identification and sequencing | sup §4 | 3 | M2 | 2 | 2 | 0 | n/a | 1 | now | Computed in the DAG; nothing runs tasks |
 | `core.plan.assign` | Resource planning and agent assignment | v1 §4.4; sup §4 | 4 | M2 | 2 | 2 | 0 | n/a | 1 | now | Tools named in tasks; no agent assignment executed |
 | `core.plan.criteria` | Validation criteria and expected outputs per task | v1 §4.4; sup §4 | 4 | M3 | 2 | 2 | 0 | n/a | 1 | now | Not checked against results because nothing executes |
-| `core.exec.tools` | Authorized tool execution from a plan | v1 §4.5; sup §4 | 5 | M0 | 0 | 0 | 0 | 1 | 0 | now | Tools run when called directly through the API; plans never execute |
-| `core.exec.multistep` | Multi-step task execution | v1 §2.5; sup §4 | 5 | M0 | 0 | 0 | 0 | 1 | 0 | now | No executor |
-| `core.exec.async` | Asynchronous operations and progress tracking | sup §4 | 4 | M1 | 1 | 1 | 0 | n/a | 1 | now | Task state machine for chat turns only; no job queue |
-| `core.exec.recovery` | Error handling, recovery and retry policies | sup §4 | 4 | M1 | 1 | 1 | 0 | n/a | 0 | now | Provider failures classified; no task retry policy |
-| `core.exec.approval` | Human approval checkpoints during execution | sup §4 | 5 | M2 | 2 | 2 | 0 | 2 | 1 | now | Approvals exist per tool call; no execution checkpoints |
+| `core.exec.tools` | Authorized tool execution from a plan | v1 §4.5; sup §4 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Missions bind tools to steps from two deterministic templates; free-form plans from the planning engine are not compiled into missions |
+| `core.exec.multistep` | Multi-step task execution | v1 §2.5; sup §4 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Two templates (gear train, concept investigation); no general objective-to-mission compiler |
+| `core.exec.async` | Asynchronous operations and progress tracking | sup §4 | 4 | M2 | 3 | 3 | 1 | n/a | 3 | now | Missions run as background tasks with a persisted event log; no durable job queue, and a running mission is not resumed after a restart |
+| `core.exec.recovery` | Error handling, recovery and retry policies | sup §4 | 4 | M1 | 1 | 1 | 0 | n/a | 0 | now | Failed or refused steps skip their dependants and are reported; no retry policy or alternative-route recovery |
+| `core.exec.approval` | Human approval checkpoints during execution | sup §4 | 5 | M3 | 3 | 3 | 0 | 2 | 3 | now | Pending approvals pause a mission and resume it; they do not survive a gateway restart |
 | `core.verify.output` | Output validation and consistency checks | v1 §4.6; sup §4 | 4 | M2 | 3 | 2 | 0 | n/a | 1 | next | Execution-integrity checks, not correctness |
-| `core.verify.math` | Mathematical verification of results | sup §4 | 4 | M3 | 2 | 2 | 1 | 2 | 2 | next | Available as tools; Core does not call it on answers |
+| `core.verify.math` | Mathematical verification of results | sup §4 | 4 | M3 | 3 | 2 | 1 | 2 | 2 | next | Gear missions verify the solver against an independent calculation; the Core does not verify chat answers |
 | `core.verify.tests` | Test execution as verification | v1 §4.6; sup §4 | 3 | M0 | 0 | 0 | 0 | 1 | 0 | next | Needs an execution sandbox |
-| `core.verify.completion` | Completion assessment against criteria, with evidence | v1 §4.6; sup §4 | 5 | M1 | 1 | 1 | 0 | n/a | 0 | now | No plan results to assess |
+| `core.verify.completion` | Completion assessment against criteria, with evidence | v1 §4.6; sup §4 | 5 | M2 | 3 | 3 | 0 | n/a | 3 | now | Per-template acceptance checks and cross-checks decide completion; no criteria derived from free-form plans; consistency, not physical validation |
 | `router.models.registry` | Model registration and capability descriptions | v1 §5; sup §5 | 4 | M3 | 3 | 2 | 0 | 2 | 2 | later | — |
 | `router.models.providers` | Multiple providers (Anthropic, Ollama, OpenAI-compatible) | v1 §5; sup §5 | 5 | M2 | 3 | 2 | 0 | 2 | 1 | now | Verified against recorded HTTP fixtures; no live model has answered through Core |
 | `router.models.select` | Model selection by complexity, accuracy, privacy, cost, latency | v1 §5; sup §5 | 5 | M3 | 3 | 2 | 0 | 2 | 2 | later | — |
@@ -76,11 +76,11 @@ applicable) · **Sched** now / next / later / deferred.
 | `agents.net.registry` | Agent registration and capability definitions | sup §7 | 4 | M3 | 2 | 2 | 0 | 2 | 1 | later | — |
 | `agents.net.protocol` | Inter-agent communication, handoffs and shared working context | v1 §7; sup §7 | 4 | M2 | 2 | 2 | 0 | 2 | 1 | next | — |
 | `agents.net.aggregate` | Result aggregation, dependencies, failure recovery | sup §7 | 4 | M2 | 2 | 2 | 0 | n/a | 1 | next | — |
-| `agents.net.tools` | Agents invoke tools and engines under Guardian | sup §7 | 5 | M1 | 1 | 1 | 0 | 2 | 0 | now | Agents propose actions; nothing is executed |
+| `agents.net.tools` | Agents invoke tools and engines under Guardian | sup §7 | 5 | M2 | 3 | 3 | 0 | 2 | 3 | now | Agents execute tools only as mission step owners within their privilege lists; Coordinator agent runs still only propose |
 | `agents.net.oversight` | Human oversight of agent runs | sup §7 | 4 | M2 | 2 | 2 | 0 | 2 | 1 | next | — |
-| `missions.engine.decompose` | Mission engine: complex objective to tasks, agents and engines | v1 §2.5, Part II §7; sup §7 | 5 | M0 | 0 | 0 | 0 | 0 | 0 | now | Planning and agents exist separately; no mission runtime |
-| `missions.engine.validate` | Mission validation and consolidated deliverable | sup §7, §42 | 5 | M0 | 0 | 0 | 0 | n/a | 0 | now | — |
-| `missions.engine.inspect` | User can inspect mission progress | sup §42 | 4 | M0 | 0 | 0 | 0 | n/a | 0 | now | — |
+| `missions.engine.decompose` | Mission engine: complex objective to tasks, agents and engines | v1 §2.5, Part II §7; sup §7 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Deterministic templates only; no model-driven decomposition or general planning-to-mission binding |
+| `missions.engine.validate` | Mission validation and consolidated deliverable | sup §7, §42 | 5 | M2 | 3 | 3 | 0 | n/a | 3 | now | Verification report and Markdown deliverable per mission; no memory write-back and no cross-mission synthesis |
+| `missions.engine.inspect` | User can inspect mission progress | sup §42 | 4 | M3 | 3 | 3 | 1 | n/a | 3 | now | Polling workspace (600 ms); no push stream to the workspace |
 | `missions.engine.longterm` | Long-term research projects, parallel investigation, hypothesis refinement over time | v1 Part II §7 | 4 | M0 | 0 | 0 | 0 | n/a | 0 | later | — |
 
 ## C. Research, scientific computing and discovery
@@ -276,7 +276,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `ui.hud.final` | Final interface and cinematic experience refinement | sup §35 | 2 | M1 | 1 | 1 | 0 | n/a | 1 | deferred | Explicitly postponed until the engines are ready |
 | `persona.identity.personality` | Configurable personality, tone and style, separate from reasoning | v1 §21; sup §2 | 2 | M1 | 0 | 0 | 0 | 1 | 0 | later | — |
 | `persona.identity.original` | Original identity; no protected third-party assets | sup §2 | 3 | M3 | n/a | 2 | n/a | n/a | 4 | later | — |
-| `product.proof.visible` | Visible proof of capability for every engine, from real subsystems | sup §36 | 4 | M2 | n/a | 2 | n/a | n/a | 2 | now | Only voice, reality and spatial have recorded demonstrations |
+| `product.proof.visible` | Visible proof of capability for every engine, from real subsystems | sup §36 | 4 | M2 | n/a | 2 | n/a | n/a | 2 | now | Voice, reality, spatial and missions have recorded demonstrations; the other engines do not |
 
 ## Deferred and future capabilities
 

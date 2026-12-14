@@ -888,3 +888,25 @@ class GeometryVersionRow(_Record):
     reason: str
     spec: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class MissionRow(_Record):
+    id: str
+    title: str
+    template: str
+    status: str
+    digest: str
+    actor: str
+    version: int = 1
+    document: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class MissionEventRow(_Record):
+    id: str
+    mission_id: str
+    seq: int
+    kind: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

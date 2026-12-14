@@ -61,6 +61,8 @@ from vector.persistence.models import (
     MemorySourceRow,
     MemoryVersionRow,
     Message,
+    MissionEventRow,
+    MissionRow,
     PlanApprovalRecord,
     PlanEdgeRow,
     PlanEventRow,
@@ -2269,6 +2271,53 @@ class SqliteReality(SqliteResearch):
         )
 
 
+class SqliteMissions(SqliteResearch):
+    """Missions and their append-only event log (Mission Engine v0)."""
+
+    _JSON = frozenset({"document", "detail"})
+    _BOOL = frozenset()
+
+    def insert_mission(self, row: MissionRow) -> None:
+        self._insert("mission", row)
+
+    def update_mission(self, row: MissionRow, *, expected_version: int) -> bool:
+        data = row.model_dump()
+        ident = data.pop("id")
+        sets = ", ".join(f"{k} = ?" for k in data)
+        cur = self.c.execute(
+            f"UPDATE mission SET {sets} WHERE id = ? AND version = ?",  # noqa: S608
+            (*(_encode(v) for v in data.values()), ident, expected_version),
+        )
+        return cur.rowcount == 1
+
+    def get_mission(self, mission_id: str) -> MissionRow | None:
+        rows = self._all(MissionRow, "SELECT * FROM mission WHERE id = ?", (mission_id,))
+        return rows[0] if rows else None
+
+    def missions(self, *, limit: int = 50, offset: int = 0) -> Sequence[MissionRow]:
+        return self._all(
+            MissionRow,
+            "SELECT * FROM mission ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+
+    def add_mission_event(self, row: MissionEventRow) -> None:
+        self._insert("mission_event", row)
+
+    def mission_events(self, mission_id: str, *, after: int = 0) -> Sequence[MissionEventRow]:
+        return self._all(
+            MissionEventRow,
+            "SELECT * FROM mission_event WHERE mission_id = ? AND seq > ? ORDER BY seq",
+            (mission_id, after),
+        )
+
+    def last_seq(self, mission_id: str) -> int:
+        row = self.c.execute(
+            "SELECT COALESCE(MAX(seq), 0) FROM mission_event WHERE mission_id = ?", (mission_id,)
+        ).fetchone()
+        return int(row[0])
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -2295,6 +2344,7 @@ class SqliteUnitOfWork:
     design: SqliteDesign = field(init=False)
     geometry: SqliteGeometry = field(init=False)
     reality: SqliteReality = field(init=False)
+    missions: SqliteMissions = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -2312,6 +2362,7 @@ class SqliteUnitOfWork:
         self.design = SqliteDesign(self.conn)
         self.geometry = SqliteGeometry(self.conn)
         self.reality = SqliteReality(self.conn)
+        self.missions = SqliteMissions(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

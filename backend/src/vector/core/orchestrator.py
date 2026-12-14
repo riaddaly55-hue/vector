@@ -24,6 +24,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field
 
 from vector.agents import CATALOGUE, AgentRegistry, Coordinator, RuleExecutor
+from vector.core import missions as MISSIONS
 from vector.core import modeling as MODELING
 from vector.core import perception as PERCEPTION
 from vector.core.context import (
@@ -164,8 +165,12 @@ class CoreEngine:
         memory: MemoryService | None = None,
         modeling: MODELING.ModelingPort | None = None,
         perception: PERCEPTION.PerceptionPort | None = None,
+        missions: MISSIONS.MissionPort | None = None,
     ) -> None:
         self.store = store
+        # Mission Engine (master acceleration Wave 1): injected by the API; explicit "mission:"
+        # requests become missions whose steps run through the tool service and Guardian.
+        self.missions = missions
         # Camera perception (Day 5, Phase C): injected by the API; observations come from the
         # user's browser after the user started the camera.
         self.perception = perception
@@ -372,6 +377,10 @@ class CoreEngine:
                 pintent = PERCEPTION.read_intent(cmd.content, has_observation=seen is not None)
                 if pintent is not None and pintent.kind != "scene_question":
                     return await self._perceive(h, u, pintent, seen, started)
+            if self.missions is not None:
+                objective = MISSIONS.read_intent(cmd.content)
+                if objective is not None:
+                    return await self._mission(h, u, objective, started)
             if self.modeling is not None:
                 intent = MODELING.read(cmd.content, self._pending_model(h, user_msg))
                 if intent is not None:
@@ -1963,6 +1972,110 @@ class CoreEngine:
                 "scene_id": res.scene_id,
                 "overview": ov,
                 "execution_id": res.execution_id,
+            },
+        )
+        await self._finish_checks(h, verification, final, started)
+        if final is TaskState.COMPLETED:
+            await self._send(
+                h,
+                {
+                    "type": "chat.complete",
+                    **self._result_refs(h),
+                    "stop_reason": "rules",
+                    "usage": None,
+                    "verification": verification.to_dict(),
+                },
+            )
+        return self._outcome(h, text)
+
+    async def _mission(
+        self, h: _Handle, u: Understanding, objective: str, started: float
+    ) -> TaskOutcome:
+        assert self.missions is not None
+        # compiling is deterministic and starts nothing when values are missing, so the task
+        # enters EXECUTING only once a mission was actually started or refused
+        res = await self.missions.launch(objective, conversation_id=h.record.conversation_id)
+        await self._event(h, {"mission": res.status, "mission_id": res.mission_id})
+        if res.status != "needs_input":
+            await self._transition(
+                h, TaskState.EXECUTING, {"mode": "mission", "tool": None, "model": None}
+            )
+        if res.status == "needs_input":
+            missing = ", ".join(res.missing)
+            return await self._notice(
+                h,
+                TaskState.WAITING_FOR_CLARIFICATION,
+                "clarification",
+                _msg(
+                    u,
+                    f"Before I start this mission I need: {missing}. {res.question}".strip(),
+                    f"قبل بدء هذه المهمة أحتاج إلى: {missing}. {res.question}".strip(),
+                ),
+                {"code": "mission_needs_input", "fields": res.missing},
+            )
+        if res.status != "started" or res.mission_id is None:
+            why = str(res.error.get("message") or res.status)[:300]
+            return await self._notice(
+                h,
+                TaskState.BLOCKED,
+                "notice",
+                _msg(u, f"The mission was not started: {why}", f"لم تبدأ المهمة: {why}"),
+                {"code": "mission_" + res.status, "cause": res.status, "message": why},
+            )
+        lines = [f"{s['id']} {s['title']} — {s['owner']} · {s['tool_id']}" for s in res.steps]
+        text = _msg(
+            u,
+            f"Mission started: {res.title}. {len(res.steps)} steps, each checked by Guardian "
+            "as its owning agent:\n" + "\n".join(lines) + "\nIt is running now; open "
+            "Missions to follow it and to answer any approval it asks for. I will not call it "
+            "done until its checks have run.",
+            f"بدأت المهمة: {res.title}. {len(res.steps)} خطوات، يتحقق Guardian من كل خطوة "
+            "باسم الوكيل المسؤول عنها:\n" + "\n".join(lines) + "\nالمهمة قيد التنفيذ الآن؛ "
+            "افتح المهام لمتابعتها والرد على أي طلب موافقة.",
+        )
+        h.parts.append(text)
+        await self._send(h, {"type": "chat.delta", "text": text})
+        await self._transition(h, TaskState.VERIFYING)
+        message = self._store_message(
+            h,
+            "assistant",
+            text,
+            {
+                "kind": "mission.started",
+                "status": "completed",
+                "task_id": h.record.id,
+                "request_id": h.record.request_id,
+                "generated_by": RULES,
+                "mission_id": res.mission_id,
+                "digest": res.digest,
+            },
+        )
+        checks = [
+            Check(
+                name="mission_started",
+                status="passed",
+                detail=f"mission {res.mission_id} ({res.template}) started; its own "
+                "verification runs when its steps finish",
+            ),
+            Check(
+                name="steps_bound",
+                status="passed"
+                if res.steps and all(s.get("tool_id") for s in res.steps)
+                else "failed",
+                detail=f"{len(res.steps)} steps, each bound to a registered tool and an owner",
+            ),
+            self._readback(h, message, text),
+        ]
+        verification = Verification(status=summarize(checks), checks=checks)
+        final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
+        self._save(h, result_message_id=message.id, verification=verification.to_dict())
+        await self._send(
+            h,
+            {
+                "type": "mission.started",
+                "mission_id": res.mission_id,
+                "title": res.title,
+                "steps": res.steps,
             },
         )
         await self._finish_checks(h, verification, final, started)

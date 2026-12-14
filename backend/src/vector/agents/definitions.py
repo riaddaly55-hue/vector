@@ -95,7 +95,17 @@ _NOTE = "Rule-based structural analysis only; the model-backed path is tested wi
 CATALOGUE: tuple[AgentDefinition, ...] = (
     AgentDefinition(
         id="research",
-        tools=("web.search", "web.read", "web.extract", "web.summarize", "document.extract"),
+        # 0.2.0: scholarly search for missions (Mission Engine v0); an agent's network request
+        # always waits for the user's approval (Guardian: agents act at autonomy L1)
+        version="0.2.0",
+        tools=(
+            "web.search",
+            "web.read",
+            "web.extract",
+            "web.summarize",
+            "web.search_scholarly",
+            "document.extract",
+        ),
         name="Research Agent",
         description="Source-oriented analysis of what is known and what evidence is needed.",
         responsibilities=(
@@ -190,8 +200,11 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
     ),
     AgentDefinition(
         id="mathematics",
-        version="0.4.0",  # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14)
+        # 0.3.0: computation tools (Day 13); 0.4.0: ODE simulation (Day 14);
+        # 0.5.0: algebraic model evaluation for missions' independent calculations
+        version="0.5.0",
         tools=(
+            "science.evaluate_model",
             "math.simplify",
             "math.substitute",
             "math.equivalent",
@@ -239,9 +252,14 @@ CATALOGUE: tuple[AgentDefinition, ...] = (
         # 0.6.0: parametric design tools (Day 20; values attributed to the user, a measurement
         # or a manufacturer stay user-only in the service);
         # 0.7.0: geometry tools (Day 21; dimension values stay user-only in the service: the
-        # agent binds dimensions to design parameters or leaves them unknown)
-        version="0.7.0",
+        # agent binds dimensions to design parameters or leaves them unknown);
+        # 0.8.0: Reality Engine solver runs and inspection for missions (creating a scene
+        # stays user-only in the service: an agent never supplies dimensions)
+        version="0.8.0",
         tools=(
+            "reality.simulate",
+            "reality.inspect",
+            "reality.state",
             "file.read",
             "document.extract",
             "engineering.analyze",
