@@ -29,6 +29,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
+from vector.agents import mission_agent_work
 from vector.api.data import Ctx
 from vector.core.missions import MissionLaunch
 from vector.guardian.errors import PermissionDenied
@@ -540,6 +541,9 @@ class MissionService:
             add_outcome(m)
         except MissionError as exc:
             m.outcome = {"text": "", "error": exc.to_dict()}
+        # per-agent record (steps, acceptance checks, cross-checks): derived from the
+        # mission's own recorded results, never from model text
+        m.outcome = {**m.outcome, "agents": mission_agent_work(m).as_dict()["agents"]}
         kept = self._remember(m)
         if kept:
             m.outcome = {**m.outcome, "memory": kept}

@@ -482,6 +482,11 @@ def test_dynamic_mission_through_the_platform(client: Any, auth: dict[str, str],
     m = _wait(client, auth, mid, {"completed", "completed_with_issues", "failed"})
     assert m["status"] in ("completed", "completed_with_issues"), m["verification"]
     assert m["outcome"]["by"] == "agent:coordinator" and m["outcome"]["grounded"] is True
+    # every agent that owned a step gets a record derived from the recorded results
+    agents = {a["agent"]: a for a in m["outcome"]["agents"]}
+    assert sum(a["steps_assigned"] for a in agents.values()) == len(m["steps"]), agents
+    assert all(a["steps_failed"] == 0 for a in agents.values()), agents
+    assert sum(a["cross_checks_passed"] for a in agents.values()) >= 1, agents
     assert "Coordinator's outcome" in m["report"], m["report"][-900:]
     assert "Planning agent" in m["report"]
     # the verified outcome is kept as project knowledge, with the mission id in provenance

@@ -186,6 +186,27 @@ research id (source kind `engineering`). Confirmation, rejection, deletion, priv
 re-learning follow the rules above. Agents cannot create these memories, and nothing is stored
 automatically. See [engineering.md](engineering.md).
 
+## Mission outcomes (Wave 1)
+
+A completed mission (`completed` or `completed_with_issues`) is kept as one
+`task_outcome` record. Its subject is `mission_key:<digest>`, where the digest covers the
+normalised stated values (`name=value unit`, sorted) and the normalised objective.
+
+- **Repeat with the same status:** the existing record is reinforced. The new mission id is
+  added to `provenance.missions`, and the change is versioned and audited. Observing the same
+  mission id twice changes nothing.
+- **Repeat with a different status:** the new record supersedes the old one. Both stay
+  inspectable.
+- **Inspection:** `GET /api/v1/memory` takes optional `kind` (repeatable), `rule` and
+  `mission_id` filters. Get, sources and delete are unchanged.
+- **Limits:** matching is exact after normalisation, with no unit conversion and no semantic
+  matching. A reinforced record keeps its first run's content. Older `mission:<id>` records
+  are not migrated.
+
+Each mission's outcome also carries a per-agent record (`outcome.agents`). It counts steps,
+acceptance checks and cross-checks per owning agent, and is derived from the mission's
+recorded results, never from model text (`vector.agents.mission_agent_work`).
+
 ## Privacy
 
 Memory privacy = strictest of the rule's level, the source request's understanding privacy and
