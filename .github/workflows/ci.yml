@@ -56,10 +56,10 @@ jobs:
         run: uv sync --python 3.12 --locked --extra scientific
       - name: Type check
         run: uv run mypy
-      - name: Scientific, simulation and engineering tests (real isolated worker)
+      - name: Scientific, simulation, engineering and mission tests (real isolated worker)
         run: >-
           uv run pytest tests/test_scientific.py tests/test_scientific_ops.py tests/test_simulation.py
-          tests/test_engineering.py -v
+          tests/test_engineering.py tests/test_missions.py -v
       - name: "Coverage A: operation logic, measured in process"
         run: >-
           uv run pytest -q tests/test_scientific_ops.py tests/test_simulation.py -k "in_process or handle_ or interpret"

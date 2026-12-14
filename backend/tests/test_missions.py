@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,6 +13,12 @@ from vector.missions import Execution, Mission, MissionEngine, MissionError, com
 from vector.missions import refs as R
 from vector.missions.engine import validate
 from vector.missions.schema import Check, CrossCheck
+
+# science.evaluate_model verifies itself by an independent method only with the optional scientific
+# extras; on the base install it reports "computed", and the mission must not call that verified.
+VERIFIED = all(importlib.util.find_spec(m) is not None for m in ("sympy", "scipy"))
+S3_STATUS = "completed" if VERIFIED else "check_failed"
+DONE = "completed" if VERIFIED else "completed_with_issues"
 
 NOW = datetime(2026, 12, 14, tzinfo=UTC)
 GEARS = (
@@ -354,7 +361,9 @@ def test_gear_mission_through_the_platform(client: Any, auth: dict[str, str], ct
     assert client.post(f"/api/v1/missions/{mid}/start", headers=auth).status_code == 202
     m = _wait(client, auth, mid, {"awaiting_approval", "failed", "completed_with_issues"})
     steps = {s["id"]: s for s in m["steps"]}
-    assert [steps[k]["status"] for k in ("S1", "S2", "S3")] == ["completed"] * 3
+    assert [steps[k]["status"] for k in ("S1", "S2", "S3")] == ["completed", "completed", S3_STATUS]
+    s3 = {c["id"]: c for c in steps["S3"]["check_results"]}
+    assert s3["verified"]["observed"] == ("numerically_verified" if VERIFIED else "computed")
     # Guardian decided every step as the owning agent; the network request waits for the user
     assert steps["S1"]["decision"]["rule"] == "within_autonomy"
     assert steps["S4"]["status"] == "awaiting_approval" and not fake.queries
@@ -369,7 +378,8 @@ def test_gear_mission_through_the_platform(client: Any, auth: dict[str, str], ct
     r = client.post(f"/api/v1/missions/{mid}/approvals", headers=auth, json={"approve": ["S4"]})
     assert r.status_code == 202, r.text
     m = _wait(client, auth, mid, {"completed", "completed_with_issues", "failed"})
-    assert m["status"] == "completed", m["verification"]["issues"]
+    assert m["status"] == DONE, m["verification"]["issues"]
+    assert m["verification"]["objective_achieved"] is VERIFIED
     cc = {c["id"]: c for c in m["cross_check_results"]}
     assert cc["output_speed"]["observed"] == pytest.approx(-600.0)
     assert cc["output_speed"]["expected"] == pytest.approx(-600.0)
@@ -380,7 +390,7 @@ def test_gear_mission_through_the_platform(client: Any, auth: dict[str, str], ct
           ["items"]]  # fmt: skip
     assert ev[0] == "created" and "awaiting_approval" in ev and ev[-1] == "finished"
     listed = client.get("/api/v1/missions", headers=auth).json()["items"]
-    assert listed[0]["id"] == mid and listed[0]["status"] == "completed"
+    assert listed[0]["id"] == mid and listed[0]["status"] == DONE
     acts = [e.action for e in ctx.guardian.audit.recent(400)]
     assert {"mission.create", "mission.start", "mission.approvals"} <= set(acts)
 
@@ -451,7 +461,7 @@ def test_core_launches_a_mission_and_does_not_claim_it_finished(ctx: Any) -> Non
     assert m.objective == GEARS and m.template == "gear_train_investigation"
     # it ran up to the research step, which waits for the user's approval
     assert m.status == "awaiting_approval" and m.steps[3].status == "awaiting_approval"
-    assert [s.status for s in m.steps[:3]] == ["completed"] * 3
+    assert [s.status for s in m.steps[:3]] == ["completed", "completed", S3_STATUS]
     # a request lacking values is asked about, not started
     events.clear()
     out2 = asyncio.run(

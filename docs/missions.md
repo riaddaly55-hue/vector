@@ -88,6 +88,8 @@ Open it with "open missions" or "افتح المهام", or from a Core launch. 
 It polls every 600 ms while a mission is active.
 
 ## Limits (v0)
+- Without the optional scientific extras, S3 reports `computed` rather than `numerically_verified`. The
+  gear mission then ends `completed_with_issues`, by design.
 - Two deterministic templates; no model decomposes objectives, and free-form planning-engine plans are not
   compiled into missions.
 - Results are not written to memory; there is no synthesis across missions.

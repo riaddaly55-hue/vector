@@ -104,6 +104,17 @@ The catalog changes are in `docs/vision/capability-catalog.yaml`, regenerated:
 - **Unchanged:** `product.proof.realmodel` stays M0. Real-model verification remains the first open item of
   wave 2.
 
+## Base install versus scientific extras
+`science.evaluate_model` verifies itself by an independent method only when the optional scientific
+extras (SymPy, SciPy) are installed. On the base install it reports `computed`. In that case:
+- S3's "verified" check fails, so S3 is `check_failed`;
+- the gear mission ends `completed_with_issues`, with "objective achieved" false;
+- the cross-checks still pass.
+
+The mission does not call an unverified calculation verified. CI runs the mission tests in both
+configurations: the base jobs check this outcome, and the scientific-extras job checks the verified
+path. The browser run above used the development environment, which has the extras installed.
+
 ## Known limits
 - Deterministic templates only. Free-form planning-engine DAGs are not bound to missions.
 - No memory write-back.
