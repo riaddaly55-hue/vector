@@ -528,6 +528,34 @@ def test_a_denied_model_call_fails_planning_honestly(
     assert r.status_code == 404
 
 
+def test_an_expired_model_approval_is_not_reported_as_the_users_refusal(
+    client: Any, auth: dict[str, str], ctx: Any
+) -> None:
+    """Guardian's approval TTL lapsing is not a decision: the error says it expired."""
+    import time
+
+    ctx.router = FakeRouter(ctx, [UNDERSTANDING])
+    pid = client.post("/api/v1/missions/plan", headers=auth, json={"objective": OBJECTIVE}).json()[
+        "id"
+    ]
+    for _ in range(300):
+        job = client.get(f"/api/v1/missions/plan/{pid}", headers=auth).json()
+        if job["status"] == "awaiting_approval":
+            ctx.guardian.get_approval(job["approval"]["approval_id"]).expires_at = 0.0
+            break
+        time.sleep(0.02)
+    for _ in range(300):
+        job = client.get(f"/api/v1/missions/plan/{pid}", headers=auth).json()
+        if job["status"] not in ("planning", "awaiting_approval"):
+            break
+        time.sleep(0.02)
+    assert job["status"] == "failed" and job["error"]["code"] == "approval_expired", job
+    assert "expired" in job["error"]["message"] and "did not approve" not in job["error"]["message"]
+    assert not any(e.action == "approval.resolve" for e in ctx.guardian.audit.recent(50)), (
+        "nobody resolved it"
+    )
+
+
 def test_planning_needs_a_model(client: Any, auth: dict[str, str], ctx: Any) -> None:
     class NoModels:
         def candidates(self) -> list[Any]:

@@ -430,8 +430,7 @@ class ToolService:
                         "finished_at": self._clock(),
                         "error": {
                             "code": "approval_unavailable",
-                            "message": "the approval expired or was lost (approvals do not "
-                            "survive a restart); propose again",
+                            "message": "the approval expired or could not be found; propose again",
                         },
                     }
                 ),

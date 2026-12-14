@@ -8,7 +8,7 @@ Columns: **W** weight 1-5 · **M** maturity M0-M4 · **I** integration · **V** 
 · **P** performance · **S** security · **D** demonstration (each 0-4, n/a when not
 applicable) · **Sched** now / next / later / deferred.
 
-233 requirements: 39 × M0, 52 × M1, 76 × M2, 66 × M3, 0 × M4.
+233 requirements: 39 × M0, 50 × M1, 75 × M2, 69 × M3, 0 × M4.
 
 ## A. Unified intelligence and routing
 
@@ -39,8 +39,8 @@ applicable) · **Sched** now / next / later / deferred.
 | `core.exec.tools` | Authorized tool execution from a plan | v1 §4.5; sup §4 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Missions bind tools to steps from two deterministic templates; free-form plans from the planning engine are not compiled into missions |
 | `core.exec.multistep` | Multi-step task execution | v1 §2.5; sup §4 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Two templates (gear train, concept investigation); no general objective-to-mission compiler |
 | `core.exec.async` | Asynchronous operations and progress tracking | sup §4 | 4 | M2 | 3 | 3 | 1 | n/a | 3 | now | Missions run as background tasks with a persisted event log; no durable job queue, and a running mission is not resumed after a restart |
-| `core.exec.recovery` | Error handling, recovery and retry policies | sup §4 | 4 | M1 | 1 | 1 | 0 | n/a | 0 | now | Failed or refused steps skip their dependants and are reported; no retry policy or alternative-route recovery |
-| `core.exec.approval` | Human approval checkpoints during execution | sup §4 | 5 | M3 | 3 | 3 | 0 | 2 | 3 | now | Pending approvals pause a mission and resume it; they do not survive a gateway restart |
+| `core.exec.recovery` | Error handling, recovery and retry policies | sup §4 | 4 | M2 | 3 | 3 | 0 | n/a | 2 | now | Failures, refusals and failed gates propagate to every dependant with their root cause, and an expired approval is reported as expired; one bounded retry for transient tool errors only; no alternative-route recovery |
+| `core.exec.approval` | Human approval checkpoints during execution | sup §4 | 5 | M3 | 3 | 3 | 0 | 2 | 3 | now | Pending approvals pause a mission and resume it, survive a gateway restart (expiry and reload audited) and lapse as expired, never as a refusal; a mission waiting on one is not resumed after a restart; no mission-scoped approval (owner decision) |
 | `core.verify.output` | Output validation and consistency checks | v1 §4.6; sup §4 | 4 | M2 | 3 | 2 | 0 | n/a | 1 | next | Execution-integrity checks, not correctness |
 | `core.verify.math` | Mathematical verification of results | sup §4 | 4 | M3 | 3 | 2 | 1 | 2 | 2 | next | Gear missions verify the solver against an independent calculation; the Core does not verify chat answers |
 | `core.verify.tests` | Test execution as verification | v1 §4.6; sup §4 | 3 | M0 | 0 | 0 | 0 | 1 | 0 | next | Needs an execution sandbox |
@@ -52,7 +52,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `router.models.latency` | Latency measurement and performance tracking | v1 §5; sup §5 | 3 | M2 | 2 | 2 | 0 | n/a | 1 | next | Recorded per call; never measured on a live model |
 | `router.models.fallback` | Fallback and availability | v1 §5; sup §5 | 4 | M3 | 3 | 2 | 0 | n/a | 1 | later | — |
 | `router.models.usage` | Usage tracking | v1 §5; sup §5 | 2 | M3 | 3 | 2 | 0 | 2 | 1 | later | — |
-| `router.local.models` | Lightweight local models through the router | v1 §5, §17.1; sup §5 | 5 | M1 | 2 | 1 | 0 | 2 | 0 | now | Adapter exists; no local model has been installed or measured |
+| `router.local.models` | Lightweight local models through the router | v1 §5, §17.1; sup §5 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | A local 4B model (llama.cpp, OpenAI-compatible) runs through the Router under Guardian on the development container: 3-9 tok/s on CPU, minutes per structured call; it did not produce valid mission plans; no installer, no GPU or target-hardware measurement |
 | `router.local.specialised` | Vision, embedding, speech and scientific models behind the router | v1 §5; sup §5 | 3 | M1 | 1 | 0 | 0 | n/a | 0 | next | Speech and vision models run outside the router |
 | `product.proof.realmodel` | Real-model verification of the unified flow (not mocks) | sup §41, final principles 4 | 5 | M0 | 0 | 0 | 0 | n/a | 0 | now | Every Core, agent and engine model path has been tested only with mocks |
 
@@ -67,16 +67,16 @@ applicable) · **Sched** now / next / later / deferred.
 | `memory.store.management` | Extraction, classification, dedup, conflicts, updating | v1 §6.6; sup §6 | 4 | M3 | 3 | 2 | 0 | 2 | 2 | later | — |
 | `memory.store.control` | User inspection and deletion | v1 §6.6; sup §6 | 4 | M3 | 2 | 2 | 0 | 2 | 2 | later | — |
 | `memory.store.kinds` | Distinguish permanent, temporary, project, hypothesis and verified knowledge | sup §6 | 4 | M2 | 2 | 2 | 0 | n/a | 1 | next | Hypothesis and verified-finding classes live in engines, not memory |
-| `memory.store.crossengine` | Memory shared across engines | sup §6 | 5 | M2 | 2 | 2 | 0 | 2 | 1 | now | Engines can remember on user action; engines do not recall each other's findings |
+| `memory.store.crossengine` | Memory shared across engines | sup §6 | 5 | M2 | 3 | 2 | 0 | 2 | 1 | now | Verified mission outcomes (Reality Engine and scientific results together) are kept with mission provenance and offered to later runs of the same mission; engines outside missions still do not recall each other's findings |
 | `memory.semantic.vectors` | Semantic indexing and vector retrieval (pgvector/Qdrant abstraction) | v1 §3.6, §6.4; sup §6 | 5 | M1 | 1 | 1 | 0 | n/a | 0 | now | Port only; no embedding model |
 | `memory.semantic.graph` | Interconnected knowledge graph and linking | v1 §6.4; sup §6 | 4 | M1 | 0 | 0 | 0 | n/a | 1 | next | The HUD panel shows the capability graph, not knowledge |
 | `memory.semantic.scientific` | Scientific knowledge base of findings, models, results and open questions | v1 Part II §7 | 4 | M1 | 1 | 1 | 0 | n/a | 0 | next | Per-engine records; no shared scientific knowledge base |
 | `agents.net.roster` | Research, scientific, mathematics, engineering, programming, data, planning, verification, coordinator agents | v1 §7; sup §7 | 5 | M2 | 2 | 2 | 0 | 2 | 2 | now | Deterministic rule behaviours; no real model has run an agent |
 | `agents.net.later` | Vision, simulation, discovery, CAD, materials, robotics and mission agents | sup §7 | 3 | M0 | 0 | 0 | 0 | n/a | 0 | next | Not defined (a scientific critic exists) |
 | `agents.net.registry` | Agent registration and capability definitions | sup §7 | 4 | M3 | 2 | 2 | 0 | 2 | 1 | later | — |
-| `agents.net.protocol` | Inter-agent communication, handoffs and shared working context | v1 §7; sup §7 | 4 | M2 | 2 | 2 | 0 | 2 | 1 | next | — |
-| `agents.net.aggregate` | Result aggregation, dependencies, failure recovery | sup §7 | 4 | M2 | 2 | 2 | 0 | n/a | 1 | next | — |
-| `agents.net.tools` | Agents invoke tools and engines under Guardian | sup §7 | 5 | M2 | 3 | 3 | 0 | 2 | 3 | now | Agents execute tools only as mission step owners within their privilege lists; Coordinator agent runs still only propose |
+| `agents.net.protocol` | Inter-agent communication, handoffs and shared working context | v1 §7; sup §7 | 4 | M3 | 3 | 3 | 1 | 2 | 3 | next | Structured, validated handoffs between mission step owners (recorded and shown in the workspace); handoffs come from a template plan, not from agents negotiating |
+| `agents.net.aggregate` | Result aggregation, dependencies, failure recovery | sup §7 | 4 | M3 | 3 | 3 | 1 | n/a | 3 | next | Dependency graph with parallel ready steps, verification gates, root-cause propagation and a grounded Coordinator consolidation by a real local model; no alternative-route recovery; the Coordinator call takes minutes on CPU |
+| `agents.net.tools` | Agents invoke tools and engines under Guardian | sup §7 | 5 | M3 | 3 | 3 | 1 | 2 | 3 | now | Five specialist agents run Reality Engine, scientific and research tools as mission step owners within their privilege lists, each call decided by Guardian; Coordinator agent runs outside missions still only propose |
 | `agents.net.oversight` | Human oversight of agent runs | sup §7 | 4 | M2 | 2 | 2 | 0 | 2 | 1 | next | — |
 | `missions.engine.decompose` | Mission engine: complex objective to tasks, agents and engines | v1 §2.5, Part II §7; sup §7 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Deterministic templates only; no model-driven decomposition or general planning-to-mission binding |
 | `missions.engine.validate` | Mission validation and consolidated deliverable | sup §7, §42 | 5 | M2 | 3 | 3 | 0 | n/a | 3 | now | Verification report and Markdown deliverable per mission; no memory write-back and no cross-mission synthesis |

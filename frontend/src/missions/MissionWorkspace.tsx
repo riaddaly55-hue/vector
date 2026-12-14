@@ -515,8 +515,10 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
                 <ul>
                   {mission.gate_results!.map((g) => (
                     <li key={g.id} data-status={g.status}>
-                      <span className="vx-ms-cid">{g.id}</span>
-                      <span className="vx-ms-cdesc">{g.owner} · {st(g.status === "passed" ? "completed" : "failed")} · {t("ms.blocks")} {g.blocks.join(", ")}</span>
+                      <span className="vx-ms-mark" aria-hidden>{g.status === "passed" ? "✓" : "✗"}</span>
+                      <span className="vx-ms-cdesc">
+                        <code className="vx-ms-cid">{g.id}</code> · {g.owner} · {st(g.status === "passed" ? "completed" : "failed")} · {t("ms.blocks")} {g.blocks.join(", ")}
+                      </span>
                       <span className="vx-ms-cval">{fmt(g.observed)} <span className="vx-ms-vs">vs</span> {fmt(g.expected)}</span>
                     </li>
                   ))}

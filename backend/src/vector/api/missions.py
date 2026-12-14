@@ -420,10 +420,17 @@ class MissionService:
                 while time.monotonic() < deadline:
                     a = self.ctx.guardian.get_approval(approval_id)
                     status = getattr(getattr(a, "status", None), "value", "pending")
-                    if status != "pending":
+                    if status in ("approved", "denied"):
                         return bool(status == "approved")
+                    if status != "pending":  # expired (Guardian's TTL) or otherwise lapsed
+                        break
                     await asyncio.sleep(0.5)
-                return False
+                # nobody decided: say so, never report the lapse as the user's refusal
+                raise MissionError(
+                    "approval_expired",
+                    f"the {actor} model call was not decided before its approval expired",
+                    status=409,
+                )
             finally:
                 self.model_approvals.pop(approval_id, None)
                 where["approval"] = None

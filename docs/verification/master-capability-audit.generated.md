@@ -22,15 +22,15 @@ motion, final interface refinement). *Full vision* includes them.
 
 | Scope | Reqs | Implementation | Integration | Verification | Production readiness | Coverage M≥1 | Coverage M≥2 | Coverage M≥3 |
 |---|---|---|---|---|---|---|---|---|
-| In scope | 228 | 46.5% | 46.0% | 40.6% | 9.7% | 87.0% | 66.5% | 32.6% |
-| Full vision | 233 | 46.5% | 46.0% | 40.6% | 9.7% | 87.0% | 66.5% | 32.3% |
+| In scope | 228 | 47.2% | 46.8% | 41.4% | 10.3% | 87.0% | 67.6% | 34.3% |
+| Full vision | 233 | 47.1% | 46.8% | 41.4% | 10.3% | 87.0% | 67.6% | 33.9% |
 
 ## By workstream (in scope)
 
 | Workstream | Reqs | Implementation | Integration | Verification | Readiness | Coverage M≥2 |
 |---|---|---|---|---|---|---|
-| A. Unified intelligence and routing | 41 | 51.7% | 60.1% | 46.6% | 5.6% | 80.7% |
-| B. Memory, knowledge and agents | 22 | 48.1% | 50.3% | 46.8% | 2.4% | 78.5% |
+| A. Unified intelligence and routing | 41 | 53.1% | 62.1% | 49.4% | 6.4% | 86.3% |
+| B. Memory, knowledge and agents | 22 | 51.6% | 53.8% | 48.9% | 5.9% | 78.5% |
 | C. Research, scientific computing and discovery | 33 | 52.0% | 44.3% | 42.8% | 6.3% | 75.7% |
 | D. Engineering, reality and simulation | 40 | 36.5% | 33.3% | 32.3% | 5.8% | 47.4% |
 | E. Voice, vision, gesture and spatial | 33 | 41.8% | 44.7% | 45.2% | 22.2% | 61.2% |
@@ -42,9 +42,9 @@ motion, final interface refinement). *Full vision* includes them.
 | Maturity | Requirements | Weight |
 |---|---|---|
 | M0 | 39 | 104 |
-| M1 | 52 | 165 |
-| M2 | 76 | 275 |
-| M3 | 66 | 259 |
+| M1 | 50 | 156 |
+| M2 | 75 | 271 |
+| M3 | 69 | 272 |
 | M4 | 0 | 0 |
 
 ## Dependency waves
@@ -65,7 +65,7 @@ parallel once the earlier waves are ready.
 Longest chain of dependent groups, weighted by the effort still needed to bring every
 non-deferred requirement in the group to M3 (Σ w·max(0, 3−M)).
 
-`core.understand` → `core.reason` → `core.plan` → `core.exec` → `core.verify` → `missions.engine` → `evolution.engine`  (total 127)
+`core.understand` → `core.reason` → `core.plan` → `core.exec` → `core.verify` → `missions.engine` → `evolution.engine`  (total 123)
 
 ## Groups ranked by leverage
 
@@ -81,17 +81,17 @@ every direct dependency has a weighted mean maturity of at least M2.
 | `platform.arch` | F | 2 | 3.00 | 0 | 10 | yes | 0 |
 | `scicomp.ops` | C | 9 | 2.72 | 9 | 9 | yes | 1 |
 | `memory.store` | B | 8 | 2.36 | 21 | 8 | yes | 1 |
-| `router.local` | A | 2 | 1.00 | 16 | 8 | yes | 1 |
 | `platform.db` | F | 3 | 1.73 | 14 | 8 | yes | 1 |
+| `router.local` | A | 2 | 1.62 | 11 | 8 | yes | 1 |
 | `cad.geometry` | D | 6 | 1.45 | 34 | 5 | yes | 0 |
 | `core.reason` | A | 5 | 1.79 | 23 | 5 | yes | 0 |
 | `vision.scene` | E | 6 | 1.76 | 21 | 4 | yes | 0 |
 | `core.plan` | A | 4 | 2.56 | 7 | 4 | no | 3 |
 | `memory.semantic` | B | 3 | 1.00 | 26 | 3 | no | 1 |
-| `core.exec` | A | 5 | 2.04 | 22 | 3 | no | 5 |
+| `core.exec` | A | 5 | 2.22 | 18 | 3 | no | 5 |
 | `tools.web` | F | 5 | 1.93 | 15 | 3 | yes | 0 |
 | `sim.core` | D | 2 | 1.62 | 11 | 3 | yes | 1 |
-| `agents.net` | B | 7 | 1.93 | 31 | 2 | yes | 2 |
+| `agents.net` | B | 7 | 2.38 | 18 | 2 | yes | 2 |
 | `core.verify` | A | 4 | 1.88 | 18 | 2 | yes | 1 |
 | `research.flow` | C | 8 | 2.45 | 17 | 2 | no | 1 |
 | `reality.model` | D | 4 | 2.00 | 15 | 2 | no | 0 |
@@ -133,28 +133,28 @@ every direct dependency has a weighted mean maturity of at least M2.
 |---|---|---|---|
 | `product.proof.realmodel` | Real-model verification of the unified flow (not mocks) | M0 | Every Core, agent and engine model path has been tested only with mocks |
 | `memory.semantic.vectors` | Semantic indexing and vector retrieval (pgvector/Qdrant abstraction) | M1 | Port only; no embedding model |
-| `router.local.models` | Lightweight local models through the router | M1 | Adapter exists; no local model has been installed or measured |
 | `agents.net.roster` | Research, scientific, mathematics, engineering, programming, data, planning, verification, coordinator agents | M2 | Deterministic rule behaviours; no real model has run an agent |
-| `agents.net.tools` | Agents invoke tools and engines under Guardian | M2 | Agents execute tools only as mission step owners within their privilege lists; Coordinator agent runs still only propose |
 | `core.context.memory` | Long-term and project memory retrieval into context | M2 | Lexical retrieval only; no semantic index |
 | `core.exec.multistep` | Multi-step task execution | M2 | Two templates (gear train, concept investigation); no general objective-to-mission compiler |
 | `core.exec.tools` | Authorized tool execution from a plan | M2 | Missions bind tools to steps from two deterministic templates; free-form plans from the planning engine are not compiled into missions |
 | `core.verify.completion` | Completion assessment against criteria, with evidence | M2 | Per-template acceptance checks and cross-checks decide completion; no criteria derived from free-form plans; consistency, not physical validation |
-| `memory.store.crossengine` | Memory shared across engines | M2 | Engines can remember on user action; engines do not recall each other's findings |
+| `memory.store.crossengine` | Memory shared across engines | M2 | Verified mission outcomes (Reality Engine and scientific results together) are kept with mission provenance and offered to later runs of the same mission; engines outside missions still do not recall each other's findings |
 | `missions.engine.decompose` | Mission engine: complex objective to tasks, agents and engines | M2 | Deterministic templates only; no model-driven decomposition or general planning-to-mission binding |
 | `missions.engine.validate` | Mission validation and consolidated deliverable | M2 | Verification report and Markdown deliverable per mission; no memory write-back and no cross-mission synthesis |
+| `router.local.models` | Lightweight local models through the router | M2 | A local 4B model (llama.cpp, OpenAI-compatible) runs through the Router under Guardian on the development container: 3-9 tok/s on CPU, minutes per structured call; it did not produce valid mission plans; no installer, no GPU or target-hardware measurement |
 | `router.models.providers` | Multiple providers (Anthropic, Ollama, OpenAI-compatible) | M2 | Verified against recorded HTTP fixtures; no live model has answered through Core |
 | `sim.core.framework` | Modular solver registry exposing assumptions, units, conditions, method, version, validation, limits | M2 | Two solver families with different contracts |
 | `voice.io.conversation` | Voice conversations through the same Core | M2 | Core answered by a mock model in tests |
-| `core.exec.approval` | Human approval checkpoints during execution | M3 | Pending approvals pause a mission and resume it; they do not survive a gateway restart |
+| `agents.net.tools` | Agents invoke tools and engines under Guardian | M3 | Five specialist agents run Reality Engine, scientific and research tools as mission step owners within their privilege lists, each call decided by Guardian; Coordinator agent runs outside missions still only propose |
+| `core.exec.approval` | Human approval checkpoints during execution | M3 | Pending approvals pause a mission and resume it, survive a gateway restart (expiry and reload audited) and lapse as expired, never as a refusal; a mission waiting on one is not resumed after a restart; no mission-scoped approval (owner decision) |
 | `guardian.policy.agents` | Agent permissions; no agent privilege escalation | M3 | Agents never execute today, so escalation is untested under execution |
 | `research.flow.epistemic` | Distinguish facts, findings, math results, inferences, hypotheses, speculation, unverified claims | M3 | Labels differ between engines; no shared epistemic type |
 | `scicomp.ops.verify` | Independent verification of important results (not LLM arithmetic) | M3 | Core does not route model calculations through it |
 | `core.context.results` | Relevant previous task results in context | M1 | Engine records exist but Core does not retrieve them |
-| `core.exec.recovery` | Error handling, recovery and retry policies | M1 | Failed or refused steps skip their dependants and are reported; no retry policy or alternative-route recovery |
 | `guardian.policy.secrets` | Encrypted secrets vault | M1 | Needed before any real provider key |
 | `platform.db.queue` | Background workers (Redis/Celery where justified, local queue first) | M1 | Long tasks run in request workers |
 | `core.exec.async` | Asynchronous operations and progress tracking | M2 | Missions run as background tasks with a persisted event log; no durable job queue, and a running mission is not resumed after a restart |
+| `core.exec.recovery` | Error handling, recovery and retry policies | M2 | Failures, refusals and failed gates propagate to every dependant with their root cause, and an expired approval is reported as expired; one bounded retry for transient tool errors only; no alternative-route recovery |
 | `core.plan.assign` | Resource planning and agent assignment | M2 | Tools named in tasks; no agent assignment executed |
 | `core.understand.spec` | Structured task specification handed to engines | M2 | Each engine has its own spec; no shared task-spec contract |
 | `product.proof.visible` | Visible proof of capability for every engine, from real subsystems | M2 | Voice, reality, spatial and missions have recorded demonstrations; the other engines do not |

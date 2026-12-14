@@ -50,14 +50,19 @@ async function until(page, id, pred, timeout, every = 1000) {
   return m;
 }
 const finished = (m) => ["completed", "completed_with_issues", "failed"].includes(m.status) && !m.running;
+// the engines are done once the mission is finished OR the Coordinator's model call waits for the owner
+// (the mission stays `running` while it waits, and Guardian's approval has a TTL: do not sit it out)
+const settled = (m) => finished(m) || !!m.outcome?.pending_approval;
 
 async function approveModel(page, id, timeout) {
   // the Coordinator's model call waits for the owner (Guardian per-call approval)
-  const m = await until(page, id, (x) => x.outcome?.pending_approval || x.outcome?.text || x.outcome?.error || x.outcome?.agents, 30000);
+  const m = await until(page, id, (x) => x.outcome?.pending_approval || x.outcome?.agents, 30000, 300);
   if (m.outcome?.pending_approval) {
+    const t = Date.now();
     await page.getByTestId("approve-model").waitFor({ timeout: 15000 });
     await shot(page, `${id.slice(0, 8)}-model-ask`);
     await page.getByTestId("approve-model").click();
+    console.log(`  owner approved the Coordinator's model call in the workspace ${Date.now() - t} ms after it was shown`);
     return { asked: true, m: await until(page, id, (x) => x.outcome?.agents, timeout, 2000) };
   }
   return { asked: false, m: await until(page, id, (x) => x.outcome?.agents, timeout, 1000) };
@@ -114,7 +119,7 @@ async function approveModel(page, id, timeout) {
     await shot(page, "team-01-gated-research-approval");
     if (scholarly) await page.getByTestId("approve-S5").click();
     else await page.getByTestId("deny-S5").click();
-    m = await until(page, id, finished, 60000, 500);
+    m = await until(page, id, settled, 60000, 300);
   }
   const t1 = Date.now();
   const { asked, m: done } = await approveModel(page, id, 600000);
@@ -147,7 +152,7 @@ async function approveModel(page, id, timeout) {
     await page.waitForTimeout(250);
     id2 = await latest(page);
   }
-  let m2 = await until(page, id2, finished, 60000, 300);
+  let m2 = await until(page, id2, settled, 60000, 300);
   const b2 = Object.fromEntries(m2.steps.map((s) => [s.id, s]));
   const g2 = (m2.gate_results ?? []).find((x) => x.id === "centre_1_2");
   check(g2?.status === "failed", `inconsistency detected by the verification gate: modelled ${g2?.observed} mm vs m(z1+z2)/2 = ${g2?.expected} mm`);
