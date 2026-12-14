@@ -1,5 +1,10 @@
 # Roadmap & progress
 
+> **Superseded as the governing plan on 2026-12-14.** Development now follows the
+> [master acceleration roadmap](roadmap/master-acceleration-roadmap.md) and the requirement-weighted
+> [master capability audit](verification/master-capability-audit.md). This page remains the
+> history of the day-based plan and the registry counts.
+
 Target: **V.E.C.T.O.R. Alpha 1.0** in 20 working days. Full 20-phase roadmap: architecture doc §12–14.
 
 | Day | Focus | Status |
