@@ -55,6 +55,7 @@ class Approval:
     expires_at: float
     status: ApprovalStatus = ApprovalStatus.PENDING
     decided_by: str | None = None
+    decided_at: float | None = None  # when the owner approved or denied (None otherwise)
     meta: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,6 +72,7 @@ class Approval:
             "created_at": self.created_at,
             "expires_at": self.expires_at,
             "decided_by": self.decided_by,
+            "decided_at": self.decided_at,
         }
 
 
@@ -93,10 +95,28 @@ class Guardian:
         self._approvals: dict[str, Approval] = {}
         self._autonomy: dict[str, Autonomy] = {}
         # Durable: approvals survive restarts (same SQLite file as the audit log by default).
+        # Reloading restores exactly the stored state: a pending approval stays pending until
+        # the owner decides it or it passes its original deadline; nothing is approved here.
         self._store = approvals or ApprovalStore(audit.path)
+        reloaded: list[Approval] = []
         for row in self._store.load((ApprovalStatus.PENDING.value, ApprovalStatus.APPROVED.value)):
             approval = _from_row(row)
+            if approval.status is ApprovalStatus.EXPIRED:
+                # Its stored request no longer matches its fingerprint: retire it for good.
+                self._mark_expired(approval, "fingerprint_mismatch", previous=row["status"])
+                continue
             self._approvals[approval.id] = approval
+            reloaded.append(approval)
+        if reloaded:
+            self.audit.append(
+                "system:guardian",
+                "approvals.reload",
+                "ok",
+                {
+                    "pending": [a.id for a in reloaded if a.status is ApprovalStatus.PENDING],
+                    "approved": [a.id for a in reloaded if a.status is ApprovalStatus.APPROVED],
+                },
+            )
         self._expire()
 
     def _persist(self, approval: Approval) -> None:
@@ -214,6 +234,23 @@ class Guardian:
         self._bus.emit("guardian.approval.requested", approval.to_dict(), "guardian")
         return approval
 
+    def _mark_expired(self, approval: Approval, why: str, previous: str | None = None) -> None:
+        previous = previous or approval.status.value
+        approval.status = ApprovalStatus.EXPIRED
+        approval.meta = {**approval.meta, "expired_reason": why}
+        self._persist(approval)
+        self.audit.append(
+            "system:guardian",
+            "approval.expire",
+            "expired",
+            {
+                "approval_id": approval.id,
+                "tool": approval.request.tool,
+                "previous": previous,
+                "reason": why,
+            },
+        )
+
     def _expire(self) -> None:
         now = self._clock()
         with self._lock:
@@ -222,8 +259,7 @@ class Guardian:
                     a.status in (ApprovalStatus.PENDING, ApprovalStatus.APPROVED)
                     and now > a.expires_at
                 ):
-                    a.status = ApprovalStatus.EXPIRED
-                    self._persist(a)
+                    self._mark_expired(a, "deadline_passed")
 
     def pending(self) -> list[Approval]:
         self._expire()
@@ -262,6 +298,7 @@ class Guardian:
                 raise PermissionDenied(f"approval is {approval.status.value}, not pending")
             approval.status = ApprovalStatus.APPROVED if approve else ApprovalStatus.DENIED
             approval.decided_by = str(by)
+            approval.decided_at = self._clock()
             self._persist(approval)
         self.audit.append(
             str(by),
@@ -312,13 +349,15 @@ def _to_row(a: Approval) -> dict[str, Any]:
         "expires_at": a.expires_at,
         "status": a.status.value,
         "decided_by": a.decided_by,
-        "meta": a.meta,
+        # Stored in the JSON ``meta`` column so existing approval tables need no schema change.
+        "meta": {**a.meta, "decided_at": a.decided_at} if a.decided_at is not None else a.meta,
     }
 
 
 def _from_row(row: dict[str, Any]) -> Approval:
     kind, _, ident = str(row["actor"]).partition(":")
     request = ActionRequest.model_validate(row["request"])
+    meta = dict(row["meta"] or {})
     approval = Approval(
         id=row["id"],
         actor=Actor(ActorKind(kind), ident),
@@ -329,9 +368,14 @@ def _from_row(row: dict[str, Any]) -> Approval:
         expires_at=float(row["expires_at"]),
         status=ApprovalStatus(row["status"]),
         decided_by=row["decided_by"],
-        meta=dict(row["meta"] or {}),
+        decided_at=_float_or_none(meta.pop("decided_at", None)),
+        meta=meta,
     )
     if approval.fingerprint != request.fingerprint():
         # A stored request that no longer matches its fingerprint cannot authorise anything.
         approval.status = ApprovalStatus.EXPIRED
     return approval
+
+
+def _float_or_none(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) else None
