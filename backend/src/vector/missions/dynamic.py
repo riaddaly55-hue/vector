@@ -261,61 +261,77 @@ def understanding_schema(domain_ids: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def plan_schema(tool_ids: Sequence[str], owners: Sequence[str]) -> dict[str, Any]:
+_INPUTS = {
+    "type": "array",
+    "minItems": 1,
+    "maxItems": 8,
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["slot", "use"],
+        "properties": {
+            "slot": _SHORT,
+            "use": {"type": "array", "items": _SHORT, "minItems": 1, "maxItems": 12},
+        },
+    },
+}
+_FORMULAS = {
+    "type": "array",
+    "minItems": 1,
+    "maxItems": 8,
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["name", "expression", "unit"],
+        "properties": {
+            "name": _SHORT,
+            "expression": {"type": "string", "maxLength": 300},
+            "unit": _SHORT,
+        },
+    },
+}
+
+
+def _step_variant(tools: Sequence[str], owners: Sequence[str], body: str) -> dict[str, Any]:
+    field = {"inputs": _INPUTS, "formulas": _FORMULAS, "arguments": {"type": "object"}}[body]
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["id", "title", "owner", "tool_id", body],
+        "properties": {
+            "id": _STR,
+            "title": _SHORT,
+            "owner": {"type": "string", "enum": list(owners)},
+            "tool_id": {"type": "string", "enum": list(tools)},
+            body: field,
+            "depends_on": _STRS,
+        },
+    }
+
+
+def plan_schema(
+    tool_ids: Sequence[str],
+    owners: Sequence[str],
+    kinds: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     """The plan's JSON Schema. Tool ids and owners are enumerated from the offered tools, so a
     constrained decoder cannot name a tool or an agent that does not exist (the validator
-    still checks every pairing)."""
+    still checks every pairing). Each step is one of three shapes chosen by its tool's
+    contract: slot tools must give ``inputs``, formula tools ``formulas``, other tools
+    ``arguments`` (``kinds``: tool id -> "inputs" | "formulas" | "arguments")."""
+    kinds = dict(kinds or {})
+    groups: dict[str, list[str]] = {}
+    for t in tool_ids:
+        groups.setdefault(kinds.get(t, "arguments"), []).append(t)
+    variants = [_step_variant(ts, owners, body) for body, ts in groups.items()]
+    item: dict[str, Any] = variants[0] if len(variants) == 1 else {"anyOf": variants}
     return {
         "type": "object",
         "additionalProperties": False,
         "required": ["title", "steps", "cross_checks", "assumptions", "limitations"],
         "properties": {
             "title": _SHORT,
-            "steps": {
-                "type": "array",
-                "maxItems": MAX_STEPS,
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["id", "title", "owner", "tool_id"],
-                    "properties": {
-                        "id": _STR,
-                        "title": _SHORT,
-                        "owner": {"type": "string", "enum": list(owners)},
-                        "tool_id": {"type": "string", "enum": list(tool_ids)},
-                        "inputs": {
-                            "type": "array",
-                            "maxItems": 8,
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": False,
-                                "required": ["slot", "use"],
-                                "properties": {
-                                    "slot": _SHORT,
-                                    "use": {"type": "array", "items": _SHORT, "maxItems": 12},
-                                },
-                            },
-                        },
-                        "formulas": {
-                            "type": "array",
-                            "maxItems": 8,
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": False,
-                                "required": ["name", "expression", "unit"],
-                                "properties": {
-                                    "name": _SHORT,
-                                    "expression": {"type": "string", "maxLength": 300},
-                                    "unit": _SHORT,
-                                },
-                            },
-                        },
-                        "arguments": {"type": "object"},
-                        "depends_on": _STRS,
-                        "required": {"type": "boolean"},
-                    },
-                },
-            },
+            "steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": item},
             "cross_checks": {
                 "type": "array",
                 "maxItems": 6,
@@ -337,6 +353,19 @@ def plan_schema(tool_ids: Sequence[str], owners: Sequence[str]) -> dict[str, Any
             "limitations": _SHORTS,
         },
     }
+
+
+def step_kinds(cards: Sequence[ToolCard]) -> dict[str, str]:
+    out = {}
+    for c in cards:
+        contract = CONTRACTS.get(c.id)
+        if contract is not None and contract.formulas:
+            out[c.id] = "formulas"
+        elif contract is not None and contract.slots:
+            out[c.id] = "inputs"
+        else:
+            out[c.id] = "arguments"
+    return out
 
 
 SUMMARY_SCHEMA: dict[str, Any] = {
@@ -848,6 +877,7 @@ class PlanTrace:
     calls: list[dict[str, Any]] = field(default_factory=list)
     errors: list[list[str]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    replies: list[str] = field(default_factory=list)  # rejected plan replies, for inspection
 
     def record(self, stage: str, actor: str, reply: ModelReply, ok: bool) -> None:
         self.calls.append(
@@ -873,6 +903,7 @@ class PlanTrace:
             "calls": self.calls,
             "rejected_attempts": self.errors,
             "notes": self.notes,
+            "rejected_replies": self.replies,
             "model_latency_ms": round(lat, 1),
             "input_tokens": tin,
             "output_tokens": tout,
@@ -1062,6 +1093,7 @@ class Planner:
                 plan_schema(
                     [c.id for c in cards],
                     sorted({o for c in cards for o in c.owners} | {USER_OWNER}),
+                    step_kinds(cards),
                 ),
                 PLAN_MAX_TOKENS,
             )
@@ -1090,6 +1122,7 @@ class Planner:
                 mission.planning = {**trace.as_dict(), "tools_offered": sorted(by_id)}
                 return mission
             trace.errors.append(errors)
+            trace.replies.append(_compact(previous)[:3000])
         raise MissionError(
             "plan_invalid",
             "the planning model did not produce a valid plan within the repair limit",

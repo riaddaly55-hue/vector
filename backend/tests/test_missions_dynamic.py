@@ -679,3 +679,15 @@ def test_areas_are_ranked_by_the_objective_and_contract_summaries_describe_tools
     assert "3D spur-gear assembly" in by["reality.create"].description
     text = dyn.understanding_prompt(OBJECTIVE, cards, [])
     assert text.index("- reality:") < text.index("- web:")
+
+
+def test_plan_schema_requires_the_body_each_tool_kind_needs() -> None:
+    cards = build_cards(TOOLS, AGENT_TOOLS)
+    kinds = dyn.step_kinds(cards)
+    assert kinds["science.evaluate_model"] == "formulas" and kinds["reality.create"] == "inputs"
+    assert kinds["web.search_scholarly"] == "arguments"
+    schema = dyn.plan_schema([c.id for c in cards], ["user", "mathematics"], kinds)
+    variants = schema["properties"]["steps"]["items"]["anyOf"]
+    by_body = {v["required"][-1]: v["properties"]["tool_id"]["enum"] for v in variants}
+    assert by_body["formulas"] == ["science.evaluate_model"]
+    assert set(by_body["inputs"]) == {"reality.create", "reality.simulate"}
