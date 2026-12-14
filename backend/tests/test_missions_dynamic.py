@@ -287,9 +287,27 @@ def test_an_unreadable_or_unfaithful_understanding_fails_honestly() -> None:
     assert rej[0] == ["the reply was not valid JSON"] and "2.5" in rej[1][0]
 
 
+def test_only_contracted_tools_are_offered_when_the_best_area_has_them() -> None:
+    many = TOOLS + [(f"reality.x{i}", f"tool {i}", {"type": "object"}, {}) for i in range(9)]
+    agents = {**AGENT_TOOLS, "engineering": ["reality.simulate"] + [f"reality.x{i}" for i in
+                                                                    range(9)]}  # fmt: skip
+    model = ScriptedModel(UNDERSTANDING, SKETCH)
+    planner = Planner(model, FakeTools(_gear_outputs()), Agents(), build_cards(many, agents),
+                      checker=Checker())  # fmt: skip
+    m = asyncio.run(planner.plan(OBJECTIVE, now=NOW))
+    assert [c["stage"] for c in m.planning["calls"]] == ["understand", "plan"]
+    assert not any(t.startswith("reality.x") for t in m.planning["tools_offered"])
+    assert any("9 tools without contracts" in n for n in m.planning["notes"])
+
+
 def test_tool_selection_narrows_large_catalogues() -> None:
-    many = TOOLS + [(f"science.t{i}", f"tool {i}", {"type": "object"}, {}) for i in range(9)]
-    agents = {**AGENT_TOOLS, "scientific": [f"science.t{i}" for i in range(9)]}
+    # nine tools without contracts in an area that matches the objective best: the model selects
+    many = TOOLS + [
+        (f"lab.t{i}", "design two gear reduction driver driven teeth module rpm build 3d assembly simulate "
+         "kinematics independently check output speed centre distance",
+         {"type": "object"}, {}) for i in range(9)
+    ]  # fmt: skip
+    agents = {**AGENT_TOOLS, "scientific": [f"lab.t{i}" for i in range(9)]}
     cards = build_cards(many, agents)
     model = ScriptedModel(
         UNDERSTANDING, {"tools": ["reality.create", "reality.simulate", "nope"]}, PLAN
@@ -301,7 +319,7 @@ def test_tool_selection_narrows_large_catalogues() -> None:
         "reality.create", "reality.simulate", "science.evaluate_model",
     ]  # fmt: skip
     plan_prompt = model.prompts[2][1]
-    assert "science.t3" not in plan_prompt and "reality.simulate" in plan_prompt
+    assert "lab.t3" not in plan_prompt and "reality.simulate" in plan_prompt
 
 
 def test_trace_is_shared_live_with_the_caller() -> None:
@@ -432,16 +450,17 @@ def test_dynamic_mission_through_the_platform(client: Any, auth: dict[str, str],
     from tests.test_missions import _wait
 
     summary = {"summary": "The driven shaft turns at -600 rpm and the centre distance is 70 mm."}
-    pick = {"tools": ["reality.create", "reality.simulate", "science.evaluate_model"]}
-    router = FakeRouter(ctx, [UNDERSTANDING, pick, PLAN, summary])
+    router = FakeRouter(ctx, [UNDERSTANDING, SKETCH, summary])  # a sketch: the binder writes args
     ctx.router = router
     r = client.post("/api/v1/missions/plan", headers=auth, json={"objective": OBJECTIVE})
     assert r.status_code == 202, r.text
     job, approved = _follow(client, auth, r.json()["id"])
     assert job["status"] == "planned", job["error"]
     # every model call was decided by Guardian as the planning agent and approved by the user
-    assert len(approved) == 3 and router.actors.count("agent:planning") == 6
-    assert [c["stage"] for c in job["trace"]["calls"]] == ["understand", "select_tools", "plan"]
+    assert len(approved) == 2 and router.actors.count("agent:planning") == 4
+    assert [c["stage"] for c in job["trace"]["calls"]] == ["understand", "plan"]
+    # capability matching: the best-matching area has contracted tools, so only those are offered
+    assert any("tools with contracts" in n for n in job["trace"]["notes"])
     mid = job["mission_id"]
     m = client.get(f"/api/v1/missions/{mid}", headers=auth).json()
     assert m["origin"] == "dynamic" and m["status"] == "draft" and len(m["steps"]) >= 3

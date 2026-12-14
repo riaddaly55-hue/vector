@@ -931,6 +931,30 @@ class Planner:
         trace.record(stage, actor, reply, out is not None)
         return out, reply.text
 
+    def _plannable(
+        self,
+        trace: PlanTrace,
+        objective: str,
+        dom: Mapping[str, Sequence[ToolCard]],
+        cards: list[ToolCard],
+    ) -> list[ToolCard]:
+        """Capability matching, deterministic part: when the area that best matches the objective
+        has tools with contracts (arguments the binder writes, outputs the verifier can check),
+        offer only contracted tools. Measured with a 4B CPU model: offered tools without contracts
+        it picked them and could not write their arguments (runs 5-8). The other tools are named in
+        the trace; they are not hidden from discovery, only from this planner."""
+        ranked = [d for d, _ in rank_areas(objective, dom)]
+        top = ranked[0] if ranked else ""
+        if not any(c.checkable and c.domain == top for c in cards):
+            return cards
+        kept = [c for c in cards if c.checkable]
+        left = sorted(c.id for c in cards if not c.checkable)
+        trace.notes.append(
+            f"offered {len(kept)} tools with contracts (best-matching area: {top}); "
+            f"{len(left)} tools without contracts were not offered to this planner"
+        )
+        return kept
+
     async def _select(
         self,
         trace: PlanTrace,
@@ -1021,6 +1045,7 @@ class Planner:
         # be checked (documented outputs) first. The model still chooses.
         order = chosen + [d for d in dom if d not in chosen]
         cards = [c for d in order for c in sorted(dom[d], key=lambda k: (not k.checkable, k.id))]
+        cards = self._plannable(trace, objective, dom, cards)
         if len(cards) > MAX_PLAN_TOOLS:
             cards = await self._select(trace, objective, und, cards)
         if "science" in dom and not any(c.domain == "science" for c in cards):
