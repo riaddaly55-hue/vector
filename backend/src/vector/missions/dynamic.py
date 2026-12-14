@@ -46,7 +46,7 @@ from vector.missions.binding import (
     slot_help,
     stated_names,
 )
-from vector.missions.contracts import CONTRACTS, settings_for
+from vector.missions.contracts import AREAS, CONTRACTS, settings_for
 from vector.missions.engine import USER_OWNER, AgentDirectory, ToolPort, validate
 from vector.missions.refs import refs_in
 from vector.missions.schema import (
@@ -178,7 +178,7 @@ def build_cards(
         cards.append(
             ToolCard(
                 id=tid,
-                description=_first_sentence(desc),
+                description=(c.summary if c and c.summary else _first_sentence(desc)),
                 owners=() if user_only else who,
                 user_only=user_only,
                 args=compact_schema(ins),
@@ -407,7 +407,7 @@ def understanding_prompt(
     objective: str, cards: Sequence[ToolCard], memories: Sequence[Mapping[str, Any]]
 ) -> str:
     dom = domains(cards)
-    lines = [f"- {d}: " + "; ".join(c.description for c in cs[:3])[:240] for d, cs in dom.items()]
+    lines = [f"- {d}: {area_text(d, cs)}" for d, cs in rank_areas(objective, dom)]
     return (
         "Capability areas:\n"
         + "\n".join(lines)
@@ -418,6 +418,35 @@ def understanding_prompt(
 
 
 MAX_PLAN_TOOLS = 8
+
+
+def area_text(area: str, cards: Sequence[ToolCard]) -> str:
+    return AREAS.get(area) or "; ".join(c.description for c in cards[:3])[:240]
+
+
+def _relevance(objective: str, text: str) -> int:
+    stop = {"the", "and", "with", "from", "for", "a", "an", "of", "to", "in", "on", "at", "by"}
+    want = {w for w in _words(objective) if len(w) > 2 and w not in stop}
+    have = set()
+    for w in _words(text):
+        have.add(w)
+        have.add(w.rstrip("s"))
+    return sum(1 for w in want if w in have or w.rstrip("s") in have)
+
+
+def rank_areas(
+    objective: str, dom: Mapping[str, Sequence[ToolCard]]
+) -> list[tuple[str, Sequence[ToolCard]]]:
+    """Capability areas ordered by word overlap with the objective (stable for ties). Ordering
+    only: every area is still listed and the model still chooses."""
+
+    def score(item: tuple[str, Sequence[ToolCard]]) -> int:
+        d, cs = item
+        return -_relevance(
+            objective, d + " " + area_text(d, cs) + " " + " ".join(c.description for c in cs)
+        )
+
+    return sorted(dom.items(), key=score)
 
 
 def selection_schema(tool_ids: Sequence[str]) -> dict[str, Any]:
@@ -439,6 +468,8 @@ def selection_prompt(
     objective: str, understanding: Mapping[str, Any], cards: Sequence[ToolCard]
 ) -> str:
     chosen = set(understanding.get("domains") or [])
+    if chosen:  # also the two areas whose descriptions best match the objective
+        chosen |= {d for d, _ in rank_areas(objective, domains(cards))[:2]}
     full = [c for c in cards if not chosen or c.domain in chosen]
     rest = [c for c in cards if chosen and c.domain not in chosen]
     lines = [

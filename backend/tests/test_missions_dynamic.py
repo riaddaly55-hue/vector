@@ -650,3 +650,13 @@ def test_selection_lists_other_areas_by_id_only() -> None:
     text = dyn.selection_prompt(OBJECTIVE, {"domains": ["reality"]}, cards)
     assert "- reality.create" in text and "Other tools" in text and "web.search_scholarly" in text
     assert "Search literature" not in text
+
+
+def test_areas_are_ranked_by_the_objective_and_contract_summaries_describe_tools() -> None:
+    cards = build_cards(TOOLS, AGENT_TOOLS)
+    order = [d for d, _ in dyn.rank_areas(OBJECTIVE, dyn.domains(cards))]
+    assert order[0] == "reality" and set(order) == {"reality", "science", "web"}
+    by = {c.id: c for c in cards}
+    assert "3D spur-gear assembly" in by["reality.create"].description
+    text = dyn.understanding_prompt(OBJECTIVE, cards, [])
+    assert text.index("- reality:") < text.index("- web:")

@@ -49,6 +49,7 @@ class OutputContract:
     units: dict[str, str] = field(default_factory=dict)  # output path pattern -> unit
     formulas: bool = False  # takes model-written formulas over stated values (no numbers)
     fixed: dict[str, Any] = field(default_factory=dict)  # constant non-physical arguments
+    summary: str = ""  # what the tool does, for planners (overrides the registry's first sentence)
 
     @property
     def bindable(self) -> bool:
@@ -82,6 +83,8 @@ CONTRACTS: dict[str, OutputContract] = {
         ),
         epistemic="computed_by_solver",
         user_only=True,
+        summary="Reality Engine: build a 3D spur-gear assembly (a gear train) from stated tooth "
+        "counts, module and driver speed; reports centre distances, contact ratio and meshing.",
         slots=(
             Slot(
                 "teeth",
@@ -151,6 +154,8 @@ CONTRACTS: dict[str, OutputContract] = {
         checks=(_c("no_failures", "every definition evaluated", "result.failed", "eq", 0),),
         epistemic="calculated",
         formulas=True,
+        summary="Evaluate named formulas over stated values: an independent calculation to "
+        "check another tool's result.",
         note='Arguments: {"definitions": [{"name": "ratio", "expression": '
         '"z1/z2"}], "cases": [{"id": "c1", "values": {"z1": 20}}]}. '
         "Expressions use + - * / ^ and parentheses over the case values and earlier names.",
@@ -167,6 +172,24 @@ CONTRACTS: dict[str, OutputContract] = {
         outputs={"result": "the converted quantity"},
         epistemic="calculated",
     ),
+}
+
+# What each capability area does, for planners. Accurate descriptions of the tools, including
+# what they need first; not mission recipes. Areas without an entry are described from their
+# tools' own descriptions.
+AREAS: dict[str, str] = {
+    "reality": "Reality Engine: 3D assemblies of spur-gear trains built from stated tooth counts "
+    "and module, kinematic simulation (shaft speeds and directions), meshing and interference "
+    "checks.",
+    "science": "Calculations: evaluate formulas over stated values, units, numerical methods, "
+    "ODE simulation, statistics.",
+    "design": "Parametric design studies that start from an existing concept architecture "
+    "(needs a concept first): configurations, trade-offs, sensitivity.",
+    "geometry": "Geometry models drawn from an existing parametric design (needs a design "
+    "first); glTF export.",
+    "concepts": "Early concept assessment: principles, conflicts, architectures for a new idea.",
+    "web": "Fetch web pages and search scholarly literature: papers, articles, recent research "
+    "(network; asks the user first).",
 }
 
 # argument keys that are execution settings for any tool (never physical values)
