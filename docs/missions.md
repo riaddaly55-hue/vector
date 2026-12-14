@@ -178,7 +178,13 @@ Guardian is unchanged: every step runs as its owning agent through the tool serv
   [master-wave1-dynamic.md](verification/master-wave1-dynamic.md)).
 - Only verified outcomes of dynamic missions are written to memory, as episodic system records. There is
   no synthesis across missions beyond offering those records to the next planner.
-- A mission awaiting approval is resumed only by the running gateway; after a restart it stays waiting.
+- **After a gateway restart** nothing is re-run or approved. A mission that waited for the owner
+  (`awaiting_approval`) still waits, and the owner's decision continues it (the Guardian approval and the
+  tool execution are both stored). A mission the old process left `running` is reconciled once when the
+  missions service starts: running steps become `failed` (`interrupted`, result not recorded), steps that
+  never started become `cancelled`, the mission is re-verified by the usual rules, and a Coordinator
+  call that was waiting for approval is reported as `interrupted`. Each one is audited
+  (`mission.interrupted`). A model call's approval prompt itself does not survive a restart.
 - Retry covers transient tool failures only (timeouts, unavailable workers or providers: at most 3 attempts).
   There is no alternative-route recovery.
 - Checks establish internal consistency under the stated assumptions, not physical validation.

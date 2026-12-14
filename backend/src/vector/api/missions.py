@@ -53,7 +53,7 @@ from vector.missions.dynamic import (
     build_cards,
     consolidate,
 )
-from vector.missions.report import add_outcome
+from vector.missions.report import add_outcome, finalise
 from vector.persistence.models import MissionEventRow, MissionRow
 from vector.providers.errors import ErrorKind, ProviderError
 from vector.providers.types import ChatMessage
@@ -253,6 +253,79 @@ class MissionService:
         self._plan_tasks: dict[str, asyncio.Task[Any]] = {}
         # Guardian approvals that a planning or coordinating model call is waiting for
         self.model_approvals: dict[str, dict[str, Any]] = {}
+        self._recover()
+
+    # ---- after a restart -----------------------------------------------------------------
+
+    def _recover(self) -> None:
+        """Reconcile missions a previous gateway process left mid-run.
+
+        This service is created once per process, so a stored mission that still says
+        ``running`` (or a Coordinator outcome still waiting for an approval) belongs to a
+        process that no longer exists. Nothing is re-run and nothing is approved: steps that
+        were running are marked failed (their result was never recorded), steps that never
+        started are cancelled, and the mission is re-verified by the usual rules. A mission
+        that was waiting for the owner (``awaiting_approval``) is untouched: it still waits.
+        """
+        cut: list[Mission] = []
+        offset = 0
+        while True:
+            with self.store.read() as uow:
+                rows = list(uow.missions.missions(limit=200, offset=offset))
+            if not rows:
+                break
+            offset += len(rows)
+            for row in rows:
+                outcome = row.document.get("outcome") or {}
+                if row.status == "running" or outcome.get("pending_approval"):
+                    try:
+                        cut.append(Mission.model_validate(row.document))
+                    except Exception as exc:  # an unreadable document stays as it is
+                        self.ctx.guardian.audit.append(
+                            "system:missions", "mission.interrupted", "failed",
+                            {"mission_id": row.id, "error": str(exc)[:200]},
+                        )  # fmt: skip
+        for m in cut:
+            try:
+                self._interrupted(m)
+            except Exception as exc:  # one bad record never blocks the missions service
+                self.ctx.guardian.audit.append(
+                    "system:missions", "mission.interrupted", "failed",
+                    {"mission_id": m.id, "error": str(exc)[:200]},
+                )  # fmt: skip
+
+    def _interrupted(self, m: Mission) -> None:
+        why = "the gateway stopped while this mission was running"
+        steps: dict[str, str] = {}
+        if m.status == "running":
+            for s in m.steps:
+                if s.status == "running":
+                    self.engine._finish(s, "failed", error={
+                        "code": "interrupted",
+                        "message": "the gateway stopped while this step ran; "
+                                   "its result was not recorded",
+                    })  # fmt: skip
+                elif s.status in ("pending", "awaiting_approval"):
+                    self.engine._finish(s, "cancelled", error={
+                        "code": "interrupted", "message": "not run: " + why,
+                    })  # fmt: skip
+                else:
+                    continue
+                steps[s.id] = s.status
+            finalise(m, datetime.now(UTC), outputs=self.engine._outputs(m))
+            m.verification = {**m.verification, "error": {"code": "interrupted", "message": why}}
+        else:
+            why = "the gateway stopped while the Coordinator's model call waited for approval"
+        m.outcome = {
+            "text": "",
+            "error": {"code": "interrupted", "message": why},
+            "agents": mission_agent_work(m).as_dict()["agents"],
+        }
+        self._save(m, "interrupted", {"steps": steps, "reason": why})
+        self.ctx.guardian.audit.append(
+            "system:missions", "mission.interrupted", "ok",
+            {"mission_id": m.id, "status": m.status, "steps": steps},
+        )  # fmt: skip
 
     # ---- storage -----------------------------------------------------------------------
 
@@ -814,6 +887,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     def list_(
         c: Ctx, limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)
     ) -> dict[str, Any]:
+        service(c)  # reconciles missions a previous process left mid-run, once per process
         with c.db.read() as uow:
             rows = uow.missions.missions(limit=limit, offset=offset)
         return {

@@ -19,6 +19,10 @@ from vector.missions.engine import validate
 from vector.missions.schema import CrossCheck
 
 TEAM = "gear_train_team"
+# The mathematics step's acceptance check asks for an independent verification (sympy/scipy, the
+# optional scientific extras). Without them it ends check_failed and, by the engine's rule, the
+# work that depends on it is skipped; CI runs these tests in the scientific-extras job.
+EXTRAS = pytest.mark.skipif(not VERIFIED, reason="needs the optional scientific extras")
 GEARS = (
     "Create two meshing gears: the driver gear has 20 teeth and the driven gear has 50 teeth, "
     "module 2 mm, driver speed 1500 rpm"
@@ -186,6 +190,7 @@ def test_digest_is_unchanged_for_missions_without_gates_or_owners() -> None:
     assert m.definition_digest() != before  # a non-default owner is bound by the digest
 
 
+@EXTRAS
 def test_team_mission_on_the_real_engines(client: Any, auth: dict[str, str]) -> None:
     r = client.post("/api/v1/missions", headers=auth,
                     json={"objective": GEARS, "template": TEAM, "research": False})  # fmt: skip
@@ -209,6 +214,7 @@ def test_team_mission_on_the_real_engines(client: Any, auth: dict[str, str]) -> 
     assert m["status"] == ("completed" if VERIFIED else "completed_with_issues")
 
 
+@EXTRAS
 def test_a_repeat_mission_is_offered_the_verified_outcome_of_the_first(
     client: Any, auth: dict[str, str]
 ) -> None:
@@ -224,6 +230,7 @@ def test_a_repeat_mission_is_offered_the_verified_outcome_of_the_first(
     assert first["id"] in offered[0]["missions"] and "earlier verified run" in offered[0]["why"]
 
 
+@EXTRAS
 def test_a_stated_value_that_contradicts_the_standard_relation_is_caught_on_real_engines(
     client: Any, auth: dict[str, str]
 ) -> None:
@@ -255,3 +262,21 @@ def test_a_stated_value_that_contradicts_the_standard_relation_is_caught_on_real
     refused = run("75")  # the engine's own validation, reported as it happened
     s1 = refused["steps"][0]
     assert s1["status"] == "failed" and "contact ratio" in s1["error"]["message"]
+
+
+@pytest.mark.skipif(VERIFIED, reason="the path without the optional scientific extras")
+def test_without_independent_verification_the_team_does_not_build_on_an_unverified_result(
+    client: Any, auth: dict[str, str]
+) -> None:
+    """Without the extras the calculation cannot verify itself: the simulation and the trajectory
+    analysis that depend on it are skipped with that root cause, and nothing is remembered."""
+    body = {"objective": GEARS, "template": TEAM, "research": False}
+    mid = client.post("/api/v1/missions", headers=auth, json=body).json()["id"]
+    client.post(f"/api/v1/missions/{mid}/start", headers=auth)
+    m = _wait(client, auth, mid, {"completed", "completed_with_issues", "failed"})
+    steps = {s["id"]: s for s in m["steps"]}
+    assert steps["S1"]["status"] == "completed" and steps["S3"]["status"] == "check_failed"
+    assert steps["S2"]["status"] == "skipped" and steps["S4"]["status"] == "skipped"
+    assert steps["S4"]["error"]["root_cause"]["step"] == "S3", steps["S4"]["error"]
+    assert m["status"] == "failed" and not m["verification"]["objective_achieved"]
+    assert not m["outcome"].get("memory")

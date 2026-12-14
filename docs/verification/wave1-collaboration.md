@@ -13,7 +13,7 @@ is additive and optional, and the plan digest of a mission that does not use the
 | Structured handoffs | `engine._handoffs`, `Mission.handoffs` | Every `$ref` a step consumes is recorded as a handoff (producer step and agent, consumer step and agent, path, kind, size, preview). It is validated **before** the consumer's tool runs: the value must be present, finite and non-empty. An invalid handoff fails the consumer with `handoff_invalid`; its tool is never called. |
 | Verification gates | `Step.gates`, `engine._gates_pass`, `Mission.gate_results` | A gate is a cross-check owned by the Verification agent. It is evaluated once, when its two sides exist and before the gated step runs. A failed gate skips the step with `verification_gate_failed`, and the step is never submitted to its tool. |
 | Failure and refusal propagation | `engine.root_cause`, `Step.error.root_cause` | A step skipped because a dependency failed, was refused or was gated names the original cause (step or gate, agent, status), followed through chains of skipped steps. |
-| Bounded retries | unchanged from v0 | `Step.attempts` and the engine's single bounded retry for transient tool errors. No new retry policy. |
+| Bounded retries | unchanged from v0 | Transient tool failures (timeouts, unavailable workers or providers) are retried, at most 3 attempts per step (`MAX_ATTEMPTS`). No new retry policy. |
 | Coordinator consolidation | `api/missions.py::_conclude`, `missions.outcome.consolidate` | Runs for every finished mission (templated or model-planned). The text is written by a model through the Router as `agent:coordinator`, under a Guardian per-call approval. It is accepted only if every number in it appears in the recorded results (`grounded`). |
 | Per-agent record | `agents/mission_work.py` | Steps assigned/completed/failed, handoffs sent/received/invalid, gates passed/failed, cross-checks, tool time and attempts, derived from the mission's own records, never from model text. |
 | Shared knowledge | `MemoryService.prior_missions`, `Mission.memory_used` | Verified outcomes of earlier runs of the same mission are offered as context with their memory ids and the source mission ids (provenance). Only completed missions are written, one record per mission subject, reinforced or superseded on repeat runs, never once per event. |
@@ -175,9 +175,10 @@ container figure, not a target-hardware one.
 - The team plan is a deterministic template; real-model planning of this objective failed in
   every bounded run (15–18).
 - The Coordinator's consolidation takes 6–8 minutes on this container's CPU.
-- A mission waiting on an approval is not resumed after a gateway restart (the approval
-  survives; the in-memory runner does not).
-- Retries remain v0's single bounded retry for transient tool errors; there is no
+- After a gateway restart a mission waiting for the owner still waits and continues on the owner's
+  decision; a mission cut off mid-run is reported `interrupted` and is not re-run
+  (`tests/test_missions_restart.py`). A model call's approval prompt does not survive a restart.
+- Retries remain v0's (at most 3 attempts for transient tool errors); there is no
   alternative-route recovery.
 - The workspace's step graph scrolls horizontally; the fifth column is partly off-screen at
   1600 px until scrolled.
