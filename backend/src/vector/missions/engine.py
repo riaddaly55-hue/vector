@@ -64,6 +64,12 @@ Saver = Callable[[Mission, str, dict[str, Any]], None]  # (mission, event kind, 
 
 
 USER_OWNER = "user"
+# transient failures worth another attempt; everything else is reported as it happened
+RETRYABLE = frozenset(
+    {"timeout", "worker_crashed", "worker_error", "temporarily_unavailable", "rate_limited",
+     "network_error", "provider_unavailable", "overloaded"}
+)  # fmt: skip
+MAX_ATTEMPTS = 3
 ARTIFACT_KEYS = ("scene_id", "concept_id", "design_id", "geometry_id", "computation_id")
 
 
@@ -284,17 +290,26 @@ class MissionEngine:
         step.resolved_arguments_digest = _digest(args)
         self.save(mission, "step", {"step": step.id, "status": "running"})
         t0 = time.perf_counter()
-        try:
-            ex = await self.tools.submit(
-                step.tool_id,
-                args,
-                actor=actor_of(step.owner),
-                origin={"mission_id": mission.id, "mission_step": step.id},
-            )
-        except MissionError as exc:
-            self._finish(step, "refused", error=exc.to_dict())
-            self.save(mission, "step", {"step": step.id, "status": "refused"})
-            return
+        while True:
+            step.attempts += 1
+            try:
+                ex = await self.tools.submit(
+                    step.tool_id,
+                    args,
+                    actor=actor_of(step.owner),
+                    origin={"mission_id": mission.id, "mission_step": step.id},
+                )
+            except MissionError as exc:
+                self._finish(step, "refused", error=exc.to_dict())
+                self.save(mission, "step", {"step": step.id, "status": "refused"})
+                return
+            code = str((ex.error or {}).get("code", ""))
+            if ex.status == "failed" and code in RETRYABLE and step.attempts < MAX_ATTEMPTS:
+                self.save(
+                    mission, "retry", {"step": step.id, "attempt": step.attempts, "code": code}
+                )
+                continue
+            break
         self._apply(mission, step, ex, t0)
 
     def _apply(self, mission: Mission, step: Step, ex: Execution, t0: float) -> None:

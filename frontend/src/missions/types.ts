@@ -48,11 +48,79 @@ export interface MissionStep {
   duration_ms: number | null;
 }
 
+/** One language-model call made while planning or consolidating (as the router recorded it). */
+export interface ModelCall {
+  stage: string;
+  actor: string;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  decision_id: string | null;
+  cost_usd: number | null;
+  parsed: boolean;
+}
+
+export interface PlanTrace {
+  calls: ModelCall[];
+  rejected_attempts: string[][];
+  notes?: string[];
+  model_latency_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  tools_offered?: string[];
+}
+
+export interface ModelApproval {
+  approval_id: string;
+  actor: string;
+  what: string;
+}
+
+/** A dynamic planning job: the Planning agent reads the objective and proposes a plan that is validated. */
+export interface PlanJob {
+  id: string;
+  objective: string;
+  status: "planning" | "awaiting_approval" | "planned" | "started" | "needs_input" | "failed";
+  trace: PlanTrace;
+  mission_id: string | null;
+  error: { code?: string; message?: string; question?: string; missing?: string[]; errors?: string[] } | null;
+  memories: { id: string; text: string; why: string }[];
+  approval: ModelApproval | null;
+}
+
+export interface StatedValue {
+  name: string;
+  value: number | string;
+  unit: string;
+  source: string;
+}
+
+export interface MissionOutcome {
+  text?: string;
+  by?: string;
+  grounded?: boolean;
+  ungrounded_numbers?: string[];
+  provider?: string;
+  model?: string;
+  latency_ms?: number;
+  memory?: string[];
+  pending_approval?: ModelApproval;
+  error?: { code?: string; message?: string };
+}
+
 export interface Mission {
   id: string;
   title: string;
   objective: string;
   template: string;
+  origin?: "template" | "dynamic";
+  values?: StatedValue[];
+  planning?: PlanTrace;
+  memory_used?: { id: string; text: string; why?: string }[];
+  outcome?: MissionOutcome;
   status: MissionStatus;
   running: boolean;
   digest: string;

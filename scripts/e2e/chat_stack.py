@@ -98,7 +98,15 @@ class MockOllama(BaseHTTPRequestHandler):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["mock", "none"], default="mock")
+    ap.add_argument("--mode", choices=["mock", "none", "local"], default="mock")
+    ap.add_argument(
+        "--model-url",
+        default="http://127.0.0.1:8088/v1",
+        help="local OpenAI-compatible server for --mode local (loopback only)",
+    )
+    ap.add_argument("--model-id", default="qwen3-4b", help="the model id the server serves")
+    ap.add_argument("--model-params-b", type=float, default=4.0)
+    ap.add_argument("--model-context", type=int, default=8192)
     ap.add_argument("--port", type=int, default=8791)
     ap.add_argument("--data-dir", required=True)
     ap.add_argument("--url-file", required=True)
@@ -138,6 +146,29 @@ def main() -> None:
             "ollama_enabled": True,
             "ollama_base_url": f"http://127.0.0.1:{server.server_address[1]}",
             "local_model_max_params_b": 1.0,
+        }
+    if args.mode == "local":
+        # A real model served on this machine (e.g. llama.cpp's llama-server). Its capabilities
+        # are the owner's declaration, not an evaluation; the router records that basis.
+        (data / "models.local.yaml").write_text(
+            f"""models:
+- provider: openai_compat
+  id: {args.model_id}
+  context_window: {args.model_context}
+  max_output_tokens: 2048
+  details: {{parameter_size: {args.model_params_b:g}B}}
+  capabilities:
+  - role: general
+    level: 2
+    evidence: {{kind: user_declared, source: local model run by the owner, verified_on: 2026-12-14}}
+""",
+            encoding="utf-8",
+        )
+        extra = {
+            "openai_compat_base_url": args.model_url,
+            "openai_compat_is_local": True,
+            "local_model_max_params_b": max(8.0, args.model_params_b),
+            "provider_timeout_s": 600,
         }
     if args.scholarly:
         extra["scholarly_providers"] = args.scholarly

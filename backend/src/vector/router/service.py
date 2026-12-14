@@ -144,6 +144,7 @@ def _generation(
     system: str | None,
     request: RouteRequest,
     timeout_s: float | None,
+    response_schema: dict[str, Any] | None = None,
 ) -> GenerationRequest:
     return GenerationRequest(
         model=model,
@@ -151,6 +152,7 @@ def _generation(
         system=system,
         max_tokens=request.max_output_tokens,
         timeout_s=timeout_s,
+        response_schema=response_schema,
     )
 
 
@@ -422,14 +424,18 @@ class ModelRouter:
         actor: str = "user:owner",
         conversation_id: str | None = None,
         timeout_s: float | None = None,
+        response_schema: dict[str, Any] | None = None,
+        approval_id: str | None = None,
     ) -> RoutedResult:
+        """``approval_id``: a user-approved Guardian approval for this exact call (actor,
+        provider, model); it is consumed by the first attempt that reaches the provider."""
         run = self._start(request, messages, system)
         for attempt in range(MAX_ATTEMPTS):
             sel, candidate, entry = self._select(run, attempt)
             reserved, hold = self._reserve(run, sel, candidate, entry)
             if not reserved:
                 continue
-            gen = _generation(sel.model, messages, system, run.request, timeout_s)
+            gen = _generation(sel.model, messages, system, run.request, timeout_s, response_schema)
             run.origin = run.origin or sel.provider  # data is about to be sent to it
             try:
                 result = await self.client.generate(
@@ -438,6 +444,7 @@ class ModelRouter:
                     actor=actor,
                     conversation_id=conversation_id,
                     routing_decision_id=run.record.id,
+                    approval_id=approval_id,
                 )
             except ProviderError as exc:
                 self._failed_before_output(run, sel, candidate, entry, hold, exc)

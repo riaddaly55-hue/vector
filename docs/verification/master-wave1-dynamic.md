@@ -1,0 +1,41 @@
+# Wave 1 — dynamic missions with a real model (interim record)
+
+Status: **interim**. The isolated tests and the real-model planning stages below have run.
+The full browser demonstration (execution, coordinator, memory carry-over) has **not** been
+recorded yet. This file will be completed with those measurements; until then nothing here
+claims an end-to-end real-model mission succeeded.
+
+## Setup
+
+- Model: Qwen3-4B (Q4_K_M GGUF, Apache-2.0), served locally by llama.cpp `llama-server`
+  through its OpenAI-compatible endpoint, on CPU (4 threads). No paid service is used.
+  Weights live outside the repository.
+- Gateway: `scripts/e2e/chat_stack.py --mode local --model-context 16384`.
+- Every model call runs as the calling agent (`agent:planning`, `agent:coordinator`) and
+  needs a single-use Guardian approval from the owner (`model.invoke` is R2; agents are L1).
+
+## Isolated tests (scripted model)
+
+`backend/tests/test_missions_dynamic.py` — 26 tests: plan validation, repair, eight classes of
+invalid plan, missing-input detection, tool selection, cross-check independence, grounding of
+the coordinator's outcome, the full API flow with Guardian approvals, refusal, no-model 503,
+and Core launch. These use a scripted model and are **not** real-model evidence.
+
+## Real-model planning runs so far
+
+| Run | Context | Result |
+|-----|---------|--------|
+| plan2, plan3 | 8k | Understanding ~52–55 s (736–812 in / 308–319 out tokens). Asked-for outputs listed as missing inputs → `needs_input`. Fixed with a `to_compute` field and reclassification. |
+| plan4 | 8k | Understanding passed; plan stage refused by the router (`context_exceeded`, conservative byte bound). |
+| plan5 | 8k | Understand 48 s (831→312), select tools 17 s (850→58), plan 368 s (1415→1481, parsed). Validator **rejected** the plan with 26 errors (invented numbers, wrong argument schemas, poor tool choice). Repair then hit `context_exceeded`. |
+| plan6 | 16k, 1 slot | In progress at the time of writing. |
+
+Observed generation speed: ~6.5–8.8 tok/s idle, ~3–4 tok/s under CPU load.
+
+## Honest limits (so far)
+
+- A 4B local model on CPU is slow (minutes per plan) and has not yet produced a plan that
+  passes validation for the gear objective. The validator is doing its job; plan quality is
+  the open problem.
+- Each model call needs an owner approval. Removing that would raise agent autonomy, a
+  security-boundary decision left to the owner.

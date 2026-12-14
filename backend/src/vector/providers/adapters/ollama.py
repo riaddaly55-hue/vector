@@ -52,7 +52,15 @@ class OllamaProvider(HTTPProvider):
         options: dict[str, Any] = {"num_predict": request.max_tokens}
         if request.stop_sequences:
             options["stop"] = list(request.stop_sequences)
-        return {"model": request.model, "messages": messages, "stream": stream, "options": options}
+        body: dict[str, Any] = {
+            "model": request.model,
+            "messages": messages,
+            "stream": stream,
+            "options": options,
+        }
+        if request.response_schema is not None:
+            body["format"] = request.response_schema
+        return body
 
     @staticmethod
     def _usage(raw: dict[str, Any]) -> TokenUsage:

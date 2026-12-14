@@ -35,8 +35,9 @@ def read_intent(text: str) -> str | None:
 
 @dataclass
 class MissionLaunch:
-    status: str  # started | needs_input | refused
+    status: str  # started | planning | needs_input | refused
     mission_id: str | None = None
+    plan_id: str | None = None  # "planning": the Planning agent is preparing a validated plan
     title: str = ""
     template: str = ""
     steps: list[dict[str, Any]] = field(default_factory=list)

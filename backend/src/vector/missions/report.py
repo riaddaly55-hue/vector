@@ -72,6 +72,21 @@ def _count(items: list[CheckResult]) -> dict[str, int]:
     return out
 
 
+def independence_issues(m: Mission) -> list[str]:
+    """The Verification agent's rule for dynamic missions: every completed computation
+    (solver or calculation) must be compared with an independent result by a cross-check."""
+    refd = {c.left.split(".", 1)[0] for c in m.cross_checks} | {
+        c.right.split(".", 1)[0] for c in m.cross_checks
+    }
+    return [
+        f"{s.id} ({s.tool_id}) was not compared with an independent result"
+        for s in m.steps
+        if s.status == "completed"
+        and s.epistemic in {"computed_by_solver", "calculated"}
+        and s.id not in refd
+    ]
+
+
 def finalise(
     mission: Mission,
     now: datetime,
@@ -88,8 +103,10 @@ def finalise(
     checks = [r for s in steps for r in s.check_results]
     required_ok = all(s.status == "completed" for s in steps if s.required)
     required_output = all(s.status in ("completed", "check_failed") for s in steps if s.required)
+    independence = independence_issues(mission) if mission.origin == "dynamic" else []
     all_ok = (
-        all(s.status == "completed" for s in steps)
+        not independence
+        and all(s.status == "completed" for s in steps)
         and all(r.status == "passed" for r in checks)
         and all(r.status == "passed" for r in mission.cross_check_results)
     )
@@ -111,7 +128,7 @@ def finalise(
     ] + [
         f"cross-check {r.id}: {r.status}" for r in mission.cross_check_results
         if r.status != "passed"
-    ]  # fmt: skip
+    ] + independence  # fmt: skip
     mission.status = status  # type: ignore[assignment]
     mission.verification = {
         "objective_achieved": status == "completed",
@@ -133,9 +150,31 @@ def finalise(
         ],
         "statement": _statement(status, issues),
         "basis": "computed from recorded step statuses, acceptance checks and cross-checks",
+        "verified_by": "agent:verification (deterministic rules)",
     }
     mission.finished_at = mission.updated_at = now
     mission.report = render(mission, outputs)
+
+
+def outcome_section(m: Mission) -> list[str]:
+    """The Coordinator's consolidated outcome with its grounding verdict (report lines)."""
+    o = m.outcome
+    if not o.get("text"):
+        return []
+    g = (
+        "grounded: every number appears in the recorded results"
+        if o.get("grounded")
+        else "NOT grounded: " + ", ".join(o.get("ungrounded_numbers", [])) + " not in results"
+    )
+    by = f"{o.get('by', 'agent:coordinator')} via {o.get('provider')}/{o.get('model')}"
+    return ["", "## Coordinator's outcome", "", o["text"], "", f"_({by}; {g})_"]
+
+
+def add_outcome(m: Mission) -> None:
+    """Insert the outcome section into an already rendered report (before Provenance)."""
+    section = "\n".join(outcome_section(m))
+    if section and "## Coordinator's outcome" not in m.report:
+        m.report = m.report.replace("\n\n## Provenance", section + "\n\n## Provenance", 1)
 
 
 def _statement(status: str, issues: list[str]) -> str:
@@ -180,6 +219,14 @@ def render(m: Mission, outputs: dict[str, Any]) -> str:
     ]
     for k, val in m.interpretation.items():
         lines.append(f"- **{k}**: {val}")
+    if m.values:
+        lines += ["", "## Stated values (each found in its source)", ""]
+        lines += [
+            f"- {x['name']} = {x['value']} {x.get('unit', '')} — {x['source']}" for x in m.values
+        ]
+    if m.memory_used:
+        lines += ["", "## Memories offered to the planner", ""]
+        lines += [f"- `{x['id']}`: {x['text']}" for x in m.memory_used]
     lines += [
         "",
         "## Steps",
@@ -219,14 +266,25 @@ def render(m: Mission, outputs: dict[str, Any]) -> str:
     lines += ["", "## Limitations", ""] + [f"- {a}" for a in m.limitations]
     lines += [f"- ({sid}) {a}" for sid, a in _engine_notes(outputs, "limitations")]
     lines += [f"- ({sid}) {a}" for sid, a in _engine_notes(outputs, "numerical_limitations")]
+    lines += outcome_section(m)
+    if m.origin == "dynamic":
+        p = m.planning
+        models = sorted({f"{c['provider']}/{c['model']}" for c in p.get("calls", [])})
+        model_line = (
+            f"The plan was made by a language model ({', '.join(models)}) acting as the Planning "
+            f"agent through the Model Router, in {len(p.get('calls', []))} call(s) "
+            f"({len(p.get('rejected_attempts', []))} rejected and returned for repair), and "
+            "validated before it ran. The model did not compute any result."
+        )
+    else:
+        model_line = "No language model contributed to this mission."
     lines += [
         "",
         "## Provenance",
         "",
         "Every step ran through the tool service as its owning agent; Guardian's decision, the "
         "exact arguments (by digest) and the full output are in each execution record. "
-        f"Mission definition digest: `{m.definition_digest()}`. No language model contributed "
-        "to this mission.",
+        f"Mission definition digest: `{m.definition_digest()}`. {model_line}",
         "",
     ]
     return "\n".join(lines)

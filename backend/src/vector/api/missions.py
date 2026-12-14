@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
+import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -28,8 +31,10 @@ from pydantic import BaseModel, Field
 
 from vector.api.data import Ctx
 from vector.core.missions import MissionLaunch
+from vector.guardian.errors import PermissionDenied
 from vector.guardian.models import USER
 from vector.kernel.events import Event
+from vector.memory.models import SourceRef
 from vector.missions import (
     TEMPLATES,
     Execution,
@@ -39,10 +44,24 @@ from vector.missions import (
     compile_objective,
     validate,
 )
+from vector.missions.dynamic import (
+    ModelReply,
+    Planner,
+    PlanTrace,
+    ToolCard,
+    build_cards,
+    consolidate,
+)
+from vector.missions.report import add_outcome
 from vector.persistence.models import MissionEventRow, MissionRow
+from vector.providers.errors import ErrorKind, ProviderError
+from vector.providers.types import ChatMessage
+from vector.router.service import RoutingError
+from vector.router.types import RouteRequest, TaskCategory
 from vector.tools import ToolError
 
 ACTOR = "user:owner"
+APPROVAL_WAIT_S = 900.0  # a model call waits this long for the user's decision
 
 
 class ToolServicePort:
@@ -95,6 +114,119 @@ class AgentRegistryPort:
         return frozenset(entry.definition.tools)
 
 
+APPROVAL_RE = re.compile(r"\(approval ([0-9a-f]{32})\)")
+ApprovalWaiter = Callable[[str, str], Awaitable[bool]]
+
+
+def planning_request(*, input_tokens: int, max_output_tokens: int) -> RouteRequest:
+    """What a planning or coordinating call needs from the router: a general model of
+    standard level, personal privacy (data stays local unless trusted), local preferred."""
+    return RouteRequest(
+        task=TaskCategory.GENERAL,
+        complexity="medium",
+        privacy="personal",
+        input_tokens=input_tokens,
+        max_output_tokens=max_output_tokens,
+        prefer_local=True,
+    )
+
+
+class RouterModelPort:
+    """The planner's model port: one structured generation through the Model Router.
+
+    The router chooses the model (local preferred, personal privacy), enforces budget and
+    records the decision; the caller validates whatever comes back. Each call is made as the
+    role's agent (``agent:planning``, ``agent:coordinator``) and Guardian decides it like any
+    agent model call. When Guardian asks, ``wait`` reports the approval to the user and waits
+    for the decision; an approved call is retried once with that single-use approval."""
+
+    def __init__(
+        self, router: Any, *, timeout_s: float | None = None, wait: ApprovalWaiter | None = None
+    ) -> None:
+        self.router = router
+        self.timeout_s = timeout_s
+        self.wait = wait
+
+    async def complete(
+        self, *, actor: str, system: str, prompt: str, schema: dict[str, Any], max_tokens: int
+    ) -> ModelReply:
+        req = planning_request(
+            input_tokens=(len(system) + len(prompt)) // 3, max_output_tokens=max_tokens
+        )
+        approval: str | None = None
+        while True:
+            t0 = time.monotonic()
+            try:
+                r = await self.router.generate(
+                    req,
+                    [ChatMessage(role="user", content=prompt)],
+                    system=system,
+                    actor=actor,
+                    timeout_s=self.timeout_s,
+                    response_schema=schema,
+                    approval_id=approval,
+                )
+                break
+            except RoutingError as exc:
+                raise MissionError(
+                    "model_unavailable", f"no model could do this: {exc}", status=503,
+                    routing=exc.to_dict(),
+                ) from exc  # fmt: skip
+            except ProviderError as exc:
+                found = APPROVAL_RE.search(str(exc))
+                if (
+                    exc.kind is ErrorKind.FORBIDDEN
+                    and found
+                    and approval is None
+                    and self.wait is not None
+                ):
+                    if await self.wait(found.group(1), actor):
+                        approval = found.group(1)
+                        continue
+                    raise MissionError(
+                        "guardian_refused", f"the user did not approve the {actor} model call"
+                    ) from exc
+                code = "guardian_refused" if exc.kind is ErrorKind.FORBIDDEN else "model_failed"
+                raise MissionError(code, str(exc)[:300], status=503) from exc
+        key = f"{r.provider}/{r.model}"
+        local = next((c.local for c in self.router.candidates() if c.key == key), False)
+        u = r.result.usage
+        return ModelReply(
+            text=r.result.text,
+            provider=r.provider,
+            model=r.model,
+            latency_ms=(time.monotonic() - t0) * 1000,
+            input_tokens=u.input_tokens,
+            output_tokens=u.output_tokens,
+            decision_id=r.decision_id,
+            cost_usd=0.0 if local else None,
+        )
+
+
+class SchemaChecker:
+    """Validates planned arguments against the tool's own input model before anything runs."""
+
+    def __init__(self, registry: Any) -> None:
+        self.registry = registry
+
+    def check_args(self, tool_id: str, arguments: dict[str, Any]) -> list[str]:
+        tool = self.registry.get(tool_id)
+        if tool is None:
+            return [f"unknown tool {tool_id}"]
+        try:
+            tool.input_model.model_validate(arguments)
+        except Exception as exc:  # pydantic ValidationError: report the field errors
+            errs = getattr(exc, "errors", None)
+            if callable(errs):
+                return [
+                    f"{tool_id} argument {'.'.join(str(x) for x in e.get('loc', ()))}: "
+                    f"{e.get('msg', '')}"
+                    for e in errs()[:8]
+                ]
+            return [f"{tool_id} arguments: {exc}"[:300]]
+        return []
+
+
 class MissionService:
     def __init__(self, ctx: Any) -> None:
         self.ctx = ctx
@@ -104,6 +236,10 @@ class MissionService:
         )
         self._tasks: dict[str, asyncio.Task[Any]] = {}
         self._docs: dict[str, Mission] = {}  # live documents of running missions
+        self._plans: dict[str, dict[str, Any]] = {}  # planning jobs (in memory, bounded)
+        self._plan_tasks: dict[str, asyncio.Task[Any]] = {}
+        # Guardian approvals that a planning or coordinating model call is waiting for
+        self.model_approvals: dict[str, dict[str, Any]] = {}
 
     # ---- storage -----------------------------------------------------------------------
 
@@ -192,6 +328,9 @@ class MissionService:
         async def run() -> None:
             try:
                 await coro
+                if m.origin == "dynamic" and m.status in ("completed", "completed_with_issues",
+                                                          "failed"):  # fmt: skip
+                    await self._conclude(m)
             except Exception as exc:  # recorded, never silently lost
                 m.status = "failed"
                 m.verification = {
@@ -203,6 +342,231 @@ class MissionService:
                 self._docs.pop(m.id, None)
 
         self._tasks[m.id] = asyncio.get_running_loop().create_task(run())
+
+    # ---- dynamic planning ------------------------------------------------------------------
+
+    def model_available(self) -> bool:
+        """Whether the router would select a model for a planning call now (a dry run of its
+        own eligibility rules: configured, privacy, budget, capability, context)."""
+        router = getattr(self.ctx, "router", None)
+        if router is None:
+            return False
+        try:
+            ev = router.evaluate(planning_request(input_tokens=6000, max_output_tokens=2000))
+        except Exception:  # an unusable router plans nothing
+            return False
+        return getattr(ev, "selected", None) is not None
+
+    def cards(self) -> list[ToolCard]:
+        agent_tools = {
+            e.definition.id: list(e.definition.tools)
+            for e in self.ctx.core.agents.list()
+            if e.enabled
+        }
+        tools = [
+            (
+                t.definition.id,
+                t.definition.description,
+                t.definition.input_schema,
+                t.definition.output_schema,
+            )
+            for t in self.ctx.tools.registry.list()
+            if self.ctx.tools.registry.enabled(t.definition.id)
+        ]
+        return build_cards(tools, agent_tools)
+
+    def _memories(self, objective: str) -> list[dict[str, Any]]:
+        mem = getattr(self.ctx.core, "memory", None)
+        if mem is None:
+            return []
+        out = []
+        for r in mem.for_context(objective, project_id=None, conversation_id=None, limit=6):
+            out.append(
+                {
+                    "id": r.id,
+                    "text": r.content,
+                    "why": ", ".join(str(x) for x in r.reasons)[:120],
+                    "kind": r.kind,
+                    "epistemic": r.epistemic,
+                }
+            )
+        return out
+
+    def _waiter(self, where: dict[str, Any], on_change: Callable[[], None]) -> ApprovalWaiter:
+        """Wait for the user's decision on a Guardian approval a model call asked for."""
+
+        async def wait(approval_id: str, actor: str) -> bool:
+            info = {"approval_id": approval_id, "actor": actor, "what": "model.invoke"}
+            self.model_approvals[approval_id] = info
+            where["approval"] = info
+            on_change()
+            deadline = time.monotonic() + APPROVAL_WAIT_S
+            try:
+                while time.monotonic() < deadline:
+                    a = self.ctx.guardian.get_approval(approval_id)
+                    status = getattr(getattr(a, "status", None), "value", "pending")
+                    if status != "pending":
+                        return bool(status == "approved")
+                    await asyncio.sleep(0.5)
+                return False
+            finally:
+                self.model_approvals.pop(approval_id, None)
+                where["approval"] = None
+                on_change()
+
+        return wait
+
+    def resolve_model_approval(self, approval_id: str, approve: bool) -> dict[str, Any]:
+        info = self.model_approvals.get(approval_id)
+        if info is None:
+            raise MissionError(
+                "not_pending", "no model call is waiting for this approval", status=404
+            )
+        try:
+            self.ctx.guardian.resolve(approval_id, approve, by=USER)
+        except KeyError as exc:
+            raise MissionError("not_pending", "approval expired or unknown", status=404) from exc
+        except PermissionDenied as exc:  # already decided
+            raise MissionError("not_pending", str(exc), status=409) from exc
+        return {**info, "approved": approve}
+
+    def _port(self, wait: ApprovalWaiter | None) -> RouterModelPort:
+        return RouterModelPort(
+            self.ctx.router, timeout_s=self.ctx.settings.provider_timeout_s, wait=wait
+        )
+
+    def plan_job(self, plan_id: str) -> dict[str, Any]:
+        job = self._plans.get(plan_id)
+        if job is None:
+            raise MissionError("not_found", "planning job not found", status=404)
+        return {**job, "trace": job["trace"].as_dict()}
+
+    def begin_plan(self, objective: str, *, start: bool) -> dict[str, Any]:
+        """Start planning in the background; the client follows ``plan_job``."""
+        if not self.model_available():
+            raise MissionError(
+                "model_unavailable", "no language model is configured for planning", status=503
+            )
+        if sum(1 for t in self._plan_tasks.values() if not t.done()) >= 2:
+            raise MissionError("busy", "two missions are already being planned", status=429)
+        plan_id = f"plan_{uuid4().hex[:12]}"
+        trace = PlanTrace()
+        job: dict[str, Any] = {
+            "id": plan_id,
+            "objective": objective,
+            "status": "planning",
+            "trace": trace,
+            "mission_id": None,
+            "error": None,
+            "memories": [],
+            "started_at": datetime.now(UTC).isoformat(),
+        }
+        self._plans[plan_id] = job
+        for old in list(self._plans)[:-50]:  # bounded history
+            self._plans.pop(old, None)
+        self._plan_tasks[plan_id] = asyncio.get_running_loop().create_task(
+            self._plan(job, trace, start=start)
+        )
+        return self.plan_job(plan_id)
+
+    async def _plan(self, job: dict[str, Any], trace: PlanTrace, *, start: bool) -> None:
+        objective = job["objective"]
+        try:
+            job["memories"] = memories = self._memories(objective)
+
+            def changed() -> None:
+                job["status"] = "awaiting_approval" if job.get("approval") else "planning"
+
+            planner = Planner(
+                self._port(self._waiter(job, changed)),
+                self.engine.tools,
+                self.engine.agents,
+                self.cards(),
+                checker=SchemaChecker(self.ctx.tools.registry),
+            )
+            m = await planner.plan(objective, now=datetime.now(UTC), memories=memories, trace=trace)
+            m.created_by = ACTOR
+            self._save(
+                m,
+                "created",
+                {"template": m.template, "origin": "dynamic", "digest": m.definition_digest()},
+            )
+            p = m.planning
+            self.ctx.guardian.audit.append(
+                "agent:planning",
+                "mission.plan",
+                "ok",
+                {
+                    "mission_id": m.id,
+                    "calls": len(p.get("calls", [])),
+                    "rejected": len(p.get("rejected_attempts", [])),
+                    "steps": len(m.steps),
+                },
+            )
+            job.update(status="planned", mission_id=m.id)
+            if start:
+                self.start(m.id)
+                job["status"] = "started"
+        except MissionError as exc:
+            job.update(status="needs_input" if exc.code == "needs_input" else "failed",
+                       error=exc.to_dict())  # fmt: skip
+            self.ctx.guardian.audit.append(
+                "agent:planning", "mission.plan", "failed",
+                {"code": exc.code, "calls": len(trace.calls)},
+            )  # fmt: skip
+        except Exception as exc:  # recorded, never silently lost
+            job.update(status="failed", error={"code": "planner_error", "message": str(exc)[:300]})
+            self.ctx.guardian.audit.append(
+                "agent:planning", "mission.plan", "failed", {"code": "planner_error"}
+            )
+        job["finished_at"] = datetime.now(UTC).isoformat()
+
+    async def _conclude(self, m: Mission) -> None:
+        """Coordinator consolidation (grounding-checked) and knowledge preservation."""
+        holder: dict[str, Any] = {}
+
+        def changed() -> None:
+            if holder.get("approval"):
+                m.outcome = {"by": "agent:coordinator", "pending_approval": holder["approval"]}
+                self._save(
+                    m, "outcome_approval", {"approval_id": holder["approval"]["approval_id"]}
+                )
+            else:
+                m.outcome = {}
+
+        try:
+            m.outcome = await consolidate(m, self._port(self._waiter(holder, changed)))
+            add_outcome(m)
+        except MissionError as exc:
+            m.outcome = {"text": "", "error": exc.to_dict()}
+        kept = self._remember(m)
+        if kept:
+            m.outcome = {**m.outcome, "memory": kept}
+        self._save(m, "outcome", {"grounded": m.outcome.get("grounded"), "memory": kept})
+
+    def _remember(self, m: Mission) -> list[str]:
+        mem = getattr(self.ctx.core, "memory", None)
+        if mem is None or m.status not in ("completed", "completed_with_issues"):
+            return []
+        values = [f"{v['name']} = {v['value']}{(' ' + v['unit']) if v.get('unit') else ''}"
+                  for v in m.values]  # fmt: skip
+        results = [f"{s.id} {s.title}: {s.summary}" for s in m.steps
+                   if s.status == "completed" and s.summary]  # fmt: skip
+        results += [
+            f"cross-check {c.description}: passed (observed {c.observed}, expected {c.expected})"
+            for c in m.cross_check_results
+            if c.status == "passed"
+        ]
+        rep = mem.observe_mission(
+            SourceRef(source_kind="task_result", privacy="personal"),  # mission id: in refs
+            mission_id=m.id,
+            title=m.title,
+            objective=m.objective,
+            status=m.status,
+            values=values,
+            results=results,
+        )
+        return [*rep.created, *rep.reinforced, *rep.superseded, *rep.candidates]
 
     def start(self, mission_id: str) -> Mission:
         m = self.load(mission_id)
@@ -257,6 +621,13 @@ class CoreMissionPort:
         svc: MissionService = self.get_service()
         if not svc.ctx.settings.tools_enabled:
             return MissionLaunch("refused", error={"message": "tools are disabled"})
+        if svc.model_available():
+            # a configured model plans the mission; the validated plan starts by itself
+            try:
+                job = svc.begin_plan(objective, start=True)
+            except MissionError as exc:
+                return MissionLaunch("refused", error=exc.to_dict())
+            return MissionLaunch("planning", plan_id=job["id"], title=objective[:120])
         try:
             m = svc.create(objective, template=None, research=True)
             svc.start(m.id)
@@ -289,6 +660,15 @@ class CreateBody(BaseModel):
     template: str | None = Field(default=None, max_length=64)
     research: bool = True
     start: bool = False
+
+
+class PlanBody(BaseModel):
+    objective: str = Field(min_length=1, max_length=4000)
+    start: bool = False
+
+
+class DecisionBody(BaseModel):
+    approve: bool
 
 
 class ApprovalsBody(BaseModel):
@@ -337,6 +717,53 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         except MissionError as exc:
             raise fail(exc) from exc
         return view(svc, m)
+
+    @router.post("/plan", status_code=202)
+    async def plan(c: Ctx, body: PlanBody) -> dict[str, Any]:
+        """Dynamic planning: a language model reads the objective and proposes a plan, which is
+        validated (tools, owners, provenance of every number, argument schemas) before it is
+        stored. Follow ``GET /missions/plan/{plan_id}``."""
+        enabled(c)
+        try:
+            return service(c).begin_plan(body.objective, start=body.start)
+        except MissionError as exc:
+            raise fail(exc) from exc
+
+    @router.get("/plan/{plan_id}")
+    def plan_status(c: Ctx, plan_id: str) -> dict[str, Any]:
+        try:
+            return service(c).plan_job(plan_id)
+        except MissionError as exc:
+            raise fail(exc) from exc
+
+    @router.post("/model-approvals/{approval_id}")
+    def model_approval(c: Ctx, approval_id: str, body: DecisionBody) -> dict[str, Any]:
+        """Approve or deny a planning/coordinating model call Guardian asked about."""
+        enabled(c)
+        if not c.settings.admin_actions_enabled:
+            c.guardian.audit.append(
+                ACTOR, "mission.model_approval", "denied", {"reason": "admin actions disabled"}
+            )
+            raise HTTPException(status_code=403, detail="administrative actions are disabled")
+        try:
+            return service(c).resolve_model_approval(approval_id, body.approve)
+        except MissionError as exc:
+            raise fail(exc) from exc
+
+    @router.get("/model-approvals")
+    def model_approvals(c: Ctx) -> dict[str, Any]:
+        return {"items": list(service(c).model_approvals.values())}
+
+    @router.get("/planner")
+    def planner(c: Ctx) -> dict[str, Any]:
+        svc = service(c)
+        cards = svc.cards()
+        return {
+            "model_available": svc.model_available(),
+            "tools": [
+                {"id": k.id, "owners": list(k.owners), "user_only": k.user_only} for k in cards
+            ],
+        }
 
     @router.get("")
     def list_(

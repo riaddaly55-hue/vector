@@ -27,6 +27,7 @@ from vector.memory.extraction import (
     discovery_candidates,
     engineering_candidates,
     extract_user,
+    mission_candidates,
     objective_candidate,
     programming_candidates,
     research_candidates,
@@ -210,6 +211,34 @@ class MemoryService:
         report = ObserveReport()
         cands = engineering_candidates(
             name=name, refs=refs, summary=summary, conclusions=conclusions, privacy=src.privacy
+        )
+        with self.store.transaction() as uow:
+            for c in cands:
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+        return report
+
+    def observe_mission(
+        self,
+        src: SourceRef,
+        *,
+        mission_id: str,
+        title: str,
+        objective: str,
+        status: str,
+        values: Sequence[str],
+        results: Sequence[str],
+    ) -> ObserveReport:
+        """Keep a finished mission as an episodic system record (mission id in provenance);
+        only stated values and results that passed their checks are kept."""
+        report = ObserveReport()
+        cands = mission_candidates(
+            mission_id=mission_id,
+            title=title,
+            objective=objective,
+            status=status,
+            values=values,
+            results=results,
+            privacy=src.privacy,
         )
         with self.store.transaction() as uow:
             for c in cands:

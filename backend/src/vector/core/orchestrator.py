@@ -2013,6 +2013,8 @@ class CoreEngine:
                 ),
                 {"code": "mission_needs_input", "fields": res.missing},
             )
+        if res.status == "planning" and res.plan_id:
+            return await self._mission_planning(h, u, res, started)
         if res.status != "started" or res.mission_id is None:
             why = str(res.error.get("message") or res.status)[:300]
             return await self._notice(
@@ -2078,6 +2080,63 @@ class CoreEngine:
                 "steps": res.steps,
             },
         )
+        await self._finish_checks(h, verification, final, started)
+        if final is TaskState.COMPLETED:
+            await self._send(
+                h,
+                {
+                    "type": "chat.complete",
+                    **self._result_refs(h),
+                    "stop_reason": "rules",
+                    "usage": None,
+                    "verification": verification.to_dict(),
+                },
+            )
+        return self._outcome(h, text)
+
+    async def _mission_planning(
+        self, h: _Handle, u: Understanding, res: Any, started: float
+    ) -> TaskOutcome:
+        """A configured model is planning the mission: say so, and claim nothing more."""
+        text = _msg(
+            u,
+            "The Planning agent is preparing a plan for this mission with a language model. "
+            "Guardian asks for your approval before each model call; the plan is validated "
+            "(tools, agents, arguments, and every number against what you stated) before it "
+            "runs. Open Missions to follow it. Nothing has run yet.",
+            "يُعِدّ وكيل التخطيط خطة لهذه المهمة بنموذج لغوي. يطلب Guardian موافقتك قبل كل "
+            "استدعاء للنموذج، وتُتحقق الخطة (الأدوات والوكلاء والوسائط وكل رقم مقابل ما ذكرته) "
+            "قبل تنفيذها. افتح المهام لمتابعتها. لم يُنفَّذ شيء بعد.",
+        )
+        h.parts.append(text)
+        await self._send(h, {"type": "chat.delta", "text": text})
+        await self._transition(h, TaskState.VERIFYING)
+        message = self._store_message(
+            h,
+            "assistant",
+            text,
+            {
+                "kind": "mission.planning",
+                "status": "completed",
+                "task_id": h.record.id,
+                "request_id": h.record.request_id,
+                "generated_by": RULES,
+                "plan_id": res.plan_id,
+            },
+        )
+        checks = [
+            Check(
+                name="mission_planning",
+                status="passed",
+                detail=f"planning job {res.plan_id} started; nothing runs until its plan is "
+                "validated",
+            ),
+            self._readback(h, message, text),
+        ]
+        verification = Verification(status=summarize(checks), checks=checks)
+        final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
+        self._save(h, result_message_id=message.id, verification=verification.to_dict())
+        await self._send(h, {"type": "mission.planning", "plan_id": res.plan_id})
         await self._finish_checks(h, verification, final, started)
         if final is TaskState.COMPLETED:
             await self._send(

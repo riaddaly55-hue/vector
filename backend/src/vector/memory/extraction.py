@@ -699,6 +699,41 @@ def engineering_candidates(
     return out
 
 
+def mission_candidates(
+    *,
+    mission_id: str,
+    title: str,
+    objective: str,
+    status: str,
+    values: Iterable[str],
+    results: Iterable[str],
+    privacy: Privacy,
+) -> list[Candidate]:
+    """An episodic system record of a finished mission: the values the user stated and the
+    results that passed their checks, with the mission id in provenance. Execution events,
+    intermediate states and unverified results are not stored."""
+    t = title.strip().replace("\n", " ")[:90]
+    goal = objective.strip().replace("\n", " ")[:200]
+    vals = "; ".join(list(values)[:12])
+    res = "; ".join(list(results)[:6])
+    body = (
+        f"Mission '{t}' ({status}). Objective: {goal} Stated values: {vals or 'none'}. "
+        f"Verified results: {res or 'none'}."
+    )
+    rec = _make(
+        "task_outcome",
+        body[:1500],
+        f"{t} ({mission_id})",
+        rule="mission_outcome",
+        subject=f"mission:{mission_id}",
+        value=status,
+        epistemic="system_record",
+        importance=3,
+        privacy=privacy,
+    )
+    return [rec.model_copy(update={"refs": {"mission": mission_id}})]
+
+
 def programming_candidates(
     *,
     kind: str,

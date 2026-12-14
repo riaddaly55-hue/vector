@@ -87,12 +87,56 @@ Open it with "open missions" or "افتح المهام", or from a Core launch. 
 
 It polls every 600 ms while a mission is active.
 
+## Dynamic missions (Wave 1)
+Decision: [ADR-0028](adr/0028-dynamic-missions-real-model.md). Code: `backend/src/vector/missions/dynamic.py`
+(planner, validation, coordinator) and `contracts.py` (documented outputs and checks per tool); the API
+wiring is in `api/missions.py`.
+
+With a model configured (`GET /missions/planner` → `model_available`), "Plan with the model" in the
+workspace, or "mission: …" in the conversation, starts a **planning job**:
+
+| Stage | Who | Output (JSON, schema-constrained, then validated) |
+|---|---|---|
+| understand | Planning agent (model) | summary, capability areas, stated values with their source, quantities to compute, missing inputs |
+| select tools | Planning agent (model) | at most 8 tools from the catalogue (only when more are available) |
+| plan | Planning agent (model) | steps (one tool each, owner, arguments, `$ref`s), cross-checks, assumptions, limitations |
+| repair (≤ 2) | Planning agent (model) | the whole plan again, given the validator's errors |
+| run | agents, through the tool service | as for every mission: Guardian per step, acceptance checks, cross-checks |
+| verify | Verification agent (deterministic) | blocks `completed` if a computed result has no independent cross-check |
+| consolidate | Coordinator (model) | an outcome in plain text; every number must appear in the recorded results |
+| remember | memory | one episodic system record: stated values and results that passed their checks |
+
+Validation rules, failure codes (`needs_input`, `understanding_failed`, `plan_invalid`,
+`guardian_refused`, `model_unavailable`) and the reasons are in the ADR. A value the model computed
+instead of reading it from the objective is rejected; nothing is assumed when an input is missing.
+
+Every model call is an agent's call (`agent:planning`, `agent:coordinator`). At autonomy L1 Guardian asks
+the owner first. The workspace shows the request with Approve/Deny, and an approved call runs once with
+its single-use approval.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/planner` | `model_available` and the tools the planner may offer, with owners |
+| POST | `/plan` | `{objective, start=false}` → 202, a planning job |
+| GET | `/plan/{plan_id}` | status (`planning`, `awaiting_approval`, `planned`, `started`, `needs_input`, `failed`), the live trace (each model call: stage, actor, model, latency, tokens, router decision, cost), rejected attempts, notes, error, memories offered, the pending approval |
+| GET | `/model-approvals` | model calls waiting for the owner |
+| POST | `/model-approvals/{approval_id}` | `{approve}`; needs admin actions |
+
+To run with a local model, serve an OpenAI-compatible endpoint on loopback, for example llama.cpp:
+`llama-server -m <model.gguf> --host 127.0.0.1 --port 8088 -c 16384 -np 1 --jinja`. Then start the
+gateway with `openai_compat_base_url=http://127.0.0.1:8088/v1`, `openai_compat_is_local=true`, and the
+model declared in `<data_dir>/models.local.yaml`. `scripts/e2e/chat_stack.py --mode local` does all of
+this for tests.
+
 ## Limits (v0)
 - Without the optional scientific extras, S3 reports `computed` rather than `numerically_verified`. The
   gear mission then ends `completed_with_issues`, by design.
-- Two deterministic templates; no model decomposes objectives, and free-form planning-engine plans are not
-  compiled into missions.
-- Results are not written to memory; there is no synthesis across missions.
+- Template missions (no model configured) use two deterministic templates. Dynamic missions depend on the
+  model's quality: a small local model is slow and often needs repairs or fails validation (measured in
+  [master-wave1-dynamic.md](verification/master-wave1-dynamic.md)).
+- Only verified outcomes of dynamic missions are written to memory, as episodic system records. There is
+  no synthesis across missions beyond offering those records to the next planner.
 - A mission awaiting approval is resumed only by the running gateway; after a restart it stays waiting.
-- No retry or alternative-route recovery.
+- Retry covers transient tool failures only (timeouts, unavailable workers or providers: at most 3 attempts).
+  There is no alternative-route recovery.
 - Checks establish internal consistency under the stated assumptions, not physical validation.

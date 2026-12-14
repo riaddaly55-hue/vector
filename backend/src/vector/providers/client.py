@@ -24,7 +24,9 @@ from vector.providers.types import (
 from vector.providers.usage import UsageSink, build_record
 
 # (actor, provider_id, model) -> None; raises to refuse. Wired to Guardian by the gateway.
-Authorizer = Callable[[str, str, str], None]
+# An authorizer may also accept ``approval_id=``: the id of a user-approved, single-use Guardian
+# approval for exactly this call (it is consumed; a different call cannot use it).
+Authorizer = Callable[..., None]
 
 
 class ModelClient:
@@ -41,10 +43,19 @@ class ModelClient:
         self._authorize = authorize
         self._sink = usage_sink
 
-    def _check(self, actor: str, provider_id: str, request: GenerationRequest) -> None:
+    def _check(
+        self,
+        actor: str,
+        provider_id: str,
+        request: GenerationRequest,
+        approval_id: str | None = None,
+    ) -> None:
         self.registry.get(provider_id)  # NOT_CONFIGURED before asking Guardian
         try:
-            self._authorize(actor, provider_id, request.model)
+            if approval_id is None:
+                self._authorize(actor, provider_id, request.model)
+            else:
+                self._authorize(actor, provider_id, request.model, approval_id=approval_id)
         except ProviderError:
             raise
         except Exception as exc:
@@ -92,8 +103,9 @@ class ModelClient:
         actor: str = "user:owner",
         conversation_id: str | None = None,
         routing_decision_id: str | None = None,
+        approval_id: str | None = None,
     ) -> GenerationResult:
-        self._check(actor, provider_id, request)
+        self._check(actor, provider_id, request, approval_id)
         provider = self.registry.get(provider_id)
         deadline = request.timeout_s or getattr(provider, "timeout_s", 120.0)
         started = time.monotonic()

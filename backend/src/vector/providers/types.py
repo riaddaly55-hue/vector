@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -34,6 +34,10 @@ class GenerationRequest(_Frozen):
     stop_sequences: tuple[str, ...] = Field(default=(), max_length=16)
     # Per-request timeout: the overall deadline for generate(); the idle timeout for streams.
     timeout_s: float | None = Field(default=None, ge=1.0, le=900.0)
+    # Optional JSON Schema the reply must follow. Adapters that support constrained decoding
+    # (OpenAI-compatible ``response_format``, Ollama ``format``) send it; others ignore it.
+    # Callers must still validate the reply: a schema is a request, never a guarantee.
+    response_schema: dict[str, Any] | None = None
 
 
 class TokenUsage(_Frozen):

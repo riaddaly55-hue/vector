@@ -159,6 +159,9 @@ describe("ChatStore", () => {
     expect(store.getState().mission ?? null).toBeNull();
     sock.push({ type: "mission.started", ...ref, mission_id: "msn_1" } as ServerEvent);
     expect(store.getState().mission).toEqual({ missionId: "msn_1", requestId: "req-aaaaaaaa01" });
+    // with a model configured the Core plans first: the workspace follows the planning job
+    sock.push({ type: "mission.planning", ...ref, plan_id: "plan_1" } as ServerEvent);
+    expect(store.getState().mission).toEqual({ missionId: null, planId: "plan_1", requestId: "req-aaaaaaaa01" });
   });
 
   it("authenticates with a subprotocol, streams incrementally and replaces the live copy with stored records", async () => {

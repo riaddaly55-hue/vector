@@ -5,18 +5,25 @@
  * tool, Guardian decision and status; the acceptance checks and the cross-checks between engines; and the
  * generated report. Starting, approving, denying and cancelling are REST calls; Guardian decides every tool
  * call on the backend, so nothing here can run a step by itself. While a mission is active the view polls.
+ *
+ * Dynamic planning (Wave 1): "Plan with the model" asks the Planning agent — a language model reached through
+ * the Model Router — to propose a plan, which the backend validates before storing. The planning job is shown
+ * live: each model call (stage, model, latency, tokens), plans rejected for repair, and Guardian's request
+ * for approval before an agent calls a model.
  */
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ApiError } from "../api/client";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
 import { motion } from "../motion/controller";
-import { ACTIVE, depths, missionsApi } from "./api";
-import type { CheckResult, Mission, MissionBrief, MissionStep } from "./types";
+import { ACTIVE, PLANNING, depths, missionsApi } from "./api";
+import type { CheckResult, Mission, MissionBrief, MissionStep, ModelApproval, PlanJob, PlanTrace } from "./types";
 import "./missions.css";
 
 export interface MissionWorkspaceProps {
   missionId: string | null;
+  /** a planning job to follow (a mission requested in the conversation while a model is configured) */
+  planId?: string | null;
   onClose: () => void;
   onOpenModeling?: (sceneId: string) => void;
   /** poll interval while a mission is active (ms) */
@@ -39,6 +46,48 @@ const fmt = (v: unknown): string => {
   return JSON.stringify(v);
 };
 
+function Calls({ trace, label }: { trace: PlanTrace; label: string }) {
+  if (!trace.calls.length) return null;
+  return (
+    <div className="vx-ms-calls" data-testid="model-calls">
+      <h4>{label}</h4>
+      <ol>
+        {trace.calls.map((c, i) => (
+          <li key={i} data-parsed={String(c.parsed)}>
+            <b>{c.stage}</b> · {c.actor} · <code>{c.provider}/{c.model}</code> · {(c.latency_ms / 1000).toFixed(1)} s ·{" "}
+            {c.input_tokens ?? "?"}→{c.output_tokens ?? "?"} tok{c.cost_usd === 0 ? " · $0 (local)" : ""}
+          </li>
+        ))}
+      </ol>
+      <p className="vx-ms-dim">
+        {(trace.model_latency_ms / 1000).toFixed(1)} s · {trace.input_tokens}→{trace.output_tokens} tok
+      </p>
+    </div>
+  );
+}
+
+function ModelAsk({ ask, busy, onDecide, label }: {
+  ask: ModelApproval; busy: boolean; onDecide: (ok: boolean) => void; label: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="vx-ms-approval" role="alert" data-testid="model-approval">
+      <strong>{label}</strong>
+      <div className="vx-ms-ask">
+        <span>
+          {ask.actor} · <code>{ask.what}</code>
+        </span>
+        <button type="button" className="vx-ms-primary" data-testid="approve-model" disabled={busy} onClick={() => onDecide(true)}>
+          {t("ms.approve")}
+        </button>
+        <button type="button" data-testid="deny-model" disabled={busy} onClick={() => onDecide(false)}>
+          {t("ms.deny")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Checks({ items, label }: { items: CheckResult[]; label: string }) {
   if (!items.length) return null;
   return (
@@ -59,7 +108,7 @@ function Checks({ items, label }: { items: CheckResult[]; label: string }) {
   );
 }
 
-export default function MissionWorkspace({ missionId, onClose, onOpenModeling, pollMs = 600 }: MissionWorkspaceProps) {
+export default function MissionWorkspace({ missionId, planId = null, onClose, onOpenModeling, pollMs = 600 }: MissionWorkspaceProps) {
   const { t, lang } = useI18n();
   const [id, setId] = useState<string | null>(missionId);
   const [mission, setMission] = useState<Mission | null>(null);
@@ -67,9 +116,42 @@ export default function MissionWorkspace({ missionId, onClose, onOpenModeling, p
   const [objective, setObjective] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [job, setJob] = useState<PlanJob | null>(null);
+  const [jobId, setJobId] = useState<string | null>(planId);
+  const [modelReady, setModelReady] = useState(false);
   const st = (s: string) => t(`ms.st.${s}` as MessageKey);
 
   useEffect(() => setId(missionId), [missionId]);
+  useEffect(() => setJobId(planId), [planId]);
+  useEffect(() => {
+    void missionsApi.planner().then((r) => setModelReady(r.model_available), () => setModelReady(false));
+  }, []);
+  // follow a planning job until it settles; a validated plan opens as its mission
+  useEffect(() => {
+    if (!jobId) return;
+    let stop = false;
+    const tick = async () => {
+      try {
+        const j = await missionsApi.planJob(jobId);
+        if (stop) return;
+        setJob(j);
+        if (j.mission_id) setId(j.mission_id);
+        if (!PLANNING.has(j.status)) {
+          stop = true;
+          refreshList();
+        }
+      } catch (e) {
+        setError(explain(e));
+        stop = true;
+      }
+    };
+    void tick();
+    const h = setInterval(() => !stop && void tick(), pollMs);
+    return () => {
+      stop = true;
+      clearInterval(h);
+    };
+  }, [jobId, pollMs]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     motion.emit({ type: "workspace.open", id: "missions" });
     return () => {
@@ -130,6 +212,33 @@ export default function MissionWorkspace({ missionId, onClose, onOpenModeling, p
       setBusy(false);
     }
   };
+  const planWithModel = async () => {
+    const text = objective.trim();
+    if (!text) return;
+    setBusy(true);
+    try {
+      const j = await missionsApi.plan(text, false);
+      setJob(j);
+      setJobId(j.id);
+      setId(null);
+      setError(null);
+    } catch (e) {
+      setError(explain(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const decideModel = async (approvalId: string, ok: boolean) => {
+    setBusy(true);
+    try {
+      await missionsApi.decideModel(approvalId, ok);
+      setError(null);
+    } catch (e) {
+      setError(explain(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const submit = (start: boolean) => (e?: FormEvent) => {
     e?.preventDefault();
     const text = objective.trim();
@@ -179,11 +288,18 @@ export default function MissionWorkspace({ missionId, onClose, onOpenModeling, p
           />
           <div className="vx-ms-row">
             <button type="button" disabled={busy || !objective.trim()} onClick={() => submit(false)()}>{t("ms.compile")}</button>
+            {modelReady && (
+              <button type="button" className="vx-ms-primary" data-testid="mission-plan" disabled={busy || !objective.trim()}
+                onClick={() => void planWithModel()}>
+                {t("ms.plan")}
+              </button>
+            )}
             <button type="submit" className="vx-ms-primary" data-testid="mission-start" disabled={busy || !objective.trim()}>
               {t("ms.start")}
             </button>
           </div>
         </form>
+        {!modelReady && <p className="vx-ms-dim">{t("ms.no_model")}</p>}
         {error && <p className="vx-ms-error" role="alert">{error}</p>}
         <h3>{t("ms.recent")}</h3>
         {recent.length === 0 ? (
@@ -203,9 +319,48 @@ export default function MissionWorkspace({ missionId, onClose, onOpenModeling, p
       </aside>
 
       <main className="vx-ms-main">
+        {job && (!mission || PLANNING.has(job.status) || job.mission_id !== mission.id) && (
+          <div className="vx-ms-planning" data-testid="mission-planning" data-status={job.status}>
+            <h3>
+              {t("ms.planning")} <span className="vx-ms-pill" data-status={job.status}>{t(`ms.plan.${job.status}` as MessageKey)}</span>
+            </h3>
+            <p className="vx-ms-objective">“{job.objective}”</p>
+            <p className="vx-ms-dim">{t("ms.planning_note")}</p>
+            {job.approval && (
+              <ModelAsk ask={job.approval} busy={busy} label={t("ms.model_ask")}
+                onDecide={(ok) => void decideModel(job.approval!.approval_id, ok)} />
+            )}
+            {job.error && (
+              <p className="vx-ms-err" role="alert" data-testid="planning-error">
+                {job.error.question || job.error.message}
+                {job.error.missing?.length ? ` (${job.error.missing.join(", ")})` : ""}
+              </p>
+            )}
+            {job.error?.errors?.length ? (
+              <ul className="vx-ms-list">{job.error.errors.map((e) => <li key={e}>{e}</li>)}</ul>
+            ) : null}
+            <Calls trace={job.trace} label={t("ms.model_calls")} />
+            {job.trace.rejected_attempts.length > 0 && (
+              <details className="vx-ms-rejected">
+                <summary>{t("ms.rejected")} ({job.trace.rejected_attempts.length})</summary>
+                <ol>
+                  {job.trace.rejected_attempts.map((errs, i) => (
+                    <li key={i}><ul className="vx-ms-list">{errs.map((e) => <li key={e}>{e}</li>)}</ul></li>
+                  ))}
+                </ol>
+              </details>
+            )}
+          </div>
+        )}
         {mission ? (
           <>
-            <p className="vx-ms-objective">“{mission.objective}”</p>
+            <p className="vx-ms-objective">
+              “{mission.objective}”{mission.origin === "dynamic" && <span className="vx-ms-pill" data-status="dynamic"> {t("ms.dynamic")}</span>}
+            </p>
+            {mission.outcome?.pending_approval && (
+              <ModelAsk ask={mission.outcome.pending_approval} busy={busy} label={t("ms.model_ask")}
+                onDecide={(ok) => void decideModel(mission.outcome!.pending_approval!.approval_id, ok)} />
+            )}
             {waiting.length > 0 && (
               <div className="vx-ms-approval" role="alert" data-testid="mission-approval">
                 <strong>{t("ms.approval")}</strong>
@@ -271,6 +426,21 @@ export default function MissionWorkspace({ missionId, onClose, onOpenModeling, p
             {v.statement && (
               <p className="vx-ms-statement" data-achieved={String(!!v.objective_achieved)}>{v.statement}</p>
             )}
+            {mission.outcome?.text && (
+              <div className="vx-ms-outcome" data-testid="mission-outcome" data-grounded={String(!!mission.outcome.grounded)}>
+                <h4>{t("ms.outcome")}</h4>
+                <p>{mission.outcome.text}</p>
+                <p className="vx-ms-dim">
+                  {mission.outcome.by} · <code>{mission.outcome.provider}/{mission.outcome.model}</code> ·{" "}
+                  {mission.outcome.grounded
+                    ? t("ms.grounded")
+                    : `${t("ms.ungrounded")} ${(mission.outcome.ungrounded_numbers ?? []).join(", ")}`}
+                </p>
+                {mission.outcome.memory?.length ? (
+                  <p className="vx-ms-dim">{t("ms.kept")}: {mission.outcome.memory.join(", ")}</p>
+                ) : null}
+              </div>
+            )}
             <Checks label={t("ms.cross")} items={mission.cross_check_results} />
             <Checks label={t("ms.checks")} items={mission.steps.flatMap((s) => s.check_results.map((c) => ({ ...c, id: `${s.id}.${c.id}` })))} />
             {sceneId && onOpenModeling && (
@@ -278,6 +448,27 @@ export default function MissionWorkspace({ missionId, onClose, onOpenModeling, p
                 {t("ms.open_scene")}
               </button>
             )}
+            {mission.values && mission.values.length > 0 && (
+              <>
+                <h4>{t("ms.values")}</h4>
+                <ul className="vx-ms-list" data-testid="mission-values">
+                  {mission.values.map((x) => (
+                    <li key={x.name}>
+                      {x.name} = {fmt(x.value)} {x.unit} <span className="vx-ms-vs">({x.source})</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {mission.memory_used && mission.memory_used.length > 0 && (
+              <>
+                <h4>{t("ms.memory")}</h4>
+                <ul className="vx-ms-list" data-testid="mission-memory">
+                  {mission.memory_used.map((x) => <li key={x.id}>{x.text}</li>)}
+                </ul>
+              </>
+            )}
+            {mission.planning && <Calls trace={mission.planning} label={t("ms.model_calls")} />}
             {mission.assumptions.length > 0 && (
               <>
                 <h4>{t("ms.assumptions")}</h4>

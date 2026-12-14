@@ -124,6 +124,7 @@ class Step(_M):
     approval_id: str | None = None
     decision: Decision = Field(default_factory=Decision)
     resolved_arguments_digest: str | None = None
+    attempts: int = 0  # tool submissions made (retries of transient failures included)
     summary: str = ""
     artifacts: dict[str, str] = Field(default_factory=dict)  # ids the step created (scene_id...)
     check_results: list[CheckResult] = Field(default_factory=list)
@@ -145,6 +146,17 @@ class Mission(_M):
     steps: list[Step] = Field(min_length=1, max_length=MAX_STEPS)
     cross_checks: list[CrossCheck] = Field(default_factory=list, max_length=20)
     created_by: str = "user:owner"
+    # "template": compiled by a deterministic template; "dynamic": planned by a model through the
+    # Router and validated before it may run (dynamic.py)
+    origin: Literal["template", "dynamic"] = "template"
+    # every user value the plan uses, each with the source text it was read from
+    values: list[dict[str, Any]] = Field(default_factory=list, max_length=60)
+    # how the plan was made: model calls (provider, model, latency, tokens), attempts, errors
+    planning: dict[str, Any] = Field(default_factory=dict)
+    # memories offered to the planner (id, text, why); values may cite them as their source
+    memory_used: list[dict[str, Any]] = Field(default_factory=list, max_length=12)
+    # the Coordinator's consolidated outcome and its grounding check
+    outcome: dict[str, Any] = Field(default_factory=dict)
     status: MissionStatus = "draft"
     cross_check_results: list[CheckResult] = Field(default_factory=list)
     verification: dict[str, Any] = Field(default_factory=dict)
@@ -175,6 +187,8 @@ class Mission(_M):
             ],
             "cross_checks": [c.model_dump(mode="json") for c in self.cross_checks],
         }
+        if self.values:  # dynamic missions also bind the values and where each came from
+            body["values"] = self.values
         raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(raw.encode()).hexdigest()
 

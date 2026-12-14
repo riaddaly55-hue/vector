@@ -1,0 +1,543 @@
+"""Dynamic mission planning (isolated tests: the language model is a scripted fake).
+
+The real-model demonstration runs against a local model through the Router (see
+docs/verification/master-wave1-dynamic.md); these tests pin the validation rules that make a
+model's plan safe to run: provenance of every number, tool/owner/argument checks, the repair
+loop, asking instead of assuming, independent cross-checks and grounded consolidation.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from tests.test_missions import Agents, FakeTools, _gear_outputs
+from vector.missions import MissionEngine, MissionError
+from vector.missions.dynamic import (
+    ModelReply,
+    Planner,
+    PlanTrace,
+    build_cards,
+    check_values,
+    consolidate,
+    grounding,
+    numbers_in,
+    split_missing,
+)
+from vector.missions.report import independence_issues
+
+NOW = datetime(2026, 12, 14, tzinfo=UTC)
+OBJECTIVE = (
+    "Design a two-gear reduction: driver with 20 teeth, driven gear with 50 teeth, module 2 mm, "
+    "driver at 1500 rpm. Build the 3D assembly, simulate the kinematics, and independently "
+    "check the output speed and centre distance."
+)
+GEAR_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "request": {
+            "type": "object",
+            "properties": {
+                "teeth": {"type": "array", "items": {"type": "integer"}},
+                "module_mm": {"type": "number"},
+                "driver_rpm": {"type": "number"},
+            },
+            "required": ["teeth", "module_mm"],
+        }
+    },
+    "required": ["request"],
+}
+TOOLS = [
+    ("reality.create", "Create a gear scene.", GEAR_SCHEMA, {}),
+    (
+        "reality.simulate",
+        "Run a solver on a scene.",
+        {"type": "object", "properties": {"scene_id": {"type": "string"}}},
+        {},
+    ),
+    (
+        "science.evaluate_model",
+        "Evaluate named definitions.",
+        {"type": "object", "properties": {"definitions": {"type": "array"}}},
+        {},
+    ),
+    ("web.search_scholarly", "Search literature.", {"type": "object"}, {}),
+    ("secret.tool", "No agent may run this.", {"type": "object"}, {}),
+]
+AGENT_TOOLS = {
+    "engineering": ["reality.simulate"],
+    "mathematics": ["science.evaluate_model"],
+    "research": ["web.search_scholarly"],
+}
+UNDERSTANDING = {
+    "summary": "a two-gear reduction, built, simulated and checked",
+    "domains": ["reality", "science"],
+    "values": [
+        {"name": "driver_teeth", "value": 20, "unit": "", "source": "objective"},
+        {"name": "driven_teeth", "value": "50", "unit": "", "source": "objective"},
+        {"name": "module", "value": "2 mm", "unit": "mm", "source": "objective"},
+        {"name": "driver_rpm", "value": 1500, "unit": "rpm", "source": "objective"},
+    ],
+    "to_compute": ["output speed", "centre distance"],
+    "missing": [],
+    "constraints": [],
+    "deliverables": ["3D assembly", "kinematic simulation", "independent check"],
+}
+DEFS = [
+    {"name": "n_out", "expression": "-n1*z1/z2"},
+    {"name": "a_1_2", "expression": "m*(z1+z2)/2"},
+]
+PLAN: dict[str, Any] = {
+    "title": "Two-gear reduction",
+    "steps": [
+        {"id": "S1", "title": "Build the assembly", "owner": "user", "tool_id": "reality.create",
+         "arguments": {"request": {"teeth": [20, 50], "module_mm": 2, "driver_rpm": 1500}},
+         "depends_on": []},
+        {"id": "S2", "title": "Simulate", "owner": "engineering", "tool_id": "reality.simulate",
+         "arguments": {"scene_id": {"$ref": "S1.scene_id"}, "steps": 50}, "depends_on": ["S1"]},
+        {"id": "S3", "title": "Independent calculation", "owner": "mathematics",
+         "tool_id": "science.evaluate_model",
+         "arguments": {"definitions": DEFS, "cases": [{"id": "c1", "values": {
+             "z1": 20, "z2": 50, "m": 2, "n1": 1500}}]}, "depends_on": []},
+    ],
+    "cross_checks": [
+        {"id": "speed", "description": "output speed", "left": "S2.data.outputs.joint_speeds_rpm."
+         "j_shaft_2", "right": "S3.result.cases.0.values.n_out"},
+        {"id": "centre", "description": "centre distance", "scale": 1000,
+         "left": "S1.data.analyses.0.centre_distance_m", "right": "S3.result.cases.0.values.a_1_2"},
+    ],
+    "assumptions": ["rigid gears"],
+    "limitations": ["no load analysis"],
+}  # fmt: skip
+
+
+class ScriptedModel:
+    """Returns the scripted replies in order and records every prompt (an isolated fake)."""
+
+    def __init__(self, *replies: Any) -> None:
+        self.replies = [r if isinstance(r, str) else json.dumps(r) for r in replies]
+        self.prompts: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def complete(
+        self, *, actor: str, system: str, prompt: str, schema: dict[str, Any], max_tokens: int
+    ) -> ModelReply:
+        self.prompts.append((actor, prompt, schema))
+        return ModelReply(
+            text=self.replies.pop(0), provider="fake", model="scripted", latency_ms=10.0,
+            input_tokens=100, output_tokens=50, cost_usd=0.0,
+        )  # fmt: skip
+
+
+class Checker:
+    def check_args(self, tool_id: str, arguments: dict[str, Any]) -> list[str]:
+        if tool_id == "reality.create" and "teeth" not in arguments.get("request", {}):
+            return ["request.teeth: field required"]
+        return []
+
+
+def _planner(model: ScriptedModel, tools: FakeTools | None = None) -> Planner:
+    cards = build_cards(TOOLS, AGENT_TOOLS)
+    return Planner(model, tools or FakeTools(_gear_outputs()), Agents(), cards, checker=Checker())
+
+
+def _plan(model: ScriptedModel, **kw: Any) -> Any:
+    return asyncio.run(_planner(model).plan(OBJECTIVE, now=NOW, **kw))
+
+
+def _with(**changes: Any) -> dict[str, Any]:
+    return {**json.loads(json.dumps(PLAN)), **changes}
+
+
+def _step(i: int, **changes: Any) -> dict[str, Any]:
+    p = json.loads(json.dumps(PLAN))
+    p["steps"][i].update(changes)
+    return p
+
+
+# ---- cards and provenance ------------------------------------------------------------------
+
+
+def test_cards_offer_only_tools_some_agent_may_run_and_mark_user_only_tools() -> None:
+    cards = {c.id: c for c in build_cards(TOOLS, AGENT_TOOLS)}
+    assert "secret.tool" not in cards
+    assert cards["reality.create"].user_only and cards["reality.create"].owners == ()
+    assert cards["science.evaluate_model"].owners == ("mathematics",)
+    text = cards["reality.create"].render()
+    assert "teeth: integer[]" in text and "centre_distance_m" in text and "METRES" in text
+
+
+def test_every_stated_value_must_appear_in_its_source() -> None:
+    mem = {"m1": "the previous train used module 3 mm"}
+    values = [
+        {"name": "z1", "value": "20", "unit": "", "source": "objective"},
+        {"name": "m", "value": "2 mm", "unit": "mm", "source": "objective"},
+        {"name": "ratio", "value": 2.5, "unit": "", "source": "objective"},  # computed: rejected
+        {"name": "m_old", "value": 3, "unit": "mm", "source": "memory:m1"},
+        {"name": "x", "value": 9, "unit": "", "source": "memory:nope"},
+        {"name": "z1", "value": 20, "unit": "", "source": "objective"},  # duplicate
+    ]
+    ok, errors = check_values(values, OBJECTIVE, mem)
+    assert [(v["name"], v["value"]) for v in ok] == [("z1", 20), ("m", 2), ("m_old", 3)]
+    assert len(errors) == 3 and "ratio" in errors[0] and "unknown source" in errors[1]
+
+
+def test_numbers_are_read_in_arabic_digits_too() -> None:
+    assert numbers_in("ترس ٢٠ سنًا و٥٠ سنًا، الوحدة ٢٫٥") == [20.0, 50.0, 2.5]
+
+
+def test_requested_outputs_are_not_treated_as_missing_inputs() -> None:
+    missing, moved = split_missing(
+        {
+            "to_compute": ["output speed", "center distance"],
+            "missing": [
+                {"name": "centre_distance", "question": "?"},
+                {"name": "gear material", "question": "Which material?"},
+            ],
+        }
+    )
+    assert moved == ["centre_distance"] and [m["name"] for m in missing] == ["gear material"]
+
+
+# ---- planning --------------------------------------------------------------------------------
+
+
+def test_a_valid_model_plan_becomes_a_validated_dynamic_mission() -> None:
+    model = ScriptedModel(UNDERSTANDING, PLAN)
+    mem = [{"id": "m1", "text": "earlier: a 20/50 train", "why": "keyword"}]
+    m = _plan(model, memories=mem)
+    assert m.origin == "dynamic" and m.template == "dynamic"
+    assert [(s.id, s.owner, s.tool_id) for s in m.steps] == [
+        ("S1", "user", "reality.create"),
+        ("S2", "engineering", "reality.simulate"),
+        ("S3", "mathematics", "science.evaluate_model"),
+    ]
+    assert m.steps[1].depends_on == ["S1"] and m.steps[0].checks  # contract checks attached
+    assert {c.id for c in m.cross_checks} == {"speed", "centre"}
+    assert m.cross_checks[1].scale == 1000
+    assert [v["value"] for v in m.values] == [20, 50, 2, 1500]
+    assert m.memory_used[0]["id"] == "m1"
+    p = m.planning
+    assert [c["stage"] for c in p["calls"]] == ["understand", "plan"]
+    assert p["input_tokens"] == 200 and p["cost_usd"] == 0 and p["rejected_attempts"] == []
+    assert all(a == "agent:planning" for a, _, _ in model.prompts)
+    assert "memory:m1" in model.prompts[0][1]  # memories are offered to the model
+    assert "language model" in " ".join(m.limitations)
+
+
+def test_a_number_the_model_computed_is_rejected_and_repaired() -> None:
+    bad = _step(2, arguments={"definitions": DEFS, "cases": [{"id": "c1", "values": {
+        "z1": 20, "z2": 50, "m": 2, "n1": 1500, "ratio": 2.5}}]})  # fmt: skip
+    model = ScriptedModel(UNDERSTANDING, bad, PLAN)
+    m = _plan(model)
+    rej = m.planning["rejected_attempts"]
+    assert len(rej) == 1 and "ratio = 2.5 is not a stated value" in rej[0][0]
+    assert "Fix ALL of these errors" in model.prompts[2][1]
+    assert len(m.steps) == 3
+
+
+@pytest.mark.parametrize(
+    ("plan", "needle"),
+    [
+        (_step(0, owner="engineering"), "user-only"),
+        (_step(1, owner="research"), "may not run reality.simulate"),
+        (_step(1, tool_id="secret.tool"), "not one of the listed tools"),
+        (_step(1, id="S7"), "id must be S2"),
+        (_step(0, arguments={"request": {"module_mm": 2}}), "request.teeth: field required"),
+        (_with(cross_checks=[{"id": "x", "left": "S9.a", "right": "S3.b"}]), "must be '<step id>"),
+        (_with(cross_checks=[{"id": "x", "left": "S1.a", "right": "S3.b", "scale": 0}]),
+         "non-zero"),
+        (_with(steps=[]), "no steps"),
+    ],
+)  # fmt: skip
+def test_invalid_plans_are_rejected_until_the_repair_limit(plan: Any, needle: str) -> None:
+    model = ScriptedModel(UNDERSTANDING, plan, plan, plan)
+    with pytest.raises(MissionError) as exc:
+        _plan(model)
+    assert exc.value.code == "plan_invalid"
+    assert any(needle in e for e in exc.value.detail["errors"]), exc.value.detail["errors"]
+    assert len(exc.value.detail["planning"]["calls"]) == 4  # understand + 3 plan attempts
+
+
+def test_missing_inputs_are_asked_for_and_nothing_is_planned() -> None:
+    und = {**UNDERSTANDING, "missing": [{"name": "material", "question": "Which material?"}]}
+    model = ScriptedModel(und)
+    with pytest.raises(MissionError) as exc:
+        _plan(model)
+    assert exc.value.code == "needs_input" and exc.value.detail["missing"] == ["material"]
+    assert exc.value.detail["question"] == "Which material?"
+    assert len(model.prompts) == 1
+
+
+def test_an_unreadable_or_unfaithful_understanding_fails_honestly() -> None:
+    lying = {**UNDERSTANDING, "values": [{"name": "r", "value": 2.5, "unit": "",
+                                          "source": "objective"}]}  # fmt: skip
+    model = ScriptedModel("not json", lying, lying)
+    with pytest.raises(MissionError) as exc:
+        _plan(model)
+    assert exc.value.code == "understanding_failed"
+    rej = exc.value.detail["planning"]["rejected_attempts"]
+    assert rej[0] == ["the reply was not valid JSON"] and "2.5" in rej[1][0]
+
+
+def test_tool_selection_narrows_large_catalogues() -> None:
+    many = TOOLS + [(f"science.t{i}", f"tool {i}", {"type": "object"}, {}) for i in range(9)]
+    agents = {**AGENT_TOOLS, "scientific": [f"science.t{i}" for i in range(9)]}
+    cards = build_cards(many, agents)
+    model = ScriptedModel(
+        UNDERSTANDING, {"tools": ["reality.create", "reality.simulate", "nope"]}, PLAN
+    )
+    planner = Planner(model, FakeTools(_gear_outputs()), Agents(), cards, checker=Checker())
+    m = asyncio.run(planner.plan(OBJECTIVE, now=NOW))
+    assert [c["stage"] for c in m.planning["calls"]] == ["understand", "select_tools", "plan"]
+    assert m.planning["tools_offered"] == [
+        "reality.create", "reality.simulate", "science.evaluate_model",
+    ]  # fmt: skip
+    plan_prompt = model.prompts[2][1]
+    assert "science.t3" not in plan_prompt and "reality.simulate" in plan_prompt
+
+
+def test_trace_is_shared_live_with_the_caller() -> None:
+    trace = PlanTrace()
+    _plan(ScriptedModel(UNDERSTANDING, PLAN), trace=trace)
+    assert [c["stage"] for c in trace.calls] == ["understand", "plan"]
+
+
+# ---- execution, independence, consolidation -------------------------------------------------
+
+
+def _run_mission(plan: dict[str, Any], speed: float = -600.0) -> Any:
+    tools = FakeTools(_gear_outputs(speed))
+    m = asyncio.run(_planner(ScriptedModel(UNDERSTANDING, plan), tools).plan(OBJECTIVE, now=NOW))
+    eng = MissionEngine(tools, Agents(), lambda *_: None, clock=lambda: NOW)
+    asyncio.run(eng.start(m))
+    return m, tools
+
+
+def test_a_dynamic_mission_runs_as_the_planned_agents_and_cross_checks() -> None:
+    m, tools = _run_mission(PLAN)
+    assert {(c[0], c[2]) for c in tools.calls} == {
+        ("reality.create", "user:owner"),
+        ("science.evaluate_model", "agent:mathematics"),
+        ("reality.simulate", "agent:engineering"),
+    }
+    assert tools.calls[[c[0] for c in tools.calls].index("reality.simulate")][1]["scene_id"] == (
+        "scene-1"
+    )
+    assert {c.id: c.status for c in m.cross_check_results} == {
+        "speed": "passed",
+        "centre": "passed",
+    }
+    assert m.status == "completed", m.verification["issues"]
+    assert m.verification["verified_by"].startswith("agent:verification")
+    assert "language model" in m.report and "qwen" not in m.report.lower()
+
+
+def test_a_solver_disagreement_is_reported_not_hidden() -> None:
+    m, _ = _run_mission(PLAN, speed=-610.0)
+    assert {c.id: c.status for c in m.cross_check_results}["speed"] == "failed"
+    assert m.status == "completed_with_issues"
+
+
+def test_an_unchecked_computed_result_blocks_completion() -> None:
+    m, _ = _run_mission(_with(cross_checks=PLAN["cross_checks"][:1]))  # centre never checked
+    assert m.status == "completed_with_issues"
+    assert any("S1" in i and "independent" in i for i in independence_issues(m))
+
+
+def test_coordinator_outcome_is_grounded_in_recorded_results() -> None:
+    m, _ = _run_mission(PLAN)
+    good = ScriptedModel({"summary": "The output shaft turns at -600 rpm; centre distance 70."})
+    out = asyncio.run(consolidate(m, good))
+    assert out["grounded"] and out["by"] == "agent:coordinator"
+    assert good.prompts[0][0] == "agent:coordinator"
+    bad = ScriptedModel({"summary": "The output turns at 612 rpm and efficiency is 98%."})
+    out = asyncio.run(consolidate(m, bad))
+    assert not out["grounded"] and out["ungrounded_numbers"] == ["612", "98"]
+    assert grounding("ratio 0.4", "ratio 0.4000001") == []
+
+
+# ---- platform: Router port, Guardian approval of model calls, memory, coordinator -----------
+
+
+class FakeRouter:
+    """Stands in for the Model Router in an isolated test. Like the real gateway, every call
+    is decided by Guardian as the calling agent: at autonomy L1 the first call asks, and an
+    approved call consumes its single-use approval."""
+
+    def __init__(self, ctx: Any, replies: list[Any]) -> None:
+        self.ctx = ctx
+        self.replies = [r if isinstance(r, str) else json.dumps(r) for r in replies]
+        self.actors: list[str] = []
+
+    def candidates(self) -> list[Any]:
+        from types import SimpleNamespace
+
+        return [SimpleNamespace(key="fake/scripted", local=True)]
+
+    def evaluate(self, request: Any) -> Any:
+        from types import SimpleNamespace
+
+        return SimpleNamespace(selected=self.candidates()[0])
+
+    async def generate(self, request: Any, messages: Any, **kw: Any) -> Any:
+        from types import SimpleNamespace
+
+        from vector.api.app import guardian_authorizer
+        from vector.providers.errors import ErrorKind, ProviderError
+
+        actor, aid = kw["actor"], kw.get("approval_id")
+        self.actors.append(actor)
+        try:
+            if aid is None:
+                guardian_authorizer(self.ctx.guardian)(actor, "fake", "scripted")
+            else:
+                guardian_authorizer(self.ctx.guardian)(actor, "fake", "scripted", approval_id=aid)
+        except Exception as exc:
+            raise ProviderError(ErrorKind.FORBIDDEN, str(exc), provider="fake") from exc
+        assert kw["response_schema"]["type"] == "object"  # constrained decoding requested
+        usage = SimpleNamespace(input_tokens=120, output_tokens=60)
+        result = SimpleNamespace(text=self.replies.pop(0), usage=usage)
+        return SimpleNamespace(result=result, provider="fake", model="scripted", decision_id="d1")
+
+
+def _follow(client: Any, auth: dict[str, str], pid: str) -> tuple[dict[str, Any], list[str]]:
+    import time
+
+    approved: list[str] = []
+    for _ in range(600):
+        job = client.get(f"/api/v1/missions/plan/{pid}", headers=auth).json()
+        a = job.get("approval")
+        if job["status"] == "awaiting_approval" and a and a["approval_id"] not in approved:
+            pending = client.get("/api/v1/missions/model-approvals", headers=auth).json()
+            assert pending["items"][0]["actor"] == a["actor"]
+            r = client.post(f"/api/v1/missions/model-approvals/{a['approval_id']}",
+                            headers=auth, json={"approve": True})  # fmt: skip
+            assert r.status_code == 200, r.text
+            approved.append(a["approval_id"])
+        elif job["status"] not in ("planning", "awaiting_approval"):
+            return dict(job), approved
+        time.sleep(0.02)
+    raise AssertionError(f"planning stuck: {job['status']}")
+
+
+def test_dynamic_mission_through_the_platform(client: Any, auth: dict[str, str], ctx: Any) -> None:
+    from tests.test_missions import _wait
+
+    summary = {"summary": "The driven shaft turns at -600 rpm and the centre distance is 70 mm."}
+    pick = {"tools": ["reality.create", "reality.simulate", "science.evaluate_model"]}
+    router = FakeRouter(ctx, [UNDERSTANDING, pick, PLAN, summary])
+    ctx.router = router
+    r = client.post("/api/v1/missions/plan", headers=auth, json={"objective": OBJECTIVE})
+    assert r.status_code == 202, r.text
+    job, approved = _follow(client, auth, r.json()["id"])
+    assert job["status"] == "planned", job["error"]
+    # every model call was decided by Guardian as the planning agent and approved by the user
+    assert len(approved) == 3 and router.actors.count("agent:planning") == 6
+    assert [c["stage"] for c in job["trace"]["calls"]] == ["understand", "select_tools", "plan"]
+    mid = job["mission_id"]
+    m = client.get(f"/api/v1/missions/{mid}", headers=auth).json()
+    assert m["origin"] == "dynamic" and m["status"] == "draft" and len(m["steps"]) >= 3
+    plans = [e for e in ctx.guardian.audit.recent(400) if e.action == "mission.plan"]
+    assert plans and plans[0].outcome == "ok" and plans[0].actor == "agent:planning"
+
+    assert client.post(f"/api/v1/missions/{mid}/start", headers=auth).status_code == 202
+    import time
+
+    for _ in range(600):  # the coordinator's model call also waits for the user's approval
+        items = client.get("/api/v1/missions/model-approvals", headers=auth).json()["items"]
+        if items:
+            assert items[0]["actor"] == "agent:coordinator"
+            client.post(f"/api/v1/missions/model-approvals/{items[0]['approval_id']}",
+                        headers=auth, json={"approve": True})  # fmt: skip
+            break
+        time.sleep(0.02)
+    m = _wait(client, auth, mid, {"completed", "completed_with_issues", "failed"})
+    assert m["status"] in ("completed", "completed_with_issues"), m["verification"]
+    assert m["outcome"]["by"] == "agent:coordinator" and m["outcome"]["grounded"] is True
+    assert "Coordinator's outcome" in m["report"], m["report"][-900:]
+    assert "Planning agent" in m["report"]
+    # the verified outcome is kept as project knowledge, with the mission id in provenance
+    assert m["outcome"]["memory"]
+    mem = ctx.core.memory.for_context(
+        "two-gear reduction driver teeth", project_id=None, conversation_id=None
+    )
+    rec = next(x for x in mem if x.kind == "task_outcome" and "Mission" in x.content)
+    assert rec.epistemic == "system_record" and "driver_teeth = 20" in rec.content
+    assert rec.id in m["outcome"]["memory"]
+
+
+def test_a_denied_model_call_fails_planning_honestly(
+    client: Any, auth: dict[str, str], ctx: Any
+) -> None:
+    ctx.router = FakeRouter(ctx, [UNDERSTANDING])
+    pid = client.post("/api/v1/missions/plan", headers=auth, json={"objective": OBJECTIVE}).json()[
+        "id"
+    ]
+    import time
+
+    for _ in range(300):
+        job = client.get(f"/api/v1/missions/plan/{pid}", headers=auth).json()
+        if job["status"] == "awaiting_approval":
+            aid = job["approval"]["approval_id"]
+            r = client.post(f"/api/v1/missions/model-approvals/{aid}", headers=auth,
+                            json={"approve": False})  # fmt: skip
+            assert r.status_code == 200
+            break
+        time.sleep(0.02)
+    for _ in range(300):
+        job = client.get(f"/api/v1/missions/plan/{pid}", headers=auth).json()
+        if job["status"] not in ("planning", "awaiting_approval"):
+            break
+        time.sleep(0.02)
+    assert job["status"] == "failed" and job["error"]["code"] == "guardian_refused"
+    assert job["mission_id"] is None
+    r = client.post("/api/v1/missions/model-approvals/nope", headers=auth, json={"approve": True})
+    assert r.status_code == 404
+
+
+def test_planning_needs_a_model(client: Any, auth: dict[str, str], ctx: Any) -> None:
+    class NoModels:
+        def candidates(self) -> list[Any]:
+            return []
+
+        def evaluate(self, request: Any) -> Any:
+            from types import SimpleNamespace
+
+            return SimpleNamespace(selected=None)
+
+    ctx.router = NoModels()
+    r = client.post("/api/v1/missions/plan", headers=auth, json={"objective": OBJECTIVE})
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "model_unavailable"
+    assert client.get("/api/v1/missions/planner", headers=auth).json()["model_available"] is False
+
+
+def test_core_plans_a_requested_mission_when_a_model_is_configured(ctx: Any) -> None:
+    from vector.api.missions import service
+    from vector.core.lifecycle import TaskState
+    from vector.core.orchestrator import ChatCommand
+
+    ctx.router = FakeRouter(ctx, [UNDERSTANDING])
+    events: list[dict[str, Any]] = []
+
+    async def sink(e: dict[str, Any]) -> None:
+        events.append(e)
+
+    async def go() -> Any:
+        out = await ctx.core.handle(
+            ChatCommand(request_id="req-dyn-1", content="mission: " + OBJECTIVE), sink
+        )
+        planning = next(e for e in events if e["type"] == "mission.planning")
+        job = service(ctx).plan_job(planning["plan_id"])
+        for t in list(service(ctx)._plan_tasks.values()):
+            t.cancel()  # the model call waits for the user's approval; nothing more to see here
+        return out, job
+
+    out, job = asyncio.run(go())
+    assert out.state is TaskState.COMPLETED
+    assert "Planning agent" in out.text and "Nothing has run yet" in out.text
+    assert job["objective"] == OBJECTIVE and job["mission_id"] is None
+    assert not any(e["type"] == "mission.started" for e in events)

@@ -1,6 +1,6 @@
 /** Mission Engine REST calls. Every step runs through the tool service and Guardian on the backend. */
 import { api } from "../api/client";
-import type { Mission, MissionBrief } from "./types";
+import type { Mission, MissionBrief, ModelApproval, PlanJob } from "./types";
 
 const BASE = "/missions";
 const id = (m: string) => encodeURIComponent(m);
@@ -13,7 +13,16 @@ export const missionsApi = {
   decide: (m: string, approve: string[], deny: string[]) =>
     api.post<Mission>(`${BASE}/${id(m)}/approvals`, { approve, deny }),
   cancel: (m: string) => api.post<Mission>(`${BASE}/${id(m)}/cancel`, {}),
+  /** dynamic planning: a language model proposes the plan; the backend validates it before storing it */
+  planner: () => api.get<{ model_available: boolean }>(`${BASE}/planner`),
+  plan: (objective: string, start: boolean) => api.post<PlanJob>(`${BASE}/plan`, { objective, start }),
+  planJob: (p: string) => api.get<PlanJob>(`${BASE}/plan/${id(p)}`),
+  modelApprovals: () => api.get<{ items: ModelApproval[] }>(`${BASE}/model-approvals`),
+  decideModel: (approvalId: string, approve: boolean) =>
+    api.post<ModelApproval>(`${BASE}/model-approvals/${id(approvalId)}`, { approve }),
 };
+
+export const PLANNING: ReadonlySet<string> = new Set(["planning", "awaiting_approval"]);
 
 /** Dependency depth of every step: the column it is drawn in. */
 export function depths(steps: { id: string; depends_on: string[] }[]): Record<string, number> {

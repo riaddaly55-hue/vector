@@ -113,7 +113,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   // the spatial intelligence workspace (camera perception, Day 5); the camera itself starts only from its button
   const [spatial, setSpatial] = useState(false);
   // the missions workspace (Mission Engine v0): closed (null) or open, optionally on one mission
-  const [missions, setMissions] = useState<{ missionId: string | null } | null>(null);
+  const [missions, setMissions] = useState<{ missionId: string | null; planId?: string | null } | null>(null);
   const cameraView = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [accent, setAccentState] = useState(storedAccent);
   const [coreTier, setCoreTierState] = useState<CoreTierSetting>(storedCoreTier);
@@ -137,7 +137,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   useEffect(() => {
     if (!chatMission) return;
     setDrawer(null); // the workspace shows the mission; the Core's reply stays in the conversation
-    setMissions({ missionId: chatMission.missionId });
+    setMissions({ missionId: chatMission.missionId, planId: chatMission.planId ?? null });
   }, [chatMission]);
   // the Core asked to look: open the workspace so the user can answer (it shows the request; no camera starts)
   const perceptionAsk = useSyncExternalStore(chat.subscribe, () => chat.getState().perceptionRequest ?? null);
@@ -435,6 +435,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
           <Suspense fallback={<p className="vx-sr" role="status">{t("ms.loading")}</p>}>
             <MissionWorkspace
               missionId={missions.missionId}
+              planId={missions.planId ?? null}
               onClose={() => setMissions(null)}
               onOpenModeling={(sceneId) => {
                 setMissions(null);

@@ -72,6 +72,11 @@ class OpenAICompatibleProvider(HTTPProvider):
         }
         if request.stop_sequences:
             body["stop"] = list(request.stop_sequences)
+        if request.response_schema is not None:
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "reply", "strict": True, "schema": request.response_schema},
+            }
         if stream:
             body["stream"] = True
             if self.stream_usage:

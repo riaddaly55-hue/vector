@@ -155,18 +155,22 @@ class ResolveBody(BaseModel):
 def guardian_authorizer(guardian: Guardian) -> Authorizer:
     """Every model call is an R2 action (data leaves the machine) decided by Guardian."""
 
-    def authorize(actor: str, provider_id: str, model: str) -> None:
+    def authorize(
+        actor: str, provider_id: str, model: str, *, approval_id: str | None = None
+    ) -> None:
         kind, _, actor_id = actor.partition(":")
-        decision = guardian.authorize(
-            Actor(ActorKind(kind), actor_id or "unknown"),
-            ActionRequest(
-                tool=f"model:{provider_id}"[:128],
-                capabilities=(
-                    CapabilityRequest(name="model.invoke", scope=f"{provider_id}/{model}"),
-                ),
-                summary=f"invoke {provider_id}/{model}"[:500],
-            ),
+        who = Actor(ActorKind(kind), actor_id or "unknown")
+        request = ActionRequest(
+            tool=f"model:{provider_id}"[:128],
+            capabilities=(CapabilityRequest(name="model.invoke", scope=f"{provider_id}/{model}"),),
+            summary=f"invoke {provider_id}/{model}"[:500],
         )
+        if approval_id is not None:
+            # consumes the user's single-use approval for exactly this actor and request;
+            # raises PermissionDenied if it is not approved, already used, or for another call
+            guardian.permit(who, request, approval_id=approval_id)
+            return
+        decision = guardian.authorize(who, request)
         if not decision.allowed:
             suffix = f" (approval {decision.approval_id})" if decision.approval_id else ""
             raise PermissionDenied(f"Guardian: {decision.reason}{suffix}")

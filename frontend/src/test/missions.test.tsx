@@ -19,6 +19,11 @@ const api = vi.hoisted(() => ({
   start: vi.fn(),
   decide: vi.fn(),
   cancel: vi.fn(),
+  planner: vi.fn(),
+  plan: vi.fn(),
+  planJob: vi.fn(),
+  modelApprovals: vi.fn(),
+  decideModel: vi.fn(),
 }));
 vi.mock("../missions/api", async (orig) => ({ ...(await orig<typeof import("../missions/api")>()), missionsApi: api }));
 
@@ -58,6 +63,7 @@ const ui = (props: Partial<Parameters<typeof MissionWorkspace>[0]> = {}) =>
 beforeEach(() => {
   Object.values(api).forEach((f) => f.mockReset());
   api.list.mockResolvedValue({ items: [] });
+  api.planner.mockResolvedValue({ model_available: false });
 });
 
 describe("missions workspace", () => {
@@ -112,6 +118,44 @@ describe("missions workspace", () => {
     fireEvent.click(screen.getByTestId("mission-start"));
     await waitFor(() => expect(api.create).toHaveBeenLastCalledWith("two gears 20/50 module 2", true));
     await screen.findByTestId("step-S1");
+  });
+
+  it("plans with the model: shows each model call, asks before it, and opens the validated mission", async () => {
+    api.planner.mockResolvedValue({ model_available: true });
+    const trace = (n: number) => ({
+      calls: Array.from({ length: n }, (_, i) => ({
+        stage: i === 0 ? "understand" : "plan", actor: "agent:planning", provider: "openai_compat", model: "local-4b",
+        latency_ms: 40000, input_tokens: 800, output_tokens: 300, decision_id: "d", cost_usd: 0, parsed: true,
+      })),
+      rejected_attempts: n > 1 ? [["S3: argument ratio = 2.5 is not a stated value"]] : [],
+      model_latency_ms: 40000 * n, input_tokens: 800 * n, output_tokens: 300 * n, cost_usd: 0,
+    });
+    const job = { id: "plan_1", objective: "two gears 20/50", mission_id: null, error: null, memories: [] };
+    api.plan.mockResolvedValue({ ...job, status: "awaiting_approval", trace: trace(0),
+      approval: { approval_id: "a1", actor: "agent:planning", what: "model.invoke" } });
+    api.planJob.mockResolvedValueOnce({ ...job, status: "awaiting_approval", trace: trace(0),
+      approval: { approval_id: "a1", actor: "agent:planning", what: "model.invoke" } });
+    api.decideModel.mockResolvedValue({ approval_id: "a1", actor: "agent:planning", what: "model.invoke" });
+    ui({ missionId: null, pollMs: 1000 });
+    fireEvent.change(screen.getByTestId("mission-objective"), { target: { value: "two gears 20/50" } });
+    fireEvent.click(await screen.findByTestId("mission-plan"));
+    await waitFor(() => expect(api.plan).toHaveBeenCalledWith("two gears 20/50", false));
+    fireEvent.click(await screen.findByTestId("approve-model"));
+    await waitFor(() => expect(api.decideModel).toHaveBeenCalledWith("a1", true));
+    const planned = mission({
+      status: "draft", origin: "dynamic", template: "dynamic",
+      values: [{ name: "driver_teeth", value: 20, unit: "", source: "objective" }],
+      planning: trace(2),
+      outcome: { text: "Output -600 rpm.", by: "agent:coordinator", grounded: false, ungrounded_numbers: ["612"],
+        provider: "openai_compat", model: "local-4b" },
+    });
+    api.planJob.mockResolvedValue({ ...job, status: "planned", mission_id: "msn_1", trace: trace(2), approval: null });
+    api.get.mockResolvedValue(planned);
+    await screen.findByTestId("step-S1", undefined, { timeout: 3000 });
+    expect(screen.getByTestId("mission-values").textContent).toContain("driver_teeth = 20");
+    expect(screen.getAllByTestId("model-calls")[0]?.textContent).toContain("agent:planning");
+    expect(screen.getByTestId("mission-outcome").getAttribute("data-grounded")).toBe("false");
+    expect(screen.getByTestId("mission-outcome").textContent).toContain("612");
   });
 
   it("is opened by name in both languages and has every string in Arabic", () => {
