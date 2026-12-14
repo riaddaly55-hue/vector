@@ -756,3 +756,15 @@ def test_persistent_usage_sink(tmp_path: Path) -> None:
         PersistentUsageSink(db)(rows[0])  # closed DB: logged, never raised
     finally:
         db.close()
+
+
+def test_deterministic_requests_fix_sampling_where_the_provider_accepts_it() -> None:
+    req = GenerationRequest(
+        model="m", messages=(ChatMessage(role="user", content="hi"),), deterministic=True
+    )
+    body = openai(Mock({}))._body(req, stream=False)
+    assert body["temperature"] == 0 and body["seed"] == 0
+    opts = ollama(Mock({}))._body(req, stream=False)["options"]
+    assert opts["temperature"] == 0 and opts["seed"] == 0
+    free = req.model_copy(update={"deterministic": False})
+    assert "temperature" not in openai(Mock({}))._body(free, stream=False)

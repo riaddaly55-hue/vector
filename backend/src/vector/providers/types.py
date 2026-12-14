@@ -38,6 +38,9 @@ class GenerationRequest(_Frozen):
     # (OpenAI-compatible ``response_format``, Ollama ``format``) send it; others ignore it.
     # Callers must still validate the reply: a schema is a request, never a guarantee.
     response_schema: dict[str, Any] | None = None
+    # Ask for reproducible decoding (temperature 0 and a fixed seed where the provider accepts
+    # one). Used for plans, which must be repeatable; free text keeps the provider defaults.
+    deterministic: bool = False
 
 
 class TokenUsage(_Frozen):

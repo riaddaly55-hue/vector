@@ -72,6 +72,9 @@ class OpenAICompatibleProvider(HTTPProvider):
         }
         if request.stop_sequences:
             body["stop"] = list(request.stop_sequences)
+        if request.deterministic:
+            body["temperature"] = 0
+            body["seed"] = 0
         if request.response_schema is not None:
             body["response_format"] = {
                 "type": "json_schema",

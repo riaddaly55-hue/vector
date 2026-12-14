@@ -165,6 +165,7 @@ class RouterModelPort:
                     timeout_s=self.timeout_s,
                     response_schema=schema,
                     approval_id=approval,
+                    deterministic=True,  # plans and outcomes must be repeatable
                 )
                 break
             except RoutingError as exc:

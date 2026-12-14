@@ -145,6 +145,7 @@ def _generation(
     request: RouteRequest,
     timeout_s: float | None,
     response_schema: dict[str, Any] | None = None,
+    deterministic: bool = False,
 ) -> GenerationRequest:
     return GenerationRequest(
         model=model,
@@ -153,6 +154,7 @@ def _generation(
         max_tokens=request.max_output_tokens,
         timeout_s=timeout_s,
         response_schema=response_schema,
+        deterministic=deterministic,
     )
 
 
@@ -426,6 +428,7 @@ class ModelRouter:
         timeout_s: float | None = None,
         response_schema: dict[str, Any] | None = None,
         approval_id: str | None = None,
+        deterministic: bool = False,
     ) -> RoutedResult:
         """``approval_id``: a user-approved Guardian approval for this exact call (actor,
         provider, model); it is consumed by the first attempt that reaches the provider."""
@@ -435,7 +438,9 @@ class ModelRouter:
             reserved, hold = self._reserve(run, sel, candidate, entry)
             if not reserved:
                 continue
-            gen = _generation(sel.model, messages, system, run.request, timeout_s, response_schema)
+            gen = _generation(
+                sel.model, messages, system, run.request, timeout_s, response_schema, deterministic
+            )
             run.origin = run.origin or sel.provider  # data is about to be sent to it
             try:
                 result = await self.client.generate(

@@ -52,6 +52,9 @@ class OllamaProvider(HTTPProvider):
         options: dict[str, Any] = {"num_predict": request.max_tokens}
         if request.stop_sequences:
             options["stop"] = list(request.stop_sequences)
+        if request.deterministic:
+            options["temperature"] = 0
+            options["seed"] = 0
         body: dict[str, Any] = {
             "model": request.model,
             "messages": messages,
