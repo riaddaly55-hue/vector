@@ -87,9 +87,15 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         all_projects: bool = False,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
         offset: Annotated[int, Query(ge=0)] = 0,
+        kind: Annotated[list[str] | None, Query()] = None,
+        rule: Annotated[str | None, Query(max_length=64)] = None,
+        mission_id: Annotated[str | None, Query(max_length=64)] = None,
     ) -> dict[str, Any]:
         """Inspect stored memories. Deleted memories are listed only when asked for by status
-        (and then without content)."""
+        (and then without content). ``kind`` filters by memory kind (e.g. ``task_outcome``),
+        ``rule`` by the extraction rule in provenance (e.g. ``mission_outcome``) and
+        ``mission_id`` by any mission a record came from (repeated missions share a record).
+        Superseded mission outcomes are listed with ``status=superseded``."""
         for cat in category or []:
             if cat not in CATEGORIES:
                 raise HTTPException(status_code=422, detail=f"unknown category {cat!r}")
@@ -100,6 +106,9 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             all_projects=all_projects,
             limit=limit,
             offset=offset,
+            kinds=kind,
+            rule=rule,
+            mission_id=mission_id,
         )
         return {"items": [public(r) for r in items]}
 

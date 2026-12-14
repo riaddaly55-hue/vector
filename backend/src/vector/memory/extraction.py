@@ -18,12 +18,13 @@ Epistemic status is assigned by who said it: the user's own sentences are ``user
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from vector.memory.models import Candidate, Epistemic, Kind, Privacy
-from vector.memory.text import language, normalise, terms
+from vector.memory.text import canonical, language, normalise, terms
 
 MAX_QUOTE = 500
 _SPLIT = re.compile(r"(?<=[.!?؟؛;])\s+|\n+")
@@ -699,6 +700,31 @@ def engineering_candidates(
     return out
 
 
+MISSION_RULE = "mission_outcome"
+MISSION_SUBJECT = "mission_key:"
+
+
+def mission_key(values: Iterable[str], objective: str) -> str:
+    """Canonical key of a mission: its stated values (``name=value unit``, normalised and
+    sorted) and its normalised objective. The same values and objective give the same key
+    whatever the order, case, spacing or punctuation they were written in, so repeating a
+    mission reinforces (or supersedes) its earlier record instead of duplicating it."""
+    items: set[str] = set()
+    for v in values:
+        name, sep, rest = v.partition("=")
+        item = f"{canonical(name)}={canonical(rest)}" if sep else canonical(v)
+        if item.strip("="):
+            items.add(item)
+    return "values:" + ";".join(sorted(items)) + "|objective:" + canonical(objective)
+
+
+def mission_subject(values: Iterable[str], objective: str) -> str:
+    """The memory subject for a mission key (a digest, so it carries no stated values)."""
+    return (
+        MISSION_SUBJECT + hashlib.sha256(mission_key(values, objective).encode()).hexdigest()[:24]
+    )
+
+
 def mission_candidates(
     *,
     mission_id: str,
@@ -711,27 +737,38 @@ def mission_candidates(
 ) -> list[Candidate]:
     """An episodic system record of a finished mission: the values the user stated and the
     results that passed their checks, with the mission id in provenance. Execution events,
-    intermediate states and unverified results are not stored."""
+    intermediate states and unverified results are not stored.
+
+    The subject is the mission's canonical key (stated values + objective), not its id: the
+    same mission run again with the same outcome status reinforces the earlier record (one
+    record, one source per run); a different outcome status supersedes it (the earlier record
+    stays, ``superseded``, with its history and sources)."""
+    vals_all = list(values)
     t = title.strip().replace("\n", " ")[:90]
     goal = objective.strip().replace("\n", " ")[:200]
-    vals = "; ".join(list(values)[:12])
+    vals = "; ".join(vals_all[:12])
     res = "; ".join(list(results)[:6])
     body = (
         f"Mission '{t}' ({status}). Objective: {goal} Stated values: {vals or 'none'}. "
         f"Verified results: {res or 'none'}."
     )
+    subject = mission_subject(vals_all, objective)
     rec = _make(
         "task_outcome",
         body[:1500],
         f"{t} ({mission_id})",
-        rule="mission_outcome",
-        subject=f"mission:{mission_id}",
+        rule=MISSION_RULE,
+        subject=subject,
         value=status,
         epistemic="system_record",
         importance=3,
         privacy=privacy,
     )
-    return [rec.model_copy(update={"refs": {"mission": mission_id}})]
+    return [
+        rec.model_copy(
+            update={"refs": {"mission": mission_id, "mission_key": subject[len(MISSION_SUBJECT) :]}}
+        )
+    ]
 
 
 def programming_candidates(

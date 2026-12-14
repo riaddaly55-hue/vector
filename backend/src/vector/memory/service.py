@@ -24,6 +24,7 @@ from vector.memory.classification import Situation, category_of, classify
 from vector.memory.conflicts import RESOLUTIONS, decide
 from vector.memory.dedup import duplicate_of, same_scope, similar_to, tombstoned
 from vector.memory.extraction import (
+    MISSION_RULE,
     discovery_candidates,
     engineering_candidates,
     extract_user,
@@ -229,7 +230,14 @@ class MemoryService:
         results: Sequence[str],
     ) -> ObserveReport:
         """Keep a finished mission as an episodic system record (mission id in provenance);
-        only stated values and results that passed their checks are kept."""
+        only stated values and results that passed their checks are kept.
+
+        Lifecycle: the record's subject is the mission's canonical key (stated values +
+        objective, see ``extraction.mission_key``). Running the same mission again with the
+        same outcome status reinforces the existing record: one more source row (quoting the
+        new mission id) and the id appended to ``provenance.references.missions``. A different
+        outcome status creates a new record that supersedes the older one, which stays
+        inspectable. Observing the same mission id twice changes nothing."""
         report = ObserveReport()
         cands = mission_candidates(
             mission_id=mission_id,
@@ -242,8 +250,49 @@ class MemoryService:
         )
         with self.store.transaction() as uow:
             for c in cands:
+                if self._mission_seen(uow, c, mission_id):
+                    report.skipped.append(
+                        {
+                            "rule": c.rule,
+                            "kind": c.kind,
+                            "reasons": [f"mission {mission_id} is already recorded"],
+                        }
+                    )
+                    continue
+                before = len(report.reinforced)
                 self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+                for rid in report.reinforced[before:]:
+                    self._add_mission_ref(uow, rid, mission_id)
         return report
+
+    @staticmethod
+    def _mission_ids(r: MemoryRecord) -> builtins.list[str]:
+        refs = r.provenance.get("references") or {}
+        ids = builtins.list(r.provenance.get("missions") or [])
+        first = refs.get("mission")
+        return ids if first in ids or first is None else [first, *ids]
+
+    def _mission_seen(self, uow: UnitOfWork, c: Candidate, mission_id: str) -> bool:
+        if not c.subject:
+            return False
+        rows = uow.memory.find(subject=c.subject, limit=2000)
+        return any(r.status != "deleted" and mission_id in self._mission_ids(r) for r in rows)
+
+    def _add_mission_ref(self, uow: UnitOfWork, memory_id: str, mission_id: str) -> None:
+        r = uow.memory.get(memory_id)
+        if r is None or r.provenance.get("rule") != MISSION_RULE:
+            return
+        ids = self._mission_ids(r)
+        if mission_id in ids:
+            return
+        self._write(
+            uow,
+            r,
+            {"provenance": {**r.provenance, "missions": [*ids, mission_id]}},
+            "reinforced",
+            SYSTEM_ACTOR,
+            f"mission {mission_id} repeated with the same outcome",
+        )
 
     def observe_programming(
         self,
@@ -471,14 +520,19 @@ class MemoryService:
                 MemoryLinkRow(from_id=mid, to_id=sim.id, relation="similar_to", created_at=now)
             )
             report.grouped.append(mid)
-        for old in supersede:
+        for stale in supersede:
+            old = repo.get(stale.id) or stale  # grouping above may have written it already
             self._write(
                 uow,
                 old,
                 {"status": "superseded", "superseded_by": mid},
                 "superseded",
                 actor,
-                f"replaced by {mid} (explicit update)",
+                (
+                    f"replaced by {mid} (newer mission outcome)"
+                    if c.rule == MISSION_RULE
+                    else f"replaced by {mid} (explicit update)"
+                ),
             )
             repo.add_link(
                 MemoryLinkRow(from_id=mid, to_id=old.id, relation="supersedes", created_at=now)
@@ -731,17 +785,47 @@ class MemoryService:
         all_projects: bool = False,
         limit: int = 100,
         offset: int = 0,
+        kinds: Sequence[str] | None = None,
+        rule: str | None = None,
+        mission_id: str | None = None,
     ) -> builtins.list[MemoryRecord]:
+        """Stored memories in a scope. ``rule`` (the extraction rule in provenance, e.g.
+        ``mission_outcome``) and ``mission_id`` (any mission the record came from) are
+        matched on provenance, then ``offset``/``limit`` apply to the matches."""
+        projects = None if all_projects else [project_id]
         with self.store.read() as uow:
-            return builtins.list(
-                uow.memory.find(
+            if rule is None and mission_id is None:
+                return builtins.list(
+                    uow.memory.find(
+                        statuses=statuses,
+                        categories=categories,
+                        kinds=kinds,
+                        projects=projects,
+                        limit=limit,
+                        offset=offset,
+                    )
+                )
+            matches: builtins.list[MemoryRecord] = []
+            page_offset = 0
+            while len(matches) < offset + limit and page_offset < 20_000:
+                page = uow.memory.find(
                     statuses=statuses,
                     categories=categories,
-                    projects=None if all_projects else [project_id],
-                    limit=limit,
-                    offset=offset,
+                    kinds=kinds,
+                    projects=projects,
+                    limit=500,
+                    offset=page_offset,
                 )
-            )
+                matches += [
+                    r
+                    for r in page
+                    if (rule is None or r.provenance.get("rule") == rule)
+                    and (mission_id is None or mission_id in self._mission_ids(r))
+                ]
+                if len(page) < 500:
+                    break
+                page_offset += 500
+            return matches[offset : offset + limit]
 
     def update(
         self,

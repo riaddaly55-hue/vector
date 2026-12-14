@@ -7,6 +7,10 @@ Policy (never silently overwrite):
 * the same value again -> not a conflict (treated as reinforcement);
 * the current objective of a conversation -> the newer one supersedes (it is temporary
   context, not a fact);
+* a mission outcome (system record, subject = the mission's canonical key) with a different
+  status -> the newer run supersedes the older record: both are factual records of what the
+  system did, the newer one is the current outcome, and the older one stays inspectable
+  (``superseded``, with its sources and history);
 * the user explicitly signals a change ("from now on", "changed to", "بدلًا من", "لم يعد")
   -> the older memory is marked ``superseded`` with a reference to the new one; its
   content, sources and version history are preserved;
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from vector.memory.extraction import MISSION_RULE
 from vector.memory.models import USER_EPISTEMIC, Candidate
 from vector.memory.text import canonical
 from vector.persistence.models import MemoryRecord
@@ -35,6 +40,13 @@ def decide(candidate: Candidate, existing: MemoryRecord) -> Decision:
     ):
         return "same"
     if candidate.kind == "current_objective":
+        return "supersede"
+    if (
+        candidate.rule == MISSION_RULE
+        and candidate.epistemic == "system_record"
+        and existing.epistemic == "system_record"
+        and existing.provenance.get("rule") == MISSION_RULE
+    ):
         return "supersede"
     if (
         candidate.update_cue
