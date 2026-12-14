@@ -37,6 +37,21 @@ class Slot:
 
 
 @dataclass(frozen=True)
+class Quantity:
+    """A measured output a cross-check can compare with a formula, by name.
+
+    ``path`` may hold one index placeholder ``{index}``; ``base`` is what a user's 1-based number
+    (shaft 2, pair 1) is shifted by to reach the path's index; ``default`` picks the index when
+    the plan names none ("last": the output shaft, "first": the first gear pair)."""
+
+    path: str
+    unit: str
+    description: str
+    base: int = 0
+    default: Literal["first", "last"] = "first"
+
+
+@dataclass(frozen=True)
 class OutputContract:
     outputs: dict[str, str]  # path (may contain {i}/{name} placeholders) -> meaning
     settings: frozenset[str] = frozenset()  # argument keys that are execution settings
@@ -51,6 +66,7 @@ class OutputContract:
     fixed: dict[str, Any] = field(default_factory=dict)  # constant non-physical arguments
     summary: str = ""  # what the tool does, for planners (overrides the registry's first sentence)
     convention: str = ""  # sign or unit conventions of the outputs, shown on bindable cards
+    quantities: dict[str, Quantity] = field(default_factory=dict)  # checkable, by name
 
     @property
     def bindable(self) -> bool:
@@ -106,6 +122,20 @@ CONTRACTS: dict[str, OutputContract] = {
                 help="only when the user stated one",
             ),
         ),
+        quantities={
+            "centre_distance": Quantity(
+                "data.analyses.{index}.centre_distance_m",
+                "m",
+                "centre distance of a gear pair (number: pair, default the first)",
+                base=-1,
+            ),
+            "contact_ratio": Quantity(
+                "data.analyses.{index}.contact_ratio",
+                "1",
+                "contact ratio of a gear pair (number: pair, default the first)",
+                base=-1,
+            ),
+        },
         units={
             "data.analyses.{i}.centre_distance_m": "m",
             "data.analyses.{i}.contact_ratio": "1",
@@ -144,6 +174,14 @@ CONTRACTS: dict[str, OutputContract] = {
             ),
         ),
         units={"data.outputs.joint_speeds_rpm.j_shaft_{n}": "rpm"},
+        quantities={
+            "shaft_speed": Quantity(
+                "data.outputs.joint_speeds_rpm.j_shaft_{index}",
+                "rpm",
+                "signed speed of a shaft (number: shaft, 1 = driver; default the output shaft)",
+                default="last",
+            ),
+        },
         convention="speeds are signed: each external mesh reverses the direction, so shaft 2 "
         "of a gear pair turns at a negative speed when the driver's is positive",
         note='Arguments: {"scene_id": {"$ref": "S1.scene_id"}}. Speeds are signed: each '

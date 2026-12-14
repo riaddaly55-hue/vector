@@ -171,7 +171,7 @@ def test_cards_offer_only_tools_some_agent_may_run_and_mark_user_only_tools() ->
     text = cards["reality.create"].render()
     # a bindable tool shows its inputs (the binder writes the arguments), not raw argument JSON
     assert "inputs: teeth: stated values, in order" in text and "module_mm" in text
-    assert "centre_distance_m" in text and "METRES" in text and "args:" not in text
+    assert "checkable quantities: centre_distance (m)" in text and "args:" not in text
     assert "formulas:" in cards["science.evaluate_model"].render()
 
 
@@ -716,3 +716,53 @@ def test_cross_check_paths_must_name_declared_outputs() -> None:
     assert any("completed to" in n for n in m.planning["notes"])
     card = {c.id: c for c in build_cards(TOOLS, AGENT_TOOLS)}["reality.simulate"]
     assert "signed" in card.render()  # the sign convention is shown on the bindable card
+
+
+def _named(checks: list[dict[str, Any]]) -> dict[str, Any]:
+    p = _sketch()
+    p["cross_checks"] = checks
+    return p
+
+
+def test_named_cross_checks_are_wired_by_the_binder() -> None:
+    plan = _named([
+        {"id": "speed", "description": "output speed", "formula": "n_out",
+         "measures": "shaft_speed"},
+        {"id": "centre", "description": "centre distance", "formula": "S3.a_mm",
+         "measures": "centre_distance"},
+        {"id": "driver", "description": "driver shaft", "formula": "n_out",
+         "measures": "shaft_speed", "index": 1},
+    ])  # fmt: skip
+    m = _plan(ScriptedModel(UNDERSTANDING, plan))
+    speed, centre, driver = m.cross_checks
+    # default: the output shaft (two gears -> shaft 2), the first pair; units -> scale
+    assert speed.left == "S2.data.outputs.joint_speeds_rpm.j_shaft_2" and speed.scale == 1
+    assert speed.right == "S3.result.cases.0.values.n_out"
+    assert centre.left == "S1.data.analyses.0.centre_distance_m" and centre.scale == 1000
+    assert driver.left == "S2.data.outputs.joint_speeds_rpm.j_shaft_1"
+
+
+@pytest.mark.parametrize(
+    ("check", "needle"),
+    [
+        ({"formula": "nope", "measures": "shaft_speed"}, "exactly one formula step"),
+        ({"formula": "n_out", "measures": "contact_ratio_x"}, "exactly one step of the plan"),
+        ({"formula": "n_out", "measures": "centre_distance"}, "not comparable"),
+    ],
+)
+def test_bad_named_cross_checks_are_rejected(check: dict[str, Any], needle: str) -> None:
+    plan = _named([{"id": "x", "description": "x", **check}])
+    with pytest.raises(MissionError) as exc:
+        _plan(ScriptedModel(UNDERSTANDING, plan, plan, plan))
+    assert any(needle in e for e in exc.value.detail["errors"]), exc.value.detail["errors"]
+
+
+def test_plan_schema_names_checkable_quantities() -> None:
+    cards = build_cards(TOOLS, AGENT_TOOLS)
+    schema = dyn.plan_schema([c.id for c in cards], ["user"], dyn.step_kinds(cards),
+                             dyn.quantities_of(cards))  # fmt: skip
+    item = schema["properties"]["cross_checks"]["items"]
+    assert item["required"] == ["id", "description", "formula", "measures"]
+    assert set(item["properties"]["measures"]["enum"]) == {
+        "centre_distance", "contact_ratio", "shaft_speed"
+    }  # fmt: skip

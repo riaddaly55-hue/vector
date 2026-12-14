@@ -354,6 +354,89 @@ def resolve_output(
     )
 
 
+def _items_count(sid: str, arguments: Mapping[str, Any], seen: frozenset[str] = frozenset()) -> int:
+    """Length of the first list in a step's arguments, following ``$ref``s to earlier steps
+    (a simulation reads its scene; the scene's request lists the gears)."""
+    args = arguments.get(sid)
+    if sid in seen or not isinstance(args, Mapping):
+        return 0
+    stack: list[Any] = [args]
+    refs: list[str] = []
+    while stack:
+        node = stack.pop(0)
+        if isinstance(node, Mapping):
+            if set(node) == {"$ref"}:
+                refs.append(str(node["$ref"]).split(".", 1)[0])
+                continue
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            if node and all(isinstance(x, int | float) for x in node):
+                return len(node)
+            stack.extend(node)
+    for r in refs:
+        n = _items_count(r, arguments, seen | {sid})
+        if n:
+            return n
+    return 0
+
+
+def resolve_quantity(
+    check: Mapping[str, Any],
+    steps: Mapping[str, str],
+    arguments: Mapping[str, Any],
+    formulas: Mapping[str, Mapping[str, str]],
+) -> tuple[str, str, str]:
+    """A named cross-check -> (left path, right path, error).
+
+    The plan names a formula and a measured quantity (``shaft_speed``, ``centre_distance``...)
+    and optionally a 1-based number (shaft 2, pair 1). The step that produces the quantity, its
+    declared output path and the index are found here, so the model never writes paths."""
+    name = str(check.get("formula", "")).strip().split(".")[-1]
+    measures = str(check.get("measures", "")).strip()
+    fsteps = [sid for sid, names in formulas.items() if name in names]
+    if len(fsteps) != 1:
+        known = sorted({n for names in formulas.values() for n in names})
+        return (
+            "",
+            "",
+            (
+                f"formula {name!r} must be defined by exactly one formula step "
+                f"(defined: {', '.join(known) or 'none'})"
+            ),
+        )
+    producers = [
+        (sid, CONTRACTS[t].quantities[measures])
+        for sid, t in steps.items()
+        if t in CONTRACTS and measures in CONTRACTS[t].quantities
+    ]
+    if len(producers) != 1:
+        avail = sorted(
+            {q for t in steps.values() if t in CONTRACTS for q in CONTRACTS[t].quantities}
+        )
+        return (
+            "",
+            "",
+            (
+                f"{measures!r} must be measured by exactly one step of the plan "
+                f"(measurable here: {', '.join(avail) or 'none'})"
+            ),
+        )
+    qsid, q = producers[0]
+    number = check.get("index")
+    if isinstance(number, bool) or (number is not None and not isinstance(number, int)):
+        return "", "", f"index must be a whole number (got {number!r})"
+    if number is None:
+        number = _items_count(qsid, arguments) if q.default == "last" else 1
+        if number < 1:
+            return "", "", f"cannot tell which {measures} to use; give an index"
+    left = f"{qsid}.{q.path.replace('{index}', str(number + q.base))}"
+    return left, f"{fsteps[0]}.result.cases.0.values.{name}", ""
+
+
+def quantity_help(contract: OutputContract) -> str:
+    return "; ".join(f"{k} ({q.unit}): {q.description}" for k, q in contract.quantities.items())
+
+
 def slot_help(contract: OutputContract) -> str:
     parts = []
     for s in contract.slots:
@@ -382,6 +465,8 @@ __all__ = [
     "ident",
     "norm_unit",
     "output_unit",
+    "quantity_help",
+    "resolve_quantity",
     "slot_help",
     "stated_names",
     "unit_factor",

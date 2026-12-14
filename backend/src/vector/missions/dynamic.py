@@ -43,7 +43,9 @@ from vector.missions.binding import (
     derived_scale,
     expand_formula_ref,
     ident,
+    quantity_help,
     resolve_output,
+    resolve_quantity,
     slot_help,
     stated_names,
 )
@@ -107,6 +109,7 @@ class ToolCard:
     note: str = ""
     checkable: bool = False  # its output paths and acceptance checks are documented (a contract)
     inputs: str = ""  # bindable tools: the slots the binder fills (the model never writes args)
+    measures: str = ""  # quantities a cross-check can name (contract)
 
     @property
     def domain(self) -> str:
@@ -117,7 +120,10 @@ class ToolCard:
         out = "; ".join(f"{k} = {v}" for k, v in self.outputs.items()) or "see tool output"
         lines = [f"- {self.id} [{who}] - {self.description}"]
         lines.append(f"  inputs: {self.inputs}" if self.inputs else f"  args: {self.args}")
-        lines.append(f"  outputs: {out}")
+        if self.measures:
+            lines.append(f"  checkable quantities: {self.measures}")
+        else:
+            lines.append(f"  outputs: {out}")
         if self.note:
             lines.append(f"  note: {self.note}")
         return "\n".join(lines)
@@ -187,6 +193,7 @@ def build_cards(
                 note=(c.note if c and not c.bindable else (c.convention if c else "")),
                 checkable=c is not None,
                 inputs=_inputs_text(c) if c and c.bindable else "",
+                measures=quantity_help(c) if c and c.quantities else "",
             )
         )
     return sorted(cards, key=lambda k: k.id)
@@ -314,6 +321,7 @@ def plan_schema(
     tool_ids: Sequence[str],
     owners: Sequence[str],
     kinds: Mapping[str, str] | None = None,
+    quantities: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The plan's JSON Schema. Tool ids and owners are enumerated from the offered tools, so a
     constrained decoder cannot name a tool or an agent that does not exist (the validator
@@ -333,27 +341,50 @@ def plan_schema(
         "properties": {
             "title": _SHORT,
             "steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": item},
-            "cross_checks": {
-                "type": "array",
-                "maxItems": 6,
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["id", "description", "left", "right"],
-                    "properties": {
-                        "id": _STR,
-                        "description": _SHORT,
-                        "left": _STR,
-                        "right": _STR,
-                        "scale": {"type": "number"},
-                        "rel_tol": {"type": "number"},
-                    },
-                },
-            },
+            "cross_checks": {"type": "array", "maxItems": 6, "items": _cross_item(quantities)},
             "assumptions": _SHORTS,
             "limitations": _SHORTS,
         },
     }
+
+
+def _cross_item(quantities: Sequence[str]) -> dict[str, Any]:
+    if quantities:  # named checks: the binder resolves paths, units and indices
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["id", "description", "formula", "measures"],
+            "properties": {
+                "id": _SHORT,
+                "description": _SHORT,
+                "formula": _SHORT,
+                "measures": {"type": "string", "enum": list(quantities)},
+                "index": {"type": "integer", "minimum": 1, "maximum": 12},
+            },
+        }
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["id", "description", "left", "right"],
+        "properties": {
+            "id": _STR,
+            "description": _SHORT,
+            "left": _STR,
+            "right": _STR,
+            "scale": {"type": "number"},
+            "rel_tol": {"type": "number"},
+        },
+    }
+
+
+def quantities_of(cards: Sequence[ToolCard]) -> list[str]:
+    out: list[str] = []
+    for c in cards:
+        contract = CONTRACTS.get(c.id)
+        for q in contract.quantities if contract else {}:
+            if q not in out:
+                out.append(q)
+    return out
 
 
 def step_kinds(cards: Sequence[ToolCard]) -> dict[str, str]:
@@ -404,10 +435,12 @@ ONLY the tools listed. V.E.C.T.O.R. writes the tool arguments itself from your s
    with the stated value NAMES (for example driver_rpm * driver_teeth / driven_teeth); never
    put a stated number into an expression, and never compute a result yourself.
 5. For a tool with "args" only: give arguments in that format, using stated values only.
-6. Independent checking: when a step computes a quantity the user wants checked, add a formulas
-   step (owner: mathematics) that computes it from the stated values, and a cross_check with
-   left = "<step id>.<output path>" of the computing step and right = "<formula step id>.<formula
-   name>". Units are converted automatically from the listed output units.
+6. Independent checking: for each quantity the user wants checked, add a formulas step (owner:
+   mathematics) that computes it from the stated value names, and a cross_check
+   {"id", "description", "formula": <formula name>, "measures": <a checkable quantity of a
+   planned tool>, "index": <shaft or pair number, only if not the default>}. V.E.C.T.O.R. finds
+   the step and output it compares with and converts units; give each formula its unit and
+   follow the quantity's sign convention.
 7. assumptions and limitations: short honest phrases about what the plan does not establish.
 Shape of one step (placeholders, not a template): {"id": "S2", "title": "...", "owner": "<owner>",
 "tool_id": "<tool>", "inputs": [{"slot": "<input>", "use": ["<stated value name or S1>"]}]}"""
@@ -684,6 +717,7 @@ def mission_from_plan(
     notes = notes if notes is not None else []
     named = stated_names(values)
     step_tools: dict[str, str] = {}
+    step_args: dict[str, Any] = {}
     formula_units: dict[str, dict[str, str]] = {}
     raw_steps = list(plan.get("steps") or [])
     if not raw_steps:
@@ -742,6 +776,7 @@ def mission_from_plan(
                     if isinstance(d, dict) and d.get("name")
                 }
         step_tools[sid] = tid
+        step_args[sid] = args
         # references written as strings "S1.scene_id" -> {"$ref": ...} is NOT guessed: say so
         settings = settings_for(tid)
         for path, num in _numeric_leaves(args):
@@ -785,7 +820,14 @@ def mission_from_plan(
     ids = {s.id for s in steps}
     cross: list[CrossCheck] = []
     for j, c in enumerate(plan.get("cross_checks") or [], start=1):
-        left, right = _norm_ref(str(c.get("left", ""))), _norm_ref(str(c.get("right", "")))
+        if "measures" in c or "formula" in c:  # named check: the binder finds the paths
+            left, right, err = resolve_quantity(c, step_tools, step_args, formula_units)
+            if err:
+                errors.append(f"cross_check {j}: {err}")
+                continue
+        else:
+            left = _norm_ref(str(c.get("left", "")))
+            right = _norm_ref(str(c.get("right", "")))
         left = expand_formula_ref(left, step_tools)
         right = expand_formula_ref(right, step_tools)
         bad = [x for x in (left, right) if "." not in x or x.split(".", 1)[0] not in ids]
@@ -1113,6 +1155,7 @@ class Planner:
                     [c.id for c in cards],
                     sorted({o for c in cards for o in c.owners} | {USER_OWNER}),
                     step_kinds(cards),
+                    quantities_of(cards),
                 ),
                 PLAN_MAX_TOKENS,
             )
