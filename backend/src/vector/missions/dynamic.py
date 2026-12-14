@@ -300,8 +300,53 @@ _FORMULAS = {
 }
 
 
-def _step_variant(tools: Sequence[str], owners: Sequence[str], body: str) -> dict[str, Any]:
-    field = {"inputs": _INPUTS, "formulas": _FORMULAS, "arguments": {"type": "object"}}[body]
+_STEP_ID = {"type": "string", "pattern": "^S[1-9][0-9]?$"}
+
+
+def _inputs_for(tool_id: str, stated: Sequence[str]) -> dict[str, Any]:
+    """A slot tool's ``inputs`` with each slot's ``use`` limited to what can bind to it: stated
+    value names for values, an earlier step id for references, short text for text. The binder
+    still checks units, counts and step order; the decoder just cannot write a path or a name
+    that was never stated."""
+    contract = CONTRACTS.get(tool_id)
+    if contract is None or not contract.slots or not stated:
+        return _INPUTS
+    shapes = []
+    for slot in contract.slots:
+        if slot.kind == "ref":
+            use: dict[str, Any] = _STEP_ID
+        elif slot.kind == "text":
+            use = {"type": "string", "maxLength": 40}
+        else:
+            use = {"type": "string", "enum": list(stated)}
+        shapes.append(
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["slot", "use"],
+                "properties": {
+                    "slot": {"type": "string", "enum": [slot.name]},
+                    "use": {
+                        "type": "array",
+                        "items": use,
+                        "minItems": 1,
+                        "maxItems": 12 if slot.kind == "values" else 1,
+                    },
+                },
+            }
+        )
+    items = shapes[0] if len(shapes) == 1 else {"anyOf": shapes}
+    return {"type": "array", "minItems": 1, "maxItems": len(shapes), "items": items}
+
+
+def _step_variant(
+    tools: Sequence[str], owners: Sequence[str], body: str, stated: Sequence[str] = ()
+) -> dict[str, Any]:
+    field = {
+        "inputs": _inputs_for(tools[0], stated) if len(tools) == 1 else _INPUTS,
+        "formulas": _FORMULAS,
+        "arguments": {"type": "object"},
+    }[body]
     return {
         "type": "object",
         "additionalProperties": False,
@@ -322,17 +367,25 @@ def plan_schema(
     owners: Sequence[str],
     kinds: Mapping[str, str] | None = None,
     quantities: Sequence[str] = (),
+    stated: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The plan's JSON Schema. Tool ids and owners are enumerated from the offered tools, so a
     constrained decoder cannot name a tool or an agent that does not exist (the validator
     still checks every pairing). Each step is one of three shapes chosen by its tool's
     contract: slot tools must give ``inputs``, formula tools ``formulas``, other tools
-    ``arguments`` (``kinds``: tool id -> "inputs" | "formulas" | "arguments")."""
+    ``arguments`` (``kinds``: tool id -> "inputs" | "formulas" | "arguments"). With ``stated``
+    (the understanding's value names) each slot tool gets its own shape whose value inputs
+    are enumerated from those names."""
     kinds = dict(kinds or {})
     groups: dict[str, list[str]] = {}
     for t in tool_ids:
         groups.setdefault(kinds.get(t, "arguments"), []).append(t)
-    variants = [_step_variant(ts, owners, body) for body, ts in groups.items()]
+    variants = []
+    for body, ts in groups.items():
+        if body == "inputs" and stated:
+            variants += [_step_variant([t], owners, body, stated) for t in ts]
+        else:
+            variants.append(_step_variant(ts, owners, body))
     item: dict[str, Any] = variants[0] if len(variants) == 1 else {"anyOf": variants}
     return {
         "type": "object",
@@ -725,6 +778,7 @@ def mission_from_plan(
     step_tools: dict[str, str] = {}
     step_args: dict[str, Any] = {}
     formula_units: dict[str, dict[str, str]] = {}
+    aliases: dict[str, str] = {}
     raw_steps = list(plan.get("steps") or [])
     if not raw_steps:
         return None, ["the plan has no steps"]
@@ -759,11 +813,14 @@ def mission_from_plan(
         bound_deps: list[str] = []
         if contract is not None and contract.bindable and (s.get("inputs") or s.get("formulas")):
             if contract.formulas:
-                b = bind_formulas(sid, s, named)
+                b = bind_formulas(sid, s, named, aliases)
                 formula_units[sid] = b.formula_units
             else:
                 b = bind_slots(sid, s, contract, named, step_tools)
+                for k, v in b.aliases.items():  # an input bound to two values is ambiguous
+                    aliases[k] = v if aliases.get(k, v) == v else ""
             errors += b.errors
+            notes += b.notes
             args = b.arguments
             bound_deps = b.depends_on
         else:
@@ -1162,6 +1219,7 @@ class Planner:
                     sorted({o for c in cards for o in c.owners} | {USER_OWNER}),
                     step_kinds(cards),
                     quantities_of(cards),
+                    [str(v["name"]) for v in und.get("values") or []],
                 ),
                 PLAN_MAX_TOKENS,
             )

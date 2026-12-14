@@ -110,6 +110,8 @@ class Bound:
     depends_on: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     formula_units: dict[str, str] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+    aliases: dict[str, str] = field(default_factory=dict)  # slot name -> the stated value bound
 
 
 def _set(args: dict[str, Any], path: str, value: Any) -> None:
@@ -213,6 +215,8 @@ def bind_slots(
         if any(n is None for n in nums):
             continue
         _set(b.arguments, slot.target, nums if slot.kind == "values" else nums[0])
+        if slot.kind == "value":
+            b.aliases[slot.name] = names[0]
         if slot.unit_target and slot.kind == "value":
             unit = str(values[names[0]].get("unit", "")).strip()
             if not unit:
@@ -223,10 +227,18 @@ def bind_slots(
 
 
 def bind_formulas(
-    sid: str, raw: Mapping[str, Any], values: Mapping[str, Mapping[str, Any]]
+    sid: str,
+    raw: Mapping[str, Any],
+    values: Mapping[str, Mapping[str, Any]],
+    aliases: Mapping[str, str] | None = None,
 ) -> Bound:
-    """Model-written formulas over stated values -> ``science.evaluate_model`` arguments."""
+    """Model-written formulas over stated values -> ``science.evaluate_model`` arguments.
+
+    ``aliases`` maps a tool input name to the one stated value this plan already bound to it
+    (``driver_rpm`` -> ``motor_speed``). A formula that writes the input name is rewritten to
+    the stated name and the rewrite is recorded; nothing else is ever substituted."""
     b = Bound()
+    aliases = dict(aliases or {})
     numeric = {
         n: v for n, v in values.items()
         if isinstance(v["value"], int | float) and not isinstance(v["value"], bool)
@@ -243,6 +255,14 @@ def bind_formulas(
         if not IDENT.match(name) or name in numeric or name in defined:
             b.errors.append(f"{sid}: formula name {name!r} must be a new identifier")
             continue
+        for tok in sorted(set(_TOKEN.findall(_NUMBER.sub(" ", expr)))):
+            target = aliases.get(tok)
+            if target and tok not in values and tok not in defined and target in values:
+                expr = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(tok)}(?![A-Za-z0-9_])", target, expr)
+                b.notes.append(
+                    f"{sid}: formula {name} wrote the input name {tok}; it is the stated value "
+                    f"{target} bound to that input earlier in this plan"
+                )
         if not expr or len(expr) > 300:
             b.errors.append(f"{sid}: formula {name} needs an expression (at most 300 characters)")
             continue

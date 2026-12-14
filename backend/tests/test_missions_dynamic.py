@@ -787,3 +787,48 @@ def test_unit_conversion_is_bound_from_the_stated_unit() -> None:
     raw = {"inputs": [{"slot": "value", "use": ["module"]}, {"slot": "to_unit", "use": ["m"]}]}
     b = bind_slots("S5", raw, CONTRACTS["science.unit_convert"], values, {})
     assert not b.errors and b.arguments == {"value": 2, "from_unit": "mm", "to_unit": "m"}
+
+
+def test_a_formula_may_write_the_input_name_the_plan_bound_to_a_stated_value() -> None:
+    # run 15: S1 bound driver_rpm <- motor_speed, then a formula wrote driver_rpm
+    from vector.missions.binding import bind_formulas
+
+    values = {"motor_speed": {"name": "motor_speed", "value": 1500, "unit": "rpm"},
+              "z1": {"name": "z1", "value": 20, "unit": ""},
+              "z2": {"name": "z2", "value": 50, "unit": ""}}  # fmt: skip
+    raw = {"formulas": [{"name": "n_out", "expression": "-driver_rpm*z1/z2", "unit": "rpm"}]}
+    b = bind_formulas("S3", raw, values, {"driver_rpm": "motor_speed"})
+    assert not b.errors, b.errors
+    assert b.arguments["definitions"][0]["expression"] == "-motor_speed*z1/z2"
+    assert b.arguments["cases"][0]["values"] == {"motor_speed": 1500, "z1": 20, "z2": 50}
+    assert "input name driver_rpm" in b.notes[0]
+    # without that binding the name is still rejected; an alias never names an unstated value
+    assert bind_formulas("S3", raw, values).errors
+    assert bind_formulas("S3", raw, values, {"driver_rpm": "nope"}).errors
+
+
+def test_slot_bindings_record_the_alias_only_for_single_values() -> None:
+    from vector.missions.binding import bind_slots
+    from vector.missions.contracts import CONTRACTS
+
+    values = {n: {"name": n, "value": v, "unit": u} for n, v, u in [
+        ("z1", 20, ""), ("z2", 50, ""), ("m", 2, "mm"), ("motor_speed", 1500, "rpm")]}  # fmt: skip
+    raw = {"inputs": [{"slot": "teeth", "use": ["z1", "z2"]}, {"slot": "module_mm", "use": ["m"]},
+                      {"slot": "driver_rpm", "use": ["motor_speed"]}]}  # fmt: skip
+    b = bind_slots("S1", raw, CONTRACTS["reality.create"], values, {})
+    assert not b.errors and b.aliases == {"module_mm": "m", "driver_rpm": "motor_speed"}
+
+
+def test_plan_schema_limits_value_inputs_to_stated_names() -> None:
+    # run 16: a value input named another step's output path; the decoder now cannot
+    cards = build_cards(TOOLS, AGENT_TOOLS)
+    schema = dyn.plan_schema([c.id for c in cards], ["user"], dyn.step_kinds(cards),
+                             dyn.quantities_of(cards), ["z1", "z2", "m"])  # fmt: skip
+    variants = schema["properties"]["steps"]["items"]["anyOf"]
+    by_tool = {tuple(v["properties"]["tool_id"]["enum"]): v for v in variants}
+    create = by_tool[("reality.create",)]["properties"]["inputs"]["items"]["anyOf"]
+    shapes = {s["properties"]["slot"]["enum"][0]: s["properties"]["use"] for s in create}
+    assert shapes["teeth"]["items"]["enum"] == ["z1", "z2", "m"]
+    assert shapes["module_mm"]["maxItems"] == 1
+    sim = by_tool[("reality.simulate",)]["properties"]["inputs"]["items"]
+    assert sim["properties"]["use"]["items"]["pattern"] == "^S[1-9][0-9]?$"

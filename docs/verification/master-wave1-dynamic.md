@@ -37,8 +37,39 @@ and Core launch. These use a scripted model and are **not** real-model evidence.
 | **plan12** | named cross-checks | **First real-model mission planned and executed end to end.** Understand 46 s (709→253), plan 135 s (1092→622), valid on the first attempt; model calls approved by the owner (e2e). Execution 36 s. S1 `reality.create` (user): scene built, centre distance 70 mm, contact ratio 1.65576, 0 interference positions. S2 `reality.simulate` (engineering): j_shaft_1 1500 rpm, j_shaft_2 −600 rpm. S3/S4 `science.evaluate_model` (mathematics): 600 and 70, each numerically verified. Cross-checks: centre distance **passed** (70 = 70 mm, scale 1000 from units); output speed **failed** (−600 vs +600: the model's formula ignored the stated sign convention). Mission status **completed_with_issues**, objective_achieved false. The Coordinator (34 s, 466→114 tokens) was grounded but called the failure a "minor discrepancy"; its instructions now say a sign difference means opposite directions. One episodic memory record kept. |
 | plan13 | repeat of plan12 | Understand 70 s, plan 163 s + 2 repairs ~148 s. **Failure.** The model added a `science.unit_convert` step with a string where a number belongs, and the repairs returned the same plan. Cause: `unit_convert` was the only contracted tool without binder slots, so the model had to write its arguments. Fixed: it is now bindable (value from a stated value, `from_unit` from that value's stated unit, target unit as text). **Not reproducible yet:** same objective, different plan. |
 | plan14 | unseen objective (conveyor, 960 rpm, 16/64 teeth, module 3 mm) | Understand 59 s (718→282), plan 124 s + 2 repairs. First attempt: one value bound to the wrong input (rpm as teeth, rejected by the unit check) and formulas using an undeclared name. After one repair those were fixed. **Failure** caused by a binder defect: long value names (`number_of_teeth_of_the_pinion`) exceeded the evaluator's 24-character variable names. Fixed: names are capped at 24 characters and kept distinct. |
+| plan15 | unseen conveyor objective again, after the name cap; sampled decoding | Understand 50 s (718→287), plan 136 s (1133→724) + 2 repairs ~150 s (~720 output tokens each). **Failure.** The tools were right. Errors: a formula wrote `driver_rpm` (the build tool's input name) instead of the stated `motor_speed` that the same plan had bound to that input; a cross-check compared a speed with a dimensionless "direction" formula (refused by the unit check). The repairs repeated the same errors. Cause: **input binding**. The model mixes the tool's input names with the objective's value names. |
+| plan16 | repeat of the gear objective; sampled decoding | **Failure.** A `unit_convert` input was given another step's output path (`S4.result.cases.0.values.centre_distance`) where a stated value name belongs. Cause: **input binding**. The decoding schema let any string through where only a stated name can bind. |
 
 Observed generation speed: ~6.5–8.8 tok/s idle, ~3–4 tok/s under CPU load.
+
+## Run 8: the decisive validation of the first hybrid planner (requested record)
+
+| Item | Result |
+|---|---|
+| Planning latency | understand 52.6 s (831→316 tokens); select tools 8.9 s (958→48); plan 250.4 s; repair 1 280.2 s; repair 2 258.2 s; **850 s of model time in total** (7,281 in / 3,964 out tokens, cost 0) |
+| Capability areas | ranked by the planner: reality first. The model's own area choice was not recorded in the trace for this run |
+| Selected tools | design.create, design.evaluate, science.simulate_ode, science.quantity, design.sensitivity, design.report, science.evaluate_model (the Reality Engine tools were **not** selected) |
+| Validation errors | every plan reply hit the 1,200-token cap and was **not valid JSON** (3 of 3) |
+| Invented values | not measurable: no reply parsed |
+| Repair attempts | 2 (the limit), both failed |
+| Final plan validity | **invalid** → `plan_invalid`; nothing executed |
+
+Verdict: **Run 8 failed.** After it, unrestricted planning attempts stopped. Each later run (9–16) tested one structural correction.
+
+### Where the failures came from (runs 5–16)
+
+| Cause | Evidence | Correction (architecture, not prompt wording) |
+|---|---|---|
+| Capability selection / tool discovery | runs 5–8: the model picked design, geometry or ODE tools over the Reality Engine, even when the Reality Engine was ranked first and described accurately | deterministic capability matching: when the best-matching area has contracted tools, only those are offered (run 9 picked the right tools) |
+| Input binding | runs 5–7: invented settings, schema-invalid arguments for tools without contracts | the deterministic binder writes every argument from stated values (no invented numbers since run 7) |
+| Output wiring | runs 10–11: valid steps and formulas, invalid cross-check paths even with the valid list in the error | named cross-checks (formula + quantity); the binder resolves step, path, index and units |
+| Context limits | runs 4–5: `context_exceeded` | 16k context; compact sketch output (~600 tokens against 1,900) |
+| Model reasoning limits | run 12: ignored the documented sign convention (−600 against +600); run 14: rpm bound to a tooth-count input (caught by the unit check) | none in the planner: the verifier reports these honestly. A stronger model would reduce them; it needs the owner's approval (paid) |
+| Reproducibility | runs 12 and 13: same objective, different plans; no temperature was set, so provider-default sampling was used | **smallest correction (implemented):** deterministic decoding (temperature 0, fixed seed) for planning calls |
+| Input binding (names) | runs 15–16: formulas wrote a tool input name instead of the stated name bound to it; a value input was given an output path | **smallest correction (implemented):** (a) the decoding schema gives each slot tool its own step shape, and a value input may only be one of the stated value names (references: a step id; text: a short string); (b) an input name used in a formula resolves to the one stated value the same plan bound to that input, and the rewrite is recorded. Nothing unstated can bind; the binder still checks units, counts and order |
+| Binder defects (mine) | run 13: `unit_convert` had no slots; run 14: value names longer than the evaluator's 24 characters | fixed, with tests |
+
+Validation and Guardian were not weakened by any of these: every argument is still checked against the tool's input model, every cross-check against declared outputs, and every model and tool call goes through Guardian.
 
 ## Honest limits (so far)
 
