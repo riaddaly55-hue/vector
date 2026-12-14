@@ -29,6 +29,7 @@ from vector.memory.extraction import (
     engineering_candidates,
     extract_user,
     mission_candidates,
+    mission_subject,
     objective_candidate,
     programming_candidates,
     research_candidates,
@@ -217,6 +218,19 @@ class MemoryService:
             for c in cands:
                 self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
         return report
+
+    def prior_missions(
+        self, values: Sequence[str], objective: str, *, limit: int = 3
+    ) -> builtins.list[MemoryRecord]:
+        """Active records of earlier runs of the same mission (same stated values and
+        objective, the key ``observe_mission`` files them under), newest first. Only records
+        the user has not deleted or rejected; candidates are not offered as knowledge."""
+        subject = mission_subject(values, objective)
+        with self.store.read() as uow:
+            rows = uow.memory.find(subject=subject, limit=50)
+        active = [r for r in rows if r.status == "active"]
+        active.sort(key=lambda r: r.updated_at, reverse=True)
+        return active[:limit]
 
     def observe_mission(
         self,

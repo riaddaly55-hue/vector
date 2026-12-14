@@ -207,3 +207,18 @@ def test_team_mission_on_the_real_engines(client: Any, auth: dict[str, str]) -> 
     assert agents["data_analysis"]["steps_completed"] == 1
     assert agents["verification"]["gates_passed"] == 1
     assert m["status"] == ("completed" if VERIFIED else "completed_with_issues")
+
+
+def test_a_repeat_mission_is_offered_the_verified_outcome_of_the_first(
+    client: Any, auth: dict[str, str]
+) -> None:
+    body = {"objective": GEARS, "template": TEAM, "research": False}
+    first = client.post("/api/v1/missions", headers=auth, json=body).json()
+    assert first["memory_used"] == []
+    client.post(f"/api/v1/missions/{first['id']}/start", headers=auth)
+    done = _wait(client, auth, first["id"], {"completed", "completed_with_issues", "failed"})
+    kept = done["outcome"].get("memory") or []
+    second = client.post("/api/v1/missions", headers=auth, json=body).json()
+    offered = second["memory_used"]
+    assert [o["id"] for o in offered] == kept[:1], (kept, offered)
+    assert first["id"] in offered[0]["missions"] and "earlier verified run" in offered[0]["why"]

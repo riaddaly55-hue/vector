@@ -65,6 +65,17 @@ ACTOR = "user:owner"
 APPROVAL_WAIT_S = 900.0  # a model call waits this long for the user's decision
 
 
+def _mission_ids(provenance: dict[str, Any]) -> list[str]:
+    first = (provenance.get("references") or {}).get("mission")
+    ids = [str(x) for x in provenance.get("missions") or []]
+    return ids if first is None or first in ids else [str(first), *ids]
+
+
+def _value_lines(m: Mission) -> list[str]:
+    return [f"{v['name']} = {v['value']}{(' ' + v['unit']) if v.get('unit') else ''}"
+            for v in m.values]  # fmt: skip
+
+
 class ToolServicePort:
     def __init__(self, tools: Any) -> None:
         self.svc = tools
@@ -315,6 +326,7 @@ class MissionService:
             objective, now=datetime.now(UTC), template=template, research=research
         )
         validate(m, self.engine.tools, self.engine.agents)
+        m.memory_used = self._prior(m)
         self._save(m, "created", {"template": m.template, "digest": m.definition_digest()})
         self.ctx.guardian.audit.append(
             ACTOR, "mission.create", "ok", {"mission_id": m.id, "template": m.template}
@@ -550,12 +562,32 @@ class MissionService:
             m.outcome = {**m.outcome, "memory": kept}
         self._save(m, "outcome", {"grounded": m.outcome.get("grounded"), "memory": kept})
 
+    def _prior(self, m: Mission) -> list[dict[str, Any]]:
+        """Shared knowledge for the team: verified outcomes of earlier runs of this same
+        mission, with their memory ids (provenance). Offered as context only: no value in the
+        plan comes from them, and the user can inspect or delete each record."""
+        mem = getattr(self.ctx.core, "memory", None)
+        if mem is None or m.memory_used:
+            return list(m.memory_used)
+        try:
+            prior = mem.prior_missions(_value_lines(m), m.objective)
+        except Exception:  # knowledge is optional; a memory fault never blocks a mission
+            return []
+        return [
+            {
+                "id": r.id,
+                "text": r.content[:400],
+                "why": "an earlier verified run of this mission (same stated values and objective)",
+                "missions": _mission_ids(r.provenance)[-5:],
+            }
+            for r in prior
+        ]
+
     def _remember(self, m: Mission) -> list[str]:
         mem = getattr(self.ctx.core, "memory", None)
         if mem is None or m.status not in ("completed", "completed_with_issues"):
             return []
-        values = [f"{v['name']} = {v['value']}{(' ' + v['unit']) if v.get('unit') else ''}"
-                  for v in m.values]  # fmt: skip
+        values = _value_lines(m)
         results = [f"{s.id} {s.title}: {s.summary}" for s in m.steps
                    if s.status == "completed" and s.summary]  # fmt: skip
         results += [
