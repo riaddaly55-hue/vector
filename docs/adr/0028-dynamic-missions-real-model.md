@@ -75,6 +75,42 @@ that a real configured provider is used in demonstrations.
 9. **Core.** "mission: …" plans dynamically when a model is configured (`mission.planning` event, and the
    workspace follows the job). Without a model, the template compiler is used.
 
+10. **Hybrid planning (revision after real-model runs 1–6).** The model writes a *sketch*, not argument
+    structures. Responsibilities are split:
+    | Layer | Does |
+    |---|---|
+    | Language model | understands the objective, picks capability areas and tools, orders steps, names which stated value feeds which input, writes formulas for independent checks (names only, no numbers) |
+    | Deterministic binder (`missions/binding.py`) | turns the sketch into arguments from tool contracts (`contracts.Slot`), checks units without converting, turns step references into `$ref`, derives cross-check scales from output units |
+    | Tool contracts and input models | validate every argument before anything runs |
+    | Mission validator (`engine.validate`) | owners, dependencies, references, step limits |
+    | Engines (Reality Engine, scientific evaluator) | compute every value |
+    | Verification agent | cross-checks and acceptance checks against engine outputs |
+    | Guardian | authorizes every model call and every tool call |
+
+    The model is never the source of a calculated value. A formula may contain only stated value names,
+    earlier formula names, a fixed function list and small structural constants (0.5, 1, 2, 3, 4, 10, 60,
+    100, 1000). When only one party may run a tool, the registry assigns that owner (noted in the trace)
+    instead of spending a repair round. Tools without a bindable contract keep the previous path (model
+    arguments, validated). Tool selection shows the chosen areas in full and the rest of the catalogue by
+    id, so every tool stays discoverable without sending every description again. The plan stage is
+    capped at 1,200 output tokens and the repair limit stays at 2.
+11. **Providers.** The registry (`config/models.yaml`) lists only hosted Anthropic models. None is configured
+    (no key), and using one would be a paid, recurring cost and would send mission text off the machine, so
+    the owner must approve it first. The only free option that is available today is a local model through
+    `openai_compat` (llama.cpp). On this 4-core, 15 GB machine an 8B model would run at about half the 4B
+    model's speed, so a larger local model does not help here. The hybrid split reduces how much reasoning
+    is needed instead. Hosted providers stay supported: the planner goes through the Router unchanged.
+
+### Investigated, not implemented: mission-scoped model authorization
+Today every agent model call needs an owner approval: `model.invoke` is R2 and agents run at L1. A
+narrower alternative to raising agent autonomy is a **mission grant**. When the owner approves a plan job, Guardian would
+record a single grant bound to that job's id, with the following limits:
+the actors (`agent:planning`, `agent:coordinator`), the capability (`model.invoke`), the provider and model
+pinned by the Router at approval time, a call budget (for example 6), a token budget and an expiry (for
+example 30 minutes). Each call would consume budget and be audited as `grant.consume`. A grant
+would never cover tool calls, which keep their own Guardian decisions. It would not survive a restart and could be
+revoked. This changes the security boundary, so it is left for the owner to decide and is not built.
+
 ## Consequences
 - Missions are no longer limited to templates. Their decomposition, tool choice, ownership and
   cross-checks come from the model, within limits the platform enforces.

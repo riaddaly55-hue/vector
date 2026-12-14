@@ -17,6 +17,7 @@ import pytest
 
 from tests.test_missions import Agents, FakeTools, _gear_outputs
 from vector.missions import MissionEngine, MissionError
+from vector.missions import dynamic as dyn
 from vector.missions.dynamic import (
     ModelReply,
     Planner,
@@ -71,6 +72,7 @@ TOOLS = [
 AGENT_TOOLS = {
     "engineering": ["reality.simulate"],
     "mathematics": ["science.evaluate_model"],
+    "scientific": ["science.evaluate_model"],
     "research": ["web.search_scholarly"],
 }
 UNDERSTANDING = {
@@ -165,9 +167,12 @@ def test_cards_offer_only_tools_some_agent_may_run_and_mark_user_only_tools() ->
     cards = {c.id: c for c in build_cards(TOOLS, AGENT_TOOLS)}
     assert "secret.tool" not in cards
     assert cards["reality.create"].user_only and cards["reality.create"].owners == ()
-    assert cards["science.evaluate_model"].owners == ("mathematics",)
+    assert cards["science.evaluate_model"].owners == ("mathematics", "scientific")
     text = cards["reality.create"].render()
-    assert "teeth: integer[]" in text and "centre_distance_m" in text and "METRES" in text
+    # a bindable tool shows its inputs (the binder writes the arguments), not raw argument JSON
+    assert "inputs: teeth: stated values, in order" in text and "module_mm" in text
+    assert "centre_distance_m" in text and "METRES" in text and "args:" not in text
+    assert "formulas:" in cards["science.evaluate_model"].render()
 
 
 def test_every_stated_value_must_appear_in_its_source() -> None:
@@ -242,8 +247,7 @@ def test_a_number_the_model_computed_is_rejected_and_repaired() -> None:
 @pytest.mark.parametrize(
     ("plan", "needle"),
     [
-        (_step(0, owner="engineering"), "user-only"),
-        (_step(1, owner="research"), "may not run reality.simulate"),
+        (_step(2, owner="research"), "may not run science.evaluate_model"),
         (_step(1, tool_id="secret.tool"), "not one of the listed tools"),
         (_step(1, id="S7"), "id must be S2"),
         (_step(0, arguments={"request": {"module_mm": 2}}), "request.teeth: field required"),
@@ -541,3 +545,108 @@ def test_core_plans_a_requested_mission_when_a_model_is_configured(ctx: Any) -> 
     assert "Planning agent" in out.text and "Nothing has run yet" in out.text
     assert job["objective"] == OBJECTIVE and job["mission_id"] is None
     assert not any(e["type"] == "mission.started" for e in events)
+
+
+# ---- hybrid planning: the model sketches, the binder writes arguments ------------------------
+
+SKETCH: dict[str, Any] = {
+    "title": "Two-gear reduction",
+    "steps": [
+        {"id": "S1", "title": "Build", "owner": "engineering", "tool_id": "reality.create",
+         "inputs": [{"slot": "teeth", "use": ["driver_teeth", "driven_teeth"]},
+                    {"slot": "module_mm", "use": ["module"]},
+                    {"slot": "driver_rpm", "use": ["driver_rpm"]}]},
+        {"id": "S2", "title": "Simulate", "owner": "engineering", "tool_id": "reality.simulate",
+         "inputs": [{"slot": "scene", "use": ["S1"]}]},
+        {"id": "S3", "title": "Check", "owner": "mathematics", "tool_id": "science.evaluate_model",
+         "formulas": [
+             {"name": "n_out", "expression": "-driver_rpm*driver_teeth/driven_teeth",
+              "unit": "rpm"},
+             {"name": "a_mm", "expression": "module*(driver_teeth+driven_teeth)/2", "unit": "mm"},
+         ]},
+    ],
+    "cross_checks": [
+        {"id": "speed", "description": "output speed",
+         "left": "S2.data.outputs.joint_speeds_rpm.j_shaft_2", "right": "S3.n_out"},
+        {"id": "centre", "description": "centre distance",
+         "left": "S1.data.analyses.0.centre_distance_m", "right": "S3.a_mm"},
+    ],
+    "assumptions": [],
+    "limitations": [],
+}  # fmt: skip
+
+
+def _sketch(i: int | None = None, **changes: Any) -> dict[str, Any]:
+    p = json.loads(json.dumps(SKETCH))
+    if i is not None:
+        p["steps"][i].update(changes)
+    return p
+
+
+def test_a_sketch_is_bound_into_arguments_from_stated_values_only() -> None:
+    m = _plan(ScriptedModel(UNDERSTANDING, SKETCH))
+    s1, s2, s3 = m.steps
+    # the user-only tool gets its owner from the registry, recorded as a note
+    assert s1.owner == "user" and any("user-only" in n for n in m.planning["notes"])
+    assert s1.arguments == {"request": {"teeth": [20, 50], "module_mm": 2, "driver_rpm": 1500}}
+    assert s2.arguments == {"scene_id": {"$ref": "S1.scene_id"}} and s2.depends_on == ["S1"]
+    assert s3.arguments["definitions"][0] == {
+        "name": "n_out", "expression": "-driver_rpm*driver_teeth/driven_teeth"
+    }  # fmt: skip
+    assert s3.arguments["cases"][0]["values"] == {
+        "driven_teeth": 50, "driver_rpm": 1500, "driver_teeth": 20, "module": 2
+    }  # fmt: skip
+    speed, centre = m.cross_checks
+    assert speed.right == "S3.result.cases.0.values.n_out" and speed.scale == 1
+    # metres on the solver side, millimetres in the formula: the scale comes from the units
+    assert centre.right == "S3.result.cases.0.values.a_mm" and centre.scale == 1000
+
+
+def test_a_sketched_mission_runs_and_its_checks_agree() -> None:
+    tools = FakeTools(_gear_outputs())
+    m = asyncio.run(_planner(ScriptedModel(UNDERSTANDING, SKETCH), tools).plan(OBJECTIVE, now=NOW))
+    assert m.steps[2].arguments["cases"][0]["values"]["driver_rpm"] == 1500
+
+
+@pytest.mark.parametrize(
+    ("plan", "needle"),
+    [
+        (_sketch(2, formulas=[{"name": "n_out", "expression": "-driver_rpm*0.4", "unit": "rpm"}]),
+         "the number 0.4, which is not stated"),
+        (_sketch(2, formulas=[{"name": "n_out", "expression": "driver_rpm*ratio", "unit": "rpm"}]),
+         "'ratio', which is not a stated value"),
+        (_sketch(0, inputs=[{"slot": "teeth", "use": ["driver_teeth", "driven_teeth"]},
+                            {"slot": "module_mm", "use": ["driver_rpm"]}]),
+         "needs a value in mm; driver_rpm is in rpm"),
+        (_sketch(0, inputs=[{"slot": "teeth", "use": ["driver_teeth", "z9"]},
+                            {"slot": "module_mm", "use": ["module"]}]),
+         "'z9', which is not a stated value"),
+        (_sketch(0, inputs=[{"slot": "module_mm", "use": ["module"]}]), "input teeth is required"),
+        (_sketch(1, inputs=[{"slot": "scene", "use": ["S3"]}]),
+         "must name an earlier step"),
+        ({**_sketch(), "cross_checks": [{"id": "x", "description": "bad units",
+          "left": "S2.data.outputs.joint_speeds_rpm.j_shaft_2", "right": "S3.a_mm"}]},
+         "not comparable"),
+    ],
+)  # fmt: skip
+def test_bad_sketches_are_rejected_with_specific_errors(plan: Any, needle: str) -> None:
+    model = ScriptedModel(UNDERSTANDING, plan, plan, plan)
+    with pytest.raises(MissionError) as exc:
+        _plan(model)
+    assert exc.value.code == "plan_invalid"
+    assert any(needle in e for e in exc.value.detail["errors"]), exc.value.detail["errors"]
+
+
+def test_a_model_supplied_scale_is_replaced_by_the_unit_derived_one() -> None:
+    plan = _sketch()
+    plan["cross_checks"][1]["scale"] = 100  # wrong: metres -> millimetres is 1000
+    m = _plan(ScriptedModel(UNDERSTANDING, plan))
+    assert m.cross_checks[1].scale == 1000
+    assert any("replaced by 1000" in n for n in m.planning["notes"])
+
+
+def test_selection_lists_other_areas_by_id_only() -> None:
+    cards = build_cards(TOOLS, AGENT_TOOLS)
+    text = dyn.selection_prompt(OBJECTIVE, {"domains": ["reality"]}, cards)
+    assert "- reality.create" in text and "Other tools" in text and "web.search_scholarly" in text
+    assert "Search literature" not in text

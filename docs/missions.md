@@ -89,7 +89,8 @@ It polls every 600 ms while a mission is active.
 
 ## Dynamic missions (Wave 1)
 Decision: [ADR-0028](adr/0028-dynamic-missions-real-model.md). Code: `backend/src/vector/missions/dynamic.py`
-(planner, validation, coordinator) and `contracts.py` (documented outputs and checks per tool); the API
+(planner, validation, coordinator), `binding.py` (deterministic argument binding) and `contracts.py`
+(input slots, output units, documented outputs and checks per tool); the API
 wiring is in `api/missions.py`.
 
 With a model configured (`GET /missions/planner` → `model_available`), "Plan with the model" in the
@@ -98,9 +99,10 @@ workspace, or "mission: …" in the conversation, starts a **planning job**:
 | Stage | Who | Output (JSON, schema-constrained, then validated) |
 |---|---|---|
 | understand | Planning agent (model) | summary, capability areas, stated values with their source, quantities to compute, missing inputs |
-| select tools | Planning agent (model) | at most 8 tools from the catalogue (only when more are available) |
-| plan | Planning agent (model) | steps (one tool each, owner, arguments, `$ref`s), cross-checks, assumptions, limitations |
-| repair (≤ 2) | Planning agent (model) | the whole plan again, given the validator's errors |
+| select tools | Planning agent (model) | at most 8 tools; the chosen areas are listed in full, the rest of the catalogue by id |
+| plan | Planning agent (model) | a **sketch**: steps (one tool each, owner), which stated value feeds which input, which earlier step a step reads, formulas over value names for independent checks, cross-checks, assumptions, limitations |
+| bind | deterministic binder | arguments from the tool contracts; units checked, never converted; `$ref`s; cross-check scales from output units |
+| repair (≤ 2) | Planning agent (model) | the whole sketch again, given the validator's errors |
 | run | agents, through the tool service | as for every mission: Guardian per step, acceptance checks, cross-checks |
 | verify | Verification agent (deterministic) | blocks `completed` if a computed result has no independent cross-check |
 | consolidate | Coordinator (model) | an outcome in plain text; every number must appear in the recorded results |

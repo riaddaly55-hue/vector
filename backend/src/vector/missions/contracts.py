@@ -13,9 +13,27 @@ top-level fields of the tool's own output schema, and they get no default checks
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from vector.missions.schema import Check, Epistemic
+
+
+@dataclass(frozen=True)
+class Slot:
+    """One input of a tool that the deterministic binder fills.
+
+    The model only says WHICH stated value (or which earlier step) feeds a slot; the binder
+    writes the argument, checks the unit and never converts or invents a number."""
+
+    name: str
+    kind: Literal["value", "values", "ref"]
+    target: str  # argument path, dot-separated ("request.module_mm")
+    units: frozenset[str] = frozenset()  # accepted normalised units; empty = any
+    required: bool = True
+    ref_tool: str = ""  # kind "ref": the tool whose output is read
+    ref_output: str = ""  # kind "ref": that tool's output path
+    integer: bool = False
+    help: str = ""
 
 
 @dataclass(frozen=True)
@@ -27,6 +45,14 @@ class OutputContract:
     user_only: bool = False  # only the user may run it (an agent is refused by the engine)
     note: str = ""
     example: dict[str, Any] = field(default_factory=dict)
+    slots: tuple[Slot, ...] = ()  # inputs the binder fills from stated values / earlier steps
+    units: dict[str, str] = field(default_factory=dict)  # output path pattern -> unit
+    formulas: bool = False  # takes model-written formulas over stated values (no numbers)
+    fixed: dict[str, Any] = field(default_factory=dict)  # constant non-physical arguments
+
+    @property
+    def bindable(self) -> bool:
+        return bool(self.slots) or self.formulas
 
 
 def _c(cid: str, desc: str, path: str, op: str, value: Any = None) -> Check:
@@ -56,6 +82,30 @@ CONTRACTS: dict[str, OutputContract] = {
         ),
         epistemic="computed_by_solver",
         user_only=True,
+        slots=(
+            Slot(
+                "teeth",
+                "values",
+                "request.teeth",
+                frozenset({"count"}),
+                integer=True,
+                help="tooth counts in train order, driver first",
+            ),
+            Slot("module_mm", "value", "request.module_mm", frozenset({"mm"})),
+            Slot("driver_rpm", "value", "request.driver_rpm", frozenset({"rpm"}), required=False),
+            Slot(
+                "centre_distance_mm",
+                "value",
+                "request.centre_distance_mm",
+                frozenset({"mm"}),
+                required=False,
+                help="only when the user stated one",
+            ),
+        ),
+        units={
+            "data.analyses.{i}.centre_distance_m": "m",
+            "data.analyses.{i}.contact_ratio": "1",
+        },
         note="Runs with the user's authority: every value must be one the user stated. "
         'Arguments: {"request": {"teeth": [z1, z2, ...], "module_mm": m, '
         '"driver_rpm": n}}.',
@@ -79,7 +129,19 @@ CONTRACTS: dict[str, OutputContract] = {
             ),
         ),
         epistemic="computed_by_solver",
-        note='Arguments: {"scene_id": {"$ref": "S1.scene_id"}}.',
+        slots=(
+            Slot(
+                "scene",
+                "ref",
+                "scene_id",
+                ref_tool="reality.create",
+                ref_output="scene_id",
+                help="the step that created the scene",
+            ),
+        ),
+        units={"data.outputs.joint_speeds_rpm.j_shaft_{n}": "rpm"},
+        note='Arguments: {"scene_id": {"$ref": "S1.scene_id"}}. Speeds are signed: each '
+        "external mesh reverses the direction, so shaft 2 of a pair turns negative.",
     ),
     "science.evaluate_model": OutputContract(
         outputs={
@@ -88,6 +150,7 @@ CONTRACTS: dict[str, OutputContract] = {
         },
         checks=(_c("no_failures", "every definition evaluated", "result.failed", "eq", 0),),
         epistemic="calculated",
+        formulas=True,
         note='Arguments: {"definitions": [{"name": "ratio", "expression": '
         '"z1/z2"}], "cases": [{"id": "c1", "values": {"z1": 20}}]}. '
         "Expressions use + - * / ^ and parentheses over the case values and earlier names.",

@@ -37,6 +37,15 @@ from datetime import datetime
 from typing import Any, Protocol
 from uuid import uuid4
 
+from vector.missions.binding import (
+    bind_formulas,
+    bind_slots,
+    derived_scale,
+    expand_formula_ref,
+    ident,
+    slot_help,
+    stated_names,
+)
 from vector.missions.contracts import CONTRACTS, settings_for
 from vector.missions.engine import USER_OWNER, AgentDirectory, ToolPort, validate
 from vector.missions.refs import refs_in
@@ -49,6 +58,7 @@ from vector.missions.schema import (
 )
 
 MAX_REPAIRS = 2
+PLAN_MAX_TOKENS = 1200  # a sketch, not argument structures: keeps a CPU model's plan short
 ORIGIN = "dynamic"
 
 # ------------------------------------------------------------------------------- ports
@@ -95,6 +105,7 @@ class ToolCard:
     outputs: dict[str, str]
     note: str = ""
     checkable: bool = False  # its output paths and acceptance checks are documented (a contract)
+    inputs: str = ""  # bindable tools: the slots the binder fills (the model never writes args)
 
     @property
     def domain(self) -> str:
@@ -103,7 +114,8 @@ class ToolCard:
     def render(self) -> str:
         who = "user-only (owner: user)" if self.user_only else "owners: " + ", ".join(self.owners)
         out = "; ".join(f"{k} = {v}" for k, v in self.outputs.items()) or "see tool output"
-        lines = [f"- {self.id} [{who}] - {self.description}", f"  args: {self.args}"]
+        lines = [f"- {self.id} [{who}] - {self.description}"]
+        lines.append(f"  inputs: {self.inputs}" if self.inputs else f"  args: {self.args}")
         lines.append(f"  outputs: {out}")
         if self.note:
             lines.append(f"  note: {self.note}")
@@ -171,11 +183,21 @@ def build_cards(
                 user_only=user_only,
                 args=compact_schema(ins),
                 outputs=outputs,
-                note=c.note if c else "",
+                note=(c.note if c and not c.bindable else ""),
                 checkable=c is not None,
+                inputs=_inputs_text(c) if c and c.bindable else "",
             )
         )
     return sorted(cards, key=lambda k: k.id)
+
+
+def _inputs_text(c: Any) -> str:
+    if c.formulas:
+        return (
+            "formulas: [{name, expression, unit}] written over the stated value names "
+            "(+ - * / ^ parentheses sqrt pi); no numbers of your own"
+        )
+    return slot_help(c)
 
 
 def domains(cards: Sequence[ToolCard]) -> dict[str, list[ToolCard]]:
@@ -255,12 +277,39 @@ def plan_schema(tool_ids: Sequence[str], owners: Sequence[str]) -> dict[str, Any
                 "items": {
                     "type": "object",
                     "additionalProperties": False,
-                    "required": ["id", "title", "owner", "tool_id", "arguments", "depends_on"],
+                    "required": ["id", "title", "owner", "tool_id"],
                     "properties": {
                         "id": _STR,
                         "title": _SHORT,
                         "owner": {"type": "string", "enum": list(owners)},
                         "tool_id": {"type": "string", "enum": list(tool_ids)},
+                        "inputs": {
+                            "type": "array",
+                            "maxItems": 8,
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["slot", "use"],
+                                "properties": {
+                                    "slot": _SHORT,
+                                    "use": {"type": "array", "items": _SHORT, "maxItems": 12},
+                                },
+                            },
+                        },
+                        "formulas": {
+                            "type": "array",
+                            "maxItems": 8,
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["name", "expression", "unit"],
+                                "properties": {
+                                    "name": _SHORT,
+                                    "expression": {"type": "string", "maxLength": 300},
+                                    "unit": _SHORT,
+                                },
+                            },
+                        },
                         "arguments": {"type": "object"},
                         "depends_on": _STRS,
                         "required": {"type": "boolean"},
@@ -314,19 +363,24 @@ describe it as JSON. You never solve the task yourself.
   the tools will calculate it. If every input is stated, missing is [].
 - constraints and deliverables: short phrases."""
 
-PLAN_SYSTEM = """You are the Planning agent of V.E.C.T.O.R. Make an execution plan as JSON using
-ONLY the tools listed. Rules:
-1. Each step runs exactly one tool. Step ids are S1, S2, S3 ... in order.
+PLAN_SYSTEM = """You are the Planning agent of V.E.C.T.O.R. Sketch an execution plan as JSON using
+ONLY the tools listed. V.E.C.T.O.R. writes the tool arguments itself from your sketch. Rules:
+1. Each step runs exactly one tool. Step ids are S1, S2, S3 ... in order. Keep it short: only
+   the steps the objective needs (a literature step only if it asks for one).
 2. owner is one of the tool's listed owners, or "user" for user-only tools.
-3. arguments follow the tool's args format. For physical quantities use ONLY the stated values;
-   never invent or compute a number yourself. To use an earlier step's output write
-   {"$ref": "S1.<output path>"} and put that step in depends_on.
-4. Independent checking: when a step computes a quantity, plan another step that computes it by
-   a different method (for example science.evaluate_model owned by the mathematics agent) and
-   add a cross_check whose left and right are "<step id>.<output path>". scale multiplies the
-   left value before the comparison (for example 1000 to turn metres into millimetres).
-5. Only plan steps the objective needs. A literature step only if the objective asks for it.
-6. assumptions and limitations: short honest phrases about what the plan does not establish."""
+3. For a tool with "inputs": give inputs as [{"slot": <input name>, "use": [<stated value
+   names>]}]; for an input that reads an earlier step, use: ["S1"]. Never write numbers.
+4. For a tool that takes "formulas": give formulas as [{"name", "expression", "unit"}] written
+   with the stated value NAMES (for example driver_rpm * driver_teeth / driven_teeth); never
+   put a stated number into an expression, and never compute a result yourself.
+5. For a tool with "args" only: give arguments in that format, using stated values only.
+6. Independent checking: when a step computes a quantity the user wants checked, add a formulas
+   step (owner: mathematics) that computes it from the stated values, and a cross_check with
+   left = "<step id>.<output path>" of the computing step and right = "<formula step id>.<formula
+   name>". Units are converted automatically from the listed output units.
+7. assumptions and limitations: short honest phrases about what the plan does not establish.
+Shape of one step (placeholders, not a template): {"id": "S2", "title": "...", "owner": "<owner>",
+"tool_id": "<tool>", "inputs": [{"slot": "<input>", "use": ["<stated value name or S1>"]}]}"""
 
 SELECT_SYSTEM = """You are the Planning agent of V.E.C.T.O.R. Choose the tools an execution plan
 for the objective will need, from the catalogue only: at most 8, the fewest that do the job.
@@ -384,11 +438,16 @@ def selection_schema(tool_ids: Sequence[str]) -> dict[str, Any]:
 def selection_prompt(
     objective: str, understanding: Mapping[str, Any], cards: Sequence[ToolCard]
 ) -> str:
+    chosen = set(understanding.get("domains") or [])
+    full = [c for c in cards if not chosen or c.domain in chosen]
+    rest = [c for c in cards if chosen and c.domain not in chosen]
     lines = [
         f"- {c.id} [{'user-only' if c.user_only else ', '.join(c.owners)}]"
         f"{' (results checkable)' if c.checkable else ''}: {c.description}"
-        for c in cards
+        for c in full
     ]
+    if rest:  # the whole catalogue stays selectable; outside the chosen areas, by id only
+        lines.append("Other tools (outside the areas you chose): " + ", ".join(c.id for c in rest))
     wanted = ", ".join(str(x) for x in understanding.get("to_compute") or []) or "-"
     return (
         "Catalogue:\n" + "\n".join(lines)
@@ -465,7 +524,7 @@ def check_values(
     errors: list[str] = []
     seen: set[str] = set()
     for v in values:
-        name = str(v.get("name", "")).strip()[:40]
+        name = ident(str(v.get("name", "")))
         src = str(v.get("source", "objective")).strip()
         if not name or name in seen:
             errors.append(f"value {name!r}: missing or duplicate name")
@@ -553,9 +612,18 @@ def mission_from_plan(
     checker: ArgsChecker | None,
     now: datetime,
     mission_id: str | None = None,
+    notes: list[str] | None = None,
 ) -> tuple[Mission | None, list[str]]:
-    """Validate a model plan and build the mission. Returns (mission, errors)."""
+    """Validate a model plan and build the mission. Returns (mission, errors).
+
+    Steps on tools with a bindable contract are written by the deterministic binder from the
+    model's sketch (stated value names, earlier steps, formulas); other tools take the model's
+    arguments. Either way every argument is checked before anything runs."""
     errors: list[str] = []
+    notes = notes if notes is not None else []
+    named = stated_names(values)
+    step_tools: dict[str, str] = {}
+    formula_units: dict[str, dict[str, str]] = {}
     raw_steps = list(plan.get("steps") or [])
     if not raw_steps:
         return None, ["the plan has no steps"]
@@ -574,14 +642,39 @@ def mission_from_plan(
         if card is None:
             errors.append(f"{sid}: tool {tid!r} is not one of the listed tools")
             continue
+        # an owner is fixed by the registry when only one party may run the tool: assign it
+        # (recorded) rather than spend a repair round on it; a real choice stays the model's
         if card.user_only and owner != USER_OWNER:
-            errors.append(f'{sid}: {tid} is user-only; its owner must be "user"')
+            notes.append(f"{sid}: {tid} is user-only; owner set to user (model said {owner!r})")
+            owner = USER_OWNER
+        elif not card.user_only and owner not in card.owners and len(card.owners) == 1:
+            notes.append(
+                f"{sid}: only {card.owners[0]} may run {tid}; owner set (model said {owner!r})"
+            )
+            owner = card.owners[0]
         if not card.user_only and owner not in card.owners:
             errors.append(f"{sid}: owner {owner!r} may not run {tid}; allowed: {list(card.owners)}")
-        args = s.get("arguments")
-        if not isinstance(args, dict):
-            errors.append(f"{sid}: arguments must be an object")
-            args = {}
+        contract = CONTRACTS.get(tid)
+        bound_deps: list[str] = []
+        if contract is not None and contract.bindable and (s.get("inputs") or s.get("formulas")):
+            if contract.formulas:
+                b = bind_formulas(sid, s, named)
+                formula_units[sid] = b.formula_units
+            else:
+                b = bind_slots(sid, s, contract, named, step_tools)
+            errors += b.errors
+            args = b.arguments
+            bound_deps = b.depends_on
+        else:
+            args = s.get("arguments")
+            if not isinstance(args, dict):
+                errors.append(
+                    f"{sid}: give inputs/formulas as the tool card says"
+                    if contract is not None and contract.bindable
+                    else f"{sid}: arguments must be an object"
+                )
+                args = {}
+        step_tools[sid] = tid
         # references written as strings "S1.scene_id" -> {"$ref": ...} is NOT guessed: say so
         settings = settings_for(tid)
         for path, num in _numeric_leaves(args):
@@ -596,12 +689,15 @@ def mission_from_plan(
         if checker is not None:
             for e in checker.check_args(tid, _placeholder(args)):
                 errors.append(f"{sid} ({tid}) arguments: {e}")
-        deps = [str(d).strip() for d in (s.get("depends_on") or [])]
+        deps = [str(d).strip() for d in (s.get("depends_on") or []) if str(d).strip()]
+        deps = [d for d in deps if d in step_tools and d != sid]
+        for d in bound_deps:
+            if d not in deps:
+                deps.append(d)
         for ref in refs_in(args):
             dep = ref.split(".", 1)[0]
             if dep not in deps:
                 deps.append(dep)  # a reference implies the dependency; recorded, not guessed
-        contract = CONTRACTS.get(tid)
         try:
             steps.append(
                 Step(
@@ -623,11 +719,21 @@ def mission_from_plan(
     cross: list[CrossCheck] = []
     for j, c in enumerate(plan.get("cross_checks") or [], start=1):
         left, right = _norm_ref(str(c.get("left", ""))), _norm_ref(str(c.get("right", "")))
+        left = expand_formula_ref(left, step_tools)
+        right = expand_formula_ref(right, step_tools)
         bad = [x for x in (left, right) if "." not in x or x.split(".", 1)[0] not in ids]
         if bad:
             errors.append(f"cross_check {j}: {bad} must be '<step id>.<output path>' of a step")
             continue
+        derived, why = derived_scale(left, right, step_tools, formula_units)
         scale = c.get("scale", 1.0)
+        if derived is not None:
+            if isinstance(scale, int | float) and not _same(float(scale), derived) and scale != 1:
+                notes.append(f"cross_check {j}: scale {scale} replaced by {derived:g} ({why})")
+            scale = derived
+        elif "not comparable" in why:
+            errors.append(f"cross_check {j}: cannot compare {left} with {right}: {why}")
+            continue
         rel = c.get("rel_tol", 1e-6)
         if not isinstance(scale, int | float) or not math.isfinite(scale) or scale == 0:
             errors.append(f"cross_check {j}: scale must be a non-zero number")
@@ -901,7 +1007,7 @@ class Planner:
                     [c.id for c in cards],
                     sorted({o for c in cards for o in c.owners} | {USER_OWNER}),
                 ),
-                2000,
+                PLAN_MAX_TOKENS,
             )
             if plan is None:
                 errors = ["the reply was not valid JSON"]
@@ -918,6 +1024,7 @@ class Planner:
                 checker=self.checker,
                 now=now,
                 mission_id=mission_id,
+                notes=trace.notes,
             )
             if mission is not None:
                 mission.memory_used = [
