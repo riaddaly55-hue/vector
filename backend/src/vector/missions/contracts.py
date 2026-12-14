@@ -26,7 +26,7 @@ class Slot:
     writes the argument, checks the unit and never converts or invents a number."""
 
     name: str
-    kind: Literal["value", "values", "ref"]
+    kind: Literal["value", "values", "ref", "text"]
     target: str  # argument path, dot-separated ("request.module_mm")
     units: frozenset[str] = frozenset()  # accepted normalised units; empty = any
     required: bool = True
@@ -34,6 +34,7 @@ class Slot:
     ref_output: str = ""  # kind "ref": that tool's output path
     integer: bool = False
     help: str = ""
+    unit_target: str = ""  # kind "value": also write the stated value's own unit here
 
 
 @dataclass(frozen=True)
@@ -212,6 +213,17 @@ CONTRACTS: dict[str, OutputContract] = {
     "science.unit_convert": OutputContract(
         outputs={"result": "the converted quantity"},
         epistemic="calculated",
+        summary="Convert one stated value from its stated unit to another unit.",
+        slots=(
+            Slot(
+                "value",
+                "value",
+                "value",
+                unit_target="from_unit",
+                help="its stated unit is the unit converted from",
+            ),
+            Slot("to_unit", "text", "to_unit", help="the unit to convert to, e.g. m"),
+        ),
     ),
 }
 

@@ -766,3 +766,24 @@ def test_plan_schema_names_checkable_quantities() -> None:
     assert set(item["properties"]["measures"]["enum"]) == {
         "centre_distance", "contact_ratio", "shaft_speed"
     }  # fmt: skip
+
+
+def test_long_value_names_fit_the_evaluator_and_stay_distinct() -> None:
+    obj = "a 16-tooth pinion and a 64-tooth wheel"
+    vals = [
+        {"name": "number of teeth of the pinion", "value": 16, "unit": "", "source": "objective"},
+        {"name": "number of teeth of the pinion!", "value": 64, "unit": "", "source": "objective"},
+    ]
+    ok, errors = check_values(vals, obj, {})
+    names = [v["name"] for v in ok]
+    assert not errors and all(len(n) <= 24 for n in names) and len(set(names)) == 2, names
+
+
+def test_unit_conversion_is_bound_from_the_stated_unit() -> None:
+    from vector.missions.binding import bind_slots
+    from vector.missions.contracts import CONTRACTS
+
+    values = {"module": {"name": "module", "value": 2, "unit": "mm", "source": "objective"}}
+    raw = {"inputs": [{"slot": "value", "use": ["module"]}, {"slot": "to_unit", "use": ["m"]}]}
+    b = bind_slots("S5", raw, CONTRACTS["science.unit_convert"], values, {})
+    assert not b.errors and b.arguments == {"value": 2, "from_unit": "mm", "to_unit": "m"}

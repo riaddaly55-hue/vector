@@ -620,6 +620,11 @@ def check_values(
     seen: set[str] = set()
     for v in values:
         name = ident(str(v.get("name", "")))
+        if name in seen and str(v.get("name", "")).strip() != name:  # distinct after shortening
+            k = 2
+            while f"{name[:21]}_{k}" in seen:
+                k += 1
+            name = f"{name[:21]}_{k}"
         src = str(v.get("source", "objective")).strip()
         if not name or name in seen:
             errors.append(f"value {name!r}: missing or duplicate name")

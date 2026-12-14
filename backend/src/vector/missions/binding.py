@@ -26,7 +26,7 @@ from typing import Any
 
 from vector.missions.contracts import CONTRACTS, OutputContract, Slot
 
-IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,31}$")
+IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,23}$")  # the evaluator's name limit
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NUMBER = re.compile(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
@@ -98,7 +98,7 @@ def ident(name: str) -> str:
     s = re.sub(r"[^A-Za-z0-9_]+", "_", name.strip()).strip("_")
     if not s or not s[0].isalpha():
         s = "v_" + s
-    return s[:32]
+    return s[:24]
 
 
 # ------------------------------------------------------------------------------- binding
@@ -199,6 +199,13 @@ def bind_slots(
             if target not in b.depends_on:
                 b.depends_on.append(target)
             continue
+        if slot.kind == "text":
+            text = names[0][:40]
+            if not text or any(ch in text for ch in "{}$"):
+                b.errors.append(f"{sid}: input {slot.name} needs a short text such as a unit")
+                continue
+            _set(b.arguments, slot.target, text)
+            continue
         if slot.kind == "value" and len(names) != 1:
             b.errors.append(f"{sid}: input {slot.name} takes exactly one stated value")
             continue
@@ -206,6 +213,12 @@ def bind_slots(
         if any(n is None for n in nums):
             continue
         _set(b.arguments, slot.target, nums if slot.kind == "values" else nums[0])
+        if slot.unit_target and slot.kind == "value":
+            unit = str(values[names[0]].get("unit", "")).strip()
+            if not unit:
+                b.errors.append(f"{sid}: {names[0]} has no stated unit to convert from")
+                continue
+            _set(b.arguments, slot.unit_target, unit)
     return b
 
 
@@ -441,6 +454,7 @@ def slot_help(contract: OutputContract) -> str:
     parts = []
     for s in contract.slots:
         what = {
+            "text": "a short text",
             "value": "one stated value",
             "values": "stated values, in order",
             "ref": f"an earlier {s.ref_tool or 'step'} step id",
