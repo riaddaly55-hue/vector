@@ -131,6 +131,15 @@ sources are now kept. The final run uses a question whose results include arXiv 
 
   These are research-engine quality gaps (`research.flow.extract`), not workspace defects. They are
   recorded, not hidden.
+
+  **Follow-up:** all three were fixed in the next research-engine change. The causes were:
+  * the PDF word-gap threshold;
+  * ligatures in `/Differences` encodings;
+  * small-capital headings hiding the reference list;
+  * running headers and captions.
+
+  Measured on the same two arXiv papers; see
+  [research.md](../research.md#fixes-from-the-live-arxiv-run-2026-12-15).
 * The uploaded document was stored but no later run was started in this session, so its use as
   evidence was not shown live (it is covered by the offline tests).
 * The upload form's success note was keyed per research after the final run. That change is only

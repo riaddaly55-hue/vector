@@ -396,6 +396,59 @@ class Font:
     cmap: dict[bytes, str] | None
     width: int  # code length in bytes
     two_byte: bool
+    # simple fonts: code -> text from the font's /Encoding /Differences glyph names (used when
+    # there is no ToUnicode map, or it lacks the code); ligatures such as "fi" live only here
+    codes: dict[int, str] = field(default_factory=dict)
+
+
+# Adobe glyph names seen in /Differences of LaTeX and office PDFs, beyond single letters/digits
+_GLYPHS = {
+    "fi": "fi", "fl": "fl", "ff": "ff", "ffi": "ffi", "ffl": "ffl", "dotlessi": "ı",
+    "space": " ", "exclam": "!", "quotedbl": '"', "numbersign": "#", "dollar": "$",
+    "percent": "%", "ampersand": "&", "quotesingle": "'", "quoteright": "’", "quoteleft": "‘",
+    "quotedblleft": "“", "quotedblright": "”", "parenleft": "(", "parenright": ")",
+    "asterisk": "*", "plus": "+", "comma": ",", "hyphen": "-", "period": ".", "slash": "/",
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+    "seven": "7", "eight": "8", "nine": "9", "colon": ":", "semicolon": ";", "less": "<",
+    "equal": "=", "greater": ">", "question": "?", "at": "@", "bracketleft": "[",
+    "backslash": "\\", "bracketright": "]", "asciicircum": "^", "underscore": "_",
+    "grave": "`", "braceleft": "{", "bar": "|", "braceright": "}", "asciitilde": "~",
+    "endash": "–", "emdash": "—", "bullet": "•", "dagger": "†", "daggerdbl": "‡",
+    "section": "§", "paragraph": "¶", "degree": "°", "multiply": "×", "minus": "−",
+    "periodcentered": "·", "ellipsis": "…", "copyright": "©", "registered": "®",
+}  # fmt: skip
+
+
+def glyph_text(name: str) -> str | None:
+    """Text of an Adobe glyph name (``fi`` -> "fi", ``uni00E9`` -> "é"); None if unknown."""
+    if len(name) == 1 and name.isalnum():
+        return name
+    if name in _GLYPHS:
+        return _GLYPHS[name]
+    m = re.fullmatch(r"uni([0-9A-F]{4})", name)
+    if m:
+        return chr(int(m.group(1), 16))
+    base = name.split(".", 1)[0]  # "a.sc", "one.oldstyle"
+    if base != name and base:
+        return glyph_text(base)
+    return None
+
+
+def encoding_codes(enc: Any) -> dict[int, str]:
+    """Code -> text from an /Encoding dictionary's /Differences array."""
+    out: dict[int, str] = {}
+    if not isinstance(enc, dict) or not isinstance(enc.get("Differences"), list):
+        return out
+    code = 0
+    for item in enc["Differences"][:1024]:
+        if isinstance(item, int):
+            code = item
+        elif isinstance(item, Name):
+            t = glyph_text(item.value)
+            if t is not None and 0 <= code <= 255:
+                out[code] = t
+            code += 1
+    return out
 
 
 def parse_cmap(raw: bytes) -> tuple[dict[bytes, str], int]:
@@ -457,7 +510,8 @@ def fonts_of(pdf: Pdf, page: dict[str, Any]) -> dict[str, Font]:
             raw = pdf.decode(tu.num)
             if raw:
                 cmap, width = parse_cmap(raw)
-        out[key] = Font(cmap, width, two)
+        codes = {} if two else encoding_codes(pdf.get(f.get("Encoding")))
+        out[key] = Font(cmap, width, two, codes)
     return out
 
 
@@ -489,6 +543,8 @@ def _decode(s: PdfString, font: Font | None) -> tuple[str, int]:
         for k in range(0, len(s.raw), w):
             code = s.raw[k : k + w]
             ch = font.cmap.get(code)
+            if ch is None and w == 1:
+                ch = font.codes.get(code[0])
             if ch is None:
                 bad += 1
             else:
@@ -496,7 +552,16 @@ def _decode(s: PdfString, font: Font | None) -> tuple[str, int]:
         return "".join(out), bad
     if font is not None and font.two_byte:
         return "", max(1, len(s.raw) // 2)
+    if font is not None and font.codes:
+        codes = font.codes
+        return "".join(codes.get(b) or bytes([b]).decode("cp1252", "replace") for b in s.raw), 0
     return s.raw.decode("cp1252", errors="replace"), 0
+
+
+# A TJ offset (thousandths of an em, negative moves right) at or below this is a word gap.
+# Measured on arXiv LaTeX papers: kerning stays within -60..+30 while word gaps in justified
+# Times text run from about -200 to -370, often exactly -250 (the space width).
+WORD_GAP = -150
 
 
 def interpret(stream: bytes, fonts: dict[str, Font], pdf: Pdf | None = None) -> PageText:
@@ -539,7 +604,7 @@ def interpret(stream: bytes, fonts: dict[str, Font], pdf: Pdf | None = None) -> 
                     t, bad = _decode(item, font)
                     out.append(t)
                     undecoded += bad
-                elif isinstance(item, int | float) and item < -250:
+                elif isinstance(item, int | float) and item <= WORD_GAP:
                     out.append(" ")
         elif op in ("T*",):
             out.append("\n")

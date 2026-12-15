@@ -20,8 +20,8 @@ not here. The mapping from the final vision to the catalog is in
 
 1. Research engine follow-ups after the live approval run
    ([verification/research-live-approval.md](verification/research-live-approval.md)):
-   - extraction quality on real PDFs: words run together, excerpts cross headers and captions,
-     and bibliography entries become evidence;
+   - a fresh live run to confirm the PDF extraction fixes end to end (done offline on the same
+     two arXiv papers); multi-column order and in-text small capitals remain;
    - claims, contradictions and hypotheses views in the workspace.
 2. `core.context.graph`: Core reads related works, concepts and linked researches of the current
    project from the knowledge graph as context (never as evidence); project memory, missions

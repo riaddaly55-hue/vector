@@ -21,9 +21,16 @@ Repairs (each one counted in ``repairs``):
   extraction) is treated as a line break;
 * ``spaces_collapsed``: runs of spaces and tabs become one space.
 
+* ``running_lines_skipped``: a line repeated at least three times (a running header or footer,
+  such as the paper title on every page) is left out of the analysis text, so a sentence that
+  continues across a page break stays one sentence;
+* ``caption_breaks``: a line that starts a figure or table caption (``Figure 3:``) starts a new
+  paragraph, so body text and captions do not run into one sentence.
+
 Headings (numbered such as ``2.1 Results``, well-known section names, short upper-case lines)
-are recorded with their offsets. Text after a References/Bibliography heading is marked so
-evidence is not taken from a reference list.
+are recorded with their offsets; small-capital headings extracted letter-split
+(``R EFERENCES``, ``1 I NTRODUCTION``) are recognised and recorded joined. Text after a
+References/Bibliography heading is marked so evidence is not taken from a reference list.
 """
 
 from __future__ import annotations
@@ -149,15 +156,37 @@ class Normalized:
 
 
 _TERMINAL = re.compile(r"[.!?:][\"”')\]]?$")
+_CAPTION = re.compile(r"(?i)(?:fig\.?|figure|table|scheme)\s*[0-9IVX]+\s*[:.|]")
+# small capitals extracted as a capital, a space and the rest in capitals: "R EFERENCES"
+_SMALLCAPS = re.compile(r"\b([A-Z]) (?=[A-Z]{2,}\b)")
+
+
+def smallcaps(s: str) -> str:
+    """``R EFERENCES`` -> ``REFERENCES``; ``1 I NTRODUCTION`` -> ``1 INTRODUCTION``."""
+    return _SMALLCAPS.sub(r"\1", s)
+
+
+def _running_lines(lines: list[str]) -> set[str]:
+    """Lines repeated on several pages: running headers and footers (not headings or formulas)."""
+    seen = Counter(x.strip() for x in lines if len(x.strip()) >= 12)
+    return {
+        line
+        for line, n in seen.items()
+        if n >= 3 and len(re.findall(r"[A-Za-z]{2,}", line)) >= 2 and not _is_heading(line)
+    }
 
 
 def _is_heading(line: str) -> bool:
     s = line.strip()
     if not s or len(s) > 90:
         return False
+    s = smallcaps(s)
+    if not s[0].isalnum() or re.search(r"[=+(){};∆∑]", s):
+        return False  # formula lines ("= SOFT MAX (", "Q; K; V = XW") are not headings
     bare = re.sub(r"^(?:\d{1,2}(?:\.\d{1,2})*\.?|[IVX]{1,4}\.)\s+", "", s).rstrip(":. ").lower()
     if bare in _HEADING_NAMES:
-        return True
+        # "results." alone on a line is the end of a wrapped sentence, not a heading
+        return not (s[0].islower() and s.endswith("."))
     if _NUMBERED.match(s) and len(s.split()) <= 10:
         return True
     letters = [c for c in s if c.isalpha()]
@@ -214,6 +243,7 @@ def normalise(original: str) -> Normalized:
     for raw in original.split("\n"):
         lines.append((pos, pos + len(raw)))
         pos += len(raw) + 1
+    running = _running_lines([original[a:z] for a, z in lines])
     in_para = False
     prev_text = ""
     prev_end = 0  # original offset just after the previous line (its newline)
@@ -228,6 +258,9 @@ def normalise(original: str) -> Normalized:
             if in_para and blank_at is None:
                 blank_at = nl
             continue
+        if s in running:
+            repairs["running_lines_skipped"] += 1
+            continue  # the paragraph (and a sentence across the page break) continues
         lead = len(line) - len(line.lstrip())
         cs, ce = ls + lead, ls + lead + len(s)
         if in_para and blank_at is not None:
@@ -249,7 +282,7 @@ def normalise(original: str) -> Normalized:
                 repairs["paragraph_breaks"] += 1
             start = len(b.out)
             b.copy(cs, ce, repairs)
-            title = "".join(b.out[start:])
+            title = smallcaps("".join(b.out[start:]))
             headings.append((start, title[:200]))
             bare = re.sub(r"^[\dIVX.]+\s+", "", title).rstrip(":. ").lower()
             if bare in REFERENCE_HEADINGS and refs is None:
@@ -259,6 +292,13 @@ def normalise(original: str) -> Normalized:
             in_para = False
             prev_text = ""
             continue
+        if in_para and _CAPTION.match(s):
+            b.rstrip()
+            b.put("\n", ls)
+            b.put("\n", ls)
+            repairs["caption_breaks"] += 1
+            in_para = False
+            prev_text = ""
         if in_para:
             b.rstrip()
             first = s.split(" ", 1)[0]
@@ -428,10 +468,30 @@ def quality(span: Span, *, max_len: int = 700) -> tuple[str, list[str]]:
         notes.append("no sentence end (fragment, caption or truncated text)")
     if len(t.split()) < 6:
         notes.append("fewer than six words")
-    if re.match(r"(?i)(?:fig\.?|figure|table|scheme)\s*[0-9IVX]+\s*[:.|]", t):
+    if _CAPTION.match(t):
         notes.append("figure or table caption")
     if len(re.findall(r"[†‡§¶*]", t)) >= 3 or len(re.findall(r"@", t)) >= 1:
         notes.append("author or affiliation list")
     if len(span.text) >= max_len:
         notes.append("cut at the excerpt length limit")
     return ("limited" if notes else "complete"), notes
+
+
+_AUTHOR = re.compile(r"\b[A-Z][A-Za-z'’\-]+,\s(?:[A-Z]\.\s?-?)+")
+
+
+def is_table_text(text: str) -> bool:
+    """A run of table cells rather than a statement: many numeric cells, few words between."""
+    toks = text.split()
+    nums = [t for t in toks if re.fullmatch(r"[-+±]?\d+(?:[.,]\d+)?%?[,;]?", t)]
+    return len(nums) >= 6 and len(nums) >= 0.3 * len(toks)
+
+
+def is_reference_entry(text: str) -> bool:
+    """A bibliography entry rather than a statement: a numbered reference (``[12] ...``) or an
+    author list (``Roy, A., Saffar, M., and ...``) at its start. Used where the reference
+    section was not recognised by its heading."""
+    t = text.strip()
+    if re.match(r"\[\d{1,3}\]\s", t):
+        return True
+    return len(_AUTHOR.findall(t[:160])) >= 2

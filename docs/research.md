@@ -167,6 +167,42 @@ the start of a reference list are recorded. Sentence boundaries respect abbrevia
 (`et al.`, `Fig.`, `e.g.`), initials and decimals. The normalised text and the repair counts
 are stored with the document (`body.normalized`).
 
+### Fixes from the live arXiv run (2026-12-15)
+
+The live OpenAlex/arXiv run showed four defects on real papers (arXiv 2406.16747 and
+2110.11299). Each fix is now in place:
+
+* **Word spacing (PDF parser).** `vector.tools.pdf` treated a TJ offset as a word gap only
+  below -250. pdfTeX's Times writes the interword gap as offsets from about -200 to -370,
+  often exactly -250, while kerning stays within -60 to +30. The threshold is now -150
+  (`WORD_GAP`).
+  * Joined lower-case runs of 18 or more letters fell from 235 to 0 in one paper and from 258
+    to 1 in the other.
+  * No false splits were found when checking adjacent fragments against the document's own
+    vocabulary.
+  * One residual join remains ("offully") where the gap is tighter.
+* **Ligatures (PDF parser).** Simple fonts without a ToUnicode map, or whose map lacks a
+  code, are decoded from the glyph names in their `/Encoding /Differences` (`fi`, `fl`, `ffi`,
+  `uniXXXX`, …).
+  * Before: "Efcient", "gure". Broken ligature words: 0 after the fix.
+* **Headings and boundaries (normaliser).**
+  * Small-capital headings extracted letter-split (`R EFERENCES`, `1 I NTRODUCTION`) are
+    recognised, so the reference list is found.
+  * Lines repeated three or more times (running headers) are left out of the analysis text.
+  * Figure or table captions start a new paragraph.
+  * Formula lines and wrapped `results.` lines are no longer headings.
+* **Evidence filters.** Bibliography-style entries (`Surname, I., Surname, I., …` or `[12] …`)
+  and runs of table cells are never evidence, even where no reference heading was recognised.
+
+Result on the same two papers and question:
+* before: 9 evidence items, one of them a reference entry, one crossing a running header and
+  caption, three with joined words and two with lost ligatures;
+* after: 12 complete sentences with readable text and correct section names, and no
+  reference or table items.
+
+Remaining: small capitals inside body text (`S PARSE K`) and the order of multi-column
+layouts are not repaired.
+
 ## Source metadata (Day 12.6)
 
 * Scholarly provider metadata takes precedence. arXiv records keep the title, authors,

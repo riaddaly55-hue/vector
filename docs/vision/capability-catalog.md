@@ -89,7 +89,7 @@ applicable) · **Sched** now / next / later / deferred.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `research.flow.question` | Question understanding and scope definition | v1 §9; sup §9 | 4 | M3 | 3 | 2 | 0 | n/a | 2 | later | — |
 | `research.flow.sources` | Source discovery and academic document retrieval | v1 §9; sup §9 | 4 | M3 | 3 | 3 | 0 | 2 | 2 | later | — |
-| `research.flow.extract` | Document analysis and information extraction | v1 §9; sup §9 | 4 | M2 | 3 | 3 | 0 | 2 | 2 | next | Rule extraction; quality of conclusions not evaluated. Live arXiv PDFs (2026-12-15): words run together in extracted text, excerpts can cross running headers and figure captions, and bibliography entries are extracted as evidence |
+| `research.flow.extract` | Document analysis and information extraction | v1 §9; sup §9 | 4 | M2 | 3 | 3 | 0 | 2 | 2 | next | Rule extraction; quality of conclusions not evaluated. Live arXiv PDF defects of 2026-12-15 (joined words, lost ligatures, running headers/captions in excerpts, bibliography entries as evidence) fixed and re-measured offline on the same two papers; not yet re-run live. Multi-column order and in-text small capitals not repaired |
 | `research.flow.evidence` | Evidence comparison and contradiction detection | v1 §9; sup §9 | 4 | M2 | 2 | 2 | 0 | n/a | 2 | next | Synthetic fixtures |
 | `research.flow.gaps` | Research gaps and hypothesis formulation | v1 §9; sup §9 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | — |
 | `research.flow.report` | Report generation and citation management | v1 §9; sup §9 | 4 | M3 | 2 | 2 | 0 | n/a | 2 | later | — |

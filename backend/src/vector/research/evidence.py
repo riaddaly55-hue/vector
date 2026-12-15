@@ -190,6 +190,8 @@ def extract(
         for idx, sp in enumerate(spans):
             if sp.heading or sp.in_references:
                 continue
+            if normalize.is_reference_entry(sp.text) or normalize.is_table_text(sp.text):
+                continue  # a bibliography entry or table cells are not statements
             st = set(relevance.words(sp.text))
             d_hit, g_hit = len(st & dist), len(st & gen)
             if d_hit < 1 or d_hit + g_hit < 2:

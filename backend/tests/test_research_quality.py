@@ -597,3 +597,82 @@ def test_end_to_end_relevance_metadata_and_excerpts(tmp_path: Path, port: int) -
         assert "Microsoft Word" not in md.split("## References", 1)[1]
     finally:
         rig.db.close()
+
+
+# ---- 5. real-PDF extraction defects (live OpenAlex/arXiv run, 2026-12-15) --------------------
+
+
+def test_pdf_word_gaps_and_encoding_ligatures() -> None:
+    from vector.tools import pdf as P
+
+    # pdfTeX writes the interword space as a TJ offset, often exactly -250 (Times' space width);
+    # kerning stays small. Word gaps from -150 down are spaces, kerning is not.
+    codes = P.encoding_codes({"Differences": [2, P.Name("fi"), P.Name("ffi")]})
+    font = P.Font(None, 1, False, codes)
+    stream = b"BT /F1 10 Tf [(memory)-250(cost)-199.3(of)-60(f)20(ully)] TJ ET"
+    stream += b" BT [(\x02gure)-333(e\x03cient)] TJ ET"
+    text = P.interpret(stream, {"F1": font}).text
+    assert text.splitlines() == ["memory cost offully", "figure efficient"]
+    # a ToUnicode map without the ligature code falls back to the encoding's glyph name
+    mapped = P.Font({b"a": "a"}, 1, False, {2: "fi"})
+    assert P.interpret(b"BT /F1 10 Tf (\x02a) Tj ET", {"F1": mapped}).text == "fia"
+    assert P.glyph_text("uni00E9") == "é" and P.glyph_text("one.oldstyle") == "1"
+    assert P.glyph_text("notaglyph") is None
+
+
+def test_small_capital_headings_running_lines_and_captions() -> None:
+    title = "Transformer Acceleration with Dynamic Sparse Attention"
+    raw = (
+        "1 I NTRODUCTION\n"
+        "Sparse attention reduces the cost of long sequences in\n"
+        f"{title}\n"
+        "transformer decoders.\n\n"
+        f"{title}\n"
+        "As shown in Figure 1, the sparse patterns are dynamic\n"
+        "Figure 1. Visualization of attention weights from different heads.\n\n"
+        "results.\n"
+        "= SOFT MAX (\n\n"
+        f"{title}\n"
+        "R EFERENCES\n"
+        "Roy, A., Saffar, M., Vaswani, A., and Grangier, D. Efficient content-based sparse "
+        "attention with routing transformers. TACL, 9:53-68, 2021.\n"
+    )
+    n = nz.normalise(raw)
+    heads = [t for _, t in n.headings]
+    assert heads[0] == "1 INTRODUCTION" and "REFERENCES" in heads
+    assert "results." not in heads and "= SOFT MAX (" not in heads
+    assert n.references_start is not None
+    assert n.repairs["running_lines_skipped"] == 3 and n.repairs["caption_breaks"] == 1
+    texts = [s.text for s in nz.sentences(n)]
+    # the sentence continues across the running header of the page break
+    assert "Sparse attention reduces the cost of long sequences in transformer decoders." in texts
+    # body text stops before the caption; the caption is its own (limited) sentence
+    assert "As shown in Figure 1, the sparse patterns are dynamic" in texts
+    assert all(s.in_references for s in nz.sentences(n) if s.text.startswith("Roy,"))
+
+
+def test_bibliography_entries_and_table_cells_are_not_evidence() -> None:
+    assert nz.is_reference_entry(
+        "Roy, A., Saffar, M., Vaswani, A., and Grangier, D. Efficient content-based sparse "
+        "attention with routing transformers."
+    )
+    assert nz.is_reference_entry("[12] A. Smith. Sparse attention. 2020.")
+    assert not nz.is_reference_entry("Sparse attention, as Roy, A. showed, scales well.")
+    assert nz.is_table_text(
+        "Model Text Retrieval Image Avg Transformer 65.12 62.5 42.74 56.79 50.89 41.46"
+    )
+    assert not nz.is_table_text(
+        "Graphene anodes increased capacity by 18% over 200 cycles at 25 C."
+    )
+    spec = spec_for()
+    # no References heading was recognised: the entry and the table row are still not evidence
+    text = (
+        f"{FIXTURE}\n"
+        "Graphene anodes increased the lithium-ion battery capacity by 18% in tests.\n\n"
+        "Wang, H., Cui, L., and Yang, Y. Graphene anodes for lithium-ion battery capacity. "
+        "Nature, 2010.\n\n"
+        "Graphene anode lithium-ion battery capacity 372 744 810 920 1010 1100 mAh.\n"
+    )
+    src, doc = _doc(text)
+    claims = [e.claim for e in ev.extract(spec, "run", [(src, doc)])]
+    assert claims == ["Graphene anodes increased the lithium-ion battery capacity by 18% in tests."]
