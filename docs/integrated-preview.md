@@ -1,0 +1,79 @@
+# Integrated Preview (temporary engineering workspace)
+
+The Integrated Preview is a single workspace that lists every approved capability domain and lets
+the owner exercise the capability that exists today, against the real gateway. It is a temporary
+engineering view in the established workspace style (the missions/research frame, golden on
+black, brand tokens only). The Orb identity, the HUD and the theme tokens are unchanged.
+
+Code: `frontend/src/preview/` (`PreviewWorkspace.tsx`, `domains.ts`, `TryPanels.tsx`, `api.ts`,
+`messages.ts`, `preview.css`). Tests: `frontend/src/test/preview.test.tsx`.
+
+## What each card shows
+
+1. **Maturity**: the registry entries for the domain (`GET /api/v1/capabilities`, the source of
+   truth in `backend/src/vector/config/capabilities.yaml`), with their M-level and label. An id the
+   registry does not hold is shown as "not in the registry", never invented.
+2. **Live status**: one or two real GET calls made when the hub opens. Facts are the gateway's
+   values, labelled; a failure is shown with its HTTP status, code and message.
+3. **What is genuinely available**: one sentence per domain, kept to what the code does.
+4. **Try**: one real operation, or a link to the workspace that already does it.
+
+| Domain | Status from | Try (real operation) | Link |
+| --- | --- | --- | --- |
+| Core Intelligence | `/system/status` (`chat_enabled`) | `POST /core/understand` (deterministic, nothing stored) | conversation |
+| Model Router | `/providers` | `POST /router/route` (dry run: decides and records, calls no model) | — |
+| Multi-Agent | `/agents` | list agents | — |
+| Memory | `/memory/capabilities` | `/memory/search` (query, or most recent) | — |
+| Missions | `/missions/templates` | list templates | missions workspace |
+| Research | `/research` | list researches | research lab |
+| Scientific Computing | `/science/status` | `POST /tools/proposals` `science.statistics` (describe) and `math.solve` | — |
+| Discovery | `/discovery/capabilities` | `POST /discovery/interpret` (draft only) | — |
+| Reality / CAD | `/geometry/capabilities` | `POST /geometry/models` (sphere) then `/check`; volume vs 4/3·π·r³ | — |
+| 3D Visualization | `/reality/scenes` | list scenes, open one | modelling workspace |
+| Simulation | `/science/status` (`science.simulate_ode`) | `POST /simulations` dy/dt = −k·y; y(4) vs e^(−4k) | — |
+| Programming | `/programming/capabilities` | `POST /programming/projects` (static inspection) | — |
+| Voice | `/voice/status` | none: the microphone starts only from its button | — |
+| Vision, Gesture, Spatial/AR | `/perception/status` | none: the camera starts only in its workspace | spatial workspace |
+| Guardian | `/guardian/audit/verify`, `/guardian/approvals` | list pending approvals | approvals |
+| Smart Home | probe only | — | — |
+| Runtime | `/system/status`, `/tools` | profile, environment, tool execution, hardware | — |
+
+Tool-backed operations go through the existing tool service and Guardian. When an execution comes
+back `awaiting_approval`, the card says that nothing ran yet, shows the approval id and offers
+"Open approvals" and "Check the execution again" (`GET /tools/executions/{id}`). When a profile
+disables tools (`tools_disabled`) or an optional package is missing (`tool_unavailable`), the
+refusal is shown as sent.
+
+The only numbers computed in the browser are closed-form references next to the backend value
+(arithmetic mean of the typed numbers, 4/3·π·r³, e^(−4k)) with an "agrees/differs" mark; they never
+replace a result.
+
+## Endpoints still being built
+
+`api.ts` holds `FUTURE_ENDPOINTS`, one line per domain another work package is adding (structural
+and thermal simulation, CAD booleans, smart home, spatial calibration, dataset pattern discovery,
+programming test runner). Each is probed with a GET; until it answers, the card shows "Not
+available in this build" with the real HTTP 404. The paths are placeholders: when a package lands,
+set its real path on that one line.
+
+## Verification
+
+- `npx tsc --noEmit`: clean.
+- `npx vitest run src/test/preview.test.tsx`: 7 tests (mocked API) covering all 19 cards, registry
+  maturity, live status, the 404 probe, statistics with the independent mean check, a Guardian hold
+  and the approvals link, a refusal shown as sent, sphere volume against 4/3·π·r³, Arabic RTL,
+  workspace links and that `getUserMedia` is never called.
+- Every request body was also sent to the real gateway (test profile, `TestClient`): all status
+  GETs answer 200, the probes 404; `science.statistics` completed with mean 5.0; the sphere of
+  r = 50 mm checked with volume 5.235987755982989e-4 m³, equal to 4/3·π·0.05³; `math.solve` and the
+  ODE were refused with `tool_unavailable` because the base install has no sympy/scipy (the cards
+  show exactly that).
+
+## Limits
+
+- It is a preview: no persistence of its own, no charts, no editing; deeper work happens in the
+  linked workspaces.
+- Statuses are read once when the hub opens (no polling).
+- Escape closes the hub; the shell's own Escape-to-home check must also know the hub is open (see
+  the integration notes).
+- Voice, vision, gesture and spatial have status only; the hub never starts a microphone or camera.

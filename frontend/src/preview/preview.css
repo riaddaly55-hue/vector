@@ -1,0 +1,74 @@
+/* Integrated Preview (temporary engineering workspace). Reuses the missions frame (.vx-ms); brand tokens only. */
+.vx-ms.vx-pv { grid-template-columns: 1fr; grid-template-rows: 52px 1fr; }
+.vx-pv-main { display: grid; align-content: start; gap: 12px; }
+.vx-pv-bar { display: grid; grid-template-columns: max-content minmax(160px, 320px) 1fr; align-items: center; gap: 6px 12px; }
+.vx-pv-bar label { color: var(--vx-text-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+.vx-pv-bar p { margin: 0; font-size: 11px; }
+.vx-pv input, .vx-pv select {
+  min-width: 0;
+  padding: 6px 8px;
+  border: var(--vx-hair) solid var(--vx-line-2);
+  border-radius: var(--vx-radius);
+  background: var(--vx-surface-raised);
+  color: var(--vx-text);
+  font: inherit;
+}
+.vx-pv input:focus-visible, .vx-pv select:focus-visible, .vx-pv button:focus-visible, .vx-pv summary:focus-visible {
+  outline: 1px solid var(--vx-accent);
+  outline-offset: 1px;
+}
+.vx-pv input[aria-invalid="true"] { border-color: var(--vx-danger); }
+
+.vx-pv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; align-items: start; }
+.vx-pv-card {
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: var(--vx-hair) solid var(--vx-line-2);
+  border-radius: var(--vx-radius);
+  background: var(--vx-surface-raised);
+}
+.vx-pv-card[data-level="ok"] { border-inline-start: 2px solid var(--vx-accent); }
+.vx-pv-card[data-level="warn"], .vx-pv-card[data-level="off"] { border-inline-start: 2px solid var(--vx-warn); }
+.vx-pv-card[data-level="err"] { border-inline-start: 2px solid var(--vx-danger); }
+.vx-pv-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.vx-pv-card-head h3 { margin: 0; font-size: 12px; color: var(--vx-accent-bright); letter-spacing: 0.08em; }
+.vx-pv-card h4 { margin: 10px 0 4px; }
+.vx-ms-pill[data-level="ok"] { border-color: var(--vx-ok); color: var(--vx-ok); }
+.vx-ms-pill[data-level="warn"], .vx-ms-pill[data-level="off"] { border-color: var(--vx-warn); color: var(--vx-warn); }
+.vx-ms-pill[data-level="err"] { border-color: var(--vx-danger); color: var(--vx-danger); }
+
+.vx-pv-caps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 11px; }
+.vx-pv-mat { color: var(--vx-text-2); }
+.vx-pv-mat[data-maturity="M0"], .vx-pv-mat[data-maturity="M1"] { color: var(--vx-text-faint); }
+.vx-pv-avail { margin: 0; color: var(--vx-text-2); }
+.vx-pv-pair { display: contents; }
+.vx-pv-future { margin: 6px 0; font-size: 11px; overflow-wrap: anywhere; }
+.vx-pv-future[data-state="ok"] { color: var(--vx-ok); }
+
+.vx-pv-try { margin-top: 8px; padding-top: 6px; border-top: var(--vx-hair) solid var(--vx-line); }
+.vx-pv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vx-pv-form { display: grid; gap: 4px; margin: 6px 0; }
+.vx-pv-form label { color: var(--vx-text-dim); font-size: 11px; }
+.vx-pv-field { display: flex; gap: 6px; }
+.vx-pv-field > input, .vx-pv-field > select { flex: 1; }
+.vx-pv-result { margin-top: 6px; }
+.vx-pv-raw summary { cursor: pointer; color: var(--vx-text-dim); font-size: 11px; }
+.vx-pv-raw pre {
+  max-height: 220px;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 6px;
+  border: var(--vx-hair) solid var(--vx-line);
+  font-family: var(--vx-font-mono);
+  font-size: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  text-align: start;
+}
+
+@media (max-width: 760px) {
+  .vx-pv-bar { grid-template-columns: 1fr; }
+  .vx-pv-grid { grid-template-columns: 1fr; }
+  .vx-ms.vx-pv .vx-ms-note { display: none; }
+}
