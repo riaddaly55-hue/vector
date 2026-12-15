@@ -76,6 +76,7 @@ SourceKind = Literal[
     "engineering",
     "programming",
     "discovery",
+    "computation",  # a scientific computation or simulation the user chose to remember
 ]
 
 

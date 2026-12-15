@@ -219,6 +219,26 @@ research id (source kind `engineering`). Confirmation, rejection, deletion, priv
 re-learning follow the rules above. Agents cannot create these memories, and nothing is stored
 automatically. See [engineering.md](engineering.md).
 
+## Computation and simulation references (2026-12-15)
+
+The owner can reference a completed scientific computation or simulation from a project's
+memory:
+- `POST /science/computations/{id}/memory` or `POST /simulations/{id}/memory`, with body
+  `{project_id}`;
+- `GET /science/computations/{id}/memory` lists the references.
+
+This creates one project-scoped `completed_work` system record (source kind `computation`).
+- It holds the name, a short result summary (final values or the result, with units) and the
+  verification status.
+- It states that the values were computed under the stated inputs and model, and that their truth
+  is not established.
+- `provenance.references` holds the computation id, the request digest, the tool execution id and
+  the research id.
+- Remembering the same computation again reinforces the record; it is not duplicated.
+- Privacy is the strictest of `personal`, the project's privacy and any linked research's privacy.
+- Only the user can do this, and every reference is audited (`computation.memory_reference`).
+  Nothing is stored automatically.
+
 ## Mission outcomes (Wave 1)
 
 A completed mission (`completed` or `completed_with_issues`) is kept as one

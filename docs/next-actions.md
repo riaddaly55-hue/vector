@@ -18,9 +18,9 @@ not here. The mapping from the final vision to the catalog is in
 
 1. Move other long work onto the queue: research runs and the memory index sync, as `Worker`
    handlers started in the gateway lifespan.
-2. `core.context.results` follow-up: engines that do not record their results in memory yet
-   (simulation, scientific computations, concepts, reasoning), and retrieval of the full record on
-   demand.
+2. `core.context.results` follow-up: concepts and reasoning results are not recorded in memory yet
+   (computations and simulations now are, on the owner's request); retrieval of the full record
+   on demand.
 3. Memory workspace (temporary functional UI): inspect, correct, delete, export.
 4. Answer quality with the local model: Core chat now answers live (core-chat-local-model.md), but
    content correctness is unchecked and the 4B model made a factual error; evaluate a small fixed

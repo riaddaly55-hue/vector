@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from vector.api.data import Ctx
-from vector.api.science import compute
+from vector.api.science import MemoryBody, compute, remember
 from vector.persistence.models import ComputationRow
 from vector.research import ResearchError
 from vector.simulation import OPERATION
@@ -181,5 +181,11 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             "isolation": rec.get("isolation"),
             "note": sim.REALITY,
         }
+
+    @router.post("/{simulation_id}/memory", status_code=201)
+    def remember_(c: Ctx, simulation_id: str, body: MemoryBody) -> dict[str, Any]:
+        """Reference the simulation from a project's memory (the owner's action)."""
+        row(c, simulation_id)
+        return remember(c, simulation_id, body.project_id)
 
     return router

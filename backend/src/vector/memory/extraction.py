@@ -700,6 +700,30 @@ def engineering_candidates(
     return out
 
 
+def computation_candidates(
+    *, kind: str, name: str, refs: dict[str, str], summary: str, privacy: Privacy
+) -> list[Candidate]:
+    """A reference to a scientific computation or simulation for project memory: one system
+    record of what was computed and its verification status, carrying the computation id in
+    provenance. The values are results under the stated inputs; the record says so and never
+    claims the inputs or the model are true."""
+    cid = refs.get("computation", "")
+    title = name.strip().replace("\n", " ")[:100] or kind
+    ref = _make(
+        "completed_work",
+        f"{kind.capitalize()} '{title}' (computation {cid}): {summary[:400]}. "
+        "Computed under the stated inputs and model; their truth is not established.",
+        f"{title} ({cid})",
+        rule="computation_result",
+        subject=f"computation:{cid}",
+        value=summary[:200],
+        epistemic="system_record",
+        importance=3,
+        privacy=privacy,
+    )
+    return [ref.model_copy(update={"refs": dict(refs)})]
+
+
 MISSION_RULE = "mission_outcome"
 MISSION_SUBJECT = "mission_key:"
 

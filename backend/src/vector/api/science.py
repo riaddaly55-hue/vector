@@ -12,9 +12,35 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 
 from vector.api.data import Ctx
-from vector.tools import ComputeService
+from vector.tools import ComputeService, ToolError
+
+ACTOR = "user:owner"
+
+
+class MemoryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str = Field(min_length=1, max_length=64)
+
+
+def remember(c: Any, computation_id: str, project_id: str) -> dict[str, Any]:
+    """Reference a computation or simulation from a project's memory (the owner's action)."""
+    try:
+        out = compute(c).remember(
+            computation_id, project_id=project_id, actor=ACTOR, memory=c.core.memory
+        )
+    except ToolError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.to_dict()) from exc
+    c.guardian.audit.append(
+        ACTOR,
+        "computation.memory_reference",
+        "ok",
+        {"computation_id": computation_id, "project_id": project_id},
+    )
+    return out
 
 
 def compute(c: Any) -> ComputeService:
@@ -64,5 +90,20 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
                 status_code=404, detail={"code": "not_found", "message": "no such computation"}
             )
         return row.model_dump(mode="json")
+
+    @router.post("/computations/{computation_id}/memory", status_code=201)
+    def remember_(c: Ctx, computation_id: str, body: MemoryBody) -> dict[str, Any]:
+        return remember(c, computation_id, body.project_id)
+
+    @router.get("/computations/{computation_id}/memory")
+    def memory_references(
+        c: Ctx,
+        computation_id: str,
+        project_id: Annotated[str | None, Query(max_length=64)] = None,
+    ) -> dict[str, Any]:
+        items = compute(c).memory_references(
+            computation_id, project_id=project_id, memory=c.core.memory
+        )
+        return {"items": items}
 
     return router

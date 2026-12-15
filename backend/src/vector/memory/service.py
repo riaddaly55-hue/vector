@@ -25,6 +25,7 @@ from vector.memory.conflicts import RESOLUTIONS, decide
 from vector.memory.dedup import duplicate_of, same_scope, similar_to, tombstoned
 from vector.memory.extraction import (
     MISSION_RULE,
+    computation_candidates,
     discovery_candidates,
     engineering_candidates,
     extract_user,
@@ -241,6 +242,21 @@ class MemoryService:
         report = ObserveReport()
         cands = engineering_candidates(
             name=name, refs=refs, summary=summary, conclusions=conclusions, privacy=src.privacy
+        )
+        with self.store.transaction() as uow:
+            for c in cands:
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+        return report
+
+    def observe_computation(
+        self, src: SourceRef, *, kind: str, name: str, refs: dict[str, str], summary: str
+    ) -> ObserveReport:
+        """Reference a scientific computation or simulation from project memory (a system
+        record with the computation id in provenance; the record itself stays in
+        ``computation``)."""
+        report = ObserveReport()
+        cands = computation_candidates(
+            kind=kind, name=name, refs=refs, summary=summary, privacy=src.privacy
         )
         with self.store.transaction() as uow:
             for c in cands:

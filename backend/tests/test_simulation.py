@@ -770,3 +770,48 @@ def test_base_install_without_scientific_packages(tmp_path: Path) -> None:
     )
     assert out.returncode == 0, out.stderr[-2000:]
     assert out.stdout.strip().endswith("ok")
+
+
+@needs_scipy
+def test_a_simulation_is_remembered_in_project_memory_by_the_owner(
+    client: Any, auth: dict[str, str], ctx: Any
+) -> None:
+    from tests.test_research import add_project
+
+    add_project(ctx.db, "P1")
+    sid = client.post(
+        "/api/v1/simulations", json={"specification": OSCILLATOR}, headers=auth
+    ).json()["simulation"]["simulation_id"]
+    made = client.post(f"/api/v1/simulations/{sid}/memory", json={"project_id": "P1"}, headers=auth)
+    assert made.status_code == 201, made.text
+    assert made.json()["created"]
+    listed = client.get(
+        f"/api/v1/science/computations/{sid}/memory", params={"project_id": "P1"}, headers=auth
+    ).json()["items"]
+    assert len(listed) == 1 and listed[0]["status"] == "active"
+    rec = listed[0]
+    assert rec["epistemic"] == "system_record" and rec["project_id"] == "P1"
+    assert "harmonic oscillator" in rec["content"] and sid in rec["content"]
+    assert "numerically verified" in rec["content"]
+    assert "truth is not established" in rec["content"]
+    detail = client.get(f"/api/v1/memory/{rec['memory_id']}", headers=auth).json()
+    refs = detail["memory"]["provenance"]["references"]
+    assert refs["computation"] == sid and refs["request_digest"] and refs["execution_id"]
+    # the same simulation twice is one memory (reinforced, not duplicated)
+    again = client.post(
+        f"/api/v1/simulations/{sid}/memory", json={"project_id": "P1"}, headers=auth
+    )
+    assert again.status_code == 201 and not again.json()["created"]
+    # owner only, existing project, existing simulation; every reference is audited
+    assert (
+        client.post(f"/api/v1/simulations/{sid}/memory", json={"project_id": "P1"}).status_code
+        == 401
+    )
+    nope = client.post(
+        f"/api/v1/simulations/{sid}/memory", json={"project_id": "nope"}, headers=auth
+    )
+    assert nope.status_code == 404
+    gone = client.post("/api/v1/simulations/nope/memory", json={"project_id": "P1"}, headers=auth)
+    assert gone.status_code == 404
+    acts = [e.action for e in ctx.guardian.audit.recent(100)]
+    assert acts.count("computation.memory_reference") == 2

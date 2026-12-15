@@ -13,6 +13,7 @@ persists a computation record for every outcome (completed, failed, timed out, c
 from __future__ import annotations
 
 import asyncio
+import builtins
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -20,6 +21,7 @@ from typing import Any, cast
 
 from pydantic import Field
 
+from vector.memory.models import SourceRef, strictest
 from vector.persistence.models import ComputationRow
 from vector.persistence.ports import Store
 from vector.scientific import OPERATIONS, ComputationRecord, ComputeEngine, ComputeError
@@ -172,6 +174,84 @@ class ComputeService:
                     offset=offset,
                 )
             )
+
+    def remember(
+        self, computation_id: str, *, project_id: str, actor: str, memory: Any
+    ) -> dict[str, Any]:
+        """Reference a stored computation or simulation from a project's memory (the user's
+        action only). One system record carries the computation id, the tool execution and
+        the request digest in provenance; the record itself stays in ``computation``."""
+        if not actor.startswith("user:"):
+            raise ToolError("forbidden", "only the user can add computation memories", status=403)
+        if memory is None:
+            raise ToolError("unavailable", "the memory engine is not configured", status=503)
+        row = self.get(computation_id)
+        if row is None:
+            raise ToolError("not_found", "no such computation", status=404)
+        if row.status != "completed":
+            raise ToolError(
+                "invalid_state", f"the computation {row.status}; nothing to remember", status=409
+            )
+        levels = ["personal"]
+        with self.store.read() as uow:
+            project = uow.projects.get(project_id)
+            if project is None:
+                raise ToolError("not_found", "project not found", status=404)
+            levels.append(str(project.metadata.get("privacy", "personal")))
+            if row.research_id:
+                research = uow.research.get_research(row.research_id)
+                if research is not None:
+                    levels.append(research.privacy)
+        rec = row.record
+        verification = (rec.get("verification") or {}).get("status", row.verification_status)
+        if row.operation == SIMULATE:
+            o = simulation_summary.overview(rec)
+            kind, name = "simulation", str(o.get("name") or "simulation")
+            summary = (
+                f"{len(o.get('states') or [])} state(s) over {o.get('t_span')}; final "
+                f"{_compact(o.get('final'), 200)}; verification {verification.replace('_', ' ')}"
+            )
+        else:
+            kind, name = "computation", row.operation
+            units = rec.get("output_units")
+            summary = (
+                f"{row.operation} result {_compact(rec.get('output'), 200)}"
+                + (f" [{units}]" if units else "")
+                + f"; verification {verification.replace('_', ' ')}"
+            )
+        refs = {
+            "computation": row.id,
+            "request_digest": row.request_digest,
+            **({"execution_id": row.execution_id} if row.execution_id else {}),
+            **({"research_id": row.research_id} if row.research_id else {}),
+        }
+        report = memory.observe_computation(
+            SourceRef(source_kind="computation", project_id=project_id, privacy=strictest(*levels)),
+            kind=kind,
+            name=name,
+            refs=refs,
+            summary=summary,
+        )
+        return {"computation_id": row.id, "project_id": project_id, **report.as_dict()}
+
+    def memory_references(
+        self, computation_id: str, *, project_id: str | None, memory: Any
+    ) -> builtins.list[dict[str, Any]]:
+        if memory is None:
+            return []
+        return [
+            {
+                "memory_id": m.id,
+                "kind": m.kind,
+                "status": m.status,
+                "epistemic": m.epistemic,
+                "privacy": m.privacy,
+                "project_id": m.project_id,
+                "content": m.content,
+                "created_at": m.created_at.isoformat(),
+            }
+            for m in memory.referencing("computation", computation_id, project_id=project_id)
+        ]
 
     def attach(self, computation_id: str, *, research_id: str, context: dict[str, Any]) -> None:
         with self.store.transaction() as uow:
