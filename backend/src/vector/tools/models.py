@@ -23,8 +23,9 @@ ToolCategory = Literal[
     "geometry",
     "reality",
     "perception",
+    "home",
 ]
-SideEffect = Literal["none", "local_write", "network_read", "compute"]
+SideEffect = Literal["none", "local_write", "network_read", "compute", "device_control"]
 ImplStatus = Literal["implemented", "partial", "planned"]
 Trust = Literal["untrusted"]  # V0: every tool output is untrusted data, without exception
 ExecStatus = Literal[
