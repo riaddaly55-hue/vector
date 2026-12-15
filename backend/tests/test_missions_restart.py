@@ -160,7 +160,10 @@ def test_the_owner_resumes_an_interrupted_mission_and_only_safe_steps_run_again(
         assert client.post(f"/api/v1/missions/{mid}/resume", headers=auth).status_code == 409
         m = _wait(client, auth, mid, {"awaiting_approval"})
         steps = {s["id"]: s for s in m["steps"]}
-        assert steps["S3"]["status"] == "completed" and steps["S3"]["execution_id"]
+        # S3 ran again (its check needs the scientific extra to pass; plain CI has none)
+        assert (
+            steps["S3"]["status"] in ("completed", "check_failed") and steps["S3"]["execution_id"]
+        )
         assert steps["S2"]["status"] == "skipped"  # its dependency S1 did not complete
         assert steps["S1"]["execution_id"] is None  # never re-run
         # Guardian still decides each call: the network step waits for the owner
