@@ -97,6 +97,17 @@ REQUEST_ID = r"^[A-Za-z0-9_-]{8,64}$"
 Mode = Literal["auto", "chat", "reason", "plan"]
 
 
+def reasoning_refs(reasoning: Any) -> dict[str, str] | None:
+    """Provenance of a Reasoning Engine result: the record id (full analysis, stages and
+    verification), its strategy and the routing decision of the model call."""
+    if reasoning is None:
+        return None
+    refs = {"reasoning": str(reasoning.id), "strategy": str(reasoning.strategy)}
+    if reasoning.routing_decision_id:
+        refs["routing_decision"] = str(reasoning.routing_decision_id)
+    return refs
+
+
 class ChatCommand(BaseModel):
     """One user request. ``request_id`` is client-generated and makes retries idempotent."""
 
@@ -587,6 +598,7 @@ class CoreEngine:
                     ),
                     plan_title=plan.objective if plan else None,
                     plan_status=plan.status if plan else None,
+                    refs=reasoning_refs(reasoning),
                 ).as_dict()
             summary = {k: {f: len(v) for f, v in r.items() if v} for k, r in reports.items()}
             with self.store.transaction() as uow:

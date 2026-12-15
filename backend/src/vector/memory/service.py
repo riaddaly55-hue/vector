@@ -187,7 +187,11 @@ class MemoryService:
         conclusion_status: str | None = None,
         plan_title: str | None = None,
         plan_status: str | None = None,
+        refs: dict[str, str] | None = None,
     ) -> ObserveReport:
+        """Episodic records of a Core task. ``refs`` (for example the reasoning record that
+        produced a conclusion) go into every record's provenance, so the full analysis can be
+        found from the memory and Core context can say where a result came from."""
         report = ObserveReport()
         cands = task_outcome_candidates(
             objective=objective,
@@ -199,6 +203,8 @@ class MemoryService:
             plan_title=plan_title,
             plan_status=plan_status,
         )
+        if refs:
+            cands = [c.model_copy(update={"refs": {**c.refs, **refs}}) for c in cands]
         with self.store.transaction() as uow:
             for c in cands:
                 self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)

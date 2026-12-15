@@ -772,3 +772,27 @@ def test_negated_and_split_bounds(
     assert [(c.kind, c.text) for c in found] == kinds
     if subject is not None:
         assert found[0].subject == subject
+
+
+def test_a_reasoning_result_reaches_memory_linked_to_its_analysis(tmp_path: Path) -> None:
+    """The task outcome and the model's conclusion are kept in memory with the reasoning
+    record, strategy and routing decision in provenance; the conclusion stays an unconfirmed
+    candidate (the user confirms it before it is used as knowledge)."""
+    rig = reasoning_rig(tmp_path / "r.db")
+    out = rig.send(DECISION, "req-reason-mem")
+    assert out.state is TaskState.COMPLETED, out.error
+    r = record_of(rig, out.task_id)
+    mem = rig.core.memory
+    linked = mem.referencing("reasoning", r.id, project_id=None)
+    assert linked, "no memory refers to the reasoning record"
+    by_rule = {m.provenance.get("rule") or m.kind: m for m in linked}
+    for m in linked:
+        refs = m.provenance["references"]
+        assert refs["reasoning"] == r.id and refs["strategy"] == r.strategy
+        assert refs["routing_decision"] == r.routing_decision_id
+    outcome = [m for m in linked if m.epistemic == "system_record"]
+    assert len(outcome) == 1 and "analysed successfully" in outcome[0].content
+    claims = [m for m in linked if m.epistemic != "system_record"]
+    assert claims and all(m.status == "candidate" for m in claims), by_rule
+    assert all(m.epistemic in ("hypothesis", "model_claim") for m in claims)
+    rig.db.close()

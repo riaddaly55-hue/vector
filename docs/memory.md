@@ -204,6 +204,12 @@ User Request -> Input Understanding -> Memory Retrieval -> Context Construction 
 - After the task, `_update_memory` extracts from the user's message and records episodic
   outcomes for analyses, plans and failures (model conclusions stay candidates). A
   `memory_update` task event summarises what changed. Failures here never fail the task.
+- Reasoning results (2026-12-15): when the task ran a reasoning analysis, every record written
+  from it (the episodic outcome and the `reasoning_conclusion` candidates) carries
+  `provenance.references` = `{reasoning, strategy, routing_decision}`, so a remembered conclusion
+  can be traced to its `ReasoningRecord` (`MemoryService.referencing("reasoning", id)`). Conclusions remain `candidate`
+  `hypothesis`/`model_claim` until the user confirms them. Tested in
+  `tests/test_reasoning.py::test_a_reasoning_result_reaches_memory_linked_to_its_analysis`.
 - At startup, expired short-term memories are marked `expired`.
 
 ## Engineering references (Day 15.1)
