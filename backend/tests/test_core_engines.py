@@ -1,0 +1,157 @@
+"""Core engine selection: the Core recognises an engine operation and runs it through the tool
+service (Guardian decides), replying with the engine's own result and verification.
+
+The integration tests run the real scientific tools (sympy) through the real tool service; no
+model is selected or called, so they are evidence of the rules path, not of a model conversation.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+
+from vector.api.app import AppContext
+from vector.core import engines as E
+from vector.core.lifecycle import TaskState
+from vector.core.orchestrator import ChatCommand
+
+pytest.importorskip("sympy")
+
+
+class Sink:
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    async def __call__(self, event: dict[str, Any]) -> None:
+        self.events.append(event)
+
+    def of(self, kind: str) -> list[dict[str, Any]]:
+        return [e for e in self.events if e["type"] == kind]
+
+
+def _say(ctx: AppContext, sink: Sink, rid: str, text: str) -> Any:
+    return asyncio.run(ctx.core.handle(ChatCommand(request_id=rid, content=text), sink))
+
+
+# ---- recognition ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "tool", "key", "value"),
+    [
+        ("solve x^2 - 5x + 6 = 0", "math.solve", "equations", ["x**2 - 5*x + 6 = 0"]),
+        ("Solve for y: 2*y + 3 = 7", "math.solve", "variables", ["y"]),
+        ("حل x^2 - 4 = 0", "math.solve", "equations", ["x**2 - 4 = 0"]),
+        ("differentiate sin(x)*x^2", "math.differentiate", "variable", "x"),
+        ("derivative of t^3 with respect to t", "math.differentiate", "variable", "t"),
+        ("اشتق x^3", "math.differentiate", "expression", "x**3"),
+        ("integrate x^2 from 0 to 3", "math.integrate", "upper", "3"),
+        ("factor x^2 - 1", "math.simplify", "mode", "factor"),
+        ("expand (x+1)^2", "math.simplify", "mode", "expand"),
+        ("what is 2^10 + 3", "math.simplify", "expression", "2**10 + 3"),
+        ("احسب 7*6", "math.simplify", "expression", "7*6"),
+    ],
+)
+def test_recognises_engine_operations(text: str, tool: str, key: str, value: Any) -> None:
+    intent = E.read_intent(text)
+    assert intent is not None, text
+    assert intent.tool_id == tool
+    assert intent.arguments[key] == value
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "what is the capital of France",
+        "solve my problem with the printer",
+        "what is x + 1",  # a free variable: nothing to evaluate
+        "integrate the new module into the build",
+        "factor in the delivery time",
+        "hello",
+        "",
+    ],
+)
+def test_leaves_prose_to_the_ordinary_chat(text: str) -> None:
+    assert E.read_intent(text) is None
+
+
+def test_reply_carries_the_engine_result_and_verification() -> None:
+    intent = E.read_intent("solve x^2 - 5x + 6 = 0")
+    assert intent is not None
+    res = E.EngineResult(
+        "completed", {"text": "x = 2, x = 3", "verification": {"status": "verified"}}
+    )
+    text = E.reply(intent, res, "en")
+    assert "x = 2, x = 3" in text and "Verification: verified" in text and "math.solve" in text
+    assert "التحقق" in E.reply(intent, res, "ar")
+
+
+# ---- through the Core and the real tool service --------------------------------------------
+
+
+def test_core_solves_through_the_tool_service(ctx: AppContext) -> None:
+    assert ctx.core.engines is not None
+    sink = Sink()
+    out = _say(ctx, sink, "req-eng-01", "solve x^2 - 5x + 6 = 0")
+    assert out.state is TaskState.COMPLETED, out.error
+    assert sink.of("engine.intent")[0]["tool_id"] == "math.solve"
+    assert "2" in out.text and "3" in out.text
+    done = sink.of("chat.complete")[-1]
+    assert done["stop_reason"] == "rules"
+    names = {c["name"]: c["status"] for c in done["verification"]["checks"]}
+    assert names["engine_verification"] == "passed"
+
+    # the execution is a normal, audited tool execution
+    with ctx.db.read() as uow:
+        msgs = list(uow.messages.list(out.conversation_id, after_seq=0, limit=10))
+    answer = msgs[-1]
+    assert answer.metadata["kind"] == "engine.result"
+    assert answer.metadata["generated_by"].endswith("(not a model)")
+    rec = ctx.tools.get_record(answer.metadata["execution_id"])
+    assert rec is not None and rec.status == "completed" and rec.tool_id == "math.solve"
+    sols = rec.result["output"]["result"]["solutions"]
+    assert sorted(s["x"]["exact"] for s in sols) == ["2", "3"]
+    assert "x = 2; x = 3" in out.text or "x = 3; x = 2" in out.text
+    assert "symbolically_verified" in out.text
+
+
+def test_core_differentiates_in_arabic(ctx: AppContext) -> None:
+    sink = Sink()
+    out = _say(ctx, sink, "req-eng-02", "اشتق x^3")
+    assert out.state is TaskState.COMPLETED, out.error
+    assert "derivative = 3*x^2" in out.text
+    assert "المحرك" in out.text
+
+
+def test_a_failed_engine_call_blocks_with_the_reason(ctx: AppContext) -> None:
+    sink = Sink()
+    # parses as maths but the solver rejects it: the Core reports, it does not invent a result
+    out = _say(ctx, sink, "req-eng-03", "solve x = = 2")
+    assert out.state is TaskState.BLOCKED, out.text
+    assert "did not complete" in out.text
+    assert not sink.of("chat.complete")
+
+
+def test_awaiting_approval_is_reported_not_bypassed(ctx: AppContext) -> None:
+    class Waiting:
+        def available(self, tool_id: str) -> bool:
+            return True
+
+        async def run(self, tool_id: str, arguments: dict[str, Any], **_: Any) -> E.EngineResult:
+            return E.EngineResult("awaiting_approval", execution_id="exe-1")
+
+    ctx.core.engines = Waiting()
+    sink = Sink()
+    out = _say(ctx, sink, "req-eng-04", "solve x + 1 = 2")
+    assert out.state is TaskState.BLOCKED
+    assert "waiting for your approval" in out.text and "exe-1" in out.text
+
+
+def test_disabled_tools_fall_back_to_the_ordinary_path(ctx: AppContext) -> None:
+    assert ctx.core.engines is not None
+    ctx.core.engines.enabled = False  # type: ignore[attr-defined]
+    sink = Sink()
+    _say(ctx, sink, "req-eng-05", "solve x + 1 = 2")
+    assert not sink.of("engine.intent")

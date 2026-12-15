@@ -45,6 +45,7 @@ const ModelingWorkspace = lazy(() => import("../../reality/ModelingWorkspace"));
 const PerceptionWorkspace = lazy(() => import("../../perception/PerceptionWorkspace"));
 const MissionWorkspace = lazy(() => import("../../missions/MissionWorkspace"));
 const ResearchWorkspace = lazy(() => import("../../research/ResearchWorkspace"));
+const PreviewWorkspace = lazy(() => import("../../preview/PreviewWorkspace"));
 
 const voiceProblemKeys: Record<string, true> = Object.fromEntries(
   ["mic_denied", "mic_no_device", "mic_unsupported", "mic_failed", "socket_closed", "unavailable_tts", "unavailable_stt", "unavailable_vad"].map((k) => [`voice.problem.${k}`, true]),
@@ -115,6 +116,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [spatial, setSpatial] = useState(false);
   // the missions workspace (Mission Engine v0): closed (null) or open, optionally on one mission
   const [researchLab, setResearchLab] = useState(false);
+  // the integrated preview hub: every domain with its real status and one real operation
+  const [preview, setPreview] = useState(false);
   const [missions, setMissions] = useState<{ missionId: string | null; planId?: string | null } | null>(null);
   const cameraView = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [accent, setAccentState] = useState(storedAccent);
@@ -202,11 +205,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, onHome, voice.client]);
+  }, [drawer, screenId, modeling, spatial, missions, preview, onHome, voice.client]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -227,6 +230,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setMissions((m) => m ?? { missionId: null });
         setCommandNote({ text: `${t("command.opening")} ${t("ms.title")}`, failed: false });
+      } else if (nav.kind === "preview") {
+        setDrawer(null);
+        setPreview(true);
+        setCommandNote({ text: `${t("command.opening")} ${t("pv.title")}`, failed: false });
       } else if (nav.kind === "researchLab") {
         setDrawer(null);
         setResearchLab(true);
@@ -453,6 +460,22 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         {researchLab && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("rs.loading")}</p>}>
             <ResearchWorkspace onClose={() => setResearchLab(false)} />
+          </Suspense>
+        )}
+        {preview && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("pv.loading")}</p>}>
+            <PreviewWorkspace
+              onClose={() => setPreview(false)}
+              onOpen={(to, arg) => {
+                setPreview(false);
+                if (to === "missions") setMissions({ missionId: null });
+                else if (to === "research") setResearchLab(true);
+                else if (to === "modeling") setModeling({ sceneId: arg ?? null });
+                else if (to === "spatial") setSpatial(true);
+                else if (to === "chat") setDrawer("chat");
+                else if (to === "approvals") setDrawer("guardian");
+              }}
+            />
           </Suspense>
         )}
         {spatial && (

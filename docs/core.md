@@ -172,12 +172,52 @@ constraints (`constraint_max_words`, `_sentences`, `_items`, `format_code`, `for
 check ends the task `failed` (`verification_failed`). **These checks do not establish that an
 answer is correct.**
 
+## Engine selection (`core.engines`)
+
+The Core now picks an engine for a request by itself, so the user does not have to open each
+subsystem. `vector.core.engines.read_intent` reads the message with rules (no model; nothing in
+the text is executed). When a recogniser matches, it returns a tool id with structured arguments.
+The Core then hands them to the injected `EnginePort`. `api/engines.py` wires that port to the
+tool service. Guardian therefore decides and audits each call exactly as for a direct tool call:
+
+- a call that needs approval comes back `awaiting_approval`, and the task ends `blocked` with
+  `engine_awaiting_approval` and the execution id;
+- a refused or failed call ends `blocked` with `engine_<status>` and the engine's own reason.
+
+On success:
+
+- the reply is the engine's computed values (exact forms) plus its own verification status;
+- it is stored with `kind: engine.result`, `generated_by` rules (not a model) and the execution
+  id;
+- two checks run: `engine_verification` (failed if the engine reported failed/refuted) and a
+  read-back.
+
+Events: `engine.intent` is sent first, then the normal lifecycle and `chat.complete` with
+`stop_reason: rules`.
+
+Recognised today (EN and AR):
+
+- `solve …` (optionally `for y`) → `math.solve`;
+- `differentiate` / `derivative of … with respect to t` → `math.differentiate`;
+- `integrate … from a to b` → `math.integrate`;
+- `simplify` / `expand` / `factor` → `math.simplify`;
+- `calculate` / `what is` → `math.simplify`, numeric expressions only.
+
+A message counts as maths only if every multi-letter word is a known function name. Prose
+("solve my problem with the printer", "factor in the delivery time") falls through to the
+ordinary chat path. Recognisers are a list, so each new engine adds one. When tools are
+disabled, the port reports nothing available and the Core answers normally.
+
+Evidence: `tests/test_core_engines.py` (24 tests). They run the real sympy tools through the
+real tool service (roots 2 and 3, `symbolically_verified`; `3*x^2` in Arabic), plus the
+awaiting-approval and failure paths.
+
 ## Limitations
 
 - No real model has been called; all tests use mock providers (in-process and a mock Ollama
   HTTP server).
 - Understanding is rules-based and not evaluated on a labelled corpus.
-- No tools or execution, and no semantic (embedding) retrieval; memory (Day 9) is described in
+- The Core executes engine operations only through the tool service (above); no semantic (embedding) retrieval; memory (Day 9) is described in
   [memory.md](memory.md). The Reasoning Engine (Day 7) is described
   in [reasoning.md](reasoning.md); the Planning Engine (Day 8, proposes plans, executes nothing)
   in [planning.md](planning.md).

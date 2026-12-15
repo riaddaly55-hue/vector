@@ -29,6 +29,7 @@ from vector.api import data
 from vector.api import design as design_routes
 from vector.api import discovery as discovery_routes
 from vector.api import engineering as engineering_routes
+from vector.api import engines as engine_routes
 from vector.api import geometry as geometry_routes
 from vector.api import knowledge as knowledge_routes
 from vector.api import memory as memory_routes
@@ -436,6 +437,8 @@ def build_context(settings: Settings) -> AppContext:
         core.modeling = reality_routes.ToolModelingPort(
             tools, guardian, enabled=settings.tools_enabled
         )
+    # engine operations the Core selects itself (maths, ...): through the tool service + Guardian
+    core.engines = engine_routes.ToolEnginePort(tools, guardian, enabled=settings.tools_enabled)
     if tools.base.perception is not None:  # camera requests: observations from the browser
         core.perception = perception_routes.ServicePerceptionPort(
             tools.base.perception, wait_s=settings.perception_request_timeout_s

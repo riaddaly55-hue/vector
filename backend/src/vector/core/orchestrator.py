@@ -24,6 +24,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field
 
 from vector.agents import CATALOGUE, AgentRegistry, Coordinator, RuleExecutor
+from vector.core import engines as ENGINES
 from vector.core import missions as MISSIONS
 from vector.core import modeling as MODELING
 from vector.core import perception as PERCEPTION
@@ -184,11 +185,13 @@ class CoreEngine:
         modeling: MODELING.ModelingPort | None = None,
         perception: PERCEPTION.PerceptionPort | None = None,
         missions: MISSIONS.MissionPort | None = None,
+        engines: ENGINES.EnginePort | None = None,
     ) -> None:
         self.store = store
         # Mission Engine (master acceleration Wave 1): injected by the API; explicit "mission:"
         # requests become missions whose steps run through the tool service and Guardian.
         self.missions = missions
+        self.engines = engines
         # Camera perception (Day 5, Phase C): injected by the API; observations come from the
         # user's browser after the user started the camera.
         self.perception = perception
@@ -259,6 +262,9 @@ class CoreEngine:
             "local_models_known": len(local),
             # The Core runs no tools itself; a modelling request goes through the injected port.
             "tools": ["reality.create"] if self.modeling is not None else [],
+            "engines": "core-selected engine operations via the tool service"
+            if self.engines is not None
+            else None,
             "long_term_memory": True,
             "semantic_vector_search": False,
         }
@@ -403,6 +409,10 @@ class CoreEngine:
                 intent = MODELING.read(cmd.content, self._pending_model(h, user_msg))
                 if intent is not None:
                     return await self._model(h, u, intent, actor, started)
+            if self.engines is not None:
+                eng = ENGINES.read_intent(cmd.content)
+                if eng is not None and self.engines.available(eng.tool_id):
+                    return await self._engine(h, u, eng, actor, started)
             question = u.clarification()
             if question is not None:
                 return await self._notice(
@@ -1994,6 +2004,113 @@ class CoreEngine:
                 "execution_id": res.execution_id,
             },
         )
+        await self._finish_checks(h, verification, final, started)
+        if final is TaskState.COMPLETED:
+            await self._send(
+                h,
+                {
+                    "type": "chat.complete",
+                    **self._result_refs(h),
+                    "stop_reason": "rules",
+                    "usage": None,
+                    "verification": verification.to_dict(),
+                },
+            )
+        return self._outcome(h, text)
+
+    async def _engine(
+        self,
+        h: _Handle,
+        u: Understanding,
+        intent: ENGINES.EngineIntent,
+        actor: str,
+        started: float,
+    ) -> TaskOutcome:
+        """An engine operation the Core selected by itself, run through the tool service
+        (Guardian decides and audits); the reply is the engine's own result and verification."""
+        assert self.engines is not None
+        lang = "ar" if _msg(u, "en", "ar") == "ar" else "en"
+        await self._send(
+            h,
+            {
+                "type": "engine.intent",
+                "engine": intent.engine,
+                "tool_id": intent.tool_id,
+                "arguments": intent.arguments,
+            },
+        )
+        await self._transition(
+            h, TaskState.EXECUTING, {"mode": "engine", "tool": intent.tool_id, "model": None}
+        )
+        res = await self.engines.run(
+            intent.tool_id,
+            intent.arguments,
+            actor=actor,
+            conversation_id=h.record.conversation_id,
+            task_id=h.record.id,
+        )
+        await self._event(
+            h, {"engine": res.status, "tool": intent.tool_id, "execution_id": res.execution_id}
+        )
+        if res.status != "completed":
+            why = str(res.error.get("message") or res.status)[:300]
+            if res.status == "awaiting_approval":
+                text = _msg(
+                    u,
+                    f"{intent.tool_id} is waiting for your approval "
+                    f"(execution {res.execution_id}).",
+                    f"{intent.tool_id} بانتظار موافقتك (التنفيذ {res.execution_id}).",
+                )
+            else:
+                text = _msg(
+                    u,
+                    f"The {intent.engine} engine did not complete ({res.status}): {why}",
+                    f"لم يكتمل محرك {intent.engine} ({res.status}): {why}",
+                )
+            return await self._notice(
+                h,
+                TaskState.BLOCKED,
+                "notice",
+                text,
+                {
+                    "code": "engine_" + res.status,
+                    "cause": res.status,
+                    "message": why,
+                    "execution_id": res.execution_id,
+                    "tool_id": intent.tool_id,
+                },
+            )
+        text = ENGINES.reply(intent, res, lang)
+        h.parts.append(text)
+        await self._send(h, {"type": "chat.delta", "text": text})
+        await self._transition(h, TaskState.VERIFYING)
+        message = self._store_message(
+            h,
+            "assistant",
+            text,
+            {
+                "kind": "engine.result",
+                "status": "completed",
+                "task_id": h.record.id,
+                "request_id": h.record.request_id,
+                "generated_by": RULES,
+                "tool_id": intent.tool_id,
+                "execution_id": res.execution_id,
+            },
+        )
+        ver = res.output.get("verification")
+        vstatus = ver.get("status") if isinstance(ver, dict) else None
+        checks = [
+            Check(
+                name="engine_verification",
+                status="failed" if vstatus in ("failed", "refuted") else "passed",
+                detail=f"{intent.tool_id}: engine verification {vstatus or 'not reported'}",
+            ),
+            self._readback(h, message, text),
+        ]
+        verification = Verification(status=summarize(checks), checks=checks)
+        final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
+        self._save(h, result_message_id=message.id, verification=verification.to_dict())
         await self._finish_checks(h, verification, final, started)
         if final is TaskState.COMPLETED:
             await self._send(

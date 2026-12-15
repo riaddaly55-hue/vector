@@ -41,6 +41,8 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../preview/api", async (orig) => ({ ...(await orig<typeof import("../preview/api")>()), previewApi: api }));
 
+import { parseCommand } from "../components/shell/command";
+import { messages } from "../i18n/messages";
 import PreviewWorkspace from "../preview/PreviewWorkspace";
 import { DOMAINS } from "../preview/domains";
 import { previewAr, previewEn } from "../preview/messages";
@@ -185,5 +187,12 @@ describe("integrated preview", () => {
     expect(Object.keys(previewAr).sort()).toEqual(Object.keys(previewEn).sort());
     expect(parseNumbers("1, 2 ،3")).toEqual([1, 2, 3]);
     expect(parseNumbers("1, x")).toBeNull();
+  });
+
+  it("opens from the command bar in English and Arabic, and its strings are in the shared tables", () => {
+    expect(parseCommand("open preview")).toEqual({ kind: "preview" });
+    expect(parseCommand("افتح المعاينة")).toEqual({ kind: "preview" });
+    expect(messages.en["pv.title"]).toBe(previewEn["pv.title"]);
+    expect(messages.ar["pv.title"]).toBe(previewAr["pv.title"]);
   });
 });
