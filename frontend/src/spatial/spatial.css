@@ -1,0 +1,18 @@
+/* Spatial workspace (WP-SPATIAL). Layout only; colours come from the existing design tokens. */
+.vx-spatial { display: flex; flex-direction: column; gap: 8px; min-height: 0; height: 100%; color: var(--vx-text); }
+.vx-spatial-head { display: flex; align-items: center; gap: 12px; }
+.vx-spatial-head h2 { margin: 0; font-size: 16px; }
+.vx-spatial-cam { font-size: 12px; color: var(--vx-text-dim); }
+.vx-spatial-cam[data-capturing="true"] { color: var(--vx-danger); }
+.vx-spatial-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; min-height: 0; flex: 1; }
+.vx-spatial-view { min-width: 0; min-height: 0; overflow: auto; }
+.vx-spatial-view canvas { max-width: 100%; height: auto; cursor: crosshair; display: block; }
+.vx-spatial-empty, .vx-spatial-note { color: var(--vx-text-dim); font-size: 12px; }
+.vx-spatial-side { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+.vx-spatial-side fieldset { display: flex; flex-wrap: wrap; gap: 6px; border: var(--vx-hair) solid var(--vx-line-2); }
+.vx-spatial-side input { width: 80px; }
+.vx-spatial-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.vx-spatial-result { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 0; font-size: 12px; }
+.vx-spatial-result dd { margin: 0; font-variant-numeric: tabular-nums; }
+.vx-spatial-measure { font-size: 18px; font-variant-numeric: tabular-nums; margin: 0; }
+.vx-spatial-msg { font-size: 12px; margin: 0; }
