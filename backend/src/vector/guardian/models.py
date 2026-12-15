@@ -161,6 +161,21 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             Risk.R4,
             description="Run one device action of a stored home automation; always needs approval",
         ),
+        # Spatial intelligence (docs/spatial.md): camera geometry on supplied numbers; anchors
+        CapabilitySpec(
+            "spatial.compute",
+            Risk.R0,
+            description="Camera geometry on numbers the caller supplies (calibration, planar "
+            "pose, measurement on a calibrated plane, geometric depth, anchor projection) and "
+            "reading stored AR anchors; no frames, no camera control, no files, network or "
+            "processes",
+        ),
+        CapabilitySpec(
+            "spatial.anchor_write",
+            Risk.R1,
+            description="Store a named AR anchor (a point or plane in a calibration target's "
+            "frame) in the local database; no images",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

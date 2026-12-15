@@ -420,19 +420,6 @@ def test_uncalibrated_measure_is_not_metric() -> None:
 # ---- REST (runs once the integrator has wired the router and renumbered the migration) -------
 
 
-def _integrated() -> bool:
-    try:
-        from vector.persistence.migrator import discover
-
-        names = [m.name for m in discover()]
-    except Exception:
-        return False
-    from vector.api import app as app_module
-
-    return "spatial" in names and "spatial_routes" in vars(app_module)
-
-
-@pytest.mark.skipif(not _integrated(), reason="spatial router/migration not wired into the app yet")
 def test_rest_calibrate_and_anchor_flow(client: Any, auth: dict[str, str]) -> None:
     cols, rows, sq = BOARD
     board = {"cols": cols, "rows": rows, "square_m": sq}
@@ -459,3 +446,11 @@ def test_rest_calibrate_and_anchor_flow(client: Any, auth: dict[str, str]) -> No
     assert [a["id"] for a in r.json()["items"]] == [aid]
     assert client.delete(f"/api/v1/spatial/anchors/{aid}", headers=auth).status_code == 200
     assert client.get("/api/v1/spatial/anchors", headers=auth).json()["items"] == []
+
+
+def test_guardian_registers_the_spatial_capabilities_as_specified() -> None:
+    from vector.guardian.models import CAPABILITIES
+    from vector.tools.spatial import CAPABILITY_SPECS
+
+    for spec in CAPABILITY_SPECS:
+        assert CAPABILITIES[spec.name].min_risk == spec.min_risk

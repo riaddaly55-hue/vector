@@ -1122,7 +1122,7 @@ def test_agent_proposal_of_unoffered_tool_is_rejected(tmp_path: Path) -> None:
 def test_tool_api(client: TestClient, auth: dict[str, str], ctx: AppContext) -> None:
     assert client.get("/api/v1/tools").status_code == 401
     listed = client.get("/api/v1/tools", headers=auth).json()
-    assert len(listed["items"]) == 101 and listed["execution_enabled"] is True
+    assert len(listed["items"]) == 108 and listed["execution_enabled"] is True
     one = client.get("/api/v1/tools/file.read", headers=auth).json()
     assert one["versions"][0]["version"] == "0.1.0" and one["health"]["operational"]
     assert client.get("/api/v1/tools/nope.nope", headers=auth).status_code == 404

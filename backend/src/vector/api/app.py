@@ -46,6 +46,7 @@ from vector.api import routing as routing_routes
 from vector.api import science as science_routes
 from vector.api import simulation_domains as simulation_domain_routes
 from vector.api import simulations as simulation_routes
+from vector.api import spatial as spatial_routes
 from vector.api import tools as tool_routes
 from vector.api import vault as vault_routes
 from vector.api import voice as voice_routes
@@ -88,6 +89,7 @@ from vector.research.sources import default_providers
 from vector.router import LocalityConfig, ModelRouter, RoutingPolicy
 from vector.scientific import ComputeEngine, WorkerExecutor
 from vector.scientific import profile as compute_profile
+from vector.spatial.anchors import AnchorStore
 from vector.tools import (
     ComputeService,
     ConceptService,
@@ -111,6 +113,7 @@ from vector.tools import (
 from vector.tools.home import build_home, home_tools
 from vector.tools.proxy import ProxyConfig, from_environment, parse_proxy_url
 from vector.tools.scholarly import PROVIDERS, ScholarlyBackend
+from vector.tools.spatial import spatial_tools
 from vector.voice.service import VoiceConfig, VoiceService
 
 log = logging.getLogger(__name__)
@@ -282,6 +285,8 @@ def build_tools(
     )
     registry = ToolRegistry(db)
     for tool in builtin_tools():
+        registry.register(tool)
+    for tool in spatial_tools(AnchorStore(db)):  # camera geometry + AR anchors (docs/spatial.md)
         registry.register(tool)
     compute = (
         ComputeService(db, ComputeEngine(compute_profile(settings.compute_profile)))
@@ -708,6 +713,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))
     app.include_router(perception_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(spatial_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.include_router(knowledge_routes.build_router(API, [Depends(require_token)]))
     app.include_router(home_routes.build_router(API, [Depends(require_token)]))

@@ -112,6 +112,7 @@ layers = [
     "vector.tools",
     "vector.home",
     "vector.perception",
+    "vector.spatial",
     "vector.reality",
     "vector.geometry",
     "vector.design",
