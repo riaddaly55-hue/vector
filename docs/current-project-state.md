@@ -152,6 +152,23 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 >   re-run on resume. This was verified with a gateway killed by SIGKILL. `kernel.queue` is M2.
 >   Rows 1 and 14 and gap rows 8 and 12 below are superseded.
 > - Registry counts: 19 × M3, 36 × M2, 21 × M1.
+>
+> **Update (2026-12-15, later): chat latency and quality, results in memory, more durable work.**
+> - Live Core chat with the local 4B model (`verification/core-chat-local-model.md`). Hidden
+>   reasoning is now off for ordinary chat on models that declare `thinking_switch`.
+>   - Median answer time: 3.7 s with it off, 25.0 s with it on.
+>   - Fixed 8-question EN/AR set: 7/8 pass the checks either way.
+>   - Reading the answers found Arabic fabrications and errors, so answer correctness and Arabic
+>     quality remain open gaps.
+> - Memory: owner-chosen computations, simulations and concept investigations are kept as system
+>   records. Reasoning conclusions stay unconfirmed candidates linked to their `ReasoningRecord`.
+> - Durable jobs now also cover:
+>   - research runs (`research.run`, one per research, optional background mode, interrupted on
+>     shutdown);
+>   - the memory index sync (a gateway `Worker` job).
+>
+>   Simulations stay bounded sandboxed tool executions (120 s cap).
+> - No registry level changed. The frontend has no research workspace yet.
 
 ## 1. Repository snapshot
 
