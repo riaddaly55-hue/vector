@@ -744,10 +744,33 @@ class ProgrammingService:
                         "verified by tests",
                     )
                 ]
-        else:
+        elif row.kind == "verification":
             summary = f"verification {row.status}: " + "; ".join(
                 f"{c['check']} {c['status']}" for c in rec["checks"]
             )
+        elif row.kind == "test_run":
+            c = rec["result"]["counts"]
+            summary = (
+                f"tests executed ({rec['command_text']}): {rec['result']['outcome']}; "
+                f"{c['passed']} passed, {c['failed']} failed, {c['errors']} errors"
+            )
+        elif row.kind == "workflow":
+            cmp_ = rec.get("comparison") or {}
+            summary = (
+                f"workflow {row.status} for '{rec['issue'][:150]}'; tests "
+                f"{cmp_.get('status', 'not run')}; commit {rec['git'].get('commit') or 'none'} "
+                f"on {rec['git'].get('branch')}"
+            )
+            if row.status == "verified":
+                items = [
+                    (
+                        "resolution",
+                        f"patch {rec['patch_id']} for '{rec['issue'][:150]}' made the project's "
+                        "tests pass when executed (tests show the tested behaviour only)",
+                    )
+                ]
+        else:
+            summary = f"{row.kind} {row.status}: {row.name}"
         refs = {
             "programming_record": row.id,
             "kind": row.kind,

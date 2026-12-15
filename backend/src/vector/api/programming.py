@@ -19,19 +19,48 @@ from vector.programming import (
     ANALYZE_CODE,
     APPLY_PATCH,
     DIAGNOSE,
+    GIT_BRANCH,
+    GIT_COMMIT,
+    GIT_DIFF,
+    GIT_LOG,
+    GIT_STATUS,
     INSPECT_PROJECT,
     NOT_EXECUTED,
     PROPOSE_PATCH,
+    RUN_TESTS,
     TOOL_IDS,
     VALIDATE_PATCH,
     VERIFY,
+    WORKFLOW_EXECUTE,
+    WORKFLOW_PLAN,
+    WORKFLOW_ROLLBACK,
+    WORKFLOW_TOOL_IDS,
 )
 from vector.programming import report as prog_report
 from vector.programming.understand import interpret
 from vector.tools import ProgrammingService, ToolError
 
 ACTOR = "user:owner"
-KINDS = ("project", "analysis", "diagnosis", "patch", "verification")
+KINDS = (
+    "project",
+    "analysis",
+    "diagnosis",
+    "patch",
+    "verification",
+    "test_run",
+    "workflow",
+    "git_commit",
+)
+Kind = Literal[
+    "project",
+    "analysis",
+    "diagnosis",
+    "patch",
+    "verification",
+    "test_run",
+    "workflow",
+    "git_commit",
+]
 
 
 class _Body(BaseModel):
@@ -83,6 +112,46 @@ class Note(_Body):
 class MemoryBody(_Body):
     project_id: str = Field(min_length=1, max_length=64)
     notes: list[Note] = Field(default_factory=list, max_length=10)
+
+
+class TestRunBody(_Body):
+    path: str = Field(default=".", min_length=1, max_length=1024)
+    command: list[str] | None = Field(default=None, max_length=30)
+    interpreter: Literal["auto", "vector", "project_venv"] = "auto"
+    timeout_s: float = Field(default=120.0, gt=0, le=280)
+    max_output_kb: int = Field(default=1024, ge=4, le=4096)
+
+
+class BranchBody(_Body):
+    path: str = Field(default=".", min_length=1, max_length=1024)
+    name: str = Field(min_length=1, max_length=100)
+    confirm: Literal[True]
+
+
+class CommitBody(_Body):
+    message: str | None = Field(default=None, max_length=5000)
+    branch: str | None = Field(default=None, max_length=100)
+    author_name: str = Field(default="VECTOR", min_length=1, max_length=100)
+    author_email: str = Field(default="vector@localhost", min_length=3, max_length=200)
+    confirm: Literal[True]
+
+
+class WorkflowBody(_Body):
+    path: str | None = Field(default=None, max_length=1024)
+    patch_id: str | None = Field(default=None, max_length=64)
+    diagnosis_id: str | None = Field(default=None, max_length=64)
+    hypothesis_id: str | None = Field(default=None, max_length=8)
+    command: list[str] | None = Field(default=None, max_length=30)
+    interpreter: Literal["auto", "vector", "project_venv"] = "auto"
+    branch: str | None = Field(default=None, max_length=100)
+    commit_message: str | None = Field(default=None, max_length=5000)
+    author_name: str = Field(default="VECTOR", min_length=1, max_length=100)
+    author_email: str = Field(default="vector@localhost", min_length=3, max_length=200)
+    timeout_s: float = Field(default=90.0, gt=0, le=120)
+
+
+class ConfirmBody(_Body):
+    confirm: Literal[True]
 
 
 class InterpretBody(_Body):
@@ -160,13 +229,27 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     def capabilities() -> dict[str, Any]:
         return {
             "tools": list(TOOL_IDS),
+            "workflow_tools": list(WORKFLOW_TOOL_IDS),
             "languages": {
                 "fully_parsed": ["python", "json", "yaml", "toml"],
                 "partially_parsed": ["typescript", "javascript", "markdown"],
                 "textually_inspected": ["other text files"],
             },
-            "executes_code": False,
-            "statement": NOT_EXECUTED,
+            "static_tools_execute_code": False,
+            "executes_code": True,
+            "execution_requires_approval": True,
+            "execution_tools": [
+                RUN_TESTS,
+                GIT_BRANCH,
+                GIT_COMMIT,
+                WORKFLOW_EXECUTE,
+                WORKFLOW_ROLLBACK,
+            ],
+            "network_isolation": "best-effort (Linux network namespace when the kernel "
+            "allows it; reported per run)",
+            "statement": NOT_EXECUTED
+            + " The workflow tools run the project's tests and git only after the owner "
+            "approves each call.",
         }
 
     @router.post("/interpret")
@@ -218,12 +301,69 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     async def verify(c: Ctx, body: VerifyBody) -> dict[str, Any]:
         return await run(c, VERIFY, body.model_dump(mode="json", exclude_none=True))
 
+    # ---- development workflow (tests and git) ---------------------------------------------
+    # Every call returns the tool execution; the ones that run a process come back
+    # "awaiting_approval" with an approval id: the owner grants it through
+    # POST /guardian/approvals/{id} and runs it with POST /tools/executions/{id}/execute.
+
+    @router.post("/test-runs", status_code=201)
+    async def run_tests(c: Ctx, body: TestRunBody) -> dict[str, Any]:
+        return await run(c, RUN_TESTS, body.model_dump(mode="json", exclude_none=True))
+
+    @router.get("/git/status")
+    async def git_status(
+        c: Ctx, path: Annotated[str, Query(min_length=1, max_length=1024)] = "."
+    ) -> dict[str, Any]:
+        return await run(c, GIT_STATUS, {"path": path})
+
+    @router.get("/git/diff")
+    async def git_diff(
+        c: Ctx,
+        path: Annotated[str, Query(min_length=1, max_length=1024)] = ".",
+        base: Annotated[str | None, Query(max_length=100)] = None,
+        staged: bool = False,
+    ) -> dict[str, Any]:
+        args: dict[str, Any] = {"path": path, "staged": staged}
+        if base:
+            args["base"] = base
+        return await run(c, GIT_DIFF, args)
+
+    @router.get("/git/log")
+    async def git_log(
+        c: Ctx,
+        path: Annotated[str, Query(min_length=1, max_length=1024)] = ".",
+        limit: Annotated[int, Query(ge=1, le=200)] = 20,
+    ) -> dict[str, Any]:
+        return await run(c, GIT_LOG, {"path": path, "limit": limit})
+
+    @router.post("/git/branches", status_code=201)
+    async def git_branch(c: Ctx, body: BranchBody) -> dict[str, Any]:
+        return await run(c, GIT_BRANCH, body.model_dump(mode="json"))
+
+    @router.post("/patches/{patch_id}/commit", status_code=201)
+    async def git_commit(c: Ctx, patch_id: str, body: CommitBody) -> dict[str, Any]:
+        row(c, patch_id, "patch")
+        args = {"patch_id": patch_id, **body.model_dump(mode="json", exclude_none=True)}
+        return await run(c, GIT_COMMIT, args)
+
+    @router.post("/workflows", status_code=201)
+    async def plan_workflow(c: Ctx, body: WorkflowBody) -> dict[str, Any]:
+        return await run(c, WORKFLOW_PLAN, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/workflows/{workflow_id}/execute")
+    async def execute_workflow(c: Ctx, workflow_id: str, body: ConfirmBody) -> dict[str, Any]:
+        row(c, workflow_id, "workflow")
+        return await run(c, WORKFLOW_EXECUTE, {"workflow_id": workflow_id, "confirm": True})
+
+    @router.post("/workflows/{workflow_id}/rollback")
+    async def rollback_workflow(c: Ctx, workflow_id: str, body: ConfirmBody) -> dict[str, Any]:
+        row(c, workflow_id, "workflow")
+        return await run(c, WORKFLOW_ROLLBACK, {"workflow_id": workflow_id, "confirm": True})
+
     @router.get("/records")
     def list_(
         c: Ctx,
-        kind: Annotated[
-            Literal["project", "analysis", "diagnosis", "patch", "verification"] | None, Query()
-        ] = None,
+        kind: Annotated[Kind | None, Query()] = None,
         research_id: Annotated[str | None, Query(max_length=64)] = None,
         status: Annotated[str | None, Query(max_length=30)] = None,
         parent_id: Annotated[str | None, Query(max_length=64)] = None,
