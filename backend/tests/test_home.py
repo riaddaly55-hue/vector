@@ -12,7 +12,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -41,39 +40,11 @@ from vector.home.home_assistant import parse_entity, service_call
 from vector.home.model import Reading, Safety, validate_command, verify
 from vector.kernel.events import EventBus
 from vector.persistence import Database
-from vector.persistence import migrator as migrator_mod
 from vector.tools import NetPolicy, ToolContext, ToolError, ToolRegistry, ToolService, WebClient
 from vector.tools.home import WebClientTransport, home_tools
 
 TOKEN = "ha-test-token-7f3a9c"
 AGENT = "agent:assistant"
-
-# ---- migration placeholder -----------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _renumber_placeholder_migrations(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The home migration ships as ``9001_home`` and is renumbered by the integrator to follow
-    the latest migration. Until then, discovery here applies exactly that renumbering."""
-
-    def discover(package: str = "vector.persistence.migrations") -> list[Any]:
-        found: dict[int, dict[str, str]] = {}
-        for entry in resources.files(package).iterdir():
-            m = migrator_mod._FILE.match(entry.name)
-            if m:
-                slot = found.setdefault(int(m[1]), {"name": m[2]})
-                slot[m[3]] = entry.read_text(encoding="utf-8")
-        regular = sorted(v for v in found if v < 9000)
-        placeholders = sorted(v for v in found if v >= 9000)
-        number = {v: v for v in regular}
-        number.update({v: regular[-1] + i + 1 for i, v in enumerate(placeholders)})
-        return [
-            migrator_mod.Migration(number[v], found[v]["name"], found[v]["up"], found[v]["down"])
-            for v in sorted(found)
-        ]
-
-    monkeypatch.setattr(migrator_mod, "discover", discover)
-
 
 # ---- fake clock --------------------------------------------------------------------------
 
@@ -665,19 +636,13 @@ def test_registry_and_history_persist_across_restart(tmp_path: Path) -> None:
 
 
 def test_home_api(client: TestClient, auth: dict[str, str], ctx: Any) -> None:
-    from vector.api import home as home_routes
-
-    svc = HomeService(
-        HomeStore(ctx.db),
-        [VirtualHome(SimConfig(lock_transition_s=0.2))],
-        audit=ctx.guardian.audit,
-        verify_interval_s=0.05,
-    )
-    svc.bootstrap()
-    for t in home_tools(svc):
-        ctx.tools.registry.register(t)
-    ctx.home = svc
-    client.app.include_router(home_routes.build_router("/api/v1", []))  # type: ignore[attr-defined]
+    # the app wires the home service, its tools and its routes; only the timings are shortened
+    svc = ctx.home
+    assert isinstance(svc, HomeService)
+    sim = svc.adapters["simulator"]
+    assert isinstance(sim, VirtualHome)
+    sim.cfg = SimConfig(lock_transition_s=0.2)
+    svc.verify_interval_s = 0.05
 
     devices = client.get("/api/v1/home/devices", headers=auth).json()
     assert devices["simulated"] is True and devices["simulation_notice"] == SIMULATION_NOTICE

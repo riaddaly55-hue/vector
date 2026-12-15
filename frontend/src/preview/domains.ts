@@ -12,6 +12,7 @@ import {
   CoreTry,
   DiscoveryTry,
   GuardianTry,
+  HomeTry,
   MemoryTry,
   MissionsTry,
   ProgrammingTry,
@@ -277,8 +278,16 @@ export const DOMAINS: Domain[] = [
     id: "smarthome",
     title: "pv.d.smarthome",
     available: "pv.a.smarthome",
-    caps: ["integrations.adapters", "tools.system"],
-    future: "smartHome",
+    caps: ["smarthome.devices.model", "smarthome.devices.control", "guardian.policy.smarthome"],
+    status: async () => {
+      const h = await previewApi.home();
+      return {
+        level: h.execution_enabled ? (h.simulated ? "warn" : "ok") : "off",
+        facts: [["pv.f.adapters", h.adapters.join(", ")], ["pv.f.devices", h.devices], ["pv.f.simulated", h.simulated]],
+      };
+    },
+    Try: HomeTry,
+    link: { to: "approvals" },
   },
   {
     id: "runtime",

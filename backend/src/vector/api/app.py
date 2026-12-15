@@ -31,6 +31,7 @@ from vector.api import discovery as discovery_routes
 from vector.api import engineering as engineering_routes
 from vector.api import engines as engine_routes
 from vector.api import geometry as geometry_routes
+from vector.api import home as home_routes
 from vector.api import knowledge as knowledge_routes
 from vector.api import memory as memory_routes
 from vector.api import missions as mission_routes
@@ -106,6 +107,7 @@ from vector.tools import (
     Workspace,
     builtin_tools,
 )
+from vector.tools.home import build_home, home_tools
 from vector.tools.proxy import ProxyConfig, from_environment, parse_proxy_url
 from vector.tools.scholarly import PROVIDERS, ScholarlyBackend
 from vector.voice.service import VoiceConfig, VoiceService
@@ -138,6 +140,7 @@ class AppContext:
     vault: Any = None  # SecretsVault (vector.guardian.vault)
     jobs: Any = None  # JobQueue (vector.jobs): durable background work, leased per process
     worker: Any = None  # Worker running queued jobs in this process (started by the lifespan)
+    home: Any = None  # HomeService (vector.home): device registry, simulator, HA adapter
     knowledge: Any = None  # KnowledgeGraph (vector.knowledge): derived projection of records
     vault_loaded: tuple[str, ...] = ()  # names this process took from the vault
 
@@ -432,6 +435,9 @@ def build_context(settings: Settings) -> AppContext:
     if recovered:
         log.warning("marked %d interrupted core task(s) as failed", recovered)
     tools = build_tools(settings, db, guardian, router)
+    home_svc = build_home(settings, db, audit=guardian.audit)
+    for home_tool in home_tools(home_svc):  # device control: Guardian decides every command
+        tools.registry.register(home_tool)
     core.coordinator.tools = tools  # agents propose; the tool service + Guardian decide
     if tools.base.reality is not None:  # modelling requests: reality.create via Guardian
         core.modeling = reality_routes.ToolModelingPort(
@@ -499,6 +505,7 @@ def build_context(settings: Settings) -> AppContext:
     research.jobs = ctx.jobs  # research runs are durable jobs (one per research, leased)
     # knowledge graph (ADR-0032): re-projected from research records after each run
     ctx.knowledge = research.knowledge = KnowledgeGraph(db)
+    ctx.home = home_svc
     # explicit "mission: ..." requests: steps run as agents through the tool service
     core.missions = mission_routes.CoreMissionPort(lambda: mission_routes.service(ctx))
     return ctx
@@ -701,6 +708,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(perception_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
     app.include_router(knowledge_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(home_routes.build_router(API, [Depends(require_token)]))
     app.include_router(voice_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
     app.add_api_websocket_route(f"{API}/voice", voice_routes.voice_socket)

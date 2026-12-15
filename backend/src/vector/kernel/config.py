@@ -36,7 +36,13 @@ from vector.kernel.errors import ConfigError
 
 # Credentials: accepted from environment / .env only, never from committed profile files.
 SECRET_FIELDS = frozenset(
-    {"anthropic_api_key", "openai_compat_api_key", "web_proxy_username", "web_proxy_password"}
+    {
+        "anthropic_api_key",
+        "openai_compat_api_key",
+        "web_proxy_username",
+        "web_proxy_password",
+        "home_assistant_token",
+    }
 )
 
 PROFILES = ("edge-lite", "edge-offline", "hybrid", "cloud-full", "portable", "preview", "test")
@@ -180,6 +186,10 @@ class Settings(BaseSettings):
     web_proxy_from_env: bool = False
     web_proxy_username: SecretStr | None = None
     web_proxy_password: SecretStr | None = None
+    # smart home (docs/smart-home.md): the labelled virtual home, and an optional Home Assistant hub
+    home_simulator_enabled: bool = True
+    home_assistant_url: str | None = None
+    home_assistant_token: SecretStr | None = None
     web_proxy_no_proxy: list[str] = Field(default_factory=list)
     # Let the proxy resolve host names when this machine cannot. The proxy must then block
     # private, loopback and metadata destinations itself (documented trust assumption).

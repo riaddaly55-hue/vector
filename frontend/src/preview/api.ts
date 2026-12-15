@@ -59,7 +59,6 @@ export interface SimulationRun {
 export const FUTURE_ENDPOINTS = {
   structuralThermal: "/simulations/structural/capabilities",
   cadBooleans: "/geometry/booleans/capabilities",
-  smartHome: "/smarthome/status",
   spatialCalibration: "/perception/spatial/calibration",
   datasetDiscovery: "/discovery/datasets/capabilities",
   testRunner: "/programming/tests/capabilities",
@@ -112,6 +111,10 @@ export const previewApi = {
   programmingCapabilities: () => api.get<Json>("/programming/capabilities"),
   programmingInspect: (path: string) => api.post<ToolRun>("/programming/projects", { path }),
 
+  // smart home (docs/smart-home.md): every simulator response is labelled simulated
+  home: () => api.get<{ simulated: boolean; simulation_notice?: string; adapters: string[]; devices: number; rooms: number; execution_enabled: boolean } & Json>("/home"),
+  homeDevices: () => api.get<{ simulated: boolean; devices: Json[] } & Json>("/home/devices"),
+  homeCommand: (device_id: string, action: string) => api.post<{ simulated: boolean; execution: ExecutionView } & Json>("/home/commands", { device_id, action }),
   voiceStatus: () => api.get<Json>("/voice/status"),
   perceptionStatus: () => api.get<Json>("/perception/status"),
 

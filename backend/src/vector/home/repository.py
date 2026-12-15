@@ -1,8 +1,8 @@
 """SQLite storage for the device registry, state history, command log and automations.
 
 The repository works on the connection of a ``Database`` unit of work, so every write shares the
-store's transaction, lock and WAL file (tables from migration ``9001_home``; renumbered at
-integration). Parameterised SQL only.
+store's transaction, lock and WAL file (tables from migration ``0022_home``).
+Parameterised SQL only.
 """
 
 from __future__ import annotations

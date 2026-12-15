@@ -1,5 +1,4 @@
 -- Smart home (docs/smart-home.md): device registry, state history, command log, automations.
--- 9001 is a placeholder number; the integrator renumbers it to follow the latest migration.
 --
 -- home_room / home_device: the registry. A device belongs to one adapter (simulator or
 -- home_assistant) and is identified there by external_id. simulated = 1 marks virtual-home

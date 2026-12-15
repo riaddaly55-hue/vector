@@ -110,6 +110,7 @@ layers = [
     "vector.research",
     "vector.agents",
     "vector.tools",
+    "vector.home",
     "vector.perception",
     "vector.reality",
     "vector.geometry",

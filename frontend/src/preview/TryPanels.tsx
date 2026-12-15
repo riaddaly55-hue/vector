@@ -545,3 +545,43 @@ export function RuntimeTry() {
 
 export type TryComponent = (p: TryProps) => JSX.Element;
 export type { PreviewKey };
+
+export function HomeTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const list = useRun();
+  const cmd = useRun();
+  const runList = () =>
+    list.run(
+      () => previewApi.homeDevices(),
+      (d) => ({
+        raw: d,
+        rows: [[t("pv.f.simulated"), d.simulated]],
+        list: d.devices.map((x) => `${pick(x, "id")} · ${pick(x, "device_class") ?? pick(x, "class") ?? ""} · ${rawText(pick(x, "state") ?? "")}`),
+      }),
+    );
+  // a real command through the tool service: Guardian decides (a light in the labelled simulator is low risk)
+  const runCommand = () =>
+    cmd.run(
+      () => previewApi.homeCommand("sim.living_room.light", "turn_on"),
+      (d) => ({
+        raw: d,
+        execution: d.execution,
+        rows: [["status", d.execution.status], [t("pv.f.simulated"), d.simulated], ["verification", pick(d.execution.result?.output, "verification")]],
+      }),
+    );
+  const recheck = () => {
+    const id = cmd.shown?.execution?.id;
+    if (id) void cmd.run(() => previewApi.execution(id), (d) => ({ raw: d, execution: d, rows: [["status", d.status], ["verification", pick(d.result?.output, "verification")]] }));
+  };
+  return (
+    <>
+      <p className="vx-ms-dim">{t("pv.t.home_note")}</p>
+      <Panel r={list}>
+        <Button id="pv-home-list" busy={list.busy} onClick={runList} />
+      </Panel>
+      <Panel r={cmd} onOpen={onOpen} onRecheck={recheck}>
+        <Button id="pv-home-light" busy={cmd.busy} onClick={runCommand} label={t("pv.t.home_light")} />
+      </Panel>
+    </>
+  );
+}

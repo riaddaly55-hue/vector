@@ -131,6 +131,11 @@ export const previewEn = {
   "pv.f.tools_exec": "tool execution enabled",
   "pv.f.cpu": "CPU cores",
   "pv.f.memory_mb": "memory (MB)",
+  "pv.f.adapters": "adapters",
+  "pv.f.devices": "devices",
+  "pv.f.simulated": "simulated",
+  "pv.t.home_note": "The virtual home is a labelled simulator: no real device is touched. A real Home Assistant hub is used only when configured, and every real device command needs your approval.",
+  "pv.t.home_light": "Turn on the simulated living-room light",
 } as const;
 
 export type PreviewKey = keyof typeof previewEn;
@@ -266,4 +271,9 @@ export const previewAr: Record<PreviewKey, string> = {
   "pv.f.tools_exec": "تنفيذ الأدوات مفعّل",
   "pv.f.cpu": "أنوية المعالج",
   "pv.f.memory_mb": "الذاكرة (ميغابايت)",
+  "pv.f.adapters": "المحوّلات",
+  "pv.f.devices": "الأجهزة",
+  "pv.f.simulated": "محاكاة",
+  "pv.t.home_note": "المنزل الافتراضي محاكاة موسومة: لا يُلمس أي جهاز حقيقي. لا يُستخدم مركز Home Assistant حقيقي إلا إذا ضُبط، وكل أمر لجهاز حقيقي يحتاج إلى موافقتك.",
+  "pv.t.home_light": "شغّل ضوء غرفة المعيشة المحاكى",
 };

@@ -38,6 +38,9 @@ const api = vi.hoisted(() => ({
   perceptionStatus: vi.fn(),
   approvals: vi.fn(),
   auditVerify: vi.fn(),
+  home: vi.fn(),
+  homeDevices: vi.fn(),
+  homeCommand: vi.fn(),
 }));
 vi.mock("../preview/api", async (orig) => ({ ...(await orig<typeof import("../preview/api")>()), previewApi: api }));
 
@@ -86,6 +89,7 @@ beforeEach(() => {
   api.perceptionStatus.mockResolvedValue({ enabled: true, camera: "off", stores_frames: false, gesture_mode: "off", models: [], spatial: {} });
   api.approvals.mockResolvedValue({ items: [] });
   api.auditVerify.mockResolvedValue({ ok: true, records: 3 });
+  api.home.mockResolvedValue({ simulated: true, adapters: ["simulator"], devices: 8, rooms: 5, execution_enabled: true });
 });
 
 const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
@@ -109,11 +113,9 @@ describe("integrated preview", () => {
     expect(within(screen.getByTestId("pv-card-memory")).getAllByText(/not in the registry/)).toHaveLength(3);
     // the simulation solver is missing in this build: the card says so instead of offering a fake run
     await waitFor(() => expect(screen.getByTestId("pv-level-simulation").getAttribute("data-level")).toBe("err"));
-    // smart home is being built elsewhere: shown from the real 404 of its probe
-    const sh = await screen.findByTestId("pv-future-smartHome");
-    await waitFor(() => expect(sh.textContent).toContain("Not available in this build"));
-    expect(sh.textContent).toContain("HTTP 404");
-    expect(api.probe).toHaveBeenCalledWith("/smarthome/status");
+    // smart home: the gateway's own status, labelled simulated
+    await waitFor(() => expect(screen.getByTestId("pv-status-smarthome").textContent).toContain("simulator"));
+    expect(screen.getByTestId("pv-level-smarthome").getAttribute("data-level")).toBe("warn");
   });
 
   it("runs descriptive statistics through the tool service and checks the mean against the inputs", async () => {
@@ -194,5 +196,17 @@ describe("integrated preview", () => {
     expect(parseCommand("افتح المعاينة")).toEqual({ kind: "preview" });
     expect(messages.en["pv.title"]).toBe(previewEn["pv.title"]);
     expect(messages.ar["pv.title"]).toBe(previewAr["pv.title"]);
+  });
+
+  it("sends a simulated light command through Guardian and shows the verified result", async () => {
+    api.homeCommand.mockResolvedValue({
+      simulated: true,
+      execution: { id: "exe-9", status: "completed", approval_id: null, result: { output: { verification: "verified" } } },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-home-light-run"));
+    await waitFor(() => expect(api.homeCommand).toHaveBeenCalledWith("sim.living_room.light", "turn_on"));
+    const card = screen.getByTestId("pv-card-smarthome");
+    await waitFor(() => expect(within(card).getByTestId("pv-row-verification").textContent).toBe("verified"));
   });
 });
