@@ -251,7 +251,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `runtime.hw.portable` | Portable installation on external storage | v1 §22 | 2 | M1 | 1 | 0 | 0 | 1 | 0 | later | — |
 | `integrations.adapters.framework` | External integrations through controlled adapters | v1 §19; sup §8 | 3 | M1 | 0 | 0 | 0 | 1 | 0 | next | — |
 | `smarthome.devices.model` | Rooms, groups, device states, discovery, protocol, health | sup §22 | 3 | M2 | 2 | 2 | 0 | 2 | 2 | next | Rooms, states and health on a built-in simulator and a Home Assistant adapter; no real bridge validated, no discovery |
-| `smarthome.devices.control` | Authorized device control (lights, plugs, curtains, HVAC, appliances...) | sup §22 | 3 | M2 | 2 | 2 | 0 | 2 | 2 | later | Guardian-approved commands with state verification run against the simulator only; no real device controlled |
+| `smarthome.devices.control` | Authorized device control (lights, plugs, curtains, HVAC, appliances...) | sup §22 | 3 | M2 | 3 | 2 | 0 | 2 | 2 | later | Guardian-approved commands with state verification run against the simulator only; no real device controlled |
 | `smarthome.devices.automation` | Routines, scenes, schedules, conditional workflows | sup §22 | 2 | M1 | 2 | 1 | 0 | 2 | 1 | later | Rules stored, evaluated and run on request with per-action R4 approval; no scheduler by design |
 | `smarthome.devices.standards` | Matter/Thread/Zigbee/Home Assistant compatibility validated | sup §22 | 2 | M0 | 0 | 0 | 0 | n/a | 0 | later | — |
 | `lifestyle.tools.productivity` | Reminders, timers, calendar, tasks, notes, lists, routines | v1 §19; sup §22 | 2 | M0 | 0 | 0 | 0 | 0 | 0 | later | Feature registry F-15 only |

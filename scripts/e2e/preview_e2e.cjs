@@ -108,6 +108,12 @@ async function run(page, card, id) {
   check(true, "Core selected the CAD engine from plain language and replied with volume 74302.8439 mm³");
   await shot(page, "06-core-plate");
 
+  // ...and the smart-home engine: the device is resolved from words against home.list.
+  await command(page, "turn on the hallway light");
+  await page.waitForFunction(() => /Hallway light: on = True/.test(document.body.innerText), null, { timeout: 30000 });
+  check(/SIMULATED/.test(await page.locator("body").innerText()), "Core resolved 'the hallway light' and the simulator confirmed it on (labelled SIMULATED)");
+  await shot(page, "07-core-home");
+
   check(camera.length === 0, "getUserMedia was never called");
   check(errors.length === 0, `no page errors (${errors.join(" | ")})`);
   await browser.close();

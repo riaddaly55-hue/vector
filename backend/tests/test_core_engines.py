@@ -212,3 +212,92 @@ def test_core_analyses_a_workspace_dataset(ctx: AppContext) -> None:
     assert out.state is TaskState.COMPLETED, out.text
     assert "y tends to increase as x increases" in out.text
     assert "proposed, untested" in out.text
+
+
+# ---- smart home ---------------------------------------------------------------------------
+
+_DEVICES = [
+    {"id": "sim.living_room.light", "name": "Living room ceiling light", "room_id": "living_room",
+     "device_class": "light", "capabilities": [{"kind": "switch"}, {"kind": "dimmer"}]},
+    {"id": "sim.hallway.light", "name": "Hallway light", "room_id": "hallway",
+     "device_class": "light", "capabilities": [{"kind": "switch"}]},
+    {"id": "sim.living_room.thermostat", "name": "Living room thermostat",
+     "room_id": "living_room", "device_class": "thermostat",
+     "capabilities": [{"kind": "switch"}, {"kind": "thermostat"}]},
+    {"id": "sim.hallway.front_door", "name": "Front door lock", "room_id": "hallway",
+     "device_class": "lock", "capabilities": [{"kind": "lock"}]},
+    {"id": "sim.bedroom.blind", "name": "Bedroom blind", "room_id": "bedroom",
+     "device_class": "cover", "capabilities": [{"kind": "cover"}]},
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("text", "device", "action", "value"),
+    [
+        ("turn on the living room light", "sim.living_room.light", "turn_on", None),
+        ("switch the hallway light off", "sim.hallway.light", "turn_off", None),
+        ("lock the front door", "sim.hallway.front_door", "lock", None),
+        ("close the bedroom blind", "sim.bedroom.blind", "close", None),
+        ("set the thermostat to 21 degrees", "sim.living_room.thermostat", "set_setpoint", 21.0),
+        ("set the living room light to 40%", "sim.living_room.light", "set_brightness", 40.0),
+        ("شغّل ضوء الصالة", "sim.living_room.light", "turn_on", None),
+        ("أطفئ ضوء الممر", "sim.hallway.light", "turn_off", None),
+        ("اقفل الباب الأمامي", "sim.hallway.front_door", "lock", None),
+    ],
+)
+def test_resolves_home_commands_against_the_device_list(
+    text: str, device: str, action: str, value: float | None
+) -> None:
+    intent = E.read_intent(text)
+    assert intent is not None and intent.tool_id == "home.command" and intent.target, text
+    resolved, candidates = E.resolve_device(intent, _DEVICES)
+    assert resolved is not None, (text, candidates)
+    assert resolved.arguments["device_id"] == device
+    assert resolved.arguments["action"] == action
+    assert resolved.arguments.get("value") == value
+
+
+def test_home_commands_ask_when_ambiguous_and_ignore_non_devices() -> None:
+    intent = E.read_intent("turn on the light")
+    assert intent is not None
+    resolved, candidates = E.resolve_device(intent, _DEVICES)
+    assert resolved is None
+    assert {c["id"] for c in candidates} == {"sim.living_room.light", "sim.hallway.light"}
+    # a device noun with no such device: nothing to resolve (the ordinary chat answers)
+    fan = E.read_intent("turn on the fan")
+    assert fan is not None and E.resolve_device(fan, _DEVICES) == (None, [])
+    # no device noun at all: not a smart-home command
+    for prose in ("open the research workspace", "turn off notifications", "close the deal"):
+        assert E.read_intent(prose) is None, prose
+
+
+def test_core_turns_on_a_simulated_light_through_guardian(ctx: AppContext) -> None:
+    sink = Sink()
+    out = _say(ctx, sink, "req-eng-08", "turn on the living room light")
+    assert out.state is TaskState.COMPLETED, out.text
+    intent = sink.of("engine.intent")[0]
+    assert intent["tool_id"] == "home.command"
+    assert intent["arguments"] == {"device_id": "sim.living_room.light", "action": "turn_on"}
+    assert "Living room ceiling light: on = True" in out.text
+    assert "SIMULATED" in out.text and "Verification: verified" in out.text
+    # both the lookup and the command are ordinary audited tool executions
+    with ctx.db.read() as uow:
+        msgs = list(uow.messages.list(out.conversation_id, after_seq=0, limit=10))
+    rec = ctx.tools.get_record(msgs[-1].metadata["execution_id"])
+    assert rec is not None and rec.tool_id == "home.command" and rec.status == "completed"
+
+
+def test_core_does_not_unlock_without_approval(ctx: AppContext) -> None:
+    sink = Sink()
+    out = _say(ctx, sink, "req-eng-09", "unlock the front door")
+    assert out.state is TaskState.BLOCKED, out.text
+    assert "waiting for your approval" in out.text
+    assert not sink.of("chat.complete")
+
+
+def test_core_asks_which_light_when_two_match(ctx: AppContext) -> None:
+    sink = Sink()
+    out = _say(ctx, sink, "req-eng-10", "turn on the light")
+    assert out.state is TaskState.WAITING_FOR_CLARIFICATION, out.text
+    assert "Living room ceiling light" in out.text and "Hallway light" in out.text
+    assert not sink.of("engine.intent")

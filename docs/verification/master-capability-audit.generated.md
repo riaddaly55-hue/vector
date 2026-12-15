@@ -22,8 +22,8 @@ motion, final interface refinement). *Full vision* includes them.
 
 | Scope | Reqs | Implementation | Integration | Verification | Production readiness | Coverage M≥1 | Coverage M≥2 | Coverage M≥3 |
 |---|---|---|---|---|---|---|---|---|
-| In scope | 228 | 51.1% | 52.5% | 46.6% | 11.3% | 92.3% | 77.8% | 34.3% |
-| Full vision | 233 | 51.0% | 52.5% | 46.5% | 11.3% | 92.3% | 77.7% | 33.9% |
+| In scope | 228 | 51.1% | 52.6% | 46.6% | 11.3% | 92.3% | 77.8% | 34.3% |
+| Full vision | 233 | 51.0% | 52.6% | 46.5% | 11.3% | 92.3% | 77.7% | 33.9% |
 
 ## By workstream (in scope)
 
@@ -34,7 +34,7 @@ motion, final interface refinement). *Full vision* includes them.
 | C. Research, scientific computing and discovery | 33 | 58.3% | 52.6% | 50.4% | 6.3% | 92.2% |
 | D. Engineering, reality and simulation | 40 | 41.4% | 38.2% | 37.2% | 5.8% | 60.9% |
 | E. Voice, vision, gesture and spatial | 33 | 45.2% | 49.7% | 50.0% | 22.2% | 66.3% |
-| F. Guardian, platform, runtime and integrations | 50 | 49.5% | 47.4% | 38.1% | 13.3% | 65.9% |
+| F. Guardian, platform, runtime and integrations | 50 | 49.5% | 47.9% | 38.1% | 13.3% | 65.9% |
 | G. Identity, product experience and interface | 9 | 63.3% | 65.2% | 56.7% | 42.5% | 93.3% |
 
 ## Maturity distribution

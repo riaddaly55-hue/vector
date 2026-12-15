@@ -24,6 +24,9 @@ class EngineIntent:
     arguments: dict[str, Any]
     engine: str  # a short engine name for the user ("scientific computing")
     summary: dict[str, str]  # "en" / "ar": what will be done
+    # set when the arguments still name a target in words (a smart-home device): the Core
+    # resolves it against the engine's own catalogue before running (see resolve_device)
+    target: str | None = None
 
 
 @dataclass
@@ -237,7 +240,173 @@ def _dataset(text: str) -> EngineIntent | None:
     )
 
 
-RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [_scientific, _plate, _dataset]
+# ---- smart home -----------------------------------------------------------------------------
+# A command names an action and a device in words. The words are resolved against the device
+# list the home engine itself returns (through the tool service), never guessed: an unknown
+# target falls through to the ordinary chat path and an ambiguous one asks which device.
+
+_HOME_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"^(?:please\s+)?(?:turn|switch)\s+on\s+(.+)$", re.I), "turn_on"),
+    (re.compile(r"^(?:please\s+)?(?:turn|switch)\s+off\s+(.+)$", re.I), "turn_off"),
+    (re.compile(r"^(?:please\s+)?(?:turn|switch)\s+(.+?)\s+on$", re.I), "turn_on"),
+    (re.compile(r"^(?:please\s+)?(?:turn|switch)\s+(.+?)\s+off$", re.I), "turn_off"),
+    (re.compile(r"^(?:please\s+)?unlock\s+(.+)$", re.I), "unlock"),
+    (re.compile(r"^(?:please\s+)?lock\s+(.+)$", re.I), "lock"),
+    (re.compile(r"^(?:please\s+)?open\s+(.+)$", re.I), "open"),
+    (re.compile(r"^(?:please\s+)?close\s+(.+)$", re.I), "close"),
+    (
+        re.compile(
+            r"^(?:please\s+)?set\s+(.+?)\s+to\s+(-?\d+(?:\.\d+)?)\s*"
+            r"(%|percent|°c|°|degrees?|c)?$",
+            re.I,
+        ),
+        "set",
+    ),
+    (re.compile(r"^(?:من فضلك\s+)?(?:شغّل|شغل|أشعل|اشعل)\s+(.+)$"), "turn_on"),
+    (re.compile(r"^(?:من فضلك\s+)?(?:أطفئ|اطفئ|أطفي|اطفي|أوقف|اوقف)\s+(.+)$"), "turn_off"),
+    (re.compile(r"^(?:من فضلك\s+)?(?:افتح|أفتح)\s+قفل\s+(.+)$"), "unlock"),
+    (re.compile(r"^(?:من فضلك\s+)?(?:اقفل|أقفل)\s+(.+)$"), "lock"),
+    (re.compile(r"^(?:من فضلك\s+)?(?:افتح|أفتح)\s+(.+)$"), "open"),
+    (re.compile(r"^(?:من فضلك\s+)?(?:أغلق|اغلق)\s+(.+)$"), "close"),
+    (
+        re.compile(
+            r"^(?:من فضلك\s+)?(?:اضبط|اجعل)\s+(.+?)\s+(?:على|إلى|الى)\s+"
+            r"(-?\d+(?:\.\d+)?)\s*(%|درجة|°)?$"
+        ),
+        "set",
+    ),
+]
+
+# words that make a phrase a device phrase; without one, "open the research workspace" or
+# "turn off notifications" is not a smart-home command
+_DEVICE_NOUNS = {
+    "light", "lights", "lamp", "thermostat", "heating", "heater", "lock", "door", "blind",
+    "blinds", "curtain", "curtains", "shade", "shades", "kettle", "plug", "outlet", "socket",
+    "switch", "fan", "sensor", "ضوء", "الضوء", "إضاءة", "الإضاءة", "اضاءة", "الاضاءة", "نور",
+    "النور", "مصباح", "المصباح", "الباب", "باب", "الستارة", "ستارة", "الستائر", "الغلاية",
+    "غلاية", "منظم", "الثرموستات", "التدفئة", "القفل",
+}  # fmt: skip
+
+_SYNONYMS = {
+    "lights": "light", "lamp": "light", "blinds": "blind", "curtain": "blind",
+    "curtains": "blind", "shade": "blind", "shades": "blind", "heating": "thermostat",
+    "heater": "thermostat", "socket": "outlet", "plug": "outlet", "lounge": "living",
+    "ضوء": "light", "الضوء": "light", "إضاءة": "light", "الإضاءة": "light", "اضاءة": "light",
+    "الاضاءة": "light", "نور": "light", "النور": "light", "مصباح": "light", "المصباح": "light",
+    "الباب": "door", "باب": "door", "الأمامي": "front", "الامامي": "front",
+    "الستارة": "blind", "ستارة": "blind", "الستائر": "blind", "الغلاية": "kettle",
+    "غلاية": "kettle", "الثرموستات": "thermostat", "منظم": "thermostat", "التدفئة": "thermostat",
+    "القفل": "lock", "المعيشة": "living", "الصالة": "living", "الممر": "hallway",
+    "النوم": "bedroom", "المطبخ": "kitchen",
+}  # fmt: skip
+
+_STOP = {"the", "a", "an", "my", "in", "of", "on", "at", "please", "غرفة", "في", "الحرارة"}
+
+# the capability each action needs (mirrors vector.home.model.NEEDS; kept here because the
+# Core sits below the home package)
+_HOME_NEEDS = {
+    "turn_on": "switch", "turn_off": "switch", "lock": "lock", "unlock": "lock",
+    "open": "cover", "close": "cover", "set_brightness": "dimmer",
+    "set_setpoint": "thermostat", "set_position": "cover",
+}  # fmt: skip
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.findall(r"[\w؀-ۿ]+", text.lower()) if w]
+
+
+def _home(text: str) -> EngineIntent | None:
+    """ "turn on the living room light" / "شغّل ضوء الصالة" / "set the thermostat to 21 degrees"
+    → home.command with the device still in words (``target``)."""
+    s = text.strip().rstrip(".!؟?")
+    for pat, action in _HOME_PATTERNS:
+        m = pat.match(s)
+        if not m:
+            continue
+        target = m.group(1).strip()
+        if not any(w in _DEVICE_NOUNS for w in _words(target)):
+            return None
+        args: dict[str, Any] = {"action": action}
+        if action == "set":
+            args["value"] = float(m.group(2))
+            unit = (m.group(3) or "").lower()
+            args["unit"] = "%" if unit in ("%", "percent") else ("°C" if unit else "")
+        return EngineIntent(
+            "home.command",
+            args,
+            "smart home",
+            {"en": f"Smart-home command: {action.replace('_', ' ')} {target}",
+             "ar": f"أمر المنزل الذكي: {target}"},
+            target=target,
+        )  # fmt: skip
+    return None
+
+
+def _device_words(d: dict[str, Any]) -> set[str]:
+    words = set(_words(str(d.get("name", ""))))
+    words |= set(_words(str(d.get("room_id") or "").replace("_", " ")))
+    words.add(str(d.get("device_class", "")))
+    return {_SYNONYMS.get(w, w) for w in words}
+
+
+def _caps(d: dict[str, Any]) -> set[str]:
+    return {str(c.get("kind")) for c in d.get("capabilities") or [] if isinstance(c, dict)}
+
+
+def _set_action(args: dict[str, Any], caps: set[str]) -> str | None:
+    unit = args.get("unit")
+    if "thermostat" in caps and unit != "%":
+        return "set_setpoint"
+    if "dimmer" in caps and unit != "°C":
+        return "set_brightness"
+    if "cover" in caps and unit != "°C":
+        return "set_position"
+    return None
+
+
+def resolve_device(
+    intent: EngineIntent, devices: list[dict[str, Any]]
+) -> tuple[EngineIntent | None, list[dict[str, Any]]]:
+    """Match ``intent.target`` to one device that supports the action.
+
+    Returns (resolved intent, []) on a unique match, (None, candidates) when several devices
+    match equally well, and (None, []) when none does."""
+    wanted = {_SYNONYMS.get(w, w) for w in _words(intent.target or "")} - _STOP
+    action = str(intent.arguments["action"])
+    scored: list[tuple[int, dict[str, Any], str]] = []
+    for d in devices:
+        caps = _caps(d)
+        act = _set_action(intent.arguments, caps) if action == "set" else action
+        if act is None or _HOME_NEEDS.get(act) not in caps:
+            continue
+        words = _device_words(d)
+        nouns = {_SYNONYMS.get(w, w) for w in _words(intent.target or "") if w in _DEVICE_NOUNS}
+        if not nouns & words:
+            continue  # the device noun ("light", "door") must match
+        scored.append((len(wanted & words), d, act))
+    if not scored:
+        return None, []
+    best = max(s for s, _, _ in scored)
+    top = [(d, act) for s, d, act in scored if s == best]
+    if len(top) > 1:
+        return None, [d for d, _ in top]
+    device, act = top[0]
+    args: dict[str, Any] = {"device_id": device["id"], "action": act}
+    if "value" in intent.arguments:
+        args["value"] = intent.arguments["value"]
+    return (
+        EngineIntent(
+            intent.tool_id,
+            args,
+            intent.engine,
+            {"en": f"{act.replace('_', ' ')}: {device.get('name', device['id'])}",
+             "ar": f"{act}: {device.get('name', device['id'])}"},
+        ),
+        [],
+    )  # fmt: skip
+
+
+RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [_scientific, _plate, _dataset, _home]
 
 
 def read_intent(text: str) -> EngineIntent | None:
@@ -273,13 +442,30 @@ def format_result(result: Any) -> str:
     return "\n".join(lines)
 
 
+def _home_text(out: dict[str, Any], lang: str) -> str:
+    """A device command's outcome from the engine's own before/after states."""
+    dev = out["device"]
+    name = dev.get("name") or dev.get("id")
+    before, after = out.get("before") or {}, out.get("after") or {}
+    changed = {k: after[k] for k in after if before.get(k) != after.get(k)}
+    state = ", ".join(f"{k} = {v}" for k, v in (changed or after).items()) or "no state reported"
+    detail = str(out.get("verification_detail") or "")
+    if detail:
+        detail = f"read back: {detail}"
+    notice = str(out.get("simulation_notice") or "")
+    del lang  # the engine's own detail and notice are English; the state is language-neutral
+    return "\n".join(x for x in (f"{name}: {state}", detail, notice) if x)
+
+
 def reply(intent: EngineIntent, res: EngineResult, lang: str) -> str:
     """The user-facing text: what was done, the engine's own summary and its verification."""
     head = intent.summary.get(lang) or intent.summary["en"]
     out = res.output
     body = format_result(out.get("result")) or str(out.get("text") or "").strip()
+    if not body and isinstance(out.get("device"), dict):
+        body = _home_text(out, lang)
     ver = out.get("verification") or {}
-    status = ver.get("status") if isinstance(ver, dict) else None
+    status = ver.get("status") if isinstance(ver, dict) else (ver if isinstance(ver, str) else None)
     if status is None and isinstance(out.get("verdict"), str):
         status = str(out["verdict"])
     if status and isinstance(ver, dict) and ver.get("summary"):

@@ -209,18 +209,29 @@ Recognised today (EN and AR):
   path (`..` is refused). Patterns are reported with their test results; hypotheses stay
   `proposed, untested`.
 
-An engine result whose `verdict` is `invalid` fails the `engine_verification` check like a
-refuted mathematical result.
+- smart-home commands (`turn on the living room light`, `switch the hallway light off`,
+  `lock the front door`, `set the thermostat to 21 degrees`, `شغّل ضوء الصالة`, `اقفل الباب
+  الأمامي`) → `home.command`. The device is named in words, so the Core first reads the device
+  list through the tool service (`home.list`, R0, audited) and resolves the words with rules:
+  the device noun must match and the device must support the action. One best match runs; two
+  equal matches ask "Which device do you mean: …?" (`waiting_for_clarification`); no match falls
+  through to the ordinary chat. A phrase without a device noun ("open the research workspace",
+  "turn off notifications") is never a home command. Guardian still decides each command: lights
+  are R1, locks and appliances R4, so "unlock the front door" ends `blocked` awaiting approval.
+
+An engine result whose `verdict` is `invalid`, or a home command whose state read-back is
+`unverified`, fails the `engine_verification` check like a refuted mathematical result.
 
 A message counts as maths only if every multi-letter word is a known function name. Prose
 ("solve my problem with the printer", "factor in the delivery time") falls through to the
 ordinary chat path. Recognisers are a list, so each new engine adds one. When tools are
 disabled, the port reports nothing available and the Core answers normally.
 
-Evidence: `tests/test_core_engines.py` (27 tests). They run the real sympy tools through the
+Evidence: `tests/test_core_engines.py` (40 tests). They run the real sympy tools through the
 real tool service (roots 2 and 3, `symbolically_verified`; `3*x^2` in Arabic), the CAD plate
-(volume 74302.8439 mm³, valid, no file written), a planted CSV through the dataset tool, plus
-the awaiting-approval and failure paths.
+(volume 74302.8439 mm³, valid, no file written), a planted CSV through the dataset tool, the simulated living-room light (verified),
+an unlock held for approval and an ambiguous "the light", plus the awaiting-approval and
+failure paths.
 
 ## Limitations
 

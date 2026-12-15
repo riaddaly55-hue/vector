@@ -48,3 +48,25 @@ class ToolEnginePort:
         )
         out = (rec.result or {}).get("output") or {}
         return EngineResult(rec.status, output=out, execution_id=rec.id, error=rec.error or {})
+
+    async def devices(
+        self, *, actor: str, conversation_id: str, task_id: str
+    ) -> list[dict[str, Any]]:
+        """The smart-home device list, read through the tool service (home.list, R0) so the
+        lookup is checked and audited like any other call; empty when it does not complete."""
+        if not self.available("home.list"):
+            return []
+        try:
+            rec = await self.tools.submit(
+                "home.list",
+                {},
+                actor=actor,
+                origin={"core": task_id, "conversation": conversation_id},
+            )
+        except ToolError:
+            return []
+        if rec.status != "completed":
+            return []
+        out = (rec.result or {}).get("output") or {}
+        devices = out.get("devices")
+        return [d for d in devices if isinstance(d, dict)] if isinstance(devices, list) else []

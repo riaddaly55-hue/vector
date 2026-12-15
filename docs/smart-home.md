@@ -75,6 +75,11 @@ single use, and nothing reaches the adapter before it is consumed.
 
 A denied approval leaves the device untouched and writes no command row.
 
+From the conversation: the Core recognises commands such as "turn on the living room light"
+or "شغّل ضوء الصالة", resolves the device against `home.list` with rules and submits the same
+`home.command` (see [core.md](core.md#engine-selection-coreengines)); Guardian decides exactly as
+above, and an ambiguous target is answered with a question, never a guess.
+
 ## Other endpoints
 
 * `GET /home` — adapters, counts, `automation_scheduler_enabled: false`.
@@ -93,15 +98,15 @@ A rule is a trigger (`manual`, `time` `HH:MM`, or `state` comparison on a device
 scheduler: nothing runs by itself. Turning that on would need a standing-approval design that does
 not exist; it must not be added by bypassing Guardian.
 
-## Configuration (proposed settings; not yet in `kernel/config.py`)
+## Configuration (`kernel/config.py`)
 
 | Setting | Type | Default | Meaning |
 |---|---|---|---|
 | `home_simulator_enabled` | bool | `true` | register the virtual home |
 | `home_assistant_url` | str \| None | `None` | e.g. `http://homeassistant.local:8123` |
-| `home_assistant_token` | SecretStr \| None | `None` | long-lived access token; env `VECTOR_HOME_ASSISTANT_TOKEN` or the encrypted vault (add to `SECRET_FIELDS`) |
+| `home_assistant_token` | SecretStr \| None | `None` | long-lived access token; env `VECTOR_HOME_ASSISTANT_TOKEN` or the encrypted vault (listed in `SECRET_FIELDS`) |
 
-`build_home()` reads them with `getattr`, so it works before they exist. The hub's host is the
+The hub's host is the
 only host its `WebClient` may reach (an allowlist of one, which also permits its LAN address and
 port). Redirects are refused so the token cannot follow one.
 

@@ -412,7 +412,14 @@ class CoreEngine:
             if self.engines is not None:
                 eng = ENGINES.read_intent(cmd.content)
                 if eng is not None and self.engines.available(eng.tool_id):
-                    return await self._engine(h, u, eng, actor, started)
+                    if eng.target is None:
+                        return await self._engine(h, u, eng, actor, started)
+                    resolved = await self._resolve_target(h, u, eng, actor)
+                    if isinstance(resolved, ENGINES.EngineIntent):
+                        return await self._engine(h, u, resolved, actor, started)
+                    if resolved is not None:
+                        return resolved  # asked which device was meant
+                    # no device matches: not a smart-home command after all
             question = u.clarification()
             if question is not None:
                 return await self._notice(
@@ -2018,6 +2025,37 @@ class CoreEngine:
             )
         return self._outcome(h, text)
 
+    async def _resolve_target(
+        self, h: _Handle, u: Understanding, intent: ENGINES.EngineIntent, actor: str
+    ) -> ENGINES.EngineIntent | TaskOutcome | None:
+        """Resolve a device named in words against the home engine's own device list (read
+        through the tool service, so Guardian checks home.read). A unique match gives the
+        concrete intent; several equal matches ask the user; none returns None."""
+        assert self.engines is not None
+        lookup = getattr(self.engines, "devices", None)
+        if lookup is None:
+            return None
+        devices = await lookup(
+            actor=actor, conversation_id=h.record.conversation_id, task_id=h.record.id
+        )
+        resolved, candidates = ENGINES.resolve_device(intent, devices)
+        if resolved is not None:
+            return resolved
+        if not candidates:
+            return None
+        names = ", ".join(str(d.get("name") or d.get("id")) for d in candidates[:6])
+        return await self._notice(
+            h,
+            TaskState.WAITING_FOR_CLARIFICATION,
+            "clarification",
+            _msg(
+                u,
+                f"Which device do you mean: {names}?",
+                f"أي جهاز تقصد: {names}؟",
+            ),
+            {"code": "engine_ambiguous_target", "candidates": [d.get("id") for d in candidates]},
+        )
+
     async def _engine(
         self,
         h: _Handle,
@@ -2100,12 +2138,16 @@ class CoreEngine:
         )
         ver = res.output.get("verification")
         vstatus = ver.get("status") if isinstance(ver, dict) else None
+        if isinstance(ver, str):
+            vstatus = ver  # smart home reports verified / unverified (state read back)
         if vstatus is None and isinstance(res.output.get("verdict"), str):
             vstatus = res.output["verdict"]  # CAD reports valid / invalid
         checks = [
             Check(
                 name="engine_verification",
-                status="failed" if vstatus in ("failed", "refuted", "invalid") else "passed",
+                status="failed"
+                if vstatus in ("failed", "refuted", "invalid", "unverified")
+                else "passed",
                 detail=f"{intent.tool_id}: engine verification {vstatus or 'not reported'}",
             ),
             self._readback(h, message, text),
