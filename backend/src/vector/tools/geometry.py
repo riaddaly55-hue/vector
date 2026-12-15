@@ -48,6 +48,7 @@ from vector.memory.models import SourceRef, strictest
 from vector.persistence.models import GeometryProjectRow, GeometryVersionRow
 from vector.persistence.ports import Store
 from vector.tools.base import Args, Handler, Out, Tool, ToolContext, define
+from vector.tools.geometry_cad import cad_tools
 from vector.tools.models import Limits, ToolError
 
 (CREATE, UPDATE, CHECK, EXPORT, INSPECT, STATUS, SYNC, REPORT) = TOOL_IDS
@@ -1009,4 +1010,4 @@ def geometry_tools() -> list[Tool]:
             documentation=desc + _DOC,
         )
         tools.append(Tool(d, a_model, GeometryOut, handler, _scopes(tid), _sources, _health))
-    return tools
+    return [*tools, *cad_tools()]  # mesh CAD tools (vector.geometry.cad)
