@@ -36,3 +36,4 @@ Status values: Proposed · **Accepted** · Superseded. Decisions below were acce
 | [0028](0028-dynamic-missions-real-model.md) | Dynamic missions planned by a real language model: plans validated before execution, hybrid binding, per-call Guardian approval of every model call |
 | [0029](0029-semantic-memory-local-embeddings.md) | Semantic memory retrieval: pinned local multilingual embedding model, SQLite vector index behind the existing port, scope applied before similarity, vectors deleted with their memory |
 | [0030](0030-secrets-vault-os-keyring.md) | Secrets vault: AES-256-GCM file, master key in the OS keyring, locked rather than re-keyed, environment first, owner-only audited REST and CLI |
+| [0031](0031-durable-jobs-mission-recovery.md) | Durable SQLite job queue (leases, dedup, backoff, restart recovery); every mission run is a job; a cut-off mission becomes interrupted and waits for the owner to resume or cancel it |

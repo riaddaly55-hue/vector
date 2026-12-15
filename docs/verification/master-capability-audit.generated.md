@@ -22,8 +22,8 @@ motion, final interface refinement). *Full vision* includes them.
 
 | Scope | Reqs | Implementation | Integration | Verification | Production readiness | Coverage M≥1 | Coverage M≥2 | Coverage M≥3 |
 |---|---|---|---|---|---|---|---|---|
-| In scope | 228 | 48.0% | 48.2% | 42.6% | 10.8% | 87.7% | 69.9% | 34.3% |
-| Full vision | 233 | 47.9% | 48.3% | 42.5% | 10.8% | 87.7% | 69.9% | 33.9% |
+| In scope | 228 | 48.1% | 48.6% | 42.9% | 10.8% | 87.7% | 70.4% | 34.3% |
+| Full vision | 233 | 48.0% | 48.6% | 42.9% | 10.8% | 87.7% | 70.4% | 33.9% |
 
 ## By workstream (in scope)
 
@@ -34,7 +34,7 @@ motion, final interface refinement). *Full vision* includes them.
 | C. Research, scientific computing and discovery | 33 | 52.0% | 44.3% | 42.8% | 6.3% | 75.7% |
 | D. Engineering, reality and simulation | 40 | 36.5% | 33.3% | 32.3% | 5.8% | 47.4% |
 | E. Voice, vision, gesture and spatial | 33 | 41.8% | 44.7% | 45.2% | 22.2% | 61.2% |
-| F. Guardian, platform, runtime and integrations | 50 | 45.3% | 41.0% | 32.0% | 11.1% | 55.5% |
+| F. Guardian, platform, runtime and integrations | 50 | 45.9% | 42.8% | 33.8% | 11.1% | 57.9% |
 | G. Identity, product experience and interface | 9 | 63.3% | 65.2% | 56.7% | 42.5% | 93.3% |
 
 ## Maturity distribution
@@ -42,8 +42,8 @@ motion, final interface refinement). *Full vision* includes them.
 | Maturity | Requirements | Weight |
 |---|---|---|
 | M0 | 38 | 99 |
-| M1 | 47 | 143 |
-| M2 | 79 | 289 |
+| M1 | 46 | 139 |
+| M2 | 80 | 293 |
 | M3 | 69 | 272 |
 | M4 | 0 | 0 |
 
@@ -81,14 +81,14 @@ every direct dependency has a weighted mean maturity of at least M2.
 | `platform.arch` | F | 2 | 3.00 | 0 | 10 | yes | 0 |
 | `scicomp.ops` | C | 9 | 2.72 | 9 | 9 | yes | 1 |
 | `memory.store` | B | 8 | 2.36 | 21 | 8 | yes | 2 |
-| `platform.db` | F | 3 | 1.73 | 14 | 8 | yes | 1 |
 | `router.local` | A | 2 | 1.62 | 11 | 8 | yes | 1 |
+| `platform.db` | F | 3 | 2.09 | 10 | 8 | yes | 1 |
 | `cad.geometry` | D | 6 | 1.45 | 34 | 5 | yes | 0 |
 | `core.reason` | A | 5 | 1.79 | 23 | 5 | yes | 0 |
 | `vision.scene` | E | 6 | 1.76 | 21 | 4 | yes | 0 |
 | `core.plan` | A | 4 | 2.56 | 7 | 4 | no | 3 |
 | `memory.semantic` | B | 3 | 1.38 | 21 | 3 | no | 1 |
-| `core.exec` | A | 5 | 2.22 | 18 | 3 | no | 5 |
+| `core.exec` | A | 5 | 2.22 | 18 | 3 | yes | 5 |
 | `tools.web` | F | 5 | 1.93 | 15 | 3 | yes | 0 |
 | `sim.core` | D | 2 | 1.62 | 11 | 3 | yes | 1 |
 | `agents.net` | B | 7 | 2.38 | 18 | 2 | yes | 2 |
@@ -107,7 +107,7 @@ every direct dependency has a weighted mean maturity of at least M2.
 | `gesture.hands` | E | 8 | 2.10 | 18 | 1 | no | 0 |
 | `runtime.modes` | F | 3 | 1.40 | 16 | 1 | no | 1 |
 | `reality.render` | D | 3 | 1.50 | 15 | 1 | yes | 0 |
-| `runtime.sync` | F | 1 | 1.00 | 6 | 1 | no | 0 |
+| `runtime.sync` | F | 1 | 1.00 | 6 | 1 | yes | 0 |
 | `programming.repo` | C | 2 | 2.57 | 3 | 1 | yes | 0 |
 | `ui.home` | G | 3 | 2.73 | 3 | 1 | yes | 0 |
 | `programming.dev` | C | 8 | 0.96 | 51 | 0 | no | 0 |
@@ -150,13 +150,13 @@ every direct dependency has a weighted mean maturity of at least M2.
 | `guardian.policy.agents` | Agent permissions; no agent privilege escalation | M3 | Agents never execute today, so escalation is untested under execution |
 | `research.flow.epistemic` | Distinguish facts, findings, math results, inferences, hypotheses, speculation, unverified claims | M3 | Labels differ between engines; no shared epistemic type |
 | `scicomp.ops.verify` | Independent verification of important results (not LLM arithmetic) | M3 | Core does not route model calculations through it |
-| `platform.db.queue` | Background workers (Redis/Celery where justified, local queue first) | M1 | Long tasks run in request workers |
 | `core.context.results` | Relevant previous task results in context | M2 | Mission, engineering, research and task outcomes reach context as episodic system records labelled with their run id and date (provenance, not model text); retrieval is by relevance only, results are summaries rather than full engine records, and not every engine records its results |
-| `core.exec.async` | Asynchronous operations and progress tracking | M2 | Missions run as background tasks with a persisted event log; a mission cut off by a restart is reconciled as interrupted (never re-run) and one waiting for the owner still waits; no durable job queue, so interrupted work is not resumed automatically |
-| `core.exec.recovery` | Error handling, recovery and retry policies | M2 | Failures, refusals and failed gates propagate to every dependant with their root cause, and an expired approval is reported as expired; up to 3 attempts for transient tool errors; a mission cut off by a restart is reconciled as interrupted, never re-run; no alternative-route recovery |
+| `core.exec.async` | Asynchronous operations and progress tracking | M2 | Mission runs are durable jobs (ADR-0031) with a persisted event log; a mission cut off by a restart becomes interrupted and the owner resumes or cancels it (verified with a SIGKILLed gateway); only missions use the queue; no push progress beyond polling and the event bus |
+| `core.exec.recovery` | Error handling, recovery and retry policies | M2 | Failures, refusals and failed gates propagate to every dependant with their root cause, and an expired approval is reported as expired; up to 3 attempts for transient tool errors; a mission cut off by a restart is interrupted and resumable by the owner, re-running only idempotent non-writing steps; no alternative-route recovery |
 | `core.plan.assign` | Resource planning and agent assignment | M2 | Tools named in tasks; no agent assignment executed |
 | `core.understand.spec` | Structured task specification handed to engines | M2 | Each engine has its own spec; no shared task-spec contract |
 | `guardian.policy.secrets` | Encrypted secrets vault | M2 | Tested with an in-memory keyring only; not yet verified against a real OS keyring (none in this container); changes need a restart; no key rotation |
+| `platform.db.queue` | Background workers (Redis/Celery where justified, local queue first) | M2 | Durable SQLite queue used by mission runs, verified with a SIGKILLed gateway; research, simulation and memory indexing still run outside it; single host; no Celery/Redis adapter; throughput unmeasured |
 | `product.proof.visible` | Visible proof of capability for every engine, from real subsystems | M2 | Voice, reality, spatial and missions have recorded demonstrations; the other engines do not |
 | `runtime.modes.local` | Local runtime: offline execution, local data, local models | M2 | Runs offline with mock/no model; no local language model installed |
 | `core.plan.criteria` | Validation criteria and expected outputs per task | M3 | Not checked against results because nothing executes |

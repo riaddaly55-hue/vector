@@ -910,3 +910,25 @@ class MissionEventRow(_Record):
     kind: str
     detail: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class JobRow(_Record):
+    """A unit of durable background work (``vector.jobs``)."""
+
+    id: str
+    kind: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    status: str  # queued | running | succeeded | failed | cancelled | interrupted
+    priority: int = 0
+    attempts: int = 0
+    max_attempts: int = 1
+    dedup_key: str | None = None
+    run_after: datetime
+    lease_owner: str | None = None
+    lease_until: datetime | None = None
+    result: dict[str, Any] = Field(default_factory=dict)
+    error: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None

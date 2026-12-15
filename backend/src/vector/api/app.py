@@ -60,6 +60,7 @@ from vector.guardian import (
 )
 from vector.guardian.models import CAPABILITIES
 from vector.guardian.vault import VAULT_FILENAME, SecretsVault
+from vector.jobs import JobQueue
 from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
 from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
@@ -132,6 +133,7 @@ class AppContext:
     voice: VoiceService
     missions: Any = None  # MissionService, created on first use (vector.api.missions)
     vault: Any = None  # SecretsVault (vector.guardian.vault)
+    jobs: Any = None  # JobQueue (vector.jobs): durable background work, leased per process
     vault_loaded: tuple[str, ...] = ()  # names this process took from the vault
 
     def close(self) -> None:
@@ -453,6 +455,7 @@ def build_context(settings: Settings) -> AppContext:
         voice=VoiceService(VoiceConfig.from_settings(settings)),  # no model loads here
         vault=vault,
         vault_loaded=tuple(from_vault),
+        jobs=JobQueue(db),
     )
     # explicit "mission: ..." requests: steps run as agents through the tool service
     core.missions = mission_routes.CoreMissionPort(lambda: mission_routes.service(ctx))
@@ -473,6 +476,8 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
         ctx.guardian.audit.append("system:gateway", "startup", "ok", {"version": __version__})
         ctx.bus.emit("core.state", {"state": "idle"}, "gateway")
         sampler = asyncio.create_task(sample_metrics())
+        # reconcile work a previous process left mid-run now, not on the first request
+        mission_routes.service(ctx)
         try:
             yield
         finally:

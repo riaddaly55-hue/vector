@@ -140,6 +140,18 @@ paths, test evidence and the gaps against the owner's directive of 2026-12-09.
 > - `GET /memory/export`: owner-only, audited, never includes deleted records.
 > - Final-vision traceability: [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 >   Next actions and blockers: [`next-actions.md`](next-actions.md).
+>
+> **Update (2026-12-15): semantic memory, secrets vault, durable jobs.**
+> - Semantic memory retrieval with a pinned local multilingual embedding model and a SQLite vector
+>   index (ADR-0029). `memory.retrieval` is M2.
+> - Encrypted secrets vault with its master key in the OS keyring (ADR-0030). `guardian.secrets` is M2.
+>   It has not been verified against a real keyring.
+> - Durable SQLite job queue (`vector.jobs`, migration 0020, ADR-0031). Every mission run is a job.
+>   After a restart, a mission that was cut off is `interrupted`, not `failed`. Steps that never ran
+>   wait for the owner to resume or cancel, and an idempotent read-only step that was running is
+>   re-run on resume. This was verified with a gateway killed by SIGKILL. `kernel.queue` is M2.
+>   Rows 1 and 14 and gap rows 8 and 12 below are superseded.
+> - Registry counts: 19 × M3, 36 × M2, 21 × M1.
 
 ## 1. Repository snapshot
 

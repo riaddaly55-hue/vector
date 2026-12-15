@@ -34,6 +34,7 @@ from vector.api.data import Ctx
 from vector.core.missions import MissionLaunch
 from vector.guardian.errors import PermissionDenied
 from vector.guardian.models import USER
+from vector.jobs import JobQueue, hold
 from vector.kernel.events import Event
 from vector.memory.models import SourceRef
 from vector.missions import (
@@ -53,8 +54,8 @@ from vector.missions.dynamic import (
     build_cards,
     consolidate,
 )
-from vector.missions.report import add_outcome, finalise
-from vector.persistence.models import MissionEventRow, MissionRow
+from vector.missions.report import add_outcome
+from vector.persistence.models import JobRow, MissionEventRow, MissionRow
 from vector.providers.errors import ErrorKind, ProviderError
 from vector.providers.types import ChatMessage
 from vector.router.service import RoutingError
@@ -253,6 +254,9 @@ class MissionService:
         self._plan_tasks: dict[str, asyncio.Task[Any]] = {}
         # Guardian approvals that a planning or coordinating model call is waiting for
         self.model_approvals: dict[str, dict[str, Any]] = {}
+        # every mission run is a durable job (vector.jobs): leased by this process, settled
+        # after a restart. Contexts built without a queue (some tests) run without one.
+        self.jobs: JobQueue | None = getattr(ctx, "jobs", None)
         self._recover()
 
     # ---- after a restart -----------------------------------------------------------------
@@ -260,13 +264,22 @@ class MissionService:
     def _recover(self) -> None:
         """Reconcile missions a previous gateway process left mid-run.
 
-        This service is created once per process, so a stored mission that still says
-        ``running`` (or a Coordinator outcome still waiting for an approval) belongs to a
-        process that no longer exists. Nothing is re-run and nothing is approved: steps that
-        were running are marked failed (their result was never recorded), steps that never
-        started are cancelled, and the mission is re-verified by the usual rules. A mission
-        that was waiting for the owner (``awaiting_approval``) is untouched: it still waits.
+        A mission run is a job leased by the process that runs it. A job still ``running``
+        whose lease belongs to another process was cut off: the queue marks it
+        ``interrupted``. A stored mission that still says ``running`` (or a Coordinator outcome
+        still waiting for an approval) is reconciled here. Nothing is approved and no step
+        runs on its own: the mission becomes ``interrupted`` and waits for the owner to resume
+        or cancel it. A step that was running when the process stopped is set back to pending
+        only when its tool is idempotent and writes nothing (re-running it cannot repeat an
+        effect); otherwise it is recorded as failed, because its result was never recorded.
+        A mission that was waiting for the owner (``awaiting_approval``) is untouched.
         """
+        if self.jobs is not None:
+            for job, status in self.jobs.recover():
+                self.ctx.guardian.audit.append(
+                    "system:jobs", "job.recovered", "ok",
+                    {"job_id": job.id, "kind": job.kind, "status": status},
+                )  # fmt: skip
         cut: list[Mission] = []
         offset = 0
         while True:
@@ -294,25 +307,40 @@ class MissionService:
                     {"mission_id": m.id, "error": str(exc)[:200]},
                 )  # fmt: skip
 
+    def _rerunnable(self, tool_id: str) -> bool:
+        tool = self.ctx.tools.registry.get(tool_id)
+        d = getattr(tool, "definition", None)
+        # idempotent and writes nothing (pure, compute or a network read): running it again
+        # cannot repeat an effect, and Guardian decides the new call as it did the first
+        return bool(d is not None and d.idempotent and d.side_effect != "local_write")
+
     def _interrupted(self, m: Mission) -> None:
         why = "the gateway stopped while this mission was running"
         steps: dict[str, str] = {}
         if m.status == "running":
             for s in m.steps:
-                if s.status == "running":
+                if s.status != "running":
+                    continue
+                if self._rerunnable(s.tool_id):
+                    # read-only and idempotent: running it again on resume repeats no effect
+                    s.status = "pending"
+                    s.execution_id = None
+                    s.approval_id = None
+                    s.started_at = None
+                    s.resolved_arguments_digest = None
+                    s.error = {
+                        "code": "interrupted",
+                        "message": "the gateway stopped while this read-only step ran; "
+                        "it runs again when the mission is resumed",
+                    }
+                else:
                     self.engine._finish(s, "failed", error={
                         "code": "interrupted",
                         "message": "the gateway stopped while this step ran; "
                                    "its result was not recorded",
                     })  # fmt: skip
-                elif s.status in ("pending", "awaiting_approval"):
-                    self.engine._finish(s, "cancelled", error={
-                        "code": "interrupted", "message": "not run: " + why,
-                    })  # fmt: skip
-                else:
-                    continue
                 steps[s.id] = s.status
-            finalise(m, datetime.now(UTC), outputs=self.engine._outputs(m))
+            m.status = "interrupted"
             m.verification = {**m.verification, "error": {"code": "interrupted", "message": why}}
         else:
             why = "the gateway stopped while the Coordinator's model call waited for approval"
@@ -406,19 +434,35 @@ class MissionService:
         )
         return m
 
-    def _spawn(self, m: Mission, coro: Any) -> None:
+    def _spawn(self, m: Mission, coro: Any, action: str) -> None:
         if self.running(m.id):
             coro.close()
             raise MissionError("busy", "the mission is already running", status=409)
+        job: JobRow | None = None
+        if self.jobs is not None:
+            row, created = self.jobs.enqueue(
+                "mission.run", {"mission_id": m.id, "action": action}, dedup_key=f"mission:{m.id}"
+            )
+            if not created:  # another process holds this mission's run
+                coro.close()
+                raise MissionError("busy", "the mission is already running", status=409)
+            job = self.jobs.claim_id(row.id)
         self._docs[m.id] = m
+
+        async def body() -> dict[str, Any]:
+            await coro
+            # every finished mission (planned or templated) gets the Coordinator's
+            # consolidation, the per-agent record and, when verified, project knowledge
+            if m.status in ("completed", "completed_with_issues", "failed"):
+                await self._conclude(m)
+            return {"mission_id": m.id, "status": m.status}
 
         async def run() -> None:
             try:
-                await coro
-                # every finished mission (planned or templated) gets the Coordinator's
-                # consolidation, the per-agent record and, when verified, project knowledge
-                if m.status in ("completed", "completed_with_issues", "failed"):
-                    await self._conclude(m)
+                if job is not None and self.jobs is not None:
+                    await hold(self.jobs, job, body())
+                else:
+                    await body()
             except Exception as exc:  # recorded, never silently lost
                 m.status = "failed"
                 m.verification = {
@@ -691,7 +735,7 @@ class MissionService:
         if m.status != "draft":
             raise MissionError("invalid_state", f"mission is {m.status}", status=409)
         self.ctx.guardian.audit.append(ACTOR, "mission.start", "ok", {"mission_id": m.id})
-        self._spawn(m, self.engine.start(m))
+        self._spawn(m, self.engine.start(m), "start")
         return m
 
     def decide(self, mission_id: str, approve: list[str], deny: list[str]) -> Mission:
@@ -714,7 +758,22 @@ class MissionService:
             ACTOR, "mission.approvals", "ok", {"mission_id": m.id, "approve": approve, "deny": deny}
         )
         decisions = {**dict.fromkeys(approve, True), **dict.fromkeys(deny, False)}
-        self._spawn(m, self.engine.resume(m, decisions))
+        self._spawn(m, self.engine.resume(m, decisions), "decide")
+        return m
+
+    def resume(self, mission_id: str) -> Mission:
+        """Continue an interrupted mission at the owner's request: steps that never ran (and
+        read-only steps cut off mid-run) run now, each through Guardian as before; dependants
+        of a step that failed are skipped by the usual rules."""
+        m = self.load(mission_id)
+        if m.status != "interrupted":
+            raise MissionError("invalid_state", f"mission is {m.status}", status=409)
+        m.status = "running"
+        m.outcome = {}
+        m.verification = {k: v for k, v in m.verification.items() if k != "error"}
+        self.ctx.guardian.audit.append(ACTOR, "mission.resume", "ok", {"mission_id": m.id})
+        self._save(m, "resumed", {})
+        self._spawn(m, self.engine.advance(m), "resume")
         return m
 
     def cancel(self, mission_id: str) -> Mission:
@@ -939,6 +998,15 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         svc = service(c)
         try:
             return view(svc, svc.start(mission_id))
+        except MissionError as exc:
+            raise fail(exc) from exc
+
+    @router.post("/{mission_id}/resume", status_code=202)
+    async def resume(c: Ctx, mission_id: str) -> dict[str, Any]:
+        enabled(c)
+        svc = service(c)
+        try:
+            return view(svc, svc.resume(mission_id))
         except MissionError as exc:
             raise fail(exc) from exc
 

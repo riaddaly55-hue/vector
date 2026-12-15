@@ -49,8 +49,10 @@ capabilities:
 - id: kernel.queue
   name: Job queue port (local SQLite / cloud Celery)
   phase: 1
-  maturity: M1
-  notes: Day 18
+  maturity: M2
+  notes: Durable SQLite job table with leases, dedup, priority, delay, retry with backoff and
+    restart recovery (ADR-0031). Every mission run is a job; a restart leaves cut-off missions
+    interrupted for the owner to resume. Single host only; no cloud (Celery) adapter.
 - id: kernel.sync
   name: Local-first sync engine
   phase: 16

@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   start: vi.fn(),
   decide: vi.fn(),
   cancel: vi.fn(),
+  resume: vi.fn(),
   planner: vi.fn(),
   plan: vi.fn(),
   planJob: vi.fn(),
@@ -213,5 +214,20 @@ describe("missions workspace", () => {
     fireEvent.click(screen.getByTestId("mission-team"));
     fireEvent.click(screen.getByTestId("mission-start"));
     await waitFor(() => expect(api.create).toHaveBeenCalledWith("gears 20/50, module 2 mm, 1500 rpm", true, "gear_train_team"));
+  });
+
+  it("offers resume for a mission the gateway stopped mid-run, and runs nothing until asked", async () => {
+    const cut = mission({ status: "interrupted", steps: [
+      step("S1", { status: "failed", error: { code: "interrupted", message: "the gateway stopped" } }),
+      step("S2", { depends_on: ["S1"] }),
+    ] });
+    api.get.mockResolvedValue(cut);
+    ui();
+    await screen.findByTestId("mission-resume");
+    expect(screen.getByTestId("mission-status").textContent).toBe("interrupted — waiting for you");
+    expect(api.resume).not.toHaveBeenCalled();
+    api.resume.mockResolvedValue(mission({ status: "running", running: true }));
+    fireEvent.click(screen.getByTestId("mission-resume"));
+    await waitFor(() => expect(api.resume).toHaveBeenCalledWith("msn_1"));
   });
 });

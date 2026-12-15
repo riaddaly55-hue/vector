@@ -41,6 +41,7 @@ MissionStatus = Literal[
     "completed_with_issues",  # it ran to the end, but something failed, was refused or skipped
     "failed",  # a required step failed: the objective was not achieved
     "cancelled",
+    "interrupted",  # the gateway stopped mid-run; waits for the owner to resume or cancel it
 ]
 TERMINAL_STEP = frozenset(
     {"completed", "check_failed", "refused", "failed", "skipped", "cancelled"}

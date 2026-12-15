@@ -5,28 +5,28 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
-## Last session (2026-12-14)
+## Last session (2026-12-15)
 
 | Commit | What | Verified by |
 |---|---|---|
-| `43c296d`–`97e85a3` | Multi-agent collaboration in the Mission Engine, workspace views | `test_missions_team.py`, browser demo |
-| `9d7e8f8` | Guardian: audit approval expiry and reload, record `decided_at` | `test_lane_guardian_approvals.py` |
-| `5288fb6` | Expired approvals no longer reported as refusals; real-model demo record | `test_missions_dynamic.py`, `team_e2e.cjs` 17/17 |
-| `2cc8243` | Missions cut off by a restart are reconciled and audited | `test_missions_restart.py` |
-| (this commit) | Memory export; semantic memory retrieval (local embeddings, ADR-0029); final-vision traceability; catalog corrections | `test_memory.py`, `test_memory_semantic.py`, `eval_semantic.py`, `test_vision_catalog.py` |
+| `de16332`, `985a0e5`, `f1f6f19` | Semantic memory (ADR-0029); prior mission results in Core context with provenance | `test_memory_semantic.py`, `test_memory.py`, `eval_semantic.py` |
+| `2b287fe` | Secrets vault, OS keyring master key (ADR-0030) | `test_vault.py` (in-memory keyring) |
+| (this commit) | Durable job queue; mission runs as jobs; interrupted missions resumable (ADR-0031) | `test_jobs.py`, `test_missions_restart.py` (incl. SIGKILL), `missions.test.tsx` |
 
 ## Exact next actions (in order)
 
-1. Semantic memory follow-ups: a larger bilingual evaluation set; Arabic-to-English recall; a
-   pgvector adapter for the cloud profile (same port).
-2. `core.context.results` follow-up: engines that do not yet record their results in memory
-   (simulation, scientific computations, concepts, reasoning) and full-record retrieval on demand.
-3. Secrets vault follow-up: verify on a machine with a real OS keyring (`vector secrets set`,
-   restart, provider uses the key); key rotation.
-4. `platform.db.queue`: durable job queue for long mission steps (SQLite first; Redis/Celery only if
-   measured need).
-5. Memory workspace (temporary functional UI): inspect, correct, delete, export.
-6. `router.models.providers`: the local model through Core chat, with Guardian per-call approval.
+1. Move other long work onto the queue: research runs and the memory index sync, as `Worker`
+   handlers started in the gateway lifespan.
+2. `core.context.results` follow-up: engines that do not record their results in memory yet
+   (simulation, scientific computations, concepts, reasoning), and retrieval of the full record on
+   demand.
+3. Memory workspace (temporary functional UI): inspect, correct, delete, export.
+4. `router.models.providers`: the local model through Core chat, with Guardian approval per call.
+5. Semantic memory follow-ups:
+   - a larger bilingual evaluation set;
+   - Arabic-to-English recall;
+   - a pgvector adapter.
+6. Secrets vault: verify on a machine with a real OS keyring; key rotation.
 
 ## Blockers
 

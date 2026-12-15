@@ -8,7 +8,7 @@ Columns: **W** weight 1-5 · **M** maturity M0-M4 · **I** integration · **V** 
 · **P** performance · **S** security · **D** demonstration (each 0-4, n/a when not
 applicable) · **Sched** now / next / later / deferred.
 
-233 requirements: 38 × M0, 47 × M1, 79 × M2, 69 × M3, 0 × M4.
+233 requirements: 38 × M0, 46 × M1, 80 × M2, 69 × M3, 0 × M4.
 
 ## A. Unified intelligence and routing
 
@@ -38,8 +38,8 @@ applicable) · **Sched** now / next / later / deferred.
 | `core.plan.criteria` | Validation criteria and expected outputs per task | v1 §4.4; sup §4 | 4 | M3 | 2 | 2 | 0 | n/a | 1 | now | Not checked against results because nothing executes |
 | `core.exec.tools` | Authorized tool execution from a plan | v1 §4.5; sup §4 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Missions bind tools to steps from two deterministic templates; free-form plans from the planning engine are not compiled into missions |
 | `core.exec.multistep` | Multi-step task execution | v1 §2.5; sup §4 | 5 | M2 | 3 | 3 | 1 | 2 | 3 | now | Two templates (gear train, concept investigation); no general objective-to-mission compiler |
-| `core.exec.async` | Asynchronous operations and progress tracking | sup §4 | 4 | M2 | 3 | 3 | 1 | n/a | 3 | now | Missions run as background tasks with a persisted event log; a mission cut off by a restart is reconciled as interrupted (never re-run) and one waiting for the owner still waits; no durable job queue, so interrupted work is not resumed automatically |
-| `core.exec.recovery` | Error handling, recovery and retry policies | sup §4 | 4 | M2 | 3 | 3 | 0 | n/a | 2 | now | Failures, refusals and failed gates propagate to every dependant with their root cause, and an expired approval is reported as expired; up to 3 attempts for transient tool errors; a mission cut off by a restart is reconciled as interrupted, never re-run; no alternative-route recovery |
+| `core.exec.async` | Asynchronous operations and progress tracking | sup §4 | 4 | M2 | 3 | 3 | 1 | n/a | 3 | now | Mission runs are durable jobs (ADR-0031) with a persisted event log; a mission cut off by a restart becomes interrupted and the owner resumes or cancels it (verified with a SIGKILLed gateway); only missions use the queue; no push progress beyond polling and the event bus |
+| `core.exec.recovery` | Error handling, recovery and retry policies | sup §4 | 4 | M2 | 3 | 3 | 0 | n/a | 2 | now | Failures, refusals and failed gates propagate to every dependant with their root cause, and an expired approval is reported as expired; up to 3 attempts for transient tool errors; a mission cut off by a restart is interrupted and resumable by the owner, re-running only idempotent non-writing steps; no alternative-route recovery |
 | `core.exec.approval` | Human approval checkpoints during execution | sup §4 | 5 | M3 | 3 | 3 | 0 | 2 | 3 | now | Pending approvals pause a mission and resume it, survive a gateway restart (expiry and reload audited) and lapse as expired, never as a refusal; a mission waiting for the owner still waits after a restart and continues on the owner's decision; a model call's approval prompt does not survive a restart; no mission-scoped approval (owner decision) |
 | `core.verify.output` | Output validation and consistency checks | v1 §4.6; sup §4 | 4 | M2 | 3 | 2 | 0 | n/a | 1 | next | Execution-integrity checks, not correctness |
 | `core.verify.math` | Mathematical verification of results | sup §4 | 4 | M3 | 3 | 2 | 1 | 2 | 2 | next | Gear missions verify the solver against an independent calculation; the Core does not verify chat answers |
@@ -242,7 +242,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `platform.arch.stack` | Python/FastAPI backend, React/TypeScript frontend | v1 §3.1-3.2; sup §26 | 3 | M3 | 3 | 2 | 0 | n/a | n/a | later | — |
 | `platform.db.sqlite` | Local SQLite persistence with migrations | v1 §3.4; sup §26 | 4 | M3 | 3 | 2 | 0 | 2 | n/a | later | — |
 | `platform.db.postgres` | PostgreSQL for centralized/cloud data | v1 §3.4; sup §26 | 3 | M1 | 0 | 0 | 0 | 1 | 0 | later | Store port only |
-| `platform.db.queue` | Background workers (Redis/Celery where justified, local queue first) | v1 §3.5; sup §26 | 4 | M1 | 0 | 0 | 0 | n/a | 0 | now | Long tasks run in request workers |
+| `platform.db.queue` | Background workers (Redis/Celery where justified, local queue first) | v1 §3.5; sup §26 | 4 | M2 | 3 | 3 | 0 | n/a | 3 | now | Durable SQLite queue used by mission runs, verified with a SIGKILLed gateway; research, simulation and memory indexing still run outside it; single host; no Celery/Redis adapter; throughput unmeasured |
 | `runtime.modes.local` | Local runtime: offline execution, local data, local models | v1 §17.1; sup §27 | 4 | M2 | 2 | 2 | 1 | 2 | 2 | now | Runs offline with mock/no model; no local language model installed |
 | `runtime.modes.cloud` | Cloud runtime: cloud models, central storage, heavy compute | v1 §17.2; sup §27 | 3 | M1 | 1 | 0 | 0 | 1 | 0 | later | Cloud model adapters only |
 | `runtime.modes.hybrid` | Hybrid placement by hardware, complexity, network, privacy, cost | v1 §17.3; sup §27 | 3 | M1 | 1 | 1 | 0 | 1 | 0 | next | Model routing considers privacy and cost; no workload placement |

@@ -17,7 +17,9 @@ export type MissionStatus =
   | "completed"
   | "completed_with_issues"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  /** the gateway stopped mid-run; the mission waits for the owner to resume or cancel it */
+  | "interrupted";
 
 export interface CheckResult {
   id: string;

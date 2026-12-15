@@ -9,6 +9,8 @@ export const missionEn = {
   "ms.compile": "Compile",
   "ms.start": "Start mission",
   "ms.cancel": "Cancel",
+  "ms.resume": "Resume mission",
+  "ms.interrupted_note": "The gateway stopped while this mission ran. Steps that never ran wait for you; nothing runs until you resume.",
   "ms.recent": "Recent missions",
   "ms.none": "No missions yet.",
   "ms.steps": "Steps",
@@ -77,6 +79,7 @@ export const missionEn = {
   "ms.st.cancelled": "cancelled",
   "ms.st.draft": "draft — not started",
   "ms.st.completed_with_issues": "completed with issues",
+  "ms.st.interrupted": "interrupted — waiting for you",
 } as const;
 
 export type MissionKey = keyof typeof missionEn;
@@ -90,6 +93,8 @@ export const missionAr: Record<MissionKey, string> = {
   "ms.compile": "تجهيز",
   "ms.start": "بدء المهمة",
   "ms.cancel": "إلغاء",
+  "ms.resume": "استئناف المهمة",
+  "ms.interrupted_note": "توقفت البوابة أثناء تنفيذ هذه المهمة. الخطوات التي لم تُنفّذ تنتظرك؛ لن يُنفّذ شيء حتى تستأنفها.",
   "ms.recent": "المهام الأخيرة",
   "ms.none": "لا توجد مهام بعد.",
   "ms.steps": "الخطوات",
@@ -158,4 +163,5 @@ export const missionAr: Record<MissionKey, string> = {
   "ms.st.cancelled": "أُلغيت",
   "ms.st.draft": "مسودة — لم تبدأ",
   "ms.st.completed_with_issues": "اكتملت مع مشكلات",
+  "ms.st.interrupted": "متوقفة — بانتظارك",
 };

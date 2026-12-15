@@ -178,13 +178,22 @@ Guardian is unchanged: every step runs as its owning agent through the tool serv
   [master-wave1-dynamic.md](verification/master-wave1-dynamic.md)).
 - Only verified outcomes of dynamic missions are written to memory, as episodic system records. There is
   no synthesis across missions beyond offering those records to the next planner.
-- **After a gateway restart** nothing is re-run or approved. A mission that waited for the owner
-  (`awaiting_approval`) still waits, and the owner's decision continues it (the Guardian approval and the
-  tool execution are both stored). A mission the old process left `running` is reconciled once when the
-  missions service starts: running steps become `failed` (`interrupted`, result not recorded), steps that
-  never started become `cancelled`, the mission is re-verified by the usual rules, and a Coordinator
-  call that was waiting for approval is reported as `interrupted`. Each one is audited
-  (`mission.interrupted`). A model call's approval prompt itself does not survive a restart.
+- **After a gateway restart** nothing runs or is approved on its own (ADR-0031). Every mission run is a
+  durable job (`mission.run`, `vector.jobs`) leased by the process that runs it. A mission that waited for
+  the owner (`awaiting_approval`) still waits, and the owner's decision continues it (the Guardian approval
+  and the tool execution are both stored). A mission the old process left `running` becomes
+  `interrupted` when the missions service starts (now at gateway start-up), and its job is marked
+  `interrupted`:
+  - a step that was running goes back to `pending` when its tool is idempotent and writes nothing;
+    otherwise it is `failed` (`interrupted`, result not recorded);
+  - steps that never started stay `pending`;
+  - the owner resumes the mission (`POST /api/v1/missions/{id}/resume`, "Resume mission" in the
+    workspace) or cancels it. On resume, every step goes through the tool service and Guardian as
+    before, and dependants of a failed step are skipped.
+
+  A Coordinator call that was waiting for approval is reported as `interrupted`. Each case is audited
+  (`mission.interrupted`, `job.recovered`, `mission.resume`). A model call's approval prompt itself does
+  not survive a restart. Verified with a gateway process killed by SIGKILL mid-step.
 - Retry covers transient tool failures only (timeouts, unavailable workers or providers: at most 3 attempts).
   There is no alternative-route recovery.
 - Checks establish internal consistency under the stated assumptions, not physical validation.

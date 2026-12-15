@@ -54,6 +54,7 @@ from vector.persistence.models import (
     EngineeringAnalysisRow,
     GeometryProjectRow,
     GeometryVersionRow,
+    JobRow,
     MemoryAccessRow,
     MemoryConflictRecord,
     MemoryLinkRow,
@@ -2318,6 +2319,94 @@ class SqliteMissions(SqliteResearch):
         return int(row[0])
 
 
+class SqliteJobs(SqliteResearch):
+    """Durable job queue rows (``vector.jobs``). Claiming happens inside the caller's IMMEDIATE
+    transaction, so a job is handed to exactly one worker. Times are compared in Python (ISO
+    strings with and without microseconds do not order correctly as text)."""
+
+    _JSON = frozenset({"payload", "result", "error"})
+    _BOOL = frozenset()
+
+    def insert_job(self, row: JobRow) -> bool:
+        """False when an active job with the same dedup key exists (nothing is inserted)."""
+        if row.dedup_key is not None and self.active_job(row.dedup_key) is not None:
+            return False
+        self._insert("job", row)
+        return True
+
+    def get_job(self, job_id: str) -> JobRow | None:
+        rows = self._all(JobRow, "SELECT * FROM job WHERE id = ?", (job_id,))
+        return rows[0] if rows else None
+
+    def update_job(self, row: JobRow) -> None:
+        data = row.model_dump()
+        ident = data.pop("id")
+        sets = ", ".join(f"{k} = ?" for k in data)
+        self.c.execute(
+            f"UPDATE job SET {sets} WHERE id = ?",  # noqa: S608
+            (*(_encode(v) for v in data.values()), ident),
+        )
+
+    def claim_job(
+        self, *, kinds: Sequence[str], owner: str, now: datetime, lease_until: datetime
+    ) -> JobRow | None:
+        if not kinds:
+            return None
+        marks = ",".join("?" * len(kinds))
+        candidates = self._all(
+            JobRow,
+            f"SELECT * FROM job WHERE status = 'queued' AND kind IN ({marks})"  # noqa: S608
+            " ORDER BY priority DESC, created_at LIMIT 200",
+            tuple(kinds),
+        )
+        for job in candidates:
+            if job.run_after <= now:
+                claimed = job.model_copy(
+                    update={
+                        "status": "running",
+                        "attempts": job.attempts + 1,
+                        "lease_owner": owner,
+                        "lease_until": lease_until,
+                        "started_at": now,
+                        "updated_at": now,
+                    }
+                )
+                self.update_job(claimed)
+                return claimed
+        return None
+
+    def jobs(
+        self,
+        *,
+        statuses: Sequence[str] | None = None,
+        kinds: Sequence[str] | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Sequence[JobRow]:
+        where: list[str] = []
+        args: list[Any] = []
+        if statuses:
+            where.append(f"status IN ({','.join('?' * len(statuses))})")
+            args.extend(statuses)
+        if kinds:
+            where.append(f"kind IN ({','.join('?' * len(kinds))})")
+            args.extend(kinds)
+        sql = "SELECT * FROM job" + (" WHERE " + " AND ".join(where) if where else "")  # noqa: S608
+        return self._all(
+            JobRow,
+            sql + " ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            (*args, limit, offset),
+        )
+
+    def active_job(self, dedup_key: str) -> JobRow | None:
+        rows = self._all(
+            JobRow,
+            "SELECT * FROM job WHERE dedup_key = ? AND status IN ('queued', 'running')",
+            (dedup_key,),
+        )
+        return rows[0] if rows else None
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -2345,6 +2434,7 @@ class SqliteUnitOfWork:
     geometry: SqliteGeometry = field(init=False)
     reality: SqliteReality = field(init=False)
     missions: SqliteMissions = field(init=False)
+    jobs: SqliteJobs = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -2363,6 +2453,7 @@ class SqliteUnitOfWork:
         self.geometry = SqliteGeometry(self.conn)
         self.reality = SqliteReality(self.conn)
         self.missions = SqliteMissions(self.conn)
+        self.jobs = SqliteJobs(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)

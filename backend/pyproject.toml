@@ -126,6 +126,7 @@ layers = [
     "vector.guardian",
     "vector.router",
     "vector.providers",
+    "vector.jobs",
     "vector.persistence",
     "vector.kernel",
 ]

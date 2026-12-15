@@ -14,6 +14,8 @@ export const missionsApi = {
   decide: (m: string, approve: string[], deny: string[]) =>
     api.post<Mission>(`${BASE}/${id(m)}/approvals`, { approve, deny }),
   cancel: (m: string) => api.post<Mission>(`${BASE}/${id(m)}/cancel`, {}),
+  /** continue a mission the gateway stopped mid-run (only steps that never ran, or safe re-runs) */
+  resume: (m: string) => api.post<Mission>(`${BASE}/${id(m)}/resume`, {}),
   /** dynamic planning: a language model proposes the plan; the backend validates it before storing it */
   planner: () => api.get<{ model_available: boolean }>(`${BASE}/planner`),
   plan: (objective: string, start: boolean) => api.post<PlanJob>(`${BASE}/plan`, { objective, start }),

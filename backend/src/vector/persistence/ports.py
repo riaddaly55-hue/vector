@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
+from datetime import datetime
 from typing import Any, Protocol
 
 from vector.persistence.models import (
@@ -36,6 +37,7 @@ from vector.persistence.models import (
     EngineeringAnalysisRow,
     GeometryProjectRow,
     GeometryVersionRow,
+    JobRow,
     MemoryAccessRow,
     MemoryConflictRecord,
     MemoryLinkRow,
@@ -409,6 +411,24 @@ class MissionRepository(Protocol):
     def last_seq(self, mission_id: str) -> int: ...
 
 
+class JobRepository(Protocol):
+    def insert_job(self, row: JobRow) -> bool: ...
+    def get_job(self, job_id: str) -> JobRow | None: ...
+    def update_job(self, row: JobRow) -> None: ...
+    def claim_job(
+        self, *, kinds: Sequence[str], owner: str, now: datetime, lease_until: datetime
+    ) -> JobRow | None: ...
+    def jobs(
+        self,
+        *,
+        statuses: Sequence[str] | None = None,
+        kinds: Sequence[str] | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Sequence[JobRow]: ...
+    def active_job(self, dedup_key: str) -> JobRow | None: ...
+
+
 class AgentRepository(Protocol):
     def put_definition(self, row: AgentDefinitionRow) -> bool: ...
     def definition(self, agent_id: str, version: str) -> AgentDefinitionRow | None: ...
@@ -496,6 +516,9 @@ class UnitOfWork(Protocol):
 
     @property
     def missions(self) -> MissionRepository: ...
+
+    @property
+    def jobs(self) -> JobRepository: ...
 
 
 class Store(Protocol):

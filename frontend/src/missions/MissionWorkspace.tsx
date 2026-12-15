@@ -573,6 +573,14 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
             {ACTIVE.has(mission.status) && (
               <button type="button" disabled={busy} onClick={() => void act(() => missionsApi.cancel(mission.id))}>{t("ms.cancel")}</button>
             )}
+            {mission.status === "interrupted" && (
+              <>
+                <p className="vx-ms-dim" role="status">{t("ms.interrupted_note")}</p>
+                <button type="button" className="vx-ms-primary" data-testid="mission-resume" disabled={busy} onClick={() => void act(() => missionsApi.resume(mission.id))}>
+                  {t("ms.resume")}
+                </button>
+              </>
+            )}
             {mission.status === "draft" && (
               <button type="button" className="vx-ms-primary" disabled={busy} onClick={() => void act(() => missionsApi.start(mission.id))}>
                 {t("ms.start")}
