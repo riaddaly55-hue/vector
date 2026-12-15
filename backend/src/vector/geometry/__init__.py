@@ -7,8 +7,15 @@ placement; validation, interference (with certified distance bounds and the meth
 decided each result), clearance and containment rules; a glTF 2.0 visualisation export; version
 history and staleness against the source design. It imports no CAD kernel, runs no code and
 touches no file, network, storage or Guardian: the tool service does that.
+
+Mesh CAD (``solid``, ``csg``, ``sketch``, ``meshio``, ``cad``; docs/cad-csg.md): closed triangle
+solids with mass properties and validation, BSP booleans (union, difference, intersection),
+sketch profiles (lines, arcs, filleted rectangles, circles, slots) extruded with holes or
+revolved, STL/OBJ/glTF export and STL import, and a parametric plate workflow. Their tools are
+``CAD_TOOL_IDS`` (``vector.tools.geometry_cad``).
 """
 
+from vector.geometry.cad import CAD_TOOL_IDS
 from vector.geometry.spec import SCHEMA, GeometrySpec
 
 TOOL_IDS = (
@@ -22,4 +29,4 @@ TOOL_IDS = (
     "geometry.report",
 )
 
-__all__ = ["SCHEMA", "TOOL_IDS", "GeometrySpec"]
+__all__ = ["CAD_TOOL_IDS", "SCHEMA", "TOOL_IDS", "GeometrySpec"]

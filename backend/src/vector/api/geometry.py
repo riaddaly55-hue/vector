@@ -6,6 +6,11 @@ it with its design goes through the tool service, so Guardian decides it
 the store. The glTF document is served only for an export that Guardian allowed: it is
 regenerated from the stored specification and must match the SHA-256 that export recorded.
 Deleting a model and adding a memory reference are explicit, audited owner actions.
+
+``/geometry/cad/*`` runs the mesh CAD tools (booleans, extrude, revolve, mass properties, STL /
+OBJ / glTF export into the workspace, STL import, the parametric plate workflow) through the
+same tool service: export and plate exports need Guardian's ``fs.write`` on each target, STL
+import ``fs.read`` on the file.
 """
 
 from __future__ import annotations
@@ -18,10 +23,11 @@ from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from vector.api.data import Ctx
-from vector.geometry import TOOL_IDS, export, spec
+from vector.geometry import TOOL_IDS, cad, csg, export, meshio, spec
 from vector.geometry import project as g_project
 from vector.geometry.report import TITLES
 from vector.tools import GeometryService, ToolError
+from vector.tools import geometry_cad as g_cad
 from vector.tools.geometry import (
     CHECK,
     CREATE,
@@ -280,5 +286,89 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         if format == "markdown":
             return PlainTextResponse(rep["markdown"], media_type="text/markdown; charset=utf-8")
         return rep
+
+    # ---- mesh CAD (vector.geometry.cad): every call is a Guardian-checked tool call ----------
+
+    async def run_cad(c: Any, tool_id: str, b: Any) -> dict[str, Any]:
+        enabled(c)
+        args = b.model_dump(mode="json", exclude_none=True)
+        try:
+            rec = await c.tools.submit(tool_id, args, actor=ACTOR, origin={"api": "geometry.cad"})
+        except ToolError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.to_dict()) from exc
+        c.guardian.audit.append(ACTOR, f"{tool_id}.request", rec.status, {"execution_id": rec.id})
+        return {
+            "execution": {
+                "id": rec.id,
+                "status": rec.status,
+                "approval_id": rec.approval_id,
+                "error": rec.error or None,
+            },
+            "output": (rec.result or {}).get("output"),
+        }
+
+    @router.get("/cad/capabilities")
+    def cad_capabilities(c: Ctx) -> dict[str, Any]:
+        return {
+            "tools": list(cad.CAD_TOOL_IDS),
+            "representation": "closed triangle meshes (curves as chords), metres internally",
+            "booleans": ["union", "difference", "intersection"],
+            "solids": ["box", "cylinder", "sphere", "extrude", "revolve", "mesh", "boolean"],
+            "profiles": ["rectangle (fillets)", "circle", "slot", "polygon", "line/arc loop"],
+            "export_formats": list(meshio.FORMATS),
+            "import_formats": ["stl_binary", "stl_ascii"],
+            "validation": [
+                "watertight",
+                "consistently oriented",
+                "outward",
+                "manifold vertices",
+                "degenerate triangles",
+                "shells and genus",
+            ],
+            "not_supported": [
+                "B-rep / exact surfaces",
+                "STEP / IGES",
+                "edge fillets and chamfers on solids",
+                "self-intersection test",
+                "tolerances",
+            ],
+            "limits": {
+                "expression_nodes": cad.MAX_NODES,
+                "expression_depth": cad.MAX_DEPTH,
+                "inline_vertices": cad.MAX_INLINE_VERTICES,
+                "boolean_polygons": csg.MAX_POLYGONS,
+                "import_bytes": meshio.MAX_IMPORT_BYTES,
+                "import_triangles": meshio.MAX_IMPORT_TRIANGLES,
+            },
+            "note": cad.NOT_MANUFACTURING,
+        }
+
+    @router.post("/cad/boolean")
+    async def cad_boolean(c: Ctx, b: g_cad.BooleanArgs) -> dict[str, Any]:
+        return await run_cad(c, g_cad.BOOLEAN, b)
+
+    @router.post("/cad/extrude")
+    async def cad_extrude(c: Ctx, b: g_cad.ExtrudeArgs) -> dict[str, Any]:
+        return await run_cad(c, g_cad.EXTRUDE, b)
+
+    @router.post("/cad/revolve")
+    async def cad_revolve(c: Ctx, b: g_cad.RevolveArgs) -> dict[str, Any]:
+        return await run_cad(c, g_cad.REVOLVE, b)
+
+    @router.post("/cad/mass-properties")
+    async def cad_mass(c: Ctx, b: g_cad.MassArgs) -> dict[str, Any]:
+        return await run_cad(c, g_cad.MASS, b)
+
+    @router.post("/cad/export")
+    async def cad_export(c: Ctx, b: g_cad.ExportArgs) -> dict[str, Any]:
+        return await run_cad(c, g_cad.EXPORT_MESH, b)
+
+    @router.post("/cad/import-stl")
+    async def cad_import(c: Ctx, b: g_cad.ImportArgs) -> dict[str, Any]:
+        return await run_cad(c, g_cad.IMPORT_STL, b)
+
+    @router.post("/cad/plate")
+    async def cad_plate(c: Ctx, b: g_cad.PlateArgs) -> dict[str, Any]:
+        return await run_cad(c, g_cad.PLATE, b)
 
     return router
