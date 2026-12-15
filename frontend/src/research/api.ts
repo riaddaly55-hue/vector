@@ -110,6 +110,36 @@ export interface GuardianApproval {
   expires_at: number;
 }
 
+/** A knowledge-graph node: a research record (`record_ref`, `origin` = its research) or a shared work/concept. */
+export interface GraphNode {
+  id: string;
+  kind: string;
+  label: string;
+  origin: string | null;
+  record_ref: string | null;
+  shared: boolean;
+  props: Record<string, unknown>;
+}
+
+/** An edge: which research states it (`origin`) and the rule that produced it (`basis`). */
+export interface GraphEdge {
+  id: string;
+  src: string;
+  dst: string;
+  kind: string;
+  origin: string;
+  basis: string;
+}
+
+export interface ResearchGraphView {
+  research_id: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  /** other researches of the same project that share a work or a concept */
+  linked_research: string[];
+  truncated: boolean;
+}
+
 const id = (x: string) => encodeURIComponent(x);
 
 export const researchApi = {
@@ -133,6 +163,8 @@ export const researchApi = {
   /** the user's decision on an evidence item (audited on the gateway) */
   setEvidence: (e: string, status: "user_verified" | "rejected", note = "") =>
     api.patch<unknown>(`/research/evidence/${id(e)}`, { status, note }),
+  /** the research's knowledge graph, with same-project links */
+  graph: (r: string) => api.get<ResearchGraphView>(`/knowledge/research/${id(r)}?connected=true`),
   /** a user document (txt, md, csv, docx, pdf; at most 10 MB); its content is untrusted */
   upload: (r: string, filename: string, contentBase64: string) =>
     api.post<SourceDetail>(`/research/${id(r)}/documents`, { filename, content_base64: contentBase64 }),

@@ -22,13 +22,24 @@ export function layoutCapabilityGraph(items: Capability[], iterations = 260, asp
     }
   }
   const pool = items.filter((c) => linked.has(c.id));
+  const links: [string, string][] = [];
+  for (const c of pool) for (const d of c.depends_on ?? []) links.push([c.id, d]);
+  return layoutGraph(pool, links, iterations, aspect);
+}
+
+/** Deterministic force-directed layout of any graph, in [0,1]²; links to unknown ids are dropped. */
+export function layoutGraph(
+  pool: { id: string; name: string }[],
+  links: [string, string][],
+  iterations = 260,
+  aspect = 2.9,
+): { nodes: GNode[]; edges: GEdge[] } {
   const index = new Map(pool.map((c, i) => [c.id, i]));
   const edges: GEdge[] = [];
-  for (const c of pool) {
-    for (const d of c.depends_on ?? []) {
-      const b = index.get(d);
-      if (b !== undefined) edges.push({ a: index.get(c.id)!, b });
-    }
+  for (const [src, dst] of links) {
+    const a = index.get(src);
+    const b = index.get(dst);
+    if (a !== undefined && b !== undefined && a !== b) edges.push({ a, b });
   }
   const n = pool.length;
   // Seeded positions on a golden-angle spiral: stable between renders and test runs.

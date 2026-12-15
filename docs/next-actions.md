@@ -13,29 +13,32 @@ not here. The mapping from the final vision to the catalog is in
 | `2b287fe` | Secrets vault, OS keyring master key (ADR-0030) | `test_vault.py` (in-memory keyring) |
 | `5d1a842`, `7d4c73a` | Durable job queue; mission runs as jobs; interrupted missions resumable (ADR-0031) | `test_jobs.py`, `test_missions_restart.py` (incl. SIGKILL), `missions.test.tsx` |
 | `913e059` | First live Core chat answer from a real local model (EN + AR) | `verification/core-chat-local-model.md`, `scripts/e2e/core_chat_live.py` |
-| (this commit) | Live research approvals with real OpenAlex/arXiv; deny/stale fixes; skipped sources kept; source browsing, evidence inspection and upload in the workspace | `verification/research-live-approval.md`, `scripts/e2e/research_live_approval.cjs`, `test_research.py`, `research.test.tsx` |
+| `44c831b` | Live research approvals with real OpenAlex/arXiv; deny/stale fixes; skipped sources kept; source browsing, evidence inspection and upload in the workspace | `verification/research-live-approval.md`, `scripts/e2e/research_live_approval.cjs`, `test_research.py`, `research.test.tsx` |
+| (this commit) | Knowledge graph v0: derived projection of research records, same-project links, API, Graph tab | `adr/0032-knowledge-graph-projection.md`, `test_knowledge.py`, `research.test.tsx` |
 
 ## Exact next actions (in order)
 
 1. Research engine follow-ups after the live approval run
    ([verification/research-live-approval.md](verification/research-live-approval.md)):
-   - knowledge-graph integration (research sources, evidence and claims as graph nodes, with a view);
    - extraction quality on real PDFs: words run together, excerpts cross headers and captions,
      and bibliography entries become evidence;
    - claims, contradictions and hypotheses views in the workspace.
-2. `core.context.results` follow-up: retrieval of the full engine record on demand (reasoning
+2. `core.context.graph`: Core reads related works, concepts and linked researches of the current
+   project from the knowledge graph as context (never as evidence); project memory, missions
+   and engineering analyses as further projections.
+3. `core.context.results` follow-up: retrieval of the full engine record on demand (reasoning
    conclusions are now recorded as candidates linked to their reasoning record; computations,
    simulations and concepts on the owner's request).
-3. Memory workspace (temporary functional UI): inspect, correct, delete, export.
-4. Answer quality with the local model: hidden reasoning is now off for ordinary chat (6.7x faster
+4. Memory workspace (temporary functional UI): inspect, correct, delete, export.
+5. Answer quality with the local model: hidden reasoning is now off for ordinary chat (6.7x faster
    median, same 7/8 pass on the fixed EN/AR set). Arabic factual quality of the 4B model is still
    unreliable (fabrications on reading). Next levers: a larger local model if hardware allows; a
    Core content check that flags answers not grounded in context (no such check exists yet).
-5. Semantic memory follow-ups:
+6. Semantic memory follow-ups:
    - a larger bilingual evaluation set;
    - Arabic-to-English recall;
    - a pgvector adapter.
-6. Secrets vault: verify on a machine with a real OS keyring; key rotation.
+7. Secrets vault: verify on a machine with a real OS keyring; key rotation.
 
 ## Blockers
 

@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import { parseCommand } from "../components/shell/command";
 import { I18nProvider } from "../i18n/I18n";
 import { researchAr, researchEn } from "../i18n/researchMessages";
-import type { EvidenceRow, ResearchView, RunView, SourceRow } from "../research/api";
+import type { EvidenceRow, ResearchGraphView, ResearchView, RunView, SourceRow } from "../research/api";
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   source: vi.fn(),
   setEvidence: vi.fn(),
   upload: vi.fn(),
+  graph: vi.fn(),
 }));
 vi.mock("../research/api", async (orig) => ({ ...(await orig<typeof import("../research/api")>()), researchApi: api }));
 
@@ -159,6 +160,85 @@ describe("research workspace", () => {
     const file = new File(["hello notes"], "notes.md", { type: "text/markdown" });
     fireEvent.change(screen.getByTestId("research-upload"), { target: { files: [file] } });
     await waitFor(() => expect(api.upload).toHaveBeenCalledWith("res_1", "notes.md", btoa("hello notes")));
+  });
+
+  it("shows the research's knowledge graph and opens records from it", async () => {
+    const node = (id: string, kind: string, label: string, origin: string | null, ref: string | null = null) => ({
+      id, kind, label, origin, record_ref: ref, shared: origin == null, props: kind === "evidence" ? { verification: "single_source" } : {},
+    });
+    const edge = (id: string, src: string, dst: string, kind: string, origin = "res_1") => ({ id, src, dst, kind, origin, basis: "rule" });
+    const g: ResearchGraphView = {
+      research_id: "res_1",
+      nodes: [
+        node("kn_r", "research", "Graphene anodes?", "res_1", "research:res_1"),
+        node("kn_s", "source", "Sparse Transformers", "res_1", "research_source:src_1"),
+        node("kn_w", "work", "arXiv 1904.10509", null),
+        node("kn_c", "concept", "graphene anodes", null),
+        node("kn_e", "evidence", "sparse factorizations reduce cost", "res_1", "research_evidence:ev_1"),
+        node("kn_r2", "research", "Other question", "res_2", "research:res_2"),
+        node("kn_s2", "source", "Other copy", "res_2", "research_source:src_9"),
+      ],
+      edges: [
+        edge("e1", "kn_r", "kn_s", "has_source"),
+        edge("e2", "kn_s", "kn_w", "copy_of"),
+        edge("e3", "kn_r", "kn_c", "about"),
+        edge("e4", "kn_e", "kn_s", "from_source"),
+        edge("e5", "kn_s2", "kn_w", "copy_of", "res_2"),
+        edge("e6", "kn_r2", "kn_s2", "has_source", "res_2"),
+      ],
+      linked_research: ["res_2"],
+      truncated: false,
+    };
+    const ev: EvidenceRow = {
+      id: "ev_1", run_id: "run_1", source_id: "src_1", evidence_type: "published_research_finding",
+      verification_status: "single_source", trust: "untrusted",
+      body: { excerpt: "sparse factorizations reduce cost", location: { char_start: 10, char_end: 43 } },
+    };
+    api.list.mockResolvedValue({
+      items: [{ id: "res_1", question: "Graphene anodes?", status: "active", privacy: "personal", updated_at: "" }],
+      enabled: true,
+    });
+    api.get.mockResolvedValue(view("completed"));
+    api.run.mockResolvedValue({ ...runView("completed", "# R"), evidence: [ev] });
+    api.graph.mockResolvedValue(g);
+    api.source.mockResolvedValue({
+      id: "src_1", research_id: "res_1", title: "Sparse Transformers", ref: "https://arxiv.org/pdf/1904.10509", kind: "scholarly",
+      provider: "openalex", status: "acquired", trust: "untrusted", body: {},
+      document: { format: "pdf", status: "complete", text: "Abstract. sparse factorizations reduce cost of attention.", text_chars: 56 },
+    });
+    ui();
+    fireEvent.click(await screen.findByText("Graphene anodes?", { selector: "button" }));
+    fireEvent.click(await screen.findByTestId("research-tab-graph"));
+    await screen.findByTestId("research-graph");
+    expect(api.graph).toHaveBeenCalledWith("res_1");
+    const nodes = screen.getAllByTestId("research-graph-node");
+    expect(nodes).toHaveLength(7);
+    expect(screen.getByTestId("research-graph-linked").textContent).toContain("1");
+    // another research's records are dimmed; shared works and concepts are not
+    const far = nodes.filter((n) => n.getAttribute("class")?.includes("vx-kg-far"));
+    expect(far.map((n) => n.getAttribute("aria-label"))).toEqual(["Research: Other question", "Source: Other copy"]);
+    // a kind can be hidden from the legend
+    fireEvent.click(screen.getByTestId("research-graph-kind-evidence"));
+    expect(screen.getAllByTestId("research-graph-node")).toHaveLength(6);
+    fireEvent.click(screen.getByTestId("research-graph-kind-evidence"));
+    // pick the shared work: its links name both researches' sources and the rule
+    fireEvent.click(screen.getAllByTestId("research-graph-node").find((n) => n.getAttribute("data-kind") === "work")!);
+    const links = screen.getByTestId("research-graph-links");
+    expect(links.textContent).toContain("Source: Sparse Transformers");
+    expect(links.textContent).toContain("Source: Other copy");
+    expect(links.textContent).toContain("(rule)");
+    // evidence opens in its source with the excerpt marked
+    fireEvent.keyDown(screen.getAllByTestId("research-graph-node").find((n) => n.getAttribute("data-kind") === "evidence")!, { key: "Enter" });
+    expect(screen.getByTestId("research-graph-detail").textContent).toContain("single_source");
+    fireEvent.click(screen.getByTestId("research-graph-open-evidence"));
+    expect((await screen.findByTestId("research-excerpt-mark")).textContent).toBe("sparse factorizations reduce cost");
+    expect(api.source).toHaveBeenLastCalledWith("src_1", 10);
+    // the other research opens from its node
+    fireEvent.click(screen.getByTestId("research-tab-graph"));
+    await screen.findByTestId("research-graph");
+    fireEvent.click(screen.getAllByTestId("research-graph-node").find((n) => n.getAttribute("aria-label") === "Research: Other question")!);
+    fireEvent.click(screen.getByTestId("research-graph-open-research"));
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith("res_2"));
   });
 
   it("opens by its own names and has Arabic strings for every key", () => {

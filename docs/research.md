@@ -399,6 +399,12 @@ start-up and can be continued.
   * "Mark verified" / "Reject" are the user's audited decisions.
 * **Upload**: txt, md, csv, docx or pdf up to 10 MB, stored as an untrusted upload source; continue
   the research to use it.
+* **Graph** tab (`ResearchGraph.tsx`, see [Knowledge graph](#knowledge-graph-v0-adr-0032)):
+  * The research's sources, works, concepts, evidence, claims, contradictions and hypotheses.
+  * Other researches of the same project that share a work or a concept.
+  * Kinds are shown by shape, with a legend that can hide each kind.
+  * Picking a node lists its links with their rules. Source and evidence nodes open the source
+    view; another research's node opens that research.
 
 Evidence:
 * `frontend/src/test/research.test.tsx` (mocked API).
@@ -407,7 +413,61 @@ Evidence:
   approve, deny, duplicate, reload, stale, interrupted request and gateway restart. See
   [verification/research-live-approval.md](verification/research-live-approval.md).
 
-Not yet: a knowledge-graph view; claims, contradictions and hypotheses views; the final design.
+Not yet: dedicated claims, contradictions and hypotheses views; the final design.
+
+## Knowledge graph v0 (ADR-0032)
+
+`vector.knowledge` projects each research's records into a graph (migration 0021):
+`knowledge_node`, `knowledge_edge`. The graph is derived. It holds nothing the records do not,
+and `POST /api/v1/knowledge/rebuild` regenerates it.
+
+* **Per-record nodes** (research, source, evidence, claim, contradiction, hypothesis) carry their
+  research as `origin` and the stored row as `record_ref`. They are replaced on every sync.
+* **Shared nodes** link researches:
+  * a `work` is keyed by DOI, then arXiv id (version dropped), then normalised URL;
+  * a `concept` is keyed by its case-folded specification term.
+
+  A shared node is removed once nothing refers to it.
+* **Edges** each name their research and their rule (`basis`): `about`, `has_source`, `copy_of`,
+  `from_source`, `mentions` (the excerpt contains the concept term), `states`, `supported_by`,
+  `between`, `based_on`. No edge comes from a model.
+* **Sync**: after a run finishes, after an upload and after a user evidence decision. A sync
+  failure is logged and never fails the research operation.
+* **Isolation**: cross-research links come only from researches in the same project.
+
+| Method | Path (`/api/v1/knowledge`, token required) | Purpose |
+|---|---|---|
+| GET | `/research/{id}?connected=true` | own nodes, shared nodes and same-project linked researches (`linked_research`, `truncated` at 600 nodes) |
+| GET | `/nodes/{id}` | a node with its edges and neighbours |
+| GET | `/search?q=&kind=&limit=` | label search, optionally by kind |
+| GET | `/stats` | node and edge counts by kind |
+| POST | `/rebuild` | re-project every research (audited `knowledge.rebuild`) |
+
+Tests: `backend/tests/test_knowledge.py`. They cover:
+* provenance of every node and edge;
+* idempotence;
+* re-projection after a user decision;
+* project isolation;
+* removal of orphan shared nodes;
+* work identity;
+* the API;
+* a sync failure never failing the research.
+
+Browser check: `scripts/e2e/research_graph_e2e.cjs` ran against a real gateway, on a copy of
+the live OpenAlex run's data directory (5 stored researches). It passed 11/11 checks:
+* the graph was rebuilt through the API;
+* the tab drew every node the API returned (32/32);
+* research, source, work, concept and evidence nodes were all present;
+* every edge named its research and rule;
+* a work listed its `copy_of` links (same work by DOI);
+* an evidence node opened its source text with the excerpt marked;
+* there were no page errors.
+
+Limits:
+* concepts come only from the specification;
+* `mentions` is a substring test;
+* Core chat does not read the graph yet (`core.context.graph`);
+* memory, missions and engineering analyses are not projected yet.
 
 ## Live validation (manual only)
 

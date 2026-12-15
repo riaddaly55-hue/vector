@@ -38,6 +38,8 @@ from vector.persistence.models import (
     GeometryProjectRow,
     GeometryVersionRow,
     JobRow,
+    KnowledgeEdgeRow,
+    KnowledgeNodeRow,
     MemoryAccessRow,
     MemoryConflictRecord,
     MemoryLinkRow,
@@ -429,6 +431,24 @@ class JobRepository(Protocol):
     def active_job(self, dedup_key: str) -> JobRow | None: ...
 
 
+class KnowledgeRepository(Protocol):
+    def replace_origin(
+        self,
+        origin: str,
+        nodes: Sequence[KnowledgeNodeRow],
+        shared: Sequence[KnowledgeNodeRow],
+        edges: Sequence[KnowledgeEdgeRow],
+    ) -> None: ...
+    def get_node(self, node_id: str) -> KnowledgeNodeRow | None: ...
+    def nodes(self, node_ids: Sequence[str]) -> Sequence[KnowledgeNodeRow]: ...
+    def nodes_of_origin(self, origin: str) -> Sequence[KnowledgeNodeRow]: ...
+    def edges_touching(self, node_ids: Sequence[str]) -> Sequence[KnowledgeEdgeRow]: ...
+    def search_nodes(
+        self, text: str, *, kinds: Sequence[str] | None = None, limit: int = 50
+    ) -> Sequence[KnowledgeNodeRow]: ...
+    def counts(self) -> dict[str, int]: ...
+
+
 class AgentRepository(Protocol):
     def put_definition(self, row: AgentDefinitionRow) -> bool: ...
     def definition(self, agent_id: str, version: str) -> AgentDefinitionRow | None: ...
@@ -519,6 +539,9 @@ class UnitOfWork(Protocol):
 
     @property
     def jobs(self) -> JobRepository: ...
+
+    @property
+    def knowledge(self) -> KnowledgeRepository: ...
 
 
 class Store(Protocol):

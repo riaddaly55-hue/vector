@@ -1039,7 +1039,11 @@ def test_research_integrity_end_to_end(rig: Rig) -> None:
     # 6. memory context of the project is never presented as evidence
     nxt = rig.create(QUESTION, project_id="integrity")
     pk = stage(nxt, "receive")["output"]["project_knowledge"]
-    assert pk["items"], "the first research stored an outcome for this project"
+    # diagnostics: a CI run (Python 3.13, full suite) once saw no item here; not reproduced locally
+    assert pk["items"], (
+        "the first research stored an outcome for this project: "
+        f"knowledge={pk} memory_stage={stage(out, 'memory')}"
+    )
     mem_ids = {m["id"] for m in pk["items"]}
     nrep = nxt["report"]["body"]
     blob = json.dumps({k: nrep[k] for k in ("findings", "references", "sources", "conclusions")})

@@ -30,6 +30,7 @@ from vector.api import design as design_routes
 from vector.api import discovery as discovery_routes
 from vector.api import engineering as engineering_routes
 from vector.api import geometry as geometry_routes
+from vector.api import knowledge as knowledge_routes
 from vector.api import memory as memory_routes
 from vector.api import missions as mission_routes
 from vector.api import models as model_routes
@@ -66,6 +67,7 @@ from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
 from vector.kernel.hardware import detect
 from vector.kernel.metrics import MetricsSampler
+from vector.knowledge import KnowledgeGraph
 from vector.memory import MemoryService
 from vector.memory.embeddings import load_embedder
 from vector.memory.vector_index import NoEmbeddings, SqliteVectorIndex, VectorIndex
@@ -135,6 +137,7 @@ class AppContext:
     vault: Any = None  # SecretsVault (vector.guardian.vault)
     jobs: Any = None  # JobQueue (vector.jobs): durable background work, leased per process
     worker: Any = None  # Worker running queued jobs in this process (started by the lifespan)
+    knowledge: Any = None  # KnowledgeGraph (vector.knowledge): derived projection of records
     vault_loaded: tuple[str, ...] = ()  # names this process took from the vault
 
     def close(self) -> None:
@@ -491,6 +494,8 @@ def build_context(settings: Settings) -> AppContext:
         worker=memory_index_worker(jobs, core.memory),
     )
     research.jobs = ctx.jobs  # research runs are durable jobs (one per research, leased)
+    # knowledge graph (ADR-0032): re-projected from research records after each run
+    ctx.knowledge = research.knowledge = KnowledgeGraph(db)
     # explicit "mission: ..." requests: steps run as agents through the tool service
     core.missions = mission_routes.CoreMissionPort(lambda: mission_routes.service(ctx))
     return ctx
@@ -692,6 +697,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))
     app.include_router(perception_routes.build_router(API, [Depends(require_token)]))
     app.include_router(research_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(knowledge_routes.build_router(API, [Depends(require_token)]))
     app.include_router(voice_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
     app.add_api_websocket_route(f"{API}/voice", voice_routes.voice_socket)

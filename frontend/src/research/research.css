@@ -14,3 +14,26 @@
 .vx-rs-doc mark { background: color-mix(in srgb, var(--vx-accent) 35%, transparent); color: var(--vx-text); }
 .vx-rs-evidence blockquote { margin: 0 0 4px; padding-inline-start: 8px; border-inline-start: 2px solid var(--vx-accent); }
 .vx-rs-evidence li { margin-bottom: 10px; }
+/* knowledge graph tab: kinds differ by shape (one warm hue), far records are dimmed */
+.vx-kg-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.vx-kg-legend button { display: inline-flex; align-items: center; gap: 5px; background: none; border: var(--vx-hair) solid var(--vx-line); color: var(--vx-text); padding: 3px 8px; font: inherit; font-size: 11px; cursor: pointer; }
+.vx-kg-legend button[aria-pressed="false"] { color: var(--vx-text-dim); opacity: 0.6; }
+.vx-kg-svg { display: block; width: 100%; height: auto; border: var(--vx-hair) solid var(--vx-line); }
+.vx-kg-edges line { stroke: var(--vx-accent); stroke-opacity: 0.28; stroke-width: 1; }
+.vx-kg-edges line.vx-kg-lit { stroke-opacity: 0.9; stroke-width: 1.6; }
+.vx-kg-node { cursor: pointer; }
+.vx-kg-node:focus-visible { outline: none; }
+.vx-kg-node:focus-visible .vx-kg-hit, .vx-kg-picked .vx-kg-hit { stroke: var(--vx-accent-bright); stroke-width: 1.5; }
+.vx-kg-hit { fill: transparent; }
+.vx-kg-far { opacity: 0.55; }
+.vx-kg-research { fill: var(--vx-gold-900); stroke: var(--vx-accent-hot); stroke-width: 2.5; }
+.vx-kg-source { fill: var(--vx-gold-600); stroke: var(--vx-gold-300); stroke-width: 1; }
+.vx-kg-work { fill: var(--vx-gold-200); }
+.vx-kg-concept { fill: none; stroke: var(--vx-gold-300); stroke-width: 1.5; }
+.vx-kg-evidence { fill: var(--vx-gold-400); }
+.vx-kg-analysis { fill: var(--vx-gold-100); stroke: var(--vx-gold-500); }
+.vx-kg-contradiction { stroke-dasharray: 2 1.5; }
+.vx-kg-label { font: 400 10px/1 var(--vx-font); fill: var(--vx-text-2); pointer-events: none; }
+.vx-kg-detail { margin-top: 10px; padding: 8px; border: var(--vx-hair) solid var(--vx-line); }
+.vx-kg-detail h4 { margin: 4px 0; font-weight: 500; overflow-wrap: anywhere; }
+.vx-kg-edges-list { margin: 0; padding-inline-start: 16px; font-size: 11px; }

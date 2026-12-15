@@ -121,6 +121,7 @@ layers = [
     "vector.simulation",
     "vector.scientific",
     "vector.planning",
+    "vector.knowledge",
     "vector.memory",
     "vector.reasoning",
     "vector.guardian",

@@ -932,3 +932,28 @@ class JobRow(_Record):
     updated_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+
+class KnowledgeNodeRow(_Record):
+    """A knowledge-graph node (ADR-0032): projected from a stored record, never authored."""
+
+    id: str
+    kind: str  # research | source | work | concept | evidence | claim | contradiction | hypothesis
+    key: str
+    label: str
+    origin: str | None = None  # research id for per-record nodes; None for shared nodes
+    project_id: str | None = None
+    record_ref: str | None = None  # "<table>:<id>" of the record it stands for
+    props: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class KnowledgeEdgeRow(_Record):
+    id: str
+    src: str
+    dst: str
+    kind: str
+    origin: str  # the research whose records state this relation
+    basis: str  # the rule that produced it
+    created_at: datetime

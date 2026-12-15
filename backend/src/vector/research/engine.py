@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 from vector.jobs import JobQueue, hold
 from vector.kernel import content
+from vector.knowledge import KnowledgeGraph
 from vector.memory.models import SourceRef
 from vector.persistence.models import (
     ResearchCitationRow,
@@ -111,6 +112,9 @@ class ResearchEngine:
         # per research across processes, its lease renewed while it works, and its outcome or
         # interruption recorded. Unset in library use and most tests.
         self.jobs: JobQueue | None = None
+        # Knowledge graph (ADR-0032), set by the app: re-projected after every finished run,
+        # upload and evidence decision. Best effort: the graph is derived and rebuildable.
+        self.knowledge: KnowledgeGraph | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
 
     # ---- public API ---------------------------------------------------------------------
@@ -256,6 +260,8 @@ class ResearchEngine:
     ) -> dict[str, Any]:
         try:
             await self._execute(research, run, spec, opts)
+            if self.knowledge is not None:
+                self.knowledge.try_sync_research(run.research_id)
         except asyncio.CancelledError:
             self._end(run.id, "interrupted", "interrupted", "the run was stopped")
             raise
@@ -296,6 +302,8 @@ class ResearchEngine:
             self.tools.mark_untrusted(
                 f"request:{research_id}", f"upload:{row.id}", "uploaded_document"
             )
+        if self.knowledge is not None:
+            self.knowledge.try_sync_research(research_id)
         return self.source(row.id)
 
     def set_evidence_status(
@@ -331,6 +339,8 @@ class ResearchEngine:
             body["user_decisions"] = history
             update["body"] = body
             uow.research.update_evidence(row.model_copy(update=update))
+        if self.knowledge is not None:
+            self.knowledge.try_sync_research(row.research_id)
         return {"evidence_id": evidence_id, **update, "updated_at": update["updated_at"]}
 
     def recover(self) -> int:

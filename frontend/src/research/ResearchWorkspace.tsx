@@ -16,14 +16,16 @@ import {
   type Execution,
   type GuardianApproval,
   type ResearchBrief,
+  type ResearchGraphView,
   type ResearchView,
   type RunView,
   type SourceDetail,
 } from "./api";
+import { ResearchGraph } from "./ResearchGraph";
 import { EvidencePanel, fileBase64, SourcesPanel, SourceView, UploadForm } from "./ResearchPanels";
 import "./research.css";
 
-type Tab = "report" | "sources" | "evidence";
+type Tab = "report" | "sources" | "evidence" | "graph";
 
 export interface ResearchWorkspaceProps {
   researchId?: string | null;
@@ -54,6 +56,7 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
   const [tab, setTab] = useState<Tab>("report");
   const [detail, setDetail] = useState<SourceDetail | null>(null);
   const [highlight, setHighlight] = useState<EvidenceRow | null>(null);
+  const [graph, setGraph] = useState<ResearchGraphView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,6 +104,21 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
   }, [selected, load]);
 
   const running = run?.run.status === "running";
+  // the graph is derived on the gateway after each run, upload and evidence decision: reload it then
+  const graphStamp = `${run?.run.id ?? ""}:${run?.run.status ?? ""}:${view?.sources.length ?? 0}:${
+    run?.evidence.map((e) => e.verification_status).join(",") ?? ""
+  }`;
+  useEffect(() => {
+    if (tab !== "graph" || !selected) return;
+    let live = true;
+    researchApi
+      .graph(selected)
+      .then((g) => live && setGraph(g))
+      .catch((e) => live && setError(explain(e)));
+    return () => {
+      live = false;
+    };
+  }, [tab, selected, graphStamp]);
   useEffect(() => {
     if (!pending.length) return;
     const h = window.setInterval(() => setNow(Date.now() / 1000), 1000);
@@ -260,7 +278,7 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
               </>
             )}
             <div className="vx-rs-tabs" role="tablist">
-              {(["report", "sources", "evidence"] as const).map((k) => (
+              {(["report", "sources", "evidence", "graph"] as const).map((k) => (
                 <button
                   key={k}
                   type="button"
@@ -298,6 +316,24 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
                 />
               ) : (
                 <SourcesPanel sources={view.sources} evidence={run?.evidence ?? []} onOpen={(id) => openSource(id)} />
+              ))}
+            {tab === "graph" &&
+              (graph && graph.research_id === selected ? (
+                <ResearchGraph
+                  key={selected}
+                  graph={graph}
+                  onOpenSource={(sid) => openSource(sid)}
+                  onOpenEvidence={(eid) => {
+                    const ev = run?.evidence.find((x) => x.id === eid);
+                    if (ev) openSource(ev.source_id, ev);
+                  }}
+                  onOpenResearch={(rid) => {
+                    setSelected(rid);
+                    setTab("graph");
+                  }}
+                />
+              ) : (
+                <p className="vx-ms-dim">{t("rs.graph_loading")}</p>
               ))}
             {tab === "evidence" && (
               <EvidencePanel

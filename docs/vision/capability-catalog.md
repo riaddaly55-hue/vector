@@ -8,7 +8,7 @@ Columns: **W** weight 1-5 · **M** maturity M0-M4 · **I** integration · **V** 
 · **P** performance · **S** security · **D** demonstration (each 0-4, n/a when not
 applicable) · **Sched** now / next / later / deferred.
 
-233 requirements: 38 × M0, 45 × M1, 81 × M2, 69 × M3, 0 × M4.
+233 requirements: 38 × M0, 44 × M1, 82 × M2, 69 × M3, 0 × M4.
 
 ## A. Unified intelligence and routing
 
@@ -26,7 +26,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `core.context.results` | Relevant previous task results in context | v1 §4.2; sup §4 | 4 | M2 | 3 | 2 | 0 | 2 | 2 | now | Mission, engineering, research, task, scientific computation and simulation outcomes reach context as system records labelled with their run id and date (provenance, not model text); computations, simulations and concept investigations only when the owner chooses to remember them; retrieval is by relevance only, results are summaries rather than full engine records; reasoning conclusions are kept as unconfirmed candidates linked to their reasoning record, strategy and routing decision |
 | `core.context.visual` | Visual context from perception | sup §4 | 3 | M2 | 3 | 3 | 1 | 2 | 3 | next | Mock model only |
 | `core.context.voice` | Voice-session context | sup §4 | 2 | M2 | 3 | 2 | 1 | 2 | 2 | later | Spoken turns enter the same conversation; no speaker or prosody context |
-| `core.context.graph` | Knowledge-graph context | sup §4 | 3 | M0 | 0 | 0 | 0 | n/a | 0 | next | No knowledge graph exists |
+| `core.context.graph` | Knowledge-graph context | sup §4 | 3 | M0 | 0 | 0 | 0 | n/a | 0 | next | A research knowledge graph exists (ADR-0032) but Core does not read context from it yet |
 | `core.reason.decompose` | Problem decomposition | v1 §4.3; sup §4 | 4 | M2 | 3 | 2 | 0 | n/a | 2 | next | Rule strategies; model-assisted paths verified with mocks only |
 | `core.reason.logic` | Logical reasoning and constraint analysis | v1 §4.3; sup §4 | 4 | M2 | 3 | 2 | 0 | n/a | 1 | next | 3 of 9 strategies complete |
 | `core.reason.hypothesis` | Hypothesis assessment, alternatives and decision support | v1 §4.3; sup §4 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | Inside discovery; not a Core service |
@@ -69,7 +69,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `memory.store.kinds` | Distinguish permanent, temporary, project, hypothesis and verified knowledge | sup §6 | 4 | M2 | 2 | 2 | 0 | n/a | 1 | next | Hypothesis and verified-finding classes live in engines, not memory |
 | `memory.store.crossengine` | Memory shared across engines | sup §6 | 5 | M2 | 3 | 2 | 0 | 2 | 1 | now | Verified mission outcomes (Reality Engine and scientific results together) are kept with mission provenance and offered to later runs of the same mission; engines outside missions still do not recall each other's findings |
 | `memory.semantic.vectors` | Semantic indexing and vector retrieval (pgvector/Qdrant abstraction) | v1 §3.6, §6.4; sup §6; final §06 | 5 | M2 | 3 | 2 | 1 | n/a | 3 | now | Local multilingual embeddings + SQLite vector index wired into retrieval and model context; measured on a small 32-query set only (Arabic-to-English recall weak); no pgvector or Qdrant adapter; exact scan, no approximate index |
-| `memory.semantic.graph` | Interconnected knowledge graph and linking | v1 §6.4; sup §6 | 4 | M1 | 0 | 0 | 0 | n/a | 1 | next | The HUD panel shows the capability graph, not knowledge |
+| `memory.semantic.graph` | Interconnected knowledge graph and linking | v1 §6.4; sup §6 | 4 | M2 | 2 | 2 | 0 | 2 | 2 | next | v0 projects research records only (sources, works by DOI/arXiv/URL, specification concepts, evidence, claims, contradictions, hypotheses), rule-named edges, same-project cross-research links, Graph tab in the research workspace. Missing: memory, missions and engineering records in the graph; concepts beyond the specification terms (no entity linking); the HUD panel still shows the capability graph |
 | `memory.semantic.scientific` | Scientific knowledge base of findings, models, results and open questions | v1 Part II §7 | 4 | M1 | 1 | 1 | 0 | n/a | 0 | next | Per-engine records; no shared scientific knowledge base |
 | `agents.net.roster` | Research, scientific, mathematics, engineering, programming, data, planning, verification, coordinator agents | v1 §7; sup §7 | 5 | M2 | 2 | 2 | 0 | 2 | 2 | now | Deterministic rule behaviours; no real model has run an agent |
 | `agents.net.later` | Vision, simulation, discovery, CAD, materials, robotics and mission agents | sup §7 | 3 | M0 | 0 | 0 | 0 | n/a | 0 | next | Not defined (a scientific critic exists) |
@@ -94,7 +94,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `research.flow.gaps` | Research gaps and hypothesis formulation | v1 §9; sup §9 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | — |
 | `research.flow.report` | Report generation and citation management | v1 §9; sup §9 | 4 | M3 | 2 | 2 | 0 | n/a | 2 | later | — |
 | `research.flow.epistemic` | Distinguish facts, findings, math results, inferences, hypotheses, speculation, unverified claims | v1 §9; sup §9, §37 | 5 | M3 | 2 | 2 | 0 | n/a | 2 | now | Labels differ between engines; no shared epistemic type |
-| `research.flow.interactive` | Interactive research investigation workspace | sup §9 | 3 | M2 | 2 | 3 | 0 | 2 | 2 | next | Temporary functional UI (opened with 'open research lab'): background runs, Guardian approvals with tool, arguments, target host, risk and expiry, source browsing (incl. skipped sources and their reasons), source text with the evidence excerpt marked, evidence verify/reject, document upload; verified live against real OpenAlex and arXiv (approve, deny, duplicate, reload, stale, interrupted request, gateway restart; egress witnessed). Missing: knowledge-graph view, claims/contradictions/hypotheses views, final design |
+| `research.flow.interactive` | Interactive research investigation workspace | sup §9 | 3 | M2 | 2 | 3 | 0 | 2 | 2 | next | Temporary functional UI (opened with 'open research lab'): background runs, Guardian approvals with tool, arguments, target host, risk and expiry, source browsing (incl. skipped sources and their reasons), source text with the evidence excerpt marked, evidence verify/reject, document upload, knowledge-graph tab; verified live against real OpenAlex and arXiv (approve, deny, duplicate, reload, stale, interrupted request, gateway restart; egress witnessed). Missing: claims/contradictions/hypotheses views, final design |
 | `scicomp.ops.algebra` | Algebra, equation solving, simplification | v1 §10; sup §10 | 4 | M3 | 2 | 2 | 1 | 2 | 2 | later | — |
 | `scicomp.ops.calculus` | Calculus (derivatives, integrals, limits, series) | v1 §10; sup §10 | 4 | M3 | 2 | 2 | 1 | 2 | 2 | later | — |
 | `scicomp.ops.linalg` | Linear algebra | sup §10 | 3 | M3 | 2 | 2 | 1 | 2 | 1 | later | — |

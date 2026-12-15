@@ -55,6 +55,8 @@ from vector.persistence.models import (
     GeometryProjectRow,
     GeometryVersionRow,
     JobRow,
+    KnowledgeEdgeRow,
+    KnowledgeNodeRow,
     MemoryAccessRow,
     MemoryConflictRecord,
     MemoryLinkRow,
@@ -2407,6 +2409,127 @@ class SqliteJobs(SqliteResearch):
         return rows[0] if rows else None
 
 
+class SqliteKnowledge(SqliteResearch):
+    """Knowledge-graph projection rows (ADR-0032). ``replace_origin`` swaps everything one
+    research states in one go: its own nodes and edges are deleted and written again, shared
+    nodes are upserted, and shared nodes no edge refers to any more are removed."""
+
+    _JSON = frozenset({"props"})
+    _BOOL = frozenset()
+
+    def replace_origin(
+        self,
+        origin: str,
+        nodes: Sequence[KnowledgeNodeRow],
+        shared: Sequence[KnowledgeNodeRow],
+        edges: Sequence[KnowledgeEdgeRow],
+    ) -> None:
+        self.c.execute("DELETE FROM knowledge_edge WHERE origin = ?", (origin,))
+        self.c.execute(
+            "DELETE FROM knowledge_edge"
+            " WHERE src IN (SELECT id FROM knowledge_node WHERE origin = ?)"
+            " OR dst IN (SELECT id FROM knowledge_node WHERE origin = ?)",
+            (origin, origin),
+        )
+        self.c.execute("DELETE FROM knowledge_node WHERE origin = ?", (origin,))
+        for n in nodes:
+            self._insert("knowledge_node", n)
+        for n in shared:
+            self.c.execute(
+                "INSERT INTO knowledge_node (id, kind, key, label, origin, project_id, record_ref,"
+                " props, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(id) DO UPDATE SET label = excluded.label, props = excluded.props,"
+                " updated_at = excluded.updated_at",
+                (
+                    n.id,
+                    n.kind,
+                    n.key,
+                    n.label,
+                    n.project_id,
+                    n.record_ref,
+                    _encode(n.props),
+                    n.created_at.isoformat(),
+                    n.updated_at.isoformat(),
+                ),
+            )
+        for e in edges:
+            self.c.execute(
+                "INSERT OR IGNORE INTO knowledge_edge"
+                " (id, src, dst, kind, origin, basis, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (e.id, e.src, e.dst, e.kind, e.origin, e.basis, e.created_at.isoformat()),
+            )
+        self.c.execute(
+            "DELETE FROM knowledge_node WHERE origin IS NULL AND NOT EXISTS ("
+            "SELECT 1 FROM knowledge_edge e WHERE e.src = knowledge_node.id"
+            " OR e.dst = knowledge_node.id)"
+        )
+
+    def get_node(self, node_id: str) -> KnowledgeNodeRow | None:
+        rows = self._all(KnowledgeNodeRow, "SELECT * FROM knowledge_node WHERE id = ?", (node_id,))
+        return rows[0] if rows else None
+
+    def nodes(self, node_ids: Sequence[str]) -> Sequence[KnowledgeNodeRow]:
+        out: list[KnowledgeNodeRow] = []
+        ids = list(dict.fromkeys(node_ids))
+        for i in range(0, len(ids), 500):
+            chunk = ids[i : i + 500]
+            out.extend(
+                self._all(
+                    KnowledgeNodeRow,
+                    f"SELECT * FROM knowledge_node WHERE id IN ({','.join('?' * len(chunk))})",  # noqa: S608
+                    tuple(chunk),
+                )
+            )
+        return out
+
+    def nodes_of_origin(self, origin: str) -> Sequence[KnowledgeNodeRow]:
+        return self._all(
+            KnowledgeNodeRow,
+            "SELECT * FROM knowledge_node WHERE origin = ? ORDER BY kind, id",
+            (origin,),
+        )
+
+    def edges_touching(self, node_ids: Sequence[str]) -> Sequence[KnowledgeEdgeRow]:
+        out: dict[str, KnowledgeEdgeRow] = {}
+        ids = list(dict.fromkeys(node_ids))
+        for i in range(0, len(ids), 400):
+            chunk = ids[i : i + 400]
+            marks = ",".join("?" * len(chunk))
+            for e in self._all(
+                KnowledgeEdgeRow,
+                f"SELECT * FROM knowledge_edge WHERE src IN ({marks}) OR dst IN ({marks})",  # noqa: S608
+                (*chunk, *chunk),
+            ):
+                out[e.id] = e
+        return list(out.values())
+
+    def search_nodes(
+        self, text: str, *, kinds: Sequence[str] | None = None, limit: int = 50
+    ) -> Sequence[KnowledgeNodeRow]:
+        pattern = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        sql = "SELECT * FROM knowledge_node WHERE label LIKE ? ESCAPE '\\'"
+        args: list[Any] = [pattern]
+        if kinds:
+            sql += f" AND kind IN ({','.join('?' * len(kinds))})"
+            args.extend(kinds)
+        return self._all(KnowledgeNodeRow, sql + " ORDER BY kind, label LIMIT ?", (*args, limit))
+
+    def counts(self) -> dict[str, int]:
+        out = {
+            f"nodes.{k}": n
+            for k, n in self.c.execute("SELECT kind, COUNT(*) FROM knowledge_node GROUP BY kind")
+        }
+        out.update(
+            {
+                f"edges.{k}": n
+                for k, n in self.c.execute(
+                    "SELECT kind, COUNT(*) FROM knowledge_edge GROUP BY kind"
+                )
+            }
+        )
+        return out
+
+
 @dataclass
 class SqliteUnitOfWork:
     conn: sqlite3.Connection
@@ -2435,6 +2558,7 @@ class SqliteUnitOfWork:
     reality: SqliteReality = field(init=False)
     missions: SqliteMissions = field(init=False)
     jobs: SqliteJobs = field(init=False)
+    knowledge: SqliteKnowledge = field(init=False)
 
     def __post_init__(self) -> None:
         self.tasks = SqliteTasks(self.conn)
@@ -2454,6 +2578,7 @@ class SqliteUnitOfWork:
         self.reality = SqliteReality(self.conn)
         self.missions = SqliteMissions(self.conn)
         self.jobs = SqliteJobs(self.conn)
+        self.knowledge = SqliteKnowledge(self.conn)
         self.usage = SqliteUsage(self.conn)
         self.budget = SqliteBudget(self.conn)
         self.routing = SqliteRouting(self.conn)
