@@ -192,3 +192,36 @@ def test_the_fetch_lock_pins_exactly_the_files_the_runtime_verifies() -> None:
     assert files == embeddings.FILES
     assert {f["revision"] for f in lock["files"]} == {embeddings.MODEL_REVISION}
     assert {f["repo"] for f in lock["files"]} == {embeddings.MODEL_REPO}
+
+
+def test_index_sync_runs_as_a_recorded_job(rig) -> None:  # type: ignore[no-untyped-def]
+    """The gateway's start-up index sync is a ``memory.index_sync`` job run by the Worker: its
+    counts are recorded on the job, and the shared database sees the pruned vector gone."""
+    import asyncio
+
+    from vector.api.app import MEMORY_INDEX_SYNC, memory_index_worker
+    from vector.jobs import JobQueue
+
+    svc, index, _, _ = rig
+    svc.remember("My car is a hatchback.", actor="user:owner")
+    index.upsert("ghost-id", "metric units")
+    queue = JobQueue(svc.store)
+    worker = memory_index_worker(queue, svc)
+    job, created = queue.enqueue(MEMORY_INDEX_SYNC, dedup_key=MEMORY_INDEX_SYNC)
+    assert created and not queue.enqueue(MEMORY_INDEX_SYNC, dedup_key=MEMORY_INDEX_SYNC)[1]
+
+    async def go() -> None:
+        runner = asyncio.create_task(worker.run())
+        for _ in range(200):
+            await asyncio.sleep(0.02)
+            row = queue.get(job.id)
+            if row is not None and row.status not in ("queued", "running"):
+                break
+        worker.stop()
+        await runner
+
+    asyncio.run(go())
+    done = queue.get(job.id)
+    assert done is not None and done.status == "succeeded", done
+    assert done.result == {"kept": 1, "pruned": 1, "embedded": 0}
+    assert index.count() == 1

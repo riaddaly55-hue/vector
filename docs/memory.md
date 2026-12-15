@@ -113,7 +113,8 @@ hybrid when the local embedding model is installed ([ADR-0029](adr/0029-semantic
   `3 × (sim − floor)/(1 − floor)` and counts as a match. The reason says
   `semantic similarity 0.85`.
 - Deleting, rejecting or clearing removes the vector. At start-up a background sync prunes orphans
-  and embeds memories not yet indexed.
+  and embeds memories not yet indexed. It is a `memory.index_sync` job run by the gateway's
+  `Worker` (one at a time across processes, counts recorded on the job, ADR-0031).
 - Without the model or the extra, retrieval is lexical and `capabilities()` reports why (for
   example `unavailable: embedding model not verified (missing …)`). `memory_semantic = false`
   switches it off.

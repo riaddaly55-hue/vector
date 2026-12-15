@@ -65,8 +65,10 @@ owner could not continue the mission.
     background mode; see research.md). Simulations do not: each is a sandboxed tool execution
     capped at 120 s wall clock (15 s default) inside the scientific worker's own bounded queue,
     and tool executions already recover after a restart, so a job adds no protection yet.
-    Memory index sync still runs in a start-up thread;
-  - the `Worker` polling loop exists and is tested, but no handler is registered in the
-    gateway yet;
+    The memory index sync is a `memory.index_sync` job (2026-12-15), enqueued at start-up
+    after recovery and run by the gateway's `Worker` (started in the lifespan, stopped at
+    shutdown) in a daemon thread; its counts are stored on the job;
+  - the gateway `Worker` runs only `memory.index_sync`; missions and research claim their
+    own jobs and run them in process;
   - no Celery or Redis adapter;
   - throughput not measured.

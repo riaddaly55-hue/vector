@@ -17,7 +17,7 @@ not here. The mapping from the final vision to the catalog is in
 ## Exact next actions (in order)
 
 1. Queue follow-ups: research runs are now durable jobs with a background mode; next, a
-   frontend control for background research and the memory index sync as a `Worker` handler.
+   frontend control for background research (the memory index sync is now a Worker job).
    Simulations stay bounded tool executions (120 s cap) unless longer runs are introduced.
 2. `core.context.results` follow-up: retrieval of the full engine record on demand (reasoning
    conclusions are now recorded as candidates linked to their reasoning record; computations,

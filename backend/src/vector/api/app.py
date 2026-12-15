@@ -9,7 +9,7 @@ import os
 import ssl
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -60,7 +60,7 @@ from vector.guardian import (
 )
 from vector.guardian.models import CAPABILITIES
 from vector.guardian.vault import VAULT_FILENAME, SecretsVault
-from vector.jobs import JobQueue
+from vector.jobs import JobQueue, Worker
 from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
 from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
@@ -134,6 +134,7 @@ class AppContext:
     missions: Any = None  # MissionService, created on first use (vector.api.missions)
     vault: Any = None  # SecretsVault (vector.guardian.vault)
     jobs: Any = None  # JobQueue (vector.jobs): durable background work, leased per process
+    worker: Any = None  # Worker running queued jobs in this process (started by the lifespan)
     vault_loaded: tuple[str, ...] = ()  # names this process took from the vault
 
     def close(self) -> None:
@@ -335,12 +336,47 @@ def build_memory(settings: Settings, db: Database) -> MemoryService:
     return MemoryService(db, index=index, semantic_floor=settings.memory_semantic_floor)
 
 
-def _sync_memory_index(memory: MemoryService) -> None:
-    try:
-        counts = memory.sync_index()
+MEMORY_INDEX_SYNC = "memory.index_sync"
+
+
+async def in_daemon_thread(fn: Callable[[], Any], name: str) -> Any:
+    """Run blocking ``fn`` off the event loop in a daemon thread, so a long pass never holds up
+    shutdown (a cancelled await abandons the thread; its work is idempotent)."""
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future[Any] = loop.create_future()
+
+    def settle(ok: bool, value: Any) -> None:
+        if done.done():
+            return
+        if ok:
+            done.set_result(value)
+        else:
+            done.set_exception(value)
+
+    def target() -> None:
+        try:
+            out = fn()
+        except Exception as exc:
+            loop.call_soon_threadsafe(settle, False, exc)
+        else:
+            loop.call_soon_threadsafe(settle, True, out)
+
+    threading.Thread(target=target, name=name, daemon=True).start()
+    return await done
+
+
+def memory_index_worker(queue: JobQueue, memory: MemoryService) -> Worker:
+    """The gateway's job worker. ``memory.index_sync`` prunes and embeds the semantic index off
+    the request path; retrieval stays lexical for rows not yet embedded."""
+    worker = Worker(queue, concurrency=1)
+
+    async def sync(_job: Any) -> dict[str, Any]:
+        counts: dict[str, int] = await in_daemon_thread(memory.sync_index, "memory-index")
         log.info("memory vector index synced: %s", counts)
-    except Exception:  # retrieval stays lexical for rows not yet embedded
-        log.exception("memory vector index sync failed")
+        return dict(counts)
+
+    worker.register(MEMORY_INDEX_SYNC, sync)
+    return worker
 
 
 def build_context(settings: Settings) -> AppContext:
@@ -433,10 +469,6 @@ def build_context(settings: Settings) -> AppContext:
     expired = core.memory.expire()
     if expired:
         log.info("expired %d short-term memory item(s)", expired)
-    if core.memory.retriever.index.available:  # prune and embed off the request path
-        threading.Thread(
-            target=_sync_memory_index, args=(core.memory,), name="memory-index", daemon=True
-        ).start()
     ctx = AppContext(
         settings=settings,
         bus=bus,
@@ -455,7 +487,8 @@ def build_context(settings: Settings) -> AppContext:
         voice=VoiceService(VoiceConfig.from_settings(settings)),  # no model loads here
         vault=vault,
         vault_loaded=tuple(from_vault),
-        jobs=JobQueue(db),
+        jobs=(jobs := JobQueue(db)),
+        worker=memory_index_worker(jobs, core.memory),
     )
     research.jobs = ctx.jobs  # research runs are durable jobs (one per research, leased)
     # explicit "mission: ..." requests: steps run as agents through the tool service
@@ -479,9 +512,24 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
         sampler = asyncio.create_task(sample_metrics())
         # reconcile work a previous process left mid-run now, not on the first request
         mission_routes.service(ctx)
+        worker_task = None
+        if ctx.worker is not None:
+            if ctx.core.memory.retriever.index.available:
+                # after recovery, so a job a stopped process left running cannot block it
+                ctx.jobs.enqueue(MEMORY_INDEX_SYNC, dedup_key=MEMORY_INDEX_SYNC, max_attempts=2)
+            worker_task = asyncio.create_task(ctx.worker.run())
         try:
             yield
         finally:
+            if worker_task is not None:
+                ctx.worker.stop()
+                for t in list(ctx.worker.running.values()):
+                    t.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await worker_task
+                for t in list(ctx.worker.running.values()):
+                    with contextlib.suppress(BaseException):
+                        await t
             sampler.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await sampler
