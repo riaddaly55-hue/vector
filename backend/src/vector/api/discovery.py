@@ -18,10 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from vector.api.data import Ctx
 from vector.discovery import (
     ADD_KNOWLEDGE,
+    ANALYZE_DATASET,
     CAUSAL_ANALYSIS,
     CAUSAL_CHECK,
     COMPARE,
     CRITIQUE,
+    DATA_TOOL_IDS,
     GENERATE_HYPOTHESES,
     INVESTIGATE,
     LOCAL_NOVELTY,
@@ -38,6 +40,7 @@ from vector.discovery.spec import SCHEMA, DiscoverySpec, KnowledgeItem
 from vector.discovery.understand import draft_spec, is_discovery_request, language
 from vector.tools import DiscoveryService, ToolError
 from vector.tools.discovery import UPDATE_STATUS, overview
+from vector.tools.discovery_data import AnalyzeDatasetArgs
 
 ACTOR = "user:owner"
 
@@ -165,9 +168,12 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
                 detail={"code": "tools_disabled", "message": "tools are disabled in this profile"},
             )
 
-    async def run(c: Any, tool_id: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def run(
+        c: Any, tool_id: str, args: dict[str, Any], *, engine: bool = True
+    ) -> dict[str, Any]:
         enabled(c)
-        discovery(c)
+        if engine:
+            discovery(c)
         try:
             rec = await c.tools.submit(tool_id, args, actor=ACTOR, origin={"api": "discovery"})
         except ToolError as exc:
@@ -222,6 +228,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
                 "engineering.analyze",
                 "programming.inspect_project",
             ],
+            "data_tools": list(DATA_TOOL_IDS),
             "runs_experiments": False,
             "statements": [NOT_A_DISCOVERY, LOCAL_NOVELTY, RANKING_NOTE],
         }
@@ -236,6 +243,21 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             "draft_spec": draft_spec(body.text, body.domain),
             "note": "a draft only: nothing was run",
         }
+
+    @router.post("/datasets/analyze", response_model=None)
+    async def analyze_dataset(
+        c: Ctx,
+        body: AnalyzeDatasetArgs,
+        format: Annotated[Literal["json", "markdown"], Query()] = "json",
+    ) -> Any:
+        """Pattern discovery on an inline table or a workspace file (read-only; Guardian checks
+        discovery.analysis, and fs.read on the file when a path is given). Nothing is stored."""
+        out = await run(
+            c, ANALYZE_DATASET, body.model_dump(mode="json", exclude_none=True), engine=False
+        )
+        if format == "markdown" and out["output"]:
+            return PlainTextResponse(out["output"]["markdown"], media_type="text/markdown")
+        return out
 
     @router.post("/projects", status_code=201)
     async def start(c: Ctx, body: StartBody) -> dict[str, Any]:

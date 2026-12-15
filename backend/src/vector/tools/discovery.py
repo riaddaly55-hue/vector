@@ -1,7 +1,8 @@
 """Discovery tools (Day 17): ``discovery.start``, ``discovery.map_knowledge``,
 ``discovery.find_gaps``, ``discovery.generate_hypotheses``, ``discovery.evaluate_hypothesis``,
 ``discovery.plan_investigation``, ``discovery.investigate``, ``discovery.add_knowledge``,
-``discovery.update_status``, ``discovery.inspect`` and ``discovery.report``.
+``discovery.update_status``, ``discovery.inspect`` and ``discovery.report``; plus
+``discovery.analyze_dataset`` (``vector.tools.discovery_data``, dataset pattern discovery).
 
 The Discovery Engine (``vector.discovery``) is a pure library. This service stores projects
 (``discovery_project``, ``discovery_transition``), imports a linked research project's evidence,
@@ -67,6 +68,7 @@ from vector.memory.models import SourceRef, strictest
 from vector.persistence.models import DiscoveryProjectRow, DiscoveryTransitionRow
 from vector.persistence.ports import Store
 from vector.tools.base import Args, Handler, Out, Tool, ToolContext, define
+from vector.tools.discovery_data import dataset_tools
 from vector.tools.models import Limits, ToolError
 
 CAPABILITY = "discovery.analysis"
@@ -2075,4 +2077,4 @@ def discovery_tools() -> list[Tool]:
             documentation=desc + _DOC,
         )
         tools.append(Tool(d, a_model, o_model, handler, _scopes(tid), _sources, _health))
-    return [*tools, *reasoning_tools()]
+    return [*tools, *reasoning_tools(), *dataset_tools()]
