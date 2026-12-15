@@ -100,6 +100,15 @@ root_package = "vector"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
+name = "devexec only starts bounded processes: no Guardian, storage, tools, web layer or HTTP"
+type = "forbidden"
+source_modules = ["vector.devexec"]
+forbidden_modules = [
+    "vector.guardian", "vector.persistence", "vector.tools", "vector.api", "vector.cli",
+    "vector.core", "vector.agents", "fastapi", "uvicorn", "httpx", "socket",
+]
+
+[[tool.importlinter.contracts]]
 name = "Layered architecture (dependencies point down only)"
 type = "layers"
 layers = [
@@ -119,6 +128,7 @@ layers = [
     "vector.concepts",
     "vector.discovery",
     "vector.programming",
+    "vector.devexec",
     "vector.engineering",
     "vector.simulation",
     "vector.scientific",

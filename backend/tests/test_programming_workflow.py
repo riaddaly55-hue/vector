@@ -26,7 +26,6 @@ from vector.devexec.git import GitError, valid_branch, valid_path
 from vector.guardian.models import USER as OWNER
 from vector.programming import WORKFLOW_EXEC_TOOL_IDS, WORKFLOW_READ_TOOL_IDS, testing
 from vector.tools import ProgrammingService, ToolContext
-from vector.tools.programming_workflow import programming_workflow_tools
 
 CALC = "def total(items):\n    return sum(itemz)\n\n\ndef double(x):\n    return x * 2\n"
 TEST_CALC = (
@@ -70,7 +69,7 @@ def make_project(root: Path, files: dict[str, str] | None = None) -> Path:
 
 
 def wf_env(tmp: Path) -> tuple[Any, ProgrammingService]:
-    e = make_env(tmp, extra=programming_workflow_tools())
+    e = make_env(tmp)  # the workflow tools are built in (tools/__init__.py)
     svc = ProgrammingService(e.db)
     e.svc.base = ToolContext(workspace=e.svc.base.workspace, programming=svc)
     return e, svc
@@ -544,9 +543,6 @@ def test_command_allowlist() -> None:
 def test_workflow_api(client: Any, auth: dict[str, str], ctx: Any) -> None:
     import shutil
 
-    for t in programming_workflow_tools():  # the integrator adds these to builtin_tools()
-        if ctx.tools.registry.get(t.definition.id) is None:
-            ctx.tools.registry.register(t)
     root = ctx.settings.resolved_workspace_roots[0]
     repo = make_project(root / "wf_api")
     try:

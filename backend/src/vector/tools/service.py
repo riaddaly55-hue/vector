@@ -38,6 +38,7 @@ from vector.persistence.models import (
     ToolTaintRow,
 )
 from vector.persistence.ports import Store
+from vector.programming import WORKFLOW_EXEC_TOOL_IDS
 from vector.tools.base import Tool, ToolContext
 from vector.tools.models import TERMINAL, Provenance, ToolError, args_digest, canonical
 from vector.tools.registry import ToolRegistry
@@ -805,8 +806,9 @@ class ToolService:
                 "status": out.get("status"),
                 "confirmed": out.get("confirmed"),
                 "statement": out.get("statement"),
-                "executed": False,
-                "reproduced": False,
+                # only the approved workflow tools run a process (tests, git); static ones never do
+                "executed": rec.tool_id in WORKFLOW_EXEC_TOOL_IDS,
+                "reproduced": rec.tool_id in WORKFLOW_EXEC_TOOL_IDS,
             }
         if rec.tool_id.startswith("discovery.") and isinstance(out, dict):
             # discovery results: hypotheses are proposals and gaps are local, always

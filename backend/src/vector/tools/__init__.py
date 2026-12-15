@@ -14,6 +14,7 @@ from vector.tools.models import Provenance, ToolDefinition, ToolError
 from vector.tools.net import NetPolicy, WebClient
 from vector.tools.perception import PerceptionService, perception_tools
 from vector.tools.programming import ProgrammingService, programming_tools
+from vector.tools.programming_workflow import programming_workflow_tools
 from vector.tools.reality import RealityService, reality_tools
 from vector.tools.registry import RegistryError, ToolRegistry
 from vector.tools.scholarly import ScholarlyBackend, scholarly_tools
@@ -33,6 +34,7 @@ def builtin_tools() -> list[Tool]:
         *science_tools(),
         *engineering_tools(),
         *programming_tools(),
+        *programming_workflow_tools(),
         *discovery_tools(),
         *concept_tools(),
         *design_tools(),
@@ -76,6 +78,7 @@ __all__ = [
     "geometry_tools",
     "perception_tools",
     "programming_tools",
+    "programming_workflow_tools",
     "reality_tools",
     "science_tools",
     "web_tools",
