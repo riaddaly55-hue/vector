@@ -27,6 +27,7 @@ from vector.persistence.ports import Store
 from vector.scientific import OPERATIONS, ComputationRecord, ComputeEngine, ComputeError
 from vector.scientific.catalog import Operation
 from vector.scientific.verify import Verification
+from vector.simulation import DOMAIN_OPERATIONS, STRUCTURAL, THERMAL, domain_summary
 from vector.simulation import OPERATION as SIMULATE
 from vector.simulation import summary as simulation_summary
 from vector.tools.base import Args, Out, Tool, ToolContext, define
@@ -80,6 +81,8 @@ def _compact(value: Any, limit: int = 1500) -> str:
 def summary_text(rec: ComputationRecord) -> str:
     if rec.operation == SIMULATE:  # a bounded overview, not the trajectory arrays
         return simulation_summary.text(rec.model_dump(mode="json"))
+    if rec.operation in DOMAIN_OPERATIONS:  # structural / thermal: bounded, no fields
+        return domain_summary.text(rec.model_dump(mode="json"))
     v = rec.verification
     parts = [
         f"{rec.operation} ({rec.status}); computation {rec.id}",
@@ -275,6 +278,13 @@ NOTES = {
     SIMULATE: "Declarative ODE initial-value simulation (solve_ivp, allowlisted solvers); checked "
     "by a refinement run at tighter tolerances, invariants and optional analytical solutions. "
     "A simulation cannot establish that its assumptions represent reality.",
+    STRUCTURAL: "Linear-elastic 2D frame/truss (direct stiffness method, pure Python, SI units); "
+    "checked by the solve residual, global equilibrium and, for textbook cases, closed-form "
+    "deflections and moments. A simulation cannot establish that its model represents reality.",
+    THERMAL: "1D/2D steady or transient heat conduction (finite volume, pure Python, SI units); "
+    "checked by the residual, the energy balance, closed-form solutions where the case is "
+    "classical and a grid or time-step refinement. A simulation cannot establish that its "
+    "model represents reality.",
 }
 
 
