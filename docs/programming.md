@@ -337,3 +337,10 @@ reference Chromebook.
 - Mechanical corrections are offered only when exact; other fixes need explicit edits.
 - Secret detection is pattern-based and can miss secrets or flag benign values.
 - No Git integration, code generation or automatic repair.
+
+## Running tests and git (workflow)
+
+Running the project's tests, git operations and the approved patch -> tests -> commit -> rollback
+workflow are described in [programming-workflow.md](programming-workflow.md). The static tools
+above still execute nothing; the workflow tools run processes only after the owner approves
+each call.

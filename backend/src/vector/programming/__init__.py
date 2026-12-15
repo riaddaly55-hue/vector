@@ -28,6 +28,21 @@ VERIFY = "programming.verify"
 APPLY_PATCH = "programming.apply_patch"
 TOOL_IDS = (INSPECT_PROJECT, ANALYZE_CODE, DIAGNOSE, PROPOSE_PATCH, VALIDATE_PATCH, VERIFY)
 
+# Development workflow (programming.dev.tests / .git / .verify / .plan): tools that run the
+# project's tests and git in the workspace. See docs/programming-workflow.md.
+RUN_TESTS = "programming.run_tests"
+GIT_STATUS = "programming.git_status"
+GIT_DIFF = "programming.git_diff"
+GIT_LOG = "programming.git_log"
+GIT_BRANCH = "programming.git_branch"
+GIT_COMMIT = "programming.git_commit"
+WORKFLOW_PLAN = "programming.workflow_plan"
+WORKFLOW_EXECUTE = "programming.workflow_execute"
+WORKFLOW_ROLLBACK = "programming.workflow_rollback"
+WORKFLOW_READ_TOOL_IDS = (GIT_STATUS, GIT_DIFF, GIT_LOG, WORKFLOW_PLAN)
+WORKFLOW_EXEC_TOOL_IDS = (RUN_TESTS, GIT_BRANCH, GIT_COMMIT, WORKFLOW_EXECUTE, WORKFLOW_ROLLBACK)
+WORKFLOW_TOOL_IDS = WORKFLOW_READ_TOOL_IDS + WORKFLOW_EXEC_TOOL_IDS
+
 NOT_EXECUTED = (
     "No code was executed: results come from static parsing and rules. A passing syntax or "
     "static check does not prove that the program is correct."
@@ -41,11 +56,23 @@ __all__ = [
     "ANALYZE_CODE",
     "APPLY_PATCH",
     "DIAGNOSE",
+    "GIT_BRANCH",
+    "GIT_COMMIT",
+    "GIT_DIFF",
+    "GIT_LOG",
+    "GIT_STATUS",
     "INSPECT_PROJECT",
     "NOT_EXECUTED",
     "NOT_REPRODUCED",
     "PROPOSE_PATCH",
+    "RUN_TESTS",
     "TOOL_IDS",
     "VALIDATE_PATCH",
     "VERIFY",
+    "WORKFLOW_EXECUTE",
+    "WORKFLOW_EXEC_TOOL_IDS",
+    "WORKFLOW_PLAN",
+    "WORKFLOW_READ_TOOL_IDS",
+    "WORKFLOW_ROLLBACK",
+    "WORKFLOW_TOOL_IDS",
 ]

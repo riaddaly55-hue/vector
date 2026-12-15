@@ -695,7 +695,7 @@ def test_programming_api(client: Any, auth: dict[str, str], ctx: Any) -> None:
     try:
         assert client.get("/api/v1/programming/capabilities").status_code == 401
         caps = client.get("/api/v1/programming/capabilities", headers=auth).json()
-        assert caps["executes_code"] is False
+        assert caps["static_tools_execute_code"] is False and caps["execution_requires_approval"]
         pre = client.post("/api/v1/programming/interpret", json={"text": TRACE}, headers=auth)
         assert pre.json()["proposals"][0]["tool_id"] == "programming.diagnose"
         made = client.post("/api/v1/programming/projects", json={"path": "shop_api"}, headers=auth)

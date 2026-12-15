@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from vector.programming import NOT_EXECUTED, NOT_REPRODUCED
+from vector.programming.workflow import summary as workflow_summary
 
 MAX = 60_000
 
@@ -50,6 +51,20 @@ def text(kind: str, rec: dict[str, Any]) -> str:
             f"{', '.join(t['path'] for t in rec['target_files'])}; "
             f"+{rec['lines']['added']}/-{rec['lines']['removed']}"
             f" lines; syntax {'ok' if rec['validation']['syntax_ok'] else 'FAILED'}. Not applied."
+        )[:3000]
+    if kind == "test_run":
+        c = rec["result"]["counts"]
+        return (
+            f"Tests executed ({rec['command_text']}): {rec['result']['outcome']}; "
+            f"{c['passed']} passed, {c['failed']} failed, {c['errors']} errors, "
+            f"{c['skipped']} skipped; run {rec['execution']['status']}, exit "
+            f"{rec['execution']['exit_code']}, network {rec['network']}. {rec['statement']}"
+        )[:3000]
+    if kind == "workflow":
+        return workflow_summary({**rec, "status": rec.get("status", "")})[:3000]
+    if kind == "git_commit":
+        return (
+            f"Commit {rec['commit']} on {rec['branch']}: {', '.join(rec['files'])} (not pushed)."
         )[:3000]
     if kind == "verification":
         return (
@@ -230,6 +245,22 @@ def markdown(kind: str, rec: dict[str, Any]) -> str:
             rec["diff"][:30_000],
             "```",
         ]
+    elif kind in ("test_run", "workflow", "git_commit"):
+        title = {"test_run": "Test run", "workflow": "Development workflow", "git_commit": "Commit"}
+        out += [f"# {title[kind]}", "", "```text", text(kind, rec), "```"]
+        if kind == "test_run":
+            out += ["", "## Failures", ""]
+            out += [
+                f"- {f['id']} at {f.get('path')}:{f.get('line')}: {f.get('error_type')} "
+                f"{f.get('message', '')}"
+                for f in rec["result"]["failures"]
+            ] or ["- none"]
+            out += ["", "## Output (tail)", "", "```text", rec["output"][-20_000:], "```"]
+        if kind == "workflow" and rec.get("comparison"):
+            cmp_ = rec["comparison"]
+            out += ["", "## Comparison", "", f"- basis: {cmp_['basis']}"]
+            for key in ("fixed", "broken", "still_failing", "new_failing"):
+                out.append(f"- {key.replace('_', ' ')}: {', '.join(cmp_[key]) or 'none'}")
     elif kind == "verification":
         out += [
             f"# Verification: {rec['status']}",
