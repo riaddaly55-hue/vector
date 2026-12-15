@@ -222,7 +222,8 @@ describe("integrated preview", () => {
   it("runs a cantilever through the structural solver and shows PL³/3EI beside it", async () => {
     api.simulateDomain.mockResolvedValue({
       execution: { id: "exe-s", status: "completed", approval_id: null, error: null },
-      simulation: { simulation_id: "sim-1", verification_status: "numerically_verified", summary: {} },
+      // the real response shape: the solver reports the displacement magnitude under max.displacement
+      simulation: { simulation_id: "sim-1", verification_status: "numerically_verified", max: { displacement: { node: "n4", value: 0.00166666666667 } } },
     });
     ui();
     fireEvent.click(await screen.findByTestId("pv-beam-run"));
@@ -231,6 +232,18 @@ describe("integrated preview", () => {
     await waitFor(() => expect(within(card).getByTestId("pv-row-verification").textContent).toBe("numerically_verified"));
     // −1000·8 / (3·200e9·8e-6)
     expect(within(card).getByText(/PL³\/3EI/)).toBeTruthy();
+    expect(within(card).getByTestId("pv-row-check").textContent).toBe("agrees");
+  });
+
+  it("marks a plane-wall mean temperature that is off the closed form as differing", async () => {
+    api.simulateDomain.mockResolvedValue({
+      execution: { id: "exe-t", status: "completed", approval_id: null, error: null },
+      simulation: { simulation_id: "sim-2", verification_status: "numerically_verified", summary: { mean: 351, min: 300, max: 400 } },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-wall-run"));
+    const card = screen.getByTestId("pv-card-simdomains");
+    await waitFor(() => expect(within(card).getByTestId("pv-row-check").textContent).toBe("differs"));
   });
 
   it("builds the plate mesh and shows the 32-gon and circle references beside the backend volume", async () => {

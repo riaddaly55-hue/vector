@@ -153,7 +153,7 @@ export const DOMAINS: Domain[] = [
     id: "datasets",
     title: "pv.d.datasets",
     available: "pv.a.datasets",
-    caps: ["discovery.flow.patterns", "scicomp.ops.data"],
+    caps: ["discovery.engine", "scicomp.engine"],
     status: async () => {
       const d = await previewApi.discoveryCapabilities();
       const tools = (d.data_tools as string[] | undefined) ?? [];
@@ -214,7 +214,7 @@ export const DOMAINS: Domain[] = [
     id: "simdomains",
     title: "pv.d.simdomains",
     available: "pv.a.simdomains",
-    caps: ["sim.domains.structural", "sim.domains.thermal"],
+    caps: ["simulation.engine"],
     status: async () => {
       const [s, runs] = await Promise.all([previewApi.scienceStatus(), previewApi.simulationDomains()]);
       const st = s.operations?.["science.simulate_structural"]?.available;
@@ -318,7 +318,7 @@ export const DOMAINS: Domain[] = [
     id: "smarthome",
     title: "pv.d.smarthome",
     available: "pv.a.smarthome",
-    caps: ["smarthome.devices.model", "smarthome.devices.control", "guardian.policy.smarthome"],
+    caps: ["smarthome.control", "guardian.policy", "guardian.approvals"],
     status: async () => {
       const h = await previewApi.home();
       return {

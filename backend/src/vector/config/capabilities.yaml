@@ -271,9 +271,13 @@ capabilities:
   notes: Implementation started (Day 14, docs/simulation.md). Implemented and tested in CI -
     declarative ODE initial-value problems solved with SciPy in the resource-limited
     computation worker, tolerance-refinement and analytical verification, Guardian-gated
-    science.simulate_ode tool, persistence, research section. Deferred - PDE/FEM/CFD, parameter
-    sweeps, Monte Carlo, events, cross-domain coupling (SIM-05), virtual experimentation at scale.
-    Not measured on the reference device.
+    science.simulate_ode tool, persistence, research section. Integrated Preview wave 1
+    (docs/simulation-domains.md) - 2D frame/truss structural analysis (direct stiffness, Euler-
+    Bernoulli beams) and 1D/2D heat conduction (finite volume), each checked against closed-form
+    solutions where one exists, as Guardian-gated science.simulate_structural and
+    science.simulate_thermal tools. Deferred - 3D FEA, CFD, parameter sweeps, Monte Carlo,
+    events, cross-domain coupling (SIM-05), virtual experimentation at scale. Not measured on the
+    reference device.
 - id: simulation.earth_twin
   name: Earth digital twin (federated, T1-T5)
   phase: 10
@@ -302,9 +306,12 @@ capabilities:
     the level recorded per file, rule-based findings, traceback/compiler/linter diagnosis with
     hypotheses ranked by evidence (confirmed_static or suspected; never reproduced), patch
     proposals bound to content hashes with stale/concurrent detection, static verification
-    reports, Guardian-checked tools, agent, memory and research integration. Deferred - running
-    tests, type checkers or linters (needs an isolated, authorized worker), semantic type
-    analysis, other languages, automatic repair. Not measured on the reference device.
+    reports, Guardian-checked tools, agent, memory and research integration. Integrated Preview
+    wave 1 (docs/programming-workflow.md) - allowlisted test commands run as bounded processes
+    (fixed argv, no shell, allowlisted environment, timeouts) with R3 approval for every run,
+    patches applied on a local work branch with commit and rollback, user-only. Deferred - an
+    OS-level sandbox (container/seccomp), type checkers and linters as runners, pushing, semantic
+    type analysis, other languages, automatic repair. Not measured on the reference device.
 - id: discovery.engine
   name: Discovery engine
   phase: 13
@@ -327,7 +334,10 @@ capabilities:
     optional model-proposed hypotheses through the Model Router that are validated, labelled
     and never promoted (tested with mock providers only). Deferred - automated literature
     review, cross-project knowledge graph, experiment execution, general language
-    understanding. Not measured on the reference device.
+    understanding. Integrated Preview wave 1 - dataset pattern discovery on user CSV/JSON
+    (discovery.analyze_dataset) - pairwise associations with permutation tests, Benjamini-
+    Hochberg FDR and hold-out replication; surviving patterns become proposed, untested
+    hypotheses, never findings. Not measured on the reference device.
 - id: concepts.engine
   name: Concept-to-Reality engine
   phase: 12
@@ -391,9 +401,12 @@ capabilities:
     separately and never as collisions); a deterministic, bounded glTF 2.0 visualisation export
     with stable ids and provenance; stale detection against the source design with explicit
     synchronisation only; an independent volume cross-check through science.evaluate_model;
-    user-only dimension values. Deferred - a CAD kernel (B-rep, booleans, fillets, STEP or IGES
-    exchange, tolerances, drawings), exact interference for curved non-convex shapes, mass
-    properties beyond volume. Not measured on the reference device.
+    user-only dimension values. Integrated Preview wave 1 (docs/cad-csg.md) - mesh solids,
+    polygon profiles with extrude and revolve, CSG union, difference and intersection with
+    watertightness and genus checks, mass properties, STL import/export and a plate-with-holes
+    builder from requirements (exports are create-only in the workspace). Deferred - a B-rep CAD
+    kernel (fillets, chamfers, STEP or IGES exchange, tolerances, drawings), exact interference
+    for curved non-convex shapes. Not measured on the reference device.
 - id: reality.engine
   name: Reality Engine (parametric modelling, assemblies, kinematics, 3D workspace)
   phase: 12
@@ -843,3 +856,24 @@ capabilities:
     secrets or CI security jobs (CODEOWNERS); evaluation data stays local.
   notes: Evaluates outcomes, finds weaknesses, recommends improvements through controlled updates (extends
     evolution.engine).
+- id: smarthome.control
+  name: Smart-home device control (simulator and Home Assistant adapter)
+  phase: 14
+  maturity: M2
+  depends_on:
+  - guardian.policy
+  - guardian.approvals
+  - tools.registry
+  feasibility: high
+  complexity: medium
+  priority: P2
+  hardware: None for the built-in simulator; a Home Assistant instance on the local network for real
+    devices (not validated).
+  security: 'home.read R0, home.control R1, locks/doors/appliances (home.control_sensitive) and automation
+    runs (home.automation) R4; every command goes through the tool service and Guardian, state is
+    verified after the command, nothing runs unattended (no scheduler).'
+  notes: 'Integrated Preview wave 1 (docs/smart-home.md). Rooms, devices, states and health, Guardian-
+    gated commands with read-back verification and automation rules that run only on request, all
+    exercised against a built-in virtual home that labels every result SIMULATED. A Home Assistant
+    adapter exists but has not been validated against a real bridge or device; no discovery,
+    Matter, Thread or Zigbee.'

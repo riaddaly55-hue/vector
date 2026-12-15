@@ -572,6 +572,42 @@ describe("HUD conversation", () => {
     await waitFor(() => expect(screen.getByTestId("core-state-label")).toHaveTextContent("Ready and waiting"));
   });
 
+  it("labels a Core-selected engine result as rules, not a model answer, live and stored", async () => {
+    const db = emptyDb();
+    backend(db);
+    renderApp();
+    const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
+    await waitFor(() => expect(input).toBeEnabled());
+    act(() => chatSock().ready());
+    fireEvent.change(input, { target: { value: "solve x^2 - 5x + 6 = 0" } });
+    fireEvent.submit(input.closest("form")!);
+    const dialog = await screen.findByRole("dialog", { name: "Conversation" });
+    const id = String(chatSock().frames("chat.send")[0]!.request_id);
+    const ref = { request_id: id, task_id: `t-${id}`, conversation_id: "c11" };
+    act(() => {
+      chatSock().push({ type: "task.state", state: "received", ...ref });
+      chatSock().push({ type: "engine.intent", engine: "Scientific (sympy)", tool_id: "math.solve", ...ref });
+      chatSock().push({ type: "task.state", state: "executing", ...ref });
+      chatSock().push({ type: "chat.delta", text: "x = 2; x = 3", ...ref });
+    });
+    await waitFor(() => expect(within(dialog).getByTestId("live-answer")).toHaveTextContent(/Engine result · selected by rules, no model · Scientific \(sympy\)/));
+    expect(within(dialog).queryByText(/^Model answer/)).toBeNull();
+    db.conversations = [conv("c11", "solve x^2 - 5x + 6 = 0", 2)];
+    db.messages.c11 = [
+      msg("c11", 1, "user", "solve x^2 - 5x + 6 = 0", { request_id: id }),
+      msg("c11", 2, "assistant", "x = 2; x = 3", { request_id: id, kind: "engine.result", status: "completed", generated_by: "rules" }),
+    ];
+    const passed = verification as unknown as VerificationResult;
+    db.tasks.c11 = [task("c11", id, "completed", { result_message_id: "c11-m2", verification: passed })];
+    act(() => {
+      chatSock().push({ type: "task.state", state: "completed", ...ref });
+      chatSock().push({ type: "chat.complete", state: "completed", verification: passed, ...ref });
+    });
+    await waitFor(() => expect(dialog.querySelector("[data-live]")).toBeNull());
+    expect(within(dialog).getByText(/Engine result · selected by rules, no model/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/^Model answer/)).toBeNull();
+  });
+
   it("follows a planning lifecycle and labels a stored model plan as validated and not executed", async () => {
     const db = emptyDb();
     backend(db);

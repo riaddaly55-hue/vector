@@ -46,6 +46,8 @@ export interface LiveRequest {
   provider?: string | null;
   model?: string | null;
   fallback?: boolean;
+  /** Set by `engine.intent`: the answer is an engine's result selected by rules, not a model's text. */
+  engine?: string;
   understanding?: Understanding;
   verification?: VerificationResult;
   error?: TaskError | null;
@@ -492,6 +494,9 @@ export class ChatStore {
       }
       case "task.understanding":
         this.patchLive(id, { understanding: ev.understanding });
+        return;
+      case "engine.intent":
+        this.patchLive(id, { engine: typeof ev.engine === "string" ? ev.engine : "engine" });
         return;
       case "task.route":
         this.patchLive(id, { provider: ev.provider, model: ev.model, fallback: ev.fallback });

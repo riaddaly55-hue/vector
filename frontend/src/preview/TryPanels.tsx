@@ -616,6 +616,11 @@ export function StructuralThermalTry({ onOpen }: TryProps) {
   const wall = useRun();
   const pv = Number(p);
   const valid = Number.isFinite(pv) && pv > 0 && pv <= 1e6;
+  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const agreement = (computed: number | null, reference: number): Row[] =>
+    computed === null
+      ? []
+      : [["check", Math.abs(computed - reference) <= 1e-6 * Math.max(1e-12, Math.abs(reference)) ? t("pv.agrees") : t("pv.differs")]];
   const rowsOf = (d: { execution: ExecutionRef; simulation: Json | null }, extra: Row[]): Shown => ({
     raw: d,
     execution: d.execution,
@@ -632,13 +637,29 @@ export function StructuralThermalTry({ onOpen }: TryProps) {
     const reference = -(pv * BEAM.L ** 3) / (3 * BEAM.E * BEAM.I);
     return beam.run(
       () => previewApi.simulateDomain("structural", cantileverSpec(pv)),
-      (d) => rowsOf(d, [[`${t("pv.reference")} −PL³/3EI (m)`, reference], ["summary", pick(d.simulation, "summary")]]),
+      (d) => {
+        // the solver reports the largest displacement magnitude; the closed form is signed (downwards)
+        const computed = num(pick(pick(pick(d.simulation, "max"), "displacement"), "value"));
+        return rowsOf(d, [
+          ["max |deflection| (m)", computed ?? "—"],
+          [`${t("pv.reference")} −PL³/3EI (m)`, reference],
+          ...agreement(computed, Math.abs(reference)),
+        ]);
+      },
     );
   };
   const runWall = () =>
     wall.run(
       () => previewApi.simulateDomain("thermal", WALL_SPEC),
-      (d) => rowsOf(d, [[`${t("pv.reference")} T(L/2) (K)`, 350], ["summary", pick(d.simulation, "summary")]]),
+      (d) => {
+        // a linear steady profile between 400 K and 300 K has mean (400 + 300) / 2
+        const computed = num(pick(pick(d.simulation, "summary"), "mean"));
+        return rowsOf(d, [
+          ["mean T (K)", computed ?? "—"],
+          [`${t("pv.reference")} (400 + 300) / 2 (K)`, 350],
+          ...agreement(computed, 350),
+        ]);
+      },
     );
   return (
     <>

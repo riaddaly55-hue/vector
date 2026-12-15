@@ -98,7 +98,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
   return (
     <li className="vx-chat-msg" data-role="assistant" data-status={status}>
       <span className="vx-chat-who">
-        {t(meta.kind === "analysis" ? "chat.analysis" : meta.kind === "plan" ? "chat.plan" : "chat.model")}
+        {t(meta.kind === "analysis" ? "chat.analysis" : meta.kind === "plan" ? "chat.plan" : meta.kind === "engine.result" ? "chat.engine" : "chat.model")}
         {meta.provider ? ` · ${String(meta.provider)}/${String(meta.model)}` : ""}
         {status !== "completed" && <span className="vx-tag" data-status={status}>{k(`status.${status}`, "status.incomplete")}</span>}
       </span>
@@ -123,7 +123,8 @@ function Live({ l }: { l: LiveRequest }) {
       {l.text && (
         <li className="vx-chat-msg" data-role="assistant" data-live="true" data-testid="live-answer" aria-busy={!l.outcome}>
           <span className="vx-chat-who">
-            {t("chat.model")}
+            {t(l.engine ? "chat.engine" : "chat.model")}
+            {l.engine ? ` · ${l.engine}` : ""}
             {l.provider ? ` · ${l.provider}/${l.model}` : ""}
             {l.fallback ? ` · ${t("chat.fallback")}` : ""}
           </span>

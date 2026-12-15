@@ -373,7 +373,7 @@ async def _plate(a: PlateArgs, ctx: ToolContext) -> Out:
             )
         p = rep["properties"]
         text = (
-            f"Plate {a.requirements.name}: {rep['verdict']}; volume "
+            f"Plate '{a.requirements.name}': {rep['verdict']}; volume "
             f"{p['display']['volume']:.9g} {a.requirements.unit}³, "
             f"{p['validation']['triangles']} triangles, genus {p['validation']['genus']}; "
             f"{len(files)} file(s) written. {cad.NOT_MANUFACTURING}"
