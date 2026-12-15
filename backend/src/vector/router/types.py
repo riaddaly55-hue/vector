@@ -70,6 +70,9 @@ class RouteRequest(_Frozen):
     prefer_local: bool = False
     # Non-public data never moves to a *different* provider on fallback unless this is set.
     allow_cross_provider_fallback: bool = False
+    # Ask models that can switch hidden reasoning off (``thinking_switch``) to answer directly.
+    # None keeps each model's default; never a selection criterion.
+    thinking: bool | None = None
 
     @property
     def role(self) -> Role:

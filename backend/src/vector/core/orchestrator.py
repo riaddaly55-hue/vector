@@ -97,6 +97,13 @@ REQUEST_ID = r"^[A-Za-z0-9_-]{8,64}$"
 Mode = Literal["auto", "chat", "reason", "plan"]
 
 
+def chat_thinking(complexity: str, accuracy: str) -> bool | None:
+    """Hidden reasoning for a chat answer: off for ordinary questions (on a CPU it was most of
+    the latency and none of the visible answer), the model's default when the request is
+    complex or asks for high accuracy. Only models declaring ``thinking_switch`` see it."""
+    return None if complexity == "high" or accuracy == "high" else False
+
+
 def reasoning_refs(reasoning: Any) -> dict[str, str] | None:
     """Provenance of a Reasoning Engine result: the record id (full analysis, stages and
     verification), its strategy and the routing decision of the model call."""
@@ -459,6 +466,7 @@ class CoreEngine:
                 privacy=privacy,
                 input_tokens=required,
                 max_output_tokens=max_out,
+                thinking=chat_thinking(u.complexity, u.constraints.accuracy),
             )
             preview = self.router.evaluate(route)
             if preview.selected is None:

@@ -41,6 +41,10 @@ class GenerationRequest(_Frozen):
     # Ask for reproducible decoding (temperature 0 and a fixed seed where the provider accepts
     # one). Used for plans, which must be repeatable; free text keeps the provider defaults.
     deterministic: bool = False
+    # Hidden reasoning ("thinking") for models that can switch it per request. None keeps the
+    # model's default. The router sets it only for models whose catalog entry declares
+    # ``thinking_switch``, so servers that do not know the option never receive it.
+    thinking: bool | None = None
 
 
 class TokenUsage(_Frozen):
@@ -106,6 +110,9 @@ class ModelInfo(_Frozen):
     details: dict[str, str] = Field(default_factory=dict)
     pricing: Pricing | None = None
     capabilities: tuple[CapabilityClaim, ...] = ()
+    # The model's hidden reasoning can be turned on/off per request (e.g. Qwen3 through the
+    # chat template's ``enable_thinking``, or Ollama's ``think``). Declared by the owner.
+    thinking_switch: bool = False
 
     @field_validator("capabilities")
     @classmethod

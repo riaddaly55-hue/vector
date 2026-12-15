@@ -45,3 +45,44 @@ Answers, verbatim:
   prompt. The per-call model approvals apply to agent and planning model calls (ADR-0028).
 - **Not measured:** target hardware (Chromebook), Ollama with a live model, any hosted provider
   (not authorized; none is paid for).
+
+## Fixed bilingual evaluation, hidden reasoning off vs. on (2026-12-15)
+
+Same machine, model and server as above (`llama-server ... -c 16384 -np 1 --jinja -t 4`). Eight
+fixed questions (4 English, 4 Arabic) in `scripts/e2e/core_chat_live.py --set eval`, each with
+automatic checks: the expected fact appears, Arabic questions are answered mainly in Arabic
+script (≥ 80 % of letters) and English ones in Latin script, and "one sentence / two sentences"
+questions get at least three words. These are keyword checks; every answer was also read.
+
+- **Off:** gateway started with `--thinking-switch`, so the catalog entry declares
+  `thinking_switch: true` and Core chat sends `chat_template_kwargs.enable_thinking=false`. The
+  routing records show `"thinking": false` on each attempt.
+- **On:** the same entry without the switch; the model's default (hidden reasoning) applies.
+  No `thinking` field is sent or recorded.
+
+| | Passed every check | Median time | Max | Total (8) | Output tokens |
+|---|---|---|---|---|---|
+| Hidden reasoning off | 7/8 | 3.7 s | 11.3 s | 33.4 s | 3–102 |
+| Hidden reasoning on (default) | 7/8 | 25.0 s | 40.9 s | 215.1 s | 138–373 |
+
+Failed checks:
+- Off: "ما هي عاصمة فرنسا؟ أجب بجملة واحدة." answered "باريس." (one word, not the requested
+  sentence).
+- On: "كم يساوي 12 ضرب 12؟" answered "12 × 12 = 144" (correct, but no Arabic words).
+
+Factual problems found by reading the answers (the keyword checks passed them):
+- Off, Arabic ocean question: correct conclusion (المحيط الهادئ), but it opens with an invented
+  lake ("بحيرة تيتيكسي (Titticut) في جنوب فنزويلا") and claims the ocean "contains more than 160
+  countries".
+- On, Arabic DNA question: says DNA "تُورث الأحماض الدهنية" (inherits fatty acids), which is wrong;
+  the ocean answer opens with the meaningless "الأقمار العظمى".
+- The English answers in both runs were correct on these questions (Tokyo, 51, Mercury, DNS →
+  IP addresses). The earlier DNS registration error did not recur here.
+
+Conclusion: turning hidden reasoning off for ordinary chat cut the median answer time about
+6.7× on this CPU with the same pass count, so it is now the Core chat default for models that
+declare the switch. **Arabic factual quality of the 4B model remains unreliable either way**
+(1 fabrication with reasoning off, 2 errors with it on, out of 4 Arabic answers each), and the
+model does not reliably follow "answer in one sentence" in Arabic. This is a model limit, not
+fixed by this change; it is still an open gap. A larger local model, or an authorized hosted
+model, is the next lever; neither is available here without the owner's decision.

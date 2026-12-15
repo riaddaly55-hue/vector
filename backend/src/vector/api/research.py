@@ -46,10 +46,13 @@ class CreateBody(_Body):
     project_id: str | None = Field(default=None, max_length=64)
     privacy: Literal["public", "personal", "confidential"] = "personal"
     options: Options = Field(default_factory=Options)
+    # Return the running run at once instead of waiting; poll GET /research/runs/{id}.
+    background: bool = False
 
 
 class ContinueBody(_Body):
     options: Options = Field(default_factory=Options)
+    background: bool = False
 
 
 class UploadBody(_Body):
@@ -122,6 +125,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
                 project_id=body.project_id,
                 privacy=body.privacy,
                 options=body.options.model_dump(),
+                background=body.background,
             )
         except ResearchError as exc:
             raise fail(c, "research.create", exc) from exc
@@ -190,7 +194,12 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     async def continue_(c: Ctx, research_id: str, body: ContinueBody) -> dict[str, Any]:
         require_enabled(c)
         try:
-            out = await eng(c).run(research_id, actor=ACTOR, options=body.options.model_dump())
+            out = await eng(c).run(
+                research_id,
+                actor=ACTOR,
+                options=body.options.model_dump(),
+                background=body.background,
+            )
         except ResearchError as exc:
             raise fail(c, "research.continue", exc, research_id=research_id) from exc
         c.guardian.audit.append(

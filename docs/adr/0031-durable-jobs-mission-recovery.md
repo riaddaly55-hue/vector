@@ -61,7 +61,11 @@ owner could not continue the mission.
   interrupted job and mission, and a resume runs as a new job.
 - Limits:
   - single host;
-  - research runs, simulations and memory indexing do not use the queue yet;
+  - research runs use the queue since 2026-12-15 (`research.run`, one per research, optional
+    background mode; see research.md). Simulations do not: each is a sandboxed tool execution
+    capped at 120 s wall clock (15 s default) inside the scientific worker's own bounded queue,
+    and tool executions already recover after a restart, so a job adds no protection yet.
+    Memory index sync still runs in a start-up thread;
   - the `Worker` polling loop exists and is tested, but no handler is registered in the
     gateway yet;
   - no Celery or Redis adapter;

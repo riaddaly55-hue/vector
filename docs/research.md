@@ -341,6 +341,22 @@ the limitations state that engineering analyses are not evidence.
 are transactional; runs left `running` by a stopped process become `interrupted` at
 start-up and can be continued.
 
+### Durable runs (2026-12-15, ADR-0031)
+- In the gateway every run is a `research.run` job (`run.summary.job_id`) with dedup key
+  `research:{id}`: one run per research across processes (a second start gets 409), its lease is
+  renewed while it works, and its outcome is recorded on the job.
+- `background: true` on `POST /research` or `/continue` returns the new `running` run at once;
+  poll `GET /research/runs/{run_id}`. A long run is no longer tied to one HTTP request.
+- Shutdown stops background runs and records them `interrupted` (job `failed`, code
+  `cancelled`). A crash leaves the job to the next start-up, which marks it `interrupted`, and
+  the run is marked `interrupted` too. Nothing restarts on its own: the owner continues the
+  research, because a run may wait on network approvals the owner gives.
+- A continuation reuses the specification of the first run that recorded one; a run cut off
+  before it understood the question has none, so the next run understands it afresh.
+- Tests: `test_research_runs_are_durable_jobs_one_per_research`,
+  `test_background_run_returns_at_once_and_records_its_outcome`,
+  `test_stopping_the_gateway_interrupts_background_runs_honestly`.
+
 ## API (`/api/v1/research`, token required)
 
 | Method | Path | Purpose |
@@ -348,7 +364,7 @@ start-up and can be continued.
 | GET | `/research` | list (optionally by project), `enabled` |
 | POST | `/research` | start: `question`, `project_id`, `privacy`, `options {max_sources, mode, agents}` |
 | GET | `/research/{id}` | research, runs, sources, citations, pending approvals |
-| POST | `/research/{id}/continue` | new run with the same specification |
+| POST | `/research/{id}/continue` | new run with the same specification (`background: true` returns at once) |
 | POST | `/research/{id}/documents` | upload (`filename`, `content_base64`, ≤ 10 MiB) |
 | POST | `/research/{id}/approvals` | approve/deny pending executions (Guardian resolve as the user, then the tool pipeline) |
 | GET | `/research/runs/{run_id}` | stages, evidence, claims, contradictions, hypotheses, report |

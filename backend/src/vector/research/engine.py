@@ -17,6 +17,8 @@ acquire -> extract -> classify -> agents -> interpret -> compare -> contradictio
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import re
 import uuid
 from collections.abc import Callable
@@ -24,6 +26,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from vector.jobs import JobQueue, hold
 from vector.kernel import content
 from vector.memory.models import SourceRef
 from vector.persistence.models import (
@@ -104,6 +107,11 @@ class ResearchEngine:
         self.router = router
         self.providers = providers if providers is not None else default_providers()
         self._clock = clock
+        # Durable job ledger (ADR-0031). When set, every run is a ``research.run`` job: one run
+        # per research across processes, its lease renewed while it works, and its outcome or
+        # interruption recorded. Unset in library use and most tests.
+        self.jobs: JobQueue | None = None
+        self._tasks: set[asyncio.Task[Any]] = set()
 
     # ---- public API ---------------------------------------------------------------------
 
@@ -115,6 +123,7 @@ class ResearchEngine:
         project_id: str | None = None,
         privacy: str = "personal",
         options: dict[str, Any] | None = None,
+        background: bool = False,
     ) -> dict[str, Any]:
         self._user(actor)
         if not text.strip():
@@ -145,12 +154,20 @@ class ResearchEngine:
             uow.research.insert_research(row)
         if content.has_untrusted(text) and self.tools is not None:
             self.tools.mark_untrusted(f"request:{row.id}", "question", "user_quoted")
-        return await self.run(row.id, actor=actor, options=options)
+        return await self.run(row.id, actor=actor, options=options, background=background)
 
     async def run(
-        self, research_id: str, *, actor: str, options: dict[str, Any] | None = None
+        self,
+        research_id: str,
+        *,
+        actor: str,
+        options: dict[str, Any] | None = None,
+        background: bool = False,
     ) -> dict[str, Any]:
-        """Start a run (the first one, or a continuation with the same specification)."""
+        """Start a run (the first one, or a continuation with the same specification).
+
+        ``background``: return the new ``running`` run at once and let it work on; its progress
+        and outcome are read with ``get_run``. Otherwise wait for it to finish."""
         self._user(actor)
         with self.store.read() as uow:
             research = uow.research.get_research(research_id)
@@ -184,26 +201,83 @@ class ResearchEngine:
             created_at=now,
             updated_at=now,
         )
-        with self.store.transaction() as uow:
-            uow.research.insert_research_run(run)
+        job = None
+        if self.jobs is not None:
+            row, created = self.jobs.enqueue(
+                "research.run",
+                {"research_id": research_id, "run_id": run.id},
+                dedup_key=f"research:{research_id}",
+            )
+            if not created:  # another process is running this research
+                raise ResearchError("invalid_state", "a run of this research is in progress", 409)
+            job = self.jobs.claim_id(row.id)
+            run.summary["job_id"] = job.id
         try:
-            await self._execute(research, run, runs[0].spec if runs else None, opts)
-        except Exception as exc:
             with self.store.transaction() as uow:
-                cur = uow.research.get_research_run(run.id)
-                if cur is not None:
-                    uow.research.update_research_run(
-                        cur.model_copy(
-                            update={
-                                "status": "failed",
-                                "error": {"code": type(exc).__name__, "message": str(exc)[:500]},
-                                "finished_at": self._clock(),
-                                "updated_at": self._clock(),
-                            }
-                        )
-                    )
+                uow.research.insert_research_run(run)
+        except Exception:
+            if job is not None and self.jobs is not None:
+                self.jobs.fail(job.id, {"code": "not_started"}, retryable=False)
             raise
+        # the specification of the first run that recorded one (a run cut off before it understood
+        # the question has none; the continuation then understands it afresh)
+        prior = next((r.spec for r in runs if r.spec), None)
+        work = self._work(research, run, prior, opts)
+        if job is not None and self.jobs is not None:
+            work = hold(self.jobs, job, work)
+        if background:
+            task = asyncio.get_running_loop().create_task(work)
+            self._tasks.add(task)
+            task.add_done_callback(self._settled)
+            return self.get_run(run.id)
+        await work
         return self.get_run(run.id)
+
+    def _settled(self, task: asyncio.Task[Any]) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled():
+            task.exception()  # already recorded on the run and the job; mark it retrieved
+
+    async def drain(self) -> None:
+        """Stop background runs (shutdown): each is recorded as interrupted."""
+        tasks = list(self._tasks)
+        for t in tasks:
+            t.cancel()
+        for t in tasks:
+            with contextlib.suppress(BaseException):
+                await t
+
+    async def _work(
+        self,
+        research: Any,
+        run: ResearchRunRow,
+        spec: Any,
+        opts: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            await self._execute(research, run, spec, opts)
+        except asyncio.CancelledError:
+            self._end(run.id, "interrupted", "interrupted", "the run was stopped")
+            raise
+        except Exception as exc:
+            self._end(run.id, "failed", type(exc).__name__, str(exc))
+            raise
+        return {"research_id": run.research_id, "run_id": run.id}
+
+    def _end(self, run_id: str, status: str, code: str, message: str) -> None:
+        with self.store.transaction() as uow:
+            cur = uow.research.get_research_run(run_id)
+            if cur is not None and cur.status == "running":
+                uow.research.update_research_run(
+                    cur.model_copy(
+                        update={
+                            "status": status,
+                            "error": {"code": code, "message": message[:500]},
+                            "finished_at": self._clock(),
+                            "updated_at": self._clock(),
+                        }
+                    )
+                )
 
     def upload(self, research_id: str, filename: str, data: bytes, *, actor: str) -> dict[str, Any]:
         self._user(actor)

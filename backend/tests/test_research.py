@@ -909,6 +909,7 @@ def test_research_api(client: TestClient, auth: dict[str, str]) -> None:
     body = r.json()
     rid, run_id = body["run"]["research_id"], body["run"]["id"]
     assert [s["stage"] for s in body["stages"]] == list(STAGES)
+    assert body["run"]["summary"]["job_id"].startswith("job_")  # a durable job in the gateway
     assert client.get("/api/v1/research", headers=auth).json()["items"][0]["id"] == rid
     got = client.get(f"/api/v1/research/{rid}", headers=auth).json()
     assert got["research"]["question"] == QUESTION
@@ -1046,3 +1047,78 @@ def test_research_integrity_end_to_end(rig: Rig) -> None:
     assert all(e["source_id"] in sources for e in nxt["evidence"])
     for m in pk["items"]:
         assert m["content"][:60] not in nxt["report"]["markdown"]
+
+
+# ---- durable runs (job ledger, background mode) ----------------------------------------------
+
+
+def test_research_runs_are_durable_jobs_one_per_research(tmp_path: Path) -> None:
+    from vector.jobs import JobQueue
+
+    r = make(tmp_path, None)
+    r.engine.jobs = JobQueue(r.db)
+    out = r.create(QUESTION)
+    rid, job_id = out["run"]["research_id"], out["run"]["summary"]["job_id"]
+    job = r.engine.jobs.get(job_id)
+    assert job is not None and job.kind == "research.run" and job.status == "succeeded"
+    assert job.payload == {"research_id": rid, "run_id": out["run"]["id"]}
+    # another process is running this research: a second run is refused, not duplicated
+    other = JobQueue(r.db, owner="host:other")
+    held, _ = other.enqueue("research.run", {"research_id": rid}, dedup_key=f"research:{rid}")
+    other.claim_id(held.id)
+    with pytest.raises(ResearchError) as exc:
+        r.cont(rid)
+    assert exc.value.status == 409
+    assert len(r.engine.get(rid)["runs"]) == 1
+    # that process stops; the restart settles its job and the research continues
+    assert [s for _, s in JobQueue(r.db).recover()] == ["interrupted"]
+    assert r.cont(rid)["run"]["seq"] == 2
+    r.db.close()
+
+
+def test_background_run_returns_at_once_and_records_its_outcome(tmp_path: Path) -> None:
+    from vector.jobs import JobQueue
+
+    r = make(tmp_path, None)
+    r.engine.jobs = JobQueue(r.db)
+
+    async def go() -> tuple[dict[str, Any], dict[str, Any]]:
+        started = await r.engine.create(QUESTION, actor="user:owner", background=True)
+        assert started["run"]["status"] == "running"
+        await asyncio.gather(*r.engine._tasks)
+        return started, r.engine.get_run(started["run"]["id"])
+
+    started, done = asyncio.run(go())
+    assert done["run"]["status"] != "running" and done["report"]["markdown"]
+    job = r.engine.jobs.get(started["run"]["summary"]["job_id"])
+    assert job is not None and job.status == "succeeded"
+    r.db.close()
+
+
+def test_stopping_the_gateway_interrupts_background_runs_honestly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector.jobs import JobQueue
+
+    r = make(tmp_path, None)
+    r.engine.jobs = JobQueue(r.db)
+
+    async def slow(*_a: Any, **_k: Any) -> None:
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(r.engine, "_execute", slow)
+
+    async def go() -> dict[str, Any]:
+        started = await r.engine.create(QUESTION, actor="user:owner", background=True)
+        await asyncio.sleep(0.05)
+        await r.engine.drain()
+        return started
+
+    started = asyncio.run(go())
+    run = r.engine.get_run(started["run"]["id"])["run"]
+    assert run["status"] == "interrupted" and run["error"]["code"] == "interrupted"
+    job = r.engine.jobs.get(started["run"]["summary"]["job_id"])
+    assert job is not None and job.status == "failed" and job.error["code"] == "cancelled"
+    monkeypatch.undo()
+    assert r.cont(started["run"]["research_id"])["run"]["seq"] == 2  # continued by the owner
+    r.db.close()

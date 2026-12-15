@@ -768,3 +768,14 @@ def test_deterministic_requests_fix_sampling_where_the_provider_accepts_it() -> 
     assert opts["temperature"] == 0 and opts["seed"] == 0
     free = req.model_copy(update={"deterministic": False})
     assert "temperature" not in openai(Mock({}))._body(free, stream=False)
+
+
+def test_hidden_reasoning_switch_is_sent_only_when_set() -> None:
+    req = GenerationRequest(model="m", messages=(ChatMessage(role="user", content="hi"),))
+    assert "chat_template_kwargs" not in openai(Mock({}))._body(req, stream=False)
+    assert "think" not in ollama(Mock({}))._body(req, stream=False)
+    off = req.model_copy(update={"thinking": False})
+    assert openai(Mock({}))._body(off, stream=True)["chat_template_kwargs"] == {
+        "enable_thinking": False
+    }
+    assert ollama(Mock({}))._body(off, stream=False)["think"] is False

@@ -29,7 +29,19 @@ from vector.api.app import create_app
 from vector.kernel.config import load_settings
 
 MODEL = "mock-tiny"
-EN = ["This", " is", " a", " canned", " mock", " response", " from", " the", " test", " server", "."]
+EN = [
+    "This",
+    " is",
+    " a",
+    " canned",
+    " mock",
+    " response",
+    " from",
+    " the",
+    " test",
+    " server",
+    ".",
+]
 AR = ["هذه", " إجابة", " تجريبية", " ثابتة", " من", " خادم", " الاختبار", "."]
 
 
@@ -107,6 +119,11 @@ def main() -> None:
     ap.add_argument("--model-id", default="qwen3-4b", help="the model id the server serves")
     ap.add_argument("--model-params-b", type=float, default=4.0)
     ap.add_argument("--model-context", type=int, default=8192)
+    ap.add_argument(
+        "--thinking-switch",
+        action="store_true",
+        help="declare that the model's hidden reasoning can be switched per request (Qwen3)",
+    )
     ap.add_argument("--port", type=int, default=8791)
     ap.add_argument("--data-dir", required=True)
     ap.add_argument("--url-file", required=True)
@@ -157,6 +174,7 @@ def main() -> None:
   context_window: {args.model_context}
   max_output_tokens: 2048
   details: {{parameter_size: {args.model_params_b:g}B}}
+  thinking_switch: {str(args.thinking_switch).lower()}
   capabilities:
   - role: general
     level: 2

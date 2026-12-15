@@ -457,6 +457,7 @@ def build_context(settings: Settings) -> AppContext:
         vault_loaded=tuple(from_vault),
         jobs=JobQueue(db),
     )
+    research.jobs = ctx.jobs  # research runs are durable jobs (one per research, leased)
     # explicit "mission: ..." requests: steps run as agents through the tool service
     core.missions = mission_routes.CoreMissionPort(lambda: mission_routes.service(ctx))
     return ctx
@@ -484,6 +485,8 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
             sampler.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await sampler
+            if ctx.research is not None:
+                await ctx.research.drain()  # background runs end as interrupted, not lost
             await ctx.models.registry.aclose()
             ctx.guardian.audit.append("system:gateway", "shutdown", "ok", {})
 

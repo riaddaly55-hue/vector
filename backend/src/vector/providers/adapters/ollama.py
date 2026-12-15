@@ -63,6 +63,8 @@ class OllamaProvider(HTTPProvider):
         }
         if request.response_schema is not None:
             body["format"] = request.response_schema
+        if request.thinking is not None:
+            body["think"] = request.thinking
         return body
 
     @staticmethod

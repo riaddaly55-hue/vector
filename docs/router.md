@@ -45,6 +45,12 @@ general 3; Opus — programming 3, general 3; Sonnet — general 2, fast 2; Haik
 general 1; all — vision 2. Nobody declares math_science, embeddings or speech, so those tasks
 have no eligible model. To use a local model, declare it in `<data_dir>/models.local.yaml`
 (same format; include `context_window`, `max_output_tokens` and `details.parameter_size`).
+Set `thinking_switch: true` for a model whose hidden reasoning can be switched per request
+(Qwen3 through llama.cpp/vLLM `chat_template_kwargs.enable_thinking`, or Ollama `think`).
+`RouteRequest.thinking` is then sent to that model only, and recorded in the attempt as
+`thinking`; other models never receive the option. Core chat asks for `thinking=False` on
+low/medium-complexity requests and leaves the model default for high/critical complexity or
+`accuracy: high`.
 
 Task → role: general→general, reasoning→reasoning_advanced, programming→programming,
 math_science→math_science, quick→fast, vision→vision, embeddings→embeddings, speech→speech.

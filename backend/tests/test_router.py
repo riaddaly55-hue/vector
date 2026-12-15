@@ -1137,3 +1137,19 @@ def test_cancellation_charges_the_full_hold(db: Database) -> None:
     (held,) = router.budget.status()["recent"]
     assert held["status"] == "settled" and held["settled_micros"] == held["amount_micros"]
     assert router.decisions(limit=1)[0].outcome == "failed"
+
+
+def test_hidden_reasoning_is_switched_only_for_models_that_declare_it(db: Database) -> None:
+    switchable = model("alpha", "a-general-std", {Role.GENERAL: 2}, price=("1", "4"))
+    switchable = switchable.model_copy(update={"thinking_switch": True})
+    plain = model("beta", "b-general-std", {Role.GENERAL: 2}, price=("1", "4"))
+    for info, expect in ((switchable, False), (plain, None)):
+        p = FakeProvider(info.provider, [ok(info.provider, info.id)])
+        router = make_router(db, [p], catalog=[info])
+        out = run(router.generate(public("general", thinking=False), MSG))
+        assert p.calls[0].thinking is expect
+        assert out.attempts[0].get("thinking") is expect
+        # the default never sends the switch
+        p.replies = [ok(info.provider, info.id)]
+        run(router.generate(public("general"), MSG))
+        assert p.calls[1].thinking is None

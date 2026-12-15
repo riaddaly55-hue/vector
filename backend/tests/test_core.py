@@ -828,3 +828,17 @@ def test_failure_cause_comes_from_recorded_router_evidence(
     assert provider_cause("forbidden") == "guardian_refused"
     assert provider_cause("timeout") == "timeout"
     assert provider_cause("invalid_request") == "provider_error"
+
+
+def test_ordinary_chat_asks_switchable_models_to_skip_hidden_reasoning(tmp_path: Path) -> None:
+    info = local_model().model_copy(update={"thinking_switch": True})
+    r = make_rig(tmp_path / "t.db", catalog=[info])
+    out = r.send("How does DNS resolve a domain name?", "req-think-01")
+    assert out.state is TaskState.COMPLETED
+    assert r.providers["local"].calls[-1].thinking is False
+    r.db.close()
+    # without the declaration the option is never sent
+    r = make_rig(tmp_path / "u.db")
+    r.send("How does DNS resolve a domain name?", "req-think-02")
+    assert r.providers["local"].calls[-1].thinking is None
+    r.db.close()

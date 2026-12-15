@@ -16,15 +16,17 @@ not here. The mapping from the final vision to the catalog is in
 
 ## Exact next actions (in order)
 
-1. Move other long work onto the queue: research runs and the memory index sync, as `Worker`
-   handlers started in the gateway lifespan.
+1. Queue follow-ups: research runs are now durable jobs with a background mode; next, a
+   frontend control for background research and the memory index sync as a `Worker` handler.
+   Simulations stay bounded tool executions (120 s cap) unless longer runs are introduced.
 2. `core.context.results` follow-up: retrieval of the full engine record on demand (reasoning
    conclusions are now recorded as candidates linked to their reasoning record; computations,
    simulations and concepts on the owner's request).
 3. Memory workspace (temporary functional UI): inspect, correct, delete, export.
-4. Answer quality with the local model: Core chat now answers live (core-chat-local-model.md), but
-   content correctness is unchecked and the 4B model made a factual error; evaluate a small fixed
-   question set, and consider disabling Qwen3's hidden reasoning for chat to cut CPU time.
+4. Answer quality with the local model: hidden reasoning is now off for ordinary chat (6.7x faster
+   median, same 7/8 pass on the fixed EN/AR set). Arabic factual quality of the 4B model is still
+   unreliable (fabrications on reading). Next levers: a larger local model if hardware allows; a
+   Core content check that flags answers not grounded in context (no such check exists yet).
 5. Semantic memory follow-ups:
    - a larger bilingual evaluation set;
    - Arabic-to-English recall;

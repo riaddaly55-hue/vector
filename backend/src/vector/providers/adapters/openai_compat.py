@@ -75,6 +75,10 @@ class OpenAICompatibleProvider(HTTPProvider):
         if request.deterministic:
             body["temperature"] = 0
             body["seed"] = 0
+        if request.thinking is not None:
+            # Honoured by servers that render the chat template themselves (llama.cpp with
+            # --jinja, vLLM, SGLang) for templates that read ``enable_thinking`` (Qwen3).
+            body["chat_template_kwargs"] = {"enable_thinking": request.thinking}
         if request.response_schema is not None:
             body["response_format"] = {
                 "type": "json_schema",

@@ -146,6 +146,7 @@ def _generation(
     timeout_s: float | None,
     response_schema: dict[str, Any] | None = None,
     deterministic: bool = False,
+    thinking: bool | None = None,
 ) -> GenerationRequest:
     return GenerationRequest(
         model=model,
@@ -155,6 +156,7 @@ def _generation(
         timeout_s=timeout_s,
         response_schema=response_schema,
         deterministic=deterministic,
+        thinking=thinking,
     )
 
 
@@ -275,6 +277,18 @@ class ModelRouter:
         with self.store.transaction() as uow:
             uow.routing.insert(record)
         return _Run(request=request, record=record, first=ev)
+
+    def _thinking(
+        self, request: RouteRequest, sel: CandidateView, entry: dict[str, Any]
+    ) -> bool | None:
+        """The hidden-reasoning setting to send: only to models that declare the switch."""
+        if request.thinking is None:
+            return None
+        info = self.client.catalog.get(sel.provider, sel.model)
+        if info is None or not info.thinking_switch:
+            return None
+        entry["thinking"] = request.thinking
+        return request.thinking
 
     def _select(self, run: _Run, attempt: int) -> tuple[CandidateView, Candidate, dict[str, Any]]:
         """Steps 2-6 of the fallback chain: re-evaluate under the original requirements."""
@@ -439,7 +453,14 @@ class ModelRouter:
             if not reserved:
                 continue
             gen = _generation(
-                sel.model, messages, system, run.request, timeout_s, response_schema, deterministic
+                sel.model,
+                messages,
+                system,
+                run.request,
+                timeout_s,
+                response_schema,
+                deterministic,
+                self._thinking(run.request, sel, entry),
             )
             run.origin = run.origin or sel.provider  # data is about to be sent to it
             try:
@@ -497,7 +518,14 @@ class ModelRouter:
                 reason=run.first.reason if attempt == 0 else run.fallbacks[-1]["reason"],
                 fallback=attempt > 0,
             )
-            gen = _generation(sel.model, messages, system, run.request, timeout_s)
+            gen = _generation(
+                sel.model,
+                messages,
+                system,
+                run.request,
+                timeout_s,
+                thinking=self._thinking(run.request, sel, entry),
+            )
             run.origin = run.origin or sel.provider
             parts: list[str] = []
             end: GenerationResult | None = None
