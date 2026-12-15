@@ -72,6 +72,15 @@ and their cards call the real endpoints.
   ODE were refused with `tool_unavailable` because the base install has no sympy/scipy (the cards
   show exactly that).
 
+Browser run against a real gateway (`scripts/e2e/chat_stack.py --mode mock`, then
+`node scripts/e2e/preview_e2e.cjs <url-file> [out-dir]`), 13/13 checks on 2026-12-15:
+22 cards and no unavailable probes; the plate is valid with volume 74302.8439 mm³ (equal to the
+32-gon reference); the planted y–x relation survives FDR and hold-out (2 patterns, noise rejected);
+cantilever |deflection| 0.0016666667 m agrees with PL³/3EI; plane-wall mean 350 K agrees; the
+simulator light turns on and is verified; spatial reports 7 tools, no tracking, no face recognition;
+"make a 120x80x8 mm plate…" typed in the command bar is answered by the CAD engine and labelled
+"Engine result · selected by rules, no model"; `getUserMedia` is never called.
+
 ## Limits
 
 - It is a preview: no persistence of its own, no charts, no editing; deeper work happens in the
