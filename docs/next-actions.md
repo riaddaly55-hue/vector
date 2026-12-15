@@ -16,11 +16,8 @@ not here. The mapping from the final vision to the catalog is in
 
 ## Exact next actions (in order)
 
-1. Research workspace (temporary functional UI): the frontend has no way to start, continue,
-   approve or read research yet (the research screen only shows the capability graph). Use the
-   new background mode and poll the run. Research runs and the memory index sync are now
-   durable jobs.
-   Simulations stay bounded tool executions (120 s cap) unless longer runs are introduced.
+1. Research workspace follow-ups: the functional UI exists (`open research lab`); next, source and
+   evidence browsing, uploads, and a live approval run with `--scholarly openalex`.
 2. `core.context.results` follow-up: retrieval of the full engine record on demand (reasoning
    conclusions are now recorded as candidates linked to their reasoning record; computations,
    simulations and concepts on the owner's request).

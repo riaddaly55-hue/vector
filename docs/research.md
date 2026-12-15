@@ -373,6 +373,17 @@ start-up and can be continued.
 | PATCH | `/research/evidence/{id}` | user verdict: `user_verified`, `rejected`, `established_fact` |
 | POST | `/research/{id}/computations` | run a `math.*`/`science.*` tool for the research and link it as a calculation (Day 13) or, for `science.simulate_ode`, a simulation (Day 14) |
 
+## Research workspace (temporary functional UI, 2026-12-15)
+
+`open research lab` (or `مختبر البحث`) in the command bar opens `frontend/src/research/ResearchWorkspace.tsx`
+(`open research` still opens the design-sheet research screen). It starts and continues runs in the
+background, polls a running run, shows the latest report, and lists each pending network action with its
+tool and arguments; the owner approves or denies each one (or all). It runs nothing itself.
+Evidence: `frontend/src/test/research.test.tsx` (mocked API, including approvals) and
+`scripts/e2e/research_e2e.cjs` (real gateway, `chat_stack.py --mode mock`, no network providers: the
+run finished `completed_with_gaps` with its report in under 1 s, as a durable job, no page errors).
+Not yet: source and evidence browsing, uploads, and the knowledge-graph view.
+
 ## Live validation (manual only)
 
 `scripts/live_research_validation.py` runs one research through the real stack

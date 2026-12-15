@@ -44,6 +44,7 @@ type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
 const ModelingWorkspace = lazy(() => import("../../reality/ModelingWorkspace"));
 const PerceptionWorkspace = lazy(() => import("../../perception/PerceptionWorkspace"));
 const MissionWorkspace = lazy(() => import("../../missions/MissionWorkspace"));
+const ResearchWorkspace = lazy(() => import("../../research/ResearchWorkspace"));
 
 const voiceProblemKeys: Record<string, true> = Object.fromEntries(
   ["mic_denied", "mic_no_device", "mic_unsupported", "mic_failed", "socket_closed", "unavailable_tts", "unavailable_stt", "unavailable_vad"].map((k) => [`voice.problem.${k}`, true]),
@@ -113,6 +114,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   // the spatial intelligence workspace (camera perception, Day 5); the camera itself starts only from its button
   const [spatial, setSpatial] = useState(false);
   // the missions workspace (Mission Engine v0): closed (null) or open, optionally on one mission
+  const [researchLab, setResearchLab] = useState(false);
   const [missions, setMissions] = useState<{ missionId: string | null; planId?: string | null } | null>(null);
   const cameraView = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [accent, setAccentState] = useState(storedAccent);
@@ -225,6 +227,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setMissions((m) => m ?? { missionId: null });
         setCommandNote({ text: `${t("command.opening")} ${t("ms.title")}`, failed: false });
+      } else if (nav.kind === "researchLab") {
+        setDrawer(null);
+        setResearchLab(true);
+        setCommandNote({ text: `${t("command.opening")} ${t("rs.title")}`, failed: false });
       } else if (nav.kind === "modeling") {
         setDrawer(null);
         setModeling((m) => m ?? { sceneId: null });
@@ -442,6 +448,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
                 setModeling({ sceneId });
               }}
             />
+          </Suspense>
+        )}
+        {researchLab && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("rs.loading")}</p>}>
+            <ResearchWorkspace onClose={() => setResearchLab(false)} />
           </Suspense>
         )}
         {spatial && (

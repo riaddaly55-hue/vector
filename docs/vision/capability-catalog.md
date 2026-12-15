@@ -94,7 +94,7 @@ applicable) · **Sched** now / next / later / deferred.
 | `research.flow.gaps` | Research gaps and hypothesis formulation | v1 §9; sup §9 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | — |
 | `research.flow.report` | Report generation and citation management | v1 §9; sup §9 | 4 | M3 | 2 | 2 | 0 | n/a | 2 | later | — |
 | `research.flow.epistemic` | Distinguish facts, findings, math results, inferences, hypotheses, speculation, unverified claims | v1 §9; sup §9, §37 | 5 | M3 | 2 | 2 | 0 | n/a | 2 | now | Labels differ between engines; no shared epistemic type |
-| `research.flow.interactive` | Interactive research investigation workspace | sup §9 | 3 | M1 | 0 | 0 | 0 | n/a | 0 | next | — |
+| `research.flow.interactive` | Interactive research investigation workspace | sup §9 | 3 | M1 | 2 | 2 | 0 | n/a | 1 | next | Temporary functional UI (opened with 'open research lab'): start and continue runs in the background, poll, read the report, approve or deny each pending network action with its tool and arguments; the browser run uses a real gateway without network providers, so approvals are verified with a mocked API only; no source or evidence browsing, no upload, no knowledge-graph view; final design deferred |
 | `scicomp.ops.algebra` | Algebra, equation solving, simplification | v1 §10; sup §10 | 4 | M3 | 2 | 2 | 1 | 2 | 2 | later | — |
 | `scicomp.ops.calculus` | Calculus (derivatives, integrals, limits, series) | v1 §10; sup §10 | 4 | M3 | 2 | 2 | 1 | 2 | 2 | later | — |
 | `scicomp.ops.linalg` | Linear algebra | sup §10 | 3 | M3 | 2 | 2 | 1 | 2 | 1 | later | — |

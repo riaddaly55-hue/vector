@@ -17,10 +17,12 @@ export type NavCommand =
   | { kind: "spatial" }
   /** the missions workspace (Mission Engine v0) */
   | { kind: "missions" }
+  /** the research workspace: start, approve and read research runs */
+  | { kind: "researchLab" }
   | { kind: "close" }
   | { kind: "home" };
 
-type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions";
+type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab";
 
 // every name a workspace answers to, lower case; Arabic names with and without the article
 const TARGETS: [string[], Target][] = [
@@ -40,6 +42,7 @@ const TARGETS: [string[], Target][] = [
   [["modeling", "modelling", "modeler", "reality", "reality engine", "النمذجة", "نمذجة", "مساحة النمذجة"], "modeling"],
   [["spatial", "spatial intelligence", "spatial workspace", "الذكاء المكاني", "المساحة المكانية"], "spatial"],
   [["missions", "mission control", "mission workspace", "المهام", "مساحة المهام"], "missions"],
+  [["research lab", "investigations", "investigation", "مختبر البحث", "التحقيقات"], "researchLab"],
   [["dashboard", "dash", "workspaces", "workspace", "اللوحة", "لوحة التحكم"], "dashboard"],
   [["home", "الرئيسية", "الشاشة الرئيسية"], "home"],
 ];
@@ -69,6 +72,7 @@ export function parseCommand(text: string): NavCommand | null {
     if (target === "modeling") return { kind: "modeling" };
     if (target === "spatial") return { kind: "spatial" };
     if (target === "missions") return { kind: "missions" };
+    if (target === "researchLab") return { kind: "researchLab" };
     return { kind: "open", ...target };
   }
   return null;
