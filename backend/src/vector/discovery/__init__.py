@@ -11,7 +11,10 @@ an explicit epistemic kind and provenance, and derives:
   criteria (``evaluate``): a heuristic ranking, never a probability;
 * computational investigation plans (``investigate``) over existing Guardian-checked tools,
   the interpretation of their results as evidence (``evidence``);
-* an evidence-gated lifecycle (``lifecycle``) and reports (``report``).
+* an evidence-gated lifecycle (``lifecycle``) and reports (``report``);
+* pattern discovery on a dataset (``datasets``, ``datastats``, ``patterns``,
+  ``patternreport``): profiling, permutation-tested associations, trends, change points and
+  anomalies with FDR control and hold-out replication, turned into labelled hypotheses.
 
 The library reads no file, runs no code and calls no tool itself: the service in
 ``vector.tools.discovery`` submits each planned computation to the tool service (Guardian).
@@ -36,6 +39,9 @@ CAUSAL_CHECK = "discovery.causal_check"
 COMPARE = "discovery.compare_hypotheses"
 REFINE = "discovery.refine_hypothesis"
 CRITIQUE = "discovery.critique"
+# Dataset pattern discovery (datasets, datastats, patterns, patternreport)
+ANALYZE_DATASET = "discovery.analyze_dataset"
+DATA_TOOL_IDS = (ANALYZE_DATASET,)
 REASONING_TOOL_IDS = (UNDERSTAND, CAUSAL_ANALYSIS, CAUSAL_CHECK, COMPARE, REFINE, CRITIQUE)
 TOOL_IDS = (
     START,
