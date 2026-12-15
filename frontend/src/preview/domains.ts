@@ -21,6 +21,7 @@ import {
   RuntimeTry,
   ScienceTry,
   SimulationTry,
+  StructuralThermalTry,
   Viz3dTry,
   type PreviewLink,
   type TryComponent,
@@ -185,7 +186,19 @@ export const DOMAINS: Domain[] = [
       return { level: ode?.available ? "ok" : "err", facts: [["pv.f.ode", ode?.available ?? false]] };
     },
     Try: SimulationTry,
-    future: "structuralThermal",
+  },
+  {
+    id: "simdomains",
+    title: "pv.d.simdomains",
+    available: "pv.a.simdomains",
+    caps: ["sim.domains.structural", "sim.domains.thermal"],
+    status: async () => {
+      const [s, runs] = await Promise.all([previewApi.scienceStatus(), previewApi.simulationDomains()]);
+      const st = s.operations?.["science.simulate_structural"]?.available;
+      const th = s.operations?.["science.simulate_thermal"]?.available;
+      return { level: st && th ? "ok" : "err", facts: [["pv.f.structural", st ?? false], ["pv.f.thermal", th ?? false], ["pv.f.runs", runs.items.length]] };
+    },
+    Try: StructuralThermalTry,
   },
   {
     id: "programming",

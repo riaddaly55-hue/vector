@@ -57,7 +57,6 @@ export interface SimulationRun {
  * build" from the real 404 until it exists. Adding or correcting one is this single line per domain.
  */
 export const FUTURE_ENDPOINTS = {
-  structuralThermal: "/simulations/structural/capabilities",
   cadBooleans: "/geometry/booleans/capabilities",
   spatialCalibration: "/perception/spatial/calibration",
   datasetDiscovery: "/discovery/datasets/capabilities",
@@ -115,6 +114,9 @@ export const previewApi = {
   home: () => api.get<{ simulated: boolean; simulation_notice?: string; adapters: string[]; devices: number; rooms: number; execution_enabled: boolean } & Json>("/home"),
   homeDevices: () => api.get<{ simulated: boolean; devices: Json[] } & Json>("/home/devices"),
   homeCommand: (device_id: string, action: string) => api.post<{ simulated: boolean; execution: ExecutionView } & Json>("/home/commands", { device_id, action }),
+  simulationDomains: () => api.get<{ items: Json[] } & Json>("/simulation-domains"),
+  simulateDomain: (domain: "structural" | "thermal", specification: Json) =>
+    api.post<{ execution: ExecutionView; simulation: Json | null }>(`/simulation-domains/${domain}`, { specification, purpose: "integrated preview" }),
   voiceStatus: () => api.get<Json>("/voice/status"),
   perceptionStatus: () => api.get<Json>("/perception/status"),
 

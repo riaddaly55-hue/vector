@@ -41,6 +41,8 @@ const api = vi.hoisted(() => ({
   home: vi.fn(),
   homeDevices: vi.fn(),
   homeCommand: vi.fn(),
+  simulationDomains: vi.fn(),
+  simulateDomain: vi.fn(),
 }));
 vi.mock("../preview/api", async (orig) => ({ ...(await orig<typeof import("../preview/api")>()), previewApi: api }));
 
@@ -89,6 +91,7 @@ beforeEach(() => {
   api.perceptionStatus.mockResolvedValue({ enabled: true, camera: "off", stores_frames: false, gesture_mode: "off", models: [], spatial: {} });
   api.approvals.mockResolvedValue({ items: [] });
   api.auditVerify.mockResolvedValue({ ok: true, records: 3 });
+  api.simulationDomains.mockResolvedValue({ items: [] });
   api.home.mockResolvedValue({ simulated: true, adapters: ["simulator"], devices: 8, rooms: 5, execution_enabled: true });
 });
 
@@ -104,7 +107,7 @@ const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
 describe("integrated preview", () => {
   it("shows every approved domain with registry maturity, live status and honest probes", async () => {
     ui();
-    expect(DOMAINS).toHaveLength(19);
+    expect(DOMAINS).toHaveLength(20);
     for (const d of DOMAINS) expect(screen.getByTestId(`pv-card-${d.id}`)).toBeTruthy();
     const sci = screen.getByTestId("pv-card-science");
     await waitFor(() => expect(within(sci).getByText(/M2 · Started/)).toBeTruthy());
@@ -208,5 +211,19 @@ describe("integrated preview", () => {
     await waitFor(() => expect(api.homeCommand).toHaveBeenCalledWith("sim.living_room.light", "turn_on"));
     const card = screen.getByTestId("pv-card-smarthome");
     await waitFor(() => expect(within(card).getByTestId("pv-row-verification").textContent).toBe("verified"));
+  });
+
+  it("runs a cantilever through the structural solver and shows PL³/3EI beside it", async () => {
+    api.simulateDomain.mockResolvedValue({
+      execution: { id: "exe-s", status: "completed", approval_id: null, error: null },
+      simulation: { simulation_id: "sim-1", verification_status: "numerically_verified", summary: {} },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-beam-run"));
+    await waitFor(() => expect(api.simulateDomain).toHaveBeenCalledWith("structural", expect.objectContaining({ point_loads: [{ node: "n4", fy: -1000 }] })));
+    const card = screen.getByTestId("pv-card-simdomains");
+    await waitFor(() => expect(within(card).getByTestId("pv-row-verification").textContent).toBe("numerically_verified"));
+    // −1000·8 / (3·200e9·8e-6)
+    expect(within(card).getByText(/PL³\/3EI/)).toBeTruthy();
   });
 });

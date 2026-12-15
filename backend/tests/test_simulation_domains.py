@@ -15,13 +15,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import Depends
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from tests.test_simulation import compute_env
-from vector.api import simulation_domains
-from vector.api.app import API, create_app, require_token
+from vector.api.app import create_app
 from vector.persistence import Database
 from vector.scientific import LOW_MEMORY, STANDARD, ComputeEngine, worker
 from vector.scientific.catalog import OPERATIONS
@@ -751,7 +749,7 @@ def test_domain_tools_through_guardian_are_persisted(tmp_path: Path) -> None:
 
 def test_simulation_domains_api(settings: Any, ctx: Any) -> None:
     app = create_app(settings, ctx)
-    app.include_router(simulation_domains.build_router(API, [Depends(require_token)]))
+    # the app wires the simulation-domain routes itself (api/app.py)
     auth = {"Authorization": f"Bearer {ctx.token}"}
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         r = c.post(

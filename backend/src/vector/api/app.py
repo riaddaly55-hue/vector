@@ -44,6 +44,7 @@ from vector.api import reasoning as reasoning_routes
 from vector.api import research as research_routes
 from vector.api import routing as routing_routes
 from vector.api import science as science_routes
+from vector.api import simulation_domains as simulation_domain_routes
 from vector.api import simulations as simulation_routes
 from vector.api import tools as tool_routes
 from vector.api import vault as vault_routes
@@ -697,6 +698,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(tool_routes.build_router(API, [Depends(require_token)]))
     app.include_router(science_routes.build_router(API, [Depends(require_token)]))
     app.include_router(simulation_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(simulation_domain_routes.build_router(API, [Depends(require_token)]))
     app.include_router(engineering_routes.build_router(API, [Depends(require_token)]))
     app.include_router(programming_routes.build_router(API, [Depends(require_token)]))
     app.include_router(discovery_routes.build_router(API, [Depends(require_token)]))

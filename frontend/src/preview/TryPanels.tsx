@@ -585,3 +585,71 @@ export function HomeTry({ onOpen }: TryProps) {
     </>
   );
 }
+
+/** A 2 m steel cantilever (E = 200 GPa, I = 8·10⁻⁶ m⁴) with a tip load P, in four beam elements. */
+export const BEAM = { E: 200e9, I: 8e-6, L: 2 };
+export function cantileverSpec(P: number): Json {
+  const n = 4;
+  return {
+    name: "integrated preview cantilever",
+    nodes: Array.from({ length: n + 1 }, (_, i) => ({ id: `n${i}`, x: (BEAM.L * i) / n, y: 0 })),
+    materials: [{ id: "steel", elastic_modulus: BEAM.E, yield_strength: 250e6 }],
+    sections: [{ id: "s", area: 5e-3, second_moment: BEAM.I, extreme_fibre: 0.1 }],
+    elements: Array.from({ length: n }, (_, i) => ({ id: `e${i}`, type: "beam", start: `n${i}`, end: `n${i + 1}`, material: "steel", section: "s" })),
+    supports: [{ node: "n0", ux: true, uy: true, rz: true }],
+    point_loads: [{ node: `n${n}`, fy: -P }],
+    distributed_loads: [],
+  };
+}
+export const WALL_SPEC: Json = {
+  name: "integrated preview plane wall",
+  length: 0.5,
+  nx: 11,
+  material: { conductivity: 2.0 },
+  boundaries: { left: { type: "temperature", temperature: 400 }, right: { type: "temperature", temperature: 300 } },
+};
+
+export function StructuralThermalTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const [p, setP] = useState("1000");
+  const beam = useRun();
+  const wall = useRun();
+  const pv = Number(p);
+  const valid = Number.isFinite(pv) && pv > 0 && pv <= 1e6;
+  const rowsOf = (d: { execution: ExecutionRef; simulation: Json | null }, extra: Row[]): Shown => ({
+    raw: d,
+    execution: d.execution,
+    rows: [
+      ["status", d.execution.status],
+      ["simulation_id", pick(d.simulation, "simulation_id")],
+      ...extra,
+      ["verification", pick(d.simulation, "verification_status")],
+      ...(d.execution.error ? ([["error", d.execution.error]] as Row[]) : []),
+    ],
+  });
+  const runBeam = () => {
+    // closed form beside the solver's value: tip deflection P·L³ / (3·E·I)
+    const reference = -(pv * BEAM.L ** 3) / (3 * BEAM.E * BEAM.I);
+    return beam.run(
+      () => previewApi.simulateDomain("structural", cantileverSpec(pv)),
+      (d) => rowsOf(d, [[`${t("pv.reference")} −PL³/3EI (m)`, reference], ["summary", pick(d.simulation, "summary")]]),
+    );
+  };
+  const runWall = () =>
+    wall.run(
+      () => previewApi.simulateDomain("thermal", WALL_SPEC),
+      (d) => rowsOf(d, [[`${t("pv.reference")} T(L/2) (K)`, 350], ["summary", pick(d.simulation, "summary")]]),
+    );
+  return (
+    <>
+      <Panel r={beam} onOpen={onOpen}>
+        <Form id="pv-beam" label={t("pv.t.beam_label")} busy={beam.busy || !valid} onSubmit={() => void runBeam()}>
+          <input id="pv-beam" type="number" min="1" max="1000000" step="any" value={p} onChange={(e) => setP(e.target.value)} />
+        </Form>
+      </Panel>
+      <Panel r={wall} onOpen={onOpen}>
+        <Button id="pv-wall" busy={wall.busy} onClick={() => void runWall()} label={t("pv.t.wall")} />
+      </Panel>
+    </>
+  );
+}
