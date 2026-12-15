@@ -136,6 +136,31 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "after the user started the camera (labels, image positions, hand summaries, "
             "recognised text); no frames, no face or identity recognition, no device control",
         ),
+        # Smart home (docs/smart-home.md). Reading a real hub additionally needs net.fetch on its
+        # host; real devices and high-risk device classes always need the owner's approval.
+        CapabilitySpec(
+            "home.read",
+            Risk.R0,
+            description="Read the smart-home device registry, state history and simulated "
+            "device state (reading a real hub also needs net.fetch on its host)",
+        ),
+        CapabilitySpec(
+            "home.control",
+            Risk.R1,
+            description="Change the state of a low-risk device in the virtual home simulator "
+            "(lights); scoped to <adapter>:<device id>",
+        ),
+        CapabilitySpec(
+            "home.control_sensitive",
+            Risk.R4,
+            description="Change a real household device, or a high-risk device class (locks, "
+            "heating, covers, switches, appliances) even when simulated; always needs approval",
+        ),
+        CapabilitySpec(
+            "home.automation",
+            Risk.R4,
+            description="Run one device action of a stored home automation; always needs approval",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),
