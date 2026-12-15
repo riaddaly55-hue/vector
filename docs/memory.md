@@ -239,6 +239,15 @@ This creates one project-scoped `completed_work` system record (source kind `com
 - Only the user can do this, and every reference is audited (`computation.memory_reference`).
   Nothing is stored automatically.
 
+Concept investigations work the same way: `POST /concepts/projects/{id}/memory` with body
+`{project_id}`.
+- This creates one system record (source kind `concept`) with the investigation's state,
+  classification and counts.
+- `provenance.references` holds the concept id, spec digest and tool execution.
+- The record says the concept is an investigation, not an invention, and that its feasibility is
+  not established.
+- It is audited as `concepts.memory_reference`.
+
 ## Mission outcomes (Wave 1)
 
 A completed mission (`completed` or `completed_with_issues`) is kept as one

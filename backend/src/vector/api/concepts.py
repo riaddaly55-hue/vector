@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
 from vector.api.data import Ctx
+from vector.api.science import MemoryBody
 from vector.concepts import evidence as c_evidence
 from vector.concepts import lifecycle
 from vector.concepts import research as c_research
@@ -209,6 +210,23 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         except ToolError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.to_dict()) from exc
         c.guardian.audit.append(ACTOR, "concepts.delete", "ok", {"concept_id": concept_id})
+
+    @router.post("/projects/{concept_id}/memory", status_code=201)
+    def remember(c: Ctx, concept_id: str, body: MemoryBody) -> dict[str, Any]:
+        """Reference the investigation from a project's memory (the owner's action)."""
+        try:
+            out = concepts(c).remember(
+                concept_id, project_id=body.project_id, actor=ACTOR, memory=c.core.memory
+            )
+        except ToolError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.to_dict()) from exc
+        c.guardian.audit.append(
+            ACTOR,
+            "concepts.memory_reference",
+            "ok",
+            {"concept_id": concept_id, "project_id": body.project_id},
+        )
+        return out
 
     @router.get("/projects/{concept_id}/transitions")
     def transitions(c: Ctx, concept_id: str) -> dict[str, Any]:

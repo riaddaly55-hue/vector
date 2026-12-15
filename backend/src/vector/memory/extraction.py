@@ -724,6 +724,29 @@ def computation_candidates(
     return [ref.model_copy(update={"refs": dict(refs)})]
 
 
+def concept_candidates(
+    *, name: str, refs: dict[str, str], summary: str, privacy: Privacy
+) -> list[Candidate]:
+    """A reference to a concept investigation for project memory: one system record of its
+    state and findings, with the concept id in provenance. A concept is an investigation; the
+    record never says the concept works or is feasible."""
+    cid = refs.get("concept", "")
+    title = name.strip().replace("\n", " ")[:100] or "concept"
+    ref = _make(
+        "completed_work",
+        f"Concept investigation '{title}' (concept {cid}): {summary[:400]}. "
+        "An investigation, not an invention; feasibility not established.",
+        f"{title} ({cid})",
+        rule="concept_investigation",
+        subject=f"concept:{cid}",
+        value=summary[:200],
+        epistemic="system_record",
+        importance=3,
+        privacy=privacy,
+    )
+    return [ref.model_copy(update={"refs": dict(refs)})]
+
+
 MISSION_RULE = "mission_outcome"
 MISSION_SUBJECT = "mission_key:"
 

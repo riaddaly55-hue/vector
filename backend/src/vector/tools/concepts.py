@@ -44,7 +44,7 @@ from vector.concepts import prototype as c_proto
 from vector.concepts import report as c_report
 from vector.concepts import research as c_research
 from vector.concepts.spec import ConceptSpec
-from vector.memory.models import strictest
+from vector.memory.models import SourceRef, strictest
 from vector.persistence.models import ConceptProjectRow, ConceptTransitionRow
 from vector.persistence.ports import Store
 from vector.tools.base import Args, Handler, Out, Tool, ToolContext, define
@@ -188,6 +188,45 @@ class ConceptService:
         self.require(concept_id)
         with self.store.read() as uow:
             return list(uow.concepts.transitions(concept_id))
+
+    def remember(
+        self, concept_id: str, *, project_id: str, actor: str, memory: Any
+    ) -> dict[str, Any]:
+        """Reference a concept investigation from a project's memory (the user's action only):
+        one system record with its state, classification, counts and the concept id, spec
+        digest and tool execution in provenance."""
+        if not actor.startswith("user:"):
+            raise ToolError("forbidden", "only the user can add concept memories", status=403)
+        if memory is None:
+            raise ToolError("unavailable", "the memory engine is not configured", status=503)
+        row = self.require(concept_id)
+        with self.store.read() as uow:
+            project = uow.projects.get(project_id)
+        if project is None:
+            raise ToolError("not_found", "project not found", status=404)
+        o = overview(row)
+        summary = (
+            f"state {o['status_label']}, spec v{o['spec_version']}; classification "
+            f"{o['classification'] or 'not assessed'}; {o['requirements']} requirement(s), "
+            f"{o['constraints']} constraint(s), {o['unknowns']} unknown(s), {o['conflicts']} "
+            f"principle conflict(s), {o['gaps']} gap(s), {o['architectures']} architecture(s)"
+        )
+        refs = {
+            "concept": row.id,
+            "spec_digest": row.spec_digest,
+            **({"execution_id": row.execution_id} if row.execution_id else {}),
+        }
+        report = memory.observe_concept(
+            SourceRef(
+                source_kind="concept",
+                project_id=project_id,
+                privacy=strictest("personal", str(project.metadata.get("privacy", "personal"))),
+            ),
+            name=row.name,
+            refs=refs,
+            summary=summary,
+        )
+        return {"concept_id": row.id, "project_id": project_id, **report.as_dict()}
 
     def delete(self, concept_id: str, *, actor: str) -> None:
         if not _user(actor):

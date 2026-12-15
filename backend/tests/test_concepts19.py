@@ -1064,3 +1064,43 @@ def test_json_roundtrip_of_state() -> None:
     st["assessment"] = asm.assess(s)
     st["architectures"] = arch.generate(s)
     assert json.loads(json.dumps(st, ensure_ascii=False)) == st
+
+
+def test_a_concept_investigation_is_remembered_in_project_memory_by_the_owner(
+    client: Any, auth: dict[str, str], ctx: Any
+) -> None:
+    from tests.test_research import add_project
+
+    add_project(ctx.db, "P1")
+    cid = client.post("/api/v1/concepts/projects", json={"text": WAVE_AR}, headers=auth).json()[
+        "output"
+    ]["concept_id"]
+    made = client.post(
+        f"/api/v1/concepts/projects/{cid}/memory", json={"project_id": "P1"}, headers=auth
+    )
+    assert made.status_code == 201, made.text
+    out = made.json()
+    assert out["created"] and out["concept_id"] == cid
+    mem = client.get(f"/api/v1/memory/{out['created'][0]}", headers=auth).json()["memory"]
+    assert mem["epistemic"] == "system_record" and mem["project_id"] == "P1"
+    assert cid in mem["content"] and "feasibility not established" in mem["content"]
+    assert mem["provenance"]["references"]["concept"] == cid
+    again = client.post(
+        f"/api/v1/concepts/projects/{cid}/memory", json={"project_id": "P1"}, headers=auth
+    )
+    assert again.status_code == 201 and not again.json()["created"]
+    assert (
+        client.post(f"/api/v1/concepts/projects/{cid}/memory", json={"project_id": "P1"})
+    ).status_code == 401
+    assert (
+        client.post(
+            f"/api/v1/concepts/projects/{cid}/memory", json={"project_id": "nope"}, headers=auth
+        )
+    ).status_code == 404
+    assert (
+        client.post(
+            "/api/v1/concepts/projects/nope/memory", json={"project_id": "P1"}, headers=auth
+        )
+    ).status_code == 404
+    acts = [e.action for e in ctx.guardian.audit.recent(100)]
+    assert acts.count("concepts.memory_reference") == 2

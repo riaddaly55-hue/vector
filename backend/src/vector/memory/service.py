@@ -26,6 +26,7 @@ from vector.memory.dedup import duplicate_of, same_scope, similar_to, tombstoned
 from vector.memory.extraction import (
     MISSION_RULE,
     computation_candidates,
+    concept_candidates,
     discovery_candidates,
     engineering_candidates,
     extract_user,
@@ -260,6 +261,17 @@ class MemoryService:
         )
         with self.store.transaction() as uow:
             for c in cands:
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
+        return report
+
+    def observe_concept(
+        self, src: SourceRef, *, name: str, refs: dict[str, str], summary: str
+    ) -> ObserveReport:
+        """Reference a concept investigation from project memory (a system record with the
+        concept id in provenance; the investigation itself stays in ``concept_project``)."""
+        report = ObserveReport()
+        with self.store.transaction() as uow:
+            for c in concept_candidates(name=name, refs=refs, summary=summary, privacy=src.privacy):
                 self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
         return report
 
