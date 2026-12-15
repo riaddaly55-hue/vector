@@ -22,8 +22,8 @@ motion, final interface refinement). *Full vision* includes them.
 
 | Scope | Reqs | Implementation | Integration | Verification | Production readiness | Coverage M≥1 | Coverage M≥2 | Coverage M≥3 |
 |---|---|---|---|---|---|---|---|---|
-| In scope | 228 | 48.3% | 49.1% | 43.5% | 10.8% | 87.7% | 71.3% | 34.3% |
-| Full vision | 233 | 48.2% | 49.1% | 43.4% | 10.8% | 87.7% | 71.2% | 33.9% |
+| In scope | 228 | 51.1% | 52.5% | 46.6% | 11.3% | 92.3% | 77.8% | 34.3% |
+| Full vision | 233 | 51.0% | 52.5% | 46.5% | 11.3% | 92.3% | 77.7% | 33.9% |
 
 ## By workstream (in scope)
 
@@ -31,19 +31,19 @@ motion, final interface refinement). *Full vision* includes them.
 |---|---|---|---|---|---|---|
 | A. Unified intelligence and routing | 41 | 55.3% | 65.7% | 53.0% | 7.1% | 91.9% |
 | B. Memory, knowledge and agents | 22 | 54.0% | 58.6% | 52.4% | 7.3% | 88.2% |
-| C. Research, scientific computing and discovery | 33 | 52.6% | 45.7% | 44.8% | 6.3% | 78.3% |
-| D. Engineering, reality and simulation | 40 | 36.5% | 33.3% | 32.3% | 5.8% | 47.4% |
-| E. Voice, vision, gesture and spatial | 33 | 41.8% | 44.7% | 45.2% | 22.2% | 61.2% |
-| F. Guardian, platform, runtime and integrations | 50 | 45.9% | 42.8% | 33.8% | 11.1% | 57.9% |
+| C. Research, scientific computing and discovery | 33 | 58.3% | 52.6% | 50.4% | 6.3% | 92.2% |
+| D. Engineering, reality and simulation | 40 | 41.4% | 38.2% | 37.2% | 5.8% | 60.9% |
+| E. Voice, vision, gesture and spatial | 33 | 45.2% | 49.7% | 50.0% | 22.2% | 66.3% |
+| F. Guardian, platform, runtime and integrations | 50 | 49.5% | 47.4% | 38.1% | 13.3% | 65.9% |
 | G. Identity, product experience and interface | 9 | 63.3% | 65.2% | 56.7% | 42.5% | 93.3% |
 
 ## Maturity distribution
 
 | Maturity | Requirements | Weight |
 |---|---|---|
-| M0 | 38 | 99 |
-| M1 | 44 | 132 |
-| M2 | 82 | 300 |
+| M0 | 26 | 62 |
+| M1 | 40 | 117 |
+| M2 | 98 | 352 |
 | M3 | 69 | 272 |
 | M4 | 0 | 0 |
 
@@ -74,17 +74,17 @@ every direct dependency has a weighted mean maturity of at least M2.
 
 | Group | WS | Reqs | Mean M | Effort to M3 | Dependents | Ready | Sched now |
 |---|---|---|---|---|---|---|---|
-| `guardian.policy` | F | 13 | 2.49 | 28 | 23 | yes | 2 |
+| `guardian.policy` | F | 13 | 2.67 | 18 | 23 | yes | 2 |
 | `router.models` | A | 7 | 2.69 | 8 | 16 | yes | 1 |
 | `tools.registry` | F | 1 | 3.00 | 0 | 14 | yes | 0 |
 | `core.understand` | A | 6 | 2.54 | 11 | 10 | yes | 1 |
 | `platform.arch` | F | 2 | 3.00 | 0 | 10 | yes | 0 |
-| `scicomp.ops` | C | 9 | 2.72 | 9 | 9 | yes | 1 |
+| `scicomp.ops` | C | 9 | 2.81 | 6 | 9 | yes | 1 |
 | `memory.store` | B | 8 | 2.36 | 21 | 8 | yes | 2 |
 | `router.local` | A | 2 | 1.62 | 11 | 8 | yes | 1 |
 | `platform.db` | F | 3 | 2.09 | 10 | 8 | yes | 1 |
-| `cad.geometry` | D | 6 | 1.45 | 34 | 5 | yes | 0 |
 | `core.reason` | A | 5 | 1.79 | 23 | 5 | yes | 0 |
+| `cad.geometry` | D | 6 | 2.14 | 19 | 5 | yes | 0 |
 | `vision.scene` | E | 6 | 1.76 | 21 | 4 | yes | 0 |
 | `core.plan` | A | 4 | 2.56 | 7 | 4 | no | 3 |
 | `core.exec` | A | 5 | 2.22 | 18 | 3 | yes | 5 |
@@ -93,33 +93,33 @@ every direct dependency has a weighted mean maturity of at least M2.
 | `sim.core` | D | 2 | 1.62 | 11 | 3 | yes | 1 |
 | `agents.net` | B | 7 | 2.38 | 18 | 2 | yes | 2 |
 | `core.verify` | A | 4 | 1.88 | 18 | 2 | yes | 1 |
-| `reality.model` | D | 4 | 2.00 | 15 | 2 | no | 0 |
+| `reality.model` | D | 4 | 2.00 | 15 | 2 | yes | 0 |
 | `research.flow` | C | 8 | 2.55 | 14 | 2 | no | 1 |
 | `integrations.adapters` | F | 1 | 1.00 | 6 | 2 | yes | 0 |
 | `engineering.analysis` | D | 4 | 2.79 | 3 | 2 | yes | 0 |
 | `tools.files` | F | 3 | 2.70 | 3 | 2 | yes | 0 |
 | `identity.orb` | G | 3 | 2.50 | 0 | 2 | yes | 0 |
-| `sim.domains` | D | 8 | 0.79 | 53 | 1 | no | 0 |
-| `spatial.geo` | E | 5 | 0.86 | 30 | 1 | no | 0 |
+| `sim.domains` | D | 8 | 1.25 | 42 | 1 | no | 0 |
 | `missions.engine` | B | 4 | 1.78 | 22 | 1 | no | 3 |
 | `tools.system` | F | 4 | 0.80 | 22 | 1 | yes | 0 |
 | `voice.io` | E | 8 | 2.27 | 22 | 1 | yes | 1 |
 | `gesture.hands` | E | 8 | 2.10 | 18 | 1 | no | 0 |
+| `spatial.geo` | E | 5 | 1.79 | 17 | 1 | no | 0 |
 | `runtime.modes` | F | 3 | 1.40 | 16 | 1 | no | 1 |
 | `reality.render` | D | 3 | 1.50 | 15 | 1 | yes | 0 |
 | `runtime.sync` | F | 1 | 1.00 | 6 | 1 | yes | 0 |
 | `programming.repo` | C | 2 | 2.57 | 3 | 1 | yes | 0 |
 | `ui.home` | G | 3 | 2.73 | 3 | 1 | yes | 0 |
-| `programming.dev` | C | 8 | 0.96 | 51 | 0 | no | 0 |
-| `smarthome.devices` | F | 4 | 0.00 | 30 | 0 | no | 0 |
+| `programming.dev` | C | 8 | 1.64 | 34 | 0 | no | 0 |
 | `earth.twin` | D | 4 | 0.30 | 27 | 0 | no | 0 |
 | `core.context` | A | 7 | 1.92 | 26 | 0 | no | 2 |
-| `discovery.flow` | C | 6 | 1.70 | 26 | 0 | no | 0 |
-| `engineering.outputs` | D | 4 | 0.83 | 26 | 0 | no | 0 |
+| `engineering.outputs` | D | 4 | 0.83 | 26 | 0 | yes | 0 |
 | `arbody.track` | E | 3 | 0.33 | 24 | 0 | no | 0 |
 | `evolution.engine` | F | 4 | 0.82 | 24 | 0 | no | 0 |
 | `invention.flow` | D | 5 | 1.83 | 21 | 0 | no | 0 |
+| `discovery.flow` | C | 6 | 2.00 | 20 | 0 | no | 0 |
 | `platform.release` | F | 4 | 0.67 | 18 | 0 | no | 0 |
+| `smarthome.devices` | F | 4 | 1.40 | 16 | 0 | no | 0 |
 | `tools.vision` | E | 3 | 1.12 | 15 | 0 | no | 0 |
 | `product.proof` | A,G | 2 | 2.00 | 9 | 0 | no | 2 |
 | `runtime.hw` | F | 2 | 1.60 | 7 | 0 | yes | 0 |

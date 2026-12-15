@@ -201,16 +201,26 @@ Recognised today (EN and AR):
 - `differentiate` / `derivative of … with respect to t` → `math.differentiate`;
 - `integrate … from a to b` → `math.integrate`;
 - `simplify` / `expand` / `factor` → `math.simplify`;
-- `calculate` / `what is` → `math.simplify`, numeric expressions only.
+- `calculate` / `what is` → `math.simplify`, numeric expressions only;
+- `make a 120x80x8 mm plate with 4 holes of 10 mm at 25 mm pitch` (or `صفيحة …`) →
+  `geometry.cad_plate` with the requirement text. No export is requested, so nothing is written;
+  the reply carries the mesh check (`Verification: valid`, volume, genus);
+- `analyse dataset data/x.csv` (or `حلل البيانات …`) → `discovery.analyze_dataset` on a workspace
+  path (`..` is refused). Patterns are reported with their test results; hypotheses stay
+  `proposed, untested`.
+
+An engine result whose `verdict` is `invalid` fails the `engine_verification` check like a
+refuted mathematical result.
 
 A message counts as maths only if every multi-letter word is a known function name. Prose
 ("solve my problem with the printer", "factor in the delivery time") falls through to the
 ordinary chat path. Recognisers are a list, so each new engine adds one. When tools are
 disabled, the port reports nothing available and the Core answers normally.
 
-Evidence: `tests/test_core_engines.py` (24 tests). They run the real sympy tools through the
-real tool service (roots 2 and 3, `symbolically_verified`; `3*x^2` in Arabic), plus the
-awaiting-approval and failure paths.
+Evidence: `tests/test_core_engines.py` (27 tests). They run the real sympy tools through the
+real tool service (roots 2 and 3, `symbolically_verified`; `3*x^2` in Arabic), the CAD plate
+(volume 74302.8439 mm³, valid, no file written), a planted CSV through the dataset tool, plus
+the awaiting-approval and failure paths.
 
 ## Limitations
 

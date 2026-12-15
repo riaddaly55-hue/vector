@@ -57,10 +57,6 @@ export interface SimulationRun {
  * build" from the real 404 until it exists. Adding or correcting one is this single line per domain.
  */
 export const FUTURE_ENDPOINTS = {
-  cadBooleans: "/geometry/booleans/capabilities",
-  spatialCalibration: "/perception/spatial/calibration",
-  datasetDiscovery: "/discovery/datasets/capabilities",
-  testRunner: "/programming/tests/capabilities",
 } as const;
 export type FutureEndpoint = keyof typeof FUTURE_ENDPOINTS;
 
@@ -117,6 +113,10 @@ export const previewApi = {
   simulationDomains: () => api.get<{ items: Json[] } & Json>("/simulation-domains"),
   simulateDomain: (domain: "structural" | "thermal", specification: Json) =>
     api.post<{ execution: ExecutionView; simulation: Json | null }>(`/simulation-domains/${domain}`, { specification, purpose: "integrated preview" }),
+  cadPlate: (requirements: Json) => api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json } | null } & Json>("/geometry/cad/plate", { requirements }),
+  cadCapabilities: () => api.get<Json>("/geometry/cad/capabilities"),
+  analyzeDataset: (text: string) => api.post<{ execution: ExecutionView; output: Json | null } & Json>("/discovery/datasets/analyze", { text, format: "csv" }),
+  spatialCapabilities: () => api.get<{ tools: string[]; tracking: string; face_recognition: boolean } & Json>("/spatial/capabilities"),
   voiceStatus: () => api.get<Json>("/voice/status"),
   perceptionStatus: () => api.get<Json>("/perception/status"),
 

@@ -653,3 +653,79 @@ export function StructuralThermalTry({ onOpen }: TryProps) {
     </>
   );
 }
+
+/** A plate with a row of holes, built from requirements (no file is written: no export block). */
+export const PLATE = { length: 120, width: 80, thickness: 8, hole_count: 4, hole_diameter: 10, pitch: 25 };
+/** The same plate's volume with each hole as the 32-gon the mesh uses, and with true circles (mm³). */
+export function plateReference(p = PLATE, segments = 32): { polygon: number; circle: number } {
+  const r = p.hole_diameter / 2;
+  const gon = (segments / 2) * r * r * Math.sin((2 * Math.PI) / segments);
+  const block = p.length * p.width * p.thickness;
+  return { polygon: block - p.hole_count * gon * p.thickness, circle: block - p.hole_count * Math.PI * r * r * p.thickness };
+}
+
+export function PlateTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const r = useRun();
+  const go = () => {
+    const ref = plateReference();
+    return r.run(
+      () => previewApi.cadPlate(PLATE),
+      (d) => {
+        const display = pick(pick(pick(pick(d.output?.data, "report"), "properties"), "display"), "volume");
+        return {
+          raw: d,
+          execution: d.execution,
+          rows: [
+            ["status", d.execution.status],
+            ["verdict", d.output?.verdict],
+            [`${t("pv.t.volume")} (mm³)`, display],
+            [`${t("pv.reference")} 32-gon`, ref.polygon],
+            [`${t("pv.reference")} π r²`, ref.circle],
+          ],
+          list: d.output?.text ? [d.output.text] : undefined,
+        };
+      },
+    );
+  };
+  return (
+    <Panel r={r} onOpen={onOpen}>
+      <p className="vx-ms-dim">{t("pv.t.plate_note")}</p>
+      <Button id="pv-plate" busy={r.busy} onClick={() => void go()} label={t("pv.t.plate")} />
+    </Panel>
+  );
+}
+
+/** 60 rows with y = 2x + noise and an unrelated z: the planted relation must survive, z must not. */
+export function plantedCsv(n = 60): string {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() || 1e-12)) * Math.cos(2 * Math.PI * rnd());
+  const rows = ["x,y,z"];
+  for (let i = 0; i < n; i++) {
+    const x = rnd() * 10;
+    rows.push(`${x.toFixed(3)},${(2 * x + gauss()).toFixed(3)},${gauss().toFixed(3)}`);
+  }
+  return rows.join("\n");
+}
+
+export function DatasetTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const r = useRun();
+  const go = () =>
+    r.run(
+      () => previewApi.analyzeDataset(plantedCsv()),
+      (d) => ({
+        raw: d,
+        execution: d.execution,
+        rows: [["status", d.execution.status], ["status_counts", pick(d.output, "status_counts")], ["hypothesis_label", pick(d.output, "hypothesis_label")]],
+        list: String(pick(d.output, "text") ?? "").split("\n").filter(Boolean).slice(0, 6),
+      }),
+    );
+  return (
+    <Panel r={r} onOpen={onOpen}>
+      <p className="vx-ms-dim">{t("pv.t.dataset_note")}</p>
+      <Button id="pv-dataset" busy={r.busy} onClick={() => void go()} label={t("pv.t.dataset")} />
+    </Panel>
+  );
+}

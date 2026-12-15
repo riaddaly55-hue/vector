@@ -8,7 +8,7 @@
  * every track at once; frames are drawn on this page only and never sent; observations go to the gateway
  * only when the user presses Observe / Read text or answers a Core request; nothing identifies people.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { PerceptionAsk } from "../chat/store";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
@@ -61,6 +61,9 @@ function cssVar(name: string, fallback: string): string {
   return v || fallback;
 }
 
+// camera calibration, plane measurement and AR anchors (docs/spatial.md); uses the camera started here
+const SpatialCalibration = lazy(() => import("../spatial/SpatialWorkspace"));
+
 export default function PerceptionWorkspace({ ask, onAnswered, onClose, onOpenModeling }: PerceptionWorkspaceProps) {
   const { t, lang } = useI18n();
   const cam = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
@@ -71,6 +74,8 @@ export default function PerceptionWorkspace({ ask, onAnswered, onClose, onOpenMo
   const [engineState, setEngineState] = useState<EngineState>("idle");
   const [engineNote, setEngineNote] = useState<string>("");
   const [loadMs, setLoadMs] = useState<number | null>(null);
+  // the calibration panel (WP-SPATIAL) shares this workspace's camera; it never starts one itself
+  const [calibOpen, setCalibOpen] = useState(false);
   const [objectsOn, setObjectsOn] = useState(true);
   const [handsOn, setHandsOn] = useState(true);
   const [threshold, setThreshold] = useState(0.4);
@@ -497,11 +502,21 @@ export default function PerceptionWorkspace({ ask, onAnswered, onClose, onOpenMo
         {cam.capturing && (
           <button type="button" className="vx-sp-stop" data-testid="camera-stop" onClick={() => camera.stop("user")}>{t("sp.cam.stop")}</button>
         )}
+        <button type="button" className="vx-sp-calib" data-testid="calibration-toggle" aria-pressed={calibOpen} onClick={() => setCalibOpen((v) => !v)}>
+          {t("sc.open")}
+        </button>
         <span className="vx-model-note-head">{t("sp.local")}</span>
         <button type="button" className="vx-model-x" aria-label={t("sp.close")} title={t("sp.close")} onClick={onClose}>×</button>
       </header>
 
-      <div className="vx-sp-main">
+      {calibOpen && (
+        <Suspense fallback={<p className="vx-sr" role="status">{t("sc.title")}</p>}>
+          <div className="vx-sp-calib-panel">
+            <SpatialCalibration onClose={() => setCalibOpen(false)} />
+          </div>
+        </Suspense>
+      )}
+      <div className="vx-sp-main" hidden={calibOpen}>
         {askKey && (
           <div className="vx-sp-ask" role="alert" data-testid="perception-ask">
             <span>{t(askKey)}</span>

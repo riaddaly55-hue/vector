@@ -9,6 +9,8 @@ import type { PreviewKey } from "./messages";
 import {
   AgentsTry,
   CadTry,
+  DatasetTry,
+  PlateTry,
   CoreTry,
   DiscoveryTry,
   GuardianTry,
@@ -146,7 +148,18 @@ export const DOMAINS: Domain[] = [
       return { level: "ok", facts: [["pv.f.experiments", d.runs_experiments ?? null]] };
     },
     Try: DiscoveryTry,
-    future: "datasetDiscovery",
+  },
+  {
+    id: "datasets",
+    title: "pv.d.datasets",
+    available: "pv.a.datasets",
+    caps: ["discovery.flow.patterns", "scicomp.ops.data"],
+    status: async () => {
+      const d = await previewApi.discoveryCapabilities();
+      const tools = (d.data_tools as string[] | undefined) ?? [];
+      return { level: tools.length ? "ok" : "err", facts: [["pv.f.data_tools", tools]] };
+    },
+    Try: DatasetTry,
   },
   {
     id: "cad",
@@ -161,7 +174,17 @@ export const DOMAINS: Domain[] = [
       };
     },
     Try: CadTry,
-    future: "cadBooleans",
+  },
+  {
+    id: "cadmesh",
+    title: "pv.d.cadmesh",
+    available: "pv.a.cadmesh",
+    caps: ["geometry.engine"],
+    status: async () => {
+      const c = await previewApi.cadCapabilities();
+      return { level: "ok", facts: [["pv.f.cad_ops", Object.keys(c).slice(0, 6)]] };
+    },
+    Try: PlateTry,
   },
   {
     id: "viz3d",
@@ -207,10 +230,12 @@ export const DOMAINS: Domain[] = [
     caps: ["programming.intelligence"],
     status: async () => {
       const p = await previewApi.programmingCapabilities();
-      return { level: "ok", facts: [["pv.f.executes", p.executes_code ?? null]] };
+      return {
+        level: "ok",
+        facts: [["pv.f.executes", p.executes_code ?? null], ["pv.f.exec_approval", p.execution_requires_approval ?? null]],
+      };
     },
     Try: ProgrammingTry,
-    future: "testRunner",
   },
   {
     id: "voice",
@@ -265,12 +290,14 @@ export const DOMAINS: Domain[] = [
     available: "pv.a.spatial",
     caps: ["perception.vision_advanced", "interface.universal"],
     status: async () => {
-      const p = await previewApi.perceptionStatus();
-      return { level: lvl(p.enabled as boolean | undefined, true), facts: [["pv.f.spatial", p.spatial ?? null]] };
+      const [p, s] = await Promise.all([previewApi.perceptionStatus(), previewApi.spatialCapabilities()]);
+      return {
+        level: lvl(p.enabled as boolean | undefined, true),
+        facts: [["pv.f.spatial_tools", s.tools.length], ["pv.f.tracking", s.tracking], ["pv.f.faces", s.face_recognition]],
+      };
     },
     hint: "pv.t.camera_hint",
     link: { to: "spatial", command: "open spatial / افتح الذكاء المكاني" },
-    future: "spatialCalibration",
   },
   {
     id: "guardian",

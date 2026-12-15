@@ -28,14 +28,18 @@ Code: `frontend/src/preview/` (`PreviewWorkspace.tsx`, `domains.ts`, `TryPanels.
 | Research | `/research` | list researches | research lab |
 | Scientific Computing | `/science/status` | `POST /tools/proposals` `science.statistics` (describe) and `math.solve` | — |
 | Discovery | `/discovery/capabilities` | `POST /discovery/interpret` (draft only) | — |
+| Dataset patterns | `/discovery/capabilities` (`data_tools`) | `POST /discovery/datasets/analyze` on a CSV with a planted y–x relation and noise | — |
 | Reality / CAD | `/geometry/capabilities` | `POST /geometry/models` (sphere) then `/check`; volume vs 4/3·π·r³ | — |
+| CAD solids | `/geometry/cad/capabilities` | `POST /geometry/cad/plate` (plate with holes); volume vs the 32-gon reference | — |
 | 3D Visualization | `/reality/scenes` | list scenes, open one | modelling workspace |
 | Simulation | `/science/status` (`science.simulate_ode`) | `POST /simulations` dy/dt = −k·y; y(4) vs e^(−4k) | — |
-| Programming | `/programming/capabilities` | `POST /programming/projects` (static inspection) | — |
+| Structural / thermal | `/simulation-domains` | cantilever tip deflection vs −PL³/3EI; plane wall vs 350 K | — |
+| Programming | `/programming/capabilities` (test execution needs approval) | `POST /programming/projects` (static inspection) | — |
 | Voice | `/voice/status` | none: the microphone starts only from its button | — |
-| Vision, Gesture, Spatial/AR | `/perception/status` | none: the camera starts only in its workspace | spatial workspace |
+| Vision, Gesture | `/perception/status` | none: the camera starts only in its workspace | spatial workspace |
+| Spatial / AR | `/spatial/capabilities` (tools, tracking, face recognition off) | none: calibration runs in the perception workspace | spatial workspace |
 | Guardian | `/guardian/audit/verify`, `/guardian/approvals` | list pending approvals | approvals |
-| Smart Home | probe only | — | — |
+| Smart Home | `/home` | list simulator devices; turn on `sim.living_room.light` via `POST /home/commands` | — |
 | Runtime | `/system/status`, `/tools` | profile, environment, tool execution, hardware | — |
 
 Tool-backed operations go through the existing tool service and Guardian. When an execution comes
@@ -50,16 +54,15 @@ replace a result.
 
 ## Endpoints still being built
 
-`api.ts` holds `FUTURE_ENDPOINTS`, one line per domain another work package is adding (structural
-and thermal simulation, CAD booleans, smart home, spatial calibration, dataset pattern discovery,
-programming test runner). Each is probed with a GET; until it answers, the card shows "Not
-available in this build" with the real HTTP 404. The paths are placeholders: when a package lands,
-set its real path on that one line.
+`api.ts` keeps the `FUTURE_ENDPOINTS` mechanism (a GET probe that shows "Not available in this
+build" with the real 404), but it is empty: all six packages it held (structural/thermal
+simulation, CAD solids, smart home, spatial, dataset patterns, programming execution) have landed
+and their cards call the real endpoints.
 
 ## Verification
 
 - `npx tsc --noEmit`: clean.
-- `npx vitest run src/test/preview.test.tsx`: 7 tests (mocked API) covering all 19 cards, registry
+- `npx vitest run src/test/preview.test.tsx`: 12 tests (mocked API) covering all 22 cards, registry
   maturity, live status, the 404 probe, statistics with the independent mean check, a Guardian hold
   and the approvals link, a refusal shown as sent, sphere volume against 4/3·π·r³, Arabic RTL,
   workspace links and that `getUserMedia` is never called.

@@ -2100,10 +2100,12 @@ class CoreEngine:
         )
         ver = res.output.get("verification")
         vstatus = ver.get("status") if isinstance(ver, dict) else None
+        if vstatus is None and isinstance(res.output.get("verdict"), str):
+            vstatus = res.output["verdict"]  # CAD reports valid / invalid
         checks = [
             Check(
                 name="engine_verification",
-                status="failed" if vstatus in ("failed", "refuted") else "passed",
+                status="failed" if vstatus in ("failed", "refuted", "invalid") else "passed",
                 detail=f"{intent.tool_id}: engine verification {vstatus or 'not reported'}",
             ),
             self._readback(h, message, text),

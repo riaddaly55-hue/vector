@@ -155,3 +155,60 @@ def test_disabled_tools_fall_back_to_the_ordinary_path(ctx: AppContext) -> None:
     sink = Sink()
     _say(ctx, sink, "req-eng-05", "solve x + 1 = 2")
     assert not sink.of("engine.intent")
+
+
+# ---- CAD and dataset engines --------------------------------------------------------------
+
+
+def test_recognises_plates_and_datasets_and_leaves_prose() -> None:
+    i = E.read_intent("make a 120x80x8 mm plate with 4 holes of 10 mm at 25 mm pitch")
+    assert i is not None and i.tool_id == "geometry.cad_plate"
+    assert i.arguments == {
+        "requirements": {
+            "length": 120.0,
+            "width": 80.0,
+            "thickness": 8.0,
+            "unit": "mm",
+            "hole_count": 4,
+            "hole_diameter": 10.0,
+            "pitch": 25.0,
+        }
+    }
+    ar = E.read_intent("اصنع لوحًا 100×60×5 مم فيه 3 ثقوب بقطر 8 بتباعد 30")
+    assert ar is not None and ar.arguments["requirements"]["pitch"] == 30.0
+    d = E.read_intent("analyse dataset data/run.csv")
+    assert d is not None and d.arguments == {"path": "data/run.csv"}
+    assert E.read_intent("analyze ../secret.csv") is None
+    for prose in ("make a sandwich", "analyse the market trends", "build a plate rack"):
+        assert E.read_intent(prose) is None
+
+
+def test_core_builds_a_plate_and_reports_the_mesh_check(ctx: AppContext) -> None:
+    sink = Sink()
+    out = _say(
+        ctx, sink, "req-eng-06", "make a 120x80x8 mm plate with 4 holes of 10 mm at 25 mm pitch"
+    )
+    assert out.state is TaskState.COMPLETED, out.text
+    assert sink.of("engine.intent")[0]["tool_id"] == "geometry.cad_plate"
+    assert "volume 74302.8439 mm³" in out.text and "Verification: valid" in out.text
+    # nothing was exported: no file in the workspace
+    root = ctx.settings.resolved_workspace_roots[0]
+    assert not list(root.glob("plate*"))
+
+
+def test_core_analyses_a_workspace_dataset(ctx: AppContext) -> None:
+    import random
+
+    rnd = random.Random(3)  # noqa: S311 - a reproducible test table, not a secret
+    root = ctx.settings.resolved_workspace_roots[0]
+    root.mkdir(parents=True, exist_ok=True)
+    rows = ["x,y,z"]
+    for _ in range(60):
+        x = rnd.uniform(0, 10)
+        rows.append(f"{x:.3f},{2 * x + rnd.gauss(0, 1):.3f},{rnd.gauss(0, 1):.3f}")
+    (root / "planted.csv").write_text("\n".join(rows))
+    sink = Sink()
+    out = _say(ctx, sink, "req-eng-07", "analyse dataset planted.csv")
+    assert out.state is TaskState.COMPLETED, out.text
+    assert "y tends to increase as x increases" in out.text
+    assert "proposed, untested" in out.text

@@ -40,7 +40,8 @@ camera is calibrated and the plane pose comes from a target of known size. Depth
 
 1. Print a checkerboard and measure its square size. `cols` × `rows` counts **inner** corners
    (a board of 10×7 squares has 9×6). Start the camera in the Perception workspace.
-2. In the Spatial workspace, set the board, press **Capture view** and check the overlay (red
+2. In the Perception workspace, open **Calibration** (the header button; the panel loads on
+   demand and is in English and Arabic), set the board, press **Capture view** and check the overlay (red
    marks the first corner). Press **Keep view**. Repeat for 3–15 views with clearly different
    tilts, which the closed form needs. If detection fails, use **Click corners by hand**: click
    row by row, starting top-left.

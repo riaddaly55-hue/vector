@@ -16,3 +16,6 @@
 .vx-spatial-result dd { margin: 0; font-variant-numeric: tabular-nums; }
 .vx-spatial-measure { font-size: 18px; font-variant-numeric: tabular-nums; margin: 0; }
 .vx-spatial-msg { font-size: 12px; margin: 0; }
+/* mounted inside the Perception workspace, under its header */
+.vx-sp-calib-panel { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; }
+.vx-sp-calib[aria-pressed="true"] { border-color: var(--vx-accent); }

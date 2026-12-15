@@ -8,7 +8,7 @@ Columns: **W** weight 1-5 · **M** maturity M0-M4 · **I** integration · **V** 
 · **P** performance · **S** security · **D** demonstration (each 0-4, n/a when not
 applicable) · **Sched** now / next / later / deferred.
 
-233 requirements: 38 × M0, 44 × M1, 82 × M2, 69 × M3, 0 × M4.
+233 requirements: 26 × M0, 40 × M1, 98 × M2, 69 × M3, 0 × M4.
 
 ## A. Unified intelligence and routing
 
@@ -102,12 +102,12 @@ applicable) · **Sched** now / next / later / deferred.
 | `scicomp.ops.numerical` | Numerical mathematics and optimization | v1 §10; sup §10 | 3 | M2 | 2 | 2 | 1 | 2 | 1 | next | Scalar minimisation; no general constrained optimisation |
 | `scicomp.ops.stats` | Probability and statistics | v1 §10; sup §10 | 3 | M3 | 2 | 2 | 1 | 2 | 1 | later | — |
 | `scicomp.ops.units` | Units and dimensional analysis | v1 §10 | 3 | M3 | 3 | 2 | 1 | n/a | 1 | later | — |
-| `scicomp.ops.data` | Data processing of user datasets | v1 §10; sup §10 | 3 | M1 | 1 | 1 | 0 | 1 | 0 | next | No dataset ingestion for analysis |
+| `scicomp.ops.data` | Data processing of user datasets | v1 §10; sup §10 | 3 | M2 | 3 | 2 | 0 | 1 | 2 | next | CSV/JSON ingestion with typed columns; no spreadsheets, databases or large files |
 | `scicomp.ops.verify` | Independent verification of important results (not LLM arithmetic) | v1 §10; sup §10 | 5 | M3 | 2 | 2 | 1 | 2 | 2 | now | Core does not route model calculations through it |
 | `discovery.flow.connect` | Cross-domain connections and relationship discovery | v1 §14; sup §11 | 4 | M2 | 2 | 2 | 0 | n/a | 2 | next | Within a supplied knowledge map; no shared knowledge base |
 | `discovery.flow.hypotheses` | Research questions, hypothesis generation, competition and refinement | v1 §14; sup §11 | 4 | M2 | 2 | 2 | 0 | n/a | 2 | next | — |
 | `discovery.flow.gaps` | Knowledge gaps and contradiction maps | sup §11 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | — |
-| `discovery.flow.patterns` | Dataset pattern analysis | v1 §14; sup §11 | 3 | M0 | 0 | 0 | 0 | n/a | 0 | next | — |
+| `discovery.flow.patterns` | Dataset pattern analysis | v1 §14; sup §11 | 3 | M2 | 3 | 2 | 0 | n/a | 2 | next | Permutation tests, FDR and hold-out on tabular CSV/JSON; hypotheses stay proposed and untested |
 | `discovery.flow.investigation` | Investigation planning with evidence-gated lifecycle | sup §11 | 3 | M2 | 2 | 2 | 0 | 2 | 2 | next | — |
 | `discovery.flow.critic` | Scientific critic and causal status with assumptions | Day 18 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | later | — |
 | `programming.repo.understand` | Repository, file, dependency, architecture and module analysis | v1 §13.1; sup §23 | 4 | M3 | 2 | 2 | 0 | 2 | 2 | later | Python and partial TS/JS |
@@ -115,11 +115,11 @@ applicable) · **Sched** now / next / later / deferred.
 | `programming.dev.plan` | Development task decomposition and implementation planning | v1 §13.2; sup §23 | 3 | M1 | 1 | 1 | 0 | n/a | 0 | next | — |
 | `programming.dev.generate` | Code generation and modification | v1 §13.3; sup §23 | 4 | M1 | 1 | 1 | 0 | 2 | 1 | next | Hash-bound patches proposed; generation needs a real model |
 | `programming.dev.debug` | Debugging: error analysis and cause hypotheses | v1 §13.4; sup §23 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | — |
-| `programming.dev.tests` | Test generation and execution | v1 §13.5; sup §23 | 4 | M0 | 0 | 0 | 0 | 1 | 0 | next | Nothing is executed; needs a sandbox |
+| `programming.dev.tests` | Test generation and execution | v1 §13.5; sup §23 | 4 | M2 | 2 | 2 | 0 | 2 | 1 | next | Allowlisted test commands run with R3 approval each time, no shell; no OS-level sandbox; no test generation |
 | `programming.dev.review` | Code review, static analysis and security analysis | v1 §13.6; sup §23 | 3 | M2 | 2 | 2 | 0 | 2 | 1 | next | — |
 | `programming.dev.docs` | Documentation generation | v1 §13.7; sup §23 | 2 | M1 | 1 | 1 | 0 | n/a | 1 | later | — |
-| `programming.dev.git` | Git and GitHub workflows | v1 §13.8; sup §23 | 3 | M0 | 0 | 0 | 0 | 0 | 0 | next | — |
-| `programming.dev.verify` | Type checks, unit/integration/e2e tests, regression testing as verification | sup §23 | 3 | M1 | 1 | 1 | 0 | 1 | 0 | next | Static verification reports only |
+| `programming.dev.git` | Git and GitHub workflows | v1 §13.8; sup §23 | 3 | M2 | 2 | 2 | 0 | 2 | 1 | next | Branch and commit on a local work branch with approval; no push or GitHub workflows |
+| `programming.dev.verify` | Type checks, unit/integration/e2e tests, regression testing as verification | sup §23 | 3 | M2 | 2 | 2 | 0 | 2 | 1 | next | Approved test execution with rollback; type checks and e2e not orchestrated |
 
 ## D. Engineering, reality and simulation
 
@@ -139,11 +139,11 @@ applicable) · **Sched** now / next / later / deferred.
 | `engineering.outputs.schematics` | Engineering schematics and circuit diagrams | v1 Part II §8; sup §12 | 2 | M0 | 0 | 0 | 0 | n/a | 0 | later | — |
 | `engineering.outputs.traceability` | Traceability principles → models → designs → simulations → validation → implementation | v1 Part II §8; sup §42 | 4 | M1 | 1 | 1 | 0 | n/a | 0 | next | Each engine records provenance; no cross-engine chain |
 | `cad.geometry.primitives` | Primitive and parametric geometry bound to design parameters | sup §12 | 4 | M2 | 2 | 2 | 0 | 2 | 2 | next | Idealised primitives |
-| `cad.geometry.profiles` | Curves, profiles, extrusion and revolution | sup §12 | 4 | M1 | 1 | 1 | 0 | n/a | 1 | next | Only the involute gear profile is extruded |
-| `cad.geometry.booleans` | Boolean operations, fillets and chamfers | sup §12 | 4 | M0 | 0 | 0 | 0 | n/a | 0 | next | Needs a CAD kernel |
+| `cad.geometry.profiles` | Curves, profiles, extrusion and revolution | sup §12 | 4 | M2 | 2 | 2 | 0 | n/a | 2 | next | Polygon profiles with extrude and revolve; no splines or constraint sketcher |
+| `cad.geometry.booleans` | Boolean operations, fillets and chamfers | sup §12 | 4 | M2 | 2 | 2 | 0 | n/a | 2 | next | Mesh CSG (union/difference/intersection) with watertightness checks; no fillets or chamfers, no B-rep kernel |
 | `cad.geometry.validate` | Geometry validation (meshes, interference, clearance) | sup §12 | 3 | M3 | 2 | 2 | 0 | n/a | 2 | later | — |
 | `cad.geometry.assemblies` | Assemblies, constraints and component relationships | sup §12 | 4 | M2 | 2 | 2 | 0 | n/a | 2 | next | Mates and gear couplings only |
-| `cad.geometry.io` | CAD import/export (STEP, glTF, STL) | sup §12 | 3 | M1 | 1 | 1 | 0 | n/a | 1 | next | glTF export only; no STEP |
+| `cad.geometry.io` | CAD import/export (STEP, glTF, STL) | sup §12 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | STL import/export and glTF export; no STEP |
 | `reality.model.parametric` | Editable parametric scene document with provenance | sup §12 | 4 | M3 | 3 | 3 | 1 | 2 | 3 | later | — |
 | `reality.model.subjects` | Construct complex subjects (machines, robots, electronics, structures) | sup §13 | 4 | M1 | 1 | 1 | 0 | n/a | 1 | next | Gear assemblies only |
 | `reality.model.joints` | Fixed, revolute and prismatic joints; kinematics; dynamics | sup §12 | 4 | M2 | 2 | 2 | 1 | n/a | 3 | next | Rigid gear-train kinematics only; no dynamics |
@@ -154,8 +154,8 @@ applicable) · **Sched** now / next / later / deferred.
 | `sim.core.framework` | Modular solver registry exposing assumptions, units, conditions, method, version, validation, limits | sup §14 | 5 | M2 | 2 | 2 | 1 | 2 | 2 | now | Two solver families with different contracts |
 | `sim.core.experiments` | Parameter sweeps, scenario comparison, sensitivity | v1 §11; sup §14, §16 | 3 | M1 | 1 | 1 | 0 | n/a | 1 | next | Sensitivity in the design engine only; no sweeps or Monte Carlo |
 | `sim.domains.mechanical` | Mechanical kinematics and dynamics, robotics | sup §14 | 4 | M2 | 2 | 2 | 1 | n/a | 3 | next | Kinematics of gear trains only |
-| `sim.domains.structural` | Structural stress, strain, deformation (FEA) | sup §14 | 4 | M0 | 0 | 0 | 0 | n/a | 0 | next | — |
-| `sim.domains.thermal` | Heat transfer and temperature distribution | sup §14 | 3 | M1 | 1 | 1 | 0 | n/a | 1 | next | Lumped ODE models only |
+| `sim.domains.structural` | Structural stress, strain, deformation (FEA) | sup §14 | 4 | M2 | 2 | 2 | 0 | n/a | 2 | next | 1D beam/frame models checked against closed forms; no 2D/3D FEA |
+| `sim.domains.thermal` | Heat transfer and temperature distribution | sup §14 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | Conduction models checked against analytic profiles; no 2D/3D or convection solver |
 | `sim.domains.fluid` | Fluid flow, pressure and velocity | sup §14 | 3 | M0 | 0 | 0 | 0 | n/a | 0 | later | — |
 | `sim.domains.electrical` | Electric/magnetic fields, circuits, power and control systems | sup §14 | 3 | M1 | 1 | 1 | 0 | n/a | 1 | later | Circuits and control expressible as ODEs only |
 | `sim.domains.optical` | Optical systems and light propagation | sup §14 | 2 | M0 | 0 | 0 | 0 | n/a | 0 | later | — |
@@ -196,10 +196,10 @@ applicable) · **Sched** now / next / later / deferred.
 | `gesture.hands.falseactivation` | False activation measured and reduced | sup §19 | 3 | M2 | n/a | 2 | 1 | n/a | 1 | next | Single-frame rates on stills; no live-person measurement |
 | `gesture.hands.workspaces` | Touchless manipulation of visualizations and approved workspaces | sup §19 | 2 | M2 | 2 | 3 | 1 | 2 | 3 | next | The spatial workspace's model only |
 | `spatial.geo.levels` | Explicit 2D / relative / metric / world-tracked levels with uncertainty | sup §20 | 3 | M3 | 2 | 2 | n/a | n/a | 2 | later | — |
-| `spatial.geo.calibration` | Camera calibration and coordinate transformations | sup §20 | 3 | M1 | 1 | 1 | 0 | n/a | 0 | next | Modelled; no calibration procedure |
-| `spatial.geo.depth` | Depth estimation | sup §20 | 3 | M0 | 0 | 0 | 0 | n/a | 0 | next | — |
-| `spatial.geo.tracking` | Plane detection, camera pose, object tracking, mapping, anchors, occlusion | sup §20 | 3 | M0 | 0 | 0 | 0 | n/a | 0 | later | WebXR immersive AR unsupported in the test environment |
-| `spatial.geo.metric` | Metric measurements where supported | sup §20 | 2 | M0 | 0 | 0 | 0 | n/a | 0 | later | Promotions refused without evidence (correct behaviour) |
+| `spatial.geo.calibration` | Camera calibration and coordinate transformations | sup §20 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | Zhang calibration from user-captured board corners; not validated on target devices |
+| `spatial.geo.depth` | Depth estimation | sup §20 | 3 | M1 | 2 | 2 | 0 | n/a | 1 | next | Geometric single-image estimates (known size, ground plane) with uncertainty; no learned depth or sensor |
+| `spatial.geo.tracking` | Plane detection, camera pose, object tracking, mapping, anchors, occlusion | sup §20 | 3 | M1 | 2 | 2 | 0 | n/a | 1 | later | Single-view planar pose and persisted anchors; no continuous tracking, mapping, plane detection or occlusion |
+| `spatial.geo.metric` | Metric measurements where supported | sup §20 | 2 | M2 | 2 | 2 | 0 | n/a | 1 | later | Metric distances on a calibrated plane with propagated uncertainty; off-plane metric not supported |
 | `arbody.track.pose` | Body pose and body-landmark tracking | sup §21 | 3 | M0 | 0 | 0 | 0 | 0 | 0 | later | — |
 | `arbody.track.overlay` | Interactive 3D placed relative to the user and environment (exoskeleton concepts, overlays) | sup §21 | 3 | M0 | 0 | 0 | 0 | 0 | 0 | later | Screen-space overlay only |
 | `arbody.track.disclaim` | Overlay never presented as verified fit, medical suitability or safety | sup §21 | 3 | M1 | 1 | 1 | n/a | n/a | 1 | later | Screen-space label exists; body overlays do not |
@@ -229,10 +229,10 @@ applicable) · **Sched** now / next / later / deferred.
 | `guardian.policy.devices` | Camera and microphone authorization | sup §24, §38 | 5 | M3 | 3 | 3 | n/a | 3 | 3 | later | — |
 | `guardian.policy.external` | External service and data-transmission permissions | sup §24, §38 | 4 | M3 | 3 | 3 | n/a | 3 | 2 | later | — |
 | `guardian.policy.agents` | Agent permissions; no agent privilege escalation | sup §24, §38 | 5 | M3 | 3 | 2 | n/a | 2 | 1 | now | Agents never execute today, so escalation is untested under execution |
-| `guardian.policy.smarthome` | Smart-home action permissions | sup §24 | 3 | M0 | 0 | 0 | n/a | 0 | 0 | later | — |
+| `guardian.policy.smarthome` | Smart-home action permissions | sup §24 | 3 | M2 | 2 | 2 | n/a | 2 | 1 | later | home.read R0, control R1, sensitive/automation R4; not exercised on real devices |
 | `guardian.policy.taint` | Untrusted-content taint propagation | registry | 4 | M2 | 3 | 2 | n/a | 2 | 1 | next | — |
 | `guardian.policy.secrets` | Encrypted secrets vault | registry; sup §38 | 4 | M2 | 3 | 2 | n/a | 3 | 3 | now | Tested with an in-memory keyring only; not yet verified against a real OS keyring (none in this container); changes need a restart; no key rotation |
-| `guardian.policy.sandbox` | Code-execution sandbox | registry; sup §24 | 4 | M1 | 0 | 0 | n/a | 1 | 0 | next | — |
+| `guardian.policy.sandbox` | Code-execution sandbox | registry; sup §24 | 4 | M2 | 2 | 2 | n/a | 2 | 0 | next | Bounded processes: fixed argv, allowlisted env, timeouts, R3 per run; no container or seccomp isolation |
 | `guardian.policy.shared` | One security layer shared by all engines | sup §24 | 5 | M3 | 3 | 2 | n/a | 3 | 1 | later | — |
 | `evolution.engine.evaluate` | Capability evaluation, performance analysis, weakness identification | v1 §16; sup §25 | 3 | M1 | 0 | 0 | 0 | 1 | 0 | next | — |
 | `evolution.engine.propose` | Improvement, module, tool and model-update proposals | v1 §16; sup §25 | 2 | M1 | 0 | 0 | 0 | 1 | 0 | later | — |
@@ -250,9 +250,9 @@ applicable) · **Sched** now / next / later / deferred.
 | `runtime.hw.adaptive` | Resource monitoring, adaptive model/workload selection, on-demand loading | v1 §22-23; sup §29 | 3 | M2 | 2 | 2 | 1 | n/a | 1 | next | Profiles and lazy chunks; no adaptive model selection by load |
 | `runtime.hw.portable` | Portable installation on external storage | v1 §22 | 2 | M1 | 1 | 0 | 0 | 1 | 0 | later | — |
 | `integrations.adapters.framework` | External integrations through controlled adapters | v1 §19; sup §8 | 3 | M1 | 0 | 0 | 0 | 1 | 0 | next | — |
-| `smarthome.devices.model` | Rooms, groups, device states, discovery, protocol, health | sup §22 | 3 | M0 | 0 | 0 | 0 | 0 | 0 | next | Feature registry F-12 only |
-| `smarthome.devices.control` | Authorized device control (lights, plugs, curtains, HVAC, appliances...) | sup §22 | 3 | M0 | 0 | 0 | 0 | 0 | 0 | later | Needs a validated bridge and a real device |
-| `smarthome.devices.automation` | Routines, scenes, schedules, conditional workflows | sup §22 | 2 | M0 | 0 | 0 | 0 | 0 | 0 | later | — |
+| `smarthome.devices.model` | Rooms, groups, device states, discovery, protocol, health | sup §22 | 3 | M2 | 2 | 2 | 0 | 2 | 2 | next | Rooms, states and health on a built-in simulator and a Home Assistant adapter; no real bridge validated, no discovery |
+| `smarthome.devices.control` | Authorized device control (lights, plugs, curtains, HVAC, appliances...) | sup §22 | 3 | M2 | 2 | 2 | 0 | 2 | 2 | later | Guardian-approved commands with state verification run against the simulator only; no real device controlled |
+| `smarthome.devices.automation` | Routines, scenes, schedules, conditional workflows | sup §22 | 2 | M1 | 2 | 1 | 0 | 2 | 1 | later | Rules stored, evaluated and run on request with per-action R4 approval; no scheduler by design |
 | `smarthome.devices.standards` | Matter/Thread/Zigbee/Home Assistant compatibility validated | sup §22 | 2 | M0 | 0 | 0 | 0 | n/a | 0 | later | — |
 | `lifestyle.tools.productivity` | Reminders, timers, calendar, tasks, notes, lists, routines | v1 §19; sup §22 | 2 | M0 | 0 | 0 | 0 | 0 | 0 | later | Feature registry F-15 only |
 | `platform.release.crossplatform` | Full application across operating systems (web is temporary) | v1 §25 phase 19; sup §26, §30 | 3 | M1 | 0 | 0 | 0 | n/a | 0 | later | — |
@@ -309,12 +309,10 @@ still at M0 or M1. They stay in the agreed scope; see
 | `voice.io.reactive` | Voice-reactive behaviour and configurable style | M1 | later | v1 §18; sup §17 |
 | `vision.scene.changes` | Relevant scene-change detection | M0 | later | sup §18 |
 | `gesture.hands.combos` | Gesture combinations (two-hand) | M0 | later | sup §19 |
-| `spatial.geo.tracking` | Plane detection, camera pose, object tracking, mapping, anchors, occlusion | M0 | later | sup §20 |
-| `spatial.geo.metric` | Metric measurements where supported | M0 | later | sup §20 |
+| `spatial.geo.tracking` | Plane detection, camera pose, object tracking, mapping, anchors, occlusion | M1 | later | sup §20 |
 | `arbody.track.pose` | Body pose and body-landmark tracking | M0 | later | sup §21 |
 | `arbody.track.overlay` | Interactive 3D placed relative to the user and environment (exoskeleton concepts, overlays) | M0 | later | sup §21 |
 | `arbody.track.disclaim` | Overlay never presented as verified fit, medical suitability or safety | M1 | later | sup §21 |
-| `guardian.policy.smarthome` | Smart-home action permissions | M0 | later | sup §24 |
 | `evolution.engine.propose` | Improvement, module, tool and model-update proposals | M1 | later | v1 §16; sup §25 |
 | `evolution.engine.rollout` | Regression monitoring, controlled rollout and rollback | M0 | later | sup §25 |
 | `evolution.engine.guard` | Never grants itself privileges or modifies security controls | M1 | later | v1 §16; sup §25 |
@@ -322,8 +320,7 @@ still at M0 or M1. They stay in the agreed scope; see
 | `runtime.modes.cloud` | Cloud runtime: cloud models, central storage, heavy compute | M1 | later | v1 §17.2; sup §27 |
 | `runtime.sync.engine` | Local-first sync: conflict detection/resolution, offline, recovery, multi-device | M1 | later | v1 §3.7; sup §28 |
 | `runtime.hw.portable` | Portable installation on external storage | M1 | later | v1 §22 |
-| `smarthome.devices.control` | Authorized device control (lights, plugs, curtains, HVAC, appliances...) | M0 | later | sup §22 |
-| `smarthome.devices.automation` | Routines, scenes, schedules, conditional workflows | M0 | later | sup §22 |
+| `smarthome.devices.automation` | Routines, scenes, schedules, conditional workflows | M1 | later | sup §22 |
 | `smarthome.devices.standards` | Matter/Thread/Zigbee/Home Assistant compatibility validated | M0 | later | sup §22 |
 | `lifestyle.tools.productivity` | Reminders, timers, calendar, tasks, notes, lists, routines | M0 | later | v1 §19; sup §22 |
 | `platform.release.crossplatform` | Full application across operating systems (web is temporary) | M1 | later | v1 §25 phase 19; sup §26, §30 |

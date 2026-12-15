@@ -11,6 +11,7 @@
  * by hand, row by row starting top-left, which feeds the same calibration.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useI18n } from "../i18n/I18n";
 import { camera } from "../perception/camera";
 import { findChessboard, toGray, type Pt } from "./corners";
 import { spatialApi, toXY, type Board, type CalibrationData, type CameraParams, type MeasureData, type ProjectedAnchor, type XY } from "./api";
@@ -23,6 +24,7 @@ interface Still { canvas: HTMLCanvasElement; corners: Pt[] | null; reason: strin
 export interface SpatialWorkspaceProps { onClose?: () => void }
 
 export default function SpatialWorkspace({ onClose }: SpatialWorkspaceProps) {
+  const { t } = useI18n();
   const cam = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [board, setBoard] = useState<Board>({ cols: 9, rows: 6, square_m: 0.025 });
   const [still, setStill] = useState<Still | null>(null);
@@ -47,7 +49,7 @@ export default function SpatialWorkspace({ onClose }: SpatialWorkspaceProps) {
   const capture = () => {
     const v = camera.video;
     if (!v || !camera.state.capturing || !v.videoWidth) {
-      setMessage("Start the camera in the Perception workspace first; this workspace never starts it.");
+      setMessage(t("sc.need_camera"));
       return;
     }
     const c = document.createElement("canvas");
@@ -63,7 +65,7 @@ export default function SpatialWorkspace({ onClose }: SpatialWorkspaceProps) {
     setProjected([]);
     setMeasured(null);
     setMode(r.corners ? "corners" : "manual");
-    setMessage(r.corners ? `Board found (${expected} corners).` : `Board not found: ${r.reason}. Click the ${expected} inner corners row by row, starting top-left.`);
+    setMessage(r.corners ? t("sc.found").replace("{n}", String(expected)) : t("sc.not_found").replace("{reason}", r.reason).replace("{n}", String(expected)));
   };
 
   // ---- drawing ----------------------------------------------------------------------------------------------
@@ -74,6 +76,12 @@ export default function SpatialWorkspace({ onClose }: SpatialWorkspaceProps) {
     c.height = still.canvas.height;
     const g = c.getContext("2d");
     if (!g) return;
+    const css = getComputedStyle(c);
+    const tok = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+    const corner = tok("--vx-accent", "#f5a623");
+    const first = tok("--vx-danger", "#ff5a3c");
+    const measure = tok("--vx-accent-bright", "#ffd08a");
+    const anchor = tok("--vx-gold-100", "#fff1d6");
     g.drawImage(still.canvas, 0, 0);
     const dot = (p: Pt, color: string, r = 4) => {
       g.beginPath();
@@ -83,26 +91,28 @@ export default function SpatialWorkspace({ onClose }: SpatialWorkspaceProps) {
       g.stroke();
     };
     const pts = still.corners ?? clicks;
-    pts.forEach((p, i) => dot(p, i === 0 ? "#ff5a5a" : "#4ad991"));
+    pts.forEach((p, i) => dot(p, i === 0 ? first : corner));
     if (pts.length > 1) {
       g.beginPath();
       pts.forEach((p, i) => (i ? g.lineTo(p.x + 0.5, p.y + 0.5) : g.moveTo(p.x + 0.5, p.y + 0.5)));
-      g.strokeStyle = "rgba(74,217,145,0.5)";
+      g.strokeStyle = corner;
+      g.globalAlpha = 0.5;
       g.lineWidth = 1;
       g.stroke();
+      g.globalAlpha = 1;
     }
-    if (mode === "measure") clicks.forEach((p) => dot(p, "#ffd84a", 6));
+    if (mode === "measure") clicks.forEach((p) => dot(p, measure, 6));
     for (const a of projected) {
       if (!a.drawable || !a.pixel) continue;
       if (a.kind === "plane" && a.corners?.every(Boolean)) {
         g.beginPath();
         a.corners.forEach((q, i) => (i ? g.lineTo(q![0] + 0.5, q![1] + 0.5) : g.moveTo(q![0] + 0.5, q![1] + 0.5)));
         g.closePath();
-        g.strokeStyle = "#6fb6ff";
+        g.strokeStyle = anchor;
         g.stroke();
       }
-      dot({ x: a.pixel[0], y: a.pixel[1] }, "#6fb6ff", 7);
-      g.fillStyle = "#6fb6ff";
+      dot({ x: a.pixel[0], y: a.pixel[1] }, anchor, 7);
+      g.fillStyle = anchor;
       g.font = "14px sans-serif";
       g.fillText(a.name, a.pixel[0] + 10, a.pixel[1] - 8);
     }
@@ -121,7 +131,7 @@ export default function SpatialWorkspace({ onClose }: SpatialWorkspaceProps) {
     try {
       const r = await f();
       if (!r.output) {
-        setMessage(`Not run: ${r.execution.status}${r.execution.error ? ` (${JSON.stringify(r.execution.error)})` : ""}`);
+        setMessage(`${t("sc.not_run")} ${r.execution.status}${r.execution.error ? ` (${JSON.stringify(r.execution.error)})` : ""}`);
         return null;
       }
       setMessage(r.output.text);
@@ -161,7 +171,7 @@ export default function SpatialWorkspace({ onClose }: SpatialWorkspaceProps) {
     if (!still || !boardCorners) return;
     setViews([...views, toXY(boardCorners)]);
     setSize({ w: still.canvas.width, h: still.canvas.height });
-    setMessage(`View ${views.length + 1} kept (coordinates only).`);
+    setMessage(t("sc.kept").replace("{n}", String(views.length + 1)));
   };
 
   const calibrate = async () => {
@@ -179,49 +189,49 @@ export default function SpatialWorkspace({ onClose }: SpatialWorkspaceProps) {
   const num = (v: string, min: number) => Math.max(min, Number(v) || min);
 
   return (
-    <section className="vx-spatial" aria-label="Spatial calibration and measurement">
+    <section className="vx-spatial" aria-label={t("sc.title")} data-testid="spatial-calibration">
       <header className="vx-spatial-head">
-        <h2>Spatial</h2>
-        <span className="vx-spatial-cam" data-capturing={cam.capturing}>{cam.capturing ? "camera on (started in Perception)" : "camera off"}</span>
-        {onClose && <button type="button" onClick={onClose}>Close</button>}
+        <h3>{t("sc.title")}</h3>
+        <span className="vx-spatial-cam" data-capturing={cam.capturing}>{cam.capturing ? t("sc.cam_on") : t("sc.cam_off")}</span>
+        {onClose && <button type="button" onClick={onClose}>{t("sc.close")}</button>}
       </header>
       <div className="vx-spatial-body">
         <div className="vx-spatial-view">
           {still ? (
-            <canvas ref={view} onClick={(e) => void onClick(e)} aria-label="Captured still with detected corners" />
+            <canvas ref={view} onClick={(e) => void onClick(e)} aria-label={t("sc.still")} />
           ) : (
-            <p className="vx-spatial-empty">Capture a still of a printed checkerboard. The image stays in this page.</p>
+            <p className="vx-spatial-empty">{t("sc.empty")}</p>
           )}
         </div>
         <div className="vx-spatial-side">
           <fieldset>
-            <legend>Board (inner corners)</legend>
-            <label>cols <input type="number" min={2} max={40} value={board.cols} onChange={(e) => setBoard({ ...board, cols: num(e.target.value, 2) })} /></label>
-            <label>rows <input type="number" min={2} max={40} value={board.rows} onChange={(e) => setBoard({ ...board, rows: num(e.target.value, 2) })} /></label>
-            <label>square (m) <input type="number" step="0.001" min={0.001} value={board.square_m} onChange={(e) => setBoard({ ...board, square_m: num(e.target.value, 0.001) })} /></label>
+            <legend>{t("sc.board")}</legend>
+            <label>{t("sc.cols")} <input type="number" min={2} max={40} value={board.cols} onChange={(e) => setBoard({ ...board, cols: num(e.target.value, 2) })} /></label>
+            <label>{t("sc.rows")} <input type="number" min={2} max={40} value={board.rows} onChange={(e) => setBoard({ ...board, rows: num(e.target.value, 2) })} /></label>
+            <label>{t("sc.square")} <input type="number" step="0.001" min={0.001} value={board.square_m} onChange={(e) => setBoard({ ...board, square_m: num(e.target.value, 0.001) })} /></label>
           </fieldset>
           <div className="vx-spatial-actions">
-            <button type="button" disabled={!cam.capturing || busy} onClick={capture}>Capture view</button>
-            <button type="button" disabled={!still} onClick={() => { setMode("manual"); setClicks([]); setStill(still && { ...still, corners: null }); }}>Click corners by hand</button>
-            {mode === "manual" && <button type="button" disabled={!clicks.length} onClick={() => setClicks(clicks.slice(0, -1))}>Undo click ({clicks.length}/{expected})</button>}
-            <button type="button" disabled={!boardCorners} onClick={keepView}>Keep view</button>
-            <button type="button" disabled={views.length < 3 || busy} onClick={() => void calibrate()}>Calibrate ({views.length} views)</button>
-            {views.length > 0 && <button type="button" onClick={() => { setViews([]); setSize(null); }}>Clear views</button>}
+            <button type="button" disabled={!cam.capturing || busy} onClick={capture}>{t("sc.capture")}</button>
+            <button type="button" disabled={!still} onClick={() => { setMode("manual"); setClicks([]); setStill(still && { ...still, corners: null }); }}>{t("sc.manual")}</button>
+            {mode === "manual" && <button type="button" disabled={!clicks.length} onClick={() => setClicks(clicks.slice(0, -1))}>{t("sc.undo")} ({clicks.length}/{expected})</button>}
+            <button type="button" disabled={!boardCorners} onClick={keepView}>{t("sc.keep")}</button>
+            <button type="button" disabled={views.length < 3 || busy} onClick={() => void calibrate()}>{t("sc.calibrate")} ({views.length})</button>
+            {views.length > 0 && <button type="button" onClick={() => { setViews([]); setSize(null); }}>{t("sc.clear")}</button>}
           </div>
           {calib && (
             <dl className="vx-spatial-result">
               <dt>fx, fy</dt><dd>{calib.camera.fx.toFixed(1)} ± {calib.sigma.fx.toFixed(1)}, {calib.camera.fy.toFixed(1)} ± {calib.sigma.fy.toFixed(1)} px</dd>
               <dt>cx, cy</dt><dd>{calib.camera.cx.toFixed(1)}, {calib.camera.cy.toFixed(1)} px</dd>
               <dt>k1, k2</dt><dd>{calib.camera.k1.toFixed(4)}, {calib.camera.k2.toFixed(4)}</dd>
-              <dt>reprojection RMS</dt><dd>{calib.rms_px.toFixed(3)} px ({calib.views} views)</dd>
+              <dt>{t("sc.rms")}</dt><dd>{calib.rms_px.toFixed(3)} px ({calib.views})</dd>
             </dl>
           )}
           <div className="vx-spatial-actions">
-            <button type="button" disabled={!calib || !boardCorners} onClick={() => { setMode("measure"); setClicks([]); }}>Measure two points on the board plane</button>
-            <label>anchor <input value={anchorName} maxLength={80} onChange={(e) => setAnchorName(e.target.value)} /></label>
-            <label>frame <input value={frame} maxLength={72} onChange={(e) => setFrame(e.target.value)} /></label>
-            <button type="button" disabled={!calib || !boardCorners} onClick={() => setMode("anchor")}>Place anchor at next click</button>
-            <button type="button" disabled={!calib || !boardCorners || busy} onClick={() => void showAnchors()}>Show anchors</button>
+            <button type="button" disabled={!calib || !boardCorners} onClick={() => { setMode("measure"); setClicks([]); }}>{t("sc.measure")}</button>
+            <label>{t("sc.anchor")} <input value={anchorName} maxLength={80} onChange={(e) => setAnchorName(e.target.value)} /></label>
+            <label>{t("sc.frame")} <input value={frame} maxLength={72} onChange={(e) => setFrame(e.target.value)} /></label>
+            <button type="button" disabled={!calib || !boardCorners} onClick={() => setMode("anchor")}>{t("sc.place")}</button>
+            <button type="button" disabled={!calib || !boardCorners || busy} onClick={() => void showAnchors()}>{t("sc.show")}</button>
           </div>
           {measured?.distance_m != null && (
             <p className="vx-spatial-measure">
@@ -229,7 +239,7 @@ export default function SpatialWorkspace({ onClose }: SpatialWorkspaceProps) {
             </p>
           )}
           {message && <p role="status" className="vx-spatial-msg">{message}</p>}
-          <p className="vx-spatial-note">Measurements hold only for points on the board's plane. Depth estimates are geometric, not learned.</p>
+          <p className="vx-spatial-note">{t("sc.note")}</p>
         </div>
       </div>
     </section>

@@ -43,6 +43,10 @@ const api = vi.hoisted(() => ({
   homeCommand: vi.fn(),
   simulationDomains: vi.fn(),
   simulateDomain: vi.fn(),
+  cadPlate: vi.fn(),
+  cadCapabilities: vi.fn(),
+  analyzeDataset: vi.fn(),
+  spatialCapabilities: vi.fn(),
 }));
 vi.mock("../preview/api", async (orig) => ({ ...(await orig<typeof import("../preview/api")>()), previewApi: api }));
 
@@ -51,7 +55,7 @@ import { messages } from "../i18n/messages";
 import PreviewWorkspace from "../preview/PreviewWorkspace";
 import { DOMAINS } from "../preview/domains";
 import { previewAr, previewEn } from "../preview/messages";
-import { decaySpec, parseNumbers, sphereSpec } from "../preview/TryPanels";
+import { decaySpec, parseNumbers, plantedCsv, plateReference, sphereSpec } from "../preview/TryPanels";
 
 const status = {
   version: "0.1", profile: "dev", environment: "local", admin_actions_enabled: true, chat_enabled: false, uptime_s: 1,
@@ -92,6 +96,8 @@ beforeEach(() => {
   api.approvals.mockResolvedValue({ items: [] });
   api.auditVerify.mockResolvedValue({ ok: true, records: 3 });
   api.simulationDomains.mockResolvedValue({ items: [] });
+  api.cadCapabilities.mockResolvedValue({ operations: [], formats: [] });
+  api.spatialCapabilities.mockResolvedValue({ tools: ["spatial.calibrate"], tracking: "none", face_recognition: false });
   api.home.mockResolvedValue({ simulated: true, adapters: ["simulator"], devices: 8, rooms: 5, execution_enabled: true });
 });
 
@@ -107,7 +113,7 @@ const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
 describe("integrated preview", () => {
   it("shows every approved domain with registry maturity, live status and honest probes", async () => {
     ui();
-    expect(DOMAINS).toHaveLength(20);
+    expect(DOMAINS).toHaveLength(22);
     for (const d of DOMAINS) expect(screen.getByTestId(`pv-card-${d.id}`)).toBeTruthy();
     const sci = screen.getByTestId("pv-card-science");
     await waitFor(() => expect(within(sci).getByText(/M2 · Started/)).toBeTruthy());
@@ -225,5 +231,33 @@ describe("integrated preview", () => {
     await waitFor(() => expect(within(card).getByTestId("pv-row-verification").textContent).toBe("numerically_verified"));
     // −1000·8 / (3·200e9·8e-6)
     expect(within(card).getByText(/PL³\/3EI/)).toBeTruthy();
+  });
+
+  it("builds the plate mesh and shows the 32-gon and circle references beside the backend volume", async () => {
+    const ref = plateReference();
+    expect(ref.polygon).toBeCloseTo(74302.8438782, 4); // the value the backend reported for this plate
+    expect(ref.circle).toBeLessThan(ref.polygon);
+    api.cadPlate.mockResolvedValue({
+      execution: { id: "exe-p", status: "completed", approval_id: null },
+      output: { verdict: "valid", text: "Plate plate: valid", data: { report: { properties: { display: { volume: 74302.8438782 } } } } },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-plate-run"));
+    const card = screen.getByTestId("pv-card-cadmesh");
+    await waitFor(() => expect(within(card).getByTestId("pv-row-verdict").textContent).toBe("valid"));
+  });
+
+  it("sends a planted table to pattern discovery", async () => {
+    const csv = plantedCsv();
+    expect(csv.split("\n")).toHaveLength(61);
+    api.analyzeDataset.mockResolvedValue({
+      execution: { id: "exe-d", status: "completed", approval_id: null },
+      output: { status_counts: { survived: 2 }, hypothesis_label: "HYPOTHESIS", text: "F1 y tends to increase as x increases" },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-dataset-run"));
+    await waitFor(() => expect(api.analyzeDataset).toHaveBeenCalledWith(csv));
+    const card = screen.getByTestId("pv-card-datasets");
+    await waitFor(() => expect(within(card).getAllByText(/y tends to increase/).length).toBeGreaterThan(0));
   });
 });
