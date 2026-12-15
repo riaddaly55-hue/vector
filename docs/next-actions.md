@@ -11,7 +11,8 @@ not here. The mapping from the final vision to the catalog is in
 |---|---|---|
 | `de16332`, `985a0e5`, `f1f6f19` | Semantic memory (ADR-0029); prior mission results in Core context with provenance | `test_memory_semantic.py`, `test_memory.py`, `eval_semantic.py` |
 | `2b287fe` | Secrets vault, OS keyring master key (ADR-0030) | `test_vault.py` (in-memory keyring) |
-| (this commit) | Durable job queue; mission runs as jobs; interrupted missions resumable (ADR-0031) | `test_jobs.py`, `test_missions_restart.py` (incl. SIGKILL), `missions.test.tsx` |
+| `5d1a842`, `7d4c73a` | Durable job queue; mission runs as jobs; interrupted missions resumable (ADR-0031) | `test_jobs.py`, `test_missions_restart.py` (incl. SIGKILL), `missions.test.tsx` |
+| (this commit) | First live Core chat answer from a real local model (EN + AR) | `verification/core-chat-local-model.md`, `scripts/e2e/core_chat_live.py` |
 
 ## Exact next actions (in order)
 
@@ -21,7 +22,9 @@ not here. The mapping from the final vision to the catalog is in
    (simulation, scientific computations, concepts, reasoning), and retrieval of the full record on
    demand.
 3. Memory workspace (temporary functional UI): inspect, correct, delete, export.
-4. `router.models.providers`: the local model through Core chat, with Guardian approval per call.
+4. Answer quality with the local model: Core chat now answers live (core-chat-local-model.md), but
+   content correctness is unchecked and the 4B model made a factual error; evaluate a small fixed
+   question set, and consider disabling Qwen3's hidden reasoning for chat to cut CPU time.
 5. Semantic memory follow-ups:
    - a larger bilingual evaluation set;
    - Arabic-to-English recall;
