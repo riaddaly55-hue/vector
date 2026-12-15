@@ -10,7 +10,20 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useI18n } from "../i18n/I18n";
 import { explain } from "../missions/MissionWorkspace";
 import "../missions/missions.css";
-import { researchApi, type Execution, type ResearchBrief, type ResearchView, type RunView } from "./api";
+import {
+  researchApi,
+  type EvidenceRow,
+  type Execution,
+  type GuardianApproval,
+  type ResearchBrief,
+  type ResearchView,
+  type RunView,
+  type SourceDetail,
+} from "./api";
+import { EvidencePanel, fileBase64, SourcesPanel, SourceView, UploadForm } from "./ResearchPanels";
+import "./research.css";
+
+type Tab = "report" | "sources" | "evidence";
 
 export interface ResearchWorkspaceProps {
   researchId?: string | null;
@@ -35,7 +48,12 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
   const [view, setView] = useState<ResearchView | null>(null);
   const [run, setRun] = useState<RunView | null>(null);
   const [pending, setPending] = useState<Execution[]>([]);
+  const [expiry, setExpiry] = useState<Record<string, GuardianApproval>>({});
+  const [now, setNow] = useState(() => Date.now() / 1000);
   const [question, setQuestion] = useState("");
+  const [tab, setTab] = useState<Tab>("report");
+  const [detail, setDetail] = useState<SourceDetail | null>(null);
+  const [highlight, setHighlight] = useState<EvidenceRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,15 +70,21 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
   const load = useCallback(async (rid: string) => {
     try {
       const v = await researchApi.get(rid);
-      setView(v);
       const last = v.runs[v.runs.length - 1];
-      setRun(last ? await researchApi.run(last.id) : null);
+      const rv = last ? await researchApi.run(last.id) : null;
+      // the run is read after the research: if it finished in between, show its newer state everywhere
+      setView(rv ? { ...v, runs: v.runs.map((r) => (r.id === rv.run.id ? rv.run : r)) } : v);
+      setRun(rv);
       const execs = await Promise.all(
         v.pending_approvals.map((p) =>
           researchApi.execution(p.execution_id).catch(() => ({ id: p.execution_id, tool_id: "?", status: "?" }) as Execution),
         ),
       );
       setPending(execs);
+      if (execs.length) {
+        const g = await researchApi.approvals().catch(() => ({ items: [] as GuardianApproval[] }));
+        setExpiry(Object.fromEntries(g.items.map((a) => [a.id, a])));
+      }
     } catch (e) {
       setError(explain(e));
     }
@@ -71,10 +95,17 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
   }, [refreshList]);
 
   useEffect(() => {
+    setDetail(null);
+    setHighlight(null);
     if (selected) void load(selected);
   }, [selected, load]);
 
   const running = run?.run.status === "running";
+  useEffect(() => {
+    if (!pending.length) return;
+    const h = window.setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => window.clearInterval(h);
+  }, [pending.length]);
   useEffect(() => {
     if (!running || !selected) return;
     const h = window.setInterval(() => void load(selected), pollMs);
@@ -109,9 +140,39 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
   const decide = (approve: string[], deny: string[]) =>
     selected &&
     void act(async () => {
-      await researchApi.decide(selected, approve, deny);
+      try {
+        const out = await researchApi.decide(selected, approve, deny);
+        const stale = out?.results?.filter((r) => r.status === "expired").length ?? 0;
+        const failed = out?.results?.filter((r) => r.status === "failed") ?? [];
+        if (stale) setError(t("rs.decision_expired"));
+        else if (failed.length) setError(`${t("rs.decision_failed")} ${failed.map((f) => f.error ?? "").join(", ")}`);
+      } finally {
+        // reload even when refused (e.g. decided elsewhere, or expired): show the real state
+        await load(selected);
+      }
+    });
+
+  const openSource = (sid: string, ev: EvidenceRow | null = null) =>
+    void act(async () => {
+      setDetail(await researchApi.source(sid, ev?.body.location?.char_start ?? undefined));
+      setHighlight(ev);
+      setTab("sources");
+    });
+
+  const decideEvidence = (e: EvidenceRow, status: "user_verified" | "rejected") =>
+    selected &&
+    void act(async () => {
+      await researchApi.setEvidence(e.id, status);
       await load(selected);
     });
+
+  const upload = async (file: File) => {
+    if (!selected) return;
+    await act(async () => {
+      await researchApi.upload(selected, file.name, await fileBase64(file));
+      await load(selected);
+    });
+  };
 
   const cont = () =>
     selected &&
@@ -154,6 +215,7 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
           </button>
         </form>
         {!enabled && <p className="vx-ms-dim">{t("rs.disabled")}</p>}
+        {selected && <UploadForm key={selected} disabled={!enabled || busy} onUpload={upload} />}
         <h3>{t("rs.recent")}</h3>
         {items.length === 0 ? (
           <p className="vx-ms-dim">{t("rs.none")}</p>
@@ -195,15 +257,56 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
               <>
                 <h3>{t("rs.stages")}</h3>
                 <p>{run.stages.map((s) => `${s.stage}: ${s.status}`).join(" · ")}</p>
-                <h3>{t("rs.report")}</h3>
-                {run.report?.markdown ? (
-                  <div className="vx-ms-report">
-                    <pre data-testid="research-report">{run.report.markdown}</pre>
-                  </div>
-                ) : (
-                  <p className="vx-ms-dim">{t("rs.no_report")}</p>
-                )}
               </>
+            )}
+            <div className="vx-rs-tabs" role="tablist">
+              {(["report", "sources", "evidence"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === k}
+                  data-testid={`research-tab-${k}`}
+                  onClick={() => {
+                    setTab(k);
+                    if (k !== "sources") setDetail(null);
+                  }}
+                >
+                  {t(`rs.tab_${k}`)}
+                  {k === "sources" ? ` (${view.sources.length})` : k === "evidence" ? ` (${run?.evidence.length ?? 0})` : ""}
+                </button>
+              ))}
+            </div>
+            {tab === "report" &&
+              (run?.report?.markdown ? (
+                <div className="vx-ms-report">
+                  <pre data-testid="research-report">{run.report.markdown}</pre>
+                </div>
+              ) : (
+                <p className="vx-ms-dim">{t("rs.no_report")}</p>
+              ))}
+            {tab === "sources" &&
+              (detail ? (
+                <SourceView
+                  source={detail}
+                  evidence={run?.evidence ?? []}
+                  highlight={highlight}
+                  onClose={() => {
+                    setDetail(null);
+                    setHighlight(null);
+                  }}
+                />
+              ) : (
+                <SourcesPanel sources={view.sources} evidence={run?.evidence ?? []} onOpen={(id) => openSource(id)} />
+              ))}
+            {tab === "evidence" && (
+              <EvidencePanel
+                evidence={run?.evidence ?? []}
+                sources={view.sources}
+                busy={busy}
+                onShow={(e) => openSource(e.source_id, e)}
+                onDecide={decideEvidence}
+              />
             )}
             <button type="button" data-testid="research-continue" disabled={busy || running || !enabled} onClick={cont}>
               {t("rs.continue")}
@@ -223,6 +326,31 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
               {pending.map((x) => (
                 <li key={x.id} data-testid="research-approval">
                   <code>{x.tool_id}</code> <span className="vx-ms-dim">{argsText(x.arguments)}</span>
+                  {x.capabilities?.length ? (
+                    <div data-testid="research-approval-target">
+                      {t("rs.reaches")}{" "}
+                      {x.capabilities.map((c) => (
+                        <code key={`${c.name}:${c.scope}`}>
+                          {c.name} → {c.scope}
+                        </code>
+                      ))}
+                    </div>
+                  ) : null}
+                  {x.decision?.reason && (
+                    <div className="vx-ms-dim">
+                      {t("rs.risk")} {String(x.risk ?? "?")} · {x.decision.reason}
+                    </div>
+                  )}
+                  {(() => {
+                    const a = x.decision?.approval_id ? expiry[x.decision.approval_id] : undefined;
+                    if (!a) return null;
+                    const left = Math.round(a.expires_at - now);
+                    return (
+                      <div className="vx-ms-dim" data-testid="research-approval-expiry">
+                        {left > 0 ? `${t("rs.expires_in")} ${left} s` : t("rs.expired")}
+                      </div>
+                    );
+                  })()}
                   <div>
                     <button type="button" className="vx-ms-primary" disabled={busy} onClick={() => decide([x.id], [])}>
                       {t("rs.approve")}

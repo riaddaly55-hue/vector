@@ -21,10 +21,63 @@ export interface RunRow {
   finished_at?: string | null;
 }
 
+/** A research source: discovered, retrieved (acquired), skipped, refused or failed. Its content is untrusted. */
+export interface SourceRow {
+  id: string;
+  research_id: string;
+  title: string;
+  ref: string;
+  kind: string;
+  provider: string;
+  status: string;
+  trust: string;
+  retrieved_at?: string | null;
+  content_sha256?: string | null;
+  body: {
+    error?: { code?: string; message?: string } | null;
+    provider_metadata?: Record<string, unknown>;
+    relevance?: { current?: { class?: string; score?: number; reason?: string } };
+    quality?: { tier?: string };
+    final_url?: string;
+    suspicious_instructions?: unknown[];
+    title_basis?: string;
+    [k: string]: unknown;
+  };
+}
+
+export interface SourceDetail extends SourceRow {
+  /** a window of the retrieved text: it starts at `text_offset` in the full document */
+  document: { format: string; status: string; text: string; text_offset?: number; text_chars: number } | null;
+}
+
+/** One extracted evidence item: the excerpt, where it is in its source, and how it was classified. */
+export interface EvidenceRow {
+  id: string;
+  run_id: string;
+  source_id: string;
+  evidence_type: string;
+  verification_status: string;
+  trust: string;
+  body: {
+    claim?: string;
+    excerpt?: string;
+    excerpt_quality?: string;
+    location?: { char_start?: number; char_end?: number; page?: number | null; section?: string | null };
+    quantities?: { text: string }[];
+    methods?: string[];
+    conditions?: string[];
+    limitations?: string[];
+    type_basis?: string[];
+    source_relevance?: string;
+    user_decisions?: { status: string; by: string; at?: string; note?: string }[];
+    [k: string]: unknown;
+  };
+}
+
 export interface RunView {
   run: RunRow;
   stages: { stage: string; status: string }[];
-  evidence: unknown[];
+  evidence: EvidenceRow[];
   claims: unknown[];
   contradictions: unknown[];
   hypotheses: unknown[];
@@ -34,7 +87,7 @@ export interface RunView {
 export interface ResearchView {
   research: ResearchBrief;
   runs: RunRow[];
-  sources: { id: string; title: string; ref: string; kind: string; status: string }[];
+  sources: SourceRow[];
   pending_approvals: { execution_id: string; approval_id: string | null }[];
 }
 
@@ -44,7 +97,17 @@ export interface Execution {
   tool_id: string;
   status: string;
   arguments?: Record<string, unknown>;
-  risk?: string;
+  risk?: number | string;
+  /** what the call would reach, e.g. net.fetch on api.openalex.org */
+  capabilities?: { name: string; scope: string }[];
+  decision?: { verdict?: string; rule?: string; reason?: string; approval_id?: string };
+}
+
+/** A Guardian approval request; it expires (`expires_at`, unix seconds) if nobody decides. */
+export interface GuardianApproval {
+  id: string;
+  status: string;
+  expires_at: number;
 }
 
 const id = (x: string) => encodeURIComponent(x);
@@ -56,7 +119,21 @@ export const researchApi = {
   /** start in the background: the run comes back `running` and is polled */
   create: (question: string) => api.post<RunView>("/research", { question, background: true }),
   cont: (r: string) => api.post<RunView>(`/research/${id(r)}/continue`, { background: true }),
+  /** per item: completed | denied | expired (stale approval, never run) | failed */
   decide: (r: string, approve: string[], deny: string[]) =>
-    api.post<unknown>(`/research/${id(r)}/approvals`, { approve, deny }),
+    api.post<{ results: { execution_id: string; status: string; error?: string }[] }>(`/research/${id(r)}/approvals`, {
+      approve,
+      deny,
+    }),
   execution: (e: string) => api.get<Execution>(`/tools/executions/${id(e)}`),
+  approvals: () => api.get<{ items: GuardianApproval[] }>("/guardian/approvals"),
+  /** `around`: a character offset (an evidence location) the text window should include */
+  source: (s: string, around?: number) =>
+    api.get<SourceDetail>(`/research/sources/${id(s)}${around != null ? `?around=${Math.max(0, Math.floor(around))}` : ""}`),
+  /** the user's decision on an evidence item (audited on the gateway) */
+  setEvidence: (e: string, status: "user_verified" | "rejected", note = "") =>
+    api.patch<unknown>(`/research/evidence/${id(e)}`, { status, note }),
+  /** a user document (txt, md, csv, docx, pdf; at most 10 MB); its content is untrusted */
+  upload: (r: string, filename: string, contentBase64: string) =>
+    api.post<SourceDetail>(`/research/${id(r)}/documents`, { filename, content_base64: contentBase64 }),
 };

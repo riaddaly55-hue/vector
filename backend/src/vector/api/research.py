@@ -23,7 +23,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from vector.api.data import Ctx
-from vector.guardian import USER
+from vector.guardian import USER, ApprovalStatus, PermissionDenied
 from vector.research import ResearchEngine, ResearchError
 from vector.tools import ToolError
 
@@ -138,9 +138,11 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         return out
 
     @router.get("/sources/{source_id}")
-    def source(c: Ctx, source_id: str) -> dict[str, Any]:
+    def source(
+        c: Ctx, source_id: str, around: Annotated[int | None, Query(ge=0)] = None
+    ) -> dict[str, Any]:
         try:
-            return eng(c).source(source_id)
+            return eng(c).source(source_id, around=around)
         except ResearchError as exc:
             raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from exc
 
@@ -279,12 +281,26 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             approval_id = pending[eid]
             try:
                 if approval_id:
-                    c.guardian.resolve(approval_id, approve, by=USER)
-                if approve:
-                    rec = await c.tools.execute_approved(eid, by=ACTOR)
-                    results.append({"execution_id": eid, "status": rec.status})
-                else:
-                    results.append({"execution_id": eid, "status": "denied"})
+                    try:
+                        c.guardian.resolve(approval_id, approve, by=USER)
+                    except PermissionDenied:
+                        # a stale (expired) approval cannot be decided any more: the execution
+                        # is recorded as expired below and never runs; anything else is refused
+                        found = c.guardian.get_approval(approval_id)
+                        if found is None or found.status is not ApprovalStatus.EXPIRED:
+                            raise
+                        c.guardian.audit.append(
+                            ACTOR,
+                            "approval.resolve",
+                            "refused",
+                            {"approval_id": approval_id, "reason": "expired", "approve": approve},
+                        )
+                # Both outcomes go through the tool service: an approved execution runs, a
+                # denied (or expired) one is recorded as refused (or expired) without running,
+                # so it leaves the pending list and nothing is fetched.
+                rec = await c.tools.execute_approved(eid, by=ACTOR)
+                status = "denied" if rec.status == "refused" else rec.status
+                results.append({"execution_id": eid, "status": status})
             except ToolError as exc:
                 results.append({"execution_id": eid, "status": "failed", "error": exc.code})
             except KeyError:

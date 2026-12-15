@@ -22,8 +22,8 @@ motion, final interface refinement). *Full vision* includes them.
 
 | Scope | Reqs | Implementation | Integration | Verification | Production readiness | Coverage M≥1 | Coverage M≥2 | Coverage M≥3 |
 |---|---|---|---|---|---|---|---|---|
-| In scope | 228 | 48.1% | 48.8% | 43.1% | 10.8% | 87.7% | 70.4% | 34.3% |
-| Full vision | 233 | 48.0% | 48.8% | 43.1% | 10.8% | 87.7% | 70.4% | 33.9% |
+| In scope | 228 | 48.2% | 48.8% | 43.2% | 10.8% | 87.7% | 70.8% | 34.3% |
+| Full vision | 233 | 48.1% | 48.8% | 43.2% | 10.8% | 87.7% | 70.7% | 33.9% |
 
 ## By workstream (in scope)
 
@@ -31,7 +31,7 @@ motion, final interface refinement). *Full vision* includes them.
 |---|---|---|---|---|---|---|
 | A. Unified intelligence and routing | 41 | 55.3% | 65.7% | 53.0% | 7.1% | 91.9% |
 | B. Memory, knowledge and agents | 22 | 53.0% | 56.5% | 50.3% | 7.3% | 83.9% |
-| C. Research, scientific computing and discovery | 33 | 52.0% | 45.7% | 44.1% | 6.3% | 75.7% |
+| C. Research, scientific computing and discovery | 33 | 52.6% | 45.7% | 44.8% | 6.3% | 78.3% |
 | D. Engineering, reality and simulation | 40 | 36.5% | 33.3% | 32.3% | 5.8% | 47.4% |
 | E. Voice, vision, gesture and spatial | 33 | 41.8% | 44.7% | 45.2% | 22.2% | 61.2% |
 | F. Guardian, platform, runtime and integrations | 50 | 45.9% | 42.8% | 33.8% | 11.1% | 57.9% |
@@ -42,8 +42,8 @@ motion, final interface refinement). *Full vision* includes them.
 | Maturity | Requirements | Weight |
 |---|---|---|
 | M0 | 38 | 99 |
-| M1 | 46 | 139 |
-| M2 | 80 | 293 |
+| M1 | 45 | 136 |
+| M2 | 81 | 296 |
 | M3 | 69 | 272 |
 | M4 | 0 | 0 |
 
@@ -93,8 +93,8 @@ every direct dependency has a weighted mean maturity of at least M2.
 | `sim.core` | D | 2 | 1.62 | 11 | 3 | yes | 1 |
 | `agents.net` | B | 7 | 2.38 | 18 | 2 | yes | 2 |
 | `core.verify` | A | 4 | 1.88 | 18 | 2 | yes | 1 |
-| `research.flow` | C | 8 | 2.45 | 17 | 2 | no | 1 |
 | `reality.model` | D | 4 | 2.00 | 15 | 2 | no | 0 |
+| `research.flow` | C | 8 | 2.55 | 14 | 2 | no | 1 |
 | `integrations.adapters` | F | 1 | 1.00 | 6 | 2 | yes | 0 |
 | `engineering.analysis` | D | 4 | 2.79 | 3 | 2 | yes | 0 |
 | `tools.files` | F | 3 | 2.70 | 3 | 2 | yes | 0 |

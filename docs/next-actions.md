@@ -12,12 +12,17 @@ not here. The mapping from the final vision to the catalog is in
 | `de16332`, `985a0e5`, `f1f6f19` | Semantic memory (ADR-0029); prior mission results in Core context with provenance | `test_memory_semantic.py`, `test_memory.py`, `eval_semantic.py` |
 | `2b287fe` | Secrets vault, OS keyring master key (ADR-0030) | `test_vault.py` (in-memory keyring) |
 | `5d1a842`, `7d4c73a` | Durable job queue; mission runs as jobs; interrupted missions resumable (ADR-0031) | `test_jobs.py`, `test_missions_restart.py` (incl. SIGKILL), `missions.test.tsx` |
-| (this commit) | First live Core chat answer from a real local model (EN + AR) | `verification/core-chat-local-model.md`, `scripts/e2e/core_chat_live.py` |
+| `913e059` | First live Core chat answer from a real local model (EN + AR) | `verification/core-chat-local-model.md`, `scripts/e2e/core_chat_live.py` |
+| (this commit) | Live research approvals with real OpenAlex/arXiv; deny/stale fixes; skipped sources kept; source browsing, evidence inspection and upload in the workspace | `verification/research-live-approval.md`, `scripts/e2e/research_live_approval.cjs`, `test_research.py`, `research.test.tsx` |
 
 ## Exact next actions (in order)
 
-1. Research workspace follow-ups: the functional UI exists (`open research lab`); next, source and
-   evidence browsing, uploads, and a live approval run with `--scholarly openalex`.
+1. Research engine follow-ups after the live approval run
+   ([verification/research-live-approval.md](verification/research-live-approval.md)):
+   - knowledge-graph integration (research sources, evidence and claims as graph nodes, with a view);
+   - extraction quality on real PDFs: words run together, excerpts cross headers and captions,
+     and bibliography entries become evidence;
+   - claims, contradictions and hypotheses views in the workspace.
 2. `core.context.results` follow-up: retrieval of the full engine record on demand (reasoning
    conclusions are now recorded as candidates linked to their reasoning record; computations,
    simulations and concepts on the owner's request).

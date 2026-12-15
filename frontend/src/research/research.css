@@ -1,0 +1,16 @@
+/* Research workspace additions: tabs, source detail, evidence list. Brand tokens only. */
+.vx-rs-tabs { display: flex; gap: 6px; margin: 12px 0 8px; border-bottom: var(--vx-hair) solid var(--vx-line); }
+.vx-rs-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--vx-text-2); padding: 6px 10px; cursor: pointer; font: inherit; }
+.vx-rs-tabs button[aria-selected="true"] { color: var(--vx-text); border-bottom-color: var(--vx-accent); }
+.vx-rs-link { background: none; border: 0; padding: 0; color: var(--vx-text); text-align: start; cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: var(--vx-line); }
+.vx-rs-link:hover { text-decoration-color: var(--vx-accent); }
+.vx-rs-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.vx-rs-row h4 { margin: 0; font-weight: 500; }
+.vx-rs-dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; font-size: 11px; margin: 10px 0; }
+.vx-rs-dl dt { color: var(--vx-text-dim); }
+.vx-rs-dl dd { margin: 0; overflow-wrap: anywhere; }
+.vx-rs-dl a { color: var(--vx-accent); }
+.vx-rs-doc { max-height: 360px; overflow: auto; white-space: pre-wrap; font-size: 11px; line-height: 1.5; padding: 8px; border: var(--vx-hair) solid var(--vx-line); }
+.vx-rs-doc mark { background: color-mix(in srgb, var(--vx-accent) 35%, transparent); color: var(--vx-text); }
+.vx-rs-evidence blockquote { margin: 0 0 4px; padding-inline-start: 8px; border-inline-start: 2px solid var(--vx-accent); }
+.vx-rs-evidence li { margin-bottom: 10px; }

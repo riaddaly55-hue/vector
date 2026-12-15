@@ -1122,3 +1122,165 @@ def test_stopping_the_gateway_interrupts_background_runs_honestly(
     monkeypatch.undo()
     assert r.cont(started["run"]["research_id"])["run"]["seq"] == 2  # continued by the owner
     r.db.close()
+
+
+def test_a_decided_execution_is_no_longer_pending(rig: Rig) -> None:
+    """Pending approvals come from the tool execution record, not from the run's stored stage
+    snapshot: once approved (and run) or denied, an execution is not offered again."""
+    out = rig.create(QUESTION)
+    rid = out["run"]["research_id"]
+    pending = rig.engine.pending_executions(rid)
+    assert pending
+    eid, aid = next(iter(pending.items()))
+    rig.guardian.resolve(aid, False, by=USER)  # denied
+    asyncio.run(rig.tools.execute_approved(eid, by="user:owner"))
+    assert eid not in rig.engine.pending_executions(rid)
+    assert rig.approve_all(rid) == len(pending) - 1  # the rest are approved and run
+    assert rig.engine.pending_executions(rid) == {}
+    rig.db.close()
+
+
+def test_a_candidate_on_a_disallowed_host_is_kept_as_a_skipped_source(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scholarly record whose full text is on a host outside the strict allowlist is not
+    retrieved, but its discovery (provider metadata, the search execution) is preserved as a
+    ``skipped`` source with the reason, and it is retrieved later once the host is allowed."""
+    out = rig.create(QUESTION)
+    rid = out["run"]["research_id"]
+    rig.approve_all(rid)  # the searches
+    web = rig.tools.base.web
+    assert web is not None
+    monkeypatch.setattr(web, "permits", lambda url: not url.endswith("/paper.pdf"))
+    out = rig.cont(rid)
+    with rig.db.read() as uow:
+        sources = uow.research.sources([rid])
+    skipped = [s for s in sources if s.status == "skipped"]
+    assert [s.ref.rsplit("/", 1)[-1] for s in skipped] == ["paper.pdf"]
+    s = skipped[0]
+    assert s.provider == "openalex" and s.kind == "scholarly"
+    assert s.body["error"]["code"] == "host_not_allowed"
+    assert s.body["provider_metadata"]["discovery_execution_id"]
+    acq = next(x for x in out["stages"] if x["stage"] == "acquire")
+    assert acq["output"]["skipped"][0]["source_id"] == s.id
+    # allowed again: the same source is retrieved (after its own approval), not duplicated
+    monkeypatch.undo()
+    rig.cont(rid)
+    rig.approve_all(rid)
+    rig.cont(rid)
+    with rig.db.read() as uow:
+        again = [x for x in uow.research.sources([rid]) if x.ref == s.ref]
+    assert len(again) == 1 and again[0].status == "acquired"
+    rig.db.close()
+
+
+def test_denying_a_research_retrieval_through_the_api_refuses_it_without_running(
+    tmp_path: Path,
+) -> None:
+    """Deny through the research approvals endpoint resolves the Guardian approval and records
+    the execution as refused (never run), so it is no longer offered as pending."""
+    from vector.api.app import build_context, create_app
+    from vector.kernel.config import load_settings
+
+    s = load_settings(
+        profile="test",
+        data_dir=str(tmp_path / "d"),
+        frontend_dist=str(tmp_path / "nodist"),
+        scholarly_providers=["openalex"],
+    )
+    ctx = build_context(s)
+    try:
+        with TestClient(create_app(s, ctx), base_url="http://127.0.0.1:8765") as c:
+            h = {"Authorization": f"Bearer {ctx.token}"}
+            r = c.post(
+                "/api/v1/research",
+                json={"question": QUESTION, "options": {"agents": False}},
+                headers=h,
+            )
+            assert r.status_code == 201, r.text
+            rid = r.json()["run"]["research_id"]
+            pending = c.get(f"/api/v1/research/{rid}", headers=h).json()["pending_approvals"]
+            assert len(pending) == 1
+            eid = pending[0]["execution_id"]
+            d = c.post(f"/api/v1/research/{rid}/approvals", json={"deny": [eid]}, headers=h)
+            assert d.status_code == 200, d.text
+            assert d.json()["results"] == [{"execution_id": eid, "status": "denied"}]
+            rec = ctx.tools.get_record(eid)
+            assert rec.status == "refused" and rec.error["code"] == "approval_denied"
+            assert rec.started_at is None  # never ran
+            assert c.get(f"/api/v1/research/{rid}", headers=h).json()["pending_approvals"] == []
+            again = c.post(f"/api/v1/research/{rid}/approvals", json={"deny": [eid]}, headers=h)
+            assert again.status_code == 404  # not pending any more
+    finally:
+        ctx.close()
+
+
+def test_approving_a_stale_research_retrieval_records_it_expired_without_running(
+    tmp_path: Path,
+) -> None:
+    """An approval that passed its deadline cannot be granted: the execution is recorded as
+    expired (never run) and leaves the pending list; the research must ask again."""
+    import time
+
+    from vector.api.app import build_context, create_app
+    from vector.kernel.config import load_settings
+
+    s = load_settings(
+        profile="test",
+        data_dir=str(tmp_path / "d"),
+        frontend_dist=str(tmp_path / "nodist"),
+        scholarly_providers=["openalex"],
+    )
+    ctx = build_context(s)
+    try:
+        with TestClient(create_app(s, ctx), base_url="http://127.0.0.1:8765") as c:
+            h = {"Authorization": f"Bearer {ctx.token}"}
+            r = c.post(
+                "/api/v1/research",
+                json={"question": QUESTION, "options": {"agents": False}},
+                headers=h,
+            )
+            rid = r.json()["run"]["research_id"]
+            [p] = c.get(f"/api/v1/research/{rid}", headers=h).json()["pending_approvals"]
+            ctx.guardian._clock = lambda: time.time() + 100_000  # past every deadline
+            out = c.post(
+                f"/api/v1/research/{rid}/approvals",
+                json={"approve": [p["execution_id"]]},
+                headers=h,
+            )
+            assert out.status_code == 200, out.text
+            assert out.json()["results"][0]["status"] == "expired"
+            rec = ctx.tools.get_record(p["execution_id"])
+            assert rec.status == "expired" and rec.started_at is None
+            approval = ctx.guardian.get_approval(p["approval_id"])
+            assert approval is not None and approval.status.value == "expired"  # not approved
+            refused = [
+                e
+                for e in ctx.guardian.audit.recent(50)
+                if e.action == "approval.resolve"
+                and e.payload.get("approval_id") == p["approval_id"]
+            ]
+            assert [(e.outcome, e.payload["reason"]) for e in refused] == [("refused", "expired")]
+            assert c.get(f"/api/v1/research/{rid}", headers=h).json()["pending_approvals"] == []
+    finally:
+        ctx.close()
+
+
+def test_a_long_source_text_can_be_read_around_an_evidence_location(rig: Rig) -> None:
+    """Source text is served in a window; ``around`` moves the window to an offset (e.g. an
+    evidence location past the first window) and ``text_offset`` says where it starts."""
+    out = rig.create(QUESTION)
+    rid = out["run"]["research_id"]
+    body = ("filler sentence about nothing in particular. " * 1000).encode()  # ~46k chars
+    tail = b" Graphene anodes increased lithium battery capacity by 30% in this test."
+    src = rig.engine.upload(rid, "long.md", body + tail, actor="user:owner")
+    doc = src["document"]
+    assert doc["text_offset"] == 0 and len(doc["text"]) == 20000 < doc["text_chars"]
+    at = doc["text_chars"] - len(tail) + 1
+    far = rig.engine.source(src["id"], around=at)["document"]
+    window = far["text"]
+    assert far["text_offset"] > 0 and len(window) == 20000
+    assert "capacity by 30%" in window[at - far["text_offset"] :]
+    near = rig.engine.source(src["id"], around=10)["document"]
+    assert near["text_offset"] == 0
+    rig.db.close()

@@ -310,8 +310,34 @@ async def acquire(
         if budget <= 0:
             break
         if web is not None and not web.permits(c.ref):
+            # kept as a source (with the provider's metadata) so the discovery is not lost;
+            # it is retrieved on a later run if the host becomes allowed
+            skipped = register(ctx.store, ctx.research.id, c, clock())
+            if skipped.status in ("discovered", "skipped"):
+                with ctx.store.transaction() as uow:
+                    uow.research.update_source(
+                        skipped.model_copy(
+                            update={
+                                "status": "skipped",
+                                "body": {
+                                    **skipped.body,
+                                    "error": {
+                                        "code": "host_not_allowed",
+                                        "message": "the host is not in the web allowlist; "
+                                        "not retrieved",
+                                    },
+                                },
+                                "updated_at": clock(),
+                            }
+                        )
+                    )
             result.skipped.append(
-                {"ref": c.ref, "status": "skipped", "error": {"code": "host_not_allowed"}}
+                {
+                    "source_id": skipped.id,
+                    "ref": c.ref,
+                    "status": "skipped",
+                    "error": {"code": "host_not_allowed"},
+                }
             )
             continue
         src = register(ctx.store, ctx.research.id, c, clock())

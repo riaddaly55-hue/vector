@@ -8,7 +8,7 @@ Columns: **W** weight 1-5 · **M** maturity M0-M4 · **I** integration · **V** 
 · **P** performance · **S** security · **D** demonstration (each 0-4, n/a when not
 applicable) · **Sched** now / next / later / deferred.
 
-233 requirements: 38 × M0, 46 × M1, 80 × M2, 69 × M3, 0 × M4.
+233 requirements: 38 × M0, 45 × M1, 81 × M2, 69 × M3, 0 × M4.
 
 ## A. Unified intelligence and routing
 
@@ -89,12 +89,12 @@ applicable) · **Sched** now / next / later / deferred.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `research.flow.question` | Question understanding and scope definition | v1 §9; sup §9 | 4 | M3 | 3 | 2 | 0 | n/a | 2 | later | — |
 | `research.flow.sources` | Source discovery and academic document retrieval | v1 §9; sup §9 | 4 | M3 | 3 | 3 | 0 | 2 | 2 | later | — |
-| `research.flow.extract` | Document analysis and information extraction | v1 §9; sup §9 | 4 | M2 | 3 | 3 | 0 | 2 | 2 | next | Rule extraction; quality of conclusions not evaluated |
+| `research.flow.extract` | Document analysis and information extraction | v1 §9; sup §9 | 4 | M2 | 3 | 3 | 0 | 2 | 2 | next | Rule extraction; quality of conclusions not evaluated. Live arXiv PDFs (2026-12-15): words run together in extracted text, excerpts can cross running headers and figure captions, and bibliography entries are extracted as evidence |
 | `research.flow.evidence` | Evidence comparison and contradiction detection | v1 §9; sup §9 | 4 | M2 | 2 | 2 | 0 | n/a | 2 | next | Synthetic fixtures |
 | `research.flow.gaps` | Research gaps and hypothesis formulation | v1 §9; sup §9 | 3 | M2 | 2 | 2 | 0 | n/a | 2 | next | — |
 | `research.flow.report` | Report generation and citation management | v1 §9; sup §9 | 4 | M3 | 2 | 2 | 0 | n/a | 2 | later | — |
 | `research.flow.epistemic` | Distinguish facts, findings, math results, inferences, hypotheses, speculation, unverified claims | v1 §9; sup §9, §37 | 5 | M3 | 2 | 2 | 0 | n/a | 2 | now | Labels differ between engines; no shared epistemic type |
-| `research.flow.interactive` | Interactive research investigation workspace | sup §9 | 3 | M1 | 2 | 2 | 0 | n/a | 1 | next | Temporary functional UI (opened with 'open research lab'): start and continue runs in the background, poll, read the report, approve or deny each pending network action with its tool and arguments; the browser run uses a real gateway without network providers, so approvals are verified with a mocked API only; no source or evidence browsing, no upload, no knowledge-graph view; final design deferred |
+| `research.flow.interactive` | Interactive research investigation workspace | sup §9 | 3 | M2 | 2 | 3 | 0 | 2 | 2 | next | Temporary functional UI (opened with 'open research lab'): background runs, Guardian approvals with tool, arguments, target host, risk and expiry, source browsing (incl. skipped sources and their reasons), source text with the evidence excerpt marked, evidence verify/reject, document upload; verified live against real OpenAlex and arXiv (approve, deny, duplicate, reload, stale, interrupted request, gateway restart; egress witnessed). Missing: knowledge-graph view, claims/contradictions/hypotheses views, final design |
 | `scicomp.ops.algebra` | Algebra, equation solving, simplification | v1 §10; sup §10 | 4 | M3 | 2 | 2 | 1 | 2 | 2 | later | — |
 | `scicomp.ops.calculus` | Calculus (derivatives, integrals, limits, series) | v1 §10; sup §10 | 4 | M3 | 2 | 2 | 1 | 2 | 2 | later | — |
 | `scicomp.ops.linalg` | Linear algebra | sup §10 | 3 | M3 | 2 | 2 | 1 | 2 | 1 | later | — |

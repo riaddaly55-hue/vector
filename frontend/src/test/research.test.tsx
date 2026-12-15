@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import { parseCommand } from "../components/shell/command";
 import { I18nProvider } from "../i18n/I18n";
 import { researchAr, researchEn } from "../i18n/researchMessages";
-import type { ResearchView, RunView } from "../research/api";
+import type { EvidenceRow, ResearchView, RunView, SourceRow } from "../research/api";
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
@@ -17,6 +17,10 @@ const api = vi.hoisted(() => ({
   cont: vi.fn(),
   decide: vi.fn(),
   execution: vi.fn(),
+  approvals: vi.fn(),
+  source: vi.fn(),
+  setEvidence: vi.fn(),
+  upload: vi.fn(),
 }));
 vi.mock("../research/api", async (orig) => ({ ...(await orig<typeof import("../research/api")>()), researchApi: api }));
 
@@ -46,6 +50,7 @@ const ui = () =>
 beforeEach(() => {
   Object.values(api).forEach((f) => f.mockReset());
   api.list.mockResolvedValue({ items: [], enabled: true });
+  api.approvals.mockResolvedValue({ items: [] });
 });
 
 describe("research workspace", () => {
@@ -61,6 +66,8 @@ describe("research workspace", () => {
     expect(await screen.findByTestId("research-running")).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("research-report").textContent).toContain("findings"));
     expect(screen.queryByTestId("research-running")).toBeNull();
+    // the research view was read while the run was still running: the runs list shows the newer state
+    expect(screen.getByText(/#1 · rules · completed/)).toBeTruthy();
   });
 
   it("shows what each pending network action would do and sends only the owner's decision", async () => {
@@ -71,8 +78,16 @@ describe("research workspace", () => {
     api.get.mockResolvedValue(view("awaiting_approval", ["ex_1", "ex_2"]));
     api.run.mockResolvedValue(runView("awaiting_approval"));
     api.execution.mockImplementation(async (e: string) => ({
-      id: e, tool_id: "web.search", status: "awaiting_approval", arguments: { query: `q-${e}` },
+      id: e, tool_id: "web.search", status: "awaiting_approval", arguments: { query: `q-${e}` }, risk: 2,
+      capabilities: [{ name: "net.fetch", scope: "api.openalex.org" }],
+      decision: { verdict: "ask", reason: "R2 exceeds autonomy L1", approval_id: `apr_${e}` },
     }));
+    api.approvals.mockResolvedValue({
+      items: [
+        { id: "apr_ex_1", status: "pending", expires_at: Date.now() / 1000 + 45 },
+        { id: "apr_ex_2", status: "pending", expires_at: Date.now() / 1000 - 5 },
+      ],
+    });
     api.decide.mockResolvedValue({});
     ui();
     fireEvent.click(await screen.findByText("Graphene anodes?", { selector: "button" }));
@@ -80,9 +95,70 @@ describe("research workspace", () => {
     expect(items).toHaveLength(2);
     expect(items[0]!.textContent).toContain("web.search");
     expect(items[0]!.textContent).toContain("q-ex_1");
+    expect(items[0]!.textContent).toContain("net.fetch → api.openalex.org"); // where it would go
+    expect(items[0]!.textContent).toContain("R2 exceeds autonomy L1");
+    expect(items[0]!.textContent).toMatch(/expires in 4\d s/);
+    expect(items[1]!.textContent).toContain("has expired");
     expect(api.decide).not.toHaveBeenCalled(); // nothing is approved by showing it
     fireEvent.click(screen.getAllByText("Deny")[1]!);
     await waitFor(() => expect(api.decide).toHaveBeenCalledWith("res_1", [], ["ex_2"]));
+  });
+
+  it("browses sources (kept skipped ones too), inspects evidence in its source text, records decisions, uploads", async () => {
+    const acquired: SourceRow = {
+      id: "src_1", research_id: "res_1", title: "Sparse Transformers", ref: "https://arxiv.org/pdf/1904.10509",
+      kind: "scholarly", provider: "openalex", status: "acquired", trust: "untrusted", retrieved_at: "2026-12-15T10:00:00Z",
+      content_sha256: "abc123",
+      body: { provider_metadata: { authors: ["R. Child", "S. Gray"], published: "2019-04-23" }, relevance: { current: { class: "directly_relevant" } } },
+    };
+    const skipped: SourceRow = {
+      id: "src_2", research_id: "res_1", title: "Big Bird", ref: "https://proceedings.neurips.cc/x.pdf", kind: "scholarly",
+      provider: "openalex", status: "skipped", trust: "untrusted",
+      body: { error: { code: "host_not_allowed", message: "the host is not in the web allowlist; not retrieved" } },
+    };
+    const ev: EvidenceRow = {
+      id: "ev_1", run_id: "run_1", source_id: "src_1", evidence_type: "published_research_finding",
+      verification_status: "single_source", trust: "untrusted",
+      body: { excerpt: "sparse factorizations reduce cost", location: { char_start: 10, char_end: 43 }, quantities: [{ text: "O(n√n)" }], type_basis: ["study wording"] },
+    };
+    api.list.mockResolvedValue({
+      items: [{ id: "res_1", question: "Graphene anodes?", status: "active", privacy: "personal", updated_at: "" }],
+      enabled: true,
+    });
+    api.get.mockResolvedValue({ ...view("completed"), sources: [acquired, skipped] });
+    api.run.mockResolvedValue({ ...runView("completed", "# R"), evidence: [ev] });
+    api.source.mockResolvedValue({
+      ...acquired,
+      document: { format: "pdf", status: "complete", text: "Abstract. sparse factorizations reduce cost of attention.", text_chars: 56 },
+    });
+    api.setEvidence.mockResolvedValue({});
+    api.upload.mockResolvedValue({});
+    ui();
+    fireEvent.click(await screen.findByText("Graphene anodes?", { selector: "button" }));
+    fireEvent.click(await screen.findByTestId("research-tab-sources"));
+    const rows = await screen.findAllByTestId("research-source");
+    expect(rows.map((r) => r.getAttribute("data-status"))).toEqual(["acquired", "skipped"]);
+    expect(rows[1]!.textContent).toContain("host_not_allowed");
+    fireEvent.click(screen.getByText("Sparse Transformers"));
+    const detail = await screen.findByTestId("research-source-detail");
+    expect(detail.textContent).toContain("R. Child, S. Gray");
+    expect(detail.textContent).toContain("abc123");
+    expect(screen.getByRole("link").getAttribute("rel")).toContain("noopener");
+    // evidence → shown in its source with the excerpt marked at the stored location
+    fireEvent.click(screen.getByTestId("research-tab-evidence"));
+    const item = await screen.findByTestId("research-evidence-item");
+    expect(item.textContent).toContain("O(n√n)");
+    expect(item.textContent).toContain("Sparse Transformers");
+    fireEvent.click(screen.getByText("Show in source"));
+    expect((await screen.findByTestId("research-excerpt-mark")).textContent).toBe("sparse factorizations reduce cost");
+    expect(api.source).toHaveBeenLastCalledWith("src_1", 10); // the text window is fetched around the excerpt
+    fireEvent.click(screen.getByTestId("research-tab-evidence"));
+    fireEvent.click(await screen.findByText("Mark verified"));
+    await waitFor(() => expect(api.setEvidence).toHaveBeenCalledWith("ev_1", "user_verified"));
+    // upload: the file's bytes go base64 to this research
+    const file = new File(["hello notes"], "notes.md", { type: "text/markdown" });
+    fireEvent.change(screen.getByTestId("research-upload"), { target: { files: [file] } });
+    await waitFor(() => expect(api.upload).toHaveBeenCalledWith("res_1", "notes.md", btoa("hello notes")));
   });
 
   it("opens by its own names and has Arabic strings for every key", () => {

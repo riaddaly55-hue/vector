@@ -369,20 +369,45 @@ start-up and can be continued.
 | POST | `/research/{id}/approvals` | approve/deny pending executions (Guardian resolve as the user, then the tool pipeline) |
 | GET | `/research/runs/{run_id}` | stages, evidence, claims, contradictions, hypotheses, report |
 | GET | `/research/runs/{run_id}/report?format=json\|markdown` | the report |
-| GET | `/research/sources/{source_id}` | source with extracted document (text ≤ 20 000 chars) |
+| GET | `/research/sources/{source_id}?around=<char>` | source with a 20 000-char window of its extracted text (`text_offset` says where it starts; `around` moves the window to an evidence location) |
 | PATCH | `/research/evidence/{id}` | user verdict: `user_verified`, `rejected`, `established_fact` |
 | POST | `/research/{id}/computations` | run a `math.*`/`science.*` tool for the research and link it as a calculation (Day 13) or, for `science.simulate_ode`, a simulation (Day 14) |
 
 ## Research workspace (temporary functional UI, 2026-12-15)
 
 `open research lab` (or `مختبر البحث`) in the command bar opens `frontend/src/research/ResearchWorkspace.tsx`
-(`open research` still opens the design-sheet research screen). It starts and continues runs in the
-background, polls a running run, shows the latest report, and lists each pending network action with its
-tool and arguments; the owner approves or denies each one (or all). It runs nothing itself.
-Evidence: `frontend/src/test/research.test.tsx` (mocked API, including approvals) and
-`scripts/e2e/research_e2e.cjs` (real gateway, `chat_stack.py --mode mock`, no network providers: the
-run finished `completed_with_gaps` with its report in under 1 s, as a durable job, no page errors).
-Not yet: source and evidence browsing, uploads, and the knowledge-graph view.
+(`open research` still opens the design-sheet research screen). It runs nothing by itself.
+
+* **Runs**: start and continue in the background (durable jobs); a running run is polled.
+* **Approvals**: each pending network action shows its tool, its arguments, the host it would reach
+  (`net.fetch → api.openalex.org`), its risk and Guardian's reason, and when the approval expires.
+  The owner approves or denies each one, or all.
+  * Deny records the execution as `refused` and never runs it.
+  * Approving an expired request records it as `expired` (never run, attempt audited) and says so.
+  * A decided execution is not offered again.
+* **Report** tab: the latest report.
+* **Sources** tab (`ResearchPanels.tsx`): every source with kind, provider, status and the reason
+  for `skipped`, `refused` or `failed`. Scholarly records whose full text is on a host outside the
+  web allowlist are kept as `skipped (host_not_allowed)` sources with their provider metadata, and
+  retrieved later if the host becomes allowed.
+  * A source opens to its provider metadata, retrieval time, SHA-256 and quality tier, a warning
+    when the text contains instruction-like content, and its retrieved text (untrusted, plain
+    text).
+* **Evidence** tab: each excerpt with type, verification, source, location, quantities, methods and
+  why it was classified so.
+  * "Show in source" opens the source text around the excerpt and marks it at its stored location.
+  * "Mark verified" / "Reject" are the user's audited decisions.
+* **Upload**: txt, md, csv, docx or pdf up to 10 MB, stored as an untrusted upload source; continue
+  the research to use it.
+
+Evidence:
+* `frontend/src/test/research.test.tsx` (mocked API).
+* `scripts/e2e/research_e2e.cjs` (real gateway, no network providers).
+* The live run against the real OpenAlex API and arXiv with an egress witness: 48/48 checks covering
+  approve, deny, duplicate, reload, stale, interrupted request and gateway restart. See
+  [verification/research-live-approval.md](verification/research-live-approval.md).
+
+Not yet: a knowledge-graph view; claims, contradictions and hypotheses views; the final design.
 
 ## Live validation (manual only)
 

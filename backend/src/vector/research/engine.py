@@ -561,22 +561,31 @@ class ResearchEngine:
             rows = uow.discovery.projects(research_id=research_id, limit=20)
         return [reporting.discovery(r) for r in rows]
 
-    def source(self, source_id: str) -> dict[str, Any]:
+    SOURCE_TEXT_WINDOW = 20000
+
+    def source(self, source_id: str, *, around: int | None = None) -> dict[str, Any]:
+        """A source with (a window of) its retrieved text. ``around`` centres the window near a
+        character offset (an evidence location) so long documents can be inspected anywhere;
+        ``text_offset`` says where the returned text starts in the full document."""
         with self.store.read() as uow:
             s = uow.research.get_source(source_id)
             if s is None:
                 raise ResearchError("not_found", "source not found", 404)
             d = uow.research.get_document(source_id)
         out = s.model_dump(mode="json")
-        out["document"] = (
-            {
-                **d.model_dump(mode="json", exclude={"text"}),
-                "text": d.text[:20000],
-                "text_chars": len(d.text),
-            }
-            if d
-            else None
-        )
+        if d is None:
+            out["document"] = None
+            return out
+        w = self.SOURCE_TEXT_WINDOW
+        start = 0
+        if around is not None and len(d.text) > w:
+            start = max(0, min(around - w // 10, len(d.text) - w))
+        out["document"] = {
+            **d.model_dump(mode="json", exclude={"text"}),
+            "text": d.text[start : start + w],
+            "text_offset": start,
+            "text_chars": len(d.text),
+        }
         return out
 
     def pending_executions(self, research_id: str) -> dict[str, str]:
@@ -594,6 +603,14 @@ class ResearchEngine:
                 for d in st.output.get("providers", []):
                     if d.get("status") == "awaiting_approval" and d.get("execution_id"):
                         out[d["execution_id"]] = str(d.get("approval_id") or "")
+        # The stage and source records are snapshots taken when the run ended; an execution
+        # approved, denied or expired since then is no longer pending. The tool execution
+        # record is the authority.
+        with self.store.read() as uow:
+            for eid in list(out):
+                rec = uow.tools.get_execution(eid)
+                if rec is None or rec.status != "awaiting_approval":
+                    del out[eid]
         return out
 
     # ---- internals ----------------------------------------------------------------------
