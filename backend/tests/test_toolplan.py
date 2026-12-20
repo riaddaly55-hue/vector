@@ -658,12 +658,13 @@ def _counting(port: Any) -> list[str]:
 THERMO = "sim.living_room.thermostat"
 PAUSING = plan(
     [
-        step("s1", "math.simplify", {"expression": "20 + 1"}),
+        # a read that needs no optional extras (the base CI job has no SymPy)
+        step("s1", "home.list", {}),
         step("s2", "home.command", {"device_id": THERMO, "action": "set_setpoint", "value": 21}),
         step("s3", "home.status", {"device_ids": [THERMO]}, ["s2"], role="verify"),
     ],
     [
-        {"step": "s1", "path": "result.result.exact", "op": "equals", "value": "21"},
+        {"step": "s1", "path": "devices", "op": "nonempty"},
         {"step": "s2", "path": "verification", "op": "equals", "value": "verified"},
         {"step": "s3", "path": "devices", "op": "nonempty"},
     ],
@@ -680,7 +681,7 @@ def test_a_plan_pauses_for_approval_and_resumes_from_that_step(ctx: AppContext) 
     text = "Simplify 20 + 1, then set the living room thermostat to 21 and check its status"
     out = asyncio.run(ctx.core.handle(ChatCommand(request_id="tp-pause", content=text), sink))
     assert out.state is TaskState.BLOCKED
-    assert calls == ["math.simplify", "home.command"]
+    assert calls == ["home.list", "home.command"]
     paused = [e for e in sink.of("plan.step") if e["state"] == "awaiting_approval"]
     assert paused and paused[0]["step"] == "s2"
     run_id = sink.of("plan.proposed")[0]["run_id"]
@@ -694,13 +695,13 @@ def test_a_plan_pauses_for_approval_and_resumes_from_that_step(ctx: AppContext) 
     # resuming before the owner decides: still paused, nothing ran
     r = asyncio.run(ctx.core.resume_plan(run_id))
     assert r == {**r, "resumed": False, "reason": "approval_pending"}
-    assert calls == ["math.simplify", "home.command"]
+    assert calls == ["home.list", "home.command"]
 
     ex = ctx.tools.get_record(run.paused_execution_id)
     ctx.guardian.resolve(ex.approval_id, True, by=USER)
     r = asyncio.run(ctx.core.resume_plan(run_id))
     assert r["resumed"] is True and r["run"]["status"] == "completed", r["run"]["report"]
-    assert calls == ["math.simplify", "home.command", "home.status"]  # s1 not re-run
+    assert calls == ["home.list", "home.command", "home.status"]  # s1 not re-run
     rep = r["run"]["report"]
     assert rep["verified"] is True and [s["status"] for s in rep["steps"]] == ["completed"] * 3
     last = ctx.core.conversations.list_messages(out.conversation_id)[-1]
@@ -725,6 +726,7 @@ def test_a_denied_step_ends_the_plan_as_refused(ctx: AppContext) -> None:
 
 
 def test_an_interrupted_run_resumes_without_rerunning_completed_steps(ctx: AppContext) -> None:
+    pytest.importorskip("sympy")
     real = plan(
         [
             SOLVE,
