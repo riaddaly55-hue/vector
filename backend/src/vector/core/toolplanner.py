@@ -433,9 +433,10 @@ class ToolPlanner:
             + "\n".join(f"- {m}" for m in misses[:8])
             + "\nActual output shapes (path = sample value):\n"
             + "\n".join(f"{k}.{line}" for k, v in outputs.items() for line in TP.skeleton(v)[:80])
-            + "\nReturn the whole JSON plan with corrected checks and answer_template only "
-            "(keep steps identical; keep the same expected values unless a path change "
-            "requires a unit conversion you state in 'why')."
+            + "\nReturn the whole JSON plan with corrected check paths and answer_template "
+            "only. Keep steps identical. Each check keeps its step, op, value, upper, tolerance "
+            "and absolute exactly as planned: only its path may change, so that it points at "
+            "the real output holding the planned quantity."
         )
         messages = [
             ChatMessage(role="user", content=report.mission),
@@ -458,11 +459,11 @@ class ToolPlanner:
             return None
         # Only checks and the answer template are taken from the reply; the steps already ran,
         # so any change the model made to them is ignored rather than failing the repair.
-        ids = {s.id for s in plan.steps}
-        if any(
-            c.step not in ids or any(r.split(".", 1)[0] not in ids for r in TP.refs(c.value))
-            for c in fixed.checks
-        ):
+        # A check's expectation is fixed before its output is seen: after seeing the real
+        # outputs the model may only re-point paths. Otherwise it could rewrite a check to
+        # expect whatever came out (observed live: a failed verify step "expected" to fail).
+        if _expectations(fixed.checks) != _expectations(plan.checks):
+            report.validation_errors = ["check repair changed what a check expects"]
             return None
         if not any(c.op in TP.VALUE_OPS for c in fixed.checks) and not all(
             s.tool_id in TP.LOOKUP_TOOLS for s in fixed.steps
@@ -519,6 +520,11 @@ class ToolPlanner:
         if any(kept[k] != next((s for s in fixed.steps if s.id == k), None) for k in kept):
             report.validation_errors = ["runtime repair changed completed steps"]
             return None
+        # checks on completed steps were written before their outputs were seen; the model
+        # has seen them now, so it may re-point their paths but not add, drop or re-target them
+        if _expectations(fixed.checks, set(kept)) != _expectations(plan.checks, set(kept)):
+            report.validation_errors = ["runtime repair changed checks on completed steps"]
+            return None
         val = TP.validate(
             fixed, self.port.available, self.port.check_arguments, allowlist=self.allowlist
         )
@@ -528,8 +534,20 @@ class ToolPlanner:
         return fixed
 
 
+def _expectations(checks: Sequence[TP.PlanCheck], steps: set[str] | None = None) -> list[str]:
+    """What the checks expect, without their paths or reasons (order-independent)."""
+    keep = [c for c in checks if steps is None or c.step in steps]
+    return sorted(
+        json.dumps(c.model_dump(mode="json", exclude={"path", "why"}), sort_keys=True) for c in keep
+    )
+
+
 def _path_miss(check: Mapping[str, Any]) -> bool:
     d = str(check.get("detail") or "")
     return not check.get("passed") and (
-        ": no key " in d or "out of range" in d or "has no output" in d or "is not a number" in d
+        ": no key " in d
+        or "out of range" in d
+        or "has no output" in d
+        or "is not a number" in d
+        or "is an object, not a single value" in d
     )

@@ -260,7 +260,7 @@ async def main(out_dir: Path, only: list[str]) -> None:
     rec = RecordingPlanner(
         ctx.router, ctx.core.engines, preferred_providers=settings.core_planning_providers
     )
-    rec.allowlist, rec.timeout_s = old.allowlist, old.timeout_s
+    rec.allowlist, rec.timeout_s, rec.thinking = old.allowlist, old.timeout_s, old.thinking
     ctx.core.toolplanner = rec
     rows = []
     for i, m in enumerate(MISSIONS):

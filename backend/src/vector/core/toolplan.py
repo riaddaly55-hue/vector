@@ -429,6 +429,11 @@ def validate(
             target = vref.split(".", 1)[0]
             if target not in seen:
                 errors.append(f"check {c.step}.{c.path}: value references unknown step {target!r}")
+        elif isinstance(c.value, str) and _BARE_REF.match(c.value.strip()):
+            errors.append(
+                f"check {c.step}.{c.path}: value {c.value!r} is plain text; to compare with "
+                f'another step write {{"$ref": "{c.value.strip()}"}}'
+            )
         elif c.op in ("approx", "gt", "lt", "between") and not _is_number(c.value):
             errors.append(f"check {c.step}.{c.path}: op {c.op!r} needs a numeric value")
         if c.op == "between" and c.upper is None:
@@ -445,6 +450,9 @@ def validate(
             "an expected value or with another step's result where the result is numeric)"
         )
     return Validation(not errors, errors, ids if not errors else [])
+
+
+_BARE_REF = re.compile(r"^s[0-9]{1,2}\.[A-Za-z_][\w.\[\]]*$")
 
 
 # ---- execution helpers --------------------------------------------------------------------
@@ -569,6 +577,13 @@ def run_check(c: PlanCheck, outputs: Mapping[str, Any]) -> CheckResult:
         return res(bool(got), f"value {_text(got)}")
     if c.op == "equals":
         same = got == expected or (_num(got) is not None and _num(got) == _num(expected))
+        if (
+            not same
+            and isinstance(got, Mapping | list)
+            and not isinstance(expected, Mapping | list)
+        ):
+            # a scalar expected against a whole object: the path stops too early
+            return res(False, f"value {_text(got)} is an object, not a single value")
         return res(bool(same), f"{_text(got)} vs expected {_text(expected)}")
     x = _num(got)
     if x is None:

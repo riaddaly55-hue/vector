@@ -259,6 +259,14 @@ def test_gate_and_reply_text() -> None:
     assert not multi_step("solve x^2 - 4 = 0")
 
 
+def test_a_step_path_written_as_text_in_a_check_is_rejected() -> None:
+    # observed live (local 4B model): "value": "s1.result.value" compared literally
+    p = json.loads(json.dumps(GOOD))
+    p["checks"][0] = {"step": "s2", "path": "result.value", "op": "equals", "value": "s1.x"}
+    v = validate(p)
+    assert not v.ok and any('{"$ref": "s1.x"}' in e for e in v.errors)
+
+
 # ---- planner ------------------------------------------------------------------------------
 
 
@@ -386,6 +394,49 @@ def test_check_repair_rejects_checks_on_unknown_steps() -> None:
     assert report.status == "failed" and not report.verified
 
 
+def test_a_check_on_a_whole_object_gets_a_path_repair() -> None:
+    # observed live: "result equals 10" where the number sat at result.determinant.exact
+    shallow = json.loads(json.dumps(GOOD))
+    shallow["checks"][0] = {"step": "s1", "path": "result", "op": "equals", "value": "-2"}
+    deep = json.loads(json.dumps(shallow))
+    deep["checks"][0]["path"] = "result.solutions[0].x"
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([shallow, deep]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert [c.purpose for c in report.model_calls] == ["draft", "check_repair"]
+    assert report.status == "completed" and report.verified
+
+
+def test_check_repair_cannot_change_what_a_check_expects() -> None:
+    # observed live with a 4B model: after seeing a failed verify output, the repair rewrote
+    # the check to expect that failure; only paths may change once outputs have been seen
+    wrong = json.loads(json.dumps(GOOD))
+    wrong["checks"][0]["path"] = "result.residual"
+    fitted = json.loads(json.dumps(GOOD))
+    fitted["checks"][0] = {"step": "s2", "path": "result.value", "op": "equals", "value": 0}
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([wrong, fitted]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert [c.purpose for c in report.model_calls] == ["draft", "check_repair"]
+    assert report.status == "failed" and not report.verified
+    assert report.validation_errors == ["check repair changed what a check expects"]
+
+
+def test_runtime_repair_cannot_rewrite_checks_on_completed_steps() -> None:
+    wrong = json.loads(json.dumps(GOOD))
+    wrong["steps"][1]["arguments"]["values"]["x"] = {"$ref": "s1.result.roots[0]"}
+    wrong["checks"].append({"step": "s1", "path": "result.count", "op": "equals", "value": 2})
+    fitted = json.loads(json.dumps(GOOD))  # drops the s1 check after seeing s1's output
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([wrong, fitted]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.status == "failed" and not report.verified
+    assert report.validation_errors == ["runtime repair changed checks on completed steps"]
+
+
 # ---- Core path with the real tool service ---------------------------------------------------
 
 
@@ -450,6 +501,16 @@ def test_core_falls_through_to_chat_when_the_planner_finds_no_tools(ctx: AppCont
     skipped = sink.of("plan.skipped")
     assert skipped and skipped[0]["status"] == "no_tools"
     assert not sink.of("plan.proposed")
+
+
+def test_core_asks_the_planner_once_when_it_is_unavailable(ctx: AppContext) -> None:
+    from vector.router import RoutingError
+
+    router = Router([RoutingError("no_model", "none", "d0"), RoutingError("no_model", "x", "d1")])
+    ctx.core.toolplanner = ToolPlanner(router, ctx.core.engines)
+    text = "Simulate a cantilever beam with a 10 kN tip load, then verify the deflection"
+    asyncio.run(ctx.core.handle(ChatCommand(request_id="toolplan-3", content=text), Sink()))
+    assert len(router.requests) == 1  # not asked again after the rules found nothing
 
 
 def test_resolved_arguments_are_validated_and_repaired() -> None:

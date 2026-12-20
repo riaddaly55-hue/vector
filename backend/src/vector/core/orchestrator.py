@@ -415,12 +415,14 @@ class CoreEngine:
                     return await self._model(h, u, intent, actor, started)
             # a multi-part engine request ("... then ...") goes to the model planner first: a
             # single-operation rule would run only its own part and drop the rest
+            plan_tried = False  # the planner is asked at most once per request
             if (
                 self.toolplanner is not None
                 and cmd.mode == "auto"
                 and wants_tools(cmd.content)
                 and multi_step(cmd.content)
             ):
+                plan_tried = True
                 planned = await self._toolplan(h, u, cmd, actor, started)
                 if planned is not None:
                     return planned
@@ -435,7 +437,12 @@ class CoreEngine:
                     if resolved is not None:
                         return resolved  # asked which device was meant
                     # no device matches: not a smart-home command after all
-            if self.toolplanner is not None and cmd.mode == "auto" and wants_tools(cmd.content):
+            if (
+                self.toolplanner is not None
+                and not plan_tried
+                and cmd.mode == "auto"
+                and wants_tools(cmd.content)
+            ):
                 planned = await self._toolplan(h, u, cmd, actor, started)
                 if planned is not None:
                     return planned

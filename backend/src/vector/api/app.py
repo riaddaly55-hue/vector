@@ -467,6 +467,7 @@ def build_context(settings: Settings) -> AppContext:
             core.engines,
             preferred_providers=settings.core_planning_providers,
             timeout_s=settings.core_planning_timeout_s,
+            thinking=settings.core_planning_thinking,
         )
     if tools.base.perception is not None:  # camera requests: observations from the browser
         core.perception = perception_routes.ServicePerceptionPort(
