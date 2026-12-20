@@ -28,7 +28,7 @@ export async function fetchModel(name: string): Promise<Uint8Array> {
   const headers = new Headers();
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const res = await fetch(`/api/v1${BASE}/models/${encodeURIComponent(name)}`, { headers, credentials: "omit" });
+  const res = await fetch(`/api/v1${BASE}/models/${encodeURIComponent(name)}`, { headers, credentials: "same-origin" }); // see api/client.ts (Codespaces proxy cookie)
   if (!res.ok) {
     let msg = res.statusText;
     try {

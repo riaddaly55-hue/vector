@@ -27,7 +27,8 @@ describe("api client", () => {
     await api.get("/health");
     const init = spy.mock.calls[0]![1]!;
     expect(new Headers(init.headers).get("Authorization")).toBe(`Bearer ${TOKEN}`);
-    expect(init.credentials).toBe("omit");
+    // same-origin so a private Codespaces port's proxy cookie reaches it; auth is the Bearer token
+    expect(init.credentials).toBe("same-origin");
   });
 
   it("raises ApiError and clears the token on 401", async () => {

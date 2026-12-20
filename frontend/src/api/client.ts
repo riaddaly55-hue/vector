@@ -46,7 +46,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   headers.set("Accept", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body) headers.set("Content-Type", "application/json");
-  const res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "omit" });
+  // "same-origin", not "omit": a private GitHub Codespaces port sits behind a proxy that
+  // authenticates the browser with its own cookie. Without it every API call is stopped at the
+  // proxy and never reaches the gateway. The gateway itself still requires the Bearer token and
+  // never reads cookies, and same-origin never sends cookies to another site.
+  const res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "same-origin" });
   if (!res.ok) {
     let detail = res.statusText;
     let structured: Record<string, unknown> | null = null;
