@@ -256,9 +256,10 @@ class ModelRouter:
 
     # ---- execution --------------------------------------------------------------------
 
-    def _mark_failed(self, provider: str, kind: ErrorKind) -> None:
+    def _mark_failed(self, key: str, kind: ErrorKind) -> None:
+        """``key`` is a provider id, or ``provider/model`` for a failure of one model."""
         with self._lock:
-            self._failures[provider] = (self._clock(), kind.value)
+            self._failures[key] = (self._clock(), kind.value)
 
     def _save(self, record: RoutingDecisionRecord, **changes: Any) -> RoutingDecisionRecord:
         updated = record.model_copy(update=changes)
@@ -363,7 +364,11 @@ class ModelRouter:
             outcome = "refused" if exc.kind is ErrorKind.FORBIDDEN else "failed"
             run.record = self._save(run.record, outcome=outcome, detail=run.detail)
             raise exc
-        if exc.kind in PROVIDER_DOWN:
+        if exc.kind is ErrorKind.RATE_LIMITED:
+            # rate limits are per model (Gemini's free tier gives each model its own per-minute
+            # and per-day quota): cool down this model only, the provider's others stay usable
+            self._mark_failed(f"{sel.provider}/{sel.model}", exc.kind)
+        elif exc.kind in PROVIDER_DOWN:
             self._mark_failed(sel.provider, exc.kind)
         run.exclude.add(candidate.key)
 

@@ -2226,12 +2226,12 @@ class CoreEngine:
             # the planning model was asked and failed for a passing reason (overloaded, rate
             # limit, timeout): say so instead of falling through to a chat route that would
             # report "no model configured", which is not true and sends the owner the wrong way
-            provider = busy.provider or "the planning model"
+            named = f" ({busy.provider})" if busy.provider else ""
             text = _msg(
                 u,
-                f"The planning model ({provider}) is busy right now, so nothing was run. "
-                "Please try again in a minute.",
-                f"نموذج التخطيط ({provider}) مشغول الآن، لذلك لم يُنفَّذ شيء. "
+                f"The planning model{named} is busy right now (rate limit or overload), so "
+                "nothing was run. Please try again in a minute.",
+                f"نموذج التخطيط{named} مشغول الآن (حدّ الطلبات أو ضغط)، لذلك لم يُنفَّذ شيء. "
                 "يرجى المحاولة مرة أخرى بعد دقيقة.",
             )
             return await self._notice(

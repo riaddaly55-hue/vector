@@ -278,18 +278,38 @@ def test_daily_quota_exhaustion_falls_back_to_the_local_model(tmp_path: Path) ->
         code="quota_exhausted_daily",
         retryable=False,
     )
-    gem = FakeProvider("gemini", [quota])
+    gem = FakeProvider("gemini", [quota, quota])
     local = FakeProvider("local", [ok("local", "qwen")])
     router = make_router(db, [gem, local], policy=FREE, catalog=CATALOG)
     router.locality = LOCALITY
     result = run(router.generate(planning(), MSG))
     assert (result.provider, result.model) == ("local", "qwen")
-    first, second = result.attempts
+    first, second, third = result.attempts
     assert first["error_kind"] == "rate_limited" and first["model"] == "gemini-3.5-flash-lite"
-    assert second["status"] == "ok" and second["cost_status"] == "free_local"
-    # the exhausted provider is skipped (both its models) until the failure TTL passes
+    # Gemini's quotas are per model: the provider's other model is tried before leaving it
+    assert second["error_kind"] == "rate_limited" and second["model"] == "gemini-3-flash-preview"
+    assert third["status"] == "ok" and third["cost_status"] == "free_local"
+    # both exhausted models are skipped until the failure TTL passes
     ev = router.evaluate(planning())
     assert ev.selected is not None and ev.selected.provider == "local"
+    db.close()
+
+
+def test_a_rate_limit_cools_down_one_model_not_the_provider(tmp_path: Path) -> None:
+    """Observed live: a 429 on one Gemini model marked the whole provider down, so planning
+    with the other model (own quota) found "no eligible model" for the failure TTL."""
+    db = Database.open(tmp_path / "r.db")
+    limit = ProviderError(
+        ErrorKind.RATE_LIMITED, "rpm", provider="gemini", code="rate_limited_minute"
+    )
+    gem = FakeProvider("gemini", [limit, ok("gemini", "gemini-3-flash-preview")])
+    router = make_router(db, [gem], policy=FREE, catalog=CATALOG)
+    router.locality = LOCALITY
+    result = run(router.generate(planning(), MSG))
+    assert (result.provider, result.model) == ("gemini", "gemini-3-flash-preview")
+    ev = router.evaluate(planning())
+    assert ev.selected is not None
+    assert (ev.selected.provider, ev.selected.model) == ("gemini", "gemini-3-flash-preview")
     db.close()
 
 

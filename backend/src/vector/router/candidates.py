@@ -66,7 +66,7 @@ class Candidate:
     configured: bool
     local: bool
     locality_basis: str
-    failing: str | None  # why the provider is currently considered unavailable
+    failing: str | None  # why the provider (or this model) is currently considered unavailable
     params_b: float | None
 
     @property
@@ -118,7 +118,7 @@ def build_candidates(
                 configured=model.provider in configured,
                 local=local,
                 locality_basis=basis,
-                failing=failing.get(model.provider),
+                failing=failing.get(model.provider) or failing.get(f"{model.provider}/{model.id}"),
                 params_b=parse_params_b(model.details.get("parameter_size")),
             )
         )
