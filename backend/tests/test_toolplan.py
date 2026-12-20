@@ -207,6 +207,10 @@ def test_references_resolve_or_explain() -> None:
         TP.lookup(outs, "s1.result.roots")
     with pytest.raises(TP.RefError, match="out of range"):
         TP.lookup(outs, "s1.result.solutions[5]")
+    # an index into a dict keyed by name names the keys (observed live: displacements[1])
+    nodes = {"s1": {"result": {"displacements": {"n1": {"uy": 0}, "n2": {"uy": -0.0167}}}}}
+    with pytest.raises(TP.RefError, match=r"keyed by name.*\['n1', 'n2'\]"):
+        TP.lookup(nodes, "s1.result.displacements[1].uy")
 
 
 def test_checks_compare_values_steps_and_magnitudes() -> None:

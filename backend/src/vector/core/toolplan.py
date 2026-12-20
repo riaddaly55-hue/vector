@@ -496,6 +496,13 @@ def lookup(outputs: Mapping[str, Any], ref: str) -> Any:
         else:
             i = int(idx)
             if not isinstance(cur, list) or not -len(cur) <= i < len(cur):
+                if isinstance(cur, Mapping):
+                    # keyed, not a list (observed live: displacements[1] for nodes n1, n2)
+                    keys = list(cur)[:12]
+                    raise RefError(
+                        f"{ref}: index [{i}] out of range after {walked} (a dict keyed by "
+                        f"name, not a list: write {walked}.<key> with a key from {keys})"
+                    )
                 size = len(cur) if isinstance(cur, list) else type(cur).__name__
                 raise RefError(f"{ref}: index [{i}] out of range after {walked} ({size})")
             cur = cur[i]
