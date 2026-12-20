@@ -25,7 +25,7 @@ from vector.kernel.config import Settings, load_settings
 from vector.kernel.events import EventBus
 from vector.persistence import Database
 from vector.providers import ChatMessage, ErrorKind, ModelCatalog, ProviderError, ProviderRegistry
-from vector.providers.adapters.gemini import GeminiProvider, quota_detail
+from vector.providers.adapters.gemini import GeminiProvider, quota_detail, serving_schema
 from vector.providers.capabilities import Role
 from vector.router import LocalityConfig, RouteRequest, RoutingPolicy, TaskCategory
 
@@ -87,6 +87,24 @@ def test_body_uses_reasoning_effort_and_drops_unsupported_fields() -> None:
     assert json.loads(mock.requests[1].content)["reasoning_effort"] == "medium"
     run(p.generate(req(model="gemini-3.5-flash-lite")))
     assert "reasoning_effort" not in json.loads(mock.requests[2].content)
+
+
+def test_schema_bounds_are_dropped_before_sending() -> None:
+    """Gemini refuses schemas with many bounded strings/arrays ("too many states"); the adapter
+    sends the structure and enums without the bounds (callers validate the reply)."""
+    from vector.missions.dynamic import plan_schema
+
+    schema = plan_schema(["math.solve", "science.statistics"], ["mathematics", "verification"])
+    mock = Mock({("POST", PATH): [httpx.Response(200, json=COMPLETION)]})
+    run(gemini(mock).generate(req(model="gemini-3.5-flash-lite", response_schema=schema)))
+    sent = json.loads(mock.requests[0].content)["response_format"]["json_schema"]["schema"]
+    text = json.dumps(sent)
+    assert "maxLength" not in text and "maxItems" not in text
+    assert sent["required"] == schema["required"] and "maxLength" in json.dumps(schema)
+    assert serving_schema({"enum": ["a"], "items": [{"minItems": 1}]}) == {
+        "enum": ["a"],
+        "items": [{}],
+    }
 
 
 def test_quota_detail_reads_scope_and_retry_delay() -> None:

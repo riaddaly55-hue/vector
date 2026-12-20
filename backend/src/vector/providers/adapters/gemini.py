@@ -28,6 +28,19 @@ from vector.providers.types import GenerationRequest, ModelInfo
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 _DELAY = re.compile(r"^\s*(\d+(?:\.\d+)?)s\s*$")
+# Bounds Gemini's constrained decoder compiles into states: with several bounded strings and
+# arrays a schema is refused ("too many states for serving"; measured live with the mission
+# planner's schema). They are dropped from what is sent; callers still validate the reply.
+_BOUNDS = frozenset({"maxLength", "minLength", "maxItems", "minItems", "pattern"})
+
+
+def serving_schema(schema: Any) -> Any:
+    """``schema`` without length/count/pattern bounds, recursively (structure and enums kept)."""
+    if isinstance(schema, dict):
+        return {k: serving_schema(v) for k, v in schema.items() if k not in _BOUNDS}
+    if isinstance(schema, list):
+        return [serving_schema(v) for v in schema]
+    return schema
 
 
 def _first(body: Any) -> Any:
@@ -109,6 +122,10 @@ class GeminiProvider(OpenAICompatibleProvider):
         body = super()._body(request, stream=stream)
         body.pop("chat_template_kwargs", None)
         body.pop("seed", None)  # not part of Gemini's compatible subset
+        fmt = body.get("response_format")
+        if isinstance(fmt, dict) and isinstance(fmt.get("json_schema"), dict):
+            js = fmt["json_schema"]
+            js["schema"] = serving_schema(js.get("schema"))
         if request.thinking is not None:
             # False: answer directly (lowest effort); True: let the model think
             body["reasoning_effort"] = "medium" if request.thinking else "low"
