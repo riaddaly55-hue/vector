@@ -2221,6 +2221,31 @@ class CoreEngine:
                 "rounds": len(report.rounds),
             },
         )
+        busy = _planner_busy(report)
+        if busy is not None:
+            # the planning model was asked and failed for a passing reason (overloaded, rate
+            # limit, timeout): say so instead of falling through to a chat route that would
+            # report "no model configured", which is not true and sends the owner the wrong way
+            provider = busy.provider or "the planning model"
+            text = _msg(
+                u,
+                f"The planning model ({provider}) is busy right now, so nothing was run. "
+                "Please try again in a minute.",
+                f"نموذج التخطيط ({provider}) مشغول الآن، لذلك لم يُنفَّذ شيء. "
+                "يرجى المحاولة مرة أخرى بعد دقيقة.",
+            )
+            return await self._notice(
+                h,
+                TaskState.FAILED,
+                "notice",
+                text,
+                {
+                    "code": "planner_busy",
+                    "cause": "provider_unavailable",
+                    "message": text,
+                    "detail": (busy.error or "")[:200],
+                },
+            )
         if report.status != "planned":
             await self._send(
                 h,
@@ -2835,3 +2860,33 @@ def toolplan_text(report: Any, lang: str) -> str:
         else f"Planned by {who} · {len(report.steps)} steps · {status}"
     )
     return "\n".join(lines)
+
+
+_BUSY_MARKERS = (
+    "overload",
+    "rate limit",
+    "rate_limit",
+    "ratelimit",
+    "429",
+    "503",
+    "timeout",
+    "timed out",
+    "temporarily",
+    "unavailable",
+    "quota",
+)
+
+
+def _planner_busy(report: Any) -> Any:
+    """The failed planning call when the planner was unavailable for a passing provider
+    reason (not when no planner is configured, which keeps the ordinary fall-through)."""
+    if report.status != "planner_unavailable" or not report.model_calls:
+        return None
+    failed = [c for c in report.model_calls if not c.ok]
+    if not failed or any(c.ok for c in report.model_calls):
+        return None
+    last = failed[-1]
+    err = (last.error or "").lower()
+    if "no eligible model" in err or "not configured" in err or "permission" in err:
+        return None
+    return last if any(m in err for m in _BUSY_MARKERS) else None

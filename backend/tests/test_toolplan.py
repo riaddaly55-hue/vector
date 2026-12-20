@@ -542,6 +542,20 @@ def test_core_asks_the_planner_once_when_it_is_unavailable(ctx: AppContext) -> N
     assert len(router.requests) == 1  # not asked again after the rules found nothing
 
 
+def test_a_busy_planning_model_is_reported_not_hidden(ctx: AppContext) -> None:
+    # observed live (try-it mode): Gemini "overloaded" twice; the request fell through to chat
+    # routing, which told the owner to configure a provider
+    router = Router([RuntimeError("provider gemini: overloaded (503)")])
+    ctx.core.toolplanner = ToolPlanner(router, ctx.core.engines)
+    text = "Simulate a cantilever beam with a 10 kN tip load, then verify the deflection"
+    sink = Sink()
+    asyncio.run(ctx.core.handle(ChatCommand(request_id="toolplan-busy", content=text), sink))
+    errors = [e for e in sink.events if (e.get("error") or {}).get("code") == "planner_busy"]
+    assert errors, [e["type"] for e in sink.events]
+    assert "busy right now" in errors[-1]["error"]["message"]
+    assert "configure" not in errors[-1]["error"]["message"]
+
+
 def test_resolved_arguments_are_validated_and_repaired() -> None:
     p = json.loads(json.dumps(GOOD))
     p["steps"].append(
