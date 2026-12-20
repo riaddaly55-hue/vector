@@ -397,13 +397,15 @@ class ModelRouter:
         actual = (
             int((amount * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
             if amount is not None
-            else (0 if candidate.local else None)
+            else (0 if sel.cost_eligibility in ("free_local", "owner_free_tier") else None)
         )
         entry.update(
             status="ok",
             usage=result.usage.model_dump(mode="json"),
             stop_reason=result.stop_reason,
-            cost_status="free_local" if candidate.local else status,
+            cost_status=sel.cost_eligibility
+            if sel.cost_eligibility in ("free_local", "owner_free_tier")
+            else status,
             cost_usd=micros_to_usd(actual) if actual is not None else None,
         )
         if hold is not None:

@@ -47,10 +47,16 @@ def worst_case_micros(c: Candidate, request: RouteRequest) -> int | None:
     return int(micros.to_integral_value(rounding=ROUND_CEILING))
 
 
-def _eligibility(c: Candidate) -> CostEligibility:
+def _eligibility(c: Candidate, policy: RoutingPolicy) -> CostEligibility:
     if c.local:
         return "free_local"
-    return "priced" if c.model.pricing is not None else "unknown_price"
+    if c.model.pricing is not None:
+        return "priced"
+    # A free tier the owner explicitly authorized: no price is invented; the call is
+    # treated as zero-cost and labelled so in every decision and report.
+    if c.model.provider in policy.free_tier_providers:
+        return "owner_free_tier"
+    return "unknown_price"
 
 
 def _check(
@@ -152,7 +158,7 @@ def _check(
         no("latency", "no declared 'fast' capability")
 
     # 7. cost
-    eligibility = _eligibility(c)
+    eligibility = _eligibility(c, policy)
     worst = worst_case_micros(c, request)
     if eligibility == "unknown_price":
         if not policy.paid_spending_enabled:
@@ -181,7 +187,7 @@ def _check(
     return out
 
 
-def _view(c: Candidate, request: RouteRequest) -> CandidateView:
+def _view(c: Candidate, request: RouteRequest, policy: RoutingPolicy) -> CandidateView:
     claim = c.model.claim(request.role)
     assert claim is not None
     worst = worst_case_micros(c, request)
@@ -195,7 +201,7 @@ def _view(c: Candidate, request: RouteRequest) -> CandidateView:
         level=claim.level,
         evidence_kind=claim.evidence.kind.value,
         evidence_source=claim.evidence.source,
-        cost_eligibility=_eligibility(c),
+        cost_eligibility=_eligibility(c, policy),
         worst_case_usd=micros_to_usd(worst) if worst else None,
         pricing_source=pricing.source if pricing and not c.local else None,
         pricing_as_of=pricing.as_of.isoformat() if pricing and not c.local else None,
@@ -240,7 +246,7 @@ def evaluate(
         else:
             eligible.append(c)
     eligible.sort(key=lambda c: _rank(c, request, policy))
-    views = [_view(c, request) for c in eligible]
+    views = [_view(c, request, policy) for c in eligible]
     constraints: dict[str, int | str | bool | None] = {
         "input_tokens": request.input_tokens,
         "max_output_tokens": request.max_output_tokens,
@@ -285,6 +291,7 @@ def _selected_reason(request: RouteRequest, top: CandidateView, eligible: int) -
         "free_local": "local inference (no API cost)",
         "priced": f"worst case {top.worst_case_usd or '0'} USD from sourced price",
         "unknown_price": "price unknown; allowed only by explicit spending policy",
+        "owner_free_tier": "owner-authorized free tier (no API cost; provider quota applies)",
     }[top.cost_eligibility]
     return (
         f"{top.provider}/{top.model} declares {top.role.value} level {int(top.level)} "

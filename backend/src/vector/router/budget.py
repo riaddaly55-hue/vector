@@ -81,7 +81,7 @@ class BudgetManager:
         amount_micros: int | None,
     ) -> BudgetReservation | None:
         """Atomically check limits and hold ``amount_micros``. Local models need no hold."""
-        if eligibility == "free_local":
+        if eligibility in ("free_local", "owner_free_tier"):
             return None
         p = self.policy
         now, day, month = self._periods()

@@ -27,6 +27,12 @@ KNOWN: dict[str, dict[str, Any]] = {
         "VECTOR_OPENAI_COMPAT_API_KEY (ChatGPT subscriptions do not include API "
         "access)",
     },
+    "gemini": {
+        "kind": "gemini",
+        "local": False,
+        "configure": "set GEMINI_API_KEY (Google AI Studio key) in the git-ignored .env; "
+        "add 'gemini' to VECTOR_ROUTER_FREE_TIER_PROVIDERS to authorize its free tier",
+    },
     "ollama": {
         "kind": "ollama",
         "local": True,
@@ -51,6 +57,7 @@ class ProviderRegistry:
     ) -> ProviderRegistry:
         """Build adapters for configured providers. Makes no network calls."""
         from vector.providers.adapters.anthropic import AnthropicProvider
+        from vector.providers.adapters.gemini import GeminiProvider
         from vector.providers.adapters.ollama import OllamaProvider
         from vector.providers.adapters.openai_compat import OpenAICompatibleProvider
 
@@ -75,6 +82,14 @@ class ProviderRegistry:
                 OpenAICompatibleProvider(
                     base_url=settings.openai_compat_base_url,
                     secret=settings.openai_compat_api_key,
+                    **common,
+                )
+            )
+        if settings.gemini_api_key is not None:
+            registry.register(
+                GeminiProvider(
+                    base_url=settings.gemini_base_url,
+                    secret=settings.gemini_api_key,
                     **common,
                 )
             )

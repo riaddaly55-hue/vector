@@ -41,6 +41,7 @@ Until the Guardian secrets vault exists (Phase 14), keep `.env` readable only by
 | Anthropic | `VECTOR_ANTHROPIC_API_KEY` (optional `VECTOR_ANTHROPIC_BASE_URL`) | Pay-per-token API key from the Claude Console. **A Claude Pro/Max subscription does not include API access.** |
 | OpenAI-compatible | `VECTOR_OPENAI_COMPAT_BASE_URL` (e.g. `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`), optional `VECTOR_OPENAI_COMPAT_API_KEY` | Any server implementing `/chat/completions` and `/models`. **ChatGPT Plus/Go subscriptions do not include API access.** |
 | Ollama (local, free) | `VECTOR_OLLAMA_ENABLED=true`, optional `VECTOR_OLLAMA_BASE_URL` (default `http://127.0.0.1:11434`) | You install and start Ollama yourself. V.E.C.T.O.R. never starts it and never pulls models. On the 4 GB Chromebook only ~1.5–3 B parameter models are realistic. |
+| Google Gemini (free tier, owner-authorized) | `GEMINI_API_KEY` or `VECTOR_GEMINI_API_KEY` (optional `VECTOR_GEMINI_BASE_URL`) | Uses Gemini's OpenAI-compatible endpoint. See [Gemini](#gemini). |
 | All | `VECTOR_PROVIDER_TIMEOUT_S` (default 120), `VECTOR_PROVIDER_MAX_RETRIES` (default 2) | |
 
 Rules enforced at startup: provider URLs must be `https://`, except loopback addresses;
@@ -95,3 +96,33 @@ catalog has no prices, so every cost is currently `unknown`. Prices are never gu
 Adapters send no tool definitions. If a model returns tool-call blocks anyway, they are
 reported in `GenerationResult.ignored_blocks` and never executed. Tools will run only
 through the tool registry under Guardian (Phase 07).
+
+## Gemini
+
+`providers/adapters/gemini.py` (`GeminiProvider`) reuses the OpenAI-compatible adapter against
+`https://generativelanguage.googleapis.com/v1beta/openai` and adds only what differs:
+
+- **Thinking:** the per-request `thinking` switch is sent as `reasoning_effort` (`low` when off,
+  `medium` when on); llama.cpp's `chat_template_kwargs` and `seed` are not sent.
+- **Quota:** a 429 `RESOURCE_EXHAUSTED` with a per-minute quota violation is
+  `rate_limited_minute`, retried after the server's `RetryInfo` delay. A per-day violation is
+  `quota_exhausted_daily`, not retried: the router marks Gemini down and falls back (for
+  planning, to the local model). Error bodies may be a one-element JSON list.
+- **Models:** `/models` ids arrive as `models/<id>`; the prefix is removed. The catalog ships
+  `gemini-3.5-flash-lite` (fastest in the connectivity check; planning default) and
+  `gemini-3-flash-preview`, with the limits the models API reports (1,048,576 input,
+  65,536 output tokens). Their role levels are the owner's declaration (`user_declared`), not a
+  vendor claim; `pricing` stays null.
+- **Not available to new keys (2026-12-20):** `gemini-2.5-flash` and `gemini-2.5-flash-lite`
+  return 404 "no longer available to new users". `gemini-3.5-flash` did not answer within
+  120 s in the check and is not catalogued.
+- **Cost and policy:** free tier only. It is eligible only when the owner lists `gemini` in
+  `router_free_tier_providers` (see [router.md](router.md#owner-authorized-free-tier-gemini));
+  Google may use free-tier prompts, which the owner accepted.
+- **Guardian:** every call to a non-local provider requests `model.invoke` **and**
+  `model.invoke_external` (R2), so the audit log names each prompt that left the machine
+  (`summary: invoke external gemini/<model>`). Agents still need a single-use approval for
+  every model call; nothing about autonomy changed.
+- **Key handling:** keep the key in the git-ignored `backend/.env` (mode 600) or the secrets
+  vault; it is a `SecretStr`, never logged or shown by `describe()`.
+

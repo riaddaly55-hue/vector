@@ -542,7 +542,7 @@ def test_registry_from_settings(tmp_path: Path) -> None:
     empty = ProviderRegistry.from_settings(load_settings(profile="test", data_dir=str(tmp_path)))
     assert empty.ids() == []
     described = {d["id"]: d for d in empty.describe()}
-    assert set(described) == {"anthropic", "openai_compat", "ollama"}
+    assert set(described) == {"anthropic", "openai_compat", "ollama", "gemini"}
     assert all(not d["configured"] and d["configure"] for d in described.values())
     with pytest.raises(ProviderError) as exc:
         empty.get("anthropic")

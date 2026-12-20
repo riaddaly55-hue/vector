@@ -36,6 +36,8 @@ class RoutingPolicy:
     local_max_params_b: float = 0.0
     local_limit_basis: str = "default"
     failure_ttl_s: int = 120
+    # Remote providers whose free tier the owner authorized (zero cost, quota-limited).
+    free_tier_providers: tuple[str, ...] = ()
 
     @classmethod
     def from_settings(cls, settings: Settings, hardware: HardwareProfile) -> RoutingPolicy:
@@ -54,6 +56,7 @@ class RoutingPolicy:
             local_max_params_b=limit,
             local_limit_basis=basis,
             failure_ttl_s=settings.router_failure_ttl_s,
+            free_tier_providers=tuple(settings.router_free_tier_providers),
         )
 
     def public_view(self) -> dict[str, Any]:

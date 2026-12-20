@@ -91,3 +91,44 @@ models:
   - role: vision
     level: 2
     evidence: {<<: *overview, quote: *all_models, note: *level_note}
+# Google Gemini through its OpenAI-compatible endpoint, free tier, authorized by the owner
+# for planning (Supervisor Directive #1, 2026-12-20; the owner accepts that Google may use
+# free-tier data). Limits are the values the Gemini models API returns for these ids
+# (inputTokenLimit / outputTokenLimit, read 2026-12-20). The role levels are the owner's
+# declaration for planning, not a vendor claim or a benchmark; `evaluated` evidence is added
+# only from a recorded live evaluation. pricing stays null: the free tier is not a price, and
+# the router treats it as zero-cost only when the owner lists the provider in
+# router_free_tier_providers.
+- provider: gemini
+  id: gemini-3.5-flash-lite
+  display_name: Gemini 3.5 Flash-Lite
+  context_window: 1048576
+  max_output_tokens: 65536
+  tools: true
+  thinking_switch: true
+  pricing: null
+  capabilities:
+  - role: general
+    level: 2
+    evidence: &gemini_owner {kind: user_declared, source: "owner directive 2026-12-20 (hosted planning model)", verified_on: 2026-12-20, note: "level declared by the owner for planning; limits from the Gemini models API"}
+  - role: reasoning_advanced
+    level: 2
+    evidence: *gemini_owner
+  - role: fast
+    level: 2
+    evidence: {kind: user_declared, source: "owner directive 2026-12-20 (hosted planning model)", verified_on: 2026-12-20, note: "a one-word reply took 0.51 s in the connectivity check"}
+- provider: gemini
+  id: gemini-3-flash-preview
+  display_name: Gemini 3 Flash (preview)
+  context_window: 1048576
+  max_output_tokens: 65536
+  tools: true
+  thinking_switch: true
+  pricing: null
+  capabilities:
+  - role: general
+    level: 2
+    evidence: *gemini_owner
+  - role: reasoning_advanced
+    level: 2
+    evidence: *gemini_owner

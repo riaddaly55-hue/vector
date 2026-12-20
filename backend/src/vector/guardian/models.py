@@ -70,6 +70,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
         CapabilitySpec("net.fetch", Risk.R2, description="Outbound HTTP read"),
         CapabilitySpec("model.invoke", Risk.R2, description="Call an AI model provider"),
         CapabilitySpec(
+            "model.invoke_external",
+            Risk.R2,
+            description="Send a prompt to a model hosted outside this machine (an owner-"
+            "authorized external provider); requested together with model.invoke so every "
+            "external call is audited as such",
+        ),
+        CapabilitySpec(
             "compute.structured",
             Risk.R0,
             description="Bounded structured computation from the fixed operation catalogue, "

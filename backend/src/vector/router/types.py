@@ -37,7 +37,7 @@ TASK_ROLES: dict[TaskCategory, Role] = {
 Complexity = Literal["low", "medium", "high", "critical"]
 Privacy = Literal["public", "personal", "confidential"]
 Latency = Literal["any", "prefer_fast", "require_fast"]
-CostEligibility = Literal["free_local", "priced", "unknown_price"]
+CostEligibility = Literal["free_local", "priced", "unknown_price", "owner_free_tier"]
 
 COMPLEXITY_LEVEL: dict[str, Level] = {
     "low": Level.BASIC,

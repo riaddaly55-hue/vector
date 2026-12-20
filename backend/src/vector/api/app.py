@@ -174,18 +174,26 @@ class ResolveBody(BaseModel):
     approve: bool
 
 
-def guardian_authorizer(guardian: Guardian) -> Authorizer:
-    """Every model call is an R2 action (data leaves the machine) decided by Guardian."""
+def guardian_authorizer(guardian: Guardian, locality: LocalityConfig | None = None) -> Authorizer:
+    """Every model call is an R2 action decided by Guardian. A call to a provider that is
+    not local (per ``locality``; unknown providers count as external) also requests
+    ``model.invoke_external``, so the audit log names every prompt that left the machine.
+    """
 
     def authorize(
         actor: str, provider_id: str, model: str, *, approval_id: str | None = None
     ) -> None:
         kind, _, actor_id = actor.partition(":")
         who = Actor(ActorKind(kind), actor_id or "unknown")
+        scope = f"{provider_id}/{model}"
+        caps = [CapabilityRequest(name="model.invoke", scope=scope)]
+        external = locality is not None and not locality.providers.get(provider_id, (False,))[0]
+        if external:
+            caps.append(CapabilityRequest(name="model.invoke_external", scope=scope))
         request = ActionRequest(
             tool=f"model:{provider_id}"[:128],
-            capabilities=(CapabilityRequest(name="model.invoke", scope=f"{provider_id}/{model}"),),
-            summary=f"invoke {provider_id}/{model}"[:500],
+            capabilities=tuple(caps),
+            summary=f"invoke {'external ' if external else ''}{scope}"[:500],
         )
         if approval_id is not None:
             # consumes the user's single-use approval for exactly this actor and request;
@@ -408,13 +416,13 @@ def build_context(settings: Settings) -> AppContext:
     # Opens (creating if needed) and migrates; a pre-migration backup is taken automatically.
     db = Database.open(settings.data_dir / DB_FILENAME)
     # Builds adapters for configured providers only; no network call happens here.
+    locality = LocalityConfig.from_settings(settings)
     models = ModelClient(
         ProviderRegistry.from_settings(settings),
         ModelCatalog.load(local_path=settings.data_dir / "models.local.yaml"),
-        authorize=guardian_authorizer(guardian),
+        authorize=guardian_authorizer(guardian, locality),
         usage_sink=PersistentUsageSink(db),
     )
-    locality = LocalityConfig.from_settings(settings)
     conversations = ConversationService(db, bus)
     router = ModelRouter(
         client=models,

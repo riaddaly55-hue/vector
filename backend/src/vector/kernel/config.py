@@ -24,7 +24,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
@@ -39,6 +46,7 @@ SECRET_FIELDS = frozenset(
     {
         "anthropic_api_key",
         "openai_compat_api_key",
+        "gemini_api_key",
         "web_proxy_username",
         "web_proxy_password",
         "home_assistant_token",
@@ -92,6 +100,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
         frozen=True,
     )
 
@@ -131,6 +140,10 @@ class Settings(BaseSettings):
     router_personal_providers: list[str] = Field(default_factory=list)
     router_excluded_models: list[str] = Field(default_factory=list)  # "provider/model"
     router_failure_ttl_s: int = Field(default=120, ge=0, le=3600)
+    # Remote providers whose FREE tier the owner has authorized. Their models (with no sourced
+    # price) become eligible at zero cost, labelled "owner_free_tier"; nothing is ever assumed
+    # free otherwise. A quota error (429) marks the provider down and the Router falls back.
+    router_free_tier_providers: list[str] = Field(default_factory=list)
     # Local inference: largest local model (billions of parameters) the router may pick.
     # None -> derived from detected hardware (0 when local inference is not feasible).
     local_model_max_params_b: float | None = Field(default=None, ge=0, le=1000)
@@ -149,6 +162,12 @@ class Settings(BaseSettings):
     anthropic_base_url: str = "https://api.anthropic.com"
     openai_compat_api_key: SecretStr | None = None
     openai_compat_base_url: str | None = None  # e.g. https://openrouter.ai/api/v1
+    # Google Gemini (OpenAI-compatible endpoint). Accepted as GEMINI_API_KEY too, so the key
+    # can live in a git-ignored .env under its usual name. Registering it calls nothing.
+    gemini_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("VECTOR_GEMINI_API_KEY", "GEMINI_API_KEY")
+    )
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
     ollama_enabled: bool = False  # optional local provider; models are never auto-launched
     ollama_base_url: str = "http://127.0.0.1:11434"
     # An OpenAI-compatible endpoint is only treated as local (free, private) when the owner

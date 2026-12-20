@@ -29,7 +29,7 @@ def test_starts_and_serves_with_no_provider(
     status = client.get(f"{API}/system/status", headers=auth).json()
     assert status["providers"] == {"configured": [], "count": 0}
     items = {p["id"]: p for p in client.get(f"{API}/providers", headers=auth).json()["items"]}
-    assert set(items) == {"anthropic", "openai_compat", "ollama"}
+    assert set(items) == {"anthropic", "openai_compat", "ollama", "gemini"}
     assert all(p["health"]["state"] == "unconfigured" for p in items.values())
     models = client.get(f"{API}/models", headers=auth).json()["items"]
     assert models and all(m["provider_configured"] is False for m in models)

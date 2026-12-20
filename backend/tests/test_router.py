@@ -927,6 +927,12 @@ def test_shipped_catalog_claims_are_vendor_documented() -> None:
         assert m.pricing is None  # never invented
         assert m.capabilities
         for c in m.capabilities:
+            if m.provider == "gemini":
+                # the one owner declaration in the shipped catalog (hosted planning model,
+                # owner directive 2026-12-20): it must say so, never pose as a vendor claim
+                assert c.evidence.kind is EvidenceKind.USER_DECLARED
+                assert c.evidence.source.startswith("owner directive") and c.evidence.note
+                continue
             assert c.evidence.kind is EvidenceKind.VENDOR_DOCUMENTED
             assert c.evidence.source.startswith("https://platform.claude.com/")
             assert c.evidence.quote and c.evidence.note
@@ -941,7 +947,9 @@ def test_shipped_catalog_reasoning_roles_and_default_eligibility(tmp_path: Path)
     catalog = ModelCatalog.load()
     reasoning = [m for m in catalog.list() if m.claim(Role.REASONING_ADVANCED) is not None]
     assert [(m.id, int(m.claim(Role.REASONING_ADVANCED).level)) for m in reasoning] == [  # type: ignore[union-attr]
-        ("claude-fable-5-2", 3)
+        ("claude-fable-5-2", 3),
+        ("gemini-3-flash-preview", 2),  # owner-declared (hosted planning model)
+        ("gemini-3.5-flash-lite", 2),
     ]
     assert all(m.claim(Role.MATH_SCIENCE) is None for m in catalog.list())
     from vector.api.app import build_context
@@ -1066,7 +1074,9 @@ def test_router_api(client: TestClient, auth: dict[str, str]) -> None:
     by_role = {r["role"]: r for r in roles["items"]}
     assert by_role["math_science"]["declared_by"] == []
     assert {c["model"] for c in by_role["reasoning_advanced"]["declared_by"]} == {
-        "claude-fable-5-2"
+        "claude-fable-5-2",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
     }
     text = str(budget) + str(roles) + str(decision)
     assert "sk-" not in text and "api_key" not in text
