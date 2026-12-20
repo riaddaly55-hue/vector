@@ -36,10 +36,16 @@ const check = (ok, name, extra = "") => {
 };
 
 (async () => {
-  const proxy = process.env.DIRECT ? null : await startProxy(server);
+  // port 8766: start the server with VECTOR_EXTRA_ALLOWED_ORIGINS=["http://127.0.0.1:8766"]
+  // (in a real codespace the forwarded origin is allowed by VECTOR_TRUST_CODESPACES_PROXY)
+  const proxy = process.env.DIRECT ? null : await startProxy(server, Number(process.env.PROXY_PORT || 8766));
   const base = proxy ? proxy.url : server;
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  if (proxy) {
+    await page.goto(`${base}/`); // sign in to the private port first (sets the proxy cookie)
+    await page.goto("about:blank");
+  }
   await page.goto(`${base}/#token=${token}`);
   // the idle home shows only the Orb: clicking it opens the workspaces (as the owner does)
   const open = page.getByRole("button", { name: /Open workspaces|فتح مساحات العمل/ });

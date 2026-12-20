@@ -32,7 +32,7 @@ function startProxy(target, port = 0) {
       return res.end("codespaces proxy: not signed in");
     }
     stats.forwarded += 1;
-    const headers = { ...req.headers, host: t.host };
+    const headers = { ...req.headers }; // Host stays the browser's, as behind the real proxy
     delete headers.cookie; // the proxy consumes its cookie; V.E.C.T.O.R. never sees it
     const up = http.request({ host: t.hostname, port: t.port, method: req.method, path: req.url, headers }, (r) => {
       res.writeHead(r.statusCode, r.headers);
@@ -53,7 +53,7 @@ function startProxy(target, port = 0) {
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
         const k = req.rawHeaders[i];
         if (k.toLowerCase() === "cookie") continue;
-        lines.push(`${k}: ${k.toLowerCase() === "host" ? t.host : req.rawHeaders[i + 1]}`);
+        lines.push(`${k}: ${req.rawHeaders[i + 1]}`);
       }
       up.write(lines.join("\r\n") + "\r\n\r\n");
       if (head && head.length) up.write(head);
