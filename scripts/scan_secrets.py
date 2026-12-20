@@ -17,6 +17,8 @@ PATTERNS = {
     "github": re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}"),
     "aws": re.compile(r"AKIA[0-9A-Z]{16}"),
     "google": re.compile(r"AIza[0-9A-Za-z_\-]{35}"),
+    # Newer Google AI Studio keys and Google OAuth access tokens.
+    "google_token": re.compile(r"\b(?:AQ\.[A-Za-z0-9_\-]{30,}|ya29\.[A-Za-z0-9_\-]{20,})"),
     "private_key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 }
 # Test fixtures intentionally contain fake secret-shaped strings.
