@@ -46,9 +46,44 @@ else
   echo "  Add it as a Codespaces secret (GitHub → Settings → Codespaces → Secrets), give it"
   echo "  access to this repository, then rebuild or restart the codespace."
 fi
-echo "  The HUD link is printed below as 'Open the HUD: …'. Open it in your browser."
-echo "  Try these: docs/preview.md#try-these"
 echo "================================================================================"
 
+# The server's own log goes to a file so the HUD link stays the last thing in this terminal
+# (VS Code may type into the terminal on attach; the link is also saved to a file and
+# ./scripts/hud-link.sh prints it again at any time).
+LOG="$VECTOR_DATA_DIR/server.log"
+LINK_FILE="$VECTOR_DATA_DIR/hud-link.txt"
+rm -f "$LINK_FILE"
 cd "$ROOT/backend"
-exec uv run --extra scientific vector serve
+uv run --extra scientific vector serve > "$LOG" 2>&1 &
+PID=$!
+trap 'kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; exit 0' INT TERM
+echo "==> Starting V.E.C.T.O.R. (log: $LOG)"
+for _ in $(seq 1 120); do
+  if ! kill -0 "$PID" 2>/dev/null; then
+    echo "The server stopped while starting. Last lines of $LOG:"
+    tail -n 30 "$LOG"
+    exit 1
+  fi
+  LINK="$(sed -n 's/^ *Open the HUD: //p' "$LOG" | tail -n 1)"
+  if [[ -n "$LINK" ]] && grep -q "Uvicorn running\|Application startup complete" "$LOG"; then
+    break
+  fi
+  sleep 1
+done
+if [[ -z "${LINK:-}" ]]; then
+  echo "The HUD link did not appear in time. Last lines of $LOG:"
+  tail -n 30 "$LOG"
+else
+  ( umask 077; echo "$LINK" > "$LINK_FILE" )
+  echo
+  echo "--------------------------------------------------------------------------------"
+  echo "  V.E.C.T.O.R. is running. Open the HUD:"
+  echo
+  echo "  $LINK"
+  echo
+  echo "  (Treat this link like a password. Print it again: ./scripts/hud-link.sh)"
+  echo "  Try these: docs/preview.md#try-these        Stop: Ctrl+C"
+  echo "--------------------------------------------------------------------------------"
+fi
+wait "$PID"

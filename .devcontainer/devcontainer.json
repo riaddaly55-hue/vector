@@ -22,6 +22,9 @@
     "8765": { "label": "V.E.C.T.O.R. HUD", "onAutoForward": "silent" }
   },
   "customizations": {
-    "codespaces": { "openFiles": ["docs/preview.md"] }
+    "codespaces": { "openFiles": ["docs/preview.md"] },
+    // The Python extension otherwise types `source .venv/bin/activate` into the terminal that
+    // runs try.sh and interrupts it; uv runs everything without an activated venv.
+    "vscode": { "settings": { "python.terminal.activateEnvironment": false } }
   }
 }

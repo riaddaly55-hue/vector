@@ -1,12 +1,16 @@
 // Owner try-it mode, end to end in the real HUD (no mocks): the "Try these" missions from
 // docs/preview.md, a plain question, and a Guardian approval resolved from the HUD.
-// Usage: node scripts/e2e/try_e2e.cjs <base-url> <token-file> <out-dir>   (ONLY=chat,en-sim,approval runs a subset)
+// By default the HUD is reached through a simulated Codespaces private-port proxy (cs_proxy.cjs)
+// that drops every request without its own cookie, as the real one does. DIRECT=1 skips it.
+// Usage: node scripts/e2e/try_e2e.cjs <server-url> <token-file> <out-dir>   (ONLY=chat,en-sim,approval runs a subset)
 // Needs a running `scripts/try.sh` with GEMINI_API_KEY set. Makes real Gemini and network calls.
 const { chromium } = require("playwright");
 const fs = require("fs");
 const path = require("path");
 
-const [base, tokenFile, outDir] = process.argv.slice(2);
+const { startProxy } = require("./cs_proxy.cjs");
+
+const [server, tokenFile, outDir] = process.argv.slice(2);
 const token = fs.readFileSync(tokenFile, "utf8").trim();
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -32,6 +36,8 @@ const check = (ok, name, extra = "") => {
 };
 
 (async () => {
+  const proxy = process.env.DIRECT ? null : await startProxy(server);
+  const base = proxy ? proxy.url : server;
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   await page.goto(`${base}/#token=${token}`);
@@ -43,6 +49,11 @@ const check = (ok, name, extra = "") => {
   await bar.waitFor();
   await page.waitForFunction(() => !document.querySelector(".vx-command input").disabled, null, { timeout: 20000 });
   check(true, "HUD opens with the token link and the command bar is enabled");
+  if (proxy) {
+    // every API call and the chat socket must carry the proxy's cookie (credentials: same-origin)
+    const st = await page.evaluate(async (tok) => (await fetch("/api/v1/system/status", { headers: { Authorization: `Bearer ${tok}` }, credentials: "same-origin" })).status, token);
+    check(st === 200 && proxy.stats.rejectedApi === 0, "behind the Codespaces-style private proxy: API calls reach the server", `status=${st} rejected API calls=${proxy.stats.rejectedApi} forwarded=${proxy.stats.forwarded}`);
+  }
   const dialog = page.getByRole("dialog", { name: "Conversation" });
 
   const send = async (text) => {
@@ -133,6 +144,10 @@ const check = (ok, name, extra = "") => {
   }
 
   await browser.close();
+  if (proxy) {
+    check(proxy.stats.rejectedApi === 0, "no HUD request was dropped by the private proxy during the run", `rejected API calls=${proxy.stats.rejectedApi}`);
+    proxy.server.close();
+  }
   fs.writeFileSync(path.join(outDir, "results.json"), JSON.stringify(results, null, 2));
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} checks passed`);
