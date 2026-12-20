@@ -95,9 +95,10 @@ rejection codes and attempts (`vector/core/failures.py`), never from English tex
   that it is scrubbed from the address bar.
 - Clients cannot send a role, so they cannot forge assistant messages (`extra="forbid"`).
 - Guardian authorises every model call. The HUD has no path around the Router.
-- The preview profile keeps chat off. An owner can opt in for their private codespace with
-  `VECTOR_CHAT_ENABLED=true ./scripts/preview.sh`; Guardian and token authentication stay on. A
-  codespace has no model, so it shows the "no model configured" notice.
+- The observe-only preview profile keeps chat off. The owner's codespace runs the `try` profile
+  instead (`scripts/try.sh`): chat on, planning and answers by the Gemini free tier when the
+  `GEMINI_API_KEY` Codespaces secret is set, Guardian and token authentication on. Without the
+  secret it shows the honest "no model configured" notice. See [preview.md](preview.md).
 
 ## Tests
 

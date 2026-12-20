@@ -27,10 +27,13 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
   const [done, setDone] = useState<Record<string, boolean>>({});
   // outcome of running an approved tool execution: the tool's own status
   const [ran, setRan] = useState<Record<string, string>>({});
+  // the last approved call that ran: kept after the request leaves the list (a used grant is no
+  // longer an open request), so the owner still sees what happened
+  const [lastRun, setLastRun] = useState<{ what: string; status: string } | null>(null);
   // the row that just changed answers with light (approved) or a shake (failed); cleared when it has played
   const [feedback, setFeedback] = useState<{ id: string; kind: "success" | "error" } | null>(null);
 
-  const resolve = async (id: string, approve: boolean) => {
+  const resolve = async (id: string, approve: boolean, what: string) => {
     setBusy(id);
     setError(null);
     try {
@@ -47,6 +50,7 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
         if (ex) {
           const out = await api.post<{ status: string }>(`/tools/executions/${encodeURIComponent(ex.id)}/execute`, {});
           setRan((r) => ({ ...r, [id]: out.status }));
+          setLastRun({ what, status: out.status });
         }
       }
     } catch (err) {
@@ -106,14 +110,19 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
               {canResolve && a.status === "pending" && done[a.id] === undefined && (
                 <span className="vx-task-actions">
                   <span className="vx-task-risk">{a.risk}</span>
-                  <button disabled={busy === a.id} aria-busy={busy === a.id || undefined} onClick={() => void resolve(a.id, true)}>{t("guardian.approve")}</button>
-                  <button disabled={busy === a.id} aria-busy={busy === a.id || undefined} onClick={() => void resolve(a.id, false)}>{t("guardian.deny")}</button>
+                  <button disabled={busy === a.id} aria-busy={busy === a.id || undefined} onClick={() => void resolve(a.id, true, a.summary || a.tool)}>{t("guardian.approve")}</button>
+                  <button disabled={busy === a.id} aria-busy={busy === a.id || undefined} onClick={() => void resolve(a.id, false, a.summary || a.tool)}>{t("guardian.deny")}</button>
                 </span>
               )}
             </li>
           );
         })}
       </ul>
+      {lastRun && (
+        <p className="vx-note vx-task-outcome" data-testid="tasks-last-run" data-status={lastRun.status} role="status">
+          {lastRun.what}: {lastRun.status === "completed" ? t("guardian.ran") : `${t("guardian.run_failed")} (${lastRun.status})`}
+        </p>
+      )}
       {!canResolve && approvals.some((a) => a.status === "pending") && <p className="vx-note">{t("guardian.readonly")}</p>}
       {error && <p className="vx-error">{error}</p>}
     </Panel>

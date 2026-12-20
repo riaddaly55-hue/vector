@@ -1,6 +1,6 @@
 // Owner try-it mode, end to end in the real HUD (no mocks): the "Try these" missions from
 // docs/preview.md, a plain question, and a Guardian approval resolved from the HUD.
-// Usage: node scripts/e2e/try_e2e.cjs <base-url> <token-file> <out-dir>
+// Usage: node scripts/e2e/try_e2e.cjs <base-url> <token-file> <out-dir>   (ONLY=chat,en-sim,approval runs a subset)
 // Needs a running `scripts/try.sh` with GEMINI_API_KEY set. Makes real Gemini and network calls.
 const { chromium } = require("playwright");
 const fs = require("fs");
@@ -23,6 +23,8 @@ const MISSIONS = [
   ["ar-stats", "احسب المتوسط والانحراف المعياري لهذه القياسات وتحقق من المتوسط: 12.1, 11.8, 12.4, 12.0, 11.9, 12.2", /12\.06|12\.07/],
 ];
 
+const ONLY = (process.env.ONLY || "").split(",").filter(Boolean);
+const want = (id) => !ONLY.length || ONLY.includes(id);
 const results = [];
 const check = (ok, name, extra = "") => {
   results.push({ name, ok, extra });
@@ -66,7 +68,7 @@ const check = (ok, name, extra = "") => {
   };
 
   // 1. a plain question answered by the model
-  {
+  if (want("chat")) {
     const r = await send("In two sentences, what is the difference between stress and strain?");
     fs.writeFileSync(path.join(outDir, "chat.txt"), r.text);
     check(/stress/i.test(r.text) && !/No AI model is configured/.test(r.text), "plain question answered by a model", `${r.seconds.toFixed(1)} s`);
@@ -74,6 +76,7 @@ const check = (ok, name, extra = "") => {
 
   // 2. the Try these missions
   for (const [id, text, expect] of MISSIONS) {
+    if (!want(id)) continue;
     let r;
     try {
       r = await send(text);
@@ -90,7 +93,7 @@ const check = (ok, name, extra = "") => {
   await page.screenshot({ path: path.join(outDir, "conversation.png") });
 
   // 3. a Guardian approval from the HUD: unlocking the (simulated) front door is R4
-  {
+  if (want("approval")) {
     const r = await send("Unlock the front door");
     fs.writeFileSync(path.join(outDir, "unlock.txt"), r.text);
     check(/approv/i.test(r.text), "unlock asks for Guardian approval instead of acting", r.text.split("\n")[0].slice(0, 120));
@@ -101,29 +104,31 @@ const check = (ok, name, extra = "") => {
     await approve.waitFor({ timeout: 20000 });
     await page.screenshot({ path: path.join(outDir, "approval-pending.png") });
     await approve.click();
-    await page.waitForTimeout(3000);
-    await page.screenshot({ path: path.join(outDir, "approval-resolved.png") });
-    const res = await page.evaluate(async (tok) => {
-      const r = await fetch("/api/v1/guardian/approvals?include=approved", { headers: { Authorization: `Bearer ${tok}` } });
-      return r.json();
-    }, token);
-    fs.writeFileSync(path.join(outDir, "approvals.json"), JSON.stringify(res, null, 2));
-    const done = (res.items || []).find((a) => a.status === "approved");
-    check(Boolean(done), "approval resolved from the HUD with the session token", done ? `${done.capability} → ${done.status}` : JSON.stringify(res).slice(0, 200));
-    // approving in the HUD runs the held call once (single-use grant bound to that execution)
-    const ran = page.locator(".vx-task-ran").first();
-    let ranText = "";
+    // approving in the HUD runs the held call once: the single-use grant is consumed by that run,
+    // so it leaves the open-requests list and the panel keeps an outcome line instead
+    const outcome = page.getByTestId("tasks-last-run");
+    let outcomeText = "";
     try {
-      await ran.waitFor({ timeout: 20000 });
-      ranText = await ran.innerText();
+      await outcome.waitFor({ timeout: 20000 });
+      outcomeText = await outcome.innerText();
     } catch {}
+    await page.screenshot({ path: path.join(outDir, "approval-resolved.png") });
     const execs = await page.evaluate(async (tok) => {
       const r = await fetch("/api/v1/tools/executions?limit=50", { headers: { Authorization: `Bearer ${tok}` } });
       return r.json();
     }, token);
-    fs.writeFileSync(path.join(outDir, "executions.json"), JSON.stringify(execs, null, 2));
-    const ex = (execs.items || []).find((e) => done && e.approval_id === done.id);
-    check(/Approved and run/.test(ranText) && ex && ex.status === "completed", "after approval the held unlock runs", `row="${ranText.trim()}" execution=${ex ? ex.tool_id + " → " + ex.status : "not found"}`);
+    const ex = (execs.items || []).find((e) => e.tool_id === "home.command" && e.approval_id);
+    const detail = ex
+      ? await page.evaluate(async ([tok, id]) => (await fetch(`/api/v1/tools/executions/${id}`, { headers: { Authorization: `Bearer ${tok}` } })).json(), [token, ex.id])
+      : null;
+    fs.writeFileSync(path.join(outDir, "unlock-execution.json"), JSON.stringify(detail, null, 2));
+    const out = detail && detail.result && detail.result.output;
+    check(/Approved and run/.test(outcomeText), "the Tasks panel shows the approved call ran", outcomeText.trim());
+    check(
+      Boolean(detail && detail.status === "completed" && out && out.before.lock === "locked" && out.after.lock === "unlocked"),
+      "the approved grant ran the unlock once (simulated door: locked → unlocked)",
+      detail ? `${detail.tool_id} ${detail.status} approval=${detail.approval_id}` : "no approved home.command execution",
+    );
     await page.screenshot({ path: path.join(outDir, "unlock-after-approval.png") });
   }
 

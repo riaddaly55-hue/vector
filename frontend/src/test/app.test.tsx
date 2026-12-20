@@ -101,7 +101,9 @@ describe("App", () => {
       "/api/v1/tools/executions/ex9/execute": { id: "ex9", status: "completed" },
     });
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    expect(await screen.findByText(/Approved and run/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Approved and run/)).length).toBeGreaterThan(0);
+    // the outcome stays visible after the used request leaves the list
+    expect(await screen.findByTestId("tasks-last-run")).toHaveTextContent("fetch arxiv: Approved and run");
     const posts = spy.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url));
     expect(posts.some((u) => u.endsWith("/tools/executions/ex9/execute"))).toBe(true);
     expect(posts.some((u) => u.includes("ex8"))).toBe(false); // only the execution this approval belongs to
