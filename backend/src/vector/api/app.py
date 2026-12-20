@@ -53,6 +53,7 @@ from vector.api import voice as voice_routes
 from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
 from vector.core import CoreConfig, CoreEngine
+from vector.core.toolplanner import ToolPlanner
 from vector.guardian import (
     USER,
     ActionRequest,
@@ -459,6 +460,11 @@ def build_context(settings: Settings) -> AppContext:
         )
     # engine operations the Core selects itself (maths, ...): through the tool service + Guardian
     core.engines = engine_routes.ToolEnginePort(tools, guardian, enabled=settings.tools_enabled)
+    if settings.core_model_planning and settings.tools_enabled:
+        # engine missions no rule matched: planned by a model, executed via tools + Guardian
+        core.toolplanner = ToolPlanner(
+            router, core.engines, preferred_providers=settings.core_planning_providers
+        )
     if tools.base.perception is not None:  # camera requests: observations from the browser
         core.perception = perception_routes.ServicePerceptionPort(
             tools.base.perception, wait_s=settings.perception_request_timeout_s

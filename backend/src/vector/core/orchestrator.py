@@ -28,6 +28,7 @@ from vector.core import engines as ENGINES
 from vector.core import missions as MISSIONS
 from vector.core import modeling as MODELING
 from vector.core import perception as PERCEPTION
+from vector.core import toolplan as TOOLPLAN
 from vector.core.context import (
     ContextBundle,
     ContextManager,
@@ -192,6 +193,9 @@ class CoreEngine:
         # requests become missions whose steps run through the tool service and Guardian.
         self.missions = missions
         self.engines = engines
+        # Model planner for engine missions (Supervisor Directive #1): injected by the API.
+        # Used only when no rule recogniser matched and the request looks like an engine task.
+        self.toolplanner: Any = None
         # Camera perception (Day 5, Phase C): injected by the API; observations come from the
         # user's browser after the user started the camera.
         self.perception = perception
@@ -409,6 +413,17 @@ class CoreEngine:
                 intent = MODELING.read(cmd.content, self._pending_model(h, user_msg))
                 if intent is not None:
                     return await self._model(h, u, intent, actor, started)
+            # a multi-part engine request ("... then ...") goes to the model planner first: a
+            # single-operation rule would run only its own part and drop the rest
+            if (
+                self.toolplanner is not None
+                and cmd.mode == "auto"
+                and wants_tools(cmd.content)
+                and multi_step(cmd.content)
+            ):
+                planned = await self._toolplan(h, u, cmd, actor, started)
+                if planned is not None:
+                    return planned
             if self.engines is not None:
                 eng = ENGINES.read_intent(cmd.content)
                 if eng is not None and self.engines.available(eng.tool_id):
@@ -420,6 +435,10 @@ class CoreEngine:
                     if resolved is not None:
                         return resolved  # asked which device was meant
                     # no device matches: not a smart-home command after all
+            if self.toolplanner is not None and cmd.mode == "auto" and wants_tools(cmd.content):
+                planned = await self._toolplan(h, u, cmd, actor, started)
+                if planned is not None:
+                    return planned
             question = u.clarification()
             if question is not None:
                 return await self._notice(
@@ -2169,6 +2188,150 @@ class CoreEngine:
             )
         return self._outcome(h, text)
 
+    async def _toolplan(
+        self, h: _Handle, u: Understanding, cmd: ChatCommand, actor: str, started: float
+    ) -> TaskOutcome | None:
+        """Model-planned engine mission: the planner drafts a plan of engine tool calls, the
+        plan is validated against the tool registry, each step runs through the tool service
+        (Guardian decides and audits every call) and the result is verified. Returns None when
+        the planner finds no tool work or cannot produce a valid plan, so the request falls
+        through to the ordinary chat path."""
+        tp = self.toolplanner
+        await self._send(h, {"type": "plan.drafting", "planner": "model"})
+        privacy = u.privacy if cmd.privacy is None else strictest(u.privacy, cmd.privacy)
+        report = await tp.plan(
+            cmd.content,
+            actor=actor,
+            conversation_id=h.record.conversation_id,
+            privacy=privacy,
+        )
+        summary = report.to_dict()
+        await self._event(
+            h,
+            {
+                "toolplan": report.status,
+                "planned_by": summary["planned_by"],
+                "rounds": len(report.rounds),
+            },
+        )
+        if report.status != "planned":
+            await self._send(
+                h,
+                {
+                    "type": "plan.skipped",
+                    "status": report.status,
+                    "errors": report.validation_errors[:5],
+                    "planned_by": summary["planned_by"],
+                },
+            )
+            return None
+        await self._send(
+            h, {"type": "plan.proposed", "plan": report.plan, "planned_by": summary["planned_by"]}
+        )
+        await self._transition(
+            h,
+            TaskState.EXECUTING,
+            {
+                "mode": "toolplan",
+                "model": summary["planned_by"],
+                "steps": len((report.plan or {}).get("steps") or []),
+            },
+        )
+
+        async def notify(event: dict[str, Any]) -> None:
+            await self._send(h, event)
+
+        await tp.execute(
+            report,
+            actor=actor,
+            conversation_id=h.record.conversation_id,
+            task_id=h.record.id,
+            privacy=privacy,
+            notify=notify,
+        )
+        summary = report.to_dict()
+        if report.status == "awaiting_approval":
+            last = report.steps[-1]
+            text = _msg(
+                u,
+                f"{last.tool_id} is waiting for your approval (execution {last.execution_id}).",
+                f"{last.tool_id} بانتظار موافقتك (التنفيذ {last.execution_id}).",
+            )
+            return await self._notice(
+                h,
+                TaskState.BLOCKED,
+                "notice",
+                text,
+                {
+                    "code": "toolplan_awaiting_approval",
+                    "cause": "awaiting_approval",
+                    "message": text,
+                    "execution_id": last.execution_id,
+                    "tool_id": last.tool_id,
+                },
+            )
+        text = toolplan_text(report, "ar" if _msg(u, "en", "ar") == "ar" else "en")
+        h.parts.append(text)
+        await self._send(h, {"type": "chat.delta", "text": text})
+        await self._transition(h, TaskState.VERIFYING)
+        planner = summary["planned_by"] or {}
+        message = self._store_message(
+            h,
+            "assistant",
+            text,
+            {
+                "kind": "toolplan.result",
+                "status": report.status,
+                "task_id": h.record.id,
+                "request_id": h.record.request_id,
+                "generated_by": {
+                    "planner": f"{planner.get('provider')}/{planner.get('model')}",
+                    "results": "engine tools (through Guardian)",
+                },
+                "plan": report.plan,
+                "steps": summary["steps"],
+                "checks": summary["checks"],
+                "model_calls": summary["model_calls"],
+            },
+        )
+        checks = [
+            Check(
+                name=f"step_{s.id}",
+                status="passed"
+                if s.status == "completed"
+                and (s.tool_verification or "") not in TOOLPLAN.FAILED_VERIFICATION
+                else "failed",
+                detail=f"{s.tool_id}: {s.status}; tool verification "
+                f"{s.tool_verification or 'not reported'}"[:300],
+            )
+            for s in report.steps
+        ]
+        checks += [
+            Check(
+                name=f"plan_check_{i + 1}",
+                status="passed" if c["passed"] else "failed",
+                detail=f"{c['step']}.{c['path']} {c['op']}: {c['detail']}"[:300],
+            )
+            for i, c in enumerate(report.checks)
+        ]
+        checks.append(self._readback(h, message, text))
+        verification = Verification(status=summarize(checks), checks=checks)
+        final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
+        self._save(h, result_message_id=message.id, verification=verification.to_dict())
+        await self._finish_checks(h, verification, final, started)
+        if final is TaskState.COMPLETED:
+            await self._send(
+                h,
+                {
+                    "type": "chat.complete",
+                    **self._result_refs(h),
+                    "stop_reason": "toolplan",
+                    "usage": None,
+                    "verification": verification.to_dict(),
+                },
+            )
+        return self._outcome(h, text)
+
     async def _mission(
         self, h: _Handle, u: Understanding, objective: str, started: float
     ) -> TaskOutcome:
@@ -2601,3 +2764,67 @@ def _wants_reasoning(u: Understanding, p: Prepared) -> bool:
     if cls == "scientific_hypothesis":
         return True
     return p.complexity in ("high", "critical")
+
+
+_TOOL_WORDS = re.compile(
+    r"\b(?:solve|comput\w*|calculat\w*|integra\w*|derivative|differentiat\w*|simplif\w*|"
+    r"factor\w*|limit|series|matrix|eigen\w*|determinant|equation\w*|simulat\w*|beam|truss|"
+    r"frame|deflection|stress|load|heat|thermal|temperature|conduction|plate|holes?|cad|"
+    r"dataset|data|csv|correlat\w*|statistic\w*|mean|median|regression|outliers?|papers?|"
+    r"literature|research|studies|publications?|convert|units?|ode|oscillat\w*|decay|"
+    r"verify|check)\b|"
+    r"احسب|حل|معادل|تكامل|اشتق|مشتق|بسط|مصفوف|محاكا|عارض|انحراف|إجهاد|اجهاد|حمل|حرار|توصيل|"
+    r"صفيح|ثقوب|ثقب|بيانات|إحصا|احصا|متوسط|انحدار|ارتباط|أبحاث|ابحاث|بحث|أوراق|اوراق|دراسات|"
+    r"حوّل|حول|وحد|تحقق",
+    re.I,
+)
+
+
+def wants_tools(text: str) -> bool:
+    """Cheap gate for the model planner: the request names something an engine tool does.
+    It only decides whether to *ask* the planner; the planner may still answer "no tools"."""
+    return len(text) >= 12 and _TOOL_WORDS.search(text) is not None
+
+
+_SEQUENCE = re.compile(
+    r"\b(?:then|and then|after that|afterwards|followed by|next,?|and (?:verify|check|"
+    r"compare|compute|calculate|report))\b|ثم|وبعد ذلك|بعد ذلك|وتحقق|وقارن|واحسب",
+    re.I,
+)
+
+
+def multi_step(text: str) -> bool:
+    """The request asks for more than one operation in sequence."""
+    return _SEQUENCE.search(text) is not None
+
+
+def toolplan_text(report: Any, lang: str) -> str:
+    """The reply for a model-planned mission: the outcome, what ran, how it was verified and
+    which model planned it. Values come from the tools, never from the model."""
+    planner = report.planner
+    who = f"{planner.provider}/{planner.model}" if planner else "?"
+    ar = lang == "ar"
+    lines = []
+    if report.answer:
+        lines.append(report.answer)
+    for s in report.steps:
+        mark = "✓" if s.status == "completed" else "✗"
+        ver = s.tool_verification or ("غير مذكور" if ar else "not reported")
+        lines.append(
+            f"{mark} {s.id} {s.tool_id} ({s.role}): {s.status}; "
+            + (f"تحقق الأداة: {ver}" if ar else f"tool verification: {ver}")
+        )
+    for c in report.checks:
+        mark = "✓" if c["passed"] else "✗"
+        lines.append(f"{mark} {c['step']}.{c['path']} {c['op']}: {c['detail']}")
+    status = (
+        ("تم التحقق" if report.verified else "لم يتم التحقق")
+        if ar
+        else ("verified" if report.verified else "NOT verified")
+    )
+    lines.append(
+        (f"الخطة من {who} · {len(report.steps)} خطوات · {status}")
+        if ar
+        else f"Planned by {who} · {len(report.steps)} steps · {status}"
+    )
+    return "\n".join(lines)

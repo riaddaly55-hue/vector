@@ -1,0 +1,648 @@
+"""Model-planned tool missions: a natural-language mission (English or Arabic) becomes a
+structured, schema-validated plan of engine tool calls, which the Core checks against the tool
+registry, executes through the tool service (Guardian decides every call) and verifies.
+
+The model proposes; nothing it says is trusted:
+
+* the reply must parse as JSON and match :data:`PLAN_SCHEMA` (pydantic, ``extra="forbid"``);
+* every ``tool_id`` must be in the planner's allowlist **and** registered and enabled (no
+  invented tools); arguments without references are validated against the tool's own input
+  model before anything runs;
+* dependencies must name earlier steps and form no cycle; a reference to another step's
+  output (``{"$ref": "s1.result.solutions[0]"}``) must name a declared dependency;
+* at least one verification is required: a ``verify`` step (a tool call that checks a result,
+  e.g. substituting a solution back) and/or explicit ``checks`` on step outputs, evaluated here
+  deterministically.
+
+The rule-based recognisers in :mod:`vector.core.engines` stay the fast path: this module is
+used only when none of them matched. This module is pure (no I/O); the orchestrator and the
+API's planner service supply the model call and the tool port.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+SCHEMA_ID: Literal["core.toolplan.v1"] = "core.toolplan.v1"
+MAX_STEPS = 8
+MAX_CHECKS = 8
+
+# The engine tools a model plan may use. Everything else (file writes, git, device commands,
+# user-only tools, project-lifecycle tools) stays with the dedicated workspaces and the rule
+# recognisers. Guardian still decides each call; this list only narrows what may be proposed.
+PLANNER_TOOLS: tuple[str, ...] = (
+    "math.solve",
+    "math.simplify",
+    "math.differentiate",
+    "math.integrate",
+    "math.limit",
+    "math.series",
+    "math.matrix",
+    "math.substitute",
+    "math.equivalent",
+    "science.numerical",
+    "science.statistics",
+    "science.quantity",
+    "science.unit_convert",
+    "science.evaluate_model",
+    "science.dimensional_check",
+    "science.simulate_ode",
+    "science.simulate_structural",
+    "science.simulate_thermal",
+    "geometry.cad_plate",
+    "discovery.analyze_dataset",
+    "web.search_scholarly",
+    "home.list",
+    "home.status",
+)
+
+# tools whose results are lists of records, where presence checks are the meaningful ones
+LOOKUP_TOOLS = frozenset({"web.search_scholarly", "home.list", "home.status"})
+MAX_REL_TOLERANCE = 0.05
+VALUE_OPS = frozenset({"equals", "approx", "between", "gt", "lt"})
+
+ENGINE_OF = {
+    "math": "scientific",
+    "science": "scientific",
+    "geometry": "cad",
+    "discovery": "discovery",
+    "web": "research",
+    "home": "smart_home",
+}
+
+
+# ---- plan schema --------------------------------------------------------------------------
+
+
+class _M(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class PlanStep(_M):
+    id: str = Field(pattern=r"^s[0-9]{1,2}$")
+    tool_id: str = Field(min_length=3, max_length=64)
+    purpose: str = Field(min_length=1, max_length=300)
+    arguments: dict[str, Any]
+    depends_on: list[str] = Field(default_factory=list, max_length=MAX_STEPS)
+    role: Literal["compute", "verify"] = "compute"
+
+
+class PlanCheck(_M):
+    step: str = Field(pattern=r"^s[0-9]{1,2}$")
+    path: str = Field(min_length=1, max_length=200)
+    op: Literal["exists", "nonempty", "equals", "approx", "gt", "lt", "between"]
+    value: Any = None
+    upper: float | None = None
+    tolerance: float | None = Field(default=None, ge=0)
+    absolute: bool = False  # compare magnitudes (a signed result against a magnitude formula)
+    why: str = Field(default="", max_length=300)
+
+
+class ToolPlan(_M):
+    schema_id: Literal["core.toolplan.v1"] = SCHEMA_ID
+    needs_tools: bool
+    language: Literal["en", "ar"] = "en"
+    summary: str = Field(default="", max_length=500)
+    steps: list[PlanStep] = Field(default_factory=list, max_length=MAX_STEPS)
+    checks: list[PlanCheck] = Field(default_factory=list, max_length=MAX_CHECKS)
+    answer_template: str = Field(default="", max_length=600)
+
+
+# A hand-written JSON Schema for constrained decoding (sent as ``response_schema``; strict
+# OpenAI-style schemas cannot express free-form ``arguments`` objects, so arguments stay open
+# and are validated against each tool's own model instead).
+PLAN_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "schema_id": {"type": "string", "enum": [SCHEMA_ID]},
+        "needs_tools": {"type": "boolean"},
+        "language": {"type": "string", "enum": ["en", "ar"]},
+        "summary": {"type": "string"},
+        "steps": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "tool_id": {"type": "string"},
+                    "purpose": {"type": "string"},
+                    "arguments": {"type": "object"},
+                    "depends_on": {"type": "array", "items": {"type": "string"}},
+                    "role": {"type": "string", "enum": ["compute", "verify"]},
+                },
+                "required": ["id", "tool_id", "purpose", "arguments"],
+            },
+        },
+        "checks": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "step": {"type": "string"},
+                    "path": {"type": "string"},
+                    "op": {
+                        "type": "string",
+                        "enum": ["exists", "nonempty", "equals", "approx", "gt", "lt", "between"],
+                    },
+                    "value": {},
+                    "upper": {"type": "number"},
+                    "tolerance": {"type": "number"},
+                    "absolute": {"type": "boolean"},
+                    "why": {"type": "string"},
+                },
+                "required": ["step", "path", "op"],
+            },
+        },
+        "answer_template": {"type": "string"},
+    },
+    "required": ["schema_id", "needs_tools", "steps"],
+}
+
+
+# ---- tool catalogue for the prompt --------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """What the planner may know about a tool: plain data supplied by the tool port."""
+
+    id: str
+    description: str
+    input_schema: Mapping[str, Any]
+    output_schema: Mapping[str, Any]
+    risk: int = 0
+
+
+def _ref_target(schema: Mapping[str, Any], root: Mapping[str, Any]) -> Mapping[str, Any]:
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/$defs/"):
+        target = (root.get("$defs") or {}).get(ref.rsplit("/", 1)[-1])
+        if isinstance(target, Mapping):
+            return target
+    for key in ("anyOf", "oneOf", "allOf"):
+        options = schema.get(key)
+        if isinstance(options, list):
+            concrete = [o for o in options if isinstance(o, Mapping) and o.get("type") != "null"]
+            if len(concrete) == 1:
+                return _ref_target(concrete[0], root)
+    return schema
+
+
+def signature(
+    schema: Mapping[str, Any], root: Mapping[str, Any] | None = None, depth: int = 0
+) -> str:
+    """A compact, human-readable shape of a JSON Schema: ``{a: number, b?: [str], c: x|y}``.
+
+    Required fields have no ``?``; enums are listed; nesting stops at depth 4."""
+    root = root if root is not None else schema
+    s = _ref_target(schema, root)
+    if depth > 4:
+        return "…"
+    if "enum" in s and isinstance(s["enum"], list):
+        return "|".join(json.dumps(v, ensure_ascii=False) for v in s["enum"][:8])
+    if "const" in s:
+        return json.dumps(s["const"], ensure_ascii=False)
+    for key in ("anyOf", "oneOf"):
+        if isinstance(s.get(key), list):
+            parts = [
+                signature(o, root, depth + 1)
+                for o in s[key]
+                if isinstance(o, Mapping) and o.get("type") != "null"
+            ]
+            return " | ".join(dict.fromkeys(parts))
+    t = s.get("type")
+    if t == "object" or "properties" in s:
+        props = s.get("properties") or {}
+        req = set(s.get("required") or [])
+        items = [
+            f"{k}{'' if k in req else '?'}: {signature(v, root, depth + 1)}{_note(v)}"
+            for k, v in props.items()
+            if isinstance(v, Mapping)
+        ]
+        if not items:
+            return "object"
+        doc = s.get("description")
+        head = f"/* {_short(doc, 220)} */ " if isinstance(doc, str) and depth > 0 else ""
+        return head + "{" + ", ".join(items) + "}"
+    if t == "array":
+        inner = s.get("items")
+        return "[" + (signature(inner, root, depth + 1) if isinstance(inner, Mapping) else "") + "]"
+    if isinstance(t, list):
+        return "|".join(str(x) for x in t if x != "null")
+    return str(t or "any")
+
+
+def _short(text: str, n: int) -> str:
+    t = " ".join(text.split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def _note(prop: Mapping[str, Any]) -> str:
+    doc = prop.get("description")
+    return f" /* {_short(doc, 90)} */" if isinstance(doc, str) and doc.strip() else ""
+
+
+def catalogue_text(tools: Sequence[ToolSpec], *, max_chars: int = 2400) -> str:
+    """The tool list for the planning prompt: id, purpose, input and output shapes."""
+    out = []
+    for t in tools:
+        inp = signature(t.input_schema)
+        outp = signature(t.output_schema)
+        if len(inp) > max_chars:
+            inp = inp[:max_chars] + "…"
+        if len(outp) > 900:
+            outp = outp[:900] + "…"
+        out.append(f"- {t.id}: {t.description.strip()[:300]}\n  input: {inp}\n  output: {outp}")
+    return "\n".join(out)
+
+
+def system_prompt(tools: Sequence[ToolSpec]) -> str:
+    return (
+        "You are the planning component of V.E.C.T.O.R. Turn the user's mission (English or "
+        "Arabic) into a JSON plan of tool calls. Use ONLY the tools listed below, with arguments "
+        "that match their input shapes exactly (field names, types, required fields). Never "
+        "invent a tool or a field. Never answer the mission yourself: tools compute, you plan.\n"
+        "Rules:\n"
+        f"- schema_id must be {SCHEMA_ID!r}. If the mission needs none of these tools (chat, "
+        "opinion, greeting), return needs_tools=false and no steps.\n"
+        f"- At most {MAX_STEPS} steps with ids s1, s2, ... in execution order. depends_on lists "
+        "earlier steps whose output this step uses.\n"
+        '- To pass an earlier result, use {"$ref": "<step>.<path>"} as an argument value, '
+        "where <path> follows that tool's output shape (dots for keys, [i] for list items), "
+        'e.g. {"$ref": "s1.result.value"}. A step may only reference steps in its depends_on. '
+        "Never type in a value that an earlier step computes: reference it.\n"
+        "- Verification is required. Prefer an independent 'verify' step (e.g. substitute a "
+        "solution back, integrate numerically, check dimensions) AND add checks on outputs: "
+        "op exists | nonempty | equals | approx (with tolerance) | gt | lt | between (value "
+        'and upper). value may be a number or {"$ref": "<step>.<path>"} to compare two steps '
+        "(e.g. a symbolic result approx a numerical one). Set absolute=true when a signed "
+        "result (e.g. a downward displacement) is compared with a magnitude formula. Use a "
+        "relative tolerance of about 1% for engineering results. At least one check is "
+        "required.\n"
+        "- Units: a value compared in a check must be in the same unit as what it is compared "
+        "with; when a tool takes units (quantities, conversions), ask for the result in that "
+        "unit (e.g. to_unit) or give inputs in base SI units.\n"
+        "- Use SI units unless the mission gives others; take numbers from the mission and do "
+        "not make up data the mission does not give (for datasets, use only the data given).\n"
+        "- language is the mission's language. summary: one sentence, in that language.\n"
+        "- answer_template: one or two sentences in the mission's language that state the "
+        "outcome, with placeholders {s1.path} pointing at single values (numbers or short "
+        "strings) in outputs, never at whole objects.\n"
+        "Return only the JSON object, with exactly this shape:\n"
+        + signature(PLAN_SCHEMA)
+        + "\nExample (shape only):\n"
+        + json.dumps(_EXAMPLE, ensure_ascii=False)
+        + "\n\nTools:\n"
+        + catalogue_text(tools)
+    )
+
+
+_EXAMPLE = {
+    "schema_id": SCHEMA_ID,
+    "needs_tools": True,
+    "language": "en",
+    "summary": "Convert 5 km to miles.",
+    "steps": [
+        {
+            "id": "s1",
+            "tool_id": "science.unit_convert",
+            "purpose": "convert the distance",
+            "arguments": {"value": 5, "from_unit": "km", "to_unit": "mile"},
+            "depends_on": [],
+            "role": "compute",
+        }
+    ],
+    "checks": [{"step": "s1", "path": "result.value", "op": "between", "value": 3, "upper": 3.2}],
+    "answer_template": "5 km is {s1.result.value} miles.",
+}
+
+
+def repair_prompt(errors: Sequence[str]) -> str:
+    return (
+        "Your plan was rejected by the validator. Fix every problem and return the whole "
+        "corrected JSON plan only.\nProblems:\n" + "\n".join(f"- {e}" for e in errors[:20])
+    )
+
+
+# ---- parsing and validation ---------------------------------------------------------------
+
+_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.M)
+
+
+def parse(text: str) -> tuple[ToolPlan | None, list[str]]:
+    """Parse a model reply into a :class:`ToolPlan`; on failure return the reasons."""
+    raw = _FENCE.sub("", text.strip())
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None, ["the reply is not a JSON object"]
+    try:
+        data = json.loads(raw[start : end + 1])
+    except ValueError as exc:
+        return None, [f"invalid JSON: {exc}"[:300]]
+    if not isinstance(data, dict):
+        return None, ["the reply is not a JSON object"]
+    try:
+        return ToolPlan.model_validate(data), []
+    except ValidationError as exc:
+        return None, [
+            f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}"[:300] for e in exc.errors()[:20]
+        ]
+
+
+def refs(value: Any) -> list[str]:
+    """Every ``$ref`` string inside an argument value."""
+    if isinstance(value, dict):
+        if set(value) == {"$ref"} and isinstance(value["$ref"], str):
+            return [value["$ref"]]
+        return [r for v in value.values() for r in refs(v)]
+    if isinstance(value, list):
+        return [r for v in value for r in refs(v)]
+    if isinstance(value, str):
+        return [m.group(1) for m in _INLINE.finditer(value)]
+    return []
+
+
+_INLINE = re.compile(r"\{\{\s*(s[0-9]{1,2}\.[^{}]+?)\s*\}\}")
+
+Validator = Callable[[str, dict[str, Any]], list[str]]
+
+
+@dataclass
+class Validation:
+    ok: bool
+    errors: list[str] = field(default_factory=list)
+    order: list[str] = field(default_factory=list)
+
+
+def validate(
+    plan: ToolPlan,
+    available: Callable[[str], bool],
+    check_arguments: Validator,
+    *,
+    allowlist: Sequence[str] = PLANNER_TOOLS,
+) -> Validation:
+    """Check a parsed plan against the registry and the plan rules (nothing runs)."""
+    errors: list[str] = []
+    if not plan.needs_tools:
+        if plan.steps:
+            errors.append("needs_tools is false but steps were given")
+        return Validation(not errors, errors)
+    if not plan.steps:
+        return Validation(False, ["needs_tools is true but there are no steps"])
+    ids = [s.id for s in plan.steps]
+    if len(set(ids)) != len(ids):
+        errors.append("step ids must be unique")
+    seen: set[str] = set()
+    for s in plan.steps:
+        if s.tool_id not in allowlist:
+            errors.append(f"{s.id}: tool {s.tool_id!r} is not one of the listed tools")
+        elif not available(s.tool_id):
+            errors.append(f"{s.id}: tool {s.tool_id!r} is not registered or not enabled here")
+        for d in s.depends_on:
+            if d == s.id:
+                errors.append(f"{s.id}: a step cannot depend on itself")
+            elif d not in seen:
+                errors.append(f"{s.id}: depends_on {d!r} must name an earlier step")
+        for r in refs(s.arguments):
+            target = r.split(".", 1)[0].split("[", 1)[0]
+            if target not in s.depends_on:
+                errors.append(f"{s.id}: reference {r!r} names a step not in depends_on")
+            elif "." not in r:
+                errors.append(f"{s.id}: reference {r!r} needs a path into the step's output")
+        if s.tool_id in allowlist and available(s.tool_id) and not refs(s.arguments):
+            errors += [
+                f"{s.id} ({s.tool_id}): {e}" for e in check_arguments(s.tool_id, s.arguments)
+            ]
+        seen.add(s.id)
+    for c in plan.checks:
+        if c.step not in seen:
+            errors.append(f"check on unknown step {c.step!r}")
+        vref = _value_ref(c.value)
+        if vref is not None:
+            target = vref.split(".", 1)[0]
+            if target not in seen:
+                errors.append(f"check {c.step}.{c.path}: value references unknown step {target!r}")
+        elif c.op in ("approx", "gt", "lt", "between") and not _is_number(c.value):
+            errors.append(f"check {c.step}.{c.path}: op {c.op!r} needs a numeric value")
+        if c.op == "between" and c.upper is None:
+            errors.append(f"check {c.step}.{c.path}: 'between' needs upper")
+    lookup_only = all(s.tool_id in LOOKUP_TOOLS for s in plan.steps)
+    if plan.checks and not lookup_only and not any(c.op in VALUE_OPS for c in plan.checks):
+        errors.append(
+            "checks only test presence: add at least one check that compares a computed value "
+            "(op equals, approx, between, gt or lt) with an expected value or another step"
+        )
+    if not plan.checks:
+        errors.append(
+            "no checks: add at least one check on an output (compare a computed value with "
+            "an expected value or with another step's result where the result is numeric)"
+        )
+    return Validation(not errors, errors, ids if not errors else [])
+
+
+# ---- execution helpers --------------------------------------------------------------------
+
+_SEG = re.compile(r"([^.\[\]]+)|\[(-?\d+)\]")
+
+
+class RefError(LookupError):
+    pass
+
+
+def lookup(outputs: Mapping[str, Any], ref: str) -> Any:
+    """Resolve ``s1.a.b[0]`` against step outputs; raises :class:`RefError` with the reason."""
+    step, _, path = ref.partition(".")
+    step = step.strip()
+    if step not in outputs:
+        raise RefError(f"{ref}: step {step!r} has no output")
+    cur: Any = outputs[step]
+    walked = step
+    for m in _SEG.finditer(path):
+        key, idx = m.group(1), m.group(2)
+        if key is not None:
+            if isinstance(cur, Mapping) and key in cur:
+                cur = cur[key]
+            elif isinstance(cur, list) and key.isdigit() and int(key) < len(cur):
+                cur = cur[int(key)]
+            else:
+                keys = list(cur)[:12] if isinstance(cur, Mapping) else type(cur).__name__
+                raise RefError(f"{ref}: no key {key!r} after {walked} (has {keys})")
+            walked += "." + key
+        else:
+            i = int(idx)
+            if not isinstance(cur, list) or not -len(cur) <= i < len(cur):
+                size = len(cur) if isinstance(cur, list) else type(cur).__name__
+                raise RefError(f"{ref}: index [{i}] out of range after {walked} ({size})")
+            cur = cur[i]
+            walked += f"[{i}]"
+    return cur
+
+
+def resolve(value: Any, outputs: Mapping[str, Any]) -> Any:
+    """Replace every reference in an argument value by the referenced output."""
+    if isinstance(value, dict):
+        if set(value) == {"$ref"} and isinstance(value["$ref"], str):
+            return lookup(outputs, value["$ref"])
+        return {k: resolve(v, outputs) for k, v in value.items()}
+    if isinstance(value, list):
+        return [resolve(v, outputs) for v in value]
+    if isinstance(value, str) and _INLINE.search(value):
+        whole = _INLINE.fullmatch(value.strip())
+        if whole:
+            return lookup(outputs, whole.group(1))
+        return _INLINE.sub(lambda m: _text(lookup(outputs, m.group(1))), value)
+    return value
+
+
+def _text(v: Any) -> str:
+    if isinstance(v, str):
+        return v
+    if isinstance(v, float):
+        return f"{v:.6g}"
+    if isinstance(v, Mapping):  # result objects: show their value, not their JSON
+        for k in ("exact", "value", "numeric", "text"):
+            if k in v and not isinstance(v[k], Mapping | list):
+                return _text(v[k])
+        for k in ("result", "value"):
+            if k in v:
+                return _text(v[k])
+    return json.dumps(v, ensure_ascii=False, default=str)[:200]
+
+
+def _value_ref(v: Any) -> str | None:
+    if isinstance(v, Mapping) and set(v) == {"$ref"} and isinstance(v["$ref"], str):
+        return str(v["$ref"])
+    return None
+
+
+def _is_number(v: Any) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _num(v: Any) -> float | None:
+    if _is_number(v):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            f = float(v)
+        except ValueError:
+            return None
+        return f if math.isfinite(f) else None
+    if isinstance(v, Mapping):  # {value: x, unit: ...} and similar result shapes
+        for k in ("value", "numeric", "approx", "decimal", "exact", "result"):
+            if k in v:
+                n = _num(v[k])
+                if n is not None:
+                    return n
+    return None
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    step: str
+    path: str
+    op: str
+    passed: bool
+    detail: str
+
+
+def run_check(c: PlanCheck, outputs: Mapping[str, Any]) -> CheckResult:
+    def res(ok: bool, detail: str) -> CheckResult:
+        return CheckResult(c.step, c.path, c.op, ok, detail[:300])
+
+    try:
+        got = lookup(outputs, f"{c.step}.{c.path}")
+        vref = _value_ref(c.value)
+        expected = lookup(outputs, vref) if vref is not None else c.value
+    except RefError as exc:
+        return res(False, str(exc))
+    if c.op == "exists":
+        return res(got is not None, f"value {_text(got)}")
+    if c.op == "nonempty":
+        return res(bool(got), f"value {_text(got)}")
+    if c.op == "equals":
+        same = got == expected or (_num(got) is not None and _num(got) == _num(expected))
+        return res(bool(same), f"{_text(got)} vs expected {_text(expected)}")
+    x = _num(got)
+    if x is None:
+        return res(False, f"value {_text(got)} is not a number")
+    ev = _num(expected)
+    if ev is None:
+        return res(False, f"expected value {_text(expected)} is not a number")
+    v = ev
+    if c.absolute:
+        x, v = abs(x), abs(v)
+    if c.op == "approx":
+        tol = c.tolerance if c.tolerance is not None else max(1e-9, 1e-6 * abs(v))
+        note = ""
+        if v != 0 and tol > MAX_REL_TOLERANCE * abs(v):
+            # a tolerance wider than the claim makes the check meaningless: cap it, say so
+            tol, note = MAX_REL_TOLERANCE * abs(v), " (tolerance capped at 5%)"
+        return res(abs(x - v) <= tol, f"{x:.6g} vs {v:.6g} ± {tol:.3g}{note}")
+    if c.op == "gt":
+        return res(x > v, f"{x:.6g} > {v:.6g}")
+    if c.op == "lt":
+        return res(x < v, f"{x:.6g} < {v:.6g}")
+    upper = float(c.upper) if c.upper is not None else v
+    return res(v <= x <= upper, f"{v:.6g} <= {x:.6g} <= {upper:.6g}")
+
+
+def tool_verification(output: Mapping[str, Any]) -> str | None:
+    """The verification status a tool reported for its own result, if any."""
+    ver = output.get("verification")
+    if isinstance(ver, Mapping) and isinstance(ver.get("status"), str):
+        return str(ver["status"])
+    if isinstance(ver, str):
+        return ver
+    if isinstance(output.get("verdict"), str):
+        return str(output["verdict"])
+    return None
+
+
+FAILED_VERIFICATION = frozenset({"failed", "refuted", "invalid", "unverified"})
+
+
+def fill(template: str, outputs: Mapping[str, Any]) -> str:
+    """Fill ``{s1.path}`` placeholders from outputs; unresolved ones are marked, not invented."""
+
+    def sub(m: re.Match[str]) -> str:
+        try:
+            return _text(lookup(outputs, m.group(1)))
+        except RefError:
+            return "[n/a]"
+
+    return re.sub(r"\{(s[0-9]{1,2}\.[^{}]+?)\}", sub, template)
+
+
+def skeleton(
+    value: Any, path: str = "", *, depth: int = 0, out: list[str] | None = None
+) -> list[str]:
+    """Leaf paths of a real output with sample values (first two list items, bounded), so a
+    model can write references and checks against the actual shape."""
+    out = [] if out is None else out
+    if len(out) >= 160 or depth > 7:
+        return out
+    if isinstance(value, Mapping):
+        for k, v in list(value.items())[:40]:
+            skeleton(v, f"{path}.{k}" if path else str(k), depth=depth + 1, out=out)
+    elif isinstance(value, list):
+        if not value:
+            out.append(f"{path} = [] (empty)")
+        for i, v in enumerate(value[:2]):
+            skeleton(v, f"{path}[{i}]", depth=depth + 1, out=out)
+        if len(value) > 2:
+            out.append(f"{path} has {len(value)} items")
+    else:
+        out.append(f"{path} = {_text(value)[:60]}")
+    return out
+
+
+def engine_of(tool_id: str) -> str:
+    return ENGINE_OF.get(tool_id.split(".", 1)[0], tool_id.split(".", 1)[0])

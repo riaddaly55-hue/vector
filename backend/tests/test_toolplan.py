@@ -1,0 +1,426 @@
+"""Model-planned engine missions (offline): plan schema and registry validation, references,
+checks, the planner's repair rounds and fallback reporting, and the Core path end to end with
+a scripted model and the real scientific tools.
+
+The model is scripted here (no network). These tests are evidence of the validation and
+execution machinery, not of any model's planning quality; that is measured live and recorded
+in docs/verification/core-model-planning.md.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+
+from vector.api.app import AppContext
+from vector.core import toolplan as TP
+from vector.core.engines import EngineResult
+from vector.core.lifecycle import TaskState
+from vector.core.orchestrator import ChatCommand, multi_step, toolplan_text, wants_tools
+from vector.core.toolplanner import ToolPlanner
+
+# ---- helpers ------------------------------------------------------------------------------
+
+
+def step(
+    sid: str, tool: str, args: dict[str, Any], deps: list[str] | None = None, **kw: Any
+) -> dict[str, Any]:
+    return {
+        "id": sid,
+        "tool_id": tool,
+        "purpose": "p",
+        "arguments": args,
+        "depends_on": deps or [],
+        **kw,
+    }
+
+
+def plan(
+    steps: list[dict[str, Any]], checks: list[dict[str, Any]] | None = None, **kw: Any
+) -> dict[str, Any]:
+    return {
+        "schema_id": TP.SCHEMA_ID,
+        "needs_tools": True,
+        "language": "en",
+        "steps": steps,
+        "checks": checks if checks is not None else [],
+        **kw,
+    }
+
+
+SOLVE = step("s1", "math.solve", {"equations": ["x**2 - 4 = 0"], "variables": ["x"]})
+GOOD = plan(
+    [
+        SOLVE,
+        step(
+            "s2",
+            "math.substitute",
+            {"expression": "x**2 - 4", "values": {"x": {"$ref": "s1.result.solutions[0].x"}}},
+            ["s1"],
+            role="verify",
+        ),
+    ],
+    [{"step": "s2", "path": "result.value", "op": "approx", "value": 0, "tolerance": 1e-9}],
+    answer_template="x = {s1.result.solutions[0].x}",
+)
+
+
+@dataclass
+class Port:
+    """A fake tool port: a few tools, argument checks, scripted outputs."""
+
+    enabled: set[str] = field(default_factory=lambda: {"math.solve", "math.substitute"})
+    outputs: dict[str, list[EngineResult]] = field(default_factory=dict)
+    calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+    def available(self, tool_id: str) -> bool:
+        return tool_id in self.enabled
+
+    def specs(self, tool_ids: Any) -> list[TP.ToolSpec]:
+        schema = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
+        return [TP.ToolSpec(t, f"{t} tool", schema, {"type": "object"}) for t in tool_ids]
+
+    def check_arguments(self, tool_id: str, arguments: dict[str, Any]) -> list[str]:
+        if tool_id == "math.solve" and "equations" not in arguments:
+            return ["equations: Field required"]
+        return []
+
+    async def run(self, tool_id: str, arguments: dict[str, Any], **_: Any) -> EngineResult:
+        self.calls.append((tool_id, arguments))
+        queue = self.outputs.get(tool_id) or [EngineResult("completed", output={})]
+        return queue.pop(0) if len(queue) > 1 else queue[0]
+
+
+@dataclass
+class Routed:
+    text: str
+    provider: str = "gemini"
+    model: str = "gemini-3.5-flash-lite"
+    decision_id: str = "d1"
+    attempts: list[dict[str, Any]] = field(
+        default_factory=lambda: [{"cost_status": "owner_free_tier"}]
+    )
+
+    @property
+    def result(self) -> Any:
+        return type("R", (), {"text": self.text})()
+
+
+class Router:
+    def __init__(self, replies: list[Any]) -> None:
+        self.replies = replies
+        self.requests: list[Any] = []
+
+    async def generate(self, route: Any, messages: Any, **kw: Any) -> Routed:
+        self.requests.append((route, messages, kw))
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r if isinstance(r, Routed) else Routed(r if isinstance(r, str) else json.dumps(r))
+
+
+SOLVED = EngineResult(
+    "completed",
+    output={
+        "result": {"solutions": [{"x": "-2"}, {"x": "2"}]},
+        "verification": {"status": "symbolically_verified"},
+    },
+    execution_id="e1",
+)
+ZERO = EngineResult(
+    "completed",
+    output={"result": {"value": 0}, "verification": {"status": "numerically_verified"}},
+    execution_id="e2",
+)
+
+
+def run(coro: Any) -> Any:
+    return asyncio.run(coro)
+
+
+def validate(p: dict[str, Any], port: Port | None = None) -> TP.Validation:
+    parsed, errors = TP.parse(json.dumps(p))
+    assert parsed is not None, errors
+    port = port or Port()
+    return TP.validate(parsed, port.available, port.check_arguments)
+
+
+# ---- library ------------------------------------------------------------------------------
+
+
+def test_parse_accepts_fenced_json_and_reports_schema_errors() -> None:
+    parsed, errors = TP.parse("```json\n" + json.dumps(GOOD) + "\n```")
+    assert parsed is not None and not errors and parsed.steps[1].role == "verify"
+    parsed, errors = TP.parse('{"needs_tools": true, "steps": [{"id": "s1", "tool": "x"}]}')
+    assert parsed is None and any("tool_id" in e for e in errors)
+    assert TP.parse("no json here") == (None, ["the reply is not a JSON object"])
+
+
+def test_valid_plan_passes() -> None:
+    v = validate(GOOD)
+    assert v.ok and v.order == ["s1", "s2"]
+
+
+@pytest.mark.parametrize(
+    ("mutate", "needle"),
+    [
+        (lambda p: p["steps"][0].update(tool_id="math.telepathy"), "not one of the listed"),
+        (lambda p: p["steps"][0].update(tool_id="science.statistics"), "not registered"),
+        (lambda p: p["steps"][0].update(arguments={}), "equations: Field required"),
+        (lambda p: p["steps"][1].update(depends_on=[]), "not in depends_on"),
+        (lambda p: p["steps"][1].update(depends_on=["s3"]), "earlier step"),
+        (lambda p: p.update(checks=[]), "no checks"),
+        (
+            lambda p: p.update(checks=[{"step": "s2", "path": "result", "op": "exists"}]),
+            "only test presence",
+        ),
+        (
+            lambda p: p.update(checks=[{"step": "s2", "path": "r", "op": "approx"}]),
+            "needs a numeric value",
+        ),
+        (lambda p: p.update(checks=[{"step": "s9", "path": "r", "op": "exists"}]), "unknown step"),
+    ],
+)
+def test_invalid_plans_are_rejected_with_reasons(mutate: Any, needle: str) -> None:
+    p = json.loads(json.dumps(GOOD))
+    mutate(p)
+    v = validate(p)
+    assert not v.ok and any(needle in e for e in v.errors), v.errors
+
+
+def test_no_tools_plan_is_valid_only_without_steps() -> None:
+    assert validate({"schema_id": TP.SCHEMA_ID, "needs_tools": False, "steps": []}).ok
+    bad = {"schema_id": TP.SCHEMA_ID, "needs_tools": False, "steps": [SOLVE]}
+    assert not validate(bad).ok
+
+
+def test_references_resolve_or_explain() -> None:
+    outs = {"s1": {"result": {"solutions": [{"x": "-2"}, {"x": "2"}], "n": 2}}}
+    assert TP.resolve({"v": {"$ref": "s1.result.solutions[1].x"}}, outs) == {"v": "2"}
+    assert TP.resolve("{{s1.result.n}}", outs) == 2
+    assert TP.resolve("n={{s1.result.n}} roots", outs) == "n=2 roots"
+    with pytest.raises(TP.RefError, match=r"no key 'roots'.*has \['solutions', 'n'\]"):
+        TP.lookup(outs, "s1.result.roots")
+    with pytest.raises(TP.RefError, match="out of range"):
+        TP.lookup(outs, "s1.result.solutions[5]")
+
+
+def test_checks_compare_values_steps_and_magnitudes() -> None:
+    outs = {
+        "s1": {"result": {"displacement": -0.0166667, "obj": {"exact": "0", "numeric": "0"}}},
+        "s2": {"result": {"value": 0.0166667}},
+    }
+
+    def chk(**kw: Any) -> TP.CheckResult:
+        return TP.run_check(TP.PlanCheck(step="s1", **kw), outs)
+
+    assert not chk(path="result.displacement", op="approx", value={"$ref": "s2.result.value"},
+                   tolerance=1e-6).passed  # fmt: skip
+    assert chk(path="result.displacement", op="approx", value={"$ref": "s2.result.value"},
+               tolerance=1e-6, absolute=True).passed  # fmt: skip
+    assert chk(path="result.obj", op="equals", value=0).passed
+    assert chk(path="result.displacement", op="between", value=-1, upper=0).passed
+    loose = chk(path="result.displacement", op="approx", value=-0.02, tolerance=1.0)
+    assert not loose.passed and "capped at 5%" in loose.detail
+    assert not chk(path="result.missing", op="exists").passed
+
+
+def test_catalogue_signature_is_compact_and_follows_refs() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "a": {"type": "number"},
+            "b": {"anyOf": [{"$ref": "#/$defs/B"}, {"type": "null"}]},
+            "mode": {"enum": ["x", "y"]},
+        },
+        "required": ["a"],
+        "$defs": {
+            "B": {
+                "type": "object",
+                "properties": {"c": {"type": "array", "items": {"type": "string"}}},
+            }
+        },
+    }
+    assert TP.signature(schema) == '{a: number, b?: {c?: [string]}, mode?: "x"|"y"}'
+    assert "s1.result.n = 2" in "\n".join(TP.skeleton({"result": {"n": 2}}, "s1"))
+
+
+def test_gate_and_reply_text() -> None:
+    assert wants_tools("Simulate a cantilever beam with a 10 kN tip load")
+    assert wants_tools("احسب تكامل sin(x) من 0 إلى pi")
+    assert not wants_tools("hello there, how are you?")
+    assert not wants_tools("tell me a joke")
+    assert multi_step("Make a 100x100x5 mm plate with 4 holes, then compute its mass")
+    assert multi_step("صمّم صفيحة ثم احسب كتلتها")
+    assert not multi_step("solve x^2 - 4 = 0")
+
+
+# ---- planner ------------------------------------------------------------------------------
+
+
+def test_plans_executes_and_verifies() -> None:
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    router = Router([GOOD])
+    tp = ToolPlanner(router, port, preferred_providers=("gemini",))
+    report = run(tp.plan("solve x^2-4=0 and check", actor="user:owner"))
+    assert report.status == "planned" and report.valid
+    route = router.requests[0][0]
+    assert route.preferred_providers == ("gemini",) and route.allow_cross_provider_fallback
+    assert router.requests[0][2]["response_schema"] == {"type": "object"}  # JSON mode only
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.status == "completed" and report.verified
+    # the reference was resolved before the call: the tool got the real value
+    assert port.calls[1][1]["values"] == {"x": "-2"}
+    assert report.answer == "x = -2"
+    d = report.to_dict()
+    assert d["planned_by"] == {"provider": "gemini", "model": "gemini-3.5-flash-lite"}
+    assert d["model_calls"][0]["cost_status"] == "owner_free_tier"
+    text = toolplan_text(report, "en")
+    assert "Planned by gemini/gemini-3.5-flash-lite" in text and "verified" in text
+
+
+def test_invalid_draft_gets_repair_rounds_with_the_validator_messages() -> None:
+    bad = json.loads(json.dumps(GOOD))
+    bad["steps"][0]["arguments"] = {}
+    router = Router([bad, bad, GOOD])
+    report = run(ToolPlanner(router, Port()).plan("m", actor="user:owner"))
+    assert report.status == "planned" and len(report.rounds) == 3
+    repair_msg = router.requests[1][1][-1].content
+    assert "equations: Field required" in repair_msg
+
+
+def test_still_invalid_after_repairs_is_reported_not_executed() -> None:
+    bad = json.loads(json.dumps(GOOD))
+    bad["steps"][0]["tool_id"] = "math.telepathy"
+    port = Port()
+    tp = ToolPlanner(Router([bad, bad, bad]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    assert report.status == "invalid_plan" and not report.valid
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert port.calls == []
+
+
+def test_unavailable_model_and_no_tools() -> None:
+    from vector.router import RoutingError
+
+    report = run(
+        ToolPlanner(Router([RoutingError("no_model", "none", "d0")]), Port()).plan(
+            "m", actor="user:owner"
+        )
+    )
+    assert report.status == "planner_unavailable" and report.model_calls[0].error
+    chat = {"schema_id": TP.SCHEMA_ID, "needs_tools": False, "steps": []}
+    report = run(ToolPlanner(Router([chat]), Port()).plan("hi", actor="user:owner"))
+    assert report.status == "no_tools"
+
+
+def test_fallback_model_is_reported() -> None:
+    routed = Routed(
+        json.dumps(GOOD),
+        provider="openai_compat",
+        model="qwen3-4b",
+        attempts=[{"status": "rate_limited"}, {"cost_status": "free_local"}],
+    )
+    report = run(ToolPlanner(Router([routed]), Port()).plan("m", actor="user:owner"))
+    call = report.model_calls[0]
+    assert call.fallback and call.model == "qwen3-4b" and call.cost_status == "free_local"
+
+
+def test_awaiting_approval_stops_the_plan() -> None:
+    port = Port(outputs={"math.solve": [EngineResult("awaiting_approval", execution_id="e9")]})
+    tp = ToolPlanner(Router([GOOD]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.status == "awaiting_approval" and len(port.calls) == 1 and not report.verified
+
+
+def test_runtime_reference_repair_keeps_completed_steps() -> None:
+    wrong = json.loads(json.dumps(GOOD))
+    wrong["steps"][1]["arguments"]["values"]["x"] = {"$ref": "s1.result.roots[0]"}
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([wrong, GOOD]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.status == "completed"
+    assert [c.purpose for c in report.model_calls] == ["draft", "runtime_repair"]
+    assert [c[0] for c in port.calls] == ["math.solve", "math.substitute"]  # s1 not re-run
+
+
+def test_failed_check_fails_the_mission() -> None:
+    wrong = json.loads(json.dumps(GOOD))
+    wrong["checks"][0]["value"] = 5
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([wrong]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.status == "failed" and not report.verified
+
+
+# ---- Core path with the real tool service ---------------------------------------------------
+
+
+class Sink:
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    async def __call__(self, event: dict[str, Any]) -> None:
+        self.events.append(event)
+
+    def of(self, kind: str) -> list[dict[str, Any]]:
+        return [e for e in self.events if e["type"] == kind]
+
+
+def test_core_runs_a_model_plan_through_guardian(ctx: AppContext) -> None:
+    pytest.importorskip("sympy")
+    p = plan(
+        [
+            step("s1", "math.solve", {"equations": ["x**2 - 9 = 0"], "variables": ["x"]}),
+            step(
+                "s2",
+                "math.substitute",
+                {
+                    "expression": "x**2 - 9",
+                    "values": {"x": {"$ref": "s1.result.solutions[1].x.exact"}},
+                },
+                ["s1"],
+                role="verify",
+            ),
+        ],
+        [
+            {"step": "s1", "path": "result.count", "op": "equals", "value": 2},
+            {"step": "s2", "path": "result.result", "op": "equals", "value": 0},
+        ],
+        answer_template="Roots: {s1.result.solutions[0].x.exact} and {s1.result.solutions[1].x.exact}.",
+    )
+    ctx.core.toolplanner = ToolPlanner(Router([p]), ctx.core.engines)
+    sink = Sink()
+    text = "Please find both roots of x squared minus nine equals zero and verify them"
+    out = asyncio.run(ctx.core.handle(ChatCommand(request_id="toolplan-1", content=text), sink))
+    assert out.state is TaskState.COMPLETED, sink.events[-3:]
+    assert sink.of("plan.proposed")[0]["planned_by"]["provider"] == "gemini"
+    assert [e["state"] for e in sink.of("plan.step")] == ["run", "completed", "run", "completed"]
+    assert "Roots: -3 and 3." in out.text and "Planned by gemini/" in out.text
+    # every step went through the tool service and Guardian's audit
+    actions = [r.action for r in ctx.guardian.audit.recent(50)]
+    assert actions.count("core.engine.request") == 2
+
+
+def test_core_falls_through_to_chat_when_the_planner_finds_no_tools(ctx: AppContext) -> None:
+    chat = {"schema_id": TP.SCHEMA_ID, "needs_tools": False, "steps": []}
+    ctx.core.toolplanner = ToolPlanner(Router([chat]), ctx.core.engines)
+    sink = Sink()
+    asyncio.run(
+        ctx.core.handle(
+            ChatCommand(
+                request_id="toolplan-2", content="what research do you find most exciting?"
+            ),
+            sink,
+        )
+    )
+    skipped = sink.of("plan.skipped")
+    assert skipped and skipped[0]["status"] == "no_tools"
+    assert not sink.of("plan.proposed")

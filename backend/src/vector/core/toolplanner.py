@@ -1,0 +1,518 @@
+"""The Core's model planner: mission text → validated tool plan → execution → verification.
+
+One routed model call drafts the plan (the router chooses the model: the owner-authorized
+hosted planning model when configured, else the local model, with automatic fallback when the
+hosted one is out of quota or offline). The draft is parsed and validated against the tool
+registry; if it is invalid the model gets one repair round with the validator's exact
+messages. Execution goes step by step through the engine port (the tool service: Guardian
+decides and audits every call). A reference that cannot be resolved at run time gets one
+repair round with the real outputs so far. Nothing here grants or skips an approval: a step
+that needs one stops the plan as ``awaiting_approval``.
+
+The report says which model planned (provider, model, decision ids), whether the plan was
+valid, what ran, every verification and the latencies — the UI and the evaluation read it.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from vector.core import toolplan as TP
+from vector.core.engines import EngineResult
+from vector.providers import ChatMessage
+from vector.router import RouteRequest, TaskCategory
+
+PLAN_MAX_OUTPUT = 4096
+MAX_ROUNDS = 3  # the draft and up to two repairs with the validator's messages
+
+
+class ToolPort(Protocol):
+    def available(self, tool_id: str) -> bool: ...
+
+    def specs(self, tool_ids: Sequence[str]) -> list[TP.ToolSpec]: ...
+
+    def check_arguments(self, tool_id: str, arguments: dict[str, Any]) -> list[str]: ...
+
+    async def run(
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        actor: str,
+        conversation_id: str,
+        task_id: str,
+    ) -> EngineResult: ...
+
+
+@dataclass
+class ModelCall:
+    purpose: str  # draft | repair | runtime_repair
+    provider: str | None
+    model: str | None
+    decision_id: str | None
+    latency_s: float
+    ok: bool
+    cost_status: str | None = None
+    error: str | None = None
+    fallback: bool = False
+
+
+@dataclass
+class StepRun:
+    id: str
+    tool_id: str
+    role: str
+    status: str
+    execution_id: str | None = None
+    tool_verification: str | None = None
+    latency_s: float = 0.0
+    error: str | None = None
+    output_preview: str = ""
+
+
+@dataclass
+class PlanReport:
+    mission: str
+    language: str = "en"
+    status: str = "planning"  # no_tools | invalid_plan | planner_unavailable | awaiting_approval
+    # | failed | completed
+    plan: dict[str, Any] | None = None
+    valid: bool = False
+    validation_errors: list[str] = field(default_factory=list)
+    rounds: list[list[str]] = field(default_factory=list)  # validator errors per model reply
+    replies: list[str] = field(default_factory=list)  # raw model replies (bounded), for audit
+    model_calls: list[ModelCall] = field(default_factory=list)
+    steps: list[StepRun] = field(default_factory=list)
+    retried: list[StepRun] = field(default_factory=list)  # failed attempts that were repaired
+    checks: list[dict[str, Any]] = field(default_factory=list)
+    verified: bool = False
+    answer: str = ""
+    plan_latency_s: float = 0.0
+    execute_latency_s: float = 0.0
+    outputs: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def planner(self) -> ModelCall | None:
+        ok = [c for c in self.model_calls if c.ok]
+        return ok[-1] if ok else None
+
+    def to_dict(self, *, with_outputs: bool = False) -> dict[str, Any]:
+        d = {
+            "mission": self.mission,
+            "language": self.language,
+            "status": self.status,
+            "plan": self.plan,
+            "valid": self.valid,
+            "validation_errors": self.validation_errors,
+            "rounds": self.rounds,
+            "model_calls": [vars(c) for c in self.model_calls],
+            "planned_by": (
+                {"provider": self.planner.provider, "model": self.planner.model}
+                if self.planner
+                else None
+            ),
+            "steps": [vars(s) for s in self.steps],
+            "retried": [vars(s) for s in self.retried],
+            "checks": self.checks,
+            "verified": self.verified,
+            "answer": self.answer,
+            "plan_latency_s": round(self.plan_latency_s, 2),
+            "execute_latency_s": round(self.execute_latency_s, 2),
+        }
+        if with_outputs:
+            d["outputs"] = self.outputs
+        return d
+
+
+Notify = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+async def _quiet(_: dict[str, Any]) -> None:
+    return None
+
+
+def planning_route(input_tokens: int, *, privacy: str = "personal") -> RouteRequest:
+    """Planning and tool selection: a general model of standard level. The owner's preferred
+    planning provider (``router_preferred_providers`` / ``planning_providers``) ranks first;
+    cross-provider fallback is allowed so an exhausted or offline hosted model falls back to
+    the local one under the same requirements."""
+    return RouteRequest(
+        task=TaskCategory.GENERAL,
+        complexity="medium",
+        privacy=privacy,
+        input_tokens=input_tokens,
+        max_output_tokens=PLAN_MAX_OUTPUT,
+        allow_cross_provider_fallback=True,
+        latency="prefer_fast",
+    )
+
+
+class ToolPlanner:
+    def __init__(
+        self,
+        router: Any,
+        port: ToolPort,
+        *,
+        preferred_providers: Sequence[str] = (),
+        allowlist: Sequence[str] = TP.PLANNER_TOOLS,
+        timeout_s: float | None = 120.0,
+        thinking: bool | None = None,
+    ) -> None:
+        self.router = router
+        self.port = port
+        self.preferred = tuple(preferred_providers)
+        self.allowlist = tuple(allowlist)
+        self.timeout_s = timeout_s
+        self.thinking = thinking
+
+    def tools(self) -> list[TP.ToolSpec]:
+        return self.port.specs([t for t in self.allowlist if self.port.available(t)])
+
+    async def _ask(
+        self,
+        report: PlanReport,
+        purpose: str,
+        messages: list[ChatMessage],
+        system: str,
+        actor: str,
+        conversation_id: str | None,
+        privacy: str,
+    ) -> str | None:
+        tokens = sum(len(m.content.encode()) for m in messages) + len(system.encode()) + 64
+        route = planning_route(tokens, privacy=privacy)
+        if self.preferred:
+            route = route.model_copy(update={"preferred_providers": self.preferred})
+        if self.thinking is not None:
+            route = route.model_copy(update={"thinking": self.thinking})
+        t0 = time.monotonic()
+        try:
+            r = await self.router.generate(
+                route,
+                messages,
+                system=system,
+                actor=actor,
+                conversation_id=conversation_id,
+                timeout_s=self.timeout_s,
+                # JSON mode only: strict schemas turn the open ``arguments`` objects into
+                # empty ones (observed with Gemini); the plan is validated here instead
+                response_schema={"type": "object"},
+                deterministic=True,
+            )
+        except Exception as exc:  # RoutingError, PermissionDenied, provider errors
+            report.model_calls.append(
+                ModelCall(
+                    purpose,
+                    None,
+                    None,
+                    getattr(exc, "decision_id", None),
+                    time.monotonic() - t0,
+                    False,
+                    error=f"{type(exc).__name__}: {exc}"[:300],
+                )
+            )
+            return None
+        last = r.attempts[-1] if r.attempts else {}
+        report.model_calls.append(
+            ModelCall(
+                purpose,
+                r.provider,
+                r.model,
+                r.decision_id,
+                time.monotonic() - t0,
+                True,
+                cost_status=last.get("cost_status"),
+                fallback=len(r.attempts) > 1,
+            )
+        )
+        report.replies.append(str(r.result.text)[:6000])
+        return str(r.result.text)
+
+    async def plan(
+        self,
+        mission: str,
+        *,
+        actor: str,
+        conversation_id: str | None = None,
+        privacy: str = "personal",
+    ) -> PlanReport:
+        report = PlanReport(mission=mission)
+        t0 = time.monotonic()
+        tools = self.tools()
+        if not tools:
+            report.status = "planner_unavailable"
+            report.validation_errors = ["no planner tools are available"]
+            return report
+        system = TP.system_prompt(tools)
+        messages = [ChatMessage(role="user", content=mission)]
+        text = await self._ask(report, "draft", messages, system, actor, conversation_id, privacy)
+        for attempt in range(MAX_ROUNDS):
+            if text is None:
+                report.status = "planner_unavailable"
+                break
+            plan, errors = TP.parse(text)
+            val = None
+            if plan is not None:
+                val = TP.validate(
+                    plan, self.port.available, self.port.check_arguments, allowlist=self.allowlist
+                )
+                errors = val.errors
+            report.rounds.append(list(errors))
+            if plan is not None and val is not None and val.ok:
+                report.plan = plan.model_dump(mode="json")
+                report.language = plan.language
+                report.valid = True
+                report.validation_errors = []
+                report.status = "planned" if plan.needs_tools else "no_tools"
+                break
+            report.validation_errors = errors
+            report.plan = plan.model_dump(mode="json") if plan is not None else None
+            report.status = "invalid_plan"
+            if attempt == MAX_ROUNDS - 1:
+                break
+            messages = [
+                *messages,
+                ChatMessage(role="assistant", content=text[:12000]),
+                ChatMessage(role="user", content=TP.repair_prompt(errors)),
+            ]
+            text = await self._ask(
+                report, "repair", messages, system, actor, conversation_id, privacy
+            )
+        report.plan_latency_s = time.monotonic() - t0
+        return report
+
+    async def execute(
+        self,
+        report: PlanReport,
+        *,
+        actor: str,
+        conversation_id: str,
+        task_id: str,
+        privacy: str = "personal",
+        notify: Notify = _quiet,
+    ) -> PlanReport:
+        if report.status != "planned" or report.plan is None:
+            return report
+        plan = TP.ToolPlan.model_validate(report.plan)
+        t0 = time.monotonic()
+        outputs: dict[str, Any] = {}
+        repaired = False
+        exec_repaired = False
+        i = 0
+        steps = list(plan.steps)
+        while i < len(steps):
+            s = steps[i]
+            try:
+                args = TP.resolve(s.arguments, outputs)
+            except TP.RefError as exc:
+                if repaired:
+                    report.steps.append(StepRun(s.id, s.tool_id, s.role, "failed", error=str(exc)))
+                    report.status = "failed"
+                    break
+                repaired = True
+                fixed = await self._runtime_repair(
+                    report, plan, s, str(exc), outputs, actor, conversation_id, privacy
+                )
+                if fixed is None:
+                    report.steps.append(StepRun(s.id, s.tool_id, s.role, "failed", error=str(exc)))
+                    report.status = "failed"
+                    break
+                plan = fixed
+                report.plan = plan.model_dump(mode="json")
+                steps = list(plan.steps)
+                continue  # retry the same index with the repaired plan
+            await notify({"type": "plan.step", "step": s.id, "tool_id": s.tool_id, "state": "run"})
+            st = time.monotonic()
+            res = await self.port.run(
+                s.tool_id, args, actor=actor, conversation_id=conversation_id, task_id=task_id
+            )
+            run = StepRun(
+                s.id,
+                s.tool_id,
+                s.role,
+                res.status,
+                execution_id=res.execution_id,
+                latency_s=round(time.monotonic() - st, 3),
+                tool_verification=TP.tool_verification(res.output),
+                error=str(res.error.get("message") or "")[:300] or None,
+                output_preview=json.dumps(res.output, ensure_ascii=False, default=str)[:400],
+            )
+            report.steps.append(run)
+            await notify(
+                {"type": "plan.step", "step": s.id, "tool_id": s.tool_id, "state": res.status}
+            )
+            if res.status == "failed" and not exec_repaired:
+                # one repair round for a tool error (invalid or infeasible arguments): the model
+                # sees the tool's own message and may change this step and the later ones;
+                # refusals and approvals are Guardian's decisions and are never "repaired"
+                exec_repaired = True
+                fixed = await self._runtime_repair(
+                    report,
+                    plan,
+                    s,
+                    f"{s.tool_id} failed: {run.error or 'no message'}",
+                    outputs,
+                    actor,
+                    conversation_id,
+                    privacy,
+                )
+                if fixed is not None:
+                    report.steps.pop()  # the failed attempt is kept apart, not as a result
+                    report.retried.append(run)
+                    plan = fixed
+                    report.plan = plan.model_dump(mode="json")
+                    steps = list(plan.steps)
+                    continue
+            if res.status != "completed":
+                report.status = (
+                    "awaiting_approval" if res.status == "awaiting_approval" else "failed"
+                )
+                break
+            outputs[s.id] = res.output
+            i += 1
+        else:
+            report.status = "executed"
+        report.outputs = outputs
+        report.execute_latency_s = time.monotonic() - t0
+        if report.status == "executed":
+            self._verify(report, plan, outputs)
+            if not report.verified and any(_path_miss(c) for c in report.checks):
+                fixed = await self._check_repair(
+                    report, plan, outputs, actor, conversation_id, privacy
+                )
+                if fixed is not None:
+                    plan = fixed
+                    report.plan = plan.model_dump(mode="json")
+                    self._verify(report, plan, outputs)
+        return report
+
+    def _verify(self, report: PlanReport, plan: TP.ToolPlan, outputs: Mapping[str, Any]) -> None:
+        results = [TP.run_check(c, outputs) for c in plan.checks]
+        report.checks = [vars(r) for r in results]
+        tool_fail = [
+            s for s in report.steps if (s.tool_verification or "") in TP.FAILED_VERIFICATION
+        ]
+        verify_steps = [s for s in report.steps if s.role == "verify"]
+        ok = (
+            all(r.passed for r in results)
+            and not tool_fail
+            and all(s.status == "completed" for s in verify_steps)
+            and (bool(results) or bool(verify_steps))
+        )
+        report.verified = ok
+        report.status = "completed" if ok else "failed"
+        report.answer = TP.fill(plan.answer_template, outputs) if plan.answer_template else ""
+
+    async def _check_repair(
+        self,
+        report: PlanReport,
+        plan: TP.ToolPlan,
+        outputs: Mapping[str, Any],
+        actor: str,
+        conversation_id: str | None,
+        privacy: str,
+    ) -> TP.ToolPlan | None:
+        """One round when check paths do not exist in the real outputs: the model sees the
+        outputs' actual shape and may change only ``checks`` and ``answer_template``. The steps
+        already ran and are not changed or run again; check targets stay as planned."""
+        misses = [c["detail"] for c in report.checks if _path_miss(c)]
+        content = (
+            "All steps ran. Some checks point at paths that do not exist in the real outputs:\n"
+            + "\n".join(f"- {m}" for m in misses[:8])
+            + "\nActual output shapes (path = sample value):\n"
+            + "\n".join(f"{k}.{line}" for k, v in outputs.items() for line in TP.skeleton(v)[:80])
+            + "\nReturn the whole JSON plan with corrected checks and answer_template only "
+            "(keep steps identical; keep the same expected values unless a path change "
+            "requires a unit conversion you state in 'why')."
+        )
+        messages = [
+            ChatMessage(role="user", content=report.mission),
+            ChatMessage(role="assistant", content=json.dumps(plan.model_dump(mode="json"))),
+            ChatMessage(role="user", content=content[:30000]),
+        ]
+        text = await self._ask(
+            report,
+            "check_repair",
+            messages,
+            TP.system_prompt(self.tools()),
+            actor,
+            conversation_id,
+            privacy,
+        )
+        if text is None:
+            return None
+        fixed, _errors = TP.parse(text)
+        if fixed is None or fixed.steps != plan.steps:
+            return None
+        if not any(c.op in TP.VALUE_OPS for c in fixed.checks) and not all(
+            s.tool_id in TP.LOOKUP_TOOLS for s in fixed.steps
+        ):
+            return None
+        return plan.model_copy(
+            update={"checks": fixed.checks, "answer_template": fixed.answer_template}
+        )
+
+    async def _runtime_repair(
+        self,
+        report: PlanReport,
+        plan: TP.ToolPlan,
+        step: TP.PlanStep,
+        problem: str,
+        outputs: Mapping[str, Any],
+        actor: str,
+        conversation_id: str | None,
+        privacy: str,
+    ) -> TP.ToolPlan | None:
+        """One repair round when a reference does not resolve: the model sees the real outputs
+        of the completed steps and returns the plan with corrected references. Completed steps
+        must be kept unchanged (they are not run again)."""
+        content = (
+            f"While running your plan, step {step.id} failed: {problem}\n"
+            "Actual output shapes of the completed steps (path = sample value):\n"
+            + "\n".join(f"{k}.{line}" for k, v in outputs.items() for line in TP.skeleton(v)[:80])
+            + "\nReturn the whole corrected JSON plan. Keep completed steps exactly as they "
+            "were; fix the failing step (its arguments or references) and any later steps or "
+            "checks so they match the tool's message and these real outputs."
+        )
+        tools = self.tools()
+        messages = [
+            ChatMessage(role="user", content=report.mission),
+            ChatMessage(role="assistant", content=json.dumps(plan.model_dump(mode="json"))),
+            ChatMessage(role="user", content=content),
+        ]
+        text = await self._ask(
+            report,
+            "runtime_repair",
+            messages,
+            TP.system_prompt(tools),
+            actor,
+            conversation_id,
+            privacy,
+        )
+        if text is None:
+            return None
+        fixed, errors = TP.parse(text)
+        if fixed is None:
+            report.validation_errors = errors
+            return None
+        kept = {s.id: s for s in plan.steps if s.id in outputs}
+        if any(kept[k] != next((s for s in fixed.steps if s.id == k), None) for k in kept):
+            report.validation_errors = ["runtime repair changed completed steps"]
+            return None
+        val = TP.validate(
+            fixed, self.port.available, self.port.check_arguments, allowlist=self.allowlist
+        )
+        if not val.ok:
+            report.validation_errors = val.errors
+            return None
+        return fixed
+
+
+def _path_miss(check: Mapping[str, Any]) -> bool:
+    d = str(check.get("detail") or "")
+    return not check.get("passed") and (
+        ": no key " in d or "out of range" in d or "has no output" in d or "is not a number" in d
+    )

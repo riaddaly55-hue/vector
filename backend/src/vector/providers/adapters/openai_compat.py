@@ -37,6 +37,9 @@ _ERROR_TYPES = {
 }
 
 
+JSON_MODE: dict[str, Any] = {"type": "object"}
+
+
 class OpenAICompatibleProvider(HTTPProvider):
     kind = "openai_compatible"
 
@@ -79,7 +82,11 @@ class OpenAICompatibleProvider(HTTPProvider):
             # Honoured by servers that render the chat template themselves (llama.cpp with
             # --jinja, vLLM, SGLang) for templates that read ``enable_thinking`` (Qwen3).
             body["chat_template_kwargs"] = {"enable_thinking": request.thinking}
-        if request.response_schema is not None:
+        if request.response_schema == JSON_MODE:
+            # a bare object schema asks for syntactically valid JSON only (JSON mode); a strict
+            # schema without properties would force an empty object
+            body["response_format"] = {"type": "json_object"}
+        elif request.response_schema is not None:
             body["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {"name": "reply", "strict": True, "schema": request.response_schema},

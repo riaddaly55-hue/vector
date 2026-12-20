@@ -6,9 +6,13 @@ grants or skips an approval. A call that needs approval comes back ``awaiting_ap
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
+from pydantic import ValidationError
+
 from vector.core.engines import EngineResult
+from vector.core.toolplan import ToolSpec
 from vector.tools import ToolError
 
 
@@ -24,6 +28,39 @@ class ToolEnginePort:
         return self.tools.registry.get(tool_id) is not None and bool(
             self.tools.registry.enabled(tool_id)
         )
+
+    def specs(self, tool_ids: Sequence[str]) -> list[ToolSpec]:
+        """Plain-data descriptions of registered tools for the model planner's prompt."""
+        out = []
+        for tid in tool_ids:
+            t = self.tools.registry.get(tid)
+            if t is None:
+                continue
+            d = t.definition
+            out.append(
+                ToolSpec(
+                    id=d.id,
+                    description=d.description,
+                    input_schema=d.input_schema,
+                    output_schema=d.output_schema,
+                    risk=d.risk,
+                )
+            )
+        return out
+
+    def check_arguments(self, tool_id: str, arguments: dict[str, Any]) -> list[str]:
+        """Validate arguments against the tool's own input model (nothing runs)."""
+        t = self.tools.registry.get(tool_id)
+        if t is None:
+            return [f"unknown tool {tool_id!r}"]
+        try:
+            t.input_model.model_validate(arguments)
+        except ValidationError as exc:
+            return [
+                f"{'.'.join(str(p) for p in e['loc']) or 'arguments'}: {e['msg']}"[:300]
+                for e in exc.errors()[:12]
+            ]
+        return []
 
     async def run(
         self,
