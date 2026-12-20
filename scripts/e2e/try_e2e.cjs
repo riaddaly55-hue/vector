@@ -81,7 +81,17 @@ const check = (ok, name, extra = "") => {
     );
     await page.waitForTimeout(500);
     const last = page.locator('[data-role="assistant"], [data-role="notice"]').last();
-    return { text: await last.innerText(), seconds: (Date.now() - t0) / 1000 };
+    // the answer is the message's own paragraph; the plan card (if any) is read separately, so a
+    // value that only appears in a check's detail can never count as the answer
+    const answer = await last.locator(":scope > p").first().innerText().catch(() => "");
+    const card = await last.locator('[data-testid="plan-card"]').evaluate((el) => ({
+      status: el.dataset.status,
+      verified: el.dataset.verified,
+      by: el.querySelector('[data-testid="plan-by"]')?.textContent ?? "",
+      steps: [...el.querySelectorAll('[data-testid="plan-step"]')].map((s) => s.dataset.state),
+      checks: el.querySelectorAll('[data-testid="plan-checks"] li').length,
+    })).catch(() => null);
+    return { text: await last.innerText(), answer, card, seconds: (Date.now() - t0) / 1000 };
   };
 
   // 1. a plain question answered by the model
@@ -103,9 +113,13 @@ const check = (ok, name, extra = "") => {
     }
     fs.writeFileSync(path.join(outDir, `${id}.txt`), r.text);
     // the footer is localized: "Planned by gemini/… · verified" or "الخطة من gemini/… · تم التحقق"
-    const planned = /(Planned by|الخطة من) gemini\//.test(r.text);
-    const verified = /· (verified|تم التحقق)/.test(r.text) && !/not verified|verification failed|لم يتم التحقق|لم يُتحقق/i.test(r.text);
-    check(planned && verified && expect.test(r.text), `mission ${id}`, `planned=${planned} verified=${verified} value=${expect.test(r.text)} ${r.seconds.toFixed(1)} s`);
+    const planned = /(Planned by|الخطة من) gemini\//.test(r.answer);
+    const verified = /· (verified|تم التحقق)/.test(r.answer) && !/not verified|verification failed|لم يتم التحقق|لم يُتحقق/i.test(r.answer);
+    check(planned && verified && expect.test(r.answer), `mission ${id}`, `planned=${planned} verified=${verified} value=${expect.test(r.answer)} ${r.seconds.toFixed(1)} s`);
+    // the visible plan card agrees with the answer: planned by, every step's state, the checks
+    const c = r.card;
+    const cardOk = !!c && /gemini\//.test(c.by) && c.steps.length > 0 && (c.verified === "true") === verified && (!verified || (c.steps.every((x) => x === "completed") && c.checks > 0));
+    if (planned) check(cardOk, `plan card for ${id} shows steps, status, checks and planned-by, consistent with the answer`, c ? `steps=${c.steps.join(",")} verified=${c.verified} checks=${c.checks} by=${c.by.trim()}` : "no plan card");
   }
   await page.screenshot({ path: path.join(outDir, "conversation.png") });
 

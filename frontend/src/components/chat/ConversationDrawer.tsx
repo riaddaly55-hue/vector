@@ -7,6 +7,8 @@ import { useChat, useChatStore } from "../../chat/useChat";
 import type { Phase, StoredMessage, TaskError, TaskRecord, VerificationResult } from "../../chat/types";
 import { IconSend } from "../icons";
 import { Drawer } from "../panels/Drawer";
+import { planFromStored } from "../../chat/plan";
+import { PlanCard } from "./PlanCard";
 
 const has = (key: string): key is MessageKey => key in table.en;
 
@@ -70,6 +72,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
   const { t } = useI18n();
   const k = useKey();
   const meta = m.metadata;
+  const plan = planFromStored(meta);
   if (m.role === "user") {
     const unanswered = task && !task.result_message_id && task.state !== "completed";
     return (
@@ -90,6 +93,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
       <li className="vx-chat-msg" data-role="notice">
         <span className="vx-chat-who">{t("chat.notice")}</span>
         <p dir="auto">{m.content}</p>
+        {plan && <PlanCard plan={plan} />}
         {task && <Cause error={task.error} />}
       </li>
     );
@@ -103,6 +107,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
         {status !== "completed" && <span className="vx-tag" data-status={status}>{k(`status.${status}`, "status.incomplete")}</span>}
       </span>
       <p dir="auto">{m.content}</p>
+      {plan && <PlanCard plan={plan} />}
       {status !== "completed" && task && <Cause error={task.error} />}
       {task && <Verification v={task.verification as Partial<VerificationResult>} />}
     </li>
@@ -111,6 +116,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
 
 function Live({ l }: { l: LiveRequest }) {
   const { t } = useI18n();
+  const plan = l.plan && l.plan.status !== "skipped" ? l.plan : undefined;
   return (
     <>
       <li className="vx-chat-msg" data-role="user" data-live="true">
@@ -120,7 +126,7 @@ function Live({ l }: { l: LiveRequest }) {
         {l.reattached && !l.outcome && <p className="vx-chat-meta">{t("chat.reattached")}</p>}
         {l.interrupted && !l.outcome && <p className="vx-chat-cause" role="status">{t("conn.reconnecting")}</p>}
       </li>
-      {l.text && (
+      {(l.text || plan) && (
         <li className="vx-chat-msg" data-role="assistant" data-live="true" data-testid="live-answer" aria-busy={!l.outcome}>
           <span className="vx-chat-who">
             {t(l.engine ? "chat.engine" : "chat.model")}
@@ -128,7 +134,8 @@ function Live({ l }: { l: LiveRequest }) {
             {l.provider ? ` · ${l.provider}/${l.model}` : ""}
             {l.fallback ? ` · ${t("chat.fallback")}` : ""}
           </span>
-          <p dir="auto">{l.text}</p>
+          {l.text && <p dir="auto">{l.text}</p>}
+          {plan && <PlanCard plan={plan} />}
           {l.outcome === "completed" && <Verification v={l.verification} />}
         </li>
       )}

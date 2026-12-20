@@ -12,6 +12,7 @@
  */
 
 import { api, ApiError, getToken } from "../api/client";
+import { reducePlan, type PlanView } from "./plan";
 import {
   TERMINAL_STATES,
   type Conversation,
@@ -53,6 +54,8 @@ export interface LiveRequest {
   error?: TaskError | null;
   notice?: string;
   outcome?: Outcome;
+  /** A model-planned engine mission's plan card (`plan.*` events; see chat/plan.ts). */
+  plan?: PlanView;
   /** The socket dropped while this request was in flight; it is re-sent on reconnect. */
   interrupted?: boolean;
   /** Found running on the server when a conversation was loaded (other tab or reload). */
@@ -485,6 +488,11 @@ export class ChatStore {
     if (!live) return;
     if (ev.conversation_id && live.conversationId !== ev.conversation_id) this.adopt(live, ev.conversation_id);
     const id = live.requestId;
+    if (ev.type.startsWith("plan.")) {
+      const plan = reducePlan(live.plan, ev as unknown as Record<string, unknown>);
+      if (plan) this.patchLive(id, { plan });
+      return;
+    }
     switch (ev.type) {
       case "task.state": {
         const state = ev.state as Phase;

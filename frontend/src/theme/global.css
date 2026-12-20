@@ -388,3 +388,31 @@ button:disabled { cursor: not-allowed; }
 .vx-bg-lit { filter: drop-shadow(0 0 4px var(--vx-accent-glow)); }
 .vx-bg-lit-core { stop-color: var(--vx-accent-bright); stop-opacity: 0.95; }
 .vx-bg-lit-clear { stop-color: var(--vx-accent); stop-opacity: 0; }
+/* Plan card (model-planned engine mission in chat; components/chat/PlanCard.tsx) */
+.vx-plan { margin-top: 10px; padding: 9px 11px; border: 1px solid var(--vx-line-2); border-radius: var(--vx-radius-sm); background: color-mix(in srgb, var(--vx-accent) 4%, transparent); font: var(--vx-t-small); color: var(--vx-text-dim); }
+.vx-plan-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.vx-plan-title { font: var(--vx-t-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--vx-accent); }
+.vx-plan-status { color: var(--vx-grey-50); }
+.vx-plan[data-verified="true"] .vx-plan-status { color: var(--vx-ok); }
+.vx-plan[data-verified="false"] .vx-plan-status, .vx-plan[data-status="awaiting_approval"] .vx-plan-status { color: var(--vx-warn); }
+.vx-plan-by { margin-inline-start: auto; color: var(--vx-text-faint); }
+.vx-plan .vx-plan-summary { margin: 6px 0 0; font: var(--vx-t-small); color: var(--vx-text-dim); }
+.vx-plan-steps { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.vx-plan-steps li { position: relative; padding-inline-start: 16px; }
+.vx-plan-steps li p { margin: 2px 0 0; font: var(--vx-t-small); color: var(--vx-text-faint); }
+.vx-plan-steps code, .vx-plan-checks code { font-family: var(--vx-font-mono); font-size: 11px; color: var(--vx-grey-200); }
+.vx-plan-tool { color: var(--vx-accent-bright) !important; }
+.vx-plan-state { margin-inline-start: 6px; }
+.vx-plan-dot { position: absolute; inset-inline-start: 2px; top: 6px; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--vx-text-faint); }
+.vx-plan-steps li[data-state="run"] .vx-plan-dot { background: var(--vx-accent); box-shadow: 0 0 6px var(--vx-accent-glow); animation: vx-plan-pulse 1s ease-in-out infinite alternate; }
+.vx-plan-steps li[data-state="completed"] .vx-plan-dot { background: var(--vx-ok); border-color: var(--vx-ok); }
+.vx-plan-steps li[data-state="awaiting_approval"] .vx-plan-dot { background: var(--vx-warn); border-color: var(--vx-warn); }
+.vx-plan-steps li[data-state="failed"] .vx-plan-dot, .vx-plan-steps li[data-state="refused"] .vx-plan-dot { background: var(--vx-danger); border-color: var(--vx-danger); }
+.vx-plan-steps li[data-state="awaiting_approval"] .vx-plan-state { color: var(--vx-warn); }
+.vx-plan-steps li[data-state="failed"] .vx-plan-state, .vx-plan-steps li[data-state="refused"] .vx-plan-state, .vx-plan .vx-plan-error { color: var(--vx-danger); }
+.vx-plan-checks { margin-top: 8px; }
+.vx-plan-checks ul, .vx-plan-errors { margin: 4px 0 0; padding-inline-start: 4px; list-style: none; }
+.vx-plan-checks li[data-passed="true"] > span:first-child { color: var(--vx-ok); }
+.vx-plan-checks li[data-passed="false"] { color: var(--vx-danger); }
+@keyframes vx-plan-pulse { from { opacity: 0.45; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .vx-plan-steps li[data-state="run"] .vx-plan-dot { animation: none; } }

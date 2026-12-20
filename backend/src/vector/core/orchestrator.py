@@ -2301,6 +2301,7 @@ class CoreEngine:
                     "execution_id": last.execution_id,
                     "tool_id": last.tool_id,
                 },
+                {"toolplan": _plan_card(report.to_dict())},
             )
         text = toolplan_text(report, "ar" if _msg(u, "en", "ar") == "ar" else "en")
         h.parts.append(text)
@@ -2320,8 +2321,12 @@ class CoreEngine:
                     "planner": f"{planner.get('provider')}/{planner.get('model')}",
                     "results": "engine tools (through Guardian)",
                 },
+                "toolplan": _plan_card(summary),
                 "plan": report.plan,
+                "planned_by": summary["planned_by"],
+                "verified": report.verified,
                 "steps": summary["steps"],
+                "retried": summary["retried"],
                 "checks": summary["checks"],
                 "model_calls": summary["model_calls"],
             },
@@ -2875,6 +2880,15 @@ _BUSY_MARKERS = (
     "unavailable",
     "quota",
 )
+
+
+def _plan_card(summary: Mapping[str, Any]) -> dict[str, Any]:
+    """What the HUD's plan card shows for a stored toolplan message: the plan, who planned it,
+    each step's run (status, execution, timing, tool verification) and the checks."""
+    return {
+        k: summary.get(k)
+        for k in ("status", "planned_by", "plan", "steps", "retried", "checks", "verified")
+    }
 
 
 def _planner_busy(report: Any) -> Any:

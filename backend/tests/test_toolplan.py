@@ -514,6 +514,15 @@ def test_core_runs_a_model_plan_through_guardian(ctx: AppContext) -> None:
     assert sink.of("plan.proposed")[0]["planned_by"]["provider"] == "gemini"
     assert [e["state"] for e in sink.of("plan.step")] == ["run", "completed", "run", "completed"]
     assert "Roots: -3 and 3." in out.text and "Planned by gemini/" in out.text
+    # the HUD's plan card: each finished step reports its execution, timing and verification,
+    # and the checks arrive once with the verdict
+    done = [e for e in sink.of("plan.step") if e["state"] == "completed"]
+    assert all(e["execution_id"] and e["latency_s"] >= 0 for e in done)
+    (checked,) = sink.of("plan.checked")
+    assert checked["verified"] is True and len(checked["checks"]) == 2
+    msgs = ctx.core.conversations.list_messages(out.conversation_id)
+    meta = next(m for m in msgs if m.id == out.result_message_id).metadata
+    assert meta["verified"] is True and meta["planned_by"]["provider"] == "gemini"
     # every step went through the tool service and Guardian's audit
     actions = [r.action for r in ctx.guardian.audit.recent(50)]
     assert actions.count("core.engine.request") == 2

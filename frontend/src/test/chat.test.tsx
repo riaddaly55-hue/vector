@@ -5,6 +5,8 @@ import { ChatStore, type ChatState, type SocketLike } from "../chat/store";
 import type { ServerEvent, StoredMessage, TaskRecord, VerificationResult } from "../chat/types";
 import { caps, status, TOKEN } from "./fixtures";
 import { FakeWebSocket } from "./setup";
+import { PlanCard } from "../components/chat/PlanCard";
+import { I18nProvider } from "../i18n/I18n";
 
 // ---- a scriptable WebSocket and an in-memory REST backend -----------------------------
 
@@ -606,6 +608,100 @@ describe("HUD conversation", () => {
     await waitFor(() => expect(dialog.querySelector("[data-live]")).toBeNull());
     expect(within(dialog).getByText(/Engine result · selected by rules, no model/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/^Model answer/)).toBeNull();
+  });
+
+  it("shows a model-planned engine mission as a live plan card: steps, status, checks, planned by — and keeps it when stored", async () => {
+    const db = emptyDb();
+    backend(db);
+    renderApp();
+    const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
+    await waitFor(() => expect(input).toBeEnabled());
+    act(() => chatSock().ready());
+    fireEvent.change(input, { target: { value: "Mean of 2, 4 and 9, then verify it" } });
+    fireEvent.submit(input.closest("form")!);
+    const dialog = await screen.findByRole("dialog", { name: "Conversation" });
+    const id = String(chatSock().frames("chat.send")[0]!.request_id);
+    const ref = { request_id: id, task_id: `t-${id}`, conversation_id: "c12" };
+    const plan = {
+      summary: "Mean, then an independent check",
+      steps: [
+        { id: "s1", tool_id: "science.statistics", purpose: "mean of the data", role: "compute", arguments: {} },
+        { id: "s2", tool_id: "math.simplify", purpose: "(2+4+9)/3", role: "verify", arguments: {} },
+      ],
+    };
+    const by = { provider: "gemini", model: "gemini-3.5-flash-lite" };
+    act(() => {
+      chatSock().push({ type: "task.state", state: "received", ...ref });
+      chatSock().push({ type: "plan.drafting", planner: "model", ...ref } as ServerEvent);
+    });
+    await waitFor(() => expect(within(dialog).getByTestId("plan-status")).toHaveTextContent("drafting"));
+    act(() => {
+      chatSock().push({ type: "plan.proposed", plan, planned_by: by, ...ref } as unknown as ServerEvent);
+      chatSock().push({ type: "plan.step", step: "s1", tool_id: "science.statistics", state: "run", ...ref } as unknown as ServerEvent);
+    });
+    const card = within(dialog).getByTestId("plan-card");
+    expect(within(card).getByTestId("plan-by")).toHaveTextContent("Planned by gemini/gemini-3.5-flash-lite");
+    const steps = () => within(card).getAllByTestId("plan-step");
+    expect(steps().map((s) => s.dataset.state)).toEqual(["run", "pending"]);
+    expect(steps()[1]).toHaveTextContent("verification step");
+    act(() => {
+      chatSock().push({ type: "plan.step", step: "s1", tool_id: "science.statistics", state: "completed", execution_id: "x1", latency_s: 0.04, tool_verification: "passed", ...ref } as unknown as ServerEvent);
+      chatSock().push({ type: "plan.step", step: "s2", tool_id: "math.simplify", state: "completed", execution_id: "x2", latency_s: 0.02, tool_verification: "passed", ...ref } as unknown as ServerEvent);
+      chatSock().push({ type: "plan.checked", verified: true, plan, checks: [{ step: "s1", path: "result.descriptive.mean", op: "approx", passed: true, detail: "5 ≈ 5" }], ...ref } as unknown as ServerEvent);
+    });
+    expect(steps().map((s) => s.dataset.state)).toEqual(["completed", "completed"]);
+    expect(card.dataset.verified).toBe("true");
+    expect(within(card).getByTestId("plan-checks")).toHaveTextContent("s1.result.descriptive.mean approx");
+    const stored = {
+      status: "completed",
+      planned_by: by,
+      plan,
+      steps: [
+        { id: "s1", tool_id: "science.statistics", role: "compute", status: "completed", execution_id: "x1", latency_s: 0.04, tool_verification: "passed" },
+        { id: "s2", tool_id: "math.simplify", role: "verify", status: "completed", execution_id: "x2", latency_s: 0.02, tool_verification: "passed" },
+      ],
+      retried: [],
+      checks: [{ step: "s1", path: "result.descriptive.mean", op: "approx", passed: true, detail: "5 ≈ 5" }],
+      verified: true,
+    };
+    db.conversations = [conv("c12", "Mean of 2, 4 and 9", 2)];
+    db.messages.c12 = [
+      msg("c12", 1, "user", "Mean of 2, 4 and 9, then verify it", { request_id: id }),
+      msg("c12", 2, "assistant", "The mean is 5.", { request_id: id, kind: "toolplan.result", status: "completed", toolplan: stored }),
+    ];
+    const passed = verification as unknown as VerificationResult;
+    db.tasks.c12 = [task("c12", id, "completed", { result_message_id: "c12-m2", verification: passed })];
+    act(() => {
+      chatSock().push({ type: "task.state", state: "completed", ...ref });
+      chatSock().push({ type: "chat.complete", state: "completed", verification: passed, ...ref });
+    });
+    await waitFor(() => expect(dialog.querySelector("[data-live]")).toBeNull());
+    const kept = within(dialog).getByTestId("plan-card");
+    expect(kept.dataset.verified).toBe("true");
+    expect(within(kept).getAllByTestId("plan-step").map((s) => s.dataset.state)).toEqual(["completed", "completed"]);
+    expect(kept).toHaveTextContent("Plan finished — checks passed (verified)");
+  });
+
+  it("marks a plan step waiting for Guardian approval and says where to approve it", () => {
+    backend(emptyDb());
+    const store = makeStore();
+    store.setEnabled(true);
+    last().ready();
+    const sent = store.send("Look up papers on perovskite stability then count them");
+    const id = sent.ok ? sent.requestId : "";
+    const ref = { request_id: id, task_id: `t-${id}`, conversation_id: "c13" };
+    store.handle({ type: "plan.proposed", plan: { steps: [{ id: "s1", tool_id: "research.search", purpose: "search", role: "compute" }] }, planned_by: { provider: "gemini", model: "m" }, ...ref } as unknown as ServerEvent);
+    store.handle({ type: "plan.step", step: "s1", tool_id: "research.search", state: "awaiting_approval", execution_id: "ex-9", ...ref } as unknown as ServerEvent);
+    const p = store.getState().live[0]!.plan!;
+    expect(p.status).toBe("awaiting_approval");
+    expect(p.steps[0]).toMatchObject({ state: "awaiting_approval", executionId: "ex-9" });
+    render(
+      <I18nProvider initial="en">
+        <PlanCard plan={p} />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("plan-approval")).toHaveTextContent("Tasks panel");
+    expect(screen.getByTestId("plan-step")).toHaveTextContent("needs your approval");
   });
 
   it("follows a planning lifecycle and labels a stored model plan as validated and not executed", async () => {

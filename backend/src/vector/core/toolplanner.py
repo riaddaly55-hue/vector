@@ -351,7 +351,16 @@ class ToolPlanner:
             )
             report.steps.append(run)
             await notify(
-                {"type": "plan.step", "step": s.id, "tool_id": s.tool_id, "state": res.status}
+                {
+                    "type": "plan.step",
+                    "step": s.id,
+                    "tool_id": s.tool_id,
+                    "state": res.status,
+                    "execution_id": run.execution_id,
+                    "latency_s": run.latency_s,
+                    "tool_verification": run.tool_verification,
+                    "error": run.error,
+                }
             )
             if res.status == "failed" and not exec_repaired:
                 # one repair round for a tool error (invalid or infeasible arguments): the model
@@ -396,6 +405,14 @@ class ToolPlanner:
                     plan = fixed
                     report.plan = plan.model_dump(mode="json")
                     self._verify(report, plan, outputs)
+            await notify(
+                {
+                    "type": "plan.checked",
+                    "checks": report.checks,
+                    "verified": report.verified,
+                    "plan": report.plan,
+                }
+            )
         return report
 
     def _verify(self, report: PlanReport, plan: TP.ToolPlan, outputs: Mapping[str, Any]) -> None:
