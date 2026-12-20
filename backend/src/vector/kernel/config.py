@@ -53,7 +53,16 @@ SECRET_FIELDS = frozenset(
     }
 )
 
-PROFILES = ("edge-lite", "edge-offline", "hybrid", "cloud-full", "portable", "preview", "test")
+PROFILES = (
+    "edge-lite",
+    "edge-offline",
+    "hybrid",
+    "cloud-full",
+    "portable",
+    "preview",
+    "try",
+    "test",
+)
 DEFAULT_PROFILE = "edge-lite"
 DEFAULT_PORT = 8765
 

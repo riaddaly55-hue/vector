@@ -1,0 +1,25 @@
+# Owner try-it mode (e.g. your private GitHub Codespace): use VECTOR yourself.
+# - production mode: interactive API docs/OpenAPI disabled
+# - Guardian fully active; every private endpoint needs the session token
+# - the owner resolves Guardian approvals from the HUD (token-authenticated)
+# - chat, tools and research on; engine missions planned by Gemini's free tier
+#   (owner-authorized; free-tier data may be used by Google). The key comes only from the
+#   GEMINI_API_KEY environment variable (a Codespaces secret), never from this file.
+# - no local model: a codespace has no GPU and too little CPU/RAM for one, so when Gemini is
+#   unavailable the reply says so honestly instead of falling back
+environment: production
+admin_actions_enabled: true
+chat_enabled: true
+tools_enabled: true
+research_enabled: true
+voice_enabled: false  # no microphone pipeline in a codespace
+max_heavy_jobs: 1
+core_model_planning: true
+core_planning_providers: [gemini]
+router_free_tier_providers: [gemini]
+# conversation text counts as personal data; the owner allows it to reach Gemini's free tier.
+# Confidential requests still never leave the machine (and get the "no model" notice here).
+router_personal_providers: [gemini]
+scholarly_providers: [openalex, arxiv]
+ollama_enabled: false
+local_model_max_params_b: 0
