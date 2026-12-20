@@ -269,7 +269,7 @@ After execution:
 - the message is stored as `toolplan.result` with the per-call record (provider, model,
   latency, fallback, cost status).
 
-Events: `plan.drafting`, `plan.proposed`, `plan.step`, `plan.skipped`.
+Events: `plan.drafting`, `plan.proposed` (with `run_id`, `context`, `memory_inputs`), `plan.step` (with `agent`, execution, latency, tool verification), `plan.checked` (checks, verdict, `team`, `review`), `plan.skipped`.
 
 Routing:
 
@@ -287,6 +287,83 @@ Evidence:
   [`verification/core-model-planning.md`](verification/core-model-planning.md): 9/10 EN/AR
   missions in each of two runs and 3/4 held-out in each of two, under the final rules, with
   Gemini 3.5 Flash-Lite. No wrong answer was reported as verified.
+
+## Plan runs: pause for approval, resume, survive a restart (D2.2, D2.3)
+
+Every validated plan is a durable **plan run** (`core_plan_run`, migration 0024;
+`core/planruns.py`). It holds the objective, the status (`running`, `awaiting_approval`,
+`completed`, `failed`, `refused`, `interrupted`) and the report, including every completed
+step's output. It is saved after each step.
+
+- A step that Guardian holds (e.g. `home.command` on the thermostat, R4) pauses the run as
+  `awaiting_approval`, with the held execution id.
+- `POST /api/v1/core/plans/{id}/resume` continues it. While the approval is pending, nothing
+  runs. When it is approved, the held call runs through `run_approved` (Guardian checks the
+  single-use grant) and the plan continues from the next step. When it is denied, the run
+  ends `refused`. Steps that already have outputs are **never run again**. The result is
+  stored in the same conversation (`request_id` `<req>:resumed`).
+- `POST /api/v1/core/plans/by-execution/{execution_id}/resume` does the same from the Tasks
+  panel after the owner decides there.
+- On startup, runs still `running` are marked `interrupted`. Resume re-runs only steps
+  without an output.
+- `GET /api/v1/core/plans` and `GET /api/v1/core/plans/{id}` list and read runs. Each resume
+  is audited as `core.plan.resume`.
+- HUD:
+  - the plan card has **Approve & continue**, **Deny** and **Resume**, and shows the exact
+    arguments being approved;
+  - the Missions workspace lists "Plans from chat".
+- The planner sees the registered device ids. A guessed id is a validation error that names
+  the valid ones.
+
+## Project memory as planning context (D2.4)
+
+- A plan whose checks all passed is saved as an episodic **system record** (memory rule
+  `plan_result`, kind `task_outcome`, with `plan_run` in provenance). Unverified, failed or
+  refused plans are not saved.
+- Before planning, up to 5 relevant active memories go into the planner's message under
+  `CONTEXT FROM PROJECT MEMORY (background only, NOT evidence)`. The prompt forbids skipping
+  a computation or putting a context value into the answer, so every answer value still
+  comes from a tool step of this plan.
+- These memories are withheld (and logged as withheld): short-term items, items with an
+  unresolved conflict, and items more private than the request.
+- Every retrieval is a memory access row of the task.
+- A step argument whose number is not in the mission but is in a remembered item is listed as
+  `memory_inputs` and tagged "input from memory" on the card.
+- HUD:
+  - the plan card lists the context used, with **Forget** on each item, and the saved
+    result, also with **Forget**;
+  - the Missions workspace lists "Remembered results" with **Forget**;
+  - Forget is `DELETE /api/v1/memory/{id}`: content is redacted and the deletion audited.
+
+## Team plans: specialist agents and the Verification agent (D2.5)
+
+- Plan steps carry an `agent`. The planner, acting as Coordinator, assigns the specialist
+  allowed to run each tool by its agent definition (`mathematics`, `scientific`,
+  `data_analysis`, `research`).
+- The assignment is validated against the registry (`api/app.py planner_agents`). An
+  unassigned step gets the family default. A tool no agent may run (CAD, home, structural)
+  has no agent and runs for the owner.
+- Each step is proposed to Guardian as `agent:<id>`, so it is decided with the agent's own
+  autonomy (L1).
+  - Maths and science tools are R0 and run.
+  - A research agent's scholarly search (R2) asks the owner, and the run pauses and resumes
+    as above.
+- A plan with at least 2 specialists gets a **Verification agent review**: one model call
+  that sees the mission, each agent's tool results and the checks, and returns `accepted`,
+  `needs_review` or `rejected`.
+  - A rejection withdraws "verified"; it can never grant it.
+  - The call is made on the owner's request, through Guardian like every model call. The
+    agent is given no model autonomy.
+  - The planner's model stays "planned by".
+- HUD: an agent badge on each step, a "Team" line (agents and their steps) and the review
+  verdict and note. The reply text names each step's agent and the review.
+
+Routing note (live, Gemini free tier):
+
+- a rate limit on one model cools that model down for 20 s, not the 120 s failure TTL;
+- the planner retries its draft once after that window;
+- daily quotas (flash-lite 500, flash-preview 20 requests a day) still end live work for the
+  day. The reply then says the planning model is busy and nothing runs.
 
 ## Limitations
 

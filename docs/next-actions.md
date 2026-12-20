@@ -5,46 +5,34 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
-## Last session (2026-12-20, owner try-it mode in Codespaces, before Directive #2)
+## Last session (2026-12-20/21, SUPERVISOR DIRECTIVE #2 — missions with memory, agents and a visible plan)
 
-Directive #1 passed review. Merged `claude/supervisor-tooling` (CLAUDE.md, hooks, subagents,
-skills, scanner for the `AQ.` key format). Owner decision: keep the current Gemini key (no rotation).
-
-| Commit | What | Verified by |
+| Commit | What | Live try e2e |
 |---|---|---|
-| `cfc5461` | Merge of `claude/supervisor-tooling` | CI |
-| `5881f74` | `try` profile, `scripts/try.sh`, Codespaces default (`postAttachCommand`, `GEMINI_API_KEY` secret), HUD link banner | `test_config.py`; simulated codespace run |
-| `d3d77db`, `582c214` | Tasks panel: **Approve** runs the held tool call once and keeps an outcome line; HUD e2e driver `scripts/e2e/try_e2e.cjs` | vitest 225/225; live run |
-| `a2e6fc8` + this commit | An answer whose value does not resolve (`[n/a]`) is not verified; `docs/preview.md` (try-it mode, Try these EN/AR); verification record | `test_toolplan.py` 36/36; full suite 1568 passed, 6 skipped |
+| `495dede`…`5ff5c7e` | D2.1 visible plan card; per-model 429 cool-down; path relocate | PASS 26/27 (missions 9/10) |
+| `69a4e99` (pushed) | D2.2/D2.3 pause for approval → **Approve & continue** / Deny / Resume; durable plan runs (migration 0024); "Plans from chat" | PASS 27/28 (missions 10/11; pause-resume failed once: planner guessed a device id) |
+| `a2cc28f` | D2.4 verified results → memory (`plan_result`); memory as labelled CONTEXT (never evidence); Forget in card and Missions workspace; device ids given to the planner | run failed: en-math answer omitted the roots (prompt fixed in `1ea0eec`), then daily quota |
+| `1ea0eec` | D2.5 team plans (agent per step, Guardian as that agent, Verification agent review); 20 s model cool-down + one draft retry; dedup memory access log | **pending**: both Gemini free-tier daily quotas exhausted (flash-lite 500/day, flash-preview 20/day; probe 23:40 UTC) |
 
-Live HUD runs in a simulated fresh codespace with real Gemini: 11/15, 14/15, 14/15 checks; missions
-26/30 over three runs; the HUD approval unlocked the simulated door in both runs after the fix.
-Key value found 0 times in logs and data. Details:
-[`verification/core-model-planning.md#try-it-mode`](verification/core-model-planning.md#try-it-mode).
+`a2cc28f` and `1ea0eec` are committed locally and are **not pushed** until the try e2e passes
+(standing rule). Unit and HUD tests pass: backend partial suites 401 passed, 1 skipped; vitest
+230/230; mypy and lint-imports clean.
 
 ## Exact next actions (in order)
 
-1. Core planning depth (this milestone passed; still Core, no new engines):
-   - approval pause/resume inside a tool plan (today a step awaiting approval ends the plan
-     `blocked`);
-   - turn a validated tool plan into a durable mission, so long plans survive restarts;
-   - show the plan, its steps, checks and "planned by" in the chat UI (today it is text plus
-     events);
-   - a larger held-out mission set (≥ 30, written by someone other than the prompt tuner),
-     including missions that need approval and missions that must be refused;
-   - local fallback for planning: works live (routing, reporting) and 1 of 2 missions was verified
-     with `core_planning_thinking=false`, but takes about 5 minutes per mission and writes weak
-     checks. Next: a smaller catalogue prompt (only tools relevant to the request) to cut the
-     ~5k-token prompt, and declare the local model with ≥ 4k output in its catalogue entry;
-   - the remaining Gemini failure modes: wrong expected values in checks (ar-sim, twice),
-     argument errors left after 2 repair rounds (ho-en-ode), and check values that point at a
-     list index where the output is keyed by name (en-sim, 2 of 3 try-it runs); give the planner
-     the output shape of each tool so such paths are right the first time;
-   - feedback from the owner's own try-it sessions (`docs/preview.md#try-these`).
+1. Directive #2 completion:
+   - after the Gemini quota reset (08:00 UTC): `run_try.sh HEAD`, then the try e2e with
+     `resume,memory,team`, then the full run. Push `a2cc28f`/`1ea0eec` only when it passes;
+   - live restart durability: create a paused run, restart with `keepdata`, then Approve &
+     continue;
+   - acceptance: ≥ 30 held-out live missions (≥ 8 multi-engine with ≥ 3 steps, ≥ 4
+     pause/resume, ≥ 4 must-refuse, ≥ 4 memory, ≥ 3 multi-agent), ≥ 80 %, 0 wrong answers
+     reported as verified. This needs about 2 model calls per mission, so it fits one day's
+     flash-lite quota only if nothing else runs that day;
+   - independent-reviewer subagent; vector-handoff report.
 2. Breadth items still missing from the Integrated Preview:
    - runtime: hybrid/cloud mode switching (only the local profile is real);
    - voice: an end-to-end spoken loop verified with real audio through the Core;
-   - multi-agent: a vertical slice the user can start from the preview (today it only lists agents);
    - Core recognisers for smart-home commands (needs a device lookup) and simulations.
 3. `core.context.graph`: Core reads related works, concepts and linked researches of the current
    project from the knowledge graph as context (never as evidence).

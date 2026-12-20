@@ -62,6 +62,24 @@ All of these ran live through the HUD in a simulated codespace with the real Gem
 A plain question ("In two sentences, what is the difference between stress and strain?") gets a
 direct model answer.
 
+#### New in Directive #2 (plans you can approve, resume, remember and split across agents)
+
+| # | Message or click | What you should see |
+|---|---|---|
+| 11 | `Simplify 20 + 1, then set the living room thermostat to 21 and then check its status` | A plan card that stops at the thermostat step ("needs your approval") and shows the exact command. Click **Approve & continue**: the plan resumes from that step (s1 is not run again) and ends verified. **Deny** ends it as refused. |
+| 12 | Missions workspace → **Plans from chat** | Every plan from chat with its status and progress (e.g. `completed · 3/3`). Click one to open its card. A plan cut off by a restart shows **Resume**. |
+| 13 | `Solve x^2 - 9 = 0 for x and verify both roots by substitution`, then `Multiply the positive root of x^2 - 9 = 0 that we found earlier by 7` | The first card says "Verified result saved to memory". The second card lists "Context from project memory (not evidence…)" with that result, and the answer 21 still comes from a tool step. |
+| 14 | **Forget** on a context item, or Missions workspace → **Remembered results** → **Forget** | The memory is deleted and is no longer offered to the planner. |
+| 15 | `Convert 72 km/h to m/s, then compute the distance in metres covered in 3 seconds at that speed` | A team plan: s1 has the **Scientific agent** badge and s2 the **Mathematics agent** badge, with a "Team" line. The Verification agent's verdict appears under the checks. Expect 20 m/s and 60 m. |
+
+Live status (honest): rows 11–12 passed the live try e2e on 69a4e99 in the second run. The
+first run failed because the planner guessed the thermostat id; that is fixed, since the
+planner now sees the registered device ids. Rows 13–15 are covered by unit and HUD tests. Their
+live e2e is **pending**: the Gemini free-tier daily quotas (flash-lite 500 requests a day,
+flash-preview 20) ran out during development on 2026-12-20.
+
+
+
 What to expect honestly:
 - A mission can end **NOT verified** (or "INCOMPLETE"). That is the verifier working: the model's
   plan pointed a check at the wrong part of a result, so V.E.C.T.O.R. refuses to claim the answer.
