@@ -1,7 +1,11 @@
 # Core Intelligence Engine v0
 
-Day 5 milestone ([ADR-0018](adr/0018-core-engine-v0.md)). Status: **tested offline with mock
-providers only.** No real model has answered through this pipeline yet.
+Day 5 milestone ([ADR-0018](adr/0018-core-engine-v0.md)). Status: unit-tested with mock
+providers. Live runs:
+- a local model answering through the chat path
+  ([core-chat-local-model](verification/core-chat-local-model.md));
+- hosted-model (Gemini free tier) tool planning
+  ([core-model-planning](verification/core-model-planning.md)).
 
 ## Architecture
 
@@ -233,10 +237,62 @@ real tool service (roots 2 and 3, `symbolically_verified`; `3*x^2` in Arabic), t
 an unlock held for approval and an ambiguous "the light", plus the awaiting-approval and
 failure paths.
 
+## Model planning (`core.toolplan`, owner-authorized hosted model)
+
+When `core_model_planning` is on (with tools enabled), the Core can ask a model for a structured
+plan. The rule-based recognisers above stay the fast path and the fallback:
+
+- a **multi-step** tool request (`… then …`, `and verify`, `ثم`, `وتحقق`) goes to the planner
+  first;
+- any other tool-looking request goes to the planner only if no rule matched;
+- if the planner finds no tool work, or no model is available, the request falls through to
+  the ordinary chat.
+
+The plan schema is `core.toolplan.v1`:
+
+- at most 8 steps, each with an allowlisted tool, arguments, `depends_on` and a role
+  (compute/verify);
+- `$ref` links to earlier steps' outputs;
+- checks (`equals`, `approx`, `between`, …) with a stated reason, plus an answer template.
+
+Every plan is validated against the live tool registry and each tool's input model before
+anything runs. Invented tools and bad arguments go back to the model for at most 2 repair
+rounds; an invalid plan is never executed. Steps run through the tool service, so Guardian
+decides and audits each one. A step awaiting approval ends the task `blocked`.
+
+After execution:
+
+- plan checks run against the real outputs, together with each tool's own verification status
+  and a read-back. Once outputs have been seen, a repair may only re-point check paths, never
+  change what a check expects;
+- the reply names the model that planned it;
+- the message is stored as `toolplan.result` with the per-call record (provider, model,
+  latency, fallback, cost status).
+
+Events: `plan.drafting`, `plan.proposed`, `plan.step`, `plan.skipped`.
+
+Routing:
+
+- planning prefers the providers in `core_planning_providers` (owner setting: `gemini`) and
+  falls back to the local model when that provider is offline or out of quota;
+- each external call is audited by Guardian as `model.invoke_external`;
+- the per-call timeout is `core_planning_timeout_s`.
+
+Evidence:
+
+- `tests/test_toolplan.py`: 34 tests with mocked models, including the real sympy tools
+  through the tool service;
+- `tests/test_gemini.py`: router paths, quota and offline fallback;
+- live acceptance in
+  [`verification/core-model-planning.md`](verification/core-model-planning.md): 9/10 EN/AR
+  missions in each of two runs and 3/4 held-out in each of two, under the final rules, with
+  Gemini 3.5 Flash-Lite. No wrong answer was reported as verified.
+
 ## Limitations
 
-- No real model has been called; all tests use mock providers (in-process and a mock Ollama
-  HTTP server).
+- Unit tests use mock providers. Live model evidence is recorded separately
+  ([core-chat-local-model](verification/core-chat-local-model.md),
+  [core-model-planning](verification/core-model-planning.md)).
 - Understanding is rules-based and not evaluated on a labelled corpus.
 - The Core executes engine operations only through the tool service (above); no semantic (embedding) retrieval; memory (Day 9) is described in
   [memory.md](memory.md). The Reasoning Engine (Day 7) is described

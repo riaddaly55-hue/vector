@@ -22,14 +22,14 @@ motion, final interface refinement). *Full vision* includes them.
 
 | Scope | Reqs | Implementation | Integration | Verification | Production readiness | Coverage M≥1 | Coverage M≥2 | Coverage M≥3 |
 |---|---|---|---|---|---|---|---|---|
-| In scope | 228 | 51.1% | 52.6% | 46.6% | 11.3% | 92.3% | 77.8% | 34.3% |
-| Full vision | 233 | 51.0% | 52.6% | 46.5% | 11.3% | 92.3% | 77.7% | 33.9% |
+| In scope | 228 | 51.3% | 52.6% | 46.9% | 11.4% | 92.3% | 77.8% | 34.9% |
+| Full vision | 233 | 51.1% | 52.6% | 46.8% | 11.4% | 92.3% | 77.7% | 34.5% |
 
 ## By workstream (in scope)
 
 | Workstream | Reqs | Implementation | Integration | Verification | Readiness | Coverage M≥2 |
 |---|---|---|---|---|---|---|
-| A. Unified intelligence and routing | 41 | 55.3% | 65.7% | 53.0% | 7.1% | 91.9% |
+| A. Unified intelligence and routing | 41 | 56.1% | 65.7% | 54.5% | 7.9% | 91.9% |
 | B. Memory, knowledge and agents | 22 | 54.0% | 58.6% | 52.4% | 7.3% | 88.2% |
 | C. Research, scientific computing and discovery | 33 | 58.3% | 52.6% | 50.4% | 6.3% | 92.2% |
 | D. Engineering, reality and simulation | 40 | 41.4% | 38.2% | 37.2% | 5.8% | 60.9% |
@@ -43,8 +43,8 @@ motion, final interface refinement). *Full vision* includes them.
 |---|---|---|
 | M0 | 26 | 62 |
 | M1 | 40 | 117 |
-| M2 | 98 | 352 |
-| M3 | 69 | 272 |
+| M2 | 97 | 347 |
+| M3 | 70 | 277 |
 | M4 | 0 | 0 |
 
 ## Dependency waves
@@ -65,7 +65,7 @@ parallel once the earlier waves are ready.
 Longest chain of dependent groups, weighted by the effort still needed to bring every
 non-deferred requirement in the group to M3 (Σ w·max(0, 3−M)).
 
-`core.understand` → `core.reason` → `core.plan` → `core.exec` → `core.verify` → `missions.engine` → `evolution.engine`  (total 123)
+`core.understand` → `core.reason` → `core.plan` → `core.exec` → `core.verify` → `missions.engine` → `evolution.engine`  (total 118)
 
 ## Groups ranked by leverage
 
@@ -87,9 +87,9 @@ every direct dependency has a weighted mean maturity of at least M2.
 | `cad.geometry` | D | 6 | 2.14 | 19 | 5 | yes | 0 |
 | `vision.scene` | E | 6 | 1.76 | 21 | 4 | yes | 0 |
 | `core.plan` | A | 4 | 2.56 | 7 | 4 | no | 3 |
-| `core.exec` | A | 5 | 2.22 | 18 | 3 | yes | 5 |
 | `memory.semantic` | B | 3 | 1.69 | 17 | 3 | no | 1 |
 | `tools.web` | F | 5 | 1.93 | 15 | 3 | yes | 0 |
+| `core.exec` | A | 5 | 2.43 | 13 | 3 | yes | 5 |
 | `sim.core` | D | 2 | 1.62 | 11 | 3 | yes | 1 |
 | `agents.net` | B | 7 | 2.38 | 18 | 2 | yes | 2 |
 | `core.verify` | A | 4 | 1.88 | 18 | 2 | yes | 1 |
@@ -133,20 +133,20 @@ every direct dependency has a weighted mean maturity of at least M2.
 |---|---|---|---|
 | `agents.net.roster` | Research, scientific, mathematics, engineering, programming, data, planning, verification, coordinator agents | M2 | Deterministic rule behaviours; no real model has run an agent |
 | `core.context.memory` | Long-term and project memory retrieval into context | M2 | Lexical plus optional local semantic retrieval (ADR-0029); small evaluation set; no knowledge-graph context |
-| `core.exec.multistep` | Multi-step task execution | M2 | Two templates (gear train, concept investigation); no general objective-to-mission compiler |
-| `core.exec.tools` | Authorized tool execution from a plan | M2 | Missions bind tools to steps from two deterministic templates; free-form plans from the planning engine are not compiled into missions |
-| `core.verify.completion` | Completion assessment against criteria, with evidence | M2 | Per-template acceptance checks and cross-checks decide completion; no criteria derived from free-form plans; consistency, not physical validation |
+| `core.exec.multistep` | Multi-step task execution | M2 | Core runs model-planned multi-step tool plans with references between steps (live: simulation + units, symbolic + numerical, statistics + dataset); missions use two templates; no long-running or resumable tool plans |
+| `core.verify.completion` | Completion assessment against criteria, with evidence | M2 | Tool plans carry their own checks (approx tolerance capped at 5%) and must pass them plus each tool's verification to complete; missions use per-template checks; consistency, not physical validation |
 | `memory.semantic.vectors` | Semantic indexing and vector retrieval (pgvector/Qdrant abstraction) | M2 | Local multilingual embeddings + SQLite vector index wired into retrieval and model context; measured on a small 32-query set only (Arabic-to-English recall weak); no pgvector or Qdrant adapter; exact scan, no approximate index |
 | `memory.store.crossengine` | Memory shared across engines | M2 | Verified mission outcomes (Reality Engine and scientific results together) are kept with mission provenance and offered to later runs of the same mission; engines outside missions still do not recall each other's findings |
 | `missions.engine.decompose` | Mission engine: complex objective to tasks, agents and engines | M2 | Deterministic templates only; no model-driven decomposition or general planning-to-mission binding |
 | `missions.engine.validate` | Mission validation and consolidated deliverable | M2 | Verification report and Markdown deliverable per mission; no memory write-back and no cross-mission synthesis |
 | `product.proof.realmodel` | Real-model verification of the unified flow (not mocks) | M2 | A local 4B model has run the Planning agent (valid plans in runs 10 and 12, run 12 executed end to end but not reproducible; runs 15-18 failed) and the Coordinator (grounded consolidation of two real missions) through the Router under Guardian, in the browser; Core chat answered live through the same model (docs/verification/core-chat-local-model.md; a fixed 8-question EN/AR set passes 7/8 keyword checks, but reading the answers found Arabic fabrications and errors; content correctness is not checked by Core); the other agents, research and engine model paths are still verified with mocks only |
 | `router.local.models` | Lightweight local models through the router | M2 | A local 4B model (llama.cpp, OpenAI-compatible) runs through the Router under Guardian on the development container: 3-9 tok/s on CPU, minutes per structured call; it did not produce valid mission plans; no installer, no GPU or target-hardware measurement |
-| `router.models.providers` | Multiple providers (Anthropic, Ollama, OpenAI-compatible) | M2 | Live: a local 4B model (OpenAI-compatible, llama.cpp) answered English and Arabic through Core chat with all integrity checks passing; per-model hidden-reasoning switch (thinking_switch) verified live, 6.7x faster median chat answers on CPU; Anthropic and Ollama adapters verified against recorded HTTP fixtures only; no hosted provider authorized |
+| `router.models.providers` | Multiple providers (Anthropic, Ollama, OpenAI-compatible) | M2 | Live: a local 4B model (OpenAI-compatible, llama.cpp) answered EN and AR through Core chat; Gemini (free tier, owner-authorized) made about 200 live Core planning calls with quota/429 handling and fallback to local; Anthropic and Ollama adapters verified against recorded HTTP fixtures only; no paid provider authorized |
 | `sim.core.framework` | Modular solver registry exposing assumptions, units, conditions, method, version, validation, limits | M2 | Two solver families with different contracts |
 | `voice.io.conversation` | Voice conversations through the same Core | M2 | Core answered by a mock model in tests |
 | `agents.net.tools` | Agents invoke tools and engines under Guardian | M3 | Five specialist agents run Reality Engine, scientific and research tools as mission step owners within their privilege lists, each call decided by Guardian; Coordinator agent runs outside missions still only propose |
 | `core.exec.approval` | Human approval checkpoints during execution | M3 | Pending approvals pause a mission and resume it, survive a gateway restart (expiry and reload audited) and lapse as expired, never as a refusal; a mission waiting for the owner still waits after a restart and continues on the owner's decision; a model call's approval prompt does not survive a restart; no mission-scoped approval (owner decision) |
+| `core.exec.tools` | Authorized tool execution from a plan | M3 | Model-planned tool steps run through the tool service and Guardian from the Core chat (live 9/10 twice); missions still bind tools from two templates; no approval pause/resume inside a tool plan (it ends blocked) |
 | `guardian.policy.agents` | Agent permissions; no agent privilege escalation | M3 | Agents never execute today, so escalation is untested under execution |
 | `research.flow.epistemic` | Distinguish facts, findings, math results, inferences, hypotheses, speculation, unverified claims | M3 | Labels differ between engines; no shared epistemic type |
 | `scicomp.ops.verify` | Independent verification of important results (not LLM arithmetic) | M3 | Core does not route model calculations through it |

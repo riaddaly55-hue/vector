@@ -1,0 +1,245 @@
+# Core model planning with a hosted model (Gemini free tier)
+
+Owner directive: use the free Gemini API for Core planning. The owner accepts that free-tier data
+may be used by Google. This page records the live acceptance evidence. Every number comes from
+real calls to the Gemini API and real tool runs through the tool service and Guardian. Nothing is
+mocked. The raw per-mission records (plan, model replies, tool outputs, checks, events) were kept
+in the session scratchpad. They are not committed because they contain model output, not test data.
+
+Harness: [`scripts/eval/core_planning_eval.py`](../../scripts/eval/core_planning_eval.py). It runs
+each mission through the real Core chat path (`core.handle`) with the settings in `backend/.env`.
+Each mission has a truth check that is computed independently of VECTOR (for example the
+analytical deflection PL³/3EI). A mission counts as an **end-to-end success** only if all of
+these hold:
+
+- a plan was produced;
+- the plan passed validation against the tool registry;
+- every step was executed;
+- the plan's own checks passed;
+- the answer matches the independent truth.
+
+## How it works (summary)
+
+`vector.core.toolplan` (pure) and `vector.core.toolplanner` (I/O), wired into the orchestrator:
+
+1. **Gate.** The rule-based recognisers stay the fast path. The model planner is asked only when
+   all of these hold:
+   - the message looks like a tool task (EN/AR words);
+   - it is multi-step (`then`, `and verify`, `ثم`, `وتحقق`), or no rule matched it;
+   - `core_model_planning` is on.
+2. **Plan.**
+   - The Router sends the planning call (`general`, prefer_fast, preferred provider `gemini`,
+     cross-provider fallback allowed) in JSON mode at temperature 0.
+   - The prompt carries the allowlisted tool catalogue: 23 tools, each with a compact input
+     signature and description.
+   - The reply must be the `core.toolplan.v1` schema: steps, tools, `depends_on`, `$ref`
+     links, checks and an answer template.
+3. **Validate.**
+   - Every tool must be on the allowlist and in the live registry. Invented tools are refused.
+   - Arguments are validated against each tool's input model.
+   - References must point to earlier steps that are named in `depends_on`.
+   - At least one check must compare a value.
+   - A step path written as plain text where a `$ref` is meant is an error.
+   - Validation errors go back to the model for up to 2 repair rounds. An invalid plan is
+     never executed.
+4. **Execute.**
+   - Each step goes through the tool service, so Guardian decides and audits it exactly as
+     for a direct tool call. A step that needs approval stops the plan as `blocked`.
+   - References are resolved from real outputs, and the resolved arguments are validated again.
+   - Three bounded repairs exist, one each:
+     - an unresolved reference;
+     - a failed tool call (completed steps are kept and not re-run);
+     - check paths that do not exist in the real outputs, or that stop at a whole object. Only
+       paths and the answer template may change: what a check expects is fixed before its
+       output is seen.
+5. **Verify and report.**
+   - Plan checks run against real outputs. Approx tolerances are capped at 5%.
+   - Each tool's own verification status is a check too.
+   - The reply ends with "Planned by provider/model · N steps · verified".
+   - The message is stored as `toolplan.result` with the model calls (provider, model,
+     latency, fallback, cost status).
+
+Model routing: `gemini-3.5-flash-lite` (fast, ~1–3 s per call) is preferred. When Gemini is
+offline or its quota is exhausted, the Router falls back to the local model; the fallback is
+reported per call. Every external call is audited by Guardian as `model.invoke_external` (R2).
+Gemini calls cost 0 and are labelled `owner_free_tier`.
+
+## Results
+
+### The check-fitting finding (why the headline numbers are from runs 7–8)
+
+Runs 1–6 let a repair round rewrite checks after seeing the real outputs, as long as the steps
+were unchanged. The live local-fallback run then showed the danger. A 4B model's verify step was
+wrong: it tested whether x³−6x²+11x−6 equals 0 *identically*. The repair rewrote the check to
+*expect* "disproven by a counterexample", and the mission reported "verified". Re-reading the
+saved Gemini replies showed a milder form of the same thing in run 6. In 2 of 10 missions the
+repair changed an expectation after seeing outputs:
+
+- en-multi: `exists` became `approx` against another step;
+- ar-dataset: `approx 1.0` became `approx 0.997812`, the observed value.
+
+In both cases the answers were right by the independent truth check, but "verified" was partly
+fitted.
+
+The fix (commit `a2bc559`):
+
+- once outputs have been seen, a repair may only re-point **paths**;
+- a check's step, op, value, bounds and tolerance stay as planned;
+- a runtime repair may not add, drop or re-target checks on completed steps.
+
+Runs 1–6 are kept below for the record. **The acceptance numbers are runs 7–8**, which use the
+strict rule.
+
+| Run | Code | Missions | End-to-end success | Failures and causes |
+|---|---|---|---|---|
+| 1 | e64ec81 before fixes | 10 | 7/10 | en-cad, ar-multi: `cad_plate` refused (hole_count is per row; the signature did not say so; no repair yet). ar-dataset: the check pointed at an object |
+| 2 | + descriptions in signatures, exec repair | 10 | 9/10 | en-sim: the verify step mixed GPa and Pa; verification failed correctly |
+| 3 | + units rule in the prompt | 10 | 10/10 | — |
+| 4 | same as 3 | 10 | 9/10 | ar-sim: the model's expected range was wrong; both tools computed the true 0.0127 m; the check failed correctly |
+| held-out 1 | same as 3 | 4 | 3/4 | ho-en-matrix: resolved arguments did not match `science.numerical`'s schema, and there was no repair for that |
+| 5 | + resolved-argument validation | 10 | 9/10 | ar-dataset: check repair rejected (it changed steps) |
+| held-out 2 | same as 5 | 4 | 4/4 | — |
+| 6 | 62c53b8 (fitting still possible) | 10 | 10/10 | 2 passes relied on fitted checks (see above) |
+| **7** | **strict check repair** | 10 | **9/10** | ar-multi: the repair tried to change what a check expects; refused, so verification failed |
+| held-out 3 | same as 7 | 4 | 3/4 | ho-en-matrix: `result equals 10` against a whole object (not seen as a path error yet) |
+| **8** | **a2bc559 (final)** | 10 | **9/10** | ar-sim: expected 0.00317 m (4× off); tools computed the true 0.0127 m; verification failed correctly |
+| **held-out 4** | **a2bc559 (final)** | 4 | **3/4** | ho-en-ode: plan still invalid after 2 repair rounds (argument schemas); nothing executed |
+
+Target ≥ 8/10: met. On the final rules, runs 7 and 8 scored 9/10 each, and held-out runs 3 and 4
+scored 3/4 each. Overall that is 24/28 (86%). Every planning call went to `gemini-3.5-flash-lite`,
+and none fell back during these runs.
+
+**No wrong answer was reported as verified in runs 7–8.** Every failure was either a refusal
+before execution (invalid plan) or a verification failure. In those failures the tool results
+were right and the model's expectation was wrong.
+
+### Run 8 per mission (final code a2bc559)
+
+Plan latency is the time of all model calls for the mission (draft and repairs). Wall time
+includes tool execution. Run 8 shared the 4-core machine with the local model run below, so its
+latencies are higher than in runs 5–7 (median plan time 3.2 s in run 7, 6.3 s here).
+
+| Mission | Lang | Area | Tools (engines) | Valid (repairs) | Executed | Verified | Truth | Plan s / wall s | Model calls |
+|---|---|---|---|---|---|---|---|---|---|
+| en-math | en | math | math.solve → 3× math.substitute | yes (1) | yes | yes | yes | 6.62 / 8.80 | 2 |
+| en-sim | en | simulation | science.simulate_structural → science.quantity | yes (1) | yes | yes | yes | 11.17 / 12.25 | 2 |
+| en-cad | en | CAD | geometry.cad_plate | yes (0) | yes | yes | yes | 2.84 / 5.36 | 2 |
+| en-research | en | research | web.search_scholarly | yes (0) | yes | yes | yes | 2.41 / 2.55 | 1 |
+| en-multi | en | multi-step | science.simulate_thermal → science.quantity | yes (1) | yes | yes | yes | 6.26 / 9.79 | 3 |
+| ar-math | ar | math | math.integrate → science.numerical | yes (0) | yes | yes | yes | 2.47 / 3.85 | 1 |
+| ar-dataset | ar | dataset | science.statistics | yes (0) | yes | yes | yes | 3.42 / 7.32 | 2 |
+| ar-sim | ar | simulation | science.simulate_structural → math.substitute | yes (1) | yes | **no** | (yes) | 8.33 / 9.14 | 2 |
+| ar-research | ar | research | web.search_scholarly | yes (0) | yes | yes | yes | 2.83 / 2.96 | 1 |
+| ar-multi | ar | multi-step | geometry.cad_plate | yes (1) | yes | yes | yes | 6.60 / 9.77 | 3 |
+
+"(yes)" for ar-sim: the reply contains the true value, but the mission is counted as a failure
+because its own verification failed.
+
+Held-out set (written after the prompt was tuned and never used for tuning), final code:
+
+| Mission | Lang | Tools | Valid (repairs) | Verified | Truth | Plan s / wall s |
+|---|---|---|---|---|---|---|
+| ho-en-matrix (det 10, eigenvalues 2 and 5) | en | math.matrix → math.matrix → science.numerical | yes (1) | yes | yes | 5.82 / 14.69 |
+| ho-en-ode (y(4) = 10e⁻²) | en | — (refused before execution) | no (2) | no | no | 6.04 / 6.05 |
+| ho-ar-units (72 km/h = 20 m/s) | ar | science.unit_convert → science.numerical | yes (1) | yes | yes | 4.09 / 5.23 |
+| ho-ar-stats (mean 12.0667) | ar | science.statistics → science.numerical | yes (1) | yes | yes | 6.31 / 9.99 |
+
+### Notes on the results
+
+- **Multi-engine missions.** These combine two engines:
+  - en-sim and ar-sim: simulation + units or symbolic check;
+  - en-multi: thermal simulation + units;
+  - ar-math: symbolic + numerical;
+  - ho-en-matrix: matrix algebra + numerical.
+
+  ar-multi ("design a plate, then compute its mass") collapses to one `geometry.cad_plate` step.
+  That tool accepts a density and returns the mass itself (0.130786 kg from the mesh against
+  0.130759 kg analytical). The answer is right, but that mission does not exercise a second
+  engine.
+- **Remaining failure modes:**
+  - the model's own expected value is wrong while the tools are right (runs 4 and 8, ar-sim:
+    the same mission and the same physics slip);
+  - argument-schema errors that 2 repair rounds do not fix (ho-en-ode).
+- **Tuning caveat.** The prompt and repair logic were changed between runs after looking at
+  failures on the 10 main missions. The held-out set exists for that reason. It found two
+  generic gaps:
+  - resolved-argument validation;
+  - checks on whole objects.
+
+  Both were fixed generically, not per mission.
+- **Determinism.** Temperature 0 does not make Gemini deterministic: identical code gave
+  different plans (runs 3 and 4).
+- **Free-tier limits.** No 429 or quota response came back in about 200 live planning calls. The
+  429 and daily-quota paths are covered by mocked-model unit tests (`test_gemini.py`).
+
+## Comparison with local-model planning (runs 15–18, Qwen3-4B)
+
+| | Local Qwen3-4B (runs 5–18, [master-wave1-dynamic](master-wave1-dynamic.md)) | Gemini 3.5 Flash-Lite (this page) |
+|---|---|---|
+| End-to-end successes | 1 (run 12, not reproducible) of 14 runs; with the new generic planner, 1/2 as a fallback (attempt C below, 5 min per mission) | 9/10 twice and 3/4 twice under the final rules (24/28) |
+| Valid plans | runs 10 and 12 only | every mission, after ≤ 2 repair rounds |
+| Typical failure | cross-step name consistency; repairs returned the same plan | a wrong expected value in a check (caught), or argument errors left after 2 repairs (refused) |
+| Plan latency | minutes per plan (CPU) | 1–4 s per call |
+| Scaffolding needed | deterministic capability matching, binder, named cross-checks | generic plan schema with `$ref`; no per-tool binder |
+
+The planner contract is the same in both cases: validate against the registry, execute through
+the tool service and Guardian, verify against real outputs. Only the planning model changed. The
+Gemini planner also uses a much more general plan format (any allowlisted tool, references
+between steps, free checks), which the 4B model could not handle.
+
+## Live fallback to the local model
+
+Setup:
+
+- Gemini was pointed at a dead local port (offline);
+- the local Qwen3-4B (Q4_K_M) was served by llama.cpp on the same 4-core CPU, declared with a
+  32k context and 8k output;
+- harness and Core path were the same as above.
+
+The Router chose the local model automatically. Every call is reported with
+`provider openai_compat`, `model qwen3-4b`, `fallback: true`, `cost_status: free_local`, and the
+reply names the model that planned it.
+
+| Attempt | Setting | en-math | ar-math |
+|---|---|---|---|
+| A | hidden reasoning on (model default), 900 s timeout | no plan: the draft call hit the 900 s timeout after about 1,700 reasoning tokens | not attempted, because a planner bug kept retrying (see below) |
+| B | `core_planning_thinking=false`, code before `a2bc559` | "verified" only through a **fitted** check (the finding above); 557 s | valid plan, executed, right answer (∫₀¹ x·eˣ dx = 1); the check compared with the text `"s1.result.value"` instead of a `$ref`, so verification failed; 165 s |
+| C | `core_planning_thinking=false`, final code `a2bc559` | same plan; the fitted check was **refused**, so verification failed; 575 s | **verified, end-to-end success**; 304 s. The draft's plain-text step path was caught by validation *before* execution, and one repair round turned it into a `$ref`. The numerical integral was then checked against the symbolic one: 1 vs 1, both tools `numerically_verified` |
+
+What the attempts show:
+
+- **Fallback routing works live.** The planning call reached the local model with no change to
+  the request, and the report says which model planned.
+- **Local planning quality is the limit.**
+  - Plans were valid against the registry and executed correctly through Guardian.
+  - The 4B model's checks were wrong: a verify step that tests the wrong statement, and paths
+    to keys that do not exist.
+  - Under the strict rules, 1 of 2 local missions was verified end to end (ar-math, attempt C).
+    That is the first verified local-model plan in this format; runs 15–18 had none.
+- **Speed.** At about 2.3 tokens/s:
+  - one planning call takes 3–6 minutes;
+  - with hidden reasoning on, one call does not finish in 15 minutes.
+
+  `core_planning_thinking=false` is therefore the practical setting for a CPU fallback.
+- **Bugs found by these attempts and fixed:**
+  - after a failed first attempt, the Core asked the planner a second time when no rule matched;
+    the planner is now asked at most once per request;
+  - a check value written as a step path in plain text is now a validation error with the
+    `$ref` spelling;
+  - the check-fitting loophole above.
+
+## Limits
+
+- A local fallback model is used for planning only if its catalogue entry declares at least
+  4,096 output tokens and enough context for the planning prompt (about 5,000 tokens with the
+  23-tool catalogue). The 16k/2k local profile written by `scripts/e2e/chat_stack.py` is
+  rejected by the Router as `context_exceeded`/`output_exceeded`. That happened on the first
+  fallback attempt and is how the 32k/8k declaration above was arrived at.
+- The missions are short (1–4 steps). Long plans (more than 8 steps) are refused by the schema.
+- The research missions check that real records came back (title and DOI/provider id), not
+  their relevance.
+- One test machine; Gemini latency depends on Google's load.
+- Free-tier data may be used by Google (owner-accepted). Planning requests carry the mission
+  text, the tool catalogue and, in repair rounds, the shapes and values of tool outputs. They
+  carry no memory, conversation history or files.
+- The API key was pasted in chat by the owner and should be rotated after this milestone.
