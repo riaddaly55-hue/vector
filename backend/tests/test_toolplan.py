@@ -368,6 +368,34 @@ def test_failed_check_fails_the_mission() -> None:
     assert report.status == "failed" and not report.verified
 
 
+def test_an_answer_with_an_unresolved_value_is_not_verified() -> None:
+    # observed live (try-it mode): the plan skipped the mass step, so the answer read
+    # "its mass is [n/a] kg" while every planned check passed and the footer said "verified"
+    gap = json.loads(json.dumps(GOOD))
+    gap["answer_template"] = "x = {s1.result.solutions[0].x}, mass {s3.result.value} kg"
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([gap]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.status == "failed" and not report.verified
+    assert "[n/a]" in report.answer
+    miss = [c for c in report.checks if c["op"] == "answer"]
+    assert len(miss) == 1 and not miss[0]["passed"] and "has no output" in miss[0]["detail"]
+    assert "NOT verified" in toolplan_text(report, "en")
+
+
+def test_an_answer_path_miss_gets_the_check_repair_round() -> None:
+    wrong = json.loads(json.dumps(GOOD))
+    wrong["answer_template"] = "x = {s1.result.roots[0]}"  # not in the real output
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([wrong, GOOD]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert [c.purpose for c in report.model_calls] == ["draft", "check_repair"]
+    assert report.status == "completed" and report.verified and report.answer == "x = -2"
+    assert len(port.calls) == 2  # nothing re-run
+
+
 def test_check_repair_takes_only_checks_even_if_the_reply_rewrites_steps() -> None:
     wrong = json.loads(json.dumps(GOOD))
     wrong["checks"][0]["path"] = "result.residual"  # not in the real output

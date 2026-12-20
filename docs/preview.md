@@ -1,16 +1,91 @@
 # Running an online preview
 
-## Option A — GitHub Codespaces (recommended, no install, free quota)
-1. On GitHub open the repository → **Code** → **Codespaces** → **Create codespace on**
-   your branch.
-2. The dev container installs everything (`scripts/setup.sh`) and then runs
-   `scripts/preview.sh` in the terminal.
-3. The terminal prints `Open the HUD: https://<codespace>-8765.app.github.dev/#token=…`.
-   Open that link. GitHub asks you to sign in because the forwarded port is **private**.
-4. Existing codespace: run `git pull`, then `./scripts/preview.sh` again. It rebuilds the HUD
-   whenever the checked-out commit changed since the last build.
+## Option A — try-it mode in your private GitHub Codespace (default)
 
-### What to look at
+This is the owner's way to use V.E.C.T.O.R. without installing anything. The codespace starts
+`scripts/try.sh`, which runs the `try` profile:
+
+| On | Off |
+|---|---|
+| Conversation and missions in the HUD (English and Arabic) | Voice (no microphone in a codespace) |
+| Core planning by the **Gemini free tier** (`GEMINI_API_KEY`) | Local-model fallback (a codespace has no local model) |
+| Tools: math, units, statistics, simulation, CAD, scholarly search (OpenAlex, arXiv) | API docs (`/api/v1/docs`, `openapi.json` return 404) |
+| Guardian approvals you can **approve or deny from the HUD** | Public port (keep 8765 Private) |
+| Token authentication, Guardian audit chain | Paid services |
+
+### First time
+1. In GitHub open your profile → **Settings** → **Codespaces** → **Secrets**. Check that the
+   secret `GEMINI_API_KEY` exists and that **Repository access** includes this repository. (The
+   dev container also asks for it when you create a codespace.)
+2. Open the repository → **Code** → **Codespaces** → **Create codespace on** your branch.
+3. The dev container installs everything (`scripts/setup.sh` plus the scientific extras) and
+   then runs `./scripts/try.sh` in the terminal. It says
+   `Planning model: Gemini free tier (GEMINI_API_KEY is set)`, or prints a warning telling you
+   how to add the secret.
+4. The terminal prints, between two lines of dashes:
+   `Open the HUD: https://<codespace>-8765.app.github.dev/#token=…`. Open that link. GitHub
+   asks you to sign in because the forwarded port is **private**.
+5. Click the Orb to open the workspaces, type a mission in **Ask V.E.C.T.O.R....** and press
+   Enter. The answer shows the steps that ran, the checks, and a footer such as
+   `Planned by gemini/… · 3 steps · verified`.
+6. A risky action (for example a home-device command) does not run by itself: it appears in the
+   **Tasks** panel. Hover the row and press **Approve** or **Deny**. Approving runs that one held
+   call (the grant is single-use and bound to its exact arguments), and the panel shows
+   "Approved and run".
+
+Existing codespace: `git pull`, then `./scripts/try.sh` again. It installs new dependencies and
+rebuilds the HUD whenever the checked-out commit changed.
+
+The observe-only preview (chat off, approvals read-only) is still available as
+`./scripts/preview.sh`.
+
+### Try these
+
+All of these ran live through the HUD in a simulated codespace with the real Gemini free tier
+(`scripts/e2e/try_e2e.cjs`; results in
+[verification/core-model-planning.md](verification/core-model-planning.md#try-it-mode)).
+
+| # | Mission | Expect |
+|---|---|---|
+| 1 | Find all real roots of x^3 - 6x^2 + 11x - 6 = 0, then verify each root by substituting it back into the polynomial. | roots 1, 2, 3 |
+| 2 | A steel cantilever beam 2 m long (E = 200 GPa, I = 8e-6 m^4, A = 0.005 m^2) carries a 10 kN downward point load at its free end. Simulate it to find the tip deflection, then verify it against the formula PL^3/(3EI). | ≈ 0.0167 m |
+| 3 | Model a 120 x 80 x 6 mm mounting plate with 4 holes of 8 mm diameter on a 60 mm pitch, then check that the part is valid and report its volume. | ≈ 56 400 mm³ |
+| 4 | Search the scholarly literature for papers on perovskite solar cell stability and list three of them with their titles and years. | three papers with sources |
+| 5 | Compute the determinant and the eigenvalues of the matrix [[4, 1], [2, 3]], then check that the product of the eigenvalues equals the determinant. | det 10, eigenvalues 2 and 5 |
+| 6 | احسب التكامل المحدد للدالة x*e^x من 0 إلى 1، ثم تحقق من النتيجة عدديًا. | 1 |
+| 7 | حوّل 72 كم/ساعة إلى متر/ثانية، ثم تحقق من النتيجة بحساب 72*1000/3600. | 20 m/s |
+| 8 | صمّم صفيحة 100×100×5 مم فيها أربعة ثقوب قطر كل منها 10 مم بتباعد 50 مم، ثم احسب كتلتها إذا كانت من الألومنيوم بكثافة 2700 kg/m^3. | ≈ 0.131 kg |
+| 9 | ابحث في الأدبيات العلمية عن أوراق حول تخزين الطاقة بالهيدروجين واذكر ثلاثة منها مع عناوينها وسنواتها. | three papers with sources |
+| 10 | احسب المتوسط والانحراف المعياري لهذه القياسات وتحقق من المتوسط: 12.1, 11.8, 12.4, 12.0, 11.9, 12.2 | mean ≈ 12.07 |
+| — | **Approval demo:** `Unlock the front door` → Tasks panel → **Approve** | the simulated door unlocks; nothing real is touched |
+
+A plain question ("In two sentences, what is the difference between stress and strain?") gets a
+direct model answer.
+
+What to expect honestly:
+- A mission can end **NOT verified** (or "INCOMPLETE"). That is the verifier working: the model's
+  plan pointed a check at the wrong part of a result, so V.E.C.T.O.R. refuses to claim the answer.
+  Ask again; the plan is drawn fresh each time.
+- The Gemini free tier has rate limits. If it is busy, the reply says the planning model is
+  unavailable; wait a minute and retry. There is no local fallback in a codespace.
+- Devices are simulated (`sim.*`). There is no real hardware in a codespace.
+
+### Privacy and security
+- In try-it mode, conversation text (personal, not confidential) is sent to the Gemini free tier.
+  The owner accepted this for the free tier; Google may use free-tier inputs to improve its
+  models, so do not paste confidential material. Anything the Model Router classes as
+  confidential may only be processed locally; a codespace has no local model, so such a request is
+  refused rather than sent out.
+- The key lives only in your Codespaces secret. V.E.C.T.O.R. reads it from the environment and
+  never writes it to its data directory, logs or replies.
+- Keep port 8765 **Private** (the default). Never switch it to Public.
+- The link contains your session's API token in the URL fragment; treat it like a password.
+  The data directory (`~/.local/share/vector-try`) and token live only inside that codespace.
+- Usage counts against GitHub's free monthly Codespaces quota for personal accounts. Keep your
+  Codespaces spending limit at $0 (the default) and **stop the codespace when you finish**
+  (Codespaces list → `…` → Stop codespace).
+
+### What to look at besides missions
 - **Dashboard** at any window size. The 1600×900 design scales uniformly and is letter-boxed on other aspect ratios.
 - **The 13 design-sheet screens** open from the controls the design implies:
 
@@ -24,27 +99,8 @@
   | Settings → Integrations | Cross-Platform |
 
 - **Arabic**: Settings → General → language. The whole layout mirrors; the orb does not.
-- The preview shows **real data**: live CPU and memory, your Guardian approvals or the empty Tasks
-  state, real capability maturity. Features that are not built are disabled and marked "Planned".
-  The reference's illustrative numbers appear only in visual-QA captures, which use an isolated test
-  fixture that is not part of the app.
-
-- **Conversation** is off in the preview profile: the command bar stays disabled and says so.
-  To try it in your private codespace, start the preview with
-  `VECTOR_CHAT_ENABLED=true ./scripts/preview.sh`. A codespace has no AI model, so every
-  message ends with the honest "No AI model is configured" notice and the Energy Core turns to
-  alert. That notice is the correct result. Streaming with a model is shown by the local browser
-  e2e ([docs/hud-conversation.md](hud-conversation.md#tests)), which uses a mock server.
-
-Security notes:
-- Keep port 8765 **Private** (the default). Never switch it to Public.
-- The link contains your session's API token in the URL fragment; treat it like a password.
-  The data directory and token live only inside that codespace.
-- The `preview` profile is observe-only: API docs disabled, approvals cannot be resolved over
-  HTTP, Guardian and token authentication stay on.
-- Usage counts against GitHub's free monthly Codespaces quota for personal accounts. Keep your
-  Codespaces spending limit at $0 (the default) to make charges impossible, and stop the
-  codespace when you finish.
+- Real data only: live CPU and memory, your Guardian approvals or the empty Tasks state, real
+  capability maturity. Features that are not built are disabled and marked "Planned".
 
 ## Option B — local machine
 ```bash
@@ -64,6 +120,6 @@ node scripts/visual_qa/canonical.cjs /tmp/dash.png --lang ar
 
 ## Smoke test any running instance
 ```bash
-VECTOR_TOKEN=$(cat ~/.local/share/vector-preview/api_token) node scripts/smoke_hud.mjs http://localhost:8765
+VECTOR_TOKEN=$(cat ~/.local/share/vector-try/api_token) node scripts/smoke_hud.mjs http://localhost:8765
 ```
 (Needs Node with Playwright + Chromium.)

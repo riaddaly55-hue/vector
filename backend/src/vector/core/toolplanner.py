@@ -400,6 +400,7 @@ class ToolPlanner:
 
     def _verify(self, report: PlanReport, plan: TP.ToolPlan, outputs: Mapping[str, Any]) -> None:
         results = [TP.run_check(c, outputs) for c in plan.checks]
+        results += TP.unresolved(plan.answer_template, outputs)
         report.checks = [vars(r) for r in results]
         tool_fail = [
             s for s in report.steps if (s.tool_verification or "") in TP.FAILED_VERIFICATION
@@ -431,6 +432,7 @@ class ToolPlanner:
         content = (
             "All steps ran. Some checks point at paths that do not exist in the real outputs:\n"
             + "\n".join(f"- {m}" for m in misses[:8])
+            + "\n(Lines starting with 'answer' are answer_template placeholders.)"
             + "\nActual output shapes (path = sample value):\n"
             + "\n".join(f"{k}.{line}" for k, v in outputs.items() for line in TP.skeleton(v)[:80])
             + "\nReturn the whole JSON plan with corrected check paths and answer_template "

@@ -636,6 +636,21 @@ def fill(template: str, outputs: Mapping[str, Any]) -> str:
     return re.sub(r"\{(s[0-9]{1,2}\.[^{}]+?)\}", sub, template)
 
 
+def unresolved(template: str, outputs: Mapping[str, Any]) -> list[CheckResult]:
+    """Answer placeholders that do not resolve, as failed checks: an answer that would show
+    ``[n/a]`` in place of a value is not a verified answer."""
+    out: list[CheckResult] = []
+    for m in re.finditer(r"\{(s[0-9]{1,2}\.[^{}]+?)\}", template):
+        ref = m.group(1)
+        try:
+            lookup(outputs, ref)
+        except RefError as exc:
+            out.append(
+                CheckResult(ref.split(".", 1)[0], ref, "answer", False, f"answer {exc}"[:300])
+            )
+    return out
+
+
 def skeleton(
     value: Any, path: str = "", *, depth: int = 0, out: list[str] | None = None
 ) -> list[str]:
