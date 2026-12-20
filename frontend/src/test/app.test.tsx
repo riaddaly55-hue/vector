@@ -95,6 +95,18 @@ describe("App", () => {
     );
   });
 
+  it("runs the held tool call after the owner approves it", async () => {
+    const spy = boot({
+      "/api/v1/tools/executions": { items: [{ id: "ex9", approval_id: "ap1" }, { id: "ex8", approval_id: "other" }] },
+      "/api/v1/tools/executions/ex9/execute": { id: "ex9", status: "completed" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(/Approved and run/)).toBeInTheDocument();
+    const posts = spy.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url));
+    expect(posts.some((u) => u.endsWith("/tools/executions/ex9/execute"))).toBe(true);
+    expect(posts.some((u) => u.includes("ex8"))).toBe(false); // only the execution this approval belongs to
+  });
+
   it("shows an empty Tasks state with the real Guardian audit status", async () => {
     boot({ "/api/v1/guardian/approvals": { items: [] } });
     const empty = await screen.findByTestId("tasks-empty");

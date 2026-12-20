@@ -25,6 +25,8 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Record<string, boolean>>({});
+  // outcome of running an approved tool execution: the tool's own status
+  const [ran, setRan] = useState<Record<string, string>>({});
   // the row that just changed answers with light (approved) or a shake (failed); cleared when it has played
   const [feedback, setFeedback] = useState<{ id: string; kind: "success" | "error" } | null>(null);
 
@@ -35,6 +37,18 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
       await api.post(`/guardian/approvals/${encodeURIComponent(id)}`, { approve });
       setDone((d) => ({ ...d, [id]: approve }));
       setFeedback({ id, kind: "success" });
+      if (approve) {
+        // A tool call held for approval does not run by itself: run the execution this approval
+        // belongs to (Guardian checks the grant again; it is single-use and bound to the arguments).
+        const held = await api.get<{ items: { id: string; approval_id?: string | null }[] }>(
+          "/tools/executions?status=awaiting_approval&limit=200",
+        );
+        const ex = held.items.find((e) => e.approval_id === id);
+        if (ex) {
+          const out = await api.post<{ status: string }>(`/tools/executions/${encodeURIComponent(ex.id)}/execute`, {});
+          setRan((r) => ({ ...r, [id]: out.status }));
+        }
+      }
     } catch (err) {
       setError((err as Error).message);
       setFeedback({ id, kind: "error" });
@@ -80,7 +94,14 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
               title={`${a.actor} — ${a.tool} (${a.risk})${a.reason ? `: ${a.reason}` : ""}`}
             >
               <span className="vx-check" data-on={approved}>{approved && <IconCheck size={14} />}</span>
-              <span className="vx-task-name">{a.summary || a.tool}</span>
+              <span className="vx-task-name">
+                {a.summary || a.tool}
+                {ran[a.id] && (
+                  <em className="vx-task-ran" data-status={ran[a.id]}>
+                    {" — "}{ran[a.id] === "completed" ? t("guardian.ran") : `${t("guardian.run_failed")} (${ran[a.id]})`}
+                  </em>
+                )}
+              </span>
               {/* Risk and the decision buttons appear on hover / keyboard focus, as the reference row shows only the task. */}
               {canResolve && a.status === "pending" && done[a.id] === undefined && (
                 <span className="vx-task-actions">

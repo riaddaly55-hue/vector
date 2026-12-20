@@ -1,0 +1,138 @@
+// Owner try-it mode, end to end in the real HUD (no mocks): the "Try these" missions from
+// docs/preview.md, a plain question, and a Guardian approval resolved from the HUD.
+// Usage: node scripts/e2e/try_e2e.cjs <base-url> <token-file> <out-dir>
+// Needs a running `scripts/try.sh` with GEMINI_API_KEY set. Makes real Gemini and network calls.
+const { chromium } = require("playwright");
+const fs = require("fs");
+const path = require("path");
+
+const [base, tokenFile, outDir] = process.argv.slice(2);
+const token = fs.readFileSync(tokenFile, "utf8").trim();
+fs.mkdirSync(outDir, { recursive: true });
+
+const MISSIONS = [
+  ["en-math", "Find all real roots of x^3 - 6x^2 + 11x - 6 = 0, then verify each root by substituting it back into the polynomial.", /\b1\b[\s\S]*\b2\b[\s\S]*\b3\b/],
+  ["en-sim", "A steel cantilever beam 2 m long (E = 200 GPa, I = 8e-6 m^4, A = 0.005 m^2) carries a 10 kN downward point load at its free end. Simulate it to find the tip deflection, then verify it against the formula PL^3/(3EI).", /0\.01666|0\.0167|16\.67|16\.7 ?mm/],
+  ["en-cad", "Model a 120 x 80 x 6 mm mounting plate with 4 holes of 8 mm diameter on a 60 mm pitch, then check that the part is valid and report its volume.", /56[34]\d\d(\.\d+)?|56,[34]\d\d/],
+  ["en-research", "Search the scholarly literature for papers on perovskite solar cell stability and list three of them with their titles and years.", /perovskite/i],
+  ["en-matrix", "Compute the determinant and the eigenvalues of the matrix [[4, 1], [2, 3]], then check that the product of the eigenvalues equals the determinant.", /\b10\b[\s\S]*\b(2|5)\b/],
+  ["ar-math", "احسب التكامل المحدد للدالة x*e^x من 0 إلى 1، ثم تحقق من النتيجة عدديًا.", /\b1(\.0+)?\b/],
+  ["ar-units", "حوّل 72 كم/ساعة إلى متر/ثانية، ثم تحقق من النتيجة بحساب 72*1000/3600.", /\b20(\.0+)?\b/],
+  ["ar-multi", "صمّم صفيحة 100×100×5 مم فيها أربعة ثقوب قطر كل منها 10 مم بتباعد 50 مم، ثم احسب كتلتها إذا كانت من الألومنيوم بكثافة 2700 kg/m^3.", /0\.1307|130\.7|0\.131/],
+  ["ar-research", "ابحث في الأدبيات العلمية عن أوراق حول تخزين الطاقة بالهيدروجين واذكر ثلاثة منها مع عناوينها وسنواتها.", /hydrogen|هيدروجين/i],
+  ["ar-stats", "احسب المتوسط والانحراف المعياري لهذه القياسات وتحقق من المتوسط: 12.1, 11.8, 12.4, 12.0, 11.9, 12.2", /12\.06|12\.07/],
+];
+
+const results = [];
+const check = (ok, name, extra = "") => {
+  results.push({ name, ok, extra });
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}${extra ? " — " + extra : ""}`);
+};
+
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  await page.goto(`${base}/#token=${token}`);
+  // the idle home shows only the Orb: clicking it opens the workspaces (as the owner does)
+  const open = page.getByRole("button", { name: /Open workspaces|فتح مساحات العمل/ });
+  await open.waitFor({ timeout: 20000 });
+  await open.click();
+  const bar = page.getByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
+  await bar.waitFor();
+  await page.waitForFunction(() => !document.querySelector(".vx-command input").disabled, null, { timeout: 20000 });
+  check(true, "HUD opens with the token link and the command bar is enabled");
+  const dialog = page.getByRole("dialog", { name: "Conversation" });
+
+  const send = async (text) => {
+    const before = await page.locator('[data-role="assistant"], [data-role="notice"]').count();
+    if (await dialog.isVisible()) {
+      const composer = dialog.getByRole("textbox", { name: "Message V.E.C.T.O.R.…" });
+      await composer.fill(text);
+      await composer.press("Enter");
+    } else {
+      await bar.fill(text);
+      await bar.press("Enter");
+      await dialog.waitFor();
+    }
+    const t0 = Date.now();
+    await page.waitForFunction(
+      (n) => document.querySelectorAll('[data-role="assistant"], [data-role="notice"]').length > n && !document.querySelector("[data-live]"),
+      before,
+      { timeout: 180000 },
+    );
+    await page.waitForTimeout(500);
+    const last = page.locator('[data-role="assistant"], [data-role="notice"]').last();
+    return { text: await last.innerText(), seconds: (Date.now() - t0) / 1000 };
+  };
+
+  // 1. a plain question answered by the model
+  {
+    const r = await send("In two sentences, what is the difference between stress and strain?");
+    fs.writeFileSync(path.join(outDir, "chat.txt"), r.text);
+    check(/stress/i.test(r.text) && !/No AI model is configured/.test(r.text), "plain question answered by a model", `${r.seconds.toFixed(1)} s`);
+  }
+
+  // 2. the Try these missions
+  for (const [id, text, expect] of MISSIONS) {
+    let r;
+    try {
+      r = await send(text);
+    } catch (e) {
+      check(false, `mission ${id}`, `no reply: ${e.message.split("\n")[0]}`);
+      continue;
+    }
+    fs.writeFileSync(path.join(outDir, `${id}.txt`), r.text);
+    // the footer is localized: "Planned by gemini/… · verified" or "الخطة من gemini/… · تم التحقق"
+    const planned = /(Planned by|الخطة من) gemini\//.test(r.text);
+    const verified = /· (verified|تم التحقق)/.test(r.text) && !/not verified|verification failed|لم يتم التحقق|لم يُتحقق/i.test(r.text);
+    check(planned && verified && expect.test(r.text), `mission ${id}`, `planned=${planned} verified=${verified} value=${expect.test(r.text)} ${r.seconds.toFixed(1)} s`);
+  }
+  await page.screenshot({ path: path.join(outDir, "conversation.png") });
+
+  // 3. a Guardian approval from the HUD: unlocking the (simulated) front door is R4
+  {
+    const r = await send("Unlock the front door");
+    fs.writeFileSync(path.join(outDir, "unlock.txt"), r.text);
+    check(/approv/i.test(r.text), "unlock asks for Guardian approval instead of acting", r.text.split("\n")[0].slice(0, 120));
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(1500);
+    if (await open.isVisible()) await open.click();
+    const approve = page.getByRole("button", { name: "Approve" }).first();
+    await approve.waitFor({ timeout: 20000 });
+    await page.screenshot({ path: path.join(outDir, "approval-pending.png") });
+    await approve.click();
+    await page.waitForTimeout(3000);
+    await page.screenshot({ path: path.join(outDir, "approval-resolved.png") });
+    const res = await page.evaluate(async (tok) => {
+      const r = await fetch("/api/v1/guardian/approvals?include=approved", { headers: { Authorization: `Bearer ${tok}` } });
+      return r.json();
+    }, token);
+    fs.writeFileSync(path.join(outDir, "approvals.json"), JSON.stringify(res, null, 2));
+    const done = (res.items || []).find((a) => a.status === "approved");
+    check(Boolean(done), "approval resolved from the HUD with the session token", done ? `${done.capability} → ${done.status}` : JSON.stringify(res).slice(0, 200));
+    // approving in the HUD runs the held call once (single-use grant bound to that execution)
+    const ran = page.locator(".vx-task-ran").first();
+    let ranText = "";
+    try {
+      await ran.waitFor({ timeout: 20000 });
+      ranText = await ran.innerText();
+    } catch {}
+    const execs = await page.evaluate(async (tok) => {
+      const r = await fetch("/api/v1/tools/executions?limit=50", { headers: { Authorization: `Bearer ${tok}` } });
+      return r.json();
+    }, token);
+    fs.writeFileSync(path.join(outDir, "executions.json"), JSON.stringify(execs, null, 2));
+    const ex = (execs.items || []).find((e) => done && e.approval_id === done.id);
+    check(/Approved and run/.test(ranText) && ex && ex.status === "completed", "after approval the held unlock runs", `row="${ranText.trim()}" execution=${ex ? ex.tool_id + " → " + ex.status : "not found"}`);
+    await page.screenshot({ path: path.join(outDir, "unlock-after-approval.png") });
+  }
+
+  await browser.close();
+  fs.writeFileSync(path.join(outDir, "results.json"), JSON.stringify(results, null, 2));
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} checks passed`);
+  process.exit(failed ? 1 : 0);
+})().catch((e) => {
+  console.error(e);
+  process.exit(2);
+});
