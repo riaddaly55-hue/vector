@@ -23,6 +23,7 @@ from vector.core.lifecycle import TaskState
 from vector.core.orchestrator import ChatCommand, multi_step, toolplan_text, wants_tools
 from vector.core.toolplanner import ToolPlanner
 from vector.guardian.models import USER
+from vector.memory.models import MemoryQuery
 
 # ---- helpers ------------------------------------------------------------------------------
 
@@ -917,3 +918,117 @@ def test_the_planner_sees_registered_device_ids_and_a_guessed_id_gets_a_repair(
     )
     assert errs and "not registered" in errs[0] and THERMO in errs[0]
     assert port.check_arguments("home.status", {"device_ids": [THERMO]}) == []
+
+
+def test_agent_assignment_is_validated_and_defaulted() -> None:
+    agents = {
+        "mathematics": ("math.solve", "math.substitute"),
+        "research": ("web.search_scholarly",),
+    }
+    port = Port(enabled={"math.solve", "math.substitute", "web.search_scholarly"})
+    bad = TP.ToolPlan.model_validate(
+        {**GOOD, "steps": [{**GOOD["steps"][0], "agent": "research"}, GOOD["steps"][1]]}
+    )
+    val = TP.validate(bad, port.available, port.check_arguments, agents=agents)
+    assert any("agent 'research' may not run math.solve; agents that may: mathematics" in e
+               for e in val.errors)  # fmt: skip
+    plan = TP.assign_agents(TP.ToolPlan.model_validate(GOOD), agents)
+    assert [s.agent for s in plan.steps] == ["mathematics", "mathematics"]
+    assert TP.default_agent("home.command", agents) is None
+    assert "Agents:" in TP.system_prompt(port.specs(["math.solve"]), agents)
+
+
+def _team_plan() -> dict[str, Any]:
+    return plan(
+        [
+            step(
+                "s1",
+                "science.unit_convert",
+                {"value": 72, "from_unit": "km/h", "to_unit": "m/s"},
+            ),
+            step(
+                "s2",
+                "math.simplify",
+                {"expression": "20 * 3"},
+            ),
+        ],
+        [
+            {"step": "s1", "path": "result.value", "op": "approx", "value": 20, "tolerance": 0.01},
+            {"step": "s2", "path": "result.result.exact", "op": "equals", "value": "60"},
+        ],
+        answer_template="72 km/h is {s1.result.value} m/s; 20 m/s for 3 s is {s2.result.result.exact} m.",
+    )
+
+
+@pytest.mark.parametrize(
+    ("verdict", "verified"), [("accepted", True), ("needs_review", True), ("rejected", False)]
+)
+def test_a_team_plan_runs_each_step_as_its_agent_and_is_reviewed(
+    ctx: AppContext, verdict: str, verified: bool
+) -> None:
+    """D2.5: the Coordinator (planner) splits the mission across specialists; each step is
+    proposed to Guardian as its agent; the Verification agent reviews the team's results and
+    a rejection withdraws "verified" (it can never grant it)."""
+    pytest.importorskip("sympy")
+    from vector.api.app import planner_agents
+
+    agents = planner_agents(ctx.core.agents)
+    assert "mathematics" in agents and "scientific" in agents
+    review = {"verdict": verdict, "issues": [], "note": f"review says {verdict}"}
+    router = Router([_team_plan(), review])
+    ctx.core.toolplanner = ToolPlanner(router, ctx.core.engines, agents=agents)
+    sink = Sink()
+    text = "Convert 72 km/h to m/s and then compute how far that goes in 3 seconds"
+    out = asyncio.run(
+        ctx.core.handle(ChatCommand(request_id=f"tp-team-{verdict}", content=text), sink)
+    )
+    steps = [e for e in sink.of("plan.step") if e["state"] == "completed"]
+    assert [e["agent"] for e in steps] == ["scientific", "mathematics"], sink.events[-4:]
+    (checked,) = sink.of("plan.checked")
+    assert checked["team"] == ["scientific", "mathematics"]
+    assert checked["review"]["verdict"] == verdict and checked["review"]["agent"] == "verification"
+    assert checked["verified"] is verified
+    # Guardian decided each step as its agent (not as the owner)
+    actors = {(r.actor, r.action) for r in ctx.guardian.audit.recent(80)}
+    assert any(a.startswith("agent:scientific") for a, _ in actors), actors
+    assert any(a.startswith("agent:mathematics") for a, _ in actors)
+    run = ctx.core.planruns.get(sink.of("plan.proposed")[0]["run_id"])
+    assert run is not None and run.public()["report"]["review"]["verdict"] == verdict
+    assert out.state is (TaskState.COMPLETED if verified else TaskState.FAILED)
+    # the review call is not reported as the planner
+    assert run.public()["report"]["planned_by"]["provider"] == "gemini"
+
+
+def test_a_busy_draft_is_retried_once_after_the_cool_down() -> None:
+    from vector.providers.errors import ErrorKind, ProviderError
+
+    slept: list[float] = []
+
+    async def sleep(s: float) -> None:
+        slept.append(s)
+
+    busy = ProviderError(ErrorKind.RATE_LIMITED, "429 rate limited", provider="gemini")
+    port = Port()
+    tp = ToolPlanner(Router([busy, GOOD]), port, busy_retry_s=21.0, sleep=sleep)
+    rep = run(tp.plan("solve x^2 = 4", actor="user:owner"))
+    assert rep.status == "planned" and slept == [21.0]
+    # not busy (e.g. nothing configured): no retry
+    tp = ToolPlanner(Router([RuntimeError("no eligible model: not_configured")]), port,
+                     busy_retry_s=21.0, sleep=sleep)  # fmt: skip
+    assert run(tp.plan("solve x^2 = 4", actor="user:owner")).status == "planner_unavailable"
+    assert slept == [21.0]
+
+
+def test_a_memory_retrieved_twice_for_a_task_is_logged_once(ctx: AppContext) -> None:
+    mem = ctx.core.memory
+    mem.remember("The beam span is 4 m", actor="user:owner", kind="explicit_memory")
+    items = mem.search(MemoryQuery(text="beam span", mode="keyword", limit=3))
+    assert items
+    ctx.core.toolplanner = ToolPlanner(Router([PAUSING]), ctx.core.engines)
+    sink = Sink()
+    text = "Simplify 20 + 1, then set the living room thermostat to 21 and check its status"
+    out = asyncio.run(ctx.core.handle(ChatCommand(request_id="tp-dup-log", content=text), sink))
+    before = len(mem.accesses(out.task_id))
+    mem.log_access(out.task_id, [(items[0], True, "plan context")])
+    mem.log_access(out.task_id, [(items[0], True, "chat context")])  # no IntegrityError
+    assert len(mem.accesses(out.task_id)) == before + 1

@@ -11,6 +11,8 @@ export interface PlanStepView {
   toolId: string;
   purpose: string;
   role: string;
+  /** the specialist agent that runs the step (Guardian decides the call as that agent) */
+  agent?: string;
   /** the planned arguments (shown when the owner is asked to approve this step) */
   args?: Record<string, unknown>;
   state: StepState;
@@ -49,6 +51,10 @@ export interface PlanView {
   memoryInputs?: { step: string; path: string; memoryId: string }[];
   /** memories this verified result was saved as (the owner can forget them) */
   remembered?: string[];
+  /** the specialist agents of a team plan, in step order */
+  team?: string[];
+  /** the Verification agent's review of a team plan */
+  review?: { verdict: string; note: string; issues: string[]; by?: string | null };
 }
 
 export interface PlanMemoryView {
@@ -72,6 +78,12 @@ function memoryInputsOf(v: unknown): PlanView["memoryInputs"] {
   return items.length ? items : undefined;
 }
 
+function reviewOf(v: unknown): PlanView["review"] {
+  if (!v || typeof v !== "object") return undefined;
+  const r = v as Raw;
+  return { verdict: str(r.verdict), note: str(r.note), issues: Array.isArray(r.issues) ? r.issues.map(String) : [], by: (r.by as string | null) ?? null };
+}
+
 function plannedBy(v: unknown): string | undefined {
   if (!v || typeof v !== "object") return undefined;
   const p = v as Raw;
@@ -85,6 +97,7 @@ function stepsOf(plan: unknown): PlanStepView[] {
     toolId: str(s.tool_id),
     purpose: str(s.purpose),
     role: str(s.role) || "compute",
+    agent: str(s.agent) || undefined,
     args: s.arguments && typeof s.arguments === "object" ? (s.arguments as Record<string, unknown>) : undefined,
     state: "pending",
   }));
@@ -115,6 +128,7 @@ function withRuns(steps: PlanStepView[], runs: Raw[]): PlanStepView[] {
     if (typeof r.latency_s === "number") s.latencyS = r.latency_s;
     if (r.tool_verification !== undefined) s.toolVerification = r.tool_verification as string | null;
     if (r.error !== undefined) s.error = r.error as string | null;
+    if (typeof r.agent === "string" && r.agent) s.agent = r.agent;
   }
   return out;
 }
@@ -141,7 +155,7 @@ export function reducePlan(prev: PlanView | undefined, ev: Raw): PlanView | unde
       const base = prev ?? { status: "running" as const, steps: [], checks: [] };
       // a check repair may re-point paths: keep runs, take the final plan's steps/summary
       const steps = ev.plan ? withRuns(stepsOf(ev.plan), base.steps.filter((s) => s.state !== "pending").map(toRaw)) : base.steps;
-      return { ...base, steps, status: "done", checks: checksOf(ev.checks), verified: ev.verified === true, pathFixes: strs(ev.path_fixes) };
+      return { ...base, steps, status: "done", checks: checksOf(ev.checks), verified: ev.verified === true, pathFixes: strs(ev.path_fixes), team: strs(ev.team), review: reviewOf(ev.review) };
     }
     default:
       return undefined;
@@ -149,7 +163,7 @@ export function reducePlan(prev: PlanView | undefined, ev: Raw): PlanView | unde
 }
 
 function toRaw(s: PlanStepView): Raw {
-  return { id: s.id, tool_id: s.toolId, role: s.role, status: s.state, execution_id: s.executionId, latency_s: s.latencyS, tool_verification: s.toolVerification, error: s.error };
+  return { id: s.id, tool_id: s.toolId, role: s.role, agent: s.agent, status: s.state, execution_id: s.executionId, latency_s: s.latencyS, tool_verification: s.toolVerification, error: s.error };
 }
 
 /** The plan view stored with a toolplan message (`metadata.toolplan`), if any. */
@@ -185,5 +199,7 @@ export function planFromReport(t: Raw, runId?: string, runStatus?: string): Plan
     context: contextOf(t.context),
     memoryInputs: memoryInputsOf(t.memory_inputs),
     remembered: strs(t.remembered),
+    team: strs(t.team),
+    review: reviewOf(t.review),
   };
 }

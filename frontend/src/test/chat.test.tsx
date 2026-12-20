@@ -7,7 +7,7 @@ import { caps, status, TOKEN } from "./fixtures";
 import { FakeWebSocket } from "./setup";
 import { PlanCard } from "../components/chat/PlanCard";
 import { I18nProvider } from "../i18n/I18n";
-import { planFromStored, type PlanView } from "../chat/plan";
+import { planFromStored, reducePlan, type PlanView } from "../chat/plan";
 
 // ---- a scriptable WebSocket and an in-memory REST backend -----------------------------
 
@@ -773,6 +773,35 @@ describe("HUD conversation", () => {
     fireEvent.click(forget);
     await waitFor(() => expect(screen.getByTestId("plan-forgotten")).toBeInTheDocument());
     expect(calls).toEqual(["DELETE /memory/m-1"]);
+  });
+
+  it("shows a team plan: each step's agent, the team and the Verification agent's verdict", () => {
+    let plan = reducePlan(undefined, { type: "plan.drafting" });
+    plan = reducePlan(plan, {
+      type: "plan.proposed",
+      run_id: "plan-t",
+      planned_by: { provider: "gemini", model: "m" },
+      plan: { summary: "convert then compute", steps: [
+        { id: "s1", tool_id: "science.unit_convert", purpose: "convert", role: "compute", agent: "scientific" },
+        { id: "s2", tool_id: "math.simplify", purpose: "distance", role: "compute", agent: "mathematics" },
+      ] },
+    });
+    plan = reducePlan(plan, { type: "plan.step", step: "s1", state: "completed", agent: "scientific" });
+    plan = reducePlan(plan, { type: "plan.step", step: "s2", state: "completed", agent: "mathematics" });
+    plan = reducePlan(plan, {
+      type: "plan.checked", verified: false, checks: [{ step: "review", path: "verification_agent", op: "accepted", passed: false, detail: "units disagree" }],
+      team: ["scientific", "mathematics"], review: { verdict: "rejected", note: "units disagree", issues: ["m vs km"] },
+    });
+    render(
+      <I18nProvider initial="en">
+        <PlanCard plan={plan!} />
+      </I18nProvider>,
+    );
+    expect(screen.getAllByTestId("plan-step-agent").map((e) => e.textContent)).toEqual(["Scientific agent", "Mathematics agent"]);
+    expect(screen.getByTestId("plan-team")).toHaveTextContent("Scientific agent (s1) · Mathematics agent (s2)");
+    expect(screen.getByTestId("plan-review")).toHaveAttribute("data-verdict", "rejected");
+    expect(screen.getByTestId("plan-review")).toHaveTextContent("rejected — not verified");
+    expect(screen.getByTestId("plan-card")).toHaveAttribute("data-verified", "false");
   });
 
   it("follows a planning lifecycle and labels a stored model plan as validated and not executed", async () => {

@@ -210,6 +210,18 @@ def guardian_authorizer(guardian: Guardian, locality: LocalityConfig | None = No
     return authorize
 
 
+def planner_agents(agents: Any) -> dict[str, tuple[str, ...]]:
+    """Enabled specialist agents and the plannable tools each may run (agent definitions)."""
+    from vector.core.toolplan import PLANNER_TOOLS
+
+    out: dict[str, tuple[str, ...]] = {}
+    for e in agents.discover(kind="specialist"):
+        ts = tuple(t for t in e.definition.tools if t in PLANNER_TOOLS)
+        if ts:
+            out[e.definition.id] = ts
+    return out
+
+
 def planning_tools() -> dict[str, ToolInfo]:
     """Guardian's capability catalogue as plain data for the planner (which cannot import
     Guardian). No executor implements any of these tools yet, so none is marked available."""
@@ -474,6 +486,9 @@ def build_context(settings: Settings) -> AppContext:
             preferred_providers=settings.core_planning_providers,
             timeout_s=settings.core_planning_timeout_s,
             thinking=settings.core_planning_thinking,
+            # the Coordinator assigns each step to the enabled specialist allowed to run it
+            agents=planner_agents(core.agents),
+            busy_retry_s=21.0,  # one retry after a rate limit's cool-down (router: 20 s)
         )
     if tools.base.perception is not None:  # camera requests: observations from the browser
         core.perception = perception_routes.ServicePerceptionPort(

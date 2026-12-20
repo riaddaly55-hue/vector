@@ -84,6 +84,12 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
         )}
       </header>
       {plan.summary && <p className="vx-plan-summary" dir="auto">{plan.summary}</p>}
+      {plan.team && plan.team.length >= 2 && (
+        <p className="vx-plan-team" data-testid="plan-team">
+          {t("plan.team")}:{" "}
+          {plan.team.map((a) => `${t(has(`plan.agent.${a}`) ? (`plan.agent.${a}` as MessageKey) : "plan.agent.other")} (${plan.steps.filter((s) => s.agent === a).map((s) => s.id).join(", ")})`).join(" · ")}
+        </p>
+      )}
       {plan.context && plan.context.length > 0 && (
         <div className="vx-plan-memory" data-testid="plan-context">
           <span className="vx-plan-title">{t("plan.context")}</span>
@@ -103,6 +109,11 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
               <span className="vx-plan-dot" aria-hidden="true" />
               <code>{s.id}</code> <code className="vx-plan-tool">{s.toolId}</code>
               {s.role === "verify" && <span className="vx-tag">{t("plan.role.verify")}</span>}
+              {s.agent && (
+                <span className="vx-tag vx-plan-agent" data-testid="plan-step-agent" data-agent={s.agent}>
+                  {k(`plan.agent.${s.agent}`, "plan.agent.other")}
+                </span>
+              )}
               <span className="vx-plan-state">{k(`plan.step.${s.state}`, "plan.step.pending")}</span>
               {typeof s.latencyS === "number" && s.state !== "run" && <span className="vx-muted"> · {s.latencyS.toFixed(2)} s</span>}
               {s.toolVerification && <span className="vx-muted"> · {s.toolVerification}</span>}
@@ -176,6 +187,20 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
                   <span aria-hidden="true">{c.passed ? "✓" : "✗"}</span> <code>{c.step}.{c.path}</code> {c.op}
                   {c.detail && <span className="vx-muted"> — {c.detail}</span>}
                 </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {plan.review && (
+        <div className="vx-plan-review" data-testid="plan-review" data-verdict={plan.review.verdict}>
+          <span className="vx-plan-title">{t("plan.review")}</span>{" "}
+          <span>{k(`plan.review.${plan.review.verdict}`, "plan.review.needs_review")}</span>
+          {plan.review.note && <span className="vx-muted" dir="auto"> — {plan.review.note}</span>}
+          {plan.review.issues.length > 0 && (
+            <ul>
+              {plan.review.issues.map((i) => (
+                <li key={i} className="vx-muted" dir="auto">{i}</li>
               ))}
             </ul>
           )}

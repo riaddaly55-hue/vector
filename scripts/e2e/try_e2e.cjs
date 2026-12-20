@@ -188,6 +188,21 @@ const check = (ok, name, extra = "") => {
     }
   }
 
+  // D2.5: a team plan — the Coordinator (planner) assigns each step to a specialist agent,
+  // Guardian decides each call as that agent, and the Verification agent reviews the results
+  if (want("team")) {
+    const r = await send("Convert 72 km/h to m/s, then compute the distance in metres covered in 3 seconds at that speed");
+    fs.writeFileSync(path.join(outDir, "team.txt"), r.text);
+    const last = page.locator('[data-role="assistant"]').last();
+    const agents = await last.locator('[data-testid="plan-step-agent"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-agent")));
+    const distinct = [...new Set(agents)];
+    const review = await last.locator('[data-testid="plan-review"]').getAttribute("data-verdict").catch(() => null);
+    const ok = Boolean(r.card && r.card.verified === "true");
+    const value = /\b60(\.0+)?\b/.test(r.answer || "");
+    await page.screenshot({ path: path.join(outDir, "plan-team.png") });
+    check(distinct.length >= 2 && Boolean(review) && ok && value, "mission team", `agents=${distinct.join(",")} review=${review} verified=${ok} value60=${value}`);
+  }
+
   // 3. a Guardian approval from the HUD: unlocking the (simulated) front door is R4
   if (want("approval")) {
     const r = await send("Unlock the front door");

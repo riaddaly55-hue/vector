@@ -844,7 +844,13 @@ class MemoryService:
     def log_access(self, task_id: str, entries: Sequence[tuple[Retrieved, bool, str]]) -> None:
         now = self._clock()
         with self.store.transaction() as uow:
+            # a task may retrieve the same memory twice (plan context, then the chat path when
+            # the plan falls through): the first access row stands
+            seen = {a.memory_id for a in uow.memory.accesses(task_id)}
             for rank, (item, included, note) in enumerate(entries, start=1):
+                if item.id in seen:
+                    continue
+                seen.add(item.id)
                 uow.memory.add_access(
                     MemoryAccessRow(
                         task_id=task_id,

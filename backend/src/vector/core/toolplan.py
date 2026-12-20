@@ -97,6 +97,9 @@ class PlanStep(_M):
     arguments: dict[str, Any]
     depends_on: list[str] = Field(default_factory=list, max_length=MAX_STEPS)
     role: Literal["compute", "verify"] = "compute"
+    # the specialist agent that runs this step (Guardian decides the call as that agent);
+    # None: no agent is defined for the tool and the Core runs it for the requester
+    agent: str | None = Field(default=None, max_length=40)
 
 
 class PlanCheck(_M):
@@ -141,6 +144,7 @@ PLAN_SCHEMA: dict[str, Any] = {
                     "arguments": {"type": "object"},
                     "depends_on": {"type": "array", "items": {"type": "string"}},
                     "role": {"type": "string", "enum": ["compute", "verify"]},
+                    "agent": {"type": "string"},
                 },
                 "required": ["id", "tool_id", "purpose", "arguments"],
             },
@@ -276,7 +280,26 @@ def catalogue_text(tools: Sequence[ToolSpec], *, max_chars: int = 2400) -> str:
     return "\n".join(out)
 
 
-def system_prompt(tools: Sequence[ToolSpec]) -> str:
+def agents_text(agents: Mapping[str, Sequence[str]], tools: Sequence[ToolSpec]) -> str:
+    """The specialists the Coordinator may assign, each with the listed tools it may run."""
+    ids = {t.id for t in tools}
+    lines = [
+        f"- {a}: {', '.join(t for t in ts if t in ids)}"
+        for a, ts in agents.items()
+        if any(t in ids for t in ts)
+    ]
+    if not lines:
+        return ""
+    return (
+        "\n\nAgents: you are also the Coordinator. Set each step's agent to the specialist "
+        "listed for its tool (prefer the one whose name matches the work); leave agent null when "
+        "no agent lists the tool. Guardian checks every call as that agent.\n" + "\n".join(lines)
+    )
+
+
+def system_prompt(
+    tools: Sequence[ToolSpec], agents: Mapping[str, Sequence[str]] | None = None
+) -> str:
     return (
         "You are the planning component of V.E.C.T.O.R. Turn the user's mission (English or "
         "Arabic) into a JSON plan of tool calls. Use ONLY the tools listed below, with arguments "
@@ -307,13 +330,16 @@ def system_prompt(tools: Sequence[ToolSpec]) -> str:
         "- language is the mission's language. summary: one sentence, in that language.\n"
         "- answer_template: one or two sentences in the mission's language that state the "
         "outcome, with placeholders {s1.path} pointing at single values (numbers or short "
-        "strings) in outputs, never at whole objects.\n"
+        "strings) in outputs, never at whole objects. It must state every value the mission "
+        "asks for (e.g. each root, the mean and the deviation), each as a placeholder of the "
+        "step that computed it; a verification result alone is not an answer.\n"
         "Return only the JSON object, with exactly this shape:\n"
         + signature(PLAN_SCHEMA)
         + "\nExample (shape only):\n"
         + json.dumps(_EXAMPLE, ensure_ascii=False)
         + "\n\nTools:\n"
         + catalogue_text(tools)
+        + agents_text(agents or {}, tools)
     )
 
 
@@ -463,9 +489,20 @@ def validate(
     check_arguments: Validator,
     *,
     allowlist: Sequence[str] = PLANNER_TOOLS,
+    agents: Mapping[str, Sequence[str]] | None = None,
 ) -> Validation:
     """Check a parsed plan against the registry and the plan rules (nothing runs)."""
     errors: list[str] = []
+    if agents is not None:
+        for s in plan.steps:
+            if s.agent is None:
+                continue
+            may = [a for a, ts in agents.items() if s.tool_id in ts]
+            if s.agent not in agents or s.tool_id not in agents[s.agent]:
+                errors.append(
+                    f"{s.id}: agent {s.agent!r} may not run {s.tool_id}; "
+                    + (f"agents that may: {', '.join(may)}" if may else "use agent null")
+                )
     if not plan.needs_tools:
         if plan.steps:
             errors.append("needs_tools is false but steps were given")
@@ -534,6 +571,40 @@ _BARE_REF = re.compile(r"^s[0-9]{1,2}\.[A-Za-z_][\w.\[\]]*$")
 # ---- execution helpers --------------------------------------------------------------------
 
 _SEG = re.compile(r"([^.\[\]]+)|\[(-?\d+)\]")
+
+
+_FAMILY = (("math.", "mathematics"), ("science.statistics", "data_analysis"),
+           ("science.", "scientific"), ("web.", "research"))  # fmt: skip
+
+
+def default_agent(tool_id: str, agents: Mapping[str, Sequence[str]]) -> str | None:
+    """The specialist that runs a step the Coordinator left unassigned: the agent named for
+    the tool's family when it may run the tool, else the first agent that may, else None."""
+    may = [a for a, ts in agents.items() if tool_id in ts]
+    for prefix, agent in _FAMILY:
+        if tool_id.startswith(prefix) and agent in may:
+            return agent
+    return may[0] if may else None
+
+
+def assign_agents(plan: ToolPlan, agents: Mapping[str, Sequence[str]]) -> ToolPlan:
+    if not agents:
+        return plan
+    steps = [
+        s if s.agent else s.model_copy(update={"agent": default_agent(s.tool_id, agents)})
+        for s in plan.steps
+    ]
+    return plan.model_copy(update={"steps": steps})
+
+
+def team(plan: Mapping[str, Any] | None) -> list[str]:
+    """The distinct specialist agents of a plan, in step order."""
+    out: list[str] = []
+    for s in (plan or {}).get("steps") or []:
+        a = s.get("agent")
+        if a and a not in out:
+            out.append(a)
+    return out
 
 
 class RefError(LookupError):

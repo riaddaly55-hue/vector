@@ -3073,8 +3073,10 @@ def toolplan_text(report: Any, lang: str) -> str:
     for s in report.steps:
         mark = "✓" if s.status == "completed" else "✗"
         ver = s.tool_verification or ("غير مذكور" if ar else "not reported")
+        agent = getattr(s, "agent", None)
+        by = (f" — وكيل {agent}" if ar else f" — {agent} agent") if agent else ""
         lines.append(
-            f"{mark} {s.id} {s.tool_id} ({s.role}): {s.status}; "
+            f"{mark} {s.id} {s.tool_id} ({s.role}){by}: {s.status}; "
             + (f"تحقق الأداة: {ver}" if ar else f"tool verification: {ver}")
         )
     for c in report.checks:
@@ -3082,6 +3084,14 @@ def toolplan_text(report: Any, lang: str) -> str:
         lines.append(f"{mark} {c['step']}.{c['path']} {c['op']}: {c['detail']}")
     for f in getattr(report, "path_fixes", []) or []:
         lines.append(f"↪ {'مسار مُصحَّح' if ar else 'path corrected'}: {f}")
+    review = getattr(report, "review", None)
+    if review:
+        note = f" — {review['note']}" if review.get("note") else ""
+        lines.append(
+            (f"وكيل التحقق: {review['verdict']}{note}")
+            if ar
+            else f"Verification agent review: {review['verdict']}{note}"
+        )
     status = (
         ("تم التحقق" if report.verified else "لم يتم التحقق")
         if ar
@@ -3129,6 +3139,8 @@ def _plan_card(summary: Mapping[str, Any]) -> dict[str, Any]:
             "context",
             "memory_inputs",
             "remembered",
+            "team",
+            "review",
             "verified",
         )
     }

@@ -85,6 +85,9 @@ def parse_params_b(value: str | None) -> float | None:
     return number / 1000 if m.group(2) in "mM" else number
 
 
+RATE_LIMIT_TTL_S = 20
+
+
 def build_candidates(
     catalog: ModelCatalog,
     registry: ProviderRegistry,
@@ -107,7 +110,14 @@ def build_candidates(
         ):
             failing[pid] = f"last health check: {last.state}"
     for pid, (when, kind) in (failures or {}).items():
-        if (now - when).total_seconds() < failure_ttl_s:
+        # a rate limit on one model (provider/model key) is mostly a per-minute window: a
+        # short cool-down; a daily quota then costs one fast refused call per window
+        ttl = (
+            min(failure_ttl_s, RATE_LIMIT_TTL_S)
+            if kind == "rate_limited" and "/" in pid
+            else failure_ttl_s
+        )
+        if (now - when).total_seconds() < ttl:
             failing[pid] = f"recent request failure: {kind}"
     out = []
     for model in catalog.list():

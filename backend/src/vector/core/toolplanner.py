@@ -15,6 +15,7 @@ valid, what ran, every verification and the latencies — the UI and the evaluat
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -72,6 +73,7 @@ class StepRun:
     latency_s: float = 0.0
     error: str | None = None
     output_preview: str = ""
+    agent: str | None = None  # the specialist that ran it (Guardian decided as that agent)
 
 
 @dataclass
@@ -99,10 +101,12 @@ class PlanReport:
     # whose value came from it rather than from the mission text
     context: list[dict[str, Any]] = field(default_factory=list)
     memory_inputs: list[dict[str, Any]] = field(default_factory=list)
+    # the Verification agent's review of a team plan (>= 2 specialists): verdict, issues, note
+    review: dict[str, Any] | None = None
 
     @property
     def planner(self) -> ModelCall | None:
-        ok = [c for c in self.model_calls if c.ok]
+        ok = [c for c in self.model_calls if c.ok and c.purpose != "agent_review"]
         return ok[-1] if ok else None
 
     def to_dict(self, *, with_outputs: bool = False) -> dict[str, Any]:
@@ -126,6 +130,8 @@ class PlanReport:
             "path_fixes": self.path_fixes,
             "context": self.context,
             "memory_inputs": self.memory_inputs,
+            "team": TP.team(self.plan),
+            "review": self.review,
             "verified": self.verified,
             "answer": self.answer,
             "plan_latency_s": round(self.plan_latency_s, 2),
@@ -169,6 +175,9 @@ class ToolPlanner:
         allowlist: Sequence[str] = TP.PLANNER_TOOLS,
         timeout_s: float | None = 120.0,
         thinking: bool | None = None,
+        agents: Mapping[str, Sequence[str]] | None = None,
+        busy_retry_s: float = 0.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self.router = router
         self.port = port
@@ -176,6 +185,11 @@ class ToolPlanner:
         self.allowlist = tuple(allowlist)
         self.timeout_s = timeout_s
         self.thinking = thinking
+        # one more try of the draft after a rate limit's short cool-down (router: 20 s)
+        self.busy_retry_s = busy_retry_s
+        self._sleep = sleep
+        # specialist agent id -> tool ids it may run (the agent registry); empty: no team
+        self.agents: dict[str, tuple[str, ...]] = {a: tuple(ts) for a, ts in (agents or {}).items()}
 
     def tools(self) -> list[TP.ToolSpec]:
         return self.port.specs([t for t in self.allowlist if self.port.available(t)])
@@ -258,9 +272,14 @@ class ToolPlanner:
             report.status = "planner_unavailable"
             report.validation_errors = ["no planner tools are available"]
             return report
-        system = TP.system_prompt(tools)
+        system = TP.system_prompt(tools, self.agents)
         messages = [ChatMessage(role="user", content=TP.with_context(mission, report.context))]
         text = await self._ask(report, "draft", messages, system, actor, conversation_id, privacy)
+        if text is None and self.busy_retry_s > 0 and _busy(report.model_calls[-1].error):
+            await self._sleep(self.busy_retry_s)
+            text = await self._ask(
+                report, "draft", messages, system, actor, conversation_id, privacy
+            )
         for attempt in range(MAX_ROUNDS):
             if text is None:
                 report.status = "planner_unavailable"
@@ -269,9 +288,15 @@ class ToolPlanner:
             val = None
             if plan is not None:
                 val = TP.validate(
-                    plan, self.port.available, self.port.check_arguments, allowlist=self.allowlist
+                    plan,
+                    self.port.available,
+                    self.port.check_arguments,
+                    allowlist=self.allowlist,
+                    agents=self.agents or None,
                 )
                 errors = val.errors
+                if val.ok:
+                    plan = TP.assign_agents(plan, self.agents)
             report.rounds.append(list(errors))
             if plan is not None and val is not None and val.ok:
                 report.plan = plan.model_dump(mode="json")
@@ -342,7 +367,15 @@ class ToolPlanner:
                 report.plan = plan.model_dump(mode="json")
                 steps = list(plan.steps)
                 continue  # retry the same index with the repaired plan
-            await notify({"type": "plan.step", "step": s.id, "tool_id": s.tool_id, "state": "run"})
+            await notify(
+                {
+                    "type": "plan.step",
+                    "step": s.id,
+                    "tool_id": s.tool_id,
+                    "state": "run",
+                    "agent": s.agent,
+                }
+            )
             st = time.monotonic()
             # arguments with references are validated only once resolved: a mismatch is the
             # plan's error (handled like a tool error below), never sent to the tool service
@@ -353,8 +386,14 @@ class ToolPlanner:
                     error={"code": "invalid_arguments", "message": "; ".join(bad)[:500]},
                 )
             else:
+                # a step owned by a specialist is proposed as that agent: Guardian decides it
+                # with the agent's (lower) autonomy, never with the owner's
                 res = await self.port.run(
-                    s.tool_id, args, actor=actor, conversation_id=conversation_id, task_id=task_id
+                    s.tool_id,
+                    args,
+                    actor=f"agent:{s.agent}" if s.agent else actor,
+                    conversation_id=conversation_id,
+                    task_id=task_id,
                 )
             run = StepRun(
                 s.id,
@@ -366,6 +405,7 @@ class ToolPlanner:
                 tool_verification=TP.tool_verification(res.output),
                 error=str(res.error.get("message") or "")[:300] or None,
                 output_preview=json.dumps(res.output, ensure_ascii=False, default=str)[:400],
+                agent=s.agent,
             )
             report.steps.append(run)
             await notify(
@@ -378,6 +418,7 @@ class ToolPlanner:
                     "latency_s": run.latency_s,
                     "tool_verification": run.tool_verification,
                     "error": run.error,
+                    "agent": s.agent,
                 }
             )
             if res.status == "failed" and not exec_repaired:
@@ -428,6 +469,8 @@ class ToolPlanner:
                     plan = fixed
                     report.plan = plan.model_dump(mode="json")
                     self._verify(report, plan, outputs)
+            if len(TP.team(report.plan)) >= 2:
+                await self._review(report, actor, conversation_id, privacy)
             await notify(
                 {
                     "type": "plan.checked",
@@ -435,6 +478,8 @@ class ToolPlanner:
                     "verified": report.verified,
                     "plan": report.plan,
                     "path_fixes": report.path_fixes,
+                    "review": report.review,
+                    "team": TP.team(report.plan),
                 }
             )
         return report
@@ -463,6 +508,65 @@ class ToolPlanner:
             return True
         report.status = "refused" if status in ("refused", "denied", "cancelled") else "failed"
         return False
+
+    async def _review(
+        self, report: PlanReport, actor: str, conversation_id: str | None, privacy: str
+    ) -> None:
+        """The Verification agent reviews a team plan: whether the specialists' tool results
+        answer the mission and agree with each other. It cannot compute or add values. A
+        rejection withdraws "verified"; it can never grant it. The model call is made on the
+        owner's request (through Guardian like every model call): the agent gets no autonomy."""
+        lines = [
+            f"- {s.id} by {s.agent or 'core'} ({s.tool_id}, {s.status}, tool verification "
+            f"{s.tool_verification or 'none'}): {s.output_preview[:300]}"
+            for s in report.steps
+        ]
+        checks = [
+            f"- {c.get('step')}.{c.get('path')} {c.get('op')}: "
+            f"{'passed' if c.get('passed') else 'FAILED'} {str(c.get('detail') or '')[:160]}"
+            for c in report.checks
+        ]
+        content = (
+            f"Mission: {report.mission}\nTeam results:\n"
+            + "\n".join(lines)
+            + "\nChecks:\n"
+            + "\n".join(checks)
+            + f"\nAnswer to report: {report.answer[:400]}"
+        )
+        text = await self._ask(
+            report,
+            "agent_review",
+            [ChatMessage(role="user", content=content[:12000])],
+            REVIEW_SYSTEM,
+            actor,
+            conversation_id,
+            privacy,
+        )
+        call = report.model_calls[-1] if report.model_calls else None
+        by = f"{call.provider}/{call.model}" if call and call.ok else None
+        if text is None:
+            report.review = {"agent": "verification", "verdict": "unavailable", "issues": [],
+                             "note": "the review model was unavailable", "by": None}  # fmt: skip
+            return
+        data, _ = _json_object(text)
+        verdict = str(data.get("verdict") or "")
+        if verdict not in ("accepted", "needs_review", "rejected"):
+            verdict = "needs_review"
+        issues = [str(i)[:200] for i in (data.get("issues") or []) if i][:5]
+        note = str(data.get("note") or "")[:300]
+        report.review = {"agent": "verification", "verdict": verdict, "issues": issues,
+                         "note": note, "by": by}  # fmt: skip
+        if verdict == "rejected" and report.verified:
+            report.verified = False
+            report.checks.append(
+                {
+                    "step": "review",
+                    "path": "verification_agent",
+                    "op": "accepted",
+                    "passed": False,
+                    "detail": (note or "; ".join(issues))[:300],
+                }
+            )
 
     def _verify(self, report: PlanReport, plan: TP.ToolPlan, outputs: Mapping[str, Any]) -> None:
         results = [TP.run_check(c, outputs) for c in plan.checks]
@@ -515,7 +619,7 @@ class ToolPlanner:
             report,
             "check_repair",
             messages,
-            TP.system_prompt(self.tools()),
+            TP.system_prompt(self.tools(), self.agents),
             actor,
             conversation_id,
             privacy,
@@ -573,7 +677,7 @@ class ToolPlanner:
             report,
             "runtime_repair",
             messages,
-            TP.system_prompt(tools),
+            TP.system_prompt(tools, self.agents),
             actor,
             conversation_id,
             privacy,
@@ -594,12 +698,48 @@ class ToolPlanner:
             report.validation_errors = ["runtime repair changed checks on completed steps"]
             return None
         val = TP.validate(
-            fixed, self.port.available, self.port.check_arguments, allowlist=self.allowlist
+            fixed,
+            self.port.available,
+            self.port.check_arguments,
+            allowlist=self.allowlist,
+            agents=self.agents or None,
         )
         if not val.ok:
             report.validation_errors = val.errors
             return None
-        return fixed
+        return TP.assign_agents(fixed, self.agents)
+
+
+def _busy(error: str | None) -> bool:
+    """A passing provider condition worth one retry (rate limit, overload, cooling down)."""
+    e = (error or "").lower()
+    return any(m in e for m in ("rate", "429", "overload", "provider_unavailable", "503"))
+
+
+REVIEW_SYSTEM = (
+    "You are the Verification Agent of V.E.C.T.O.R. Specialist agents ran engine tools for a "
+    "mission. Judge only whether their reported results answer the mission and agree with "
+    "each other (units, magnitudes, obvious contradictions). You cannot compute and must not "
+    "introduce new values. Reply with JSON only: "
+    '{"verdict": "accepted" | "needs_review" | "rejected", "issues": [short strings], '
+    '"note": one sentence}. Use rejected only for a clear contradiction or a result that does '
+    "not answer the mission."
+)
+
+
+def _json_object(text: str) -> tuple[dict[str, Any], str | None]:
+    t = text.strip()
+    if t.startswith("```"):
+        t = t.strip("`")
+        t = t[t.find("{") :] if "{" in t else t
+    start, end = t.find("{"), t.rfind("}")
+    if start < 0 or end <= start:
+        return {}, "no JSON object"
+    try:
+        data = json.loads(t[start : end + 1])
+    except ValueError as exc:
+        return {}, str(exc)
+    return (data, None) if isinstance(data, dict) else ({}, "not an object")
 
 
 def _expectations(checks: Sequence[TP.PlanCheck], steps: set[str] | None = None) -> list[str]:

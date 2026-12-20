@@ -360,3 +360,36 @@ def test_external_calls_are_audited_as_external(tmp_path: Path) -> None:
 def test_settings_field_names() -> None:
     assert "gemini_api_key" in Settings.model_fields
     assert "router_free_tier_providers" in Settings.model_fields
+
+
+def test_a_model_rate_limit_cools_down_for_twenty_seconds_not_the_failure_ttl(
+    tmp_path: Path,
+) -> None:
+    """Live: a per-minute 429 on flash-lite kept it out for 120 s while the other model's daily
+    quota was gone, so every mission in those two minutes found no model."""
+    from datetime import UTC, datetime, timedelta
+
+    from vector.router.candidates import RATE_LIMIT_TTL_S, build_candidates
+
+    db = Database.open(tmp_path / "r.db")
+    gem = FakeProvider("gemini", [])
+    router = make_router(db, [gem], policy=FREE, catalog=CATALOG)
+    now = datetime.now(UTC)
+    key = "gemini/gemini-3.5-flash-lite"
+
+    def failing(age_s: float, kind: str, k: str = key) -> str | None:
+        cands = build_candidates(
+            router.client.catalog,
+            router.client.registry,
+            LOCALITY,
+            failures={k: (now - timedelta(seconds=age_s), kind)},
+            now=now,
+        )
+        c = next(c for c in cands if c.model.id == "gemini-3.5-flash-lite")
+        return c.failing
+
+    assert failing(RATE_LIMIT_TTL_S - 1, "rate_limited") is not None
+    assert failing(RATE_LIMIT_TTL_S + 1, "rate_limited") is None
+    # a provider-wide failure keeps the full TTL
+    assert failing(RATE_LIMIT_TTL_S + 1, "server", "gemini") is not None
+    db.close()

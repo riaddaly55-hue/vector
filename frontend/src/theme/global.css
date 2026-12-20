@@ -424,3 +424,10 @@ button:disabled { cursor: not-allowed; }
 .vx-plan-memory ul { margin: 2px 0 0; padding-inline-start: 18px; }
 .vx-plan-memory li, .vx-plan-memory p { font-size: 12px; }
 .vx-plan-memory .vx-btn { padding: 1px 8px; font-size: 11px; margin-inline-start: 6px; }
+
+/* plan card: team plans (specialist agents + Verification agent review) */
+.vx-plan-team { font-size: 12px; margin: 4px 0; }
+.vx-plan-agent { margin-inline-start: 4px; }
+.vx-plan-review { margin-top: 6px; font-size: 12px; }
+.vx-plan-review[data-verdict="rejected"] { color: var(--vx-danger, #ff6b4a); }
+.vx-plan-review ul { margin: 2px 0 0; padding-inline-start: 18px; }
