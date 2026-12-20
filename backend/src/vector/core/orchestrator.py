@@ -2901,6 +2901,10 @@ def _planner_busy(report: Any) -> Any:
         return None
     last = failed[-1]
     err = (last.error or "").lower()
+    if "no eligible model" in err and "provider_unavailable" in err:
+        # a configured planning provider is cooling down after an error (e.g. a 429 rate
+        # limit): it is busy, not missing, so "configure a provider" would be the wrong advice
+        return last
     if "no eligible model" in err or "not configured" in err or "permission" in err:
         return None
     return last if any(m in err for m in _BUSY_MARKERS) else None

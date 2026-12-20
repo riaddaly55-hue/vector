@@ -555,10 +555,19 @@ def test_core_asks_the_planner_once_when_it_is_unavailable(ctx: AppContext) -> N
     assert len(router.requests) == 1  # not asked again after the rules found nothing
 
 
-def test_a_busy_planning_model_is_reported_not_hidden(ctx: AppContext) -> None:
-    # observed live (try-it mode): Gemini "overloaded" twice; the request fell through to chat
-    # routing, which told the owner to configure a provider
-    router = Router([RuntimeError("provider gemini: overloaded (503)")])
+@pytest.mark.parametrize(
+    "error",
+    [
+        "provider gemini: overloaded (503)",
+        # after a 429 the Router cools the provider down and reports it as unavailable
+        "no eligible model for planning (needs planning >= 2); 6 rejected: not_configured (4), "
+        "provider_unavailable (2)",
+    ],
+)
+def test_a_busy_planning_model_is_reported_not_hidden(ctx: AppContext, error: str) -> None:
+    # observed live (try-it mode): Gemini "overloaded" twice, and a 429 cool-down; the request
+    # fell through to chat routing, which told the owner to configure a provider
+    router = Router([RuntimeError(error)])
     ctx.core.toolplanner = ToolPlanner(router, ctx.core.engines)
     text = "Simulate a cantilever beam with a 10 kN tip load, then verify the deflection"
     sink = Sink()
