@@ -1,0 +1,178 @@
+"""Where the useful values sit inside tool outputs, for the planning prompt.
+
+Many tools declare ``result`` as ``any`` in their output schema, so a planner had to guess
+paths (observed live: ``displacements[1].uy`` where displacements are keyed by node id).
+Each entry is a list of ``(path, note)`` pairs. A path is written for the example in
+``EXAMPLES`` and ``tests/test_result_shapes.py`` runs every example through the real tool
+and resolves every path, so these hints cannot drift from what the tools return.
+Placeholders in notes (``<node id>``) say which segment depends on the arguments.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
+    "math.solve": [
+        ("result.solutions[0].x.exact", "one dict per solution, keyed by variable name"),
+        ("result.solutions[0].x.numeric", "decimal value (may be null)"),
+        ("result.count", "number of solutions"),
+    ],
+    "math.integrate": [
+        ("result.value.exact", "definite or indefinite integral"),
+        ("result.value.numeric", "decimal value (definite only)"),
+    ],
+    "math.differentiate": [("result.derivative.exact", "derivative expression")],
+    "math.simplify": [("result.result.exact", "simplified expression")],
+    "math.substitute": [
+        ("result.result.exact", "value after substitution"),
+        ("result.result.numeric", "decimal value"),
+    ],
+    "math.matrix": [
+        ("result.eigen[0].eigenvalue.exact", "operation=eigen: one entry per eigenvalue"),
+        ("result.eigen[1].eigenvalue.numeric", "decimal eigenvalue"),
+    ],
+    "math.limit": [("result.limit.exact", "the limit")],
+    "math.series": [("result.series.exact", "the series without the order term")],
+    "math.equivalent": [("result.equivalent", "true/false")],
+    "science.unit_convert": [("result.value", "converted number"), ("result.unit", "unit")],
+    "science.quantity": [("result.value", "number in to_unit"), ("result.unit", "unit")],
+    "science.statistics": [
+        ("result.descriptive.mean", "analysis=describe"),
+        ("result.descriptive.std_dev", "sample standard deviation"),
+        ("result.descriptive.median", ""),
+        ("result.inference.mean_confidence_interval[0]", "lower bound"),
+    ],
+    "science.numerical": [("result.value", "method=integrate/evaluate/root: the number")],
+    "science.dimensional_check": [("result.consistent", "true/false")],
+    "science.evaluate_model": [("result.cases[0].values.y", "per case, keyed by definition name")],
+    "science.simulate_structural": [
+        ("result.displacements.n2.uy", "keyed by <node id> (not a list); metres, negative = down"),
+        ("result.reactions.n1.fy", "keyed by <node id> of a support; newtons"),
+        ("result.members.e1.max_abs_moment", "keyed by <element id>; N*m"),
+        ("result.max.displacement.value", "largest displacement magnitude, metres"),
+        ("result.analytic[0].max_abs_deflection_analytic", "built-in closed-form check, metres"),
+        ("result.analytic[0].outcome", "passed/failed"),
+    ],
+    "science.simulate_ode": [
+        ("result.final.y", "keyed by <state name>: value at the end of t_span"),
+        ("result.range.y.max", "keyed by <state name>"),
+    ],
+    "science.simulate_thermal": [
+        ("result.summary.max", "K (or degC)"),
+        ("result.summary.mean", ""),
+        ("result.heat_flows.left", "W/m^2 per boundary"),
+        ("result.analytic.outcome", "passed/failed when a closed form exists"),
+    ],
+    "geometry.cad_plate": [
+        ("verdict", "valid/invalid"),
+        ("data.report.properties.si.mass_kg", "needs requirements.density_kg_m3"),
+        ("data.report.properties.si.volume_m3", ""),
+        ("data.report.properties.display.volume", "in requirements.unit^3 (e.g. mm^3)"),
+    ],
+    "geometry.mass_properties": [
+        ("verdict", "valid/invalid"),
+        ("data.properties.si.mass_kg", "needs density_kg_m3"),
+        ("data.properties.display.volume", "in unit^3"),
+    ],
+}
+
+# One argument set per tool that produces every path above (used by the test only).
+EXAMPLES: dict[str, dict[str, Any]] = {
+    "math.solve": {"equations": ["x**2 - 4 = 0"]},
+    "math.integrate": {"expression": "x*exp(x)", "variable": "x", "lower": "0", "upper": "1"},
+    "math.differentiate": {"expression": "sin(x)*x", "variable": "x"},
+    "math.simplify": {"expression": "(x**2-1)/(x-1)"},
+    "math.substitute": {"expression": "x**2 - 4", "values": {"x": "2"}},
+    "math.matrix": {"operation": "eigen", "a": [["4", "1"], ["2", "3"]]},
+    "math.limit": {"expression": "sin(x)/x", "variable": "x", "point": "0"},
+    "math.series": {"expression": "exp(x)", "variable": "x", "point": "0", "order": 4},
+    "math.equivalent": {"left": "sin(x)**2+cos(x)**2", "right": "1"},
+    "science.unit_convert": {"value": 72, "from_unit": "km/h", "to_unit": "m/s"},
+    "science.quantity": {
+        "quantities": {"m": {"value": 2, "unit": "kg"}, "a": {"value": 3, "unit": "m/s^2"}},
+        "expression": "m*a",
+        "to_unit": "N",
+    },
+    "science.statistics": {"analysis": "describe", "x": [12.1, 11.8, 12.4, 12.0, 11.9, 12.2]},
+    "science.numerical": {
+        "method": "integrate",
+        "expression": "x**2",
+        "variables": ["x"],
+        "lower": 0,
+        "upper": 1,
+    },
+    "science.dimensional_check": {
+        "quantities": {
+            "F": {"value": 6, "unit": "N"},
+            "m": {"value": 2, "unit": "kg"},
+            "a": {"value": 3, "unit": "m/s^2"},
+        },
+        "equation": "F = m*a",
+    },
+    "science.evaluate_model": {
+        "definitions": [{"name": "y", "expression": "2*x"}],
+        "cases": [{"id": "c1", "values": {"x": 3}}],
+    },
+    "science.simulate_structural": {
+        "name": "cantilever",
+        "nodes": [{"id": "n1", "x": 0, "y": 0}, {"id": "n2", "x": 2, "y": 0}],
+        "materials": [{"id": "steel", "elastic_modulus": 2e11}],
+        "sections": [{"id": "s", "area": 0.005, "second_moment": 8e-6}],
+        "elements": [
+            {
+                "id": "e1",
+                "type": "beam",
+                "start": "n1",
+                "end": "n2",
+                "material": "steel",
+                "section": "s",
+            }
+        ],
+        "supports": [{"node": "n1", "ux": True, "uy": True, "rz": True}],
+        "point_loads": [{"node": "n2", "fy": -10000}],
+    },
+    "science.simulate_ode": {
+        "name": "decay",
+        "states": [{"name": "y", "initial": 1}],
+        "equations": {"y": "-y"},
+        "t_span": [0, 1],
+    },
+    "science.simulate_thermal": {
+        "name": "rod",
+        "length": 1,
+        "nx": 11,
+        "material": {"conductivity": 50},
+        "boundaries": {
+            "left": {"type": "temperature", "temperature": 400},
+            "right": {"type": "temperature", "temperature": 300},
+        },
+    },
+    "geometry.cad_plate": {
+        "requirements": {
+            "length": 100,
+            "width": 100,
+            "thickness": 5,
+            "hole_count": 2,
+            "rows": 2,
+            "hole_diameter": 10,
+            "pitch": 50,
+            "row_pitch": 50,
+            "unit": "mm",
+            "density_kg_m3": 2700,
+        }
+    },
+    "geometry.mass_properties": {
+        "solid": {"kind": "box", "size": [10, 20, 30]},
+        "unit": "mm",
+        "density_kg_m3": 7850,
+    },
+}
+
+
+def shape_text(tool_id: str) -> str:
+    """One line for the catalogue, or "" when there is no hint for the tool."""
+    items = RESULT_SHAPES.get(tool_id)
+    if not items:
+        return ""
+    return "; ".join(f"{p}{f' ({n})' if n else ''}" for p, n in items)

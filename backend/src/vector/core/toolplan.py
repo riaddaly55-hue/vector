@@ -30,6 +30,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from vector.core.result_shapes import shape_text
+
 SCHEMA_ID: Literal["core.toolplan.v1"] = "core.toolplan.v1"
 MAX_STEPS = 8
 MAX_CHECKS = 8
@@ -226,6 +228,10 @@ def signature(
             for k, v in props.items()
             if isinstance(v, Mapping)
         ]
+        extra = s.get("additionalProperties")
+        if isinstance(extra, Mapping) and extra:
+            # a map keyed by names the caller chooses, e.g. quantities: {<name>: {value, unit}}
+            items.append(f"<name>: {signature(extra, root, depth + 1)}")
         if not items:
             return "object"
         doc = s.get("description")
@@ -259,7 +265,11 @@ def catalogue_text(tools: Sequence[ToolSpec], *, max_chars: int = 2400) -> str:
             inp = inp[:max_chars] + "…"
         if len(outp) > 900:
             outp = outp[:900] + "…"
-        out.append(f"- {t.id}: {t.description.strip()[:300]}\n  input: {inp}\n  output: {outp}")
+        line = f"- {t.id}: {t.description.strip()[:300]}\n  input: {inp}\n  output: {outp}"
+        where = shape_text(t.id)
+        if where:
+            line += f"\n  values are at (example paths from a real run): {where}"
+        out.append(line)
     return "\n".join(out)
 
 
