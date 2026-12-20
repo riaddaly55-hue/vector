@@ -7,7 +7,7 @@ import { caps, status, TOKEN } from "./fixtures";
 import { FakeWebSocket } from "./setup";
 import { PlanCard } from "../components/chat/PlanCard";
 import { I18nProvider } from "../i18n/I18n";
-import type { PlanView } from "../chat/plan";
+import { planFromStored, type PlanView } from "../chat/plan";
 
 // ---- a scriptable WebSocket and an in-memory REST backend -----------------------------
 
@@ -738,6 +738,41 @@ describe("HUD conversation", () => {
     await waitFor(() => expect(screen.getByTestId("plan-action-note")).toHaveTextContent("Continued: completed"));
     expect(calls).toEqual(["GET /tools/executions/ex-7", 'POST /guardian/approvals/ap-1 {"approve":true}', "POST /core/plans/plan-1/resume {}"]);
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows remembered context as not-evidence, marks inputs taken from memory and forgets on request", async () => {
+    const calls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://x").pathname.replace("/api/v1", "");
+      calls.push(`${init?.method ?? "GET"} ${path}`);
+      return new Response(JSON.stringify({ id: "m-1", status: "deleted" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const plan = planFromStored({
+      toolplan: {
+        status: "completed",
+        verified: true,
+        plan: { summary: "7 × root", steps: [{ id: "s1", tool_id: "math.simplify", purpose: "multiply", role: "compute", arguments: { expression: "3 * 7" } }] },
+        steps: [{ id: "s1", tool_id: "math.simplify", status: "completed" }],
+        checks: [{ step: "s1", path: "result.exact", op: "equals", passed: true, detail: "21" }],
+        context: [{ id: "m-1", kind: "task_outcome", content: "Verified result of an earlier plan. Answer: Roots: -3 and 3." }],
+        memory_inputs: [{ step: "s1", path: "expression", value: "3 * 7", memory_id: "m-1" }],
+        remembered: ["m-2"],
+        run_id: "plan-9",
+      },
+    })!;
+    render(
+      <I18nProvider initial="en">
+        <PlanCard plan={plan} />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("plan-context")).toHaveTextContent("not evidence");
+    expect(screen.getByTestId("plan-context-item")).toHaveTextContent("Roots: -3 and 3.");
+    expect(screen.getByTestId("plan-memory-input")).toHaveTextContent("input from memory");
+    expect(screen.getByTestId("plan-remembered")).toHaveTextContent("Verified result saved to memory");
+    const forget = screen.getAllByTestId("plan-forget").find((b) => b.getAttribute("data-memory") === "m-1")!;
+    fireEvent.click(forget);
+    await waitFor(() => expect(screen.getByTestId("plan-forgotten")).toBeInTheDocument());
+    expect(calls).toEqual(["DELETE /memory/m-1"]);
   });
 
   it("follows a planning lifecycle and labels a stored model plan as validated and not executed", async () => {

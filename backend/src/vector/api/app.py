@@ -460,7 +460,9 @@ def build_context(settings: Settings) -> AppContext:
             tools, guardian, enabled=settings.tools_enabled
         )
     # engine operations the Core selects itself (maths, ...): through the tool service + Guardian
-    core.engines = engine_routes.ToolEnginePort(tools, guardian, enabled=settings.tools_enabled)
+    core.engines = engine_routes.ToolEnginePort(
+        tools, guardian, enabled=settings.tools_enabled, home=home_svc
+    )
     # a plan run still marked running was cut off by a stop or crash: it can be resumed from
     # its first step without an output (completed steps keep theirs)
     core.planruns.interrupt_running()

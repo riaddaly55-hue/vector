@@ -95,6 +95,10 @@ class PlanReport:
     execute_latency_s: float = 0.0
     outputs: dict[str, Any] = field(default_factory=dict)
     path_fixes: list[str] = field(default_factory=list)  # references re-pointed by relocate()
+    # project memory the planner was given as context (never evidence) and the step arguments
+    # whose value came from it rather than from the mission text
+    context: list[dict[str, Any]] = field(default_factory=list)
+    memory_inputs: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def planner(self) -> ModelCall | None:
@@ -120,6 +124,8 @@ class PlanReport:
             "retried": [vars(s) for s in self.retried],
             "checks": self.checks,
             "path_fixes": self.path_fixes,
+            "context": self.context,
+            "memory_inputs": self.memory_inputs,
             "verified": self.verified,
             "answer": self.answer,
             "plan_latency_s": round(self.plan_latency_s, 2),
@@ -240,8 +246,12 @@ class ToolPlanner:
         actor: str,
         conversation_id: str | None = None,
         privacy: str = "personal",
+        context: Sequence[Mapping[str, Any]] = (),
     ) -> PlanReport:
         report = PlanReport(mission=mission)
+        report.context = [
+            {k: c.get(k) for k in ("id", "kind", "content", "epistemic")} for c in context
+        ]
         t0 = time.monotonic()
         tools = self.tools()
         if not tools:
@@ -249,7 +259,7 @@ class ToolPlanner:
             report.validation_errors = ["no planner tools are available"]
             return report
         system = TP.system_prompt(tools)
-        messages = [ChatMessage(role="user", content=mission)]
+        messages = [ChatMessage(role="user", content=TP.with_context(mission, report.context))]
         text = await self._ask(report, "draft", messages, system, actor, conversation_id, privacy)
         for attempt in range(MAX_ROUNDS):
             if text is None:
@@ -269,6 +279,7 @@ class ToolPlanner:
                 report.valid = True
                 report.validation_errors = []
                 report.status = "planned" if plan.needs_tools else "no_tools"
+                report.memory_inputs = TP.memory_inputs(report.plan, mission, report.context)
                 break
             report.validation_errors = errors
             report.plan = plan.model_dump(mode="json") if plan is not None else None

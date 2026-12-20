@@ -317,6 +317,69 @@ def system_prompt(tools: Sequence[ToolSpec]) -> str:
     )
 
 
+CONTEXT_HEADER = (
+    "CONTEXT FROM PROJECT MEMORY (background only, NOT evidence). Use it only to understand "
+    "what the mission refers to (e.g. 'the value we found earlier'). You may take a number "
+    "from it as a step argument when the mission refers to it; never skip a computation "
+    "because the context already states a result, and never put a context value in "
+    "answer_template: every value in the answer comes from a tool step of this plan."
+)
+
+
+def with_context(mission: str, context: Sequence[Mapping[str, Any]]) -> str:
+    """The planner's user message: the mission, then any remembered context, labelled."""
+    if not context:
+        return mission
+    lines = [f"- [{c.get('id')}] {str(c.get('content') or '')[:400]}" for c in context]
+    return f"MISSION:\n{mission}\n\n{CONTEXT_HEADER}\n" + "\n".join(lines)
+
+
+_NUM = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+
+
+def _numbers(text: str) -> set[str]:
+    out: set[str] = set()
+    for m in _NUM.findall(text):
+        try:
+            out.add(repr(float(m)))
+        except ValueError:
+            continue
+    return out
+
+
+def memory_inputs(
+    plan: Mapping[str, Any] | None, mission: str, context: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Step arguments whose number is not in the mission text but is in a remembered item:
+    those inputs came from memory, and the plan card says so (provenance, not evidence)."""
+    if not plan or not context:
+        return []
+    said = _numbers(mission)
+    found: list[dict[str, Any]] = []
+
+    def walk(step: str, path: str, v: Any) -> None:
+        if isinstance(v, Mapping):
+            if "$ref" in v:
+                return
+            for k, x in v.items():
+                walk(step, f"{path}.{k}" if path else str(k), x)
+        elif isinstance(v, list):
+            for i, x in enumerate(v):
+                walk(step, f"{path}[{i}]", x)
+        elif isinstance(v, (int, float, str)) and not isinstance(v, bool):
+            for n in _numbers(str(v)) - said:
+                for c in context:
+                    if n in _numbers(str(c.get("content") or "")):
+                        found.append(
+                            {"step": step, "path": path, "value": v, "memory_id": c.get("id")}
+                        )
+                        return
+
+    for s in plan.get("steps") or []:
+        walk(str(s.get("id")), "", s.get("arguments") or {})
+    return found
+
+
 _EXAMPLE = {
     "schema_id": SCHEMA_ID,
     "needs_tools": True,

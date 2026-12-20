@@ -791,3 +791,129 @@ def test_plan_run_routes_list_resume_and_audit(
     assert client.get("/api/v1/core/plans/nope", headers=auth).status_code == 404
     acts = [(r.action, r.outcome) for r in ctx.guardian.audit.recent(100)]
     assert ("core.plan.resume", "not_resumed") in acts and ("core.plan.resume", "ok") in acts
+
+
+ROOTS_PLAN = plan(
+    [
+        step("s1", "math.solve", {"equations": ["x**2 - 9 = 0"], "variables": ["x"]}),
+        step(
+            "s2",
+            "math.substitute",
+            {"expression": "x**2 - 9", "values": {"x": {"$ref": "s1.result.solutions[1].x.exact"}}},
+            ["s1"],
+            role="verify",
+        ),
+    ],
+    [
+        {"step": "s1", "path": "result.count", "op": "equals", "value": 2},
+        {"step": "s2", "path": "result.result", "op": "equals", "value": 0},
+    ],
+    answer_template="Roots: {s1.result.solutions[0].x.exact} and {s1.result.solutions[1].x.exact}.",
+)
+DOUBLE_PLAN = plan(
+    [step("s1", "math.simplify", {"expression": "3 * 7"})],
+    [{"step": "s1", "path": "result.exact", "op": "equals", "value": "21"}],
+    answer_template="Seven times the positive root is {s1.result.exact}.",
+)
+
+
+def test_verified_results_are_remembered_and_given_to_the_planner_as_context(
+    ctx: AppContext,
+) -> None:
+    """D2.4: a verified plan result is saved with provenance (plan run id); a later mission
+    gets it as labelled CONTEXT (not evidence), the use is logged, the input taken from memory
+    is shown on the card, and once the owner deletes the memory it is no longer offered."""
+    pytest.importorskip("sympy")
+    router = Router([ROOTS_PLAN, DOUBLE_PLAN, DOUBLE_PLAN])
+    ctx.core.toolplanner = ToolPlanner(router, ctx.core.engines)
+    sink = Sink()
+    first = "Please find both roots of x squared minus nine equals zero and verify them"
+    out = asyncio.run(ctx.core.handle(ChatCommand(request_id="tp-mem-1", content=first), sink))
+    assert out.state is TaskState.COMPLETED
+    run_id = sink.of("plan.proposed")[0]["run_id"]
+    stored = ctx.core.memory.list(kinds=["task_outcome"], rule="plan_result")
+    assert len(stored) == 1
+    mem = stored[0]
+    assert mem.epistemic == "system_record" and mem.provenance["references"]["plan_run"] == run_id
+    assert "Roots: -3 and 3." in mem.content
+    msgs = ctx.core.conversations.list_messages(out.conversation_id)
+    card = next(m for m in msgs if m.id == out.result_message_id).metadata["toolplan"]
+    assert card["remembered"] == [mem.id]
+    assert ctx.core.planruns.get(run_id).data["remembered"] == [mem.id]  # type: ignore[union-attr]
+
+    second = "Multiply the positive root of x squared minus nine that we found by seven"
+    sink2 = Sink()
+    out2 = asyncio.run(
+        ctx.core.handle(
+            ChatCommand(request_id="tp-mem-2", content=second, conversation_id=out.conversation_id),
+            sink2,
+        )
+    )
+    assert out2.state is TaskState.COMPLETED
+    prompt = router.requests[1][1][0].content
+    assert TP.CONTEXT_HEADER in prompt and f"[{mem.id}]" in prompt and "NOT evidence" in prompt
+    run2 = ctx.core.planruns.get(sink2.of("plan.proposed")[0]["run_id"])
+    assert run2 is not None
+    rep = run2.public()["report"]
+    assert [c["id"] for c in rep["context"]] == [mem.id]
+    assert {"step": "s1", "path": "expression", "value": "3 * 7", "memory_id": mem.id} in rep[
+        "memory_inputs"
+    ]
+    # the answer is still computed by the tool (evidence), and the use of memory is logged
+    assert "Seven times the positive root is 21." in out2.text
+    task2 = ctx.core.planruns.get(run2.id).task_id  # type: ignore[union-attr]
+    logged = ctx.core.memory.accesses(task2)
+    assert any(a.memory_id == mem.id and a.included for a in logged)
+
+    # the owner forgets it: the next plan gets no context
+    ctx.core.memory.delete(mem.id, actor="user:owner", reason="test")
+    sink3 = Sink()
+    asyncio.run(
+        ctx.core.handle(
+            ChatCommand(request_id="tp-mem-3", content=second, conversation_id=out.conversation_id),
+            sink3,
+        )
+    )
+    # (the second plan's own verified result is a new memory and may still be offered)
+    assert f"[{mem.id}]" not in router.requests[2][1][0].content
+    run3 = ctx.core.planruns.get(sink3.of("plan.proposed")[0]["run_id"])
+    assert run3 is not None
+    assert mem.id not in [c["id"] for c in run3.public()["report"]["context"]]
+
+
+def test_unverified_or_refused_plans_are_not_remembered(ctx: AppContext) -> None:
+    ctx.core.toolplanner = ToolPlanner(Router([PAUSING]), ctx.core.engines)
+    sink = Sink()
+    text = "Simplify 20 + 1, then set the living room thermostat to 21 and check its status"
+    asyncio.run(ctx.core.handle(ChatCommand(request_id="tp-nomem-1", content=text), sink))
+    run = ctx.core.planruns.get(sink.of("plan.proposed")[0]["run_id"])
+    assert run is not None and run.paused_execution_id
+    ctx.guardian.resolve(ctx.tools.get_record(run.paused_execution_id).approval_id, False, by=USER)
+    assert asyncio.run(ctx.core.resume_plan(run.id))["run"]["status"] == "refused"
+    assert ctx.core.memory.list(rule="plan_result") == []
+
+
+def test_memory_inputs_flag_only_numbers_absent_from_the_mission() -> None:
+    ctx_items = [{"id": "m1", "content": "Answer: the root is 3."}]
+    p = {"steps": [{"id": "s1", "arguments": {"expression": "3 * 7", "n": {"$ref": "s0.x"}}}]}
+    assert TP.memory_inputs(p, "multiply the root by 7", ctx_items) == [
+        {"step": "s1", "path": "expression", "value": "3 * 7", "memory_id": "m1"}
+    ]
+    assert TP.memory_inputs(p, "multiply 3 by 7", ctx_items) == []
+    assert TP.with_context("m", []) == "m"
+
+
+def test_the_planner_sees_registered_device_ids_and_a_guessed_id_gets_a_repair(
+    ctx: AppContext,
+) -> None:
+    """Live failure (D2.2 e2e): the planner guessed 'living_room_thermostat'. The spec now
+    lists registered ids and a wrong id is a validation error naming the valid ones."""
+    port = ctx.core.engines
+    (spec,) = port.specs(["home.command"])
+    assert THERMO in spec.description
+    errs = port.check_arguments(
+        "home.command",
+        {"device_id": "living_room_thermostat", "action": "set_setpoint", "value": 21},
+    )
+    assert errs and "not registered" in errs[0] and THERMO in errs[0]
+    assert port.check_arguments("home.status", {"device_ids": [THERMO]}) == []

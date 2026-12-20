@@ -160,6 +160,34 @@ const check = (ok, name, extra = "") => {
     }
   }
 
+  // D2.4: a verified result is remembered and given to the next plan as context (never evidence);
+  // the card shows it and the owner can forget it from there
+  if (want("memory")) {
+    const api = (p, method = "GET") =>
+      page.evaluate(async ([tok, p, m]) => {
+        const r = await fetch(`/api/v1${p}`, { method: m, headers: { Authorization: `Bearer ${tok}` } });
+        return { status: r.status, body: await r.json().catch(() => ({})) };
+      }, [token, p, method]);
+    const seed = await send("Solve x^2 - 9 = 0 for x and verify both roots by substitution");
+    const mems = ((await api("/memory?rule=plan_result&all_projects=true&status=active&limit=50")).body.items || []).filter((m) => /x\^2 - 9 = 0/.test(m.content));
+    check(mems.length > 0, "a verified plan result is saved to memory with its plan run", mems.length ? `${mems[0].id} ${mems[0].content.slice(0, 90)}` : `seed card verified=${seed.card && seed.card.verified}`);
+    const r = await send("Multiply the positive root of x^2 - 9 = 0 that we found earlier by 7");
+    fs.writeFileSync(path.join(outDir, "memory.txt"), r.text);
+    const last = page.locator('[data-role="assistant"]').last();
+    const used = await last.locator('[data-testid="plan-context-item"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-memory")));
+    const hit = mems.find((m) => used.includes(m.id));
+    const value = /\b21\b/.test(r.answer || "");
+    const ok = Boolean(r.card && r.card.verified === "true");
+    check(Boolean(hit) && ok && value, "mission memory", `context=${used.length} seeded-in-context=${Boolean(hit)} verified=${ok} value21=${value}`);
+    await page.screenshot({ path: path.join(outDir, "plan-memory.png") });
+    if (hit) {
+      await last.locator(`[data-testid="plan-forget"][data-memory="${hit.id}"]`).click();
+      await last.getByTestId("plan-forgotten").first().waitFor({ timeout: 10000 }).catch(() => {});
+      const after = await api(`/memory/${hit.id}`);
+      check(after.status === 404 || after.body.status === "deleted", "Forget on the plan card deletes the remembered result", `GET /memory/${hit.id} → ${after.status} ${after.body.status || ""}`);
+    }
+  }
+
   // 3. a Guardian approval from the HUD: unlocking the (simulated) front door is R4
   if (want("approval")) {
     const r = await send("Unlock the front door");

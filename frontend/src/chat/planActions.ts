@@ -33,3 +33,9 @@ export async function resumeByExecution(executionId: string): Promise<ResumeResu
     return null; // not a plan step (404) — nothing to continue
   }
 }
+
+/** Forget a remembered item (DELETE /memory/{id}: the content is redacted, the deletion audited).
+ * It is no longer offered to the planner as context. */
+export async function forgetMemory(memoryId: string): Promise<void> {
+  await api.delete(`/memory/${enc(memoryId)}`);
+}

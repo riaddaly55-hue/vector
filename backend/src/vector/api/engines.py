@@ -17,10 +17,20 @@ from vector.tools import ToolError
 
 
 class ToolEnginePort:
-    def __init__(self, tools: Any, guardian: Any, *, enabled: bool) -> None:
+    def __init__(self, tools: Any, guardian: Any, *, enabled: bool, home: Any = None) -> None:
         self.tools = tools
         self.guardian = guardian
         self.enabled = enabled
+        self.home = home  # HomeService: the planner sees the registered device ids
+
+    def _devices(self) -> list[Any]:
+        if self.home is None:
+            return []
+        try:
+            with self.home.store.read() as repo:
+                return list(repo.devices())[:40]
+        except Exception:  # the registry is a planning aid; never break planning on it
+            return []
 
     def available(self, tool_id: str) -> bool:
         if not self.enabled:
@@ -37,10 +47,15 @@ class ToolEnginePort:
             if t is None:
                 continue
             d = t.definition
+            description = d.description
+            if tid.startswith("home.") and (devices := self._devices()):
+                description += " Registered device ids (use exactly): " + "; ".join(
+                    f"{x.id} ({x.name})" for x in devices
+                )
             out.append(
                 ToolSpec(
                     id=d.id,
-                    description=d.description,
+                    description=description,
                     input_schema=d.input_schema,
                     output_schema=d.output_schema,
                     risk=d.risk,
@@ -60,6 +75,15 @@ class ToolEnginePort:
                 f"{'.'.join(str(p) for p in e['loc']) or 'arguments'}: {e['msg']}"[:300]
                 for e in exc.errors()[:12]
             ]
+        if tool_id in ("home.command", "home.status") and (devices := self._devices()):
+            known = {x.id for x in devices}
+            wanted = arguments.get("device_ids") or [arguments.get("device_id")]
+            bad = [str(w) for w in wanted if isinstance(w, str) and w not in known]
+            if bad:
+                return [
+                    f"device id {b!r} is not registered; use one of: " + ", ".join(sorted(known))
+                    for b in bad
+                ][:3]
         return []
 
     async def run(

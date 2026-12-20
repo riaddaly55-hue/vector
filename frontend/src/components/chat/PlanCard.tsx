@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useI18n } from "../../i18n/I18n";
-import { decidePlanStep, resumePlan } from "../../chat/planActions";
+import { decidePlanStep, forgetMemory, resumePlan } from "../../chat/planActions";
 import { messages as table, type MessageKey } from "../../i18n/messages";
 import type { PlanView } from "../../chat/plan";
 
@@ -13,6 +13,26 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [forgotten, setForgotten] = useState<string[]>([]);
+  const forget = async (id: string) => {
+    setBusy(true);
+    try {
+      await forgetMemory(id);
+      setForgotten((f) => [...f, id]);
+    } catch (err) {
+      setNote((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const forgetButton = (id: string) =>
+    forgotten.includes(id) ? (
+      <span className="vx-muted" data-testid="plan-forgotten"> · {t("plan.forgotten")}</span>
+    ) : (
+      <button type="button" className="vx-btn" data-testid="plan-forget" data-memory={id} disabled={busy} onClick={() => void forget(id)}>
+        {t("plan.forget")}
+      </button>
+    );
   const act = async (fn: () => Promise<{ resumed: boolean; reason?: string; run: { status: string } }>) => {
     setBusy(true);
     setNote(null);
@@ -64,6 +84,18 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
         )}
       </header>
       {plan.summary && <p className="vx-plan-summary" dir="auto">{plan.summary}</p>}
+      {plan.context && plan.context.length > 0 && (
+        <div className="vx-plan-memory" data-testid="plan-context">
+          <span className="vx-plan-title">{t("plan.context")}</span>
+          <ul>
+            {plan.context.map((c) => (
+              <li key={c.id} data-testid="plan-context-item" data-memory={c.id}>
+                <span dir="auto">{c.content.slice(0, 220)}</span> {forgetButton(c.id)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {plan.steps.length > 0 && (
         <ol className="vx-plan-steps">
           {plan.steps.map((s) => (
@@ -74,6 +106,9 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
               <span className="vx-plan-state">{k(`plan.step.${s.state}`, "plan.step.pending")}</span>
               {typeof s.latencyS === "number" && s.state !== "run" && <span className="vx-muted"> · {s.latencyS.toFixed(2)} s</span>}
               {s.toolVerification && <span className="vx-muted"> · {s.toolVerification}</span>}
+              {plan.memoryInputs?.some((m) => m.step === s.id) && (
+                <span className="vx-tag" data-testid="plan-memory-input">{t("plan.from_memory")}</span>
+              )}
               {s.purpose && <p dir="auto">{s.purpose}</p>}
               {s.error && <p className="vx-plan-error" dir="auto">{s.error}</p>}
               {s.executionId && s.state === "awaiting_approval" && (
@@ -144,6 +179,15 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {plan.remembered && plan.remembered.length > 0 && (
+        <div className="vx-plan-memory" data-testid="plan-remembered">
+          {plan.remembered.map((id) => (
+            <p key={id} className="vx-muted">
+              {t("plan.remembered")} <code>{id.slice(0, 8)}</code> {forgetButton(id)}
+            </p>
+          ))}
         </div>
       )}
       {plan.status === "skipped" && plan.errors && plan.errors.length > 0 && (

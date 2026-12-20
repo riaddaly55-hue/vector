@@ -43,12 +43,34 @@ export interface PlanView {
   runId?: string;
   /** references re-pointed to the same key one level down in the tool's output (core/toolplan relocate) */
   pathFixes?: string[];
+  /** project memory the planner was given as CONTEXT (never evidence) */
+  context?: PlanMemoryView[];
+  /** step arguments whose value came from a remembered item, not from the mission text */
+  memoryInputs?: { step: string; path: string; memoryId: string }[];
+  /** memories this verified result was saved as (the owner can forget them) */
+  remembered?: string[];
+}
+
+export interface PlanMemoryView {
+  id: string;
+  kind: string;
+  content: string;
 }
 
 type Raw = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const strs = (v: unknown): string[] | undefined => (Array.isArray(v) && v.length ? v.map(String) : undefined);
 const arr = (v: unknown): Raw[] => (Array.isArray(v) ? (v.filter((x) => x && typeof x === "object") as Raw[]) : []);
+
+function contextOf(v: unknown): PlanMemoryView[] | undefined {
+  const items = arr(v).map((c) => ({ id: str(c.id), kind: str(c.kind), content: str(c.content) })).filter((c) => c.id);
+  return items.length ? items : undefined;
+}
+
+function memoryInputsOf(v: unknown): PlanView["memoryInputs"] {
+  const items = arr(v).map((m) => ({ step: str(m.step), path: str(m.path), memoryId: str(m.memory_id) }));
+  return items.length ? items : undefined;
+}
 
 function plannedBy(v: unknown): string | undefined {
   if (!v || typeof v !== "object") return undefined;
@@ -106,7 +128,7 @@ export function reducePlan(prev: PlanView | undefined, ev: Raw): PlanView | unde
       return { ...(prev ?? { steps: [], checks: [] }), status: "skipped", plannedBy: plannedBy(ev.planned_by), errors: Array.isArray(ev.errors) ? ev.errors.map(String) : undefined };
     case "plan.proposed": {
       const plan = (ev.plan ?? {}) as Raw;
-      return { status: "running", plannedBy: plannedBy(ev.planned_by), summary: str(plan.summary), steps: stepsOf(plan), checks: [], runId: str(ev.run_id) || undefined };
+      return { status: "running", plannedBy: plannedBy(ev.planned_by), summary: str(plan.summary), steps: stepsOf(plan), checks: [], runId: str(ev.run_id) || undefined, context: contextOf(ev.context), memoryInputs: memoryInputsOf(ev.memory_inputs) };
     }
     case "plan.step": {
       const base = prev ?? { status: "running" as const, steps: [], checks: [] };
@@ -160,5 +182,8 @@ export function planFromReport(t: Raw, runId?: string, runStatus?: string): Plan
     verified: t.verified === true,
     retried: arr(t.retried).length || undefined,
     pathFixes: strs(t.path_fixes),
+    context: contextOf(t.context),
+    memoryInputs: memoryInputsOf(t.memory_inputs),
+    remembered: strs(t.remembered),
   };
 }

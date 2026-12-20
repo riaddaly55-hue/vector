@@ -818,6 +818,47 @@ def mission_candidates(
     ]
 
 
+PLAN_RULE = "plan_result"
+PLAN_SUBJECT = "plan_key:"
+
+
+def plan_subject(objective: str) -> str:
+    """The memory subject of a planned mission (a digest of its normalised objective)."""
+    return PLAN_SUBJECT + hashlib.sha256(canonical(objective).encode()).hexdigest()[:24]
+
+
+def plan_result_candidates(
+    *,
+    run_id: str,
+    objective: str,
+    answer: str,
+    results: Iterable[str],
+    privacy: Privacy,
+) -> list[Candidate]:
+    """An episodic system record of a plan whose result passed every check: the objective,
+    the answer and the tool results it came from, with the plan run id in provenance. Only
+    verified plans are recorded; the record is context for later planning, never evidence
+    (later answers are computed again by tools)."""
+    goal = objective.strip().replace("\n", " ")[:300]
+    res = "; ".join(list(results)[:6])
+    body = (
+        f"Verified result of an earlier plan. Objective: {goal} Answer: "
+        f"{answer.strip()[:400]} Tool results: {res or 'none'}."
+    )
+    rec = _make(
+        "task_outcome",
+        body[:1500],
+        f"{goal[:90]} ({run_id})",
+        rule=PLAN_RULE,
+        subject=plan_subject(objective),
+        value="verified",
+        epistemic="system_record",
+        importance=3,
+        privacy=privacy,
+    )
+    return [rec.model_copy(update={"refs": {"plan_run": run_id}})]
+
+
 def programming_candidates(
     *,
     kind: str,

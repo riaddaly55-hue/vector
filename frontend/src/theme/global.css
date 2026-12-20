@@ -418,3 +418,9 @@ button:disabled { cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) { .vx-plan-steps li[data-state="run"] .vx-plan-dot { animation: none; } }
 .vx-plan-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .vx-plan .vx-plan-args { margin: 3px 0 0; overflow-wrap: anywhere; }
+
+/* plan card: project memory used as context / saved results */
+.vx-plan-memory { margin-top: 6px; }
+.vx-plan-memory ul { margin: 2px 0 0; padding-inline-start: 18px; }
+.vx-plan-memory li, .vx-plan-memory p { font-size: 12px; }
+.vx-plan-memory .vx-btn { padding: 1px 8px; font-size: 11px; margin-inline-start: 6px; }

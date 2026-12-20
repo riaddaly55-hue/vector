@@ -33,6 +33,7 @@ from vector.memory.extraction import (
     mission_candidates,
     mission_subject,
     objective_candidate,
+    plan_result_candidates,
     programming_candidates,
     research_candidates,
     task_outcome_candidates,
@@ -339,6 +340,38 @@ class MemoryService:
                 self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
                 for rid in report.reinforced[before:]:
                     self._add_mission_ref(uow, rid, mission_id)
+        return report
+
+    def observe_plan_result(
+        self,
+        src: SourceRef,
+        *,
+        run_id: str,
+        objective: str,
+        answer: str,
+        results: Sequence[str],
+    ) -> ObserveReport:
+        """Keep a verified plan result as an episodic system record (plan run id in
+        provenance). The same objective verified again reinforces the record; recording the
+        same run twice changes nothing."""
+        report = ObserveReport()
+        with self.store.transaction() as uow:
+            for c in plan_result_candidates(
+                run_id=run_id,
+                objective=objective,
+                answer=answer,
+                results=results,
+                privacy=src.privacy,
+            ):
+                if any(
+                    (r.provenance.get("references") or {}).get("plan_run") == run_id
+                    for r in uow.memory.find(subject=c.subject, limit=50)
+                ):
+                    report.skipped.append(
+                        {"rule": c.rule, "kind": c.kind, "reasons": [f"{run_id} is recorded"]}
+                    )
+                    continue
+                self._ingest(uow, c, src, report, actor=SYSTEM_ACTOR)
         return report
 
     @staticmethod

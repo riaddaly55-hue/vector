@@ -44,6 +44,8 @@ def report_from(data: dict[str, Any]) -> PlanReport:
     r.retried = [StepRun(**s) for s in data.get("retried") or []]
     r.checks = list(data.get("checks") or [])
     r.path_fixes = list(data.get("path_fixes") or [])
+    r.context = list(data.get("context") or [])
+    r.memory_inputs = list(data.get("memory_inputs") or [])
     r.verified = bool(data.get("verified"))
     r.answer = str(data.get("answer") or "")
     r.plan_latency_s = float(data.get("plan_latency_s") or 0.0)

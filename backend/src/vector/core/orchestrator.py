@@ -2214,6 +2214,7 @@ class CoreEngine:
             actor=actor,
             conversation_id=h.record.conversation_id,
             privacy=privacy,
+            context=self._plan_context(h, cmd.content, privacy),
         )
         summary = report.to_dict()
         await self._event(
@@ -2270,6 +2271,8 @@ class CoreEngine:
                 "plan": report.plan,
                 "planned_by": summary["planned_by"],
                 "run_id": run.id,
+                "context": report.context,
+                "memory_inputs": report.memory_inputs,
             },
         )
         await self._transition(
@@ -2324,6 +2327,7 @@ class CoreEngine:
         await self._send(h, {"type": "chat.delta", "text": text})
         await self._transition(h, TaskState.VERIFYING)
         planner = summary["planned_by"] or {}
+        remembered = self._remember_plan(run, report)
         message = self._store_message(
             h,
             "assistant",
@@ -2337,7 +2341,7 @@ class CoreEngine:
                     "planner": f"{planner.get('provider')}/{planner.get('model')}",
                     "results": "engine tools (through Guardian)",
                 },
-                "toolplan": {**_plan_card(summary), "run_id": run.id},
+                "toolplan": {**_plan_card(summary), "run_id": run.id, "remembered": remembered},
                 "plan": report.plan,
                 "planned_by": summary["planned_by"],
                 "verified": report.verified,
@@ -2387,10 +2391,88 @@ class CoreEngine:
             )
         return self._outcome(h, text)
 
+    def _plan_context(self, h: _Handle, objective: str, privacy: str) -> list[dict[str, Any]]:
+        """Project memory relevant to a planned mission, given to the planner as CONTEXT (never
+        evidence: answers are still computed by tools). Only active memories; never short-term
+        echoes, conflicted records or memories more private than the request (those are
+        withheld, not used to raise the route). Every retrieval is logged for the task."""
+        try:
+            with self.store.read() as uow:
+                conv = uow.conversations.get(h.record.conversation_id)
+            items = self.memory.for_context(
+                objective,
+                project_id=conv.project_id if conv is not None else None,
+                conversation_id=h.record.conversation_id,
+                limit=8,
+            )
+        except Exception:  # memory must never break planning
+            log.exception("plan context retrieval failed for task %s", h.record.id)
+            return []
+        out: list[dict[str, Any]] = []
+        entries: list[tuple[Any, bool, str]] = []
+        for it in items:
+            why = (
+                "short-term"
+                if it.category == "short_term"
+                else "unresolved conflict"
+                if it.conflicted
+                else "more private than the request"
+                if PRIVACY_ORDER.get(it.privacy, 1) > PRIVACY_ORDER.get(privacy, 1)
+                else "limit"
+                if len(out) >= PLAN_CONTEXT_MAX
+                else ""
+            )
+            entries.append((it, not why, f"plan context: {why or 'given as context'}"))
+            if not why:
+                out.append(
+                    {"id": it.id, "kind": it.kind, "content": it.content, "epistemic": it.epistemic}
+                )
+        if entries:
+            try:
+                self.memory.log_access(h.record.id, entries)
+            except Exception:
+                log.exception("memory access log failed for task %s", h.record.id)
+        return out
+
+    def _remember_plan(self, run: PlanRun, report: Any) -> list[str]:
+        """Save a verified plan result to memory (system record, run id in provenance).
+        Unverified or failed plans are never saved. Returns the memory ids touched."""
+        if not report.verified or report.status != "completed":
+            return []
+        try:
+            with self.store.read() as uow:
+                conv = uow.conversations.get(run.conversation_id)
+            results = [
+                f"{s.id} {s.tool_id}: {s.output_preview[:120]}"
+                for s in report.steps
+                if s.status == "completed"
+            ]
+            rep = self.memory.observe_plan_result(
+                SourceRef(
+                    source_kind="plan",
+                    conversation_id=run.conversation_id,
+                    task_id=run.task_id,
+                    project_id=conv.project_id if conv is not None else None,
+                    privacy=str(run.data.get("privacy") or "personal"),
+                ),
+                run_id=run.id,
+                objective=run.objective,
+                answer=report.answer,
+                results=results,
+            )
+        except Exception:
+            log.exception("remembering plan run %s failed", run.id)
+            return []
+        ids = [*rep.created, *rep.reinforced, *rep.superseded]
+        run.data["remembered"] = ids
+        return ids
+
     def _save_run(self, run: PlanRun, report: Any) -> None:
         """Persist a plan run after a step or at the end (status follows the report)."""
         keep: dict[str, Any] = {
-            k: run.data[k] for k in ("actor", "privacy", "result_message_id") if k in run.data
+            k: run.data[k]
+            for k in ("actor", "privacy", "result_message_id", "remembered")
+            if k in run.data
         }
         run.data = {**report_data(report), **keep}
         status = report.status
@@ -2483,6 +2565,7 @@ class CoreEngine:
     ) -> Message:
         summary = report.to_dict()
         planner = summary["planned_by"] or {}
+        remembered = self._remember_plan(run, report) if kind == "toolplan.result" else []
         with self.store.transaction() as uow:
             message = insert_message(
                 uow,
@@ -2500,7 +2583,11 @@ class CoreEngine:
                             "planner": f"{planner.get('provider')}/{planner.get('model')}",
                             "results": "engine tools (through Guardian)",
                         },
-                        "toolplan": {**_plan_card(summary), "run_id": run.id},
+                        "toolplan": {
+                            **_plan_card(summary),
+                            "run_id": run.id,
+                            "remembered": remembered,
+                        },
                         "verified": report.verified,
                     },
                 ),
@@ -2948,10 +3035,10 @@ _TOOL_WORDS = re.compile(
     r"frame|deflection|stress|load|heat|thermal|temperature|conduction|plate|holes?|cad|"
     r"dataset|data|csv|correlat\w*|statistic\w*|mean|median|regression|outliers?|papers?|"
     r"literature|research|studies|publications?|convert|units?|ode|oscillat\w*|decay|"
-    r"verify|check)\b|"
+    r"verify|check|multipl\w*|divid\w*|roots?|evaluat\w*)\b|"
     r"احسب|حل|معادل|تكامل|اشتق|مشتق|بسط|مصفوف|محاكا|عارض|انحراف|إجهاد|اجهاد|حمل|حرار|توصيل|"
     r"صفيح|ثقوب|ثقب|بيانات|إحصا|احصا|متوسط|انحدار|ارتباط|أبحاث|ابحاث|بحث|أوراق|اوراق|دراسات|"
-    r"حوّل|حول|وحد|تحقق",
+    r"حوّل|حول|وحد|تحقق|اضرب|اقسم|جذر",
     re.I,
 )
 
@@ -3023,6 +3110,9 @@ _BUSY_MARKERS = (
 )
 
 
+PLAN_CONTEXT_MAX = 5
+
+
 def _plan_card(summary: Mapping[str, Any]) -> dict[str, Any]:
     """What the HUD's plan card shows for a stored toolplan message: the plan, who planned it,
     each step's run (status, execution, timing, tool verification) and the checks."""
@@ -3036,6 +3126,9 @@ def _plan_card(summary: Mapping[str, Any]) -> dict[str, Any]:
             "retried",
             "checks",
             "path_fixes",
+            "context",
+            "memory_inputs",
+            "remembered",
             "verified",
         )
     }

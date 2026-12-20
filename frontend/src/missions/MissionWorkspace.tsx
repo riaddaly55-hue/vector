@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client";
 import { planFromReport } from "../chat/plan";
+import { forgetMemory } from "../chat/planActions";
 import { PlanCard } from "../components/chat/PlanCard";
 import { useI18n } from "../i18n/I18n";
 import { messages as table, type MessageKey } from "../i18n/messages";
@@ -198,11 +199,29 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
   const refreshRuns = useCallback(() => {
     void api.get<{ items: PlanRunBrief[] }>("/core/plans?limit=20").then((r) => setPlanRuns(r.items), () => undefined);
   }, []);
+  // verified plan results kept in project memory (context for later plans, never evidence)
+  const [remembered, setRemembered] = useState<{ id: string; content: string; updated_at?: string }[]>([]);
+  const refreshMemory = useCallback(() => {
+    void api
+      .get<{ items: { id: string; content: string; updated_at?: string }[] }>("/memory?rule=plan_result&all_projects=true&status=active&limit=20")
+      .then((r) => setRemembered(r.items), () => undefined);
+  }, []);
   useEffect(() => {
     refreshRuns();
-    const timer = window.setInterval(refreshRuns, 4000);
+    refreshMemory();
+    const timer = window.setInterval(() => {
+      refreshRuns();
+      refreshMemory();
+    }, 4000);
     return () => window.clearInterval(timer);
-  }, [refreshRuns]);
+  }, [refreshRuns, refreshMemory]);
+  const forget = async (id: string) => {
+    try {
+      await forgetMemory(id);
+    } finally {
+      refreshMemory();
+    }
+  };
 
   const load = useCallback(async (mid: string) => {
     try {
@@ -371,6 +390,22 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
                   </span>
                 </button>
                 {openRun === r.id && <PlanCard plan={planFromReport(r.report, r.id, r.status)} onChanged={refreshRuns} />}
+              </li>
+            ))}
+          </ul>
+        )}
+        <h3>{t("ms.remembered")}</h3>
+        <p className="vx-ms-dim">{t("ms.remembered_note")}</p>
+        {remembered.length === 0 ? (
+          <p className="vx-ms-dim">{t("ms.remembered_none")}</p>
+        ) : (
+          <ul className="vx-ms-recent" data-testid="remembered">
+            {remembered.map((m) => (
+              <li key={m.id} data-testid="remembered-item" data-memory={m.id}>
+                <span dir="auto">{m.content.slice(0, 200)}</span>{" "}
+                <button type="button" className="vx-btn" data-testid="remembered-forget" onClick={() => void forget(m.id)}>
+                  {t("plan.forget")}
+                </button>
               </li>
             ))}
           </ul>
