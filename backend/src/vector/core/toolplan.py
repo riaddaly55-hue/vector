@@ -510,6 +510,86 @@ def lookup(outputs: Mapping[str, Any], ref: str) -> Any:
     return cur
 
 
+def _render(step: str, toks: Sequence[tuple[str | None, int | None]]) -> str:
+    return step + "".join(f".{k}" if k is not None else f"[{i}]" for k, i in toks)
+
+
+def relocate(outputs: Mapping[str, Any], ref: str) -> str | None:
+    """A corrected reference when ``ref`` misses a key that exists exactly once one or two
+    levels below the point of the miss (observed live, repeatedly: ``s1.result.numeric`` for
+    ``s1.result.value.numeric``). None when ``ref`` resolves, or the fix is not unique.
+
+    Deterministic and narrow: only a missing *key* (never an index), only the same key name,
+    and the rest of the path must then resolve. The value still comes from the tool's output."""
+    try:
+        lookup(outputs, ref)
+        return None
+    except RefError:
+        pass
+    step, _, path = ref.partition(".")
+    step = step.strip()
+    if step not in outputs:
+        return None
+    toks = [
+        (m.group(1), None) if m.group(1) is not None else (None, int(m.group(2)))
+        for m in _SEG.finditer(path)
+    ]
+    cur: Any = outputs[step]
+    for n, (key, idx) in enumerate(toks):
+        if key is not None and isinstance(cur, Mapping) and key in cur:
+            cur = cur[key]
+            continue
+        if idx is not None and isinstance(cur, list) and -len(cur) <= idx < len(cur):
+            cur = cur[idx]
+            continue
+        if key is None or not isinstance(cur, Mapping):
+            return None
+        found: list[str] = []
+        for a, va in cur.items():
+            if not isinstance(va, Mapping):
+                continue
+            prefixes = [[a]] + [[a, b] for b, vb in va.items() if isinstance(vb, Mapping)]
+            for pre in prefixes:
+                cand = toks[:n] + [(x, None) for x in pre] + toks[n:]
+                text = _render(step, cand)
+                try:
+                    lookup(outputs, text)
+                except RefError:
+                    continue
+                found.append(text)
+        return found[0] if len(found) == 1 else None
+    return None
+
+
+def relocate_plan(plan: ToolPlan, outputs: Mapping[str, Any]) -> tuple[ToolPlan, list[str]]:
+    """``plan`` with unresolved check paths, check value references and answer placeholders
+    re-pointed by :func:`relocate`; the notes say what changed (shown with the result)."""
+    notes: list[str] = []
+
+    def fix(ref: str) -> str:
+        new = relocate(outputs, ref)
+        if new is None:
+            return ref
+        notes.append(f"{ref} → {new}")
+        return new
+
+    checks = []
+    for c in plan.checks:
+        full = fix(f"{c.step}.{c.path}")
+        step, _, cpath = full.partition(".")
+        value = c.value
+        vref = _value_ref(value)
+        if vref is not None:
+            value = {"$ref": fix(vref)}
+        checks.append(c.model_copy(update={"step": step, "path": cpath, "value": value}))
+    template = re.sub(
+        r"\{(s[0-9]{1,2}\.[^{}]+?)\}", lambda m: "{" + fix(m.group(1)) + "}", plan.answer_template
+    )
+    if not notes:
+        return plan, []
+    return plan.model_copy(update={"checks": checks, "answer_template": template}), notes
+
+
 def resolve(value: Any, outputs: Mapping[str, Any]) -> Any:
     """Replace every reference in an argument value by the referenced output."""
     if isinstance(value, dict):

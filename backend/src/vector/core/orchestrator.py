@@ -2854,6 +2854,8 @@ def toolplan_text(report: Any, lang: str) -> str:
     for c in report.checks:
         mark = "✓" if c["passed"] else "✗"
         lines.append(f"{mark} {c['step']}.{c['path']} {c['op']}: {c['detail']}")
+    for f in getattr(report, "path_fixes", []) or []:
+        lines.append(f"↪ {'مسار مُصحَّح' if ar else 'path corrected'}: {f}")
     status = (
         ("تم التحقق" if report.verified else "لم يتم التحقق")
         if ar
@@ -2887,7 +2889,16 @@ def _plan_card(summary: Mapping[str, Any]) -> dict[str, Any]:
     each step's run (status, execution, timing, tool verification) and the checks."""
     return {
         k: summary.get(k)
-        for k in ("status", "planned_by", "plan", "steps", "retried", "checks", "verified")
+        for k in (
+            "status",
+            "planned_by",
+            "plan",
+            "steps",
+            "retried",
+            "checks",
+            "path_fixes",
+            "verified",
+        )
     }
 
 

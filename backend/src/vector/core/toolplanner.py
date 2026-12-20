@@ -94,6 +94,7 @@ class PlanReport:
     plan_latency_s: float = 0.0
     execute_latency_s: float = 0.0
     outputs: dict[str, Any] = field(default_factory=dict)
+    path_fixes: list[str] = field(default_factory=list)  # references re-pointed by relocate()
 
     @property
     def planner(self) -> ModelCall | None:
@@ -118,6 +119,7 @@ class PlanReport:
             "steps": [vars(s) for s in self.steps],
             "retried": [vars(s) for s in self.retried],
             "checks": self.checks,
+            "path_fixes": self.path_fixes,
             "verified": self.verified,
             "answer": self.answer,
             "plan_latency_s": round(self.plan_latency_s, 2),
@@ -396,6 +398,12 @@ class ToolPlanner:
         report.outputs = outputs
         report.execute_latency_s = time.monotonic() - t0
         if report.status == "executed":
+            plan, fixes = TP.relocate_plan(plan, outputs)
+            if fixes:
+                # a key one level off (result.numeric for result.value.numeric), unique in the
+                # tool's own output: re-pointed deterministically and reported with the result
+                report.path_fixes = fixes
+                report.plan = plan.model_dump(mode="json")
             self._verify(report, plan, outputs)
             if not report.verified and any(_path_miss(c) for c in report.checks):
                 fixed = await self._check_repair(
@@ -411,6 +419,7 @@ class ToolPlanner:
                     "checks": report.checks,
                     "verified": report.verified,
                     "plan": report.plan,
+                    "path_fixes": report.path_fixes,
                 }
             )
         return report

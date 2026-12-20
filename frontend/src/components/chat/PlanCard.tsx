@@ -76,6 +76,11 @@ export function PlanCard({ plan }: { plan: PlanView }) {
           {plan.retried} {t("plan.retried")}
         </p>
       ) : null}
+      {plan.pathFixes?.map((f) => (
+        <p key={f} className="vx-muted" data-testid="plan-path-fix">
+          ↪ {t("plan.path_fixed")}: <code>{f}</code>
+        </p>
+      ))}
       {(plan.status === "done" || plan.status === "failed") && (
         <div className="vx-plan-checks" data-testid="plan-checks">
           <span className="vx-plan-title">{t("plan.checks")}</span>

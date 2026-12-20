@@ -37,10 +37,13 @@ export interface PlanView {
   errors?: string[];
   /** steps that failed and were repaired by the planner (kept apart, not results) */
   retried?: number;
+  /** references re-pointed to the same key one level down in the tool's output (core/toolplan relocate) */
+  pathFixes?: string[];
 }
 
 type Raw = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const strs = (v: unknown): string[] | undefined => (Array.isArray(v) && v.length ? v.map(String) : undefined);
 const arr = (v: unknown): Raw[] => (Array.isArray(v) ? (v.filter((x) => x && typeof x === "object") as Raw[]) : []);
 
 function plannedBy(v: unknown): string | undefined {
@@ -111,7 +114,7 @@ export function reducePlan(prev: PlanView | undefined, ev: Raw): PlanView | unde
       const base = prev ?? { status: "running" as const, steps: [], checks: [] };
       // a check repair may re-point paths: keep runs, take the final plan's steps/summary
       const steps = ev.plan ? withRuns(stepsOf(ev.plan), base.steps.filter((s) => s.state !== "pending").map(toRaw)) : base.steps;
-      return { ...base, steps, status: "done", checks: checksOf(ev.checks), verified: ev.verified === true };
+      return { ...base, steps, status: "done", checks: checksOf(ev.checks), verified: ev.verified === true, pathFixes: strs(ev.path_fixes) };
     }
     default:
       return undefined;
@@ -136,5 +139,6 @@ export function planFromStored(meta: Raw): PlanView | undefined {
     checks: checksOf(t.checks),
     verified: t.verified === true,
     retried: arr(t.retried).length || undefined,
+    pathFixes: strs(t.path_fixes),
   };
 }

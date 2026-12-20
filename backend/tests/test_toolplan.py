@@ -601,3 +601,42 @@ def test_resolved_arguments_are_validated_and_repaired() -> None:
     assert report.status == "completed"
     assert report.retried and "list of strings" in (report.retried[0].error or "")
     assert [c[0] for c in port.calls] == ["math.solve", "math.substitute"]  # never sent
+
+
+def test_a_key_one_level_off_is_relocated_only_when_unique() -> None:
+    """Observed live (ar-math, twice): ``s1.result.numeric`` for math.integrate's
+    ``s1.result.value.numeric``. Re-pointed only to the same key name, only when unique."""
+    out = {
+        "s1": {"result": {"definite": True, "value": {"exact": "1", "numeric": 1.0}}},
+        "s2": {"result": {"a": {"x": 1}, "b": {"x": 2}}},
+    }
+    assert TP.relocate(out, "s1.result.numeric") == "s1.result.value.numeric"
+    assert TP.relocate(out, "s1.result.value.numeric") is None  # already resolves
+    assert TP.relocate(out, "s2.result.x") is None  # two candidates: not guessed
+    assert TP.relocate(out, "s1.result.missing") is None
+    assert TP.relocate(out, "s1.result[0]") is None  # indices are never relocated
+    plan = TP.ToolPlan.model_validate(
+        {
+            "needs_tools": True,
+            "steps": [
+                {"id": "s1", "tool_id": "math.integrate", "purpose": "p", "arguments": {}},
+                {"id": "s2", "tool_id": "science.numerical", "purpose": "p", "arguments": {}},
+            ],
+            "checks": [
+                {"step": "s1", "path": "result.numeric", "op": "approx", "value": 1.0},
+                {
+                    "step": "s1",
+                    "path": "result.value.numeric",
+                    "op": "approx",
+                    "value": {"$ref": "s1.result.numeric"},
+                },
+            ],
+            "answer_template": "The integral is {s1.result.numeric}.",
+        }
+    )
+    fixed, notes = TP.relocate_plan(plan, out)
+    assert [c.path for c in fixed.checks] == ["result.value.numeric", "result.value.numeric"]
+    assert fixed.checks[1].value == {"$ref": "s1.result.value.numeric"}
+    assert TP.fill(fixed.answer_template, out) == "The integral is 1."
+    assert len(notes) == 3 and all("→ s1.result.value.numeric" in n for n in notes)
+    assert all(TP.run_check(c, out).passed for c in fixed.checks)
