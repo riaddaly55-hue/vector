@@ -463,7 +463,10 @@ def build_context(settings: Settings) -> AppContext:
     if settings.core_model_planning and settings.tools_enabled:
         # engine missions no rule matched: planned by a model, executed via tools + Guardian
         core.toolplanner = ToolPlanner(
-            router, core.engines, preferred_providers=settings.core_planning_providers
+            router,
+            core.engines,
+            preferred_providers=settings.core_planning_providers,
+            timeout_s=settings.core_planning_timeout_s,
         )
     if tools.base.perception is not None:  # camera requests: observations from the browser
         core.perception = perception_routes.ServicePerceptionPort(

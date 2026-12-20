@@ -251,7 +251,7 @@ class Sink:
 
 
 async def main(out_dir: Path, only: list[str]) -> None:
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 - one-off setup in a CLI script
     settings = load_settings().model_copy(update={"data_dir": out_dir / "data"})
     if not settings.core_model_planning:
         raise SystemExit("core_model_planning is off in backend/.env")
@@ -316,6 +316,7 @@ async def main(out_dir: Path, only: list[str]) -> None:
         (out_dir / f"{m['id']}.json").write_text(
             json.dumps(
                 {"row": row, "report": rep.to_dict(with_outputs=True) if rep else None,
+                 "replies": rep.replies if rep else [],
                  "events": [e for e in sink.events if e["type"] != "chat.delta"][:80]},
                 ensure_ascii=False, indent=1, default=str,
             )

@@ -228,6 +228,8 @@ class Settings(BaseSettings):
     # falls back to any other eligible model (the local one) when they are unavailable.
     core_model_planning: bool = False
     core_planning_providers: list[str] = Field(default_factory=list)
+    # per planning call; a local CPU model may need several minutes for a long tool catalogue
+    core_planning_timeout_s: float = Field(default=180.0, ge=5.0, le=900.0)
     core_max_output_tokens: int = Field(default=1024, ge=1, le=200_000)
     core_stream_idle_timeout_s: float = Field(default=60.0, ge=1.0, le=900.0)
     core_task_timeout_s: float = Field(default=300.0, ge=5.0, le=3600.0)

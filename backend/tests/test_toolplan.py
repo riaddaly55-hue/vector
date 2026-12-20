@@ -360,6 +360,32 @@ def test_failed_check_fails_the_mission() -> None:
     assert report.status == "failed" and not report.verified
 
 
+def test_check_repair_takes_only_checks_even_if_the_reply_rewrites_steps() -> None:
+    wrong = json.loads(json.dumps(GOOD))
+    wrong["checks"][0]["path"] = "result.residual"  # not in the real output
+    fixed = json.loads(json.dumps(GOOD))
+    fixed["steps"][1]["purpose"] = "reworded by the model"  # ignored: steps already ran
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([wrong, fixed]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert [c.purpose for c in report.model_calls] == ["draft", "check_repair"]
+    assert report.status == "completed" and report.verified
+    assert len(port.calls) == 2  # nothing re-run
+
+
+def test_check_repair_rejects_checks_on_unknown_steps() -> None:
+    wrong = json.loads(json.dumps(GOOD))
+    wrong["checks"][0]["path"] = "result.residual"
+    bogus = json.loads(json.dumps(GOOD))
+    bogus["checks"][0]["step"] = "s7"
+    port = Port(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([wrong, bogus]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.status == "failed" and not report.verified
+
+
 # ---- Core path with the real tool service ---------------------------------------------------
 
 
@@ -424,3 +450,28 @@ def test_core_falls_through_to_chat_when_the_planner_finds_no_tools(ctx: AppCont
     skipped = sink.of("plan.skipped")
     assert skipped and skipped[0]["status"] == "no_tools"
     assert not sink.of("plan.proposed")
+
+
+def test_resolved_arguments_are_validated_and_repaired() -> None:
+    p = json.loads(json.dumps(GOOD))
+    p["steps"].append(
+        step("s3", "math.solve", {"equations": {"$ref": "s1.result.solutions"}}, ["s1"])
+    )
+    fixed = json.loads(json.dumps(GOOD))
+
+    class Strict(Port):
+        def check_arguments(self, tool_id: str, arguments: dict[str, Any]) -> list[str]:
+            eq = arguments.get("equations")
+            if tool_id == "math.solve" and not (
+                isinstance(eq, list) and all(isinstance(x, str) for x in eq)
+            ):
+                return ["equations: Input should be a list of strings"]
+            return []
+
+    port = Strict(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([p, fixed]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.status == "completed"
+    assert report.retried and "list of strings" in (report.retried[0].error or "")
+    assert [c[0] for c in port.calls] == ["math.solve", "math.substitute"]  # never sent

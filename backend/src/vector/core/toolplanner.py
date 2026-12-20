@@ -326,9 +326,18 @@ class ToolPlanner:
                 continue  # retry the same index with the repaired plan
             await notify({"type": "plan.step", "step": s.id, "tool_id": s.tool_id, "state": "run"})
             st = time.monotonic()
-            res = await self.port.run(
-                s.tool_id, args, actor=actor, conversation_id=conversation_id, task_id=task_id
-            )
+            # arguments with references are validated only once resolved: a mismatch is the
+            # plan's error (handled like a tool error below), never sent to the tool service
+            bad = self.port.check_arguments(s.tool_id, args)
+            if bad:
+                res = EngineResult(
+                    "failed",
+                    error={"code": "invalid_arguments", "message": "; ".join(bad)[:500]},
+                )
+            else:
+                res = await self.port.run(
+                    s.tool_id, args, actor=actor, conversation_id=conversation_id, task_id=task_id
+                )
             run = StepRun(
                 s.id,
                 s.tool_id,
@@ -445,7 +454,15 @@ class ToolPlanner:
         if text is None:
             return None
         fixed, _errors = TP.parse(text)
-        if fixed is None or fixed.steps != plan.steps:
+        if fixed is None:
+            return None
+        # Only checks and the answer template are taken from the reply; the steps already ran,
+        # so any change the model made to them is ignored rather than failing the repair.
+        ids = {s.id for s in plan.steps}
+        if any(
+            c.step not in ids or any(r.split(".", 1)[0] not in ids for r in TP.refs(c.value))
+            for c in fixed.checks
+        ):
             return None
         if not any(c.op in TP.VALUE_OPS for c in fixed.checks) and not all(
             s.tool_id in TP.LOOKUP_TOOLS for s in fixed.steps
