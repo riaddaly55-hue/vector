@@ -416,3 +416,5 @@ button:disabled { cursor: not-allowed; }
 .vx-plan-checks li[data-passed="false"] { color: var(--vx-danger); }
 @keyframes vx-plan-pulse { from { opacity: 0.45; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .vx-plan-steps li[data-state="run"] .vx-plan-dot { animation: none; } }
+.vx-plan-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.vx-plan .vx-plan-args { margin: 3px 0 0; overflow-wrap: anywhere; }

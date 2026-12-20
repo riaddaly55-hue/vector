@@ -22,6 +22,7 @@ from vector.core.engines import EngineResult
 from vector.core.lifecycle import TaskState
 from vector.core.orchestrator import ChatCommand, multi_step, toolplan_text, wants_tools
 from vector.core.toolplanner import ToolPlanner
+from vector.guardian.models import USER
 
 # ---- helpers ------------------------------------------------------------------------------
 
@@ -640,3 +641,151 @@ def test_a_key_one_level_off_is_relocated_only_when_unique() -> None:
     assert TP.fill(fixed.answer_template, out) == "The integral is 1."
     assert len(notes) == 3 and all("→ s1.result.value.numeric" in n for n in notes)
     assert all(TP.run_check(c, out).passed for c in fixed.checks)
+
+
+def _counting(port: Any) -> list[str]:
+    calls: list[str] = []
+    real = port.run
+
+    async def run(tool_id: str, arguments: dict[str, Any], **kw: Any) -> EngineResult:
+        calls.append(tool_id)
+        return await real(tool_id, arguments, **kw)
+
+    port.run = run
+    return calls
+
+
+THERMO = "sim.living_room.thermostat"
+PAUSING = plan(
+    [
+        step("s1", "math.simplify", {"expression": "20 + 1"}),
+        step("s2", "home.command", {"device_id": THERMO, "action": "set_setpoint", "value": 21}),
+        step("s3", "home.status", {"device_ids": [THERMO]}, ["s2"], role="verify"),
+    ],
+    [
+        {"step": "s1", "path": "result.result.exact", "op": "equals", "value": "21"},
+        {"step": "s2", "path": "verification", "op": "equals", "value": "verified"},
+        {"step": "s3", "path": "devices", "op": "nonempty"},
+    ],
+    answer_template="Setpoint command: {s2.verification}.",
+)
+
+
+def test_a_plan_pauses_for_approval_and_resumes_from_that_step(ctx: AppContext) -> None:
+    """D2.2: the plan pauses at the step Guardian holds; resuming before the owner decides
+    changes nothing; after Approve it continues from that step and never re-runs s1."""
+    ctx.core.toolplanner = ToolPlanner(Router([PAUSING]), ctx.core.engines)
+    calls = _counting(ctx.core.engines)
+    sink = Sink()
+    text = "Simplify 20 + 1, then set the living room thermostat to 21 and check its status"
+    out = asyncio.run(ctx.core.handle(ChatCommand(request_id="tp-pause", content=text), sink))
+    assert out.state is TaskState.BLOCKED
+    assert calls == ["math.simplify", "home.command"]
+    paused = [e for e in sink.of("plan.step") if e["state"] == "awaiting_approval"]
+    assert paused and paused[0]["step"] == "s2"
+    run_id = sink.of("plan.proposed")[0]["run_id"]
+    run = ctx.core.planruns.get(run_id)
+    assert run is not None and run.status == "awaiting_approval"
+    assert run.paused_execution_id == paused[0]["execution_id"]
+    # the stored notice carries the card with the run id (the HUD's Approve & continue)
+    notice = [m for m in ctx.core.conversations.list_messages(out.conversation_id)][-1]
+    assert notice.metadata["toolplan"]["run_id"] == run_id
+
+    # resuming before the owner decides: still paused, nothing ran
+    r = asyncio.run(ctx.core.resume_plan(run_id))
+    assert r == {**r, "resumed": False, "reason": "approval_pending"}
+    assert calls == ["math.simplify", "home.command"]
+
+    ex = ctx.tools.get_record(run.paused_execution_id)
+    ctx.guardian.resolve(ex.approval_id, True, by=USER)
+    r = asyncio.run(ctx.core.resume_plan(run_id))
+    assert r["resumed"] is True and r["run"]["status"] == "completed", r["run"]["report"]
+    assert calls == ["math.simplify", "home.command", "home.status"]  # s1 not re-run
+    rep = r["run"]["report"]
+    assert rep["verified"] is True and [s["status"] for s in rep["steps"]] == ["completed"] * 3
+    last = ctx.core.conversations.list_messages(out.conversation_id)[-1]
+    assert last.role == "assistant" and last.metadata["kind"] == "toolplan.result"
+    assert "Setpoint command: verified." in last.content
+    # a second resume is a no-op
+    assert asyncio.run(ctx.core.resume_plan(run_id))["resumed"] is False
+
+
+def test_a_denied_step_ends_the_plan_as_refused(ctx: AppContext) -> None:
+    ctx.core.toolplanner = ToolPlanner(Router([PAUSING]), ctx.core.engines)
+    sink = Sink()
+    text = "Simplify 20 + 1, then set the living room thermostat to 21 and check its status"
+    asyncio.run(ctx.core.handle(ChatCommand(request_id="toolplan-deny", content=text), sink))
+    run_id = sink.of("plan.proposed")[0]["run_id"]
+    run = ctx.core.planruns.get(run_id)
+    assert run is not None and run.paused_execution_id
+    ctx.guardian.resolve(ctx.tools.get_record(run.paused_execution_id).approval_id, False, by=USER)
+    r = asyncio.run(ctx.core.resume_plan(run_id))
+    assert r["run"]["status"] == "refused"
+    assert [s["status"] for s in r["run"]["report"]["steps"]] == ["completed", "refused"]
+
+
+def test_an_interrupted_run_resumes_without_rerunning_completed_steps(ctx: AppContext) -> None:
+    real = plan(
+        [
+            SOLVE,
+            step(
+                "s2",
+                "math.substitute",
+                {
+                    "expression": "x**2 - 4",
+                    "values": {"x": {"$ref": "s1.result.solutions[0].x.exact"}},
+                },
+                ["s1"],
+                role="verify",
+            ),
+        ],
+        [{"step": "s2", "path": "result.result.exact", "op": "equals", "value": "0"}],
+    )
+    ctx.core.toolplanner = ToolPlanner(Router([real]), ctx.core.engines)
+    sink = Sink()
+    text = "Solve x squared minus four equals zero, then verify the root"
+    out = asyncio.run(
+        ctx.core.handle(ChatCommand(request_id="toolplan-interrupt", content=text), sink)
+    )
+    assert out.state is TaskState.COMPLETED
+    run = ctx.core.planruns.get(sink.of("plan.proposed")[0]["run_id"])
+    assert run is not None and run.status == "completed"
+    # simulate a stop after s1: drop s2's run and output, mark the row running, restart
+    run.data["steps"] = run.data["steps"][:1]
+    run.data["outputs"] = {"s1": run.data["outputs"]["s1"]}
+    run.status = "running"
+    ctx.core.planruns.save(run)
+    assert ctx.core.planruns.interrupt_running() == 1
+    calls = _counting(ctx.core.engines)
+    r = asyncio.run(ctx.core.resume_plan(run.id))
+    assert r["run"]["status"] == "completed" and calls == ["math.substitute"]
+
+
+def test_plan_run_routes_list_resume_and_audit(
+    ctx: AppContext, client: Any, auth: dict[str, str]
+) -> None:
+    ctx.core.toolplanner = ToolPlanner(Router([PAUSING]), ctx.core.engines)
+    sink = Sink()
+    text = "Simplify 20 + 1, then set the living room thermostat to 21 and check its status"
+    asyncio.run(ctx.core.handle(ChatCommand(request_id="toolplan-api01", content=text), sink))
+    run_id = sink.of("plan.proposed")[0]["run_id"]
+    assert client.get("/api/v1/core/plans").status_code == 401  # token required
+    items = client.get("/api/v1/core/plans", headers=auth).json()["items"]
+    assert items[0]["id"] == run_id and items[0]["status"] == "awaiting_approval"
+    assert items[0]["progress"] == {"done": 1, "total": 3}
+    assert "outputs" not in items[0]["report"]  # raw outputs stay server-side
+    eid = items[0]["paused_execution_id"]
+    pending = client.post(f"/api/v1/core/plans/by-execution/{eid}/resume", headers=auth).json()
+    assert pending["resumed"] is False and pending["reason"] == "approval_pending"
+    approval = ctx.tools.get_record(eid).approval_id
+    assert (
+        client.post(
+            f"/api/v1/guardian/approvals/{approval}", json={"approve": True}, headers=auth
+        ).status_code
+        == 200
+    )
+    done = client.post(f"/api/v1/core/plans/{run_id}/resume", headers=auth).json()
+    assert done["resumed"] is True and done["run"]["status"] == "completed"
+    assert client.get("/api/v1/core/plans/nope", headers=auth).status_code == 404
+    acts = [(r.action, r.outcome) for r in ctx.guardian.audit.recent(100)]
+    assert ("core.plan.resume", "not_resumed") in acts and ("core.plan.resume", "ok") in acts

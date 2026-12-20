@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useI18n } from "../../i18n/I18n";
+import { decidePlanStep, resumePlan } from "../../chat/planActions";
 import { messages as table, type MessageKey } from "../../i18n/messages";
 import type { PlanView } from "../../chat/plan";
 
@@ -7,8 +9,23 @@ const has = (key: string): key is MessageKey => key in table.en;
 /** A model-planned engine mission, shown in chat: who planned it, each step with its tool and
  * live status, Guardian approvals, and the checks with their verdict. Everything shown was
  * reported by the backend (chat/plan.ts); nothing is inferred here. */
-export function PlanCard({ plan }: { plan: PlanView }) {
+export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () => void }) {
   const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const act = async (fn: () => Promise<{ resumed: boolean; reason?: string; run: { status: string } }>) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await fn();
+      setNote(r.resumed ? `${t("plan.resumed")}: ${r.run.status}` : `${t("plan.not_resumed")}: ${r.reason ?? r.run.status}`);
+      onChanged?.();
+    } catch (err) {
+      setNote((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const k = (key: string, fallback: MessageKey) => t(has(key) ? key : fallback);
   const headline =
     plan.status === "drafting"
@@ -17,6 +34,8 @@ export function PlanCard({ plan }: { plan: PlanView }) {
         ? "plan.skipped"
         : plan.status === "awaiting_approval"
           ? "plan.awaiting_approval"
+          : plan.status === "interrupted"
+            ? "plan.interrupted"
           : plan.status === "done" || plan.status === "failed"
             ? plan.verified
               ? "plan.done_verified"
@@ -58,9 +77,16 @@ export function PlanCard({ plan }: { plan: PlanView }) {
               {s.purpose && <p dir="auto">{s.purpose}</p>}
               {s.error && <p className="vx-plan-error" dir="auto">{s.error}</p>}
               {s.executionId && s.state === "awaiting_approval" && (
-                <p className="vx-muted">
-                  <code>{s.executionId}</code>
-                </p>
+                <>
+                  {s.args && (
+                    <p className="vx-plan-args" data-testid="plan-step-args">
+                      <code dir="ltr">{JSON.stringify(s.args).slice(0, 300)}</code>
+                    </p>
+                  )}
+                  <p className="vx-muted">
+                    <code>{s.executionId}</code>
+                  </p>
+                </>
               )}
             </li>
           ))}
@@ -69,6 +95,28 @@ export function PlanCard({ plan }: { plan: PlanView }) {
       {waiting && (
         <p className="vx-chat-cause" role="status" data-testid="plan-approval">
           {t("plan.approval_hint")}
+        </p>
+      )}
+      {waiting && plan.runId && waiting.executionId && plan.status === "awaiting_approval" && (
+        <div className="vx-plan-actions">
+          <button type="button" className="vx-btn" data-testid="plan-approve" disabled={busy} onClick={() => void act(() => decidePlanStep(plan.runId!, waiting.executionId!, true))}>
+            {t("plan.approve_continue")}
+          </button>
+          <button type="button" className="vx-btn" data-testid="plan-deny" disabled={busy} onClick={() => void act(() => decidePlanStep(plan.runId!, waiting.executionId!, false))}>
+            {t("plan.deny")}
+          </button>
+        </div>
+      )}
+      {plan.status === "interrupted" && plan.runId && (
+        <div className="vx-plan-actions">
+          <button type="button" className="vx-btn" data-testid="plan-resume" disabled={busy} onClick={() => void act(() => resumePlan(plan.runId!))}>
+            {t("plan.resume")}
+          </button>
+        </div>
+      )}
+      {note && (
+        <p className="vx-muted" role="status" data-testid="plan-action-note">
+          {note}
         </p>
       )}
       {plan.retried ? (

@@ -11,6 +11,8 @@ export interface PlanStepView {
   toolId: string;
   purpose: string;
   role: string;
+  /** the planned arguments (shown when the owner is asked to approve this step) */
+  args?: Record<string, unknown>;
   state: StepState;
   executionId?: string | null;
   latencyS?: number;
@@ -28,7 +30,7 @@ export interface PlanCheckView {
 
 export interface PlanView {
   /** drafting: the model is planning · proposed/running · done: checks reported · skipped */
-  status: "drafting" | "running" | "done" | "skipped" | "awaiting_approval" | "failed";
+  status: "drafting" | "running" | "done" | "skipped" | "awaiting_approval" | "interrupted" | "failed";
   plannedBy?: string;
   summary?: string;
   steps: PlanStepView[];
@@ -37,6 +39,8 @@ export interface PlanView {
   errors?: string[];
   /** steps that failed and were repaired by the planner (kept apart, not results) */
   retried?: number;
+  /** the durable plan run (GET /core/plans/{id}); needed to approve and continue */
+  runId?: string;
   /** references re-pointed to the same key one level down in the tool's output (core/toolplan relocate) */
   pathFixes?: string[];
 }
@@ -59,6 +63,7 @@ function stepsOf(plan: unknown): PlanStepView[] {
     toolId: str(s.tool_id),
     purpose: str(s.purpose),
     role: str(s.role) || "compute",
+    args: s.arguments && typeof s.arguments === "object" ? (s.arguments as Record<string, unknown>) : undefined,
     state: "pending",
   }));
 }
@@ -101,7 +106,7 @@ export function reducePlan(prev: PlanView | undefined, ev: Raw): PlanView | unde
       return { ...(prev ?? { steps: [], checks: [] }), status: "skipped", plannedBy: plannedBy(ev.planned_by), errors: Array.isArray(ev.errors) ? ev.errors.map(String) : undefined };
     case "plan.proposed": {
       const plan = (ev.plan ?? {}) as Raw;
-      return { status: "running", plannedBy: plannedBy(ev.planned_by), summary: str(plan.summary), steps: stepsOf(plan), checks: [] };
+      return { status: "running", plannedBy: plannedBy(ev.planned_by), summary: str(plan.summary), steps: stepsOf(plan), checks: [], runId: str(ev.run_id) || undefined };
     }
     case "plan.step": {
       const base = prev ?? { status: "running" as const, steps: [], checks: [] };
@@ -130,9 +135,24 @@ export function planFromStored(meta: Raw): PlanView | undefined {
   const tp = meta.toolplan;
   if (!tp || typeof tp !== "object") return undefined;
   const t = tp as Raw;
-  const status = str(t.status);
+  return planFromReport(t, str(t.run_id) || undefined);
+}
+
+/** The plan view of a saved run report (`metadata.toolplan`, or `report` of GET /core/plans). */
+export function planFromReport(t: Raw, runId?: string, runStatus?: string): PlanView {
+  const status = runStatus ?? str(t.status);
   return {
-    status: status === "awaiting_approval" ? "awaiting_approval" : status === "completed" ? "done" : status === "failed" ? "failed" : "done",
+    runId,
+    status:
+      status === "awaiting_approval"
+        ? "awaiting_approval"
+        : status === "interrupted"
+          ? "interrupted"
+          : status === "running" || status === "planned"
+            ? "running"
+            : status === "failed" || status === "refused"
+              ? "failed"
+              : "done",
     plannedBy: plannedBy(t.planned_by),
     summary: str(((t.plan ?? {}) as Raw).summary),
     steps: withRuns(stepsOf(t.plan), arr(t.steps)),

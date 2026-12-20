@@ -70,6 +70,9 @@ function Stages({ phases, final }: { phases: Phase[]; final: boolean }) {
 
 const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: TaskRecord }) {
   const { t } = useI18n();
+  const store = useChatStore();
+  // after Approve & continue / Deny, the resumed result is stored in this conversation
+  const reload = () => void store.loadConversation(m.conversation_id);
   const k = useKey();
   const meta = m.metadata;
   const plan = planFromStored(meta);
@@ -93,7 +96,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
       <li className="vx-chat-msg" data-role="notice">
         <span className="vx-chat-who">{t("chat.notice")}</span>
         <p dir="auto">{m.content}</p>
-        {plan && <PlanCard plan={plan} />}
+        {plan && <PlanCard plan={plan} onChanged={reload} />}
         {task && <Cause error={task.error} />}
       </li>
     );
@@ -107,7 +110,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
         {status !== "completed" && <span className="vx-tag" data-status={status}>{k(`status.${status}`, "status.incomplete")}</span>}
       </span>
       <p dir="auto">{m.content}</p>
-      {plan && <PlanCard plan={plan} />}
+      {plan && <PlanCard plan={plan} onChanged={reload} />}
       {status !== "completed" && task && <Cause error={task.error} />}
       {task && <Verification v={task.verification as Partial<VerificationResult>} />}
     </li>

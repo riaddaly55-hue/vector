@@ -63,6 +63,9 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "web.search_scholarly",
     "home.list",
     "home.status",
+    # a device command in a plan is decided by Guardian like any other: sensitive classes and
+    # real devices always wait for the owner's approval, and the plan pauses at that step
+    "home.command",
 )
 
 # tools whose results are lists of records, where presence checks are the meaningful ones

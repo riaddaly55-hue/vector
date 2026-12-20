@@ -90,7 +90,13 @@ export const chatEn = {
   "plan.step.awaiting_approval": "needs your approval",
   "plan.step.refused": "refused by Guardian",
   "plan.role.verify": "verification step",
-  "plan.approval_hint": "Approve or deny it in the Tasks panel.",
+  "plan.approval_hint": "Approve it here (or in the Tasks panel): the plan continues from this step; finished steps are not run again.",
+  "plan.approve_continue": "Approve & continue",
+  "plan.deny": "Deny",
+  "plan.resume": "Resume from the first unfinished step",
+  "plan.resumed": "Continued",
+  "plan.not_resumed": "Not continued",
+  "plan.interrupted": "Interrupted by a restart — can be resumed",
 };
 
 export type ChatKey = keyof typeof chatEn;
@@ -185,5 +191,11 @@ export const chatAr: Record<ChatKey, string> = {
   "plan.step.awaiting_approval": "تحتاج موافقتك",
   "plan.step.refused": "رفضها الحارس",
   "plan.role.verify": "خطوة تحقق",
-  "plan.approval_hint": "وافق أو ارفض من لوحة المهام.",
+  "plan.approval_hint": "وافق هنا (أو من لوحة المهام): تُستأنف الخطة من هذه الخطوة ولا تُعاد الخطوات المنتهية.",
+  "plan.approve_continue": "وافق وتابع",
+  "plan.deny": "ارفض",
+  "plan.resume": "استأنف من أول خطوة لم تنتهِ",
+  "plan.resumed": "استُؤنفت",
+  "plan.not_resumed": "لم تُستأنف",
+  "plan.interrupted": "انقطعت بإعادة تشغيل — يمكن استئنافها",
 };

@@ -86,6 +86,28 @@ class ToolEnginePort:
         out = (rec.result or {}).get("output") or {}
         return EngineResult(rec.status, output=out, execution_id=rec.id, error=rec.error or {})
 
+    def execution(self, execution_id: str) -> EngineResult:
+        """The current state of one tool execution (a plan step), read only."""
+        try:
+            rec = self.tools.get_record(execution_id)
+        except ToolError as exc:
+            return EngineResult("failed", error=exc.to_dict(), execution_id=execution_id)
+        out = (rec.result or {}).get("output") or {}
+        return EngineResult(rec.status, output=out, execution_id=rec.id, error=rec.error or {})
+
+    async def run_approved(self, execution_id: str, *, by: str) -> EngineResult:
+        """Run a held plan step whose approval the owner decided. Guardian checks the grant
+        again (single use, bound to the stored arguments); a pending approval stays pending and
+        a denied one comes back refused. Nothing here grants anything."""
+        try:
+            await self.tools.execute_approved(execution_id, by=by)
+        except ToolError as exc:
+            if exc.code == "approval_pending":
+                return EngineResult("awaiting_approval", execution_id=execution_id)
+            if exc.code != "invalid_state":  # invalid_state: it already ran (Tasks panel)
+                return EngineResult("refused", error=exc.to_dict(), execution_id=execution_id)
+        return self.execution(execution_id)
+
     async def devices(
         self, *, actor: str, conversation_id: str, task_id: str
     ) -> list[dict[str, Any]]:

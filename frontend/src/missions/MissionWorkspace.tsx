@@ -12,9 +12,11 @@
  * for approval before an agent calls a model.
  */
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ApiError } from "../api/client";
+import { ApiError, api } from "../api/client";
+import { planFromReport } from "../chat/plan";
+import { PlanCard } from "../components/chat/PlanCard";
 import { useI18n } from "../i18n/I18n";
-import type { MessageKey } from "../i18n/messages";
+import { messages as table, type MessageKey } from "../i18n/messages";
 import { motion } from "../motion/controller";
 import { ACTIVE, PLANNING, depths, missionsApi } from "./api";
 import type { CheckResult, Handoff, Mission, MissionBrief, MissionStep, ModelApproval, PlanJob, PlanTrace } from "./types";
@@ -22,6 +24,15 @@ import type { CheckResult, Handoff, Mission, MissionBrief, MissionStep, ModelApp
 /** the gear-train investigation run as a team of specialists with verification gates */
 const TEAM_TEMPLATE = "gear_train_team";
 import "./missions.css";
+
+/** A durable plan run as listed by GET /core/plans (backend core/planruns.py). */
+interface PlanRunBrief {
+  id: string;
+  objective: string;
+  status: string;
+  progress: { done: number; total: number };
+  report: Record<string, unknown>;
+}
 
 export interface MissionWorkspaceProps {
   missionId: string | null;
@@ -124,7 +135,10 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
   const [jobId, setJobId] = useState<string | null>(planId);
   const [modelReady, setModelReady] = useState(false);
   const [team, setTeam] = useState(false);
-  const st = (s: string) => t(`ms.st.${s}` as MessageKey);
+  const st = (s: string) => {
+    const key = `ms.st.${s}`;
+    return key in table.en ? t(key as MessageKey) : s.replace(/_/g, " ");
+  };
 
   useEffect(() => setId(missionId), [missionId]);
   useEffect(() => setJobId(planId), [planId]);
@@ -177,6 +191,18 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
     void missionsApi.list().then((r) => setRecent(r.items), () => undefined);
   }, []);
   useEffect(refreshList, [refreshList]);
+
+  // model-planned engine missions started from chat (durable plan runs, GET /core/plans)
+  const [planRuns, setPlanRuns] = useState<PlanRunBrief[]>([]);
+  const [openRun, setOpenRun] = useState<string | null>(null);
+  const refreshRuns = useCallback(() => {
+    void api.get<{ items: PlanRunBrief[] }>("/core/plans?limit=20").then((r) => setPlanRuns(r.items), () => undefined);
+  }, []);
+  useEffect(() => {
+    refreshRuns();
+    const timer = window.setInterval(refreshRuns, 4000);
+    return () => window.clearInterval(timer);
+  }, [refreshRuns]);
 
   const load = useCallback(async (mid: string) => {
     try {
@@ -327,6 +353,24 @@ export default function MissionWorkspace({ missionId, planId = null, onClose, on
                   <span>{r.title}</span>
                   <span className="vx-ms-pill" data-status={r.status}>{st(r.status)}</span>
                 </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <h3>{t("ms.plans")}</h3>
+        {planRuns.length === 0 ? (
+          <p className="vx-ms-dim">{t("ms.plans_none")}</p>
+        ) : (
+          <ul className="vx-ms-recent" data-testid="plan-runs">
+            {planRuns.map((r) => (
+              <li key={r.id} data-testid="plan-run" data-status={r.status}>
+                <button type="button" aria-expanded={openRun === r.id} onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
+                  <span dir="auto">{r.objective.slice(0, 90)}</span>
+                  <span className="vx-ms-pill" data-status={r.status}>
+                    {st(r.status)} · {r.progress.done}/{r.progress.total}
+                  </span>
+                </button>
+                {openRun === r.id && <PlanCard plan={planFromReport(r.report, r.id, r.status)} onChanged={refreshRuns} />}
               </li>
             ))}
           </ul>

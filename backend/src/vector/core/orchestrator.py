@@ -39,6 +39,7 @@ from vector.core.context import (
 from vector.core.context import system_prompt as build_system_prompt
 from vector.core.failures import decision_cause, no_model_cause, provider_cause
 from vector.core.lifecycle import TERMINAL, TaskState, check_transition
+from vector.core.planruns import PlanRun, PlanRuns, report_data, report_from
 from vector.core.plans import PlanService
 from vector.core.understanding import (
     PRIVACY_ORDER,
@@ -196,6 +197,8 @@ class CoreEngine:
         # Model planner for engine missions (Supervisor Directive #1): injected by the API.
         # Used only when no rule recogniser matched and the request looks like an engine task.
         self.toolplanner: Any = None
+        self.planruns = PlanRuns(store)  # durable plan runs (pause/resume, restart)
+        self._resuming: set[str] = set()
         # Camera perception (Day 5, Phase C): injected by the API; observations come from the
         # user's browser after the user started the camera.
         self.perception = perception
@@ -2257,8 +2260,17 @@ class CoreEngine:
                 },
             )
             return None
+        run = PlanRun.new(h.record.conversation_id, h.record.id, h.record.request_id, cmd.content)
+        run.data = {**report_data(report), "actor": actor, "privacy": privacy}
+        self.planruns.save(run)
         await self._send(
-            h, {"type": "plan.proposed", "plan": report.plan, "planned_by": summary["planned_by"]}
+            h,
+            {
+                "type": "plan.proposed",
+                "plan": report.plan,
+                "planned_by": summary["planned_by"],
+                "run_id": run.id,
+            },
         )
         await self._transition(
             h,
@@ -2272,6 +2284,8 @@ class CoreEngine:
 
         async def notify(event: dict[str, Any]) -> None:
             await self._send(h, event)
+            if event.get("type") == "plan.step" and event.get("state") != "run":
+                self._save_run(run, report)
 
         await tp.execute(
             report,
@@ -2282,6 +2296,7 @@ class CoreEngine:
             notify=notify,
         )
         summary = report.to_dict()
+        self._save_run(run, report)
         if report.status == "awaiting_approval":
             last = report.steps[-1]
             text = _msg(
@@ -2300,8 +2315,9 @@ class CoreEngine:
                     "message": text,
                     "execution_id": last.execution_id,
                     "tool_id": last.tool_id,
+                    "run_id": run.id,
                 },
-                {"toolplan": _plan_card(report.to_dict())},
+                {"toolplan": {**_plan_card(report.to_dict()), "run_id": run.id}},
             )
         text = toolplan_text(report, "ar" if _msg(u, "en", "ar") == "ar" else "en")
         h.parts.append(text)
@@ -2321,7 +2337,7 @@ class CoreEngine:
                     "planner": f"{planner.get('provider')}/{planner.get('model')}",
                     "results": "engine tools (through Guardian)",
                 },
-                "toolplan": _plan_card(summary),
+                "toolplan": {**_plan_card(summary), "run_id": run.id},
                 "plan": report.plan,
                 "planned_by": summary["planned_by"],
                 "verified": report.verified,
@@ -2355,6 +2371,8 @@ class CoreEngine:
         verification = Verification(status=summarize(checks), checks=checks)
         final = TaskState.FAILED if verification.status == "failed" else TaskState.COMPLETED
         self._save(h, result_message_id=message.id, verification=verification.to_dict())
+        run.data["result_message_id"] = message.id
+        self._save_run(run, report)
         await self._finish_checks(h, verification, final, started)
         if final is TaskState.COMPLETED:
             await self._send(
@@ -2368,6 +2386,127 @@ class CoreEngine:
                 },
             )
         return self._outcome(h, text)
+
+    def _save_run(self, run: PlanRun, report: Any) -> None:
+        """Persist a plan run after a step or at the end (status follows the report)."""
+        keep: dict[str, Any] = {
+            k: run.data[k] for k in ("actor", "privacy", "result_message_id") if k in run.data
+        }
+        run.data = {**report_data(report), **keep}
+        status = report.status
+        if status == "awaiting_approval":
+            paused = next((s for s in reversed(report.steps) if s.status == status), None)
+            run.paused_execution_id = paused.execution_id if paused else None
+        else:
+            run.paused_execution_id = None
+        run.status = (
+            "running"
+            if status in ("planned", "executed")
+            else status
+            if status in ("awaiting_approval", "completed", "failed", "refused")
+            else "failed"
+        )
+        self.planruns.save(run)
+
+    async def resume_plan(self, run_id: str, *, by: str = "user:owner") -> dict[str, Any]:
+        """Continue a plan run that paused for approval (or was interrupted by a restart).
+
+        Completed steps keep their outputs and are not run again. For a paused step the held
+        tool call runs only if the owner's approval is granted (Guardian checks the grant); a
+        pending approval leaves the run paused, a denied one ends it as refused. The result is
+        stored in the run's conversation like any plan result."""
+        run = self.planruns.get(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        if run.status not in ("awaiting_approval", "interrupted"):
+            return {"resumed": False, "reason": f"run is {run.status}", "run": run.public()}
+        if self.toolplanner is None or self.engines is None or run_id in self._resuming:
+            return {"resumed": False, "reason": "busy_or_unavailable", "run": run.public()}
+        self._resuming.add(run_id)
+        try:
+            return await self._resume(run, by)
+        finally:
+            self._resuming.discard(run_id)
+
+    async def _resume(self, run: PlanRun, by: str) -> dict[str, Any]:
+        tp = self.toolplanner
+        report = report_from(run.data)
+        actor = str(run.data.get("actor") or by)
+        privacy = str(run.data.get("privacy") or "personal")
+        if run.status == "awaiting_approval" and run.paused_execution_id:
+            eid = run.paused_execution_id
+            port: Any = self.engines  # api.engines.ToolEnginePort: execution / run_approved
+            ex = port.execution(eid)
+            if ex.status == "awaiting_approval":
+                ex = await port.run_approved(eid, by=by)
+            if ex.status == "awaiting_approval":
+                return {"resumed": False, "reason": "approval_pending", "run": run.public()}
+            err = str((ex.error or {}).get("message") or "")[:300] or None
+            if not tp.apply_held(report, eid, ex.status, ex.output, err):
+                self._save_run(run, report)
+                text = toolplan_text(report, report.language)
+                self._resume_message(run, report, "system", text, "toolplan.refused")
+                return {"resumed": True, "run": self.planruns.get(run.id).public()}  # type: ignore[union-attr]
+        else:
+            # interrupted: steps without an output did not finish; they run again from scratch
+            report.steps = [s for s in report.steps if s.id in report.outputs]
+            report.status = "planned"
+        run.status = "running"
+        self.planruns.save(run)
+
+        async def notify(event: dict[str, Any]) -> None:
+            if event.get("type") == "plan.step" and event.get("state") != "run":
+                self._save_run(run, report)
+            if self.bus is not None:
+                self.bus.emit("core.plan", {"run_id": run.id, **event}, "core")
+
+        await tp.execute(
+            report,
+            actor=actor,
+            conversation_id=run.conversation_id,
+            task_id=run.task_id,
+            privacy=privacy,
+            notify=notify,
+        )
+        self._save_run(run, report)
+        text = toolplan_text(report, report.language)
+        if report.status == "awaiting_approval":
+            self._resume_message(run, report, "system", text, "notice")
+        else:
+            msg = self._resume_message(run, report, "assistant", text, "toolplan.result")
+            run.data["result_message_id"] = msg.id
+            self.planruns.save(run)
+        return {"resumed": True, "run": run.public()}
+
+    def _resume_message(
+        self, run: PlanRun, report: Any, role: str, text: str, kind: str
+    ) -> Message:
+        summary = report.to_dict()
+        planner = summary["planned_by"] or {}
+        with self.store.transaction() as uow:
+            message = insert_message(
+                uow,
+                run.conversation_id,
+                MessageCreate(
+                    role=role,
+                    content=text[:MAX_MESSAGE_CHARS],
+                    metadata={
+                        "kind": kind,
+                        "status": report.status,
+                        "task_id": run.task_id,
+                        "request_id": f"{run.request_id}:resumed",
+                        "resumed_from": run.paused_execution_id or "interrupted",
+                        "generated_by": {
+                            "planner": f"{planner.get('provider')}/{planner.get('model')}",
+                            "results": "engine tools (through Guardian)",
+                        },
+                        "toolplan": {**_plan_card(summary), "run_id": run.id},
+                        "verified": report.verified,
+                    },
+                ),
+            )
+        self.conversations.announce(message)
+        return message
 
     async def _mission(
         self, h: _Handle, u: Understanding, objective: str, started: float

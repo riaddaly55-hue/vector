@@ -7,6 +7,7 @@ import { caps, status, TOKEN } from "./fixtures";
 import { FakeWebSocket } from "./setup";
 import { PlanCard } from "../components/chat/PlanCard";
 import { I18nProvider } from "../i18n/I18n";
+import type { PlanView } from "../chat/plan";
 
 // ---- a scriptable WebSocket and an in-memory REST backend -----------------------------
 
@@ -702,6 +703,41 @@ describe("HUD conversation", () => {
     );
     expect(screen.getByTestId("plan-approval")).toHaveTextContent("Tasks panel");
     expect(screen.getByTestId("plan-step")).toHaveTextContent("needs your approval");
+  });
+
+  it("approves a paused plan step from the card: Guardian decision first, then the Core continues the run", async () => {
+    const calls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://x").pathname.replace("/api/v1", "");
+      calls.push(`${init?.method ?? "GET"} ${path} ${init?.body ?? ""}`.trim());
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (path === "/tools/executions/ex-7") return json({ id: "ex-7", status: "awaiting_approval", approval_id: "ap-1" });
+      if (path === "/guardian/approvals/ap-1") return json({ id: "ap-1", status: "approved" });
+      if (path === "/core/plans/plan-1/resume") return json({ resumed: true, run: { id: "plan-1", status: "completed" } });
+      return json({});
+    });
+    const changed = vi.fn();
+    const plan: PlanView = {
+      status: "awaiting_approval",
+      runId: "plan-1",
+      plannedBy: "gemini/m",
+      steps: [
+        { id: "s1", toolId: "math.simplify", purpose: "p", role: "compute", state: "completed" },
+        { id: "s2", toolId: "home.command", purpose: "set it", role: "compute", state: "awaiting_approval", executionId: "ex-7", args: { device_id: "sim.living_room.thermostat", action: "set_setpoint", value: 21 } },
+      ],
+      checks: [],
+    };
+    render(
+      <I18nProvider initial="en">
+        <PlanCard plan={plan} onChanged={changed} />
+      </I18nProvider>,
+    );
+    // the owner sees exactly what is being approved
+    expect(screen.getByTestId("plan-step-args")).toHaveTextContent('"action":"set_setpoint","value":21');
+    fireEvent.click(screen.getByTestId("plan-approve"));
+    await waitFor(() => expect(screen.getByTestId("plan-action-note")).toHaveTextContent("Continued: completed"));
+    expect(calls).toEqual(["GET /tools/executions/ex-7", 'POST /guardian/approvals/ap-1 {"approve":true}', "POST /core/plans/plan-1/resume {}"]);
+    expect(changed).toHaveBeenCalledTimes(1);
   });
 
   it("follows a planning lifecycle and labels a stored model plan as validated and not executed", async () => {

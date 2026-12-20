@@ -300,13 +300,18 @@ class ToolPlanner:
             return report
         plan = TP.ToolPlan.model_validate(report.plan)
         t0 = time.monotonic()
-        outputs: dict[str, Any] = {}
+        # a resumed run brings the outputs of the steps that completed before it paused; those
+        # steps are never run again (the live dict is the report's, so each save sees progress)
+        outputs: dict[str, Any] = report.outputs
         repaired = False
         exec_repaired = False
         i = 0
         steps = list(plan.steps)
         while i < len(steps):
             s = steps[i]
+            if s.id in outputs:
+                i += 1
+                continue
             try:
                 args = TP.resolve(s.arguments, outputs)
             except TP.RefError as exc:
@@ -395,8 +400,7 @@ class ToolPlanner:
             i += 1
         else:
             report.status = "executed"
-        report.outputs = outputs
-        report.execute_latency_s = time.monotonic() - t0
+        report.execute_latency_s += time.monotonic() - t0
         if report.status == "executed":
             plan, fixes = TP.relocate_plan(plan, outputs)
             if fixes:
@@ -423,6 +427,31 @@ class ToolPlanner:
                 }
             )
         return report
+
+    @staticmethod
+    def apply_held(
+        report: PlanReport,
+        execution_id: str,
+        status: str,
+        output: Mapping[str, Any] | None,
+        error: str | None = None,
+    ) -> bool:
+        """Record the outcome of the step that paused for approval (its held tool call ran, or
+        was denied). Returns True when the plan can continue from the next step."""
+        step = next((s for s in report.steps if s.execution_id == execution_id), None)
+        if step is None:
+            return False
+        step.status = status
+        step.error = error
+        if status == "completed":
+            out = dict(output or {})
+            report.outputs[step.id] = out
+            step.tool_verification = TP.tool_verification(out)
+            step.output_preview = json.dumps(out, ensure_ascii=False, default=str)[:400]
+            report.status = "planned"
+            return True
+        report.status = "refused" if status in ("refused", "denied", "cancelled") else "failed"
+        return False
 
     def _verify(self, report: PlanReport, plan: TP.ToolPlan, outputs: Mapping[str, Any]) -> None:
         results = [TP.run_check(c, outputs) for c in plan.checks]

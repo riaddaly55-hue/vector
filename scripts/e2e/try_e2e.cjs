@@ -123,6 +123,43 @@ const check = (ok, name, extra = "") => {
   }
   await page.screenshot({ path: path.join(outDir, "conversation.png") });
 
+  // 3. a plan that pauses for approval and resumes from that step (D2.2): the thermostat is a
+  // sensitive device class, so Guardian holds the command; Approve & continue in the plan card
+  if (want("resume")) {
+    const api = (p, method = "GET") =>
+      page.evaluate(async ([tok, p, m]) => (await fetch(`/api/v1${p}`, { method: m, headers: { Authorization: `Bearer ${tok}` } })).json(), [token, p, method]);
+    const r = await send("Simplify 20 + 1, then set the living room thermostat to 21 and then check its status");
+    fs.writeFileSync(path.join(outDir, "pause.txt"), r.text);
+    const runs = (await api("/core/plans?limit=5")).items || [];
+    const run0 = runs.find((x) => x.status === "awaiting_approval");
+    const card = page.locator('[data-role="notice"] [data-testid="plan-card"][data-status="awaiting_approval"]').last();
+    if (!run0 || !(await card.count())) {
+      check(false, "mission pause-resume", `no plan paused for approval (card=${await card.count()} runs=${runs.map((x) => x.status).join(",")})`);
+    } else {
+      const before = Object.fromEntries((run0.report.steps || []).map((x) => [x.id, x.execution_id]));
+      await page.screenshot({ path: path.join(outDir, "plan-paused.png") });
+      const n = await page.locator('[data-role="assistant"]').count();
+      await card.getByTestId("plan-approve").click();
+      await page.waitForFunction((k) => document.querySelectorAll('[data-role="assistant"]').length > k, n, { timeout: 60000 }).catch(() => {});
+      await page.waitForTimeout(800);
+      const run1 = await api(`/core/plans/${run0.id}`);
+      const after = Object.fromEntries((run1.report.steps || []).map((x) => [x.id, x.execution_id]));
+      const kept = Object.entries(before).filter(([, e]) => e).every(([k, e]) => after[k] === e);
+      const resumed = page.locator('[data-role="assistant"]').last();
+      const rcard = resumed.locator('[data-testid="plan-card"]');
+      const rtext = await resumed.innerText();
+      fs.writeFileSync(path.join(outDir, "resumed.txt"), rtext);
+      await page.screenshot({ path: path.join(outDir, "plan-resumed.png") });
+      const steps = (run1.report.steps || []).map((x) => x.status);
+      check(
+        run1.status === "completed" && run1.report.verified === true && (await rcard.getAttribute("data-verified")) === "true",
+        "mission pause-resume",
+        `run ${run1.status} verified=${run1.report.verified} steps=${steps.join(",")}`,
+      );
+      check(kept && steps.length >= 3, "the resumed plan did not re-run the steps that finished before the pause", `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`);
+    }
+  }
+
   // 3. a Guardian approval from the HUD: unlocking the (simulated) front door is R4
   if (want("approval")) {
     const r = await send("Unlock the front door");

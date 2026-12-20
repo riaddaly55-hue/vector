@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../../api/client";
+import { resumeByExecution } from "../../chat/planActions";
 import type { ApprovalItem } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
 import { IconCheck, IconShieldCheck } from "../icons";
@@ -40,6 +41,14 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
       await api.post(`/guardian/approvals/${encodeURIComponent(id)}`, { approve });
       setDone((d) => ({ ...d, [id]: approve }));
       setFeedback({ id, kind: "success" });
+      if (!approve) {
+        // a denied plan step ends its plan as refused (the Core records it; no-op otherwise)
+        const held = await api.get<{ items: { id: string; approval_id?: string | null }[] }>(
+          "/tools/executions?status=awaiting_approval&limit=200",
+        );
+        const ex = held.items.find((e) => e.approval_id === id);
+        if (ex) void resumeByExecution(ex.id);
+      }
       if (approve) {
         // A tool call held for approval does not run by itself: run the execution this approval
         // belongs to (Guardian checks the grant again; it is single-use and bound to the arguments).
@@ -51,6 +60,8 @@ export function TasksPanel({ approvals, canResolve, audit, onMore }: Props) {
           const out = await api.post<{ status: string }>(`/tools/executions/${encodeURIComponent(ex.id)}/execute`, {});
           setRan((r) => ({ ...r, [id]: out.status }));
           setLastRun({ what, status: out.status });
+          // the call may be a paused plan step: the plan continues from it (no-op otherwise)
+          if (out.status === "completed") void resumeByExecution(ex.id);
         }
       }
     } catch (err) {
