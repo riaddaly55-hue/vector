@@ -645,9 +645,8 @@ def unresolved(template: str, outputs: Mapping[str, Any]) -> list[CheckResult]:
         try:
             lookup(outputs, ref)
         except RefError as exc:
-            out.append(
-                CheckResult(ref.split(".", 1)[0], ref, "answer", False, f"answer {exc}"[:300])
-            )
+            step, _, path = ref.partition(".")
+            out.append(CheckResult(step, path, "answer", False, f"answer {exc}"[:300]))
     return out
 
 

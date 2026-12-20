@@ -228,6 +228,47 @@ What the attempts show:
     `$ref` spelling;
   - the check-fitting loophole above.
 
+## Try-it mode
+
+The owner's Codespaces default (`scripts/try.sh`, profile `try`; see [preview.md](../preview.md)).
+It was checked end to end in a simulated fresh codespace: a git worktree of the branch with no
+`.env`, `CODESPACE_NAME`/`GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN` set, and the key passed only
+as the `GEMINI_API_KEY` environment variable, as a Codespaces secret is. `try.sh` installed the
+scientific extras, built the HUD and printed
+`Open the HUD: https://owner-test-cs-8765.app.github.dev/#token=…`.
+
+Checks outside the HUD (each run):
+- `/api/docs`, `/api/openapi.json` and `/docs` return 404. `/api/v1/system/status` returns 401
+  with no token and with a wrong token. With the token it reports profile `try`, environment
+  `production`, `admin_actions_enabled` true, `chat_enabled` true, and gemini configured.
+- The key value appears 0 times in the server log and in 0 files of the data directory.
+
+The HUD driver `scripts/e2e/try_e2e.cjs` (Playwright, the production HUD, no mocks, real Gemini
+free tier, real OpenAlex/arXiv) opens the token link, clicks the Orb, asks a plain question,
+runs the ten "Try these" missions, then sends `Unlock the front door`, presses **Approve** in the
+Tasks panel and checks the result through the API.
+
+| Run (commit) | Checks passed | Not passed |
+|---|---|---|
+| B (`d3d77db`) | 11/15 | en-sim, ar-stats NOT verified (planned check paths missed the real output); the two approval checks queried the wrong place (the unlock had in fact run: door locked → unlocked) |
+| C (`582c214`) | 14/15 | ar-multi: the plan skipped the mass step; the answer read "[n/a] kg" but was marked verified → fixed in `a2e6fc8` |
+| D (`a2e6fc8`) | 14/15 | en-sim NOT verified (a check value pointed at `displacements[1]`; the simulator returns nodes by name) |
+
+Missions over runs B–D: **26/30** verified with the expected value. en-math, en-cad,
+en-research, en-matrix, ar-math, ar-units and ar-research passed 3/3; ar-multi and ar-stats 2/3;
+en-sim 1/3. The plain question was answered in each run (16.9–21.2 s). In runs C and D the HUD
+approval ran the held `home.command` once through its single-use grant (simulated front door
+locked → unlocked) and the Tasks panel showed "Approved and run".
+
+Changes made because of these runs:
+- The Tasks panel runs the held execution after **Approve** (before, approving left the call
+  waiting and a new request asked again), and keeps an outcome line after the used grant leaves
+  the list.
+- An answer placeholder that does not resolve is a failed check: an answer showing `[n/a]` is no
+  longer marked verified. A path miss there gets the existing one-round check repair. A miss in a
+  check's `$ref` value is not repaired, because repair may not change what a check expects;
+  en-sim's failure is of this kind.
+
 ## Limits
 
 - A local fallback model is used for planning only if its catalogue entry declares at least
@@ -242,4 +283,4 @@ What the attempts show:
 - Free-tier data may be used by Google (owner-accepted). Planning requests carry the mission
   text, the tool catalogue and, in repair rounds, the shapes and values of tool outputs. They
   carry no memory, conversation history or files.
-- The API key was pasted in chat by the owner and should be rotated after this milestone.
+- The API key was pasted in chat by the owner. The owner decided to keep it (no rotation).

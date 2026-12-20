@@ -5,24 +5,22 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
-## Last session (2026-12-20, Supervisor directive #1: hosted planning model + real Core planning)
+## Last session (2026-12-20, owner try-it mode in Codespaces, before Directive #2)
 
-Owner decision: use the free Gemini API for Core planning (free-tier data may be used by Google).
-The key lives only in the git-ignored `backend/.env`. **It was pasted in chat; rotate it after this
-milestone.**
+Directive #1 passed review. Merged `claude/supervisor-tooling` (CLAUDE.md, hooks, subagents,
+skills, scanner for the `AQ.` key format). Owner decision: keep the current Gemini key (no rotation).
 
 | Commit | What | Verified by |
 |---|---|---|
-| `899130a` | Gemini provider in the Model Router (OpenAI-compatible endpoint): catalog, health, quota/429 handling (daily → not retryable, per-minute → retry-after), `owner_free_tier` cost class (no budget hold, cost 0), fallback to local, Guardian `model.invoke_external` audit | `test_gemini.py` (17), CI green |
-| `e64ec81` | Core model planning: `core.toolplan.v1` plans validated against the tool registry, executed through the tool service and Guardian, verified against real outputs; rule recognisers stay the fast path | `test_toolplan.py`, CI green |
-| `62c53b8` | Resolved-argument validation, check repair that cannot break completed steps, `core_planning_timeout_s` | `test_toolplan.py` (29) |
-| `a2bc559` | Checks cannot be fitted to outputs after they are seen; planner asked once per request; `core_planning_thinking` | `test_toolplan.py` (34) |
-| this commit | Live acceptance, docs, catalog | [`verification/core-model-planning.md`](verification/core-model-planning.md) |
+| `cfc5461` | Merge of `claude/supervisor-tooling` | CI |
+| `5881f74` | `try` profile, `scripts/try.sh`, Codespaces default (`postAttachCommand`, `GEMINI_API_KEY` secret), HUD link banner | `test_config.py`; simulated codespace run |
+| `d3d77db`, `582c214` | Tasks panel: **Approve** runs the held tool call once and keeps an outcome line; HUD e2e driver `scripts/e2e/try_e2e.cjs` | vitest 225/225; live run |
+| `a2e6fc8` + this commit | An answer whose value does not resolve (`[n/a]`) is not verified; `docs/preview.md` (try-it mode, Try these EN/AR); verification record | `test_toolplan.py` 36/36; full suite 1568 passed, 6 skipped |
 
-Live acceptance with real Gemini calls, final rules: **9/10** EN/AR missions in each of two
-runs and **3/4** held-out in each of two (24/28). An earlier 10/10 was partly earned by repairs
-that fitted checks to the observed outputs; that loophole is closed (`a2bc559`). No wrong answer
-was reported as verified. Compare: the local 4B model had 1 non-reproducible success in runs 5–18.
+Live HUD runs in a simulated fresh codespace with real Gemini: 11/15, 14/15, 14/15 checks; missions
+26/30 over three runs; the HUD approval unlocked the simulated door in both runs after the fix.
+Key value found 0 times in logs and data. Details:
+[`verification/core-model-planning.md#try-it-mode`](verification/core-model-planning.md#try-it-mode).
 
 ## Exact next actions (in order)
 
@@ -38,8 +36,11 @@ was reported as verified. Compare: the local 4B model had 1 non-reproducible suc
      with `core_planning_thinking=false`, but takes about 5 minutes per mission and writes weak
      checks. Next: a smaller catalogue prompt (only tools relevant to the request) to cut the
      ~5k-token prompt, and declare the local model with ≥ 4k output in its catalogue entry;
-   - the remaining Gemini failure modes: wrong expected values in checks (ar-sim, twice) and
-     argument errors left after 2 repair rounds (ho-en-ode).
+   - the remaining Gemini failure modes: wrong expected values in checks (ar-sim, twice),
+     argument errors left after 2 repair rounds (ho-en-ode), and check values that point at a
+     list index where the output is keyed by name (en-sim, 2 of 3 try-it runs); give the planner
+     the output shape of each tool so such paths are right the first time;
+   - feedback from the owner's own try-it sessions (`docs/preview.md#try-these`).
 2. Breadth items still missing from the Integrated Preview:
    - runtime: hybrid/cloud mode switching (only the local profile is real);
    - voice: an end-to-end spoken loop verified with real audio through the Core;
@@ -63,7 +64,7 @@ was reported as verified. Compare: the local 4B model had 1 non-reproducible suc
 
 1. Mission-scoped approval grants (documented as a future option only; not implemented, because it
    raises agent autonomy).
-2. Rotate the Gemini key (it was pasted in chat), and decide whether to keep the free tier long term.
+2. Whether to keep the Gemini free tier long term (key rotation: decided, keep the current key).
 3. Whether approved-but-unused approvals should keep surviving a restart (today they are reloaded and
    stay usable until their original deadline).
 4. Approval storage: keep in `audit.db` or move to `vector.db`.

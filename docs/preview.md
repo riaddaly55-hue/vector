@@ -65,7 +65,8 @@ direct model answer.
 What to expect honestly:
 - A mission can end **NOT verified** (or "INCOMPLETE"). That is the verifier working: the model's
   plan pointed a check at the wrong part of a result, so V.E.C.T.O.R. refuses to claim the answer.
-  Ask again; the plan is drawn fresh each time.
+  Ask again; the plan is drawn fresh each time. In the live runs, mission 2 (the cantilever) was
+  verified 1 time out of 3 and missions 8 and 10 2 times out of 3; the others 3 out of 3.
 - The Gemini free tier has rate limits. If it is busy, the reply says the planning model is
   unavailable; wait a minute and retry. There is no local fallback in a codespace.
 - Devices are simulated (`sim.*`). There is no real hardware in a codespace.

@@ -381,6 +381,7 @@ def test_an_answer_with_an_unresolved_value_is_not_verified() -> None:
     assert "[n/a]" in report.answer
     miss = [c for c in report.checks if c["op"] == "answer"]
     assert len(miss) == 1 and not miss[0]["passed"] and "has no output" in miss[0]["detail"]
+    assert (miss[0]["step"], miss[0]["path"]) == ("s3", "result.value")
     assert "NOT verified" in toolplan_text(report, "en")
 
 
