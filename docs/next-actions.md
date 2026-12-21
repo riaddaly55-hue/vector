@@ -7,16 +7,22 @@ not here. The mapping from the final vision to the catalog is in
 
 ## Checkpoint (2026-12-21, SUPERVISOR DIRECTIVE #4 — engineering capabilities)
 
-Plan and status: [`directive-4.md`](directive-4.md). Pushed through `1cebf24`.
+Plan and status: [`directive-4.md`](directive-4.md). Pushed through `18b585f`.
 
 - Caps 1 (CAD) + 7 (materials): built, in the HUD and chat, reviewed (reviewer pass with fixes,
   auditor LOW-MEDIUM), fixes pushed in `b13b799`. Report still to write.
-- Cap 2 (FEA, gmsh + CalculiX): backend engine and `forge.fea` tool (R0) pushed in `b13b799`
-  (cantilever 0.78 % vs Timoshenko, plate Kt 0.79 % vs Heywood, modal 0.26 % vs Euler–Bernoulli,
-  Lamé tube 0.3 %). Next: catalog entry, planner/recogniser, `/api/v1/forge/fea`, HUD stress
-  viewer + Preview panel, verification doc, live try check, reviews, report.
-- Earth twin: E1 globe, E4 station-trend hindcast, E5 Core tools merged in `5754ea9`; review
-  and audit fixes in `1cebf24`. Open items listed in [`earth-twin.md`](earth-twin.md#next).
+- Cap 2 (FEA, gmsh + CalculiX): done and in the HUD/chat/planner/REST (`27f5cb0`..`18b585f`);
+  benchmarks cantilever −0.78 %, plate Kt +0.79 %, modal −0.26 %, Lamé, NAFEMS LE1 −0.05 %
+  ([verification](verification/d4-fea.md)). Full suite 1842 passed / 11 skipped; vitest 289.
+  Live try check passed for all four Preview buttons and chat (EN cantilever, AR modal, LE1).
+  Independent-reviewer and security-auditor passes running at this checkpoint; then fixes and
+  the caps 1/7 + 2 report.
+- Tool definitions are versioned (`forge.cad_*` 0.2.0, `forge.fea` 0.2.0,
+  `earth.earthquakes` 0.2.0); `tests/test_tool_digests.py` fails when a definition changes
+  without a version bump (refresh: `UPDATE_TOOL_DIGESTS=1 uv run pytest tests/test_tool_digests.py`).
+- Earth twin: round 1 merged in `5754ea9` (fixes `1cebf24`); round 2 (Gutenberg–Richter
+  b-value tool `earth.gutenberg_richter`, monthly completeness, matched-day anomaly) merged;
+  reviews running. USGS and Open-Meteo hosts still blocked by this environment's proxy.
 - Order after FEA: 3 optimization → 5 body → 6 multibody → 10 control → 8 electronics →
   11 thermal → 12 safety → 9 sensors → 13 HUD sim → 4 manufacturing → 14 polymer →
   17 experiments → 15 long projects → 16 deep research → robot-arm integration test.
