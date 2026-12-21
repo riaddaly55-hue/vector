@@ -9,6 +9,7 @@ import { IconSend } from "../icons";
 import { Drawer } from "../panels/Drawer";
 import { planFromStored } from "../../chat/plan";
 import { PlanCard } from "./PlanCard";
+import { PART_TOOLS, View3D } from "./View3D";
 
 const has = (key: string): key is MessageKey => key in table.en;
 
@@ -105,11 +106,22 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
   return (
     <li className="vx-chat-msg" data-role="assistant" data-status={status}>
       <span className="vx-chat-who">
-        {t(meta.kind === "analysis" ? "chat.analysis" : meta.kind === "plan" ? "chat.plan" : meta.kind === "engine.result" ? "chat.engine" : "chat.model")}
+        {t(
+          meta.kind === "analysis"
+            ? "chat.analysis"
+            : meta.kind === "plan"
+              ? "chat.plan"
+              : meta.kind === "engine.result" || meta.kind === "reality.scene" // both built by rules, no model
+                ? "chat.engine"
+                : "chat.model",
+        )}
         {meta.provider ? ` · ${String(meta.provider)}/${String(meta.model)}` : ""}
         {status !== "completed" && <span className="vx-tag" data-status={status}>{k(`status.${status}`, "status.incomplete")}</span>}
       </span>
       <p dir="auto">{m.content}</p>
+      {meta.kind === "engine.result" && PART_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
+        <View3D executionId={meta.execution_id} />
+      )}
       {plan && <PlanCard plan={plan} onChanged={reload} />}
       {status !== "completed" && task && <Cause error={task.error} />}
       {task && <Verification v={task.verification as Partial<VerificationResult>} />}

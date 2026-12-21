@@ -172,7 +172,8 @@ def test_recognises_plates_and_datasets_and_leaves_prose() -> None:
             "hole_count": 4,
             "hole_diameter": 10.0,
             "pitch": 25.0,
-        }
+        },
+        "include_buffers": True,
     }
     ar = E.read_intent("اصنع لوحًا 100×60×5 مم فيه 3 ثقوب بقطر 8 بتباعد 30")
     assert ar is not None and ar.arguments["requirements"]["pitch"] == 30.0

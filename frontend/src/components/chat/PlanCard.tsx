@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n/I18n";
 import { decidePlanStep, forgetMemory, resumePlan } from "../../chat/planActions";
 import { messages as table, type MessageKey } from "../../i18n/messages";
 import { planHeadline, type PlanView } from "../../chat/plan";
+import { PART_TOOLS, View3D } from "./View3D";
 
 const has = (key: string): key is MessageKey => key in table.en;
 
@@ -105,6 +106,7 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
               <span className="vx-plan-state">{k(`plan.step.${s.state}`, "plan.step.pending")}</span>
               {typeof s.latencyS === "number" && s.state !== "run" && <span className="vx-muted"> · {s.latencyS.toFixed(2)} s</span>}
               {s.toolVerification && <span className="vx-muted"> · {s.toolVerification}</span>}
+              {s.state === "completed" && s.executionId && PART_TOOLS.has(s.toolId) && <View3D executionId={s.executionId} />}
               {s.grant === "standing" && (
                 <span className="vx-tag" data-testid="plan-step-grant">{t("plan.grant.standing")}</span>
               )}

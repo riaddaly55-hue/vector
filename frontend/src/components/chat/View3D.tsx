@@ -1,0 +1,26 @@
+import { lazy, Suspense, useState } from "react";
+import { useI18n } from "../../i18n/I18n";
+
+// three.js loads only when the owner opens a view (a separate chunk; the chat never downloads it otherwise)
+const PartView = lazy(() => import("../../reality/PartView"));
+
+/** CAD tools whose runs carry a solid the HUD can show in 3D. */
+export const PART_TOOLS: ReadonlySet<string> = new Set(["geometry.cad_plate"]);
+
+/** "View in 3D" for one CAD execution: opens the engine's own solid inline (rotate, zoom). */
+export function View3D({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="view-3d" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? t("part.hide") : t("part.show")}
+      </button>
+      {open && (
+        <Suspense fallback={<p className="vx-chat-meta">{t("part.loading")}</p>}>
+          <PartView executionId={executionId} />
+        </Suspense>
+      )}
+    </div>
+  );
+}

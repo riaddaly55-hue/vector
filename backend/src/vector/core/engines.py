@@ -212,7 +212,8 @@ def _plate(text: str) -> EngineIntent | None:
     dims = f"{length:g}×{width:g}×{thick:g} {unit}"
     return EngineIntent(
         "geometry.cad_plate",
-        {"requirements": req},
+        # buffers: the solid's own triangles, so the HUD can show the part in 3D (D3.2)
+        {"requirements": req, "include_buffers": True},
         "CAD (mesh solids)",
         {"en": f"Building a {dims} plate", "ar": f"بناء لوح {dims}"},
     )
