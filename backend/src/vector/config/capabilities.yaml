@@ -877,3 +877,40 @@ capabilities:
     exercised against a built-in virtual home that labels every result SIMULATED. A Home Assistant
     adapter exists but has not been validated against a real bridge or device; no discovery,
     Matter, Thread or Zigbee.'
+- id: forge.cad
+  name: Parametric B-rep CAD and assemblies (CadQuery / OpenCascade forge)
+  phase: 12
+  maturity: M2
+  depends_on:
+  - guardian.policy
+  - tools.registry
+  feasibility: high
+  complexity: high
+  priority: P1
+  hardware: CPU only; the optional backend 'forge' extra (CadQuery, OpenCascade) plus libGLU.
+  security: 'forge.compute R0: validated JSON specs run in an isolated worker (no network, writes only in
+    its job directory, allowlisted solver binaries, time/CPU/memory limits); saving into the workspace
+    is forge.save_artifact with fs.write (R1, create-only).'
+  notes: 'Directive #4 capability 1 (docs/directive-4.md). Parts from sketches, extrude, revolve, loft,
+    sweep, fillet, chamfer, shell, holes, patterns and booleans; exact mass properties; STEP/STL/3MF
+    export and STEP import; assemblies with fixed, revolute and prismatic joints, interference at
+    sampled poses and an assembly STEP; every result carries independent checks (mesh vs B-rep
+    volume, closed mesh, B-rep validity, STEP round trip). Generic templates only (two-bar linkage,
+    robot arm). HUD 3D viewer with joint sliders; chat recogniser and planner tools. Deferred -
+    mates solved from constraints, drawings (capability 4). Not measured on the reference device.'
+- id: forge.materials
+  name: Engineering materials database with Ashby selection
+  phase: 12
+  maturity: M2
+  depends_on:
+  - tools.registry
+  feasibility: high
+  complexity: low
+  priority: P1
+  hardware: None.
+  security: 'forge.compute R0: in-process read-only data.'
+  notes: 'Directive #4 capability 7. 50 materials (metals, polymers, composites, fibres, textiles,
+    elastomers, adhesives, soft matter) with units and a cited source per entry (typical values, not
+    design allowables; costs indicative); screening by property limits and ranking by Ashby
+    performance indices. Feeds the CAD part material and density. Deferred - temperature-dependent
+    data, pint conversion in the tool output.'

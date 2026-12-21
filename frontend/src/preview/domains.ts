@@ -11,6 +11,8 @@ import {
   CadTry,
   DatasetTry,
   PlateTry,
+  ForgeCadTry,
+  MaterialsTry,
   CoreTry,
   DiscoveryTry,
   GuardianTry,
@@ -185,6 +187,28 @@ export const DOMAINS: Domain[] = [
       return { level: "ok", facts: [["pv.f.cad_ops", Object.keys(c).slice(0, 6)]] };
     },
     Try: PlateTry,
+  },
+  {
+    id: "forgecad",
+    title: "pv.d.forgecad",
+    available: "pv.a.forgecad",
+    caps: ["forge.cad"],
+    status: async () => {
+      const f = await previewApi.forgeStatus();
+      return { level: f.cad_available ? "ok" : "off", facts: [["pv.f.forge_cad", f.cad_available]] };
+    },
+    Try: ForgeCadTry,
+  },
+  {
+    id: "materials",
+    title: "pv.d.materials",
+    available: "pv.a.materials",
+    caps: ["forge.materials"],
+    status: async () => {
+      const f = await previewApi.forgeStatus();
+      return { level: "ok", facts: [["pv.f.materials", f.materials]] };
+    },
+    Try: MaterialsTry,
   },
   {
     id: "viz3d",

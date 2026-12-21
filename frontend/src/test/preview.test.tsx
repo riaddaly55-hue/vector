@@ -45,6 +45,9 @@ const api = vi.hoisted(() => ({
   simulateDomain: vi.fn(),
   cadPlate: vi.fn(),
   cadCapabilities: vi.fn(),
+  forgeStatus: vi.fn(),
+  forgeAssembly: vi.fn(),
+  forgeMaterials: vi.fn(),
   analyzeDataset: vi.fn(),
   spatialCapabilities: vi.fn(),
 }));
@@ -99,6 +102,7 @@ beforeEach(() => {
   api.cadCapabilities.mockResolvedValue({ operations: [], formats: [] });
   api.spatialCapabilities.mockResolvedValue({ tools: ["spatial.calibrate"], tracking: "none", face_recognition: false });
   api.home.mockResolvedValue({ simulated: true, adapters: ["simulator"], devices: 8, rooms: 5, execution_enabled: true });
+  api.forgeStatus.mockResolvedValue({ cad_available: true, templates: ["robot_arm", "two_bar_linkage"], materials: 50, indices: {} });
 });
 
 const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
@@ -113,7 +117,7 @@ const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
 describe("integrated preview", () => {
   it("shows every approved domain with registry maturity, live status and honest probes", async () => {
     ui();
-    expect(DOMAINS).toHaveLength(22);
+    expect(DOMAINS).toHaveLength(24);
     for (const d of DOMAINS) expect(screen.getByTestId(`pv-card-${d.id}`)).toBeTruthy();
     const sci = screen.getByTestId("pv-card-science");
     await waitFor(() => expect(within(sci).getByText(/M2 · Started/)).toBeTruthy());
@@ -272,5 +276,30 @@ describe("integrated preview", () => {
     await waitFor(() => expect(api.analyzeDataset).toHaveBeenCalledWith(csv));
     const card = screen.getByTestId("pv-card-datasets");
     await waitFor(() => expect(within(card).getAllByText(/y tends to increase/).length).toBeGreaterThan(0));
+  });
+
+  it("ranks materials by an Ashby index through the tool service", async () => {
+    api.forgeMaterials.mockResolvedValue({
+      execution: { id: "exe-m", status: "completed", approval_id: null },
+      output: { verdict: "data", text: "", data: { index: "stiff_light_beam", formula: "E^½/ρ", ranked: [{ id: "cfrp-ud", name: "CFRP (UD)", index: 0.0079 }] } },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-ashby-run"));
+    await waitFor(() => expect(api.forgeMaterials).toHaveBeenCalledWith({ action: "select", index: "stiff_light_beam", limit: 8 }));
+    const card = screen.getByTestId("pv-card-materials");
+    await waitFor(() => expect(within(card).getByText(/1\. CFRP \(UD\)/)).toBeTruthy());
+  });
+
+  it("builds a generic robot arm and reports the engine's verdict", async () => {
+    api.forgeAssembly.mockResolvedValue({
+      execution: { id: "exe-a", status: "completed", approval_id: null },
+      output: { verdict: "verified", text: "forge.cad_assembly: verified", data: { job: "fj_0123456789abcdef", mass_properties: { mass_kg: 2.5 } }, artifacts: [{ name: "robot_arm.step" }, { name: "result.json" }] },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-forge-arm-run"));
+    await waitFor(() => expect(api.forgeAssembly).toHaveBeenCalledWith("robot_arm"));
+    const card = screen.getByTestId("pv-card-forgecad");
+    await waitFor(() => expect(within(card).getByTestId("pv-row-verdict").textContent).toBe("verified"));
+    expect(within(card).getByTestId("pv-row-files").textContent).toBe("robot_arm.step");
   });
 });

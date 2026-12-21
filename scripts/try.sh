@@ -22,8 +22,14 @@ mkdir -p "$VECTOR_DATA_DIR"
 # Re-synced only when the lock file changed since the last run.
 LOCK_REV="$(sha256sum "$ROOT/backend/uv.lock" | cut -c1-16)"
 if [[ "$(cat "$VECTOR_DATA_DIR/deps-rev" 2>/dev/null)" != "$LOCK_REV" ]]; then
-  echo "==> Installing backend with the scientific extras (first run only)"
-  (cd "$ROOT/backend" && uv sync --extra scientific)
+  echo "==> Installing backend with the scientific and forge extras (first run only)"
+  # Forge (CadQuery/OpenCascade, gmsh) needs a few system GL/X libraries; CalculiX is the FEA
+  # solver. Best effort: installed only where apt and passwordless sudo are available.
+  if command -v apt-get >/dev/null && sudo -n true 2>/dev/null; then
+    sudo -n apt-get install -y -qq libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx \
+      >/dev/null 2>&1 || echo "    (system libraries for forge not installed; CAD may be unavailable)"
+  fi
+  (cd "$ROOT/backend" && uv sync --extra scientific --extra forge)
   echo "$LOCK_REV" > "$VECTOR_DATA_DIR/deps-rev"
 fi
 
@@ -55,7 +61,7 @@ LOG="$VECTOR_DATA_DIR/server.log"
 LINK_FILE="$VECTOR_DATA_DIR/hud-link.txt"
 rm -f "$LINK_FILE"
 cd "$ROOT/backend"
-uv run --extra scientific vector serve > "$LOG" 2>&1 &
+uv run --extra scientific --extra forge vector serve > "$LOG" 2>&1 &
 PID=$!
 trap 'kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; exit 0' INT TERM
 echo "==> Starting V.E.C.T.O.R. (log: $LOG)"
