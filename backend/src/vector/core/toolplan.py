@@ -311,7 +311,9 @@ def system_prompt(
         "invent a tool or a field. Never answer the mission yourself: tools compute, you plan.\n"
         "Rules:\n"
         f"- schema_id must be {SCHEMA_ID!r}. If the mission needs none of these tools (chat, "
-        "opinion, greeting), return needs_tools=false and no steps.\n"
+        "opinion, greeting), return needs_tools=false and no steps. A mission that asks for a "
+        "computation is a tool mission even when it refers to an earlier result ('the root we "
+        "found earlier'): recompute or reuse that value in a step, never return no steps.\n"
         f"- At most {MAX_STEPS} steps with ids s1, s2, ... in execution order. depends_on lists "
         "earlier steps whose output this step uses.\n"
         '- To pass an earlier result, use {"$ref": "<step>.<path>"} as an argument value, '
@@ -942,6 +944,53 @@ def unresolved(template: str, outputs: Mapping[str, Any]) -> list[CheckResult]:
         except RefError as exc:
             step, _, path = ref.partition(".")
             out.append(CheckResult(step, path, "answer", False, f"answer {exc}"[:300]))
+    return out
+
+
+# fields that describe a result rather than state it ("found with count 3" is not an answer)
+_META_KEYS = frozenset(
+    {"count", "status", "classification", "variables", "degree", "complete", "operation",
+     "computation_id", "shape_a", "shape_b", "units", "method", "multiplicities", "domain"}
+)  # fmt: skip
+
+
+def uncovered(plan: ToolPlan) -> list[CheckResult]:
+    """Final compute steps whose result the answer never states, as failed checks (observed
+    live: "the real roots are found with count 3" was reported verified). A final step is a
+    compute step no other compute step uses; lookups and device steps are exempt (their
+    records or verification are the result). Placeholders on meta fields do not count."""
+    if not plan.answer_template:
+        return []
+    placed: dict[str, list[str]] = {}
+    for m in re.finditer(r"\{(s[0-9]{1,2})\.([^{}]+?)\}", plan.answer_template):
+        last = re.split(r"[.\[]", m.group(2).replace("]", ""))
+        keys = [k for k in last if k and not k.isdigit()]
+        placed.setdefault(m.group(1), []).append(keys[-1] if keys else "")
+    used: set[str] = set()
+    for s in plan.steps:
+        if s.role == "compute":
+            used.update(s.depends_on)
+            used.update(r.partition(".")[0] for r in refs(s.arguments))
+    out: list[CheckResult] = []
+    for s in plan.steps:
+        if s.role != "compute" or s.id in used or s.tool_id in LOOKUP_TOOLS:
+            continue
+        if s.tool_id.startswith("home."):
+            continue
+        keys = placed.get(s.id, [])
+        if any(k not in _META_KEYS for k in keys):
+            continue
+        only = f", only {sorted(set(keys))}" if keys else ""
+        out.append(
+            CheckResult(
+                s.id,
+                "answer",
+                "answer",
+                False,
+                f"answer states no result of {s.id} ({s.tool_id}){only}: add a placeholder for "
+                "the value it computed",
+            )
+        )
     return out
 
 

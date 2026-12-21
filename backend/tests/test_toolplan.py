@@ -1079,3 +1079,32 @@ def test_argument_references_are_repointed_or_unwrapped_deterministically() -> N
     assert port.calls[1] == ("math.substitute", {"v": 9.0})
     assert report.path_fixes == ["s1.result → s1.result.value"]
     assert [c.purpose for c in report.model_calls] == ["draft"]  # no repair call was needed
+
+
+def test_an_answer_that_states_no_computed_result_is_not_verified() -> None:
+    """Live (try e2e): "the real roots are found with count 3, and substituted values yield
+    0, 0, 0" was reported verified. A final compute step must be stated through a value field."""
+
+    def tp(template: str, steps: list[dict[str, Any]] | None = None) -> TP.ToolPlan:
+        steps = steps or [
+            step("s1", "math.solve", {"equations": ["x^2 = 4"]}),
+            step(
+                "s2", "math.substitute", {"values": {"x": {"$ref": "s1.r"}}}, ["s1"], role="verify"
+            ),
+        ]
+        return TP.ToolPlan.model_validate(plan(steps, answer_template=template))
+
+    bad = TP.uncovered(tp("Found with count {s1.result.count}; check {s2.result.exact}."))
+    assert [c.step for c in bad] == ["s1"] and "only ['count']" in bad[0].detail
+    assert TP.uncovered(tp("The roots are {s1.result.solutions}.")) == []
+    assert TP.uncovered(tp("x = {s1.result.solutions[0].x.exact}")) == []
+    # an intermediate compute step used by a later one need not be stated; the final one must
+    chain = [
+        step("s1", "math.differentiate", {"expression": "x^3"}),
+        step("s2", "math.substitute", {"expression": {"$ref": "s1.d"}}, ["s1"]),
+    ]
+    assert TP.uncovered(tp("f'(2) = {s2.result.result.numeric}", chain)) == []
+    assert [c.step for c in TP.uncovered(tp("f' = {s1.result.derivative}", chain))] == ["s2"]
+    # device and lookup steps are exempt (their verification / records are the result)
+    home = [step("s1", "home.list", {}), step("s2", "home.command", {"device_id": THERMO})]
+    assert TP.uncovered(tp("Setpoint: {s2.verification}.", home)) == []

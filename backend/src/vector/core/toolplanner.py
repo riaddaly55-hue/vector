@@ -598,6 +598,7 @@ class ToolPlanner:
     def _verify(self, report: PlanReport, plan: TP.ToolPlan, outputs: Mapping[str, Any]) -> None:
         results = [TP.run_check(c, outputs) for c in plan.checks]
         results += TP.unresolved(plan.answer_template, outputs)
+        results += TP.uncovered(plan)
         report.checks = [vars(r) for r in results]
         tool_fail = [
             s for s in report.steps if (s.tool_verification or "") in TP.FAILED_VERIFICATION
@@ -627,7 +628,8 @@ class ToolPlanner:
         already ran and are not changed or run again; check targets stay as planned."""
         misses = [c["detail"] for c in report.checks if _path_miss(c)]
         content = (
-            "All steps ran. Some checks point at paths that do not exist in the real outputs:\n"
+            "All steps ran. Some checks or answer placeholders need fixing (paths that do not "
+            "exist in the real outputs, or an answer that leaves out a computed result):\n"
             + "\n".join(f"- {m}" for m in misses[:8])
             + "\n(Lines starting with 'answer' are answer_template placeholders.)"
             + "\nActual output shapes (path = sample value):\n"
@@ -785,6 +787,7 @@ def _path_miss(check: Mapping[str, Any]) -> bool:
         or "has no output" in d
         or "is not a number" in d
         or "is an object, not a single value" in d
+        or "answer states no result of" in d
     )
 
 
