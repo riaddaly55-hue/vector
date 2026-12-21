@@ -24,10 +24,16 @@ LOCK_REV="$(sha256sum "$ROOT/backend/uv.lock" | cut -c1-16)"
 if [[ "$(cat "$VECTOR_DATA_DIR/deps-rev" 2>/dev/null)" != "$LOCK_REV" ]]; then
   echo "==> Installing backend with the scientific and forge extras (first run only)"
   # Forge (CadQuery/OpenCascade, gmsh) needs a few system GL/X libraries; CalculiX is the FEA
-  # solver. Best effort: installed only where apt and passwordless sudo are available.
-  if command -v apt-get >/dev/null && sudo -n true 2>/dev/null; then
-    sudo -n apt-get install -y -qq libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx \
-      >/dev/null 2>&1 || echo "    (system libraries for forge not installed; CAD may be unavailable)"
+  # solver. They are installed automatically only inside a codespace or dev container (or when
+  # VECTOR_INSTALL_SYSTEM_DEPS=1); elsewhere the script only says what to install.
+  FORGE_PKGS="libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx"
+  if [[ -n "${CODESPACES:-}${REMOTE_CONTAINERS:-}" || "${VECTOR_INSTALL_SYSTEM_DEPS:-}" == 1 ]] \
+    && command -v apt-get >/dev/null && sudo -n true 2>/dev/null; then
+    echo "    installing system packages for forge: $FORGE_PKGS"
+    { sudo -n apt-get update -qq && sudo -n apt-get install -y -qq $FORGE_PKGS; } >/dev/null 2>&1 \
+      || echo "    (system packages for forge not installed; CAD and FEA may be unavailable)"
+  elif ! command -v ccx >/dev/null; then
+    echo "    For CAD and FEA install (Debian/Ubuntu): sudo apt-get install $FORGE_PKGS"
   fi
   (cd "$ROOT/backend" && uv sync --extra scientific --extra forge)
   echo "$LOCK_REV" > "$VECTOR_DATA_DIR/deps-rev"

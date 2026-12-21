@@ -65,6 +65,9 @@ the suit, exoskeleton or web-shooter: the owner starts those projects himself wi
 | ngspice | 42 | circuit simulation |
 | SKiDL | latest | schematic netlists |
 
+Licences: gmsh is GPL-2.0+; OpenCascade (OCP) and casadi are LGPL; MuJoCo and python-control use
+permissive licences. That is fine for personal use and must be reviewed before any distribution.
+
 The system packages (`calculix-ccx`, `ngspice`, `libglu1-mesa`, `libxcursor1`, `libxinerama1`,
 `libxft2`) and the Python extra `forge` are installed by the setup scripts (local and
 Codespaces). PrusaSlicer, PlatformIO and arduino-cli are evaluated when capability 4 or 8
@@ -79,8 +82,8 @@ polymer/rheology/adhesion materials → experiments → long projects → deep r
 | # | Capability | Status |
 |---|---|---|
 | 0 | Forge foundation (worker, artifacts, tool pattern, setup) | done (14ff00b, 5cd0425, d7c7dea); try.sh / devcontainer sync the forge extra |
-| 7 | Materials database | done pending review: tool forge.materials (R0), API, chat recogniser, Preview panel (d7c7dea) |
-| 1 | Parametric CAD + assemblies | done pending review: tools forge.cad_part/cad_assembly (R0), save_artifact (R1), 3D viewer with joint sliders in chat and Preview, verified live in try mode (d7c7dea); STEP import tool still to expose |
+| 7 | Materials database | done; reviewed, fixes applied: tool forge.materials (R0), API, chat recogniser, Preview panel (d7c7dea) |
+| 1 | Parametric CAD + assemblies | done; reviewed, blockers fixed: tools forge.cad_part/cad_assembly (R0), save_artifact (R1), 3D viewer with joint sliders in chat and Preview, verified live in try mode (d7c7dea); STEP import tool still to expose |
 | 2 | 3D FEA | planned |
 | 3 | Structural optimization | planned |
 | 5 | Human body model (general) | planned |

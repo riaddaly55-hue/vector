@@ -1,0 +1,807 @@
+"""3D finite-element analysis: gmsh meshes the CAD solid, CalculiX solves (forge worker only).
+
+``fea.solve``  a linear static or a modal (natural frequency) analysis of one solid with
+               second-order tetrahedra (C3D10).
+
+Pipeline: the solid is built by the CAD engine (or a generic benchmark template), exported as an
+OpenCascade BREP into the job directory and meshed by gmsh. Faces chosen with CadQuery selectors
+are matched to gmsh surfaces by centre of mass and area. Supports become node sets. Loads become
+consistent nodal forces: for a uniform traction on a 6-node triangle the corner nodes carry
+nothing and each mid-side node carries a third of the triangle's area. The model is written as
+a CalculiX input deck and ``ccx`` runs as an allowlisted solver inside the job directory.
+Displacements and nodal stresses are read from the ``.frd`` file, reactions and eigenvalues
+from the ``.dat`` file.
+
+Checks reported with every analysis:
+
+* ``mesh_volume``: the volume of the tetrahedra against the exact B-rep volume;
+* ``equilibrium`` (static): the support reactions balance the applied loads;
+* ``mesh_convergence``: the analysis repeated on a mesh 1.5 x finer changes the result by
+  less than the stated tolerance;
+* ``reference`` (templates only): a closed-form textbook result within the stated tolerance.
+
+Peak stresses at supports are usually singular (a clamped corner has no finite stress), so the
+result also gives the peak away from supports, which is what the safety factor uses.
+"""
+
+from __future__ import annotations
+
+import base64
+import math
+from dataclasses import dataclass
+from typing import Any
+
+from vector.forge.catalog import JobContext, Operation, OperationError
+from vector.forge.fea_spec import (
+    MAX_NODES,
+    CantileverParams,
+    FeaSpec,
+    ForceLoad,
+    PlateHoleParams,
+    PressureLoad,
+)
+
+DISPLAY_TRIANGLES = 80_000
+_DOF = {"x": 1, "y": 2, "z": 3}
+
+
+# ---- geometry ------------------------------------------------------------------------------
+
+
+@dataclass
+class Model:
+    shape: Any
+    supports: list[tuple[str, str]]  # (selector, dofs)
+    loads: list[ForceLoad | PressureLoad]
+    refine: list[tuple[str, float]]
+    mesh_size: float
+    reference: dict[str, Any] | None
+    name: str
+
+
+def _cq() -> Any:
+    import cadquery as cq
+
+    return cq
+
+
+def _template(spec: FeaSpec) -> Model:
+    cq = _cq()
+    if spec.template == "cantilever":
+        p = CantileverParams.model_validate(spec.params)
+        shape = cq.Workplane().box(p.length, p.width, p.height, centered=(False, True, True)).val()
+        return Model(
+            shape=shape,
+            supports=[("<X", "xyz")],
+            loads=[ForceLoad(faces=">X", vector=(0.0, 0.0, -p.load_n))],
+            refine=[],
+            mesh_size=spec.mesh_size_mm or min(p.width, p.height) / 3.0,
+            reference={"template": "cantilever", **p.model_dump()},
+            name="cantilever",
+        )
+    p2 = PlateHoleParams.model_validate(spec.params)
+    shape = (
+        cq.Workplane()
+        .box(p2.length, p2.width, p2.thickness)
+        .faces(">Z")
+        .workplane()
+        .hole(p2.hole_diameter)
+        .val()
+    )
+    force = p2.stress_mpa * p2.width * p2.thickness
+    return Model(
+        shape=shape,
+        supports=[("<X", "xyz")],
+        loads=[ForceLoad(faces=">X", vector=(force, 0.0, 0.0))],
+        refine=[("%CYLINDER", p2.hole_diameter / 14.0)],
+        mesh_size=spec.mesh_size_mm or max(p2.thickness, p2.width / 12.0),
+        reference={"template": "plate_with_hole", **p2.model_dump()},
+        name="plate_with_hole",
+    )
+
+
+def _model(spec: FeaSpec) -> Model:
+    if spec.template is not None:
+        return _template(spec)
+    from vector.forge.ops.cad import bbox, build_part
+
+    assert spec.part is not None
+    _, shape = build_part(spec.part)
+    lo, hi = bbox(shape)
+    sides = sorted(b - a for a, b in zip(lo, hi, strict=True))
+    diag = math.sqrt(sum(s * s for s in sides))
+    return Model(
+        shape=shape,
+        supports=[(s.faces, s.dofs) for s in spec.supports],
+        loads=list(spec.loads),
+        refine=[(r.faces, r.size_mm) for r in spec.refine],
+        mesh_size=spec.mesh_size_mm or max(sides[0] / 2.0, diag / 60.0),
+        reference=None,
+        name=spec.part.name,
+    )
+
+
+def _material(spec: FeaSpec) -> dict[str, Any]:
+    from vector.forge import materials
+
+    mid = spec.material or (spec.part.material if spec.part else None)
+    if spec.template is not None and mid is None and spec.youngs_modulus_mpa is None:
+        mid = "steel-1018"
+    m = materials.get(mid) if mid else None
+    if mid and m is None:
+        raise OperationError("invalid_spec", f"no material {mid!r} in the database")
+    e = spec.youngs_modulus_mpa or (
+        m.youngs_modulus_gpa * 1000.0 if m and m.youngs_modulus_gpa is not None else None
+    )
+    nu = spec.poisson if spec.poisson is not None else (m.poisson if m else None)
+    rho = spec.density_kg_m3 or (m.density_kg_m3 if m else None)
+    if e is None or nu is None:
+        raise OperationError("invalid_spec", "the material needs a Young's modulus and Poisson")
+    return {
+        "id": m.id if m else None,
+        "name": m.name if m else "user-defined",
+        "youngs_modulus_mpa": float(e),
+        "poisson": float(nu),
+        "density_kg_m3": float(rho) if rho else None,
+        "yield_strength_mpa": m.yield_strength_mpa if m else None,
+        "source": materials.SOURCES.get(m.source, m.source) if m else "given in the request",
+    }
+
+
+def _faces(shape: Any, sel: str) -> list[Any]:
+    cq = _cq()
+    try:
+        wp = cq.Workplane().add(shape)
+        for part in sel.split(" then "):  # successive filters, e.g. "%CYLINDER then <X"
+            wp = wp.faces(part.strip())
+        found = wp.vals()
+    except Exception as exc:
+        raise OperationError("invalid_spec", f"face selector {sel!r} failed: {exc}") from exc
+    faces = [f for f in found if hasattr(f, "Area")]
+    if not faces:
+        raise OperationError("invalid_spec", f"face selector {sel!r} selects no face")
+    return faces
+
+
+# ---- mesh ----------------------------------------------------------------------------------
+
+
+@dataclass
+class Mesh:
+    ids: Any  # (n,) gmsh node tags
+    xyz: Any  # (n, 3)
+    tets: Any  # (m, 10) node tags, gmsh order
+    groups: dict[str, Any]  # selector -> (k, 6) node tags of the surface triangles
+    surface: Any  # (k, 3) node tags of every boundary triangle (corners)
+    size: float
+
+
+def _match_surfaces(gmsh: Any, faces: list[Any]) -> list[int]:
+    import numpy as np
+
+    ents = gmsh.model.getEntities(2)
+    cents = np.array([gmsh.model.occ.getCenterOfMass(2, t) for _, t in ents])
+    areas = np.array([gmsh.model.occ.getMass(2, t) for _, t in ents])
+    tags = []
+    for f in faces:
+        c = f.Center()
+        d = np.linalg.norm(cents - np.array([c.x, c.y, c.z]), axis=1)
+        d = d + np.abs(areas - f.Area()) / max(f.Area(), 1e-9) * 1e3
+        tags.append(int(ents[int(np.argmin(d))][1]))
+    return tags
+
+
+def _mesh(model: Model, size: float, scale: float, job_dir: str) -> Mesh:
+    import gmsh
+    import numpy as np
+
+    brep = f"{job_dir}/geometry.brep"
+    model.shape.exportBrep(brep)
+    groups = {sel: _faces(model.shape, sel) for sel, _ in model.supports}
+    for ld in model.loads:
+        groups.setdefault(ld.faces, _faces(model.shape, ld.faces))
+    refine = [(_faces(model.shape, sel), s * scale) for sel, s in model.refine]
+    gmsh.initialize(["-noenv"], readConfigFiles=False, interruptible=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.option.setNumber("General.NumThreads", 1)
+        gmsh.model.occ.importShapes(brep)
+        gmsh.model.occ.synchronize()
+        if len(gmsh.model.getEntities(3)) != 1:
+            raise OperationError("invalid_spec", "FEA needs exactly one solid body")
+        tags = {sel: _match_surfaces(gmsh, fs) for sel, fs in groups.items()}
+        gmsh.option.setNumber("Mesh.MeshSizeMax", size)
+        gmsh.option.setNumber("Mesh.MeshSizeMin", size / 50.0)
+        gmsh.option.setNumber("Mesh.ElementOrder", 2)
+        gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
+        gmsh.option.setNumber("Mesh.Optimize", 1)
+        if refine:
+            fields = []
+            for fs, s in refine:
+                dist = gmsh.model.mesh.field.add("Distance")
+                gmsh.model.mesh.field.setNumbers(dist, "SurfacesList", _match_surfaces(gmsh, fs))
+                gmsh.model.mesh.field.setNumber(dist, "Sampling", 60)
+                thr = gmsh.model.mesh.field.add("Threshold")
+                gmsh.model.mesh.field.setNumber(thr, "InField", dist)
+                gmsh.model.mesh.field.setNumber(thr, "SizeMin", s)
+                gmsh.model.mesh.field.setNumber(thr, "SizeMax", size)
+                gmsh.model.mesh.field.setNumber(thr, "DistMin", 2 * s)
+                gmsh.model.mesh.field.setNumber(thr, "DistMax", 10 * s)
+                fields.append(thr)
+            mn = gmsh.model.mesh.field.add("Min")
+            gmsh.model.mesh.field.setNumbers(mn, "FieldsList", fields)
+            gmsh.model.mesh.field.setAsBackgroundMesh(mn)
+        gmsh.model.mesh.generate(3)
+        ids, xyz, _ = gmsh.model.mesh.getNodes()
+        if len(ids) > MAX_NODES:
+            raise OperationError(
+                "too_large", f"the mesh has {len(ids)} nodes (limit {MAX_NODES}); use a larger size"
+            )
+        et, _, en = gmsh.model.mesh.getElements(3)
+        if 11 not in list(et):
+            raise OperationError("mesh_failed", "gmsh produced no second-order tetrahedra")
+        tets = np.asarray(en[list(et).index(11)], dtype=np.int64).reshape(-1, 10)
+
+        def tri6(surface_tags: list[int]) -> Any:
+            rows = []
+            for t in surface_tags:
+                t2, _, n2 = gmsh.model.mesh.getElements(2, t)
+                if 9 in list(t2):
+                    rows.append(np.asarray(n2[list(t2).index(9)], dtype=np.int64).reshape(-1, 6))
+            return np.concatenate(rows) if rows else np.zeros((0, 6), dtype=np.int64)
+
+        group_tris = {sel: tri6(ts) for sel, ts in tags.items()}
+        surface = tri6([t for _, t in gmsh.model.getEntities(2)])[:, :3]
+    finally:
+        gmsh.finalize()
+    return Mesh(
+        ids=np.asarray(ids, dtype=np.int64),
+        xyz=np.asarray(xyz, dtype=float).reshape(-1, 3),
+        tets=tets,
+        groups=group_tris,
+        surface=surface,
+        size=size,
+    )
+
+
+# ---- CalculiX ------------------------------------------------------------------------------
+
+
+def _tri_geometry(mesh: Mesh, index: Any, tris: Any) -> tuple[Any, Any]:
+    """Areas and outward unit normals of 6-node boundary triangles."""
+    import numpy as np
+
+    p = mesh.xyz[index[tris[:, :3]]]
+    n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    area = 0.5 * np.linalg.norm(n, axis=1)
+    n = n / np.maximum(2 * area, 1e-30)[:, None]
+    # orient away from the tetrahedron that owns the face
+    owner: dict[tuple[int, int, int], int] = {}
+    wanted = {tuple(sorted(t)) for t in tris[:, :3].tolist()}
+    for k, t in enumerate(mesh.tets[:, :4].tolist()):
+        for a, b, c in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)):
+            key = tuple(sorted((t[a], t[b], t[c])))
+            if key in wanted:
+                owner[key] = k
+    for i, t in enumerate(tris[:, :3].tolist()):
+        own = owner.get(tuple(sorted(t)))
+        if own is None:
+            continue
+        inner = next(v for v in mesh.tets[own, :4].tolist() if v not in t)
+        if np.dot(n[i], mesh.xyz[index[inner]] - p[i, 0]) > 0:
+            n[i] = -n[i]
+    return area, n
+
+
+def _nodal_loads(model: Model, mesh: Mesh, index: Any) -> tuple[dict[int, Any], Any]:
+    import numpy as np
+
+    forces: dict[int, Any] = {}
+    applied = np.zeros(3)
+    for ld in model.loads:
+        tris = mesh.groups[ld.faces]
+        area, normal = _tri_geometry(mesh, index, tris)
+        if isinstance(ld, ForceLoad):
+            traction = np.tile(np.asarray(ld.vector, dtype=float) / area.sum(), (len(tris), 1))
+        else:
+            traction = -ld.value * normal
+        for i, t in enumerate(tris.tolist()):
+            f = traction[i] * area[i] / 3.0
+            for node in t[3:]:
+                forces[node] = forces.get(node, np.zeros(3)) + f
+        applied += (traction * area[:, None]).sum(axis=0)
+    return forces, applied
+
+
+def _write_deck(
+    path: str, model: Model, mesh: Mesh, mat: dict[str, Any], spec: FeaSpec, forces: dict[int, Any]
+) -> tuple[dict[int, set[int]], list[float]]:
+    """Write the CalculiX deck; return the support set names and the load carried directly by
+    held directions (a load on a held degree of freedom never deforms the body: CalculiX's
+    reaction output leaves it out, so it is added back when the reactions are reported)."""
+    sets = []
+    held: dict[int, set[int]] = {}
+    for sel, dofs in model.supports:
+        for node in mesh.groups[sel].reshape(-1).tolist():
+            held.setdefault(node, set()).update(_DOF[a] - 1 for a in dofs)
+    direct = [0.0, 0.0, 0.0]
+    with open(path, "w", encoding="ascii") as f:
+        f.write("*NODE\n")
+        for n, (x, y, z) in zip(mesh.ids.tolist(), mesh.xyz.tolist(), strict=True):
+            f.write(f"{n},{x:.10g},{y:.10g},{z:.10g}\n")
+        f.write("*ELEMENT,TYPE=C3D10,ELSET=EALL\n")
+        for k, t in enumerate(mesh.tets.tolist(), 1):
+            o = (t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[9], t[8])
+            f.write(f"{k}," + ",".join(str(v) for v in o) + "\n")
+        for i, (sel, _dofs) in enumerate(model.supports):
+            name = f"SUP{i + 1}"
+            sets.append(name)
+            nodes = sorted(set(mesh.groups[sel].reshape(-1).tolist()))
+            f.write(f"*NSET,NSET={name}\n")
+            for j in range(0, len(nodes), 12):
+                f.write(",".join(str(v) for v in nodes[j : j + 12]) + "\n")
+        union = sorted(held)
+        f.write("*NSET,NSET=SUPALL\n")
+        for j in range(0, len(union), 12):
+            f.write(",".join(str(v) for v in union[j : j + 12]) + "\n")
+        f.write("*MATERIAL,NAME=M\n*ELASTIC\n")
+        f.write(f"{mat['youngs_modulus_mpa']:.10g},{mat['poisson']:.10g}\n")
+        if spec.analysis == "modal":
+            f.write(f"*DENSITY\n{mat['density_kg_m3'] * 1e-12:.10g}\n")  # tonne/mm^3
+        f.write("*SOLID SECTION,ELSET=EALL,MATERIAL=M\n*STEP\n")
+        f.write("*STATIC\n" if spec.analysis == "static" else f"*FREQUENCY\n{spec.modes}\n")
+        f.write("*BOUNDARY\n")
+        for name, (_, dofs) in zip(sets, model.supports, strict=True):
+            for axis in dofs:
+                f.write(f"{name},{_DOF[axis]},{_DOF[axis]},0\n")
+        if spec.analysis == "static" and forces:
+            f.write("*CLOAD\n")
+            for node, vec in sorted(forces.items()):
+                for c in range(3):
+                    if vec[c] == 0.0:
+                        continue
+                    if c in held.get(node, ()):
+                        direct[c] += float(vec[c])
+                    else:
+                        f.write(f"{node},{c + 1},{vec[c]:.12g}\n")
+        f.write("*NODE FILE\nU\n")
+        if spec.analysis == "static":
+            f.write("*EL FILE\nS\n")
+            f.write("*NODE PRINT,NSET=SUPALL\nRF\n")
+        f.write("*END STEP\n")
+    return held, direct
+
+
+def _frd_blocks(path: str, name: str, ncomp: int) -> list[dict[int, list[float]]]:
+    blocks: list[dict[int, list[float]]] = []
+    current: dict[int, list[float]] | None = None
+    with open(path, encoding="ascii", errors="replace") as f:
+        for line in f:
+            if line.startswith(" -4"):
+                current = {} if line.split()[1] == name else None
+                if current is not None:
+                    blocks.append(current)
+            elif current is not None and line.startswith(" -1"):
+                current[int(line[3:13])] = [
+                    float(line[13 + 12 * k : 25 + 12 * k]) for k in range(ncomp)
+                ]
+            elif line.startswith(" -3"):
+                current = None
+    return blocks
+
+
+_NUM = r"[-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?"
+
+
+def _held_reactions(dat: str, held: dict[int, set[int]]) -> list[float] | None:
+    """Sum of the nodal reaction forces in the held directions only.
+
+    CalculiX prints the internal force of every listed node in all three directions; in a
+    direction that is not held it simply equals the load applied there, so it is not a reaction.
+    """
+    i = dat.find("forces (fx,fy,fz) for set SUPALL")
+    if i < 0:
+        return None
+    total = [0.0, 0.0, 0.0]
+    seen = 0
+    for line in dat[i:].splitlines()[1:]:
+        parts = line.split()
+        if len(parts) == 4 and parts[0].isdigit():
+            node = int(parts[0])
+            vals = [float(v.replace("D", "E")) for v in parts[1:]]
+            for c in held.get(node, ()):
+                total[c] += vals[c]
+            seen += 1
+        elif seen and not line.strip():
+            break
+    return total if seen else None
+
+
+def _frequencies(dat: str) -> list[float]:
+    i = dat.find("E I G E N V A L U E   O U T P U T")
+    if i < 0:
+        return []
+    freqs = []
+    for line in dat[i:].splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 4 and parts[0].isdigit():
+            freqs.append(float(parts[3]))
+        elif freqs and not line.strip():
+            break
+    return freqs
+
+
+# ---- one solve -----------------------------------------------------------------------------
+
+
+def _von_mises(s: Any) -> Any:
+    import numpy as np
+
+    sx, sy, sz, sxy, syz, szx = (s[:, k] for k in range(6))
+    return np.sqrt(
+        0.5 * ((sx - sy) ** 2 + (sy - sz) ** 2 + (sz - sx) ** 2) + 3 * (sxy**2 + syz**2 + szx**2)
+    )
+
+
+def _tet_volume(mesh: Mesh, index: Any) -> float:
+    import numpy as np
+
+    p = mesh.xyz[index[mesh.tets[:, :4]]]
+    a, b, c = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0], p[:, 3] - p[:, 0]
+    return float(np.abs(np.einsum("ij,ij->i", a, np.cross(b, c))).sum() / 6.0)
+
+
+def _solve(
+    model: Model, spec: FeaSpec, mat: dict[str, Any], ctx: JobContext, scale: float, tag: str
+) -> dict[str, Any]:
+    import numpy as np
+
+    mesh = _mesh(model, model.mesh_size * scale, scale, ctx.job_dir)
+    index = np.zeros(int(mesh.ids.max()) + 1, dtype=np.int64)
+    index[mesh.ids] = np.arange(len(mesh.ids))
+    forces, applied = _nodal_loads(model, mesh, index) if spec.analysis == "static" else ({}, None)
+    deck = f"{tag}.inp"
+    held, direct = _write_deck(f"{ctx.job_dir}/{deck}", model, mesh, mat, spec, forces)
+    ctx.run_solver("ccx", ["-i", tag], ctx.solver_timeout_s)
+    with open(f"{ctx.job_dir}/{tag}.dat", encoding="ascii", errors="replace") as f:
+        dat = f.read()
+    out: dict[str, Any] = {
+        "mesh": {
+            "nodes": len(mesh.ids),
+            "elements": len(mesh.tets),
+            "element": "C3D10 (10-node tetrahedron)",
+            "size_mm": mesh.size,
+            "volume_mm3": _tet_volume(mesh, index),
+        },
+        "_mesh": mesh,
+        "_index": index,
+        "deck": deck,
+    }
+    disp_blocks = _frd_blocks(f"{ctx.job_dir}/{tag}.frd", "DISP", 3)
+    if spec.analysis == "static":
+        if not disp_blocks:
+            raise OperationError("solver_failed", "CalculiX wrote no displacements")
+        u = np.zeros((len(mesh.ids), 3))
+        for n, v in disp_blocks[-1].items():
+            if n < len(index):
+                u[index[n]] = v
+        s = np.zeros((len(mesh.ids), 6))
+        stress_blocks = _frd_blocks(f"{ctx.job_dir}/{tag}.frd", "STRESS", 6)
+        for n, v in stress_blocks[-1].items() if stress_blocks else []:
+            if n < len(index):
+                s[index[n]] = v
+        vm = _von_mises(s)
+        umag = np.linalg.norm(u, axis=1)
+        sup_nodes = np.unique(
+            np.concatenate([mesh.groups[sel].reshape(-1) for sel, _ in model.supports])
+        )
+        sup_xyz = mesh.xyz[index[sup_nodes]]
+        near = np.zeros(len(mesh.ids), dtype=bool)
+        radius = 1.5 * mesh.size
+        for j in range(0, len(sup_xyz), 2000):
+            chunk = sup_xyz[j : j + 2000]
+            d = np.linalg.norm(mesh.xyz[:, None, :] - chunk[None, :, :], axis=2).min(axis=1)
+            near |= d < radius
+        away = np.where(~near)[0]
+        iu, iv = int(np.argmax(umag)), int(np.argmax(vm))
+        ia = int(away[np.argmax(vm[away])]) if len(away) else iv
+        rf = _held_reactions(dat, held)
+        # force the supports exert on the body: CalculiX's reaction plus loads on held directions
+        total_r = None if rf is None else np.asarray(rf) - np.asarray(direct)
+        out.update(
+            u=u,
+            s=s,
+            vm=vm,
+            max_displacement_mm=float(umag[iu]),
+            max_displacement_at_mm=[float(x) for x in mesh.xyz[iu]],
+            max_von_mises_mpa=float(vm[iv]),
+            max_von_mises_at_mm=[float(x) for x in mesh.xyz[iv]],
+            max_von_mises_at_support=bool(near[iv]),
+            max_von_mises_away_from_supports_mpa=float(vm[ia]),
+            max_von_mises_away_at_mm=[float(x) for x in mesh.xyz[ia]],
+            support_exclusion_radius_mm=radius,
+            applied_force_n=[float(x) for x in (applied if applied is not None else [])],
+            load_on_held_directions_n=[float(x) for x in direct],
+            total_reaction_n=None if total_r is None else [float(x) for x in total_r],
+            _loaded_force_sum=float(sum(np.abs(v).sum() for v in forces.values())),
+        )
+    else:
+        freqs = _frequencies(dat)
+        if not freqs:
+            raise OperationError("solver_failed", "CalculiX reported no eigenfrequencies")
+        modes = []
+        for b in disp_blocks[: len(freqs)]:
+            m = np.zeros((len(mesh.ids), 3))
+            for n, v in b.items():
+                if n < len(index):
+                    m[index[n]] = v
+            peak = np.linalg.norm(m, axis=1).max()
+            modes.append(m / peak if peak > 0 else m)
+        out.update(frequencies_hz=freqs, modes=modes)
+    return out
+
+
+# ---- references ----------------------------------------------------------------------------
+
+
+def _reference(model: Model, mat: dict[str, Any], res: dict[str, Any], spec: FeaSpec) -> Any:
+    import numpy as np
+
+    ref = model.reference
+    if ref is None:
+        return None
+    e, nu = mat["youngs_modulus_mpa"], mat["poisson"]
+    if ref["template"] == "cantilever":
+        length, b, h = ref["length"], ref["width"], ref["height"]
+        inertia, area = b * h**3 / 12.0, b * h
+        if spec.analysis == "modal":
+            rho = mat["density_kg_m3"] * 1e-12
+            f1 = (1.8751041**2 / (2 * math.pi)) * math.sqrt(
+                e * min(inertia, h * b**3 / 12.0) / (rho * area * length**4)
+            )
+            got = res["frequencies_hz"][0]
+            return {
+                "quantity": "first bending frequency (Hz)",
+                "formula": "Euler-Bernoulli: f1 = (1.8751^2 / 2π) √(EI / (ρ A L^4))",
+                "expected": f1,
+                "computed": got,
+                "difference_pct": 100 * (got - f1) / f1,
+                "tolerance_pct": 3.0,
+                "note": "shear and rotary inertia lower a 3D beam's frequency slightly",
+            }
+        p = ref["load_n"]
+        g = e / (2 * (1 + nu))
+        eb = p * length**3 / (3 * e * inertia)
+        timo = eb + p * length / (5.0 / 6.0 * g * area)
+        mesh = res["_mesh"]
+        tip = float(-res["u"][:, 2].min())
+        mid = np.where(
+            (np.abs(mesh.xyz[:, 0] - length / 2) < mesh.size * 0.6)
+            & (np.abs(mesh.xyz[:, 2] - h / 2) < 1e-6)
+        )[0]
+        sx = float(res["s"][mid, 0].mean()) if len(mid) else float("nan")
+        sref = p * (length / 2) * (h / 2) / inertia
+        return {
+            "quantity": "tip deflection (mm) and mid-span bending stress (MPa)",
+            "formula": "Timoshenko δ = PL³/3EI + PL/(κGA), κ = 5/6; σ = M c / I at L/2",
+            "expected": timo,
+            "computed": tip,
+            "euler_bernoulli_mm": eb,
+            "difference_pct": 100 * (tip - timo) / timo,
+            "tolerance_pct": 2.0,
+            "stress_expected_mpa": sref,
+            "stress_computed_mpa": sx,
+            "stress_difference_pct": 100 * (sx - sref) / sref,
+            "stress_tolerance_pct": 2.0,
+            "note": "a fully clamped 3D root is slightly stiffer than beam theory assumes",
+        }
+    if spec.analysis == "modal":
+        return None
+    w, d, sigma = ref["width"], ref["hole_diameter"], ref["stress_mpa"]
+    net = sigma * w / (w - d)
+    kt = 2.0 + (1.0 - d / w) ** 3
+    got = res["max_von_mises_away_from_supports_mpa"] / net
+    return {
+        "quantity": "stress concentration factor at the hole (net section)",
+        "formula": "Heywood: Kt,n = 2 + (1 - d/W)^3 (Peterson's Stress Concentration Factors)",
+        "expected": kt,
+        "computed": got,
+        "difference_pct": 100 * (got - kt) / kt,
+        "tolerance_pct": 5.0,
+        "note": "peak von Mises at the hole edge (uniaxial there) over the net-section stress",
+    }
+
+
+# ---- display -------------------------------------------------------------------------------
+
+
+def _b64(a: Any, dtype: str) -> str:
+    import numpy as np
+
+    return base64.b64encode(np.ascontiguousarray(a, dtype=dtype).tobytes()).decode()
+
+
+def _display(res: dict[str, Any], analysis: str) -> dict[str, Any] | None:
+    import numpy as np
+
+    mesh, index = res["_mesh"], res["_index"]
+    tris = mesh.surface
+    if len(tris) > DISPLAY_TRIANGLES:
+        return None
+    used, inv = np.unique(tris.reshape(-1), return_inverse=True)
+    rows = index[used]
+    out: dict[str, Any] = {
+        "unit": "mm",
+        "vertices": len(used),
+        "triangles": len(tris),
+        "positions_b64": _b64(mesh.xyz[rows], "<f4"),
+        "indices_b64": _b64(inv.reshape(-1), "<u4"),
+    }
+    if analysis == "static":
+        out["displacement_b64"] = _b64(res["u"][rows], "<f4")
+        out["von_mises_b64"] = _b64(res["vm"][rows], "<f4")
+    else:
+        out["modes_b64"] = [_b64(m[rows], "<f4") for m in res["modes"][:6]]
+    return out
+
+
+# ---- operation -----------------------------------------------------------------------------
+
+
+def _check(name: str, ok: bool, detail: str) -> dict[str, Any]:
+    return {"name": name, "status": "passed" if ok else "failed", "detail": detail}
+
+
+def op_solve(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+    import cadquery as cq
+    import gmsh
+
+    spec = FeaSpec.model_validate(args.get("fea"))
+    ctx.engines["gmsh"] = str(gmsh.__version__)
+    ctx.engines["cadquery"] = cq.__version__
+    ctx.engines["calculix"] = "ccx (CalculiX)"
+    model = _model(spec)
+    mat = _material(spec)
+    if spec.analysis == "modal" and not mat["density_kg_m3"]:
+        raise OperationError("invalid_spec", "a modal analysis needs the material density")
+    exact_volume = float(model.shape.Volume())
+    res = _solve(model, spec, mat, ctx, 1.0, "fea")
+    ctx.keep("fea.inp")
+    ctx.keep("fea.frd")
+    checks = []
+    vol = res["mesh"]["volume_mm3"]
+    dv = abs(vol - exact_volume) / exact_volume
+    checks.append(
+        _check(
+            "mesh_volume",
+            dv < 0.01,
+            f"tetrahedra {vol:.6g} mm³ vs exact B-rep {exact_volume:.6g} mm³ "
+            f"({100 * dv:.3f} %, tolerance 1 %)",
+        )
+    )
+    summary: dict[str, Any] = {}
+    if spec.analysis == "static":
+        applied = res["applied_force_n"]
+        total = res["total_reaction_n"]
+        if total is None:
+            checks.append(_check("equilibrium", False, "no reaction totals in the solver output"))
+        else:
+            resid = math.dist([a + r for a, r in zip(applied, total, strict=True)], [0, 0, 0])
+            scale = max(math.hypot(*applied), res["_loaded_force_sum"], 1e-12)
+            checks.append(
+                _check(
+                    "equilibrium",
+                    resid / scale < 1e-4,
+                    f"applied {[round(x, 6) for x in applied]} N, support reactions "
+                    f"{[round(x, 6) for x in total]} N (all supports together), residual "
+                    f"{resid / scale:.2e} (≤ 1e-4)",
+                )
+            )
+        ys = mat["yield_strength_mpa"]
+        peak = res["max_von_mises_away_from_supports_mpa"]
+        summary = {
+            "max_displacement_mm": res["max_displacement_mm"],
+            "max_displacement_at_mm": res["max_displacement_at_mm"],
+            "max_von_mises_mpa": res["max_von_mises_mpa"],
+            "max_von_mises_at_mm": res["max_von_mises_at_mm"],
+            "max_von_mises_at_support": res["max_von_mises_at_support"],
+            "max_von_mises_away_from_supports_mpa": peak,
+            "max_von_mises_away_at_mm": res["max_von_mises_away_at_mm"],
+            "support_exclusion_radius_mm": res["support_exclusion_radius_mm"],
+            "safety_factor_yield": (ys / peak) if ys and peak > 0 else None,
+            "applied_force_n": applied,
+            "support_reaction_n": res["total_reaction_n"],
+            "load_on_held_directions_n": res["load_on_held_directions_n"],
+        }
+    else:
+        summary = {"frequencies_hz": res["frequencies_hz"]}
+    convergence = None
+    if spec.convergence:
+        fine = _solve(model, spec, mat, ctx, 1 / 1.5, "fea_fine")
+        if spec.analysis == "static":
+            pairs = [
+                ("max displacement", res["max_displacement_mm"], fine["max_displacement_mm"], 2.0),
+                (
+                    "peak von Mises away from supports",
+                    res["max_von_mises_away_from_supports_mpa"],
+                    fine["max_von_mises_away_from_supports_mpa"],
+                    10.0,
+                ),
+            ]
+        else:
+            pairs = [("first frequency", res["frequencies_hz"][0], fine["frequencies_hz"][0], 2.0)]
+        rows = []
+        for label, a, b, tol in pairs:
+            change = 100 * abs(b - a) / max(abs(b), 1e-30)
+            rows.append(
+                {
+                    "quantity": label,
+                    "coarse": a,
+                    "fine": b,
+                    "change_pct": change,
+                    "tolerance_pct": tol,
+                }
+            )
+        convergence = {
+            "coarse_nodes": res["mesh"]["nodes"],
+            "fine_nodes": fine["mesh"]["nodes"],
+            "rows": rows,
+        }
+        checks.append(
+            _check(
+                "mesh_convergence",
+                all(r["change_pct"] <= r["tolerance_pct"] for r in rows),
+                "; ".join(
+                    f"{r['quantity']}: {r['change_pct']:.2f} % (≤ {r['tolerance_pct']:g} %)"
+                    for r in rows
+                ),
+            )
+        )
+    reference = _reference(model, mat, res, spec)
+    if reference is not None:
+        ok = abs(reference["difference_pct"]) <= reference["tolerance_pct"]
+        detail = (
+            f"{reference['quantity']}: computed {reference['computed']:.6g}, closed form "
+            f"{reference['expected']:.6g} ({reference['difference_pct']:+.2f} %, tolerance "
+            f"{reference['tolerance_pct']:g} %)"
+        )
+        if "stress_difference_pct" in reference:
+            ok = ok and abs(reference["stress_difference_pct"]) <= reference["stress_tolerance_pct"]
+            detail += (
+                f"; mid-span stress {reference['stress_computed_mpa']:.6g} vs "
+                f"{reference['stress_expected_mpa']:.6g} MPa "
+                f"({reference['stress_difference_pct']:+.2f} %)"
+            )
+        checks.append(_check("reference", ok, detail))
+    return {
+        "name": model.name,
+        "analysis": spec.analysis,
+        "template": spec.template,
+        "material": mat,
+        "mesh": res["mesh"],
+        **summary,
+        "convergence": convergence,
+        "reference": reference,
+        "checks": checks,
+        "verified": all(c["status"] == "passed" for c in checks),
+        "evidence": "closed-form reference + numerical checks"
+        if reference
+        else "numerical checks only (mesh volume, equilibrium, convergence); no closed-form "
+        "reference exists for this geometry",
+        "display": _display(res, spec.analysis),
+        "files": {"deck": "fea.inp", "results": "fea.frd"},
+        "method": "gmsh second-order tetrahedra (C3D10), CalculiX linear "
+        + ("static" if spec.analysis == "static" else "eigenfrequency (Lanczos)")
+        + " solve; loads as consistent nodal forces of a uniform traction; nodal stresses "
+        "extrapolated and averaged by CalculiX",
+    }
+
+
+OPS = [
+    Operation(
+        "fea.solve",
+        op_solve,
+        preload=("cadquery", "numpy", "gmsh"),
+        summary="3D static or modal FEA",
+    ),
+]

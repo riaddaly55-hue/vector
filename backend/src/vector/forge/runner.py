@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import time
 import uuid
 from pathlib import Path
@@ -47,6 +48,17 @@ MEDIA = {
 }
 
 
+def _copy_hashed(src: str, dst: Path) -> str:
+    """Copy in chunks without following links; return the SHA-256 of the bytes copied."""
+    h = hashlib.sha256()
+    fd = os.open(src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as fin, open(dst, "wb") as fout:
+        while chunk := fin.read(1 << 20):
+            h.update(chunk)
+            fout.write(chunk)
+    return h.hexdigest()
+
+
 class ArtifactStore:
     def __init__(self, root: Path, *, max_total_mb: int = 4096) -> None:
         self.root = root
@@ -64,26 +76,69 @@ class ArtifactStore:
         m = self.root / job / "_manifest.json"
         return json.loads(m.read_text()) if m.is_file() else None
 
+    def usage_bytes(self) -> int:
+        total = 0
+        if self.root.is_dir():
+            for d in self.root.iterdir():
+                if d.is_dir() and _JOB_RE.match(d.name):
+                    total += sum(f.stat().st_size for f in d.iterdir() if f.is_file())
+        return total
+
+    def make_room(self, incoming: int, keep_job: str) -> int:
+        """Delete the oldest jobs until ``incoming`` more bytes fit under ``max_total_mb``.
+
+        Returns the number of jobs removed. The job being written is never removed.
+        """
+        limit = self.max_total_mb * 1024 * 1024
+        used = self.usage_bytes()
+        if used + incoming <= limit or not self.root.is_dir():
+            return 0
+        jobs = sorted(
+            (d for d in self.root.iterdir() if d.is_dir() and _JOB_RE.match(d.name)),
+            key=lambda d: d.stat().st_mtime,
+        )
+        removed = 0
+        for d in jobs:
+            if used + incoming <= limit:
+                break
+            if d.name == keep_job:
+                continue
+            size = sum(f.stat().st_size for f in d.iterdir() if f.is_file())
+            shutil.rmtree(d, ignore_errors=True)
+            used -= size
+            removed += 1
+        return removed
+
     def keep(
         self, job: str, workdir: str, names: list[str], cap_mb: int, meta: dict[str, Any]
     ) -> list[dict[str, Any]]:
         dest = self.root / job
         dest.mkdir(parents=True, exist_ok=True)
+        incoming = 0
+        for name in names:
+            src = os.path.join(workdir, name)
+            if _NAME_RE.match(name) and os.path.isfile(src):
+                incoming += os.path.getsize(src)
+        self.make_room(min(incoming, cap_mb * 1024 * 1024), job)
         kept: list[dict[str, Any]] = []
         budget = cap_mb * 1024 * 1024
         for name in names:
             if not _NAME_RE.match(name):
                 continue
             src = os.path.join(workdir, name)
-            if not os.path.isfile(src) or os.path.islink(src):
+            try:
+                st = os.lstat(src)
+            except OSError:
                 continue
-            size = os.path.getsize(src)
+            # regular files only, never a link (symbolic or hard) to something else
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                continue
+            size = st.st_size
             if size > budget:
                 kept.append({"job": job, "name": name, "skipped": "artifact size cap"})
                 continue
             budget -= size
-            shutil.copyfile(src, dest / name)
-            digest = hashlib.sha256((dest / name).read_bytes()).hexdigest()
+            digest = _copy_hashed(src, dest / name)
             kept.append(
                 {
                     "job": job,
@@ -103,6 +158,7 @@ class ArtifactStore:
         dest = self.root / job
         dest.mkdir(parents=True, exist_ok=True)
         data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        self.make_room(len(data), job)
         (dest / name).write_bytes(data)
         return {
             "job": job,

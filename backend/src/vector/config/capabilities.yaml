@@ -893,8 +893,9 @@ capabilities:
     is forge.save_artifact with fs.write (R1, create-only).'
   notes: 'Directive #4 capability 1 (docs/directive-4.md). Parts from sketches, extrude, revolve, loft,
     sweep, fillet, chamfer, shell, holes, patterns and booleans; exact mass properties; STEP/STL/3MF
-    export and STEP import; assemblies with fixed, revolute and prismatic joints, interference at
-    sampled poses and an assembly STEP; every result carries independent checks (mesh vs B-rep
+    export (STEP import is in the engine but not yet a tool); assemblies with fixed and revolute
+    joints (prismatic joints are modelled but not yet tested), interference over every pair of
+    parts at discrete poses and an assembly STEP; every result carries independent checks (mesh vs B-rep
     volume, closed mesh, B-rep validity, STEP round trip). Generic templates only (two-bar linkage,
     robot arm). HUD 3D viewer with joint sliders; chat recogniser and planner tools. Deferred -
     mates solved from constraints, drawings (capability 4). Not measured on the reference device.'

@@ -26,9 +26,9 @@ export interface ForgeView {
 /** The viewer's model from a cad.part or cad.assembly result (result.json in the artifact store). */
 export function viewFromResult(job: string, res: Raw, artifacts: string[] = []): ForgeView {
   const partsRaw = obj(res.parts);
-  const single = Object.keys(partsRaw).length === 0 && res.mesh;
+  const single = res.parts === undefined; // a cad.part result (its mesh may be null if too large)
   const parts = single
-    ? [{ name: String(res.name ?? "part"), material: (res.material as string) ?? null, massKg: num(obj(res.mass_properties).mass_kg), mesh: res.mesh as InlineMesh, color: (res.color as string) ?? null }]
+    ? [{ name: String(res.name ?? "part"), material: (res.material as string) ?? null, massKg: num(obj(res.mass_properties).mass_kg), mesh: (res.mesh as InlineMesh) ?? null, color: (res.color as string) ?? null }]
     : Object.entries(partsRaw).map(([name, p]) => {
         const r = obj(p);
         return { name, material: (r.material as string) ?? null, massKg: num(obj(r.mass_properties).mass_kg), mesh: (r.mesh as InlineMesh) ?? null, color: (r.color as string) ?? null };
@@ -92,6 +92,7 @@ export function AssemblyView({ job, executionId, artifacts }: { job?: string; ex
   const viewer = useRef<{ setJoints(v: Record<string, number>): void; dispose(): void } | null>(null);
   const [view, setView] = useState<ForgeView | null>(null);
   const [values, setValues] = useState<Record<string, number>>({});
+  const valuesRef = useRef(values);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
@@ -119,7 +120,10 @@ export function AssemblyView({ job, executionId, artifacts }: { job?: string; ex
     let live = true;
     import("./assemblyViewer")
       .then(({ AssemblyViewer }) => {
-        if (live && host.current) viewer.current = new AssemblyViewer(host.current, view.parts, view.instances, view.joints);
+        if (live && host.current) {
+          viewer.current = new AssemblyViewer(host.current, view.parts, view.instances, view.joints);
+          viewer.current.setJoints(valuesRef.current); // slider moves made while loading
+        }
       })
       .catch(() => live && setProblem("webgl"));
     return () => {
@@ -130,6 +134,7 @@ export function AssemblyView({ job, executionId, artifacts }: { job?: string; ex
   }, [view]);
 
   useEffect(() => {
+    valuesRef.current = values;
     viewer.current?.setJoints(values);
   }, [values]);
 
@@ -153,13 +158,18 @@ export function AssemblyView({ job, executionId, artifacts }: { job?: string; ex
                 data-testid={`forge-joint-${j.child}`}
                 min={j.lower}
                 max={j.upper}
-                step={(j.upper - j.lower) / 240 || 1}
+                step={j.type === "revolute" ? 0.5 : Math.max((j.upper - j.lower) / 400, 0.01)}
                 value={values[j.child] ?? j.value}
                 onChange={(e) => setValues((v) => ({ ...v, [j.child]: Number(e.target.value) }))}
               />
             </label>
           ))}
         </fieldset>
+      )}
+      {view.parts.some((p) => !p.mesh) && (
+        <p className="vx-chat-meta" data-testid="forge-no-mesh">
+          {t("forge.no_mesh")}: {view.parts.filter((p) => !p.mesh).map((p) => p.name).join(", ")}
+        </p>
       )}
       <figcaption className="vx-chat-meta">
         <strong data-testid="forge-verdict">{view.verified ? t("forge.verified") : t("forge.not_verified")}</strong>

@@ -1,5 +1,5 @@
 {
- "source": "vector.forge cad.assembly robot_arm() default pose (OpenCascade placements)",
+ "source": "vector.forge robot_arm() template; engine placements() and joint_records()",
  "instances": [
   {
    "name": "base",

@@ -270,3 +270,77 @@ def test_interference_is_detected(runner: ForgeRunner) -> None:
     hits = out["result"]["interference"][0]["overlaps"]
     assert any({h["a"], h["b"]} == {"pin", "bar_b"} for h in hits)
     assert not out["result"]["verified"]
+    # the oversized pin also presses into its own parent: parent-child pairs are compared
+    assert any({h["a"], h["b"]} == {"pin", "bar_a"} for h in hits)
+
+
+@cad
+def test_overlapping_parent_and_child_are_not_called_clear(runner: ForgeRunner) -> None:
+    """Coplanar bars (bar_b's joint moved onto bar_a's plane) overlap along their length."""
+    spec = two_bar_linkage()
+    bar_b = next(i for i in spec["instances"] if i["name"] == "bar_b")
+    bar_b["joint"]["origin"] = [bar_b["joint"]["origin"][0], 0.0, 0.0]
+    out = run(runner, "cad.assembly", {"assembly": spec, "sweep_samples": 5})
+    res = out["result"]
+    assert not res["verified"]
+    hits = res["interference"][0]["overlaps"]
+    assert any({h["a"], h["b"]} == {"bar_a", "bar_b"} for h in hits)
+    (sweep,) = res["joint_ranges"]
+    assert not all(s["clear"] for s in sweep["samples"])
+
+
+@cad
+def test_assembly_centroid_matches_opencascade_placement(runner: ForgeRunner) -> None:
+    out = run(runner, "cad.assembly", {"assembly": robot_arm(), "sweep_samples": 0})
+    chk = next(c for c in out["result"]["checks"] if c["name"] == "assembly_centroid")
+    assert chk["status"] == "passed", chk
+
+
+def test_check_pose_outside_joint_limits_is_refused() -> None:
+    from vector.forge.cad_spec import AssemblySpec
+
+    spec = two_bar_linkage()
+    spec["check_poses"] = [{"bar_b": 170.0}]
+    with pytest.raises(ValueError, match="outside the joint limits"):
+        AssemblySpec.model_validate(spec)
+
+
+def test_artifact_store_evicts_oldest_jobs_and_refuses_links(tmp_path: Path) -> None:
+    import os
+    import time as _t
+
+    from vector.forge.runner import ArtifactStore
+
+    store = ArtifactStore(tmp_path / "store", max_total_mb=1)
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "a.stl").write_bytes(b"x" * 600_000)
+    first = store.keep("fj_" + "1" * 16, str(work), ["a.stl"], 10, {})
+    assert first[0]["bytes"] == 600_000
+    _t.sleep(0.01)
+    store.keep("fj_" + "2" * 16, str(work), ["a.stl"], 10, {})
+    # the second job did not fit next to the first: the oldest job was removed
+    assert not (tmp_path / "store" / ("fj_" + "1" * 16)).exists()
+    assert store.usage_bytes() <= 1024 * 1024
+    outside = tmp_path / "secret.txt"
+    outside.write_text("owner data")
+    os.link(outside, work / "b.csv")
+    kept = store.keep("fj_" + "3" * 16, str(work), ["b.csv"], 10, {})
+    assert kept == [] and not (tmp_path / "store" / ("fj_" + "3" * 16) / "b.csv").exists()
+
+
+def test_frontend_fixtures_match_the_engine() -> None:
+    """The HUD fixtures hold the engine's transforms; regenerate: python tests/forge_fixtures.py"""
+    import json
+
+    import numpy as np
+
+    from tests.forge_fixtures import FRONTEND, fixtures
+
+    for name, fresh in fixtures().items():
+        stored = json.loads((FRONTEND / name).read_text())
+        assert stored["joints"] == fresh["joints"], name
+        for a, b in zip(stored["instances"], fresh["instances"], strict=True):
+            assert np.allclose(a["transform"], b["transform"], atol=1e-9), name
+        for k, m in fresh["pose2"]["transforms"].items():
+            assert np.allclose(stored["pose2"]["transforms"][k], m, atol=1e-9), (name, k)

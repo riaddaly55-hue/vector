@@ -137,6 +137,7 @@ export class AssemblyViewer {
       (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose());
     });
     this.renderer.dispose();
+    this.renderer.forceContextLoss(); // free the WebGL context now, not at garbage collection
     this.renderer.domElement.remove();
   }
 }

@@ -109,7 +109,7 @@ _ALL: list[Material] = [
       None, None, 16.4, 523, 8.6, 300, cost_usd_kg=25.0, processes=("cnc", "sheet"),
       tags=("titanium", "corrosion")),
     # ---- steels ----------------------------------------------------------------------------
-    M("steel-4130", "Steel AISI 4130 (normalized)", "metal", "asm-matweb", 7850, 205, 0.29, 460,
+    M("steel-4130", "Steel AISI 4130 (normalized)", "metal", "asm-matweb", 7850, 205, 0.29, 435,
       670, 25.5, None, None, 42.7, 477, 12.2, 400, cost_usd_kg=3.0,
       processes=("cnc", "tube", "weld"), tags=("steel", "chromoly", "tube")),
     M("steel-4340", "Steel AISI 4340 (Q&T 425 °C)", "metal", "asm-matweb", 7850, 205, 0.29, 1365,
@@ -334,6 +334,7 @@ PROPERTY_UNITS = {
     "max_service_c": "degC",
     "lap_shear_mpa": "MPa",
     "cost_usd_kg": "USD/kg",
+    "cost_per_m3": "USD/m^3",
     "elongation_pct": "%",
 }
 

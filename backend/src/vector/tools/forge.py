@@ -41,6 +41,7 @@ MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
     "forge.cad_assembly",
     "forge.save_artifact",
 )
+FEA = "forge.fea"
 TEMPLATES: dict[str, Callable[..., dict[str, Any]]] = {
     "two_bar_linkage": templates.two_bar_linkage,
     "robot_arm": templates.robot_arm,
@@ -50,7 +51,9 @@ MAX_SAVE_BYTES = 64 * 1024 * 1024
 
 JobId = Annotated[str, Field(pattern=r"^fj_[0-9a-f]{16}$")]
 ArtifactName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,95}$")]
-Profile = Literal["quick", "standard", "heavy"]
+# The tools offer the quick and standard limits only. The heavy profile (6 GB, 900 s) is not
+# reachable from an R0 tool: it will need its own approval-gated capability.
+Profile = Literal["quick", "standard"]
 Export = Literal["step", "stl", "3mf"]
 _DEFAULT_EXPORTS: tuple[Export, ...] = ("step", "stl")
 
@@ -92,6 +95,26 @@ class AssemblyArgs(Args):
     profile: Profile = "standard"
 
 
+class FeaArgs(Args):
+    """A 3D FEA request; the fields are those of ``vector.forge.fea_spec.FeaSpec``."""
+
+    analysis: Literal["static", "modal"] = "static"
+    template: Literal["cantilever", "plate_with_hole"] | None = None
+    params: dict[str, float] = Field(default_factory=dict, max_length=12)
+    part: dict[str, Any] | None = None
+    material: str | None = Field(default=None, max_length=48)
+    youngs_modulus_mpa: float | None = None
+    poisson: float | None = None
+    density_kg_m3: float | None = None
+    supports: list[dict[str, Any]] = Field(default_factory=list, max_length=12)
+    loads: list[dict[str, Any]] = Field(default_factory=list, max_length=12)
+    mesh_size_mm: float | None = None
+    refine: list[dict[str, Any]] = Field(default_factory=list, max_length=8)
+    modes: int = Field(default=6, ge=1, le=20)
+    convergence: bool = True
+    profile: Profile = "standard"
+
+
 class SaveArgs(Args):
     job: JobId
     name: ArtifactName
@@ -130,7 +153,7 @@ def _runner(ctx: ToolContext) -> ForgeRunner:
 
 
 def _strip_meshes(result: dict[str, Any]) -> dict[str, Any]:
-    out = {k: v for k, v in result.items() if k != "mesh"}
+    out = {k: v for k, v in result.items() if k not in ("mesh", "display")}
     if isinstance(out.get("parts"), dict):
         out["parts"] = {
             name: {k: v for k, v in part.items() if k != "mesh"} if isinstance(part, dict) else part
@@ -140,7 +163,12 @@ def _strip_meshes(result: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _run_cad(
-    ctx: ToolContext, tool: str, operation: str, args: dict[str, Any], profile: Profile
+    ctx: ToolContext,
+    tool: str,
+    operation: str,
+    args: dict[str, Any],
+    profile: Profile,
+    describe: Callable[[dict[str, Any]], str] | None = None,
 ) -> ForgeOut:
     svc = _forge(ctx)
     response = await _runner(ctx).run(operation, args, profile)
@@ -164,10 +192,13 @@ async def _run_cad(
     checks = result.get("checks") or []
     failed = [c.get("name") for c in checks if isinstance(c, dict) and c.get("status") != "passed"]
     mp = result.get("mass_properties") or {}
-    summary = (
-        f"{tool}: {'verified' if verified else 'NOT verified'}"
-        f"; mass {mp.get('mass_kg', 0):.4g} kg, volume {mp.get('volume_mm3', 0):.6g} mm³"
-        + (f"; failed checks: {', '.join(map(str, failed))}" if failed else "")
+    body = (
+        describe(result)
+        if describe
+        else f"mass {mp.get('mass_kg', 0):.4g} kg, volume {mp.get('volume_mm3', 0):.6g} mm³"
+    )
+    summary = f"{tool}: {'verified' if verified else 'NOT verified'}; {body}" + (
+        f"; failed checks: {', '.join(map(str, failed))}" if failed else ""
     )
     files = [str(a["name"]) for a in artifacts if a.get("name") and a["name"] != "result.json"]
     if files:
@@ -298,6 +329,47 @@ async def _assembly(a: AssemblyArgs, ctx: ToolContext) -> Out:
     return out
 
 
+def _fea_text(r: dict[str, Any]) -> str:
+    mesh = r.get("mesh") or {}
+    parts = [f"{r.get('analysis')} analysis of {r.get('name')}"]
+    if r.get("analysis") == "modal":
+        f = r.get("frequencies_hz") or []
+        parts.append("frequencies " + ", ".join(f"{x:.4g}" for x in f[:6]) + " Hz")
+    else:
+        parts.append(f"max displacement {r.get('max_displacement_mm', 0):.4g} mm")
+        parts.append(
+            f"peak von Mises {r.get('max_von_mises_away_from_supports_mpa', 0):.4g} MPa "
+            "away from supports"
+            + (
+                f" ({r.get('max_von_mises_mpa', 0):.4g} MPa at a support, likely a singularity)"
+                if r.get("max_von_mises_at_support")
+                else ""
+            )
+        )
+        sf = r.get("safety_factor_yield")
+        if sf:
+            parts.append(f"safety factor on yield {sf:.3g}")
+    ref = r.get("reference")
+    if ref:
+        parts.append(
+            f"closed form {ref['expected']:.5g} vs computed {ref['computed']:.5g} "
+            f"({ref['difference_pct']:+.2f} %)"
+        )
+    parts.append(f"{mesh.get('nodes', 0)} nodes, C3D10")
+    return "; ".join(parts)
+
+
+async def _fea(a: FeaArgs, ctx: ToolContext) -> Out:
+    from vector.forge.fea_spec import FeaSpec
+
+    spec = a.model_dump(exclude={"profile"}, exclude_none=True)
+    try:
+        FeaSpec.model_validate(spec)
+    except ValueError as exc:
+        raise ToolError("invalid_input", f"FEA specification: {exc}"[:1500], status=422) from exc
+    return await _run_cad(ctx, FEA, "fea.solve", {"fea": spec}, a.profile, _fea_text)
+
+
 async def _save(a: SaveArgs, ctx: ToolContext) -> Out:
     svc = _forge(ctx)
     src = svc.artifacts.path(a.job, a.name)
@@ -351,6 +423,19 @@ def _cad_health(ctx: ToolContext) -> tuple[str, list[str]]:
     return "available", []
 
 
+def _fea_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    status, notes = _cad_health(ctx)
+    if status != "available":
+        return status, notes
+    import shutil
+
+    if importlib.util.find_spec("gmsh") is None:
+        return "unavailable", ["gmsh not installed (backend 'forge' extra)"]
+    if shutil.which("ccx") is None:
+        return "unavailable", ["CalculiX (ccx) not installed (system package calculix-ccx)"]
+    return "available", []
+
+
 def _save_health(ctx: ToolContext) -> tuple[str, list[str]]:
     if ctx.forge is None or ctx.workspace is None:
         return "unavailable", ["the forge or the workspace is not configured"]
@@ -363,6 +448,15 @@ _DOC = (
     "engine and version and lists its independent checks (mesh volume vs exact B-rep volume, "
     "closed mesh, B-rep validity, STEP round trip; for assemblies also interference at sampled "
     "joint poses). 'verified' means every check passed."
+)
+
+
+_FEA_DOC = (
+    " Runs in the isolated forge worker; CalculiX runs as an allowlisted solver with its own "
+    "time limit. Peak stresses at supports are usually singular, so the result also gives the "
+    "peak away from supports (used for the safety factor). 'verified' means every check "
+    "passed; for a part without a closed-form reference the evidence is numerical only "
+    "(mesh volume, equilibrium, convergence) and the result says so."
 )
 
 
@@ -392,6 +486,15 @@ def forge_tools() -> list[Tool]:
          "interference checks at check poses and over sampled joint ranges, assembly STEP.",
          AssemblyArgs, _assembly, _compute_scope(CAD_ASSEMBLY), (CAPABILITY,), 0, "compute",
          _cad_health, 150.0),
+        (FEA, "Forge 3D FEA",
+         "3D finite-element analysis (gmsh second-order tetrahedra, CalculiX): linear static "
+         "(displacement, von Mises stress, reactions, safety factor on yield) or modal "
+         "(natural frequencies and mode shapes) of a part spec or a textbook benchmark "
+         "(cantilever, plate_with_hole); supports and loads (force, pressure) on faces chosen "
+         "by CadQuery selectors ('A then B' filters A by B); material from the database. "
+         "Checks: mesh volume, equilibrium, mesh convergence, closed-form reference "
+         "(benchmarks).",
+         FeaArgs, _fea, _compute_scope(FEA), (CAPABILITY,), 0, "compute", _fea_health, 150.0),
         (SAVE, "Forge Save Artifact",
          "Copy a forge artifact (STEP, STL, 3MF, JSON, CSV, report) into the workspace as a new "
          "file (fs.write on the target; never overwrites).",
@@ -414,7 +517,8 @@ def forge_tools() -> list[Tool]:
             timeout_s=timeout,
             limits=limits,
             idempotent=side != "local_write",
-            documentation=desc + (_DOC if tid in (CAD_PART, CAD_ASSEMBLY) else ""),
+            documentation=desc
+            + (_DOC if tid in (CAD_PART, CAD_ASSEMBLY) else _FEA_DOC if tid == FEA else ""),
         )
         tools.append(Tool(d, a_model, ForgeOut, handler, scopes, _sources, health))
     return tools

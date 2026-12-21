@@ -123,7 +123,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
       {meta.kind === "engine.result" && PART_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
         <View3D executionId={meta.execution_id} />
       )}
-      {meta.kind === "engine.result" && FORGE_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
+      {meta.kind === "engine.result" && status === "completed" && FORGE_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
         <ViewForge executionId={meta.execution_id} />
       )}
       {plan && <PlanCard plan={plan} onChanged={reload} />}

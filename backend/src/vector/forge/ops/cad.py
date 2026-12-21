@@ -520,6 +520,32 @@ def joint_motion(inst: Instance, axis: Any, value: float, scale: float) -> Any:
     return m
 
 
+def joint_records(spec: AssemblySpec) -> list[dict[str, Any]]:
+    """The joint frames the HUD needs to move parts with the same formula as ``placements``."""
+    scale = UNITS[spec.unit] / 1e-3
+    joints = []
+    for inst in spec.instances:
+        if inst.parent is None:
+            continue
+        a, b, axis = joint_frames(inst, scale)
+        joints.append(
+            {
+                "child": inst.name,
+                "parent": inst.parent,
+                "type": inst.joint.type,
+                "origin_mm": (a[:3, 3]).tolist(),
+                "align": a[:3, :3].tolist(),
+                "child_offset_mm": (b[:3, 3]).tolist(),
+                "axis": axis.tolist(),
+                "lower": inst.joint.lower,
+                "upper": inst.joint.upper,
+                "value": inst.joint.value,
+                "mm_per_unit": scale,  # prismatic values are in the spec unit
+            }
+        )
+    return joints
+
+
 def placements(spec: AssemblySpec, values: dict[str, float]) -> dict[str, Any]:
     """World transform (4x4, mm) of every instance for the given joint values.
 
@@ -618,7 +644,6 @@ def op_assembly(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             "mesh": _mesh_inline(verts, tris),
             "color": inst.part.color,
         }
-    scale = UNITS[spec.unit] / 1e-3
     world = placements(spec, {})
     placed = {n: _placed(local[n], world[n]) for n in local}
     # assembly mass properties: our combination (parallel axis) of per-part results
@@ -637,35 +662,56 @@ def op_assembly(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         inertia += ic + p["mass_properties"]["mass_kg"] * (
             np.dot(d, d) * np.eye(3) - np.outer(d, d)
         )
-    # independent: OpenCascade volume of the placed compound equals the sum of part volumes
+    # independent of our transform maths: OpenCascade's volume centroid of the placed compound
+    # (parts moved by OCC locations) against the volume-weighted world centroids we computed
     compound = cq.Compound.makeCompound(list(placed.values()))
     vol_sum = sum(p["mass_properties"]["volume_mm3"] for p in parts.values())
-    vol_cmp = compound.Volume()
+    occ_c = compound.Center()
+    ours = np.zeros(3)
+    for n, p in parts.items():
+        c = np.asarray(p["mass_properties"]["center_of_mass_mm"] + [1.0])
+        ours += (world[n] @ c)[:3] * p["mass_properties"]["volume_mm3"]
+    ours /= vol_sum
+    gap = float(np.linalg.norm(ours - np.array([occ_c.x, occ_c.y, occ_c.z])))
+    size = float(np.linalg.norm(np.ptp(np.array([w[:3, 3] for w in world.values()]), axis=0)))
     checks = [
         {
-            "name": "assembly_volume",
-            "status": "passed" if abs(vol_cmp - vol_sum) <= 1e-6 * vol_sum else "failed",
-            "detail": f"placed compound {vol_cmp:.6g} mm3 vs sum of parts {vol_sum:.6g} mm3",
+            "name": "assembly_centroid",
+            "status": "passed" if gap <= 1e-6 * max(size, 1.0) + 1e-6 else "failed",
+            "detail": f"volume centroid from our joint transforms {ours.round(6).tolist()} mm vs "
+            f"OpenCascade's placed compound ({occ_c.x:.6f}, {occ_c.y:.6f}, {occ_c.z:.6f}) mm; "
+            f"difference {gap:.2e} mm",
         }
     ]
-    # joints touch their parents by design: those pairs are not reported as interference
-    adjacent = {frozenset((i.name, i.parent)) for i in spec.instances if i.parent}
+    # every pair is compared, parent and child included: a joint must have clearance
+    revolute = [i for i in spec.instances if i.joint.type == "revolute" and i.parent]
     poses: list[dict[str, float]] = [{}, *spec.check_poses]
+    if 1 < len(revolute) <= 4:  # every combination of joint limits
+        for mask in range(2 ** len(revolute)):
+            poses.append(
+                {
+                    j.name: (j.joint.upper if mask >> k & 1 else j.joint.lower)
+                    for k, j in enumerate(revolute)
+                }
+            )
     interference = []
     for pose in poses:
         w = placements(spec, pose)
         shapes = {n: _placed(local[n], w[n]) for n in local}
-        hits = _interference(shapes, adjacent)
+        hits = _interference(shapes, set())
         interference.append({"pose": pose or "as specified", "overlaps": hits})
+    combos = 2 ** len(revolute) if 1 < len(revolute) <= 4 else 0
     checks.append(
         {
             "name": "interference",
             "status": "passed" if not any(p["overlaps"] for p in interference) else "failed",
-            "detail": f"{len(poses)} pose(s) checked (bounding-box screen, then exact boolean "
-            "common volume > 0.001 mm3); parts joined to their parent are not compared",
+            "detail": f"{len(poses)} pose(s) checked ({len(spec.check_poses)} requested, "
+            f"{combos} combinations of joint limits, the pose as specified); every pair of "
+            "parts, parent and child included; bounding-box screen, then exact boolean "
+            "common volume > 0.001 mm3. Discrete poses only: motion between them is not checked",
         }
     )
-    # collision-free range of each revolute joint: the child's subtree against the rest
+    # sampled range of each revolute joint, one joint at a time (others as specified)
     children: dict[str, list[str]] = {}
     for inst in spec.instances:
         if inst.parent:
@@ -684,15 +730,23 @@ def op_assembly(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         sub = subtree(inst.name)
         free = []
         lo, hi = inst.joint.lower, inst.joint.upper
-        for k in range(sweep_samples):
-            q = lo + (hi - lo) * k / (sweep_samples - 1)
+        # at least one sample every 30 degrees (up to 25 samples)
+        count = min(max(sweep_samples, math.ceil((hi - lo) / 30.0) + 1), 25)
+        for k in range(count):
+            q = lo + (hi - lo) * k / (count - 1)
             w = placements(spec, {inst.name: q})
-            shapes = {n: _placed(local[n], w[n]) for n in local}
-            hits = [
-                h for h in _interference(shapes, adjacent) if (h["a"] in sub) != (h["b"] in sub)
-            ]
+            shapes = {n_: _placed(local[n_], w[n_]) for n_ in local}
+            hits = [h for h in _interference(shapes, set()) if (h["a"] in sub) != (h["b"] in sub)]
             free.append({"value_deg": q, "clear": not hits, "overlaps": hits})
-        ranges.append({"joint": inst.name, "lower": lo, "upper": hi, "samples": free})
+        ranges.append(
+            {
+                "joint": inst.name,
+                "lower": lo,
+                "upper": hi,
+                "samples": free,
+                "method": "sampled, this joint only, the others as specified",
+            }
+        )
     # STEP of the assembly (each part a named, coloured, placed component)
     assy = cq.Assembly(name=spec.name)
     for inst in spec.instances:
@@ -711,26 +765,7 @@ def op_assembly(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             f"volume {back_vol:.6g} mm3 vs {vol_sum:.6g} mm3",
         }
     )
-    joints = []
-    for inst in spec.instances:
-        if inst.parent is None:
-            continue
-        a, b, axis = joint_frames(inst, scale)
-        joints.append(
-            {
-                "child": inst.name,
-                "parent": inst.parent,
-                "type": inst.joint.type,
-                "origin_mm": (a[:3, 3]).tolist(),
-                "align": a[:3, :3].tolist(),
-                "child_offset_mm": (b[:3, 3]).tolist(),
-                "axis": axis.tolist(),
-                "lower": inst.joint.lower,
-                "upper": inst.joint.upper,
-                "value": inst.joint.value,
-                "mm_per_unit": scale,  # prismatic values are in the spec unit
-            }
-        )
+    joints = joint_records(spec)
     for p in parts.values():
         checks += [dict(c, name=f"{p['part']}:{c['name']}") for c in p["checks"]]
     return {

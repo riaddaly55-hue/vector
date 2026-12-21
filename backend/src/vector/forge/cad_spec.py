@@ -328,8 +328,15 @@ class AssemblySpec(_M):
             if inst.parent is not None and inst.parent not in known:
                 raise ValueError(f"{inst.name}: parent {inst.parent!r} must be listed before it")
             known.add(inst.name)
+        by_name = {i.name: i for i in self.instances}
         for pose in self.check_poses:
-            for key in pose:
+            for key, value in pose.items():
                 if key not in known:
                     raise ValueError(f"check pose names unknown instance {key!r}")
+                j = by_name[key].joint
+                if not j.lower <= value <= j.upper:
+                    raise ValueError(
+                        f"check pose {key}={value:g} is outside the joint limits "
+                        f"[{j.lower:g}, {j.upper:g}]"
+                    )
         return self

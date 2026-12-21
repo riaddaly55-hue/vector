@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { axisRotation, clampValue, decodeMesh, maxDiff, placements, type InstanceInfo, type JointInfo, type Mat4 } from "../forge/assemblyMath";
 import { viewFromResult } from "../forge/AssemblyView";
+import mechanism from "../forge/mechanism.fixture.json";
 import fixture from "../forge/robotArm.fixture.json";
 
 // The fixture comes from the real engine (vector.forge cad.assembly on the generic robot arm template):
@@ -17,6 +18,16 @@ describe("forge assembly maths", () => {
   it("reproduces the engine's placements at a moved pose", () => {
     const world = placements(instances, joints, fixture.pose2.values);
     for (const [name, m] of Object.entries(fixture.pose2.transforms)) expect(maxDiff(world[name]!, m as Mat4)).toBeLessThan(1e-9);
+  });
+
+  it("matches the engine with an aligned child axis, a child offset and a prismatic joint in cm", () => {
+    const inst = mechanism.instances as unknown as (InstanceInfo & { transform: Mat4 })[];
+    const js = mechanism.joints as unknown as JointInfo[];
+    expect(js.map((j) => j.type)).toEqual(["prismatic", "revolute"]);
+    const atDefault = placements(inst, js);
+    for (const i of inst) expect(maxDiff(atDefault[i.name]!, i.transform)).toBeLessThan(1e-9);
+    const moved = placements(inst, js, mechanism.pose2.values);
+    for (const [name, m] of Object.entries(mechanism.pose2.transforms)) expect(maxDiff(moved[name]!, m as Mat4)).toBeLessThan(1e-9);
   });
 
   it("keeps joints within their limits and fixed joints at zero", () => {
