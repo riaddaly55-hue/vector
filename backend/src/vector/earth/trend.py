@@ -3,7 +3,9 @@
 Method (stated in every result):
 
 1. Annual means of a station's daily values (GHCN-Daily, quality-flagged values already
-   excluded); a year counts only with at least :data:`MIN_DAYS` valid days.
+   excluded); a year counts only when every month passes the completeness rule of
+   :data:`vector.earth.ghcn.COMPLETENESS_RULE` (WMO 11/5 rule), and the annual mean is the
+   mean of the 12 monthly means.
 2. Ordinary least squares ``y = a + b (year - x̄)`` on the *fit* years, with the standard
    errors of ``a`` and ``b`` and the residual standard deviation ``s``.
 3. **Hindcast** on later *test* years the fit never saw: bias, RMSE, the RMSE of the
@@ -24,8 +26,6 @@ import math
 from collections.abc import Mapping
 from statistics import NormalDist
 from typing import Any
-
-MIN_DAYS = 330  # about 90 % of a year
 
 
 def t_quantile(p: float, df: int) -> float:

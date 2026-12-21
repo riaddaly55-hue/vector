@@ -4,6 +4,10 @@
   citation, time coverage and resolution of every layer, and the cache status. No network.
 * ``earth.energy_balance`` (R0, ``earth.model``): the zero-dimensional energy-balance model,
   checked against its closed forms on every run. A run with a forcing is labelled a scenario.
+* ``earth.gutenberg_richter`` (R0, ``earth.model``): the Gutenberg–Richter b-value (Aki–Utsu
+  maximum likelihood, Shi & Bolt uncertainty, explicit completeness magnitude) of a given
+  catalogue, or of a synthetic FIXTURE catalogue with a known b for verification. No network;
+  ``earth.earthquakes`` reports the same fit for the USGS feed it reads.
 * ``earth.terrain``, ``earth.elevation``, ``earth.earthquakes``, ``earth.weather_archive``,
   ``earth.station_daily``, ``earth.station_trend`` (R2, ``net.fetch`` scoped to the layer's
   host): read-only public open data, cached under ``<data_dir>/earth/cache``. The web client
@@ -94,10 +98,38 @@ class ElevationArgs(Args):
     refresh: bool = False
 
 
+BinWidth = Annotated[float, Field(ge=0.01, le=0.5, allow_inf_nan=False)]
+Mc = Annotated[float | None, Field(ge=-2, le=10, allow_inf_nan=False)]
+
+
 class QuakeArgs(Args):
     magnitude: Magnitude = "4.5"
     period: Period = "week"
+    completeness_magnitude: Mc = None
+    bin_width: BinWidth = 0.1
     refresh: bool = False
+
+
+class Synthetic(Args):
+    b: float = Field(default=1.0, ge=0.2, le=3.0, allow_inf_nan=False)
+    n: int = Field(default=2000, ge=2, le=100_000)
+    mc: float = Field(default=3.0, ge=-2, le=10, allow_inf_nan=False)
+    seed: int = Field(default=0, ge=0, le=2**31)
+
+
+class GutenbergArgs(Args):
+    magnitudes: list[Annotated[float, Field(ge=-3, le=10.5, allow_inf_nan=False)]] | None = Field(
+        default=None, min_length=2, max_length=100_000
+    )
+    synthetic: Synthetic | None = None
+    completeness_magnitude: Mc = None
+    bin_width: BinWidth = 0.1
+
+    @model_validator(mode="after")
+    def _check(self) -> GutenbergArgs:
+        if (self.magnitudes is None) == (self.synthetic is None):
+            raise ValueError("give either magnitudes or synthetic (a FIXTURE catalogue)")
+        return self
 
 
 class WeatherArgs(Args):
@@ -276,13 +308,38 @@ async def _elevation(a: ElevationArgs, ctx: ToolContext) -> EarthOut:
 
 async def _quakes(a: QuakeArgs, ctx: ToolContext) -> EarthOut:
     d = await _call(
-        _svc(ctx).earthquakes, magnitude=a.magnitude, period=a.period, refresh=a.refresh
+        _svc(ctx).earthquakes,
+        magnitude=a.magnitude,
+        period=a.period,
+        completeness_magnitude=a.completeness_magnitude,
+        bin_width=a.bin_width,
+        refresh=a.refresh,
     )
-    return _wrap(
-        "earth.earthquakes",
-        d,
-        f"{d['count']} earthquakes in the USGS feed {d['feed']}; largest M{d['max_magnitude']}",
+    text = f"{d['count']} earthquakes in the USGS feed {d['feed']}; largest M{d['max_magnitude']}"
+    gr = d.get("gutenberg_richter") or {}
+    if "b" in gr:
+        text += "; " + _gr_text(gr)
+    return _wrap("earth.earthquakes", d, text)
+
+
+def _gr_text(gr: dict[str, Any]) -> str:
+    return (
+        f"Gutenberg-Richter b = {gr['b']} ± {gr['b_sigma']} (Shi & Bolt 1σ) from "
+        f"{gr['n_used']} events at or above Mc {gr['completeness_magnitude']} "
+        f"({gr['mc_method']}); a = {gr['a']}"
     )
+
+
+async def _gutenberg(a: GutenbergArgs, ctx: ToolContext) -> EarthOut:
+    d = await _call(
+        _svc(ctx).gutenberg_richter,
+        magnitudes=list(a.magnitudes) if a.magnitudes is not None else None,
+        synthetic=a.synthetic.model_dump() if a.synthetic is not None else None,
+        completeness_magnitude=a.completeness_magnitude,
+        bin_width=a.bin_width,
+    )
+    prefix = "FIXTURE synthetic catalogue (known b): " if a.synthetic is not None else ""
+    return _wrap("earth.gutenberg_richter", d, prefix + _gr_text(d))
 
 
 async def _weather(a: WeatherArgs, ctx: ToolContext) -> EarthOut:
@@ -319,7 +376,9 @@ async def _station(a: StationArgs, ctx: ToolContext) -> EarthOut:
         "earth.station_daily",
         d,
         f"GHCN-Daily {a.station_id} {a.year} {a.element}: {d['days_with_data']} days, mean "
-        f"{d['mean']} °C, max {d['max']} °C",
+        f"{d['mean']} °C, max {d['max']} °C"
+        if d["days_with_data"]
+        else f"GHCN-Daily {a.station_id} {a.year} {a.element}: no valid days in this year",
     )
 
 
@@ -457,6 +516,32 @@ def earth_tools() -> list[Tool]:
             _sources,
             _model_health,
         ),
+        Tool(
+            define(
+                id="earth.gutenberg_richter",
+                name="Gutenberg-Richter b-value",
+                category="earth",
+                description="Gutenberg-Richter frequency-magnitude fit of an earthquake "
+                "catalogue: b-value by Aki (1965) maximum likelihood with Utsu's binning "
+                "correction, Shi & Bolt (1982) uncertainty, a-value, and an explicit "
+                "completeness magnitude (given, or maximum curvature + 0.2). Give magnitudes, "
+                "or a synthetic FIXTURE catalogue with a known b to verify the estimator. "
+                "earth.earthquakes reports the same fit for the live USGS feed.",
+                input_model=GutenbergArgs,
+                output_model=EarthOut,
+                capabilities=(MODEL_CAP,),
+                risk=0,
+                side_effect="none",
+                status="implemented",
+                documentation="Pure computation (vector.earth.seismic); no network.",
+            ),
+            GutenbergArgs,
+            EarthOut,
+            _gutenberg,
+            _model_scope,
+            _sources,
+            _model_health,
+        ),
         _net_tool(
             "earth.terrain",
             "Earth terrain grid",
@@ -480,7 +565,9 @@ def earth_tools() -> list[Tool]:
             "earth.earthquakes",
             "Recent earthquakes (USGS)",
             "Earthquakes from the USGS real-time GeoJSON feeds (magnitude class and period): "
-            "time, magnitude, place, position and depth, as reported.",
+            "time, magnitude, place, position and depth, as reported; plus the "
+            "Gutenberg-Richter b-value of the feed window (labelled model) with its "
+            "completeness magnitude and a check against the published global b of about 1.",
             QuakeArgs,
             _quakes,
             EARTHQUAKES.host,

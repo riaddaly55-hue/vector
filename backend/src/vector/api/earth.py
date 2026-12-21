@@ -2,9 +2,10 @@
 
 ``GET /earth/layers`` reads the static source registry and the cache status (no network).
 Every other route runs one ``earth.*`` tool through the tool service, so Guardian decides it:
-the data tools need ``net.fetch`` on their layer's host (R2, read-only, audited), the model
-needs ``earth.model`` (R0). The answer is the execution record and the tool output, exactly as
-the tool returned it (a failed or refused call says why).
+the data tools need ``net.fetch`` on their layer's host (R2, read-only, audited), the models
+(energy balance, Gutenberg–Richter b-value) need ``earth.model`` (R0). The answer is the
+execution record and the tool output, exactly as the tool returned it (a failed or refused
+call says why).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from vector.tools import ToolError
 from vector.tools.earth import (
     ElevationArgs,
     EnergyArgs,
+    GutenbergArgs,
     QuakeArgs,
     StationArgs,
     TerrainArgs,
@@ -96,6 +98,10 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/station-trend")
     async def station_trend(c: Ctx, b: TrendArgs) -> dict[str, Any]:
         return await run(c, "earth.station_trend", dump(b))
+
+    @router.post("/gutenberg-richter")
+    async def gutenberg(c: Ctx, b: GutenbergArgs) -> dict[str, Any]:
+        return await run(c, "earth.gutenberg_richter", dump(b))
 
     @router.post("/energy-balance")
     async def energy(c: Ctx, b: EnergyArgs) -> dict[str, Any]:

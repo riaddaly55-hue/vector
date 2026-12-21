@@ -7,7 +7,7 @@ Request: ``https://archive-api.open-meteo.com/v1/archive?latitude=..&longitude=.
 result says so.
 
 :func:`anomaly` compares a period with the same calendar days in a baseline climatology
-(default 1991–2020, the WMO standard normal period).
+(default 1991–2020, the WMO standard normal period), on matching days only.
 """
 
 from __future__ import annotations
@@ -100,18 +100,54 @@ def anomaly(
     base_time: list[str],
     base_values: list[float | None],
 ) -> dict[str, Any]:
-    """Period mean minus the mean of the baseline days with the same month and day."""
+    """Mean daily departure from the baseline climatology, on matching days only.
+
+    The climatology of a calendar day (month and day) is the mean of that day's valid values
+    over the baseline years. Only period days that have a valid value *and* a climatology
+    enter the anomaly, so a gap in the period (or a calendar day the baseline lacks) removes
+    the same day from both sides instead of comparing a gappy period with a full baseline.
+    """
+    sums: dict[str, float] = {}
+    counts: dict[str, int] = {}
+    for t, v in zip(base_time, base_values, strict=True):
+        if v is not None:
+            md = t[5:10]
+            sums[md] = sums.get(md, 0.0) + v
+            counts[md] = counts.get(md, 0) + 1
+    clim = {md: sums[md] / counts[md] for md in sums}
+    diffs: list[float] = []
+    obs: list[float] = []
+    ref: list[float] = []
+    no_value = no_climatology = 0
+    for t, v in zip(period_time, period_values, strict=True):
+        c = clim.get(t[5:10])
+        if v is None:
+            no_value += 1
+        elif c is None:
+            no_climatology += 1
+        else:
+            diffs.append(v - c)
+            obs.append(v)
+            ref.append(c)
+    years = sorted({t[:4] for t in base_time})
     days = {t[5:10] for t in period_time}
     base = [v for t, v in zip(base_time, base_values, strict=True) if t[5:10] in days]
-    p = summary(period_values)
-    b = summary(base)
-    if p["mean"] is None or b["mean"] is None:
-        return {"period": p, "baseline": b, "anomaly": None}
-    years = sorted({t[:4] for t in base_time})
+    out: dict[str, Any] = {
+        "period": summary(period_values),
+        "baseline": {**summary(base), "years": f"{years[0]}–{years[-1]}" if years else ""},
+        "matched_days": len(diffs),
+        "skipped_no_value": no_value,
+        "skipped_no_climatology": no_climatology,
+        "method": "mean over matching days of (daily value minus that calendar day's mean over "
+        "the baseline years); a day missing in the period, or with no baseline value, is left "
+        "out of both sides (same source, same grid cell)",
+    }
+    if not diffs:
+        return {**out, "anomaly": None, "period_matched_mean": None, "climatology_mean": None}
+    n = len(diffs)
     return {
-        "period": p,
-        "baseline": {**b, "years": f"{years[0]}–{years[-1]}" if years else ""},
-        "anomaly": round(p["mean"] - b["mean"], 3),
-        "method": "mean of the period's daily values minus the mean of the same calendar days "
-        "over the baseline years (same source, same grid cell)",
+        **out,
+        "anomaly": round(sum(diffs) / n, 3),
+        "period_matched_mean": round(sum(obs) / n, 3),
+        "climatology_mean": round(sum(ref) / n, 3),
     }

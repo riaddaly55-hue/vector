@@ -6,12 +6,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { vi } from "vitest";
 import { parseCommand } from "../components/shell/command";
-import type { Provenance, QuakeData, TerrainData, ToolAnswer } from "../earth/api";
+import type { GutenbergData, Provenance, QuakeData, TerrainData, ToolAnswer, TrendData } from "../earth/api";
 import { decodeGrid, elevationColor, latLonToVec3, NO_DATA, quakesAt, sampleGrid, sphereMesh, vec3ToLatLon, type Quake } from "../earth/grid";
 import { earthAr, earthEn } from "../i18n/earthMessages";
 import { I18nProvider } from "../i18n/I18n";
 
-const api = vi.hoisted(() => ({ layers: vi.fn(), terrain: vi.fn(), earthquakes: vi.fn(), station: vi.fn(), trend: vi.fn(), energy: vi.fn() }));
+const api = vi.hoisted(() => ({
+  layers: vi.fn(), terrain: vi.fn(), earthquakes: vi.fn(), station: vi.fn(), trend: vi.fn(), energy: vi.fn(), gutenbergSynthetic: vi.fn(),
+}));
 vi.mock("../earth/api", async (orig) => ({ ...(await orig<typeof import("../earth/api")>()), earthApi: api }));
 
 import EarthWorkspace from "../earth/EarthWorkspace";
@@ -209,5 +211,132 @@ describe("earth command and strings", () => {
   it("has every string in both languages", () => {
     expect(Object.keys(earthAr).sort()).toEqual(Object.keys(earthEn).sort());
     for (const v of Object.values(earthAr)) expect(v.length).toBeGreaterThan(0);
+  });
+});
+
+// FIXTURE b-value result (shape of earth.gutenberg_richter / earth.earthquakes; numbers are made up)
+const gr = (over: Partial<GutenbergData> = {}): GutenbergData => ({
+  b: 1.02, b_sigma: 0.05, b_95: [0.92, 1.12], b_sigma_aki: 0.05, b_tinti_mulargia: 1.03, a: 8.1, completeness_magnitude: 4.7,
+  mc_method: "maximum curvature (most populated bin M4.5) + 0.2 (Woessner & Wiemer 2005)", bin_width: 0.1, n_total: 500, n_used: 310,
+  max_magnitude: 7.1,
+  fmd: [4.5, 4.6, 4.7, 4.8, 4.9, 5.0].map((m, i) => ({ magnitude: m, count: 10, cumulative: 500 - i * 60 })),
+  fit: [4.7, 4.8, 4.9, 5.0].map((m) => ({ magnitude: m, cumulative: 10 ** (8.1 - 1.02 * m) })),
+  method: "Aki (1965) maximum-likelihood b", warnings: ["the feed mixes magnitude types (mb, mww)"],
+  checks: [{ name: "b-value against the published global average", value: 1.02, reference: 1.0, tolerance: "0.8–1.2", passed: true }],
+  ...over,
+});
+
+describe("earth round 2: b-value, strings, station results", () => {
+  beforeEach(() => {
+    Object.values(api).forEach((f) => f.mockReset());
+    api.layers.mockResolvedValue({
+      layers: [],
+      stations: [
+        { id: "GM000003319", name: "Berlin-Dahlem", country: "Germany", latitude: 52.46, longitude: 13.3, elevation_m: 51 },
+        { id: "JA000047662", name: "Tokyo", country: "Japan", latitude: 35.68, longitude: 139.77, elevation_m: 36 },
+      ],
+      status: { online: true },
+      kinds: {},
+    });
+    api.terrain.mockReturnValue(new Promise(() => undefined));
+  });
+
+  const ui = (lang: "en" | "ar" = "en") =>
+    render(
+      <I18nProvider initial={lang}>
+        <EarthWorkspace onClose={() => undefined} />
+      </I18nProvider>,
+    );
+
+  it("shows the feed's b-value as a model with Mc, n, the global check and the chart", async () => {
+    const quakes: QuakeData = {
+      feed: "4.5_month", title: "", generated: null, count: 500, returned: 500, skipped: 0, max_magnitude: 7.1,
+      events: [quake("a", 0, 5)], gutenberg_richter: gr(),
+    };
+    api.earthquakes.mockResolvedValue(answer(quakes, prov("earthquakes", "observation")));
+    ui();
+    const panel = await screen.findByTestId("gr-feed");
+    const text = panel.textContent ?? "";
+    expect(text).toContain("1.02 ± 0.05");
+    expect(text).toContain("M4.7");
+    expect(text).toContain("310 / 500");
+    expect(text).toContain("model");
+    expect(text).toContain("mixes magnitude types");
+    expect(text).toMatch(/passed.*global average/);
+    expect(screen.getByTestId("fmd-chart")).toBeTruthy();
+  });
+
+  it("says when the feed has no b-value instead of inventing one", async () => {
+    const quakes: QuakeData = {
+      feed: "4.5_hour", title: "", generated: null, count: 1, returned: 1, skipped: 0, max_magnitude: 5,
+      events: [quake("a", 0, 5)], gutenberg_richter: { error: "only 1 magnitudes; at least 2 are needed", kind: "model" },
+    };
+    api.earthquakes.mockResolvedValue(answer(quakes, prov("earthquakes", "observation")));
+    ui();
+    expect((await screen.findByTestId("gr-none")).textContent).toContain("only 1 magnitudes");
+    expect(screen.queryByTestId("gr-feed")).toBeNull();
+  });
+
+  it("runs the synthetic verification and labels it FIXTURE", async () => {
+    api.earthquakes.mockRejectedValue(new Error("earthquake.usgs.gov refused (blocked)"));
+    api.gutenbergSynthetic.mockResolvedValue(
+      answer(gr({ checks: [{ name: "recovers the known b of the synthetic catalogue", value: 0.99, reference: 1, passed: true }] }), prov("seismic_b", "model")),
+    );
+    ui();
+    fireEvent.click(await screen.findByText("Verify on a synthetic catalogue (b = 1)"));
+    const panel = await screen.findByTestId("gr-fixture");
+    expect(panel.textContent).toContain("FIXTURE");
+    expect(panel.textContent).toContain("recovers the known b");
+    expect(screen.getByText(/refused \(blocked\)/)).toBeTruthy();
+  });
+
+  const trend: TrendData = {
+      station: "GM000003319", station_name: "Berlin-Dahlem", element: "TMAX", complete_years: 60, incomplete_years_excluded: 0, labels: {},
+      fit: { years: [1961, 2000], n_years: 40, slope_per_decade: 0.35, slope_per_decade_95: [0.12, 0.58], mean: 13.2, residual_sd: 0.8 },
+      hindcast: { years: [2001, 2003], n_years: 3, bias: 0.3, rmse: 0.9, rmse_climatology: 1.7, skill_vs_climatology: 0.73, inside_95: 3, rows: [] },
+      fit_series: [{ year: 1961, observed: 12.9 }, { year: 2000, observed: 14.1 }],
+  };
+
+  it("clears the previous station's trend when another station is picked", async () => {
+    api.earthquakes.mockReturnValue(new Promise(() => undefined));
+    api.trend.mockResolvedValue(answer(trend, prov("station_trend", "model")));
+    ui();
+    await screen.findByText(/Tokyo \(Japan\)/);
+    const select = screen.getByLabelText("Weather stations");
+    fireEvent.change(select, { target: { value: "GM000003319" } });
+    fireEvent.click(await screen.findByText(/Fit 1961–2000/));
+    await screen.findByTestId("trend");
+    fireEvent.change(select, { target: { value: "JA000047662" } });
+    await waitFor(() => expect(screen.queryByTestId("trend")).toBeNull());
+  });
+
+  it("drops a late trend answer for a station that is no longer picked", async () => {
+    api.earthquakes.mockReturnValue(new Promise(() => undefined));
+    let resolve: (v: unknown) => void = () => undefined;
+    api.trend.mockReturnValue(new Promise((r) => (resolve = r)));
+    ui();
+    await screen.findByText(/Tokyo \(Japan\)/);
+    const select = screen.getByLabelText("Weather stations");
+    fireEvent.change(select, { target: { value: "GM000003319" } });
+    fireEvent.click(await screen.findByText(/Fit 1961–2000/));
+    fireEvent.change(select, { target: { value: "JA000047662" } });
+    resolve(answer(trend, prov("station_trend", "model")));
+    await waitFor(() => expect(api.trend).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("trend")).toBeNull();
+  });
+
+  it("shows the formerly hard-coded labels in Arabic", async () => {
+    const quakes: QuakeData = {
+      feed: "4.5_week", title: "", generated: null, count: 3, returned: 3, skipped: 1, max_magnitude: 6,
+      events: [quake("a", 0, 5)], gutenberg_richter: gr(),
+    };
+    api.earthquakes.mockResolvedValue(answer(quakes, prov("earthquakes", "observation")));
+    ui("ar");
+    const panel = await screen.findByTestId("gr-feed");
+    expect(panel.textContent).toContain(earthAr["earth.ref"]);
+    expect(panel.textContent).not.toContain("(ref ");
+    expect(screen.getByText(new RegExp(earthAr["earth.skipped"]))).toBeTruthy();
+    expect(earthAr["earth.grid"]).not.toBe(earthEn["earth.grid"]);
   });
 });

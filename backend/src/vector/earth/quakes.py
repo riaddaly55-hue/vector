@@ -95,6 +95,11 @@ def parse(body: bytes, *, limit: int = MAX_EVENTS) -> dict[str, Any]:
         )
     events.sort(key=lambda e: e["time_ms"])
     total = len(events)
+    all_mags = [e["magnitude"] for e in events]
+    types: dict[str, int] = {}
+    for e in events:
+        k = e["magnitude_type"] or "unknown"
+        types[k] = types.get(k, 0) + 1
     events = events[-limit:]
     mags = [e["magnitude"] for e in events]
     generated = _num(meta.get("generated"))
@@ -109,5 +114,7 @@ def parse(body: bytes, *, limit: int = MAX_EVENTS) -> dict[str, Any]:
         "returned": len(events),
         "skipped": skipped,
         "max_magnitude": max(mags) if mags else None,
+        "magnitude_types": dict(sorted(types.items(), key=lambda kv: -kv[1])[:12]),
         "events": events,
+        "_magnitudes": all_mags,  # every valid event, for the b-value; removed by the service
     }

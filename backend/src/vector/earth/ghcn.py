@@ -113,15 +113,47 @@ def parse_year(body: bytes, station_id: str, year: int, element: str) -> dict[st
     }
 
 
+# WMO-No. 1203 (2017), Guidelines on the Calculation of Climate Normals, sec. 4.2: a monthly
+# value is not computed when more than 10 daily values are missing or 5 or more consecutive
+# daily values are missing (the "11/5 rule").
+MAX_MISSING_PER_MONTH = 10
+MAX_CONSECUTIVE_MISSING = 4
+COMPLETENESS_RULE = (
+    "a year counts only when each of its 12 months has at most "
+    f"{MAX_MISSING_PER_MONTH} missing days and no run of more than {MAX_CONSECUTIVE_MISSING} "
+    "consecutive missing days (WMO-No. 1203, 2017, the 11/5 rule); the annual mean is the mean "
+    "of the 12 monthly means, so a gap in one season cannot bias it"
+)
+
+
+def _month_days(year: int, month: int) -> int:
+    if month == 2:
+        return 29 if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) else 28
+    return 30 if month in (4, 6, 9, 11) else 31
+
+
+def _longest_gap(present: set[int], n: int) -> int:
+    best = run = 0
+    for d in range(1, n + 1):
+        run = 0 if d in present else run + 1
+        best = max(best, run)
+    return best
+
+
 def annual_means(body: bytes, station_id: str, element: str) -> dict[str, Any]:
     """Per-year mean of the station's daily ``element`` values (°C), quality-flagged rows
-    excluded, with the number of valid days in each year."""
+    excluded, with the per-month completeness of :data:`COMPLETENESS_RULE`.
+
+    Each year carries ``days`` (valid days), ``missing_days`` (calendar days without a valid
+    value), ``failed_months`` (months that break the rule) and ``complete``. ``mean`` is the
+    mean of the 12 monthly means for a complete year and ``None`` otherwise.
+    """
     if not body[:40].startswith(b"ID,DATE,ELEMENT,DATA_VALUE"):
         raise StationError("the station file does not have the GHCN-Daily CSV header")
     prefix = f"{station_id},".encode()
     tag = element.encode()
-    sums: dict[int, float] = {}
-    days: dict[int, int] = {}
+    # (year, month) -> {day: value}; a repeated date keeps the last row
+    months: dict[tuple[int, int], dict[int, float]] = {}
     flagged = 0
     for line in body.splitlines():
         if not line.startswith(prefix):
@@ -133,17 +165,45 @@ def annual_means(body: bytes, station_id: str, element: str) -> dict[str, Any]:
             flagged += 1
             continue
         try:
-            year = int(parts[1][:4])
+            d = parts[1]
+            year, month, day = int(d[:4]), int(d[4:6]), int(d[6:8])
             v = int(parts[3]) / 10.0
         except ValueError:
             flagged += 1
             continue
-        sums[year] = sums.get(year, 0.0) + v
-        days[year] = days.get(year, 0) + 1
+        if not (1 <= month <= 12 and 1 <= day <= _month_days(year, month)):
+            flagged += 1
+            continue
+        months.setdefault((year, month), {})[day] = v
+    years: dict[int, dict[str, Any]] = {}
+    for year in sorted({y for y, _ in months}):
+        valid = 0
+        missing = 0
+        failed: list[int] = []
+        monthly: list[float] = []
+        for m in range(1, 13):
+            vals = months.get((year, m), {})
+            n = _month_days(year, m)
+            miss = n - len(vals)
+            valid += len(vals)
+            missing += miss
+            if miss > MAX_MISSING_PER_MONTH or _longest_gap(set(vals), n) > MAX_CONSECUTIVE_MISSING:
+                failed.append(m)
+            else:
+                monthly.append(sum(vals.values()) / len(vals))
+        complete = not failed
+        years[year] = {
+            "mean": sum(monthly) / 12.0 if complete else None,
+            "days": valid,
+            "missing_days": missing,
+            "failed_months": failed,
+            "complete": complete,
+        }
     return {
         "station": station_id,
         "element": element,
         "unit": "°C",
-        "years": {y: {"mean": sums[y] / days[y], "days": days[y]} for y in sorted(sums)},
+        "years": years,
         "quality_flagged_excluded": flagged,
+        "completeness_rule": COMPLETENESS_RULE,
     }

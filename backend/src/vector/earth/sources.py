@@ -142,16 +142,42 @@ STATION_TREND = Layer(
     "OLS trend with Student-t prediction intervals (Hill 1970, CACM 13(10) Alg. 396)",
     time_coverage="fit and test periods you choose inside the station record; scenario year "
     "after them",
-    resolution="one station, annual means of daily values (years with at least 330 valid days)",
+    resolution="one station, annual means (mean of 12 monthly means; a year counts only when "
+    "every month has at most 10 missing days and no gap over 4 days, WMO 11/5 rule)",
     refresh_s=7 * 86400,
     tool="earth.station_trend",
     notes="the hindcast compares the model with observed years it never saw; the scenario is "
     "a statistical extrapolation of the observed trend, not a climate projection",
 )
 
+SEISMIC_B = Layer(
+    id="seismic_b",
+    title="Gutenberg–Richter b-value (maximum likelihood)",
+    kind="model",
+    provider="computed here (vector.earth.seismic)",
+    host=None,
+    licence="n/a (computed)",
+    licence_url="",
+    citation="Aki (1965) Bull. Earthq. Res. Inst. 43; Utsu (1966); Shi & Bolt (1982) BSSA 72(5)",
+    time_coverage="the catalogue you give (or the USGS feed window, in earth.earthquakes)",
+    resolution="one b-value for the whole catalogue above the completeness magnitude",
+    refresh_s=0,
+    tool="earth.gutenberg_richter",
+    notes="a statistical fit to a catalogue; a synthetic catalogue is a labelled FIXTURE for "
+    "verification, never observed data",
+)
+
 LAYERS: dict[str, Layer] = {
     layer.id: layer
-    for layer in (TERRAIN, EARTHQUAKES, WEATHER_ARCHIVE, STATIONS, ENERGY_BALANCE, STATION_TREND)
+    for layer in (
+        TERRAIN,
+        EARTHQUAKES,
+        WEATHER_ARCHIVE,
+        STATIONS,
+        ENERGY_BALANCE,
+        STATION_TREND,
+        SEISMIC_B,
+    )
 }
 EARTH_HOSTS: frozenset[str] = frozenset(
     layer.host for layer in LAYERS.values() if layer.host is not None

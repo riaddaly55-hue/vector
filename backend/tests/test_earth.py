@@ -32,10 +32,12 @@ from vector.earth import (
     ebm,
     openmeteo,
     quakes,
+    seismic,
     terrain,
     trend,
 )
 from vector.earth import ghcn as ghcn_mod
+from vector.earth import service as service_mod
 from vector.earth.cache import EarthCache
 from vector.earth.png import PngError, decode, encode_rgb
 from vector.guardian import AuditLog, Guardian
@@ -534,9 +536,9 @@ def test_earth_tools_risk_classes_and_execution(earth_env: EarthEnv) -> None:
     defs = {
         t.definition.id: t.definition for t in builtin_tools() if t.definition.category == "earth"
     }
-    assert len(defs) == 8
+    assert len(defs) == 9
     for tid, d in defs.items():
-        net = tid not in ("earth.layers", "earth.energy_balance")
+        net = tid not in ("earth.layers", "earth.energy_balance", "earth.gutenberg_richter")
         assert d.risk == (2 if net else 0)
         assert d.required_capabilities == (("net.fetch",) if net else ("earth.model",))
     rec = earth_env.run("earth.earthquakes", {"magnitude": "4.5", "period": "week"})
@@ -714,3 +716,261 @@ def test_station_trend_without_scenario_is_labelled_model(tmp_path: Path) -> Non
     )
     assert "scenario" not in out or not out["scenario"]
     assert out["provenance"]["kind"] == "model"
+
+
+# ---- round 2: completeness, matched-day anomaly, tile memo, b-value ------------------------
+
+
+def ghcn_days_fixture(days: dict[date, int]) -> bytes:
+    """FIXTURE station file with the given daily TMAX values (tenths of °C)."""
+    lines = [b"ID,DATE,ELEMENT,DATA_VALUE,M_FLAG,Q_FLAG,S_FLAG,OBS_TIME"]
+    for d, v in sorted(days.items()):
+        lines.append(f"GM000003319,{d.strftime('%Y%m%d')},TMAX,{v},,,E,".encode())
+    return b"\n".join(lines) + b"\n"
+
+
+def _year_days(y: int) -> list[date]:
+    return [
+        date.fromordinal(o) for o in range(date(y, 1, 1).toordinal(), date(y + 1, 1, 1).toordinal())
+    ]
+
+
+def test_ghcn_per_month_completeness_and_monthly_mean() -> None:
+    """FIXTURE: winter months read 0 °C, summer months 20 °C (tenths: 0 / 200)."""
+
+    def value(d: date) -> int:
+        return 0 if d.month in (1, 2, 12) else 200 if d.month in (6, 7, 8) else 100
+
+    days: dict[date, int] = {}
+    for y in (2001, 2002, 2003, 2004, 2005):
+        for d in _year_days(y):
+            days[d] = value(d)
+    # 2002: January and February missing from the 10th on. 2003 keeps 333 days (the old
+    # 330-day rule accepted it) but misses Jan 5-31 and Feb 1-5: a winter-free annual mean
+    for d in _year_days(2002):
+        if d.month in (1, 2) and d.day >= 10:
+            del days[d]
+    for d in _year_days(2003):
+        if (d.month == 1 and d.day >= 5) or (d.month == 2 and d.day <= 5):
+            del days[d]
+    # 2004: one run of exactly 5 missing days in May (breaks the rule); 2005: runs of 4
+    # missing days (allowed) twice in May, 8 missing days in total (allowed)
+    for d in _year_days(2004):
+        if d.month == 5 and 10 <= d.day <= 14:
+            del days[d]
+    for d in _year_days(2005):
+        if d.month == 5 and (3 <= d.day <= 6 or 20 <= d.day <= 23):
+            del days[d]
+    out = ghcn_mod.annual_means(ghcn_days_fixture(days), "GM000003319", "TMAX")
+    y = out["years"]
+    assert y[2001]["complete"] and y[2001]["missing_days"] == 0
+    # mean of 12 monthly means: (3 x 0 + 3 x 20 + 6 x 10) / 12 = 10 °C exactly
+    assert y[2001]["mean"] == pytest.approx(10.0, abs=1e-9)
+    assert not y[2002]["complete"] and y[2002]["failed_months"] == [1, 2]
+    assert y[2003]["days"] == 333 and y[2003]["missing_days"] == 32
+    # January misses 27 days; February misses a run of 5 (Feb 1-5)
+    assert not y[2003]["complete"] and y[2003]["failed_months"] == [1, 2]
+    assert y[2003]["mean"] is None
+    assert not y[2004]["complete"] and y[2004]["failed_months"] == [5]
+    assert y[2005]["complete"] and y[2005]["missing_days"] == 8
+    assert y[2005]["mean"] == pytest.approx(10.0, abs=1e-9)  # gaps do not bias it
+    assert "WMO-No. 1203" in out["completeness_rule"]
+
+
+def test_station_trend_reports_incomplete_years_and_missing_days(tmp_path: Path) -> None:
+    body = ghcn_series_fixture(range(1960, 2025), lambda y: 100 + (y - 1960) // 5)
+    # FIXTURE: drop 20 days of July 1980 (a 330+ day year that misses most of one month)
+    body = b"\n".join(
+        ln
+        for ln in body.split(b"\n")
+        if not (ln.startswith(b"GM000003319,198007") and 5 <= int(ln[18:20]) <= 24)
+    )
+    fetch = FakeFetcher({ghcn_mod.station_url("GM000003319"): (body, "binary/octet-stream")})
+    out = EarthService(tmp_path / "cache", fetch).station_trend(
+        station_id="GM000003319", fit_years=(1961, 2000), test_years=(2001, 2024)
+    )
+    assert out["incomplete_years_in_range"] == [
+        {"year": 1980, "missing_days": 20, "failed_months": [7]}
+    ]
+    assert out["fit"]["n_years"] == 39 and out["incomplete_years_excluded"] == 1
+    assert all(r["missing_days"] == 0 for r in out["fit_series"] + out["hindcast"]["rows"])
+    assert "11/5 rule" in out["completeness_rule"]
+
+
+def test_anomaly_uses_matching_days_only() -> None:
+    period_t = ["2024-07-01", "2024-07-02", "2024-07-03", "2024-07-04"]
+    period_v: list[float | None] = [21.0, None, 30.0, 25.0]  # 07-02 missing in the period
+    base_t = [f"{y}-07-0{d}" for y in (1991, 1992) for d in (1, 2, 3, 4)]
+    # the baseline has no value at all for 07-04, and 07-02 is very cold
+    base_v: list[float | None] = [19.0, 5.0, 28.0, None, 21.0, 5.0, 30.0, None]
+    an = openmeteo.anomaly(period_t, period_v, base_t, base_v)
+    # matched days: 07-01 (21 - 20 = 1) and 07-03 (30 - 29 = 1); 07-02 and 07-04 left out
+    assert an["anomaly"] == 1.0 and an["matched_days"] == 2
+    assert an["skipped_no_value"] == 1 and an["skipped_no_climatology"] == 1
+    assert an["period_matched_mean"] == 25.5 and an["climatology_mean"] == 24.5
+    # the old whole-period comparison would have given 25.33 - 18.0 = +7.3 here
+    empty = openmeteo.anomaly(["2024-07-04"], [25.0], base_t, base_v)
+    assert empty["anomaly"] is None and empty["matched_days"] == 0
+
+
+def test_point_elevations_decode_each_tile_once(tmp_path: Path, monkeypatch: Any) -> None:
+    z = 6
+    tx, ty, _, _ = terrain.point_tile(40.0, -105.0, z)
+    routes = {terrain.tile_url(z, tx, ty): (fixture_tile(z, tx, ty, hemispheres), "image/png")}
+    calls: list[int] = []
+    real = service_mod._tile
+
+    def counting(body: bytes) -> Any:
+        calls.append(1)
+        return real(body)
+
+    monkeypatch.setattr(service_mod, "_tile", counting)
+    svc = EarthService(tmp_path / "cache", FakeFetcher(routes))
+    out = svc.elevation([(40.0, -105.0), (40.5, -105.5), (40.2, -104.8)], zoom=z)
+    assert [p["elevation_m"] for p in out["points"]] == [1000.0, 1000.0, 1000.0]
+    assert len(calls) == 1 and out["provenance"]["requests"] == 1
+
+
+def test_b_value_closed_form_on_a_hand_example() -> None:
+    mags = [3.0, 3.0, 3.1, 3.4, 3.9, 2.8]  # 2.8 is below Mc and left out
+    gr = seismic.gutenberg_richter(mags, mc=3.0, dm=0.1)
+    used = [3.0, 3.0, 3.1, 3.4, 3.9]
+    mean = sum(used) / 5  # 3.28
+    b = math.log10(math.e) / (mean - 2.95)
+    sigma = math.log(10) * b * b * math.sqrt(sum((m - mean) ** 2 for m in used) / 20)
+    assert gr["b"] == pytest.approx(b, abs=1e-4) and gr["b"] == pytest.approx(1.3160, abs=1e-4)
+    assert gr["b_sigma"] == pytest.approx(sigma, abs=1e-4)
+    assert gr["a"] == pytest.approx(math.log10(5) + b * 3.0, abs=1e-4)
+    assert gr["n_used"] == 5 and gr["n_total"] == 6 and gr["mc_method"] == "given by the caller"
+    assert gr["warnings"] and "unstable" in gr["warnings"][0]
+    cum = {r["magnitude"]: r["cumulative"] for r in gr["fmd"]}
+    assert cum[2.8] == 6 and cum[3.0] == 5 and cum[3.9] == 1
+    with pytest.raises(seismic.SeismicError):
+        seismic.gutenberg_richter([3.0, 3.0], mc=3.0)  # all in the lowest bin
+
+
+def test_b_value_recovers_known_b_from_synthetic_catalogues() -> None:
+    """FIXTURE catalogues with known b: Aki-Utsu recovers it; Shi & Bolt sigma matches the
+    spread over replicates; dropping Utsu's correction biases b by about +12 %."""
+    for b_true in (0.8, 1.0, 1.5):
+        mags = seismic.synthetic_catalogue(b=b_true, n=5000, mc=3.0, seed=7)
+        gr = seismic.gutenberg_richter(mags, mc=3.0)
+        assert abs(gr["b"] - b_true) <= 3 * gr["b_sigma"], (b_true, gr["b"], gr["b_sigma"])
+        assert abs(gr["b_tinti_mulargia"] - b_true) <= 3 * gr["b_sigma"]
+    est, sig = [], []
+    for seed in range(200):
+        gr = seismic.gutenberg_richter(
+            seismic.synthetic_catalogue(b=1.0, n=2000, mc=3.0, seed=seed), mc=3.0
+        )
+        est.append(gr["b"])
+        sig.append(gr["b_sigma"])
+    mean = sum(est) / len(est)
+    sd = math.sqrt(sum((e - mean) ** 2 for e in est) / (len(est) - 1))
+    assert mean == pytest.approx(1.0, abs=0.01)  # residual binning bias about -0.4 %
+    assert sd == pytest.approx(sum(sig) / len(sig), rel=0.15)
+    mags = seismic.synthetic_catalogue(b=1.0, n=5000, mc=3.0, seed=3)
+    used = [m for m in mags if m >= 3.0]
+    no_utsu = math.log10(math.e) / (sum(used) / len(used) - 3.0)
+    assert no_utsu > 1.08  # why the correction is needed
+
+
+def test_completeness_by_maximum_curvature_is_explicit() -> None:
+    """FIXTURE: a complete catalogue above M3.0 plus a thinned, incomplete tail below it."""
+    mags = seismic.synthetic_catalogue(b=1.0, n=3000, mc=3.0, seed=11)
+    mags += [2.5] * 40 + [2.6] * 70 + [2.7] * 120 + [2.8] * 200 + [2.9] * 300
+    gr = seismic.gutenberg_richter(mags)
+    assert gr["completeness_magnitude"] == pytest.approx(3.2)
+    assert gr["mc_method"].startswith("maximum curvature (most populated bin M3)")
+    assert abs(gr["b"] - 1.0) <= 3 * gr["b_sigma"]
+    # with Mc forced too low, the incomplete tail drags b down: Mc matters
+    low = seismic.gutenberg_richter(mags, mc=2.5)
+    assert low["b"] < gr["b"] - 3 * gr["b_sigma"]
+
+
+def usgs_fixture(mags: list[float], types: tuple[str, ...] = ("mb", "mww")) -> bytes:
+    """FIXTURE feed in the USGS GeoJSON summary format built from given magnitudes."""
+    feats = [
+        {
+            "type": "Feature",
+            "id": f"syn{i}",
+            "properties": {
+                "mag": m,
+                "time": 1766000000000 + i * 60_000,
+                "place": f"FIXTURE {i}",
+                "magType": types[i % len(types)],
+            },
+            "geometry": {"type": "Point", "coordinates": [(i % 360) - 180.0, 0.0, 10.0]},
+        }
+        for i, m in enumerate(mags)
+    ]
+    return json.dumps(
+        {"type": "FeatureCollection", "metadata": {"title": "FIXTURE"}, "features": feats}
+    ).encode()
+
+
+def test_earthquakes_carry_the_b_value_and_the_global_check(tmp_path: Path) -> None:
+    mags = seismic.synthetic_catalogue(b=1.0, n=800, mc=4.5, seed=5)
+    fetch = FakeFetcher({quakes.BASE_URL: (usgs_fixture(mags), "application/geo+json")})
+    out = EarthService(tmp_path / "cache", fetch).earthquakes(period="month")
+    gr = out["gutenberg_richter"]
+    assert gr["kind"] == "model" and gr["completeness_magnitude"] == pytest.approx(4.7)
+    assert gr["n_total"] == 800 and gr["n_used"] > 100
+    (check,) = gr["checks"]
+    assert check["reference"] == 1.0 and check["passed"] is True
+    assert any("mixes magnitude types" in w for w in gr["warnings"])
+    assert out["magnitude_types"] == {"mb": 400, "mww": 400}
+    assert "_magnitudes" not in out
+    # the two-event fixture feed: too few events, reported as such, nothing invented
+    small = EarthService(
+        tmp_path / "c2", FakeFetcher({quakes.BASE_URL: (QUAKE_FIXTURE, "application/geo+json")})
+    ).earthquakes()
+    assert "b" not in small["gutenberg_richter"] and small["gutenberg_richter"]["error"]
+
+
+def test_gutenberg_tool_through_guardian(earth_env: EarthEnv) -> None:
+    rec = earth_env.run(
+        "earth.gutenberg_richter", {"synthetic": {"b": 1.0, "n": 3000, "mc": 2.0, "seed": 1}}
+    )
+    assert rec.status == "completed", rec.error
+    out = rec.result["output"]
+    assert out["kind"] == "model" and out["text"].startswith("FIXTURE synthetic catalogue")
+    assert out["data"]["input"]["kind"] == "FIXTURE"
+    assert all(c["passed"] for c in out["data"]["checks"])
+    # an agent may run the R0 model without approval
+    rec = earth_env.run("earth.gutenberg_richter", {"magnitudes": [3.0, 3.1, 3.5, 4.2]}, "agent:t")
+    assert rec.status == "completed" and rec.result["output"]["data"]["checks"] == []
+    bad = earth_env.run("earth.gutenberg_richter", {})
+    assert bad.status == "refused"
+    # a station year without valid days says so instead of "mean None °C"
+    earth_env.fetch.routes[ghcn_mod.station_url("GM000003319")] = (
+        GHCN_FIXTURE,
+        "binary/octet-stream",
+    )
+    rec = earth_env.run("earth.station_daily", {"station_id": "GM000003319", "year": 1999})
+    assert rec.status == "completed" and "no valid days" in rec.result["output"]["text"]
+    assert "None" not in rec.result["output"]["text"]
+
+
+def test_gutenberg_api_route(client: Any, auth: dict[str, str]) -> None:
+    r = client.post(
+        "/api/v1/earth/gutenberg-richter",
+        headers=auth,
+        json={"synthetic": {"b": 1.2, "n": 2000, "mc": 1.0, "seed": 4}},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["execution"]["status"] == "completed"
+    assert body["output"]["provenance"]["layer"] == "seismic_b"
+
+
+@pytest.mark.skipif(not LIVE, reason="live network check; set EARTH_LIVE=1")
+def test_live_usgs_b_value_near_global_average(tmp_path: Path) -> None:
+    try:
+        out = live_service(tmp_path).earthquakes(magnitude="4.5", period="month")
+    except EarthError as exc:
+        if exc.code == "unavailable":
+            pytest.skip(f"USGS host not reachable from this network: {exc.message[:160]}")
+        raise
+    gr = out["gutenberg_richter"]
+    assert gr["n_used"] >= 100
+    assert 0.8 <= gr["b"] <= 1.2, gr

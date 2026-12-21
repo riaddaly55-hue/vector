@@ -94,6 +94,13 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.warming_k", "equilibrium minus unforced, K (Planck response only)"),
         ("data.checks[1].passed", "numerical run reached the closed form (true/false)"),
     ],
+    "earth.gutenberg_richter": [
+        ("data.b", "Aki-Utsu maximum-likelihood b-value (about 1 for global catalogues)"),
+        ("data.b_sigma", "Shi & Bolt 1-sigma uncertainty of b"),
+        ("data.completeness_magnitude", "Mc used (given, or maximum curvature + 0.2)"),
+        ("data.n_used", "events at or above Mc"),
+        ("data.checks[0].passed", "synthetic input only: recovered the known b (true/false)"),
+    ],
 }
 
 # One argument set per tool that produces every path above (used by the test only).
@@ -189,6 +196,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "density_kg_m3": 7850,
     },
     "earth.energy_balance": {"co2_ratio": 2.0},
+    "earth.gutenberg_richter": {"synthetic": {"b": 1.0, "n": 2000, "mc": 3.0, "seed": 0}},
 }
 
 

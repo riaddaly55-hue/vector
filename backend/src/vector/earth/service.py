@@ -18,12 +18,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from vector.earth import ebm, ghcn, openmeteo, quakes, terrain, trend
+from vector.earth import ebm, ghcn, openmeteo, quakes, seismic, terrain, trend
 from vector.earth.cache import EarthCache
 from vector.earth.png import Image, PngError, decode
 from vector.earth.sources import (
     EARTHQUAKES,
     ENERGY_BALANCE,
+    SEISMIC_B,
     STATION_TREND,
     STATIONS,
     TERRAIN,
@@ -208,9 +209,12 @@ class EarthService:
             raise EarthError("invalid", f"zoom must be 0–{terrain.POINT_MAX_ZOOM}")
         trace = _Trace(TERRAIN)
         out: list[dict[str, Any]] = []
+        memo: dict[str, Image] = {}  # decoded tiles, shared by the points of this call
         for lat, lon in points:
             try:
-                v, z = self._pixel(trace, lat, lon, min(zoom, terrain.BATHY_MAX_ZOOM), refresh)
+                v, z = self._pixel(
+                    trace, lat, lon, min(zoom, terrain.BATHY_MAX_ZOOM), refresh, memo
+                )
                 note = ""
                 if zoom > terrain.BATHY_MAX_ZOOM:
                     if v < 0:
@@ -221,7 +225,7 @@ class EarthService:
                             "Sea) this is coarser than the zoom you asked for"
                         )
                     else:
-                        v, z = self._pixel(trace, lat, lon, zoom, refresh)
+                        v, z = self._pixel(trace, lat, lon, zoom, refresh, memo)
             except ValueError as exc:
                 out.append(
                     {"latitude": lat, "longitude": lon, "elevation_m": None, "note": str(exc)}
@@ -250,28 +254,39 @@ class EarthService:
         }
 
     def _pixel(
-        self, trace: _Trace, lat: float, lon: float, z: int, refresh: bool
+        self,
+        trace: _Trace,
+        lat: float,
+        lon: float,
+        z: int,
+        refresh: bool,
+        memo: dict[str, Image],
     ) -> tuple[float, int]:
         tx, ty, px, py = terrain.point_tile(lat, lon, z)
-        body = self._get(
-            trace,
-            f"terrain:tile:{z}/{tx}/{ty}",
-            terrain.tile_url(z, tx, ty),
-            PNG_TYPES,
-            2_000_000,
-            refresh=refresh,
-        )
-        try:
-            img = _tile(body)
-        except PngError as exc:
-            self.cache.drop(f"terrain:tile:{z}/{tx}/{ty}")
-            raise EarthError("malformed", f"tile {z}/{tx}/{ty}: {exc}") from exc
+        key = f"terrain:tile:{z}/{tx}/{ty}"
+        img = memo.get(key)
+        if img is None:
+            body = self._get(
+                trace, key, terrain.tile_url(z, tx, ty), PNG_TYPES, 2_000_000, refresh=refresh
+            )
+            try:
+                img = _tile(body)
+            except PngError as exc:
+                self.cache.drop(key)
+                raise EarthError("malformed", f"tile {z}/{tx}/{ty}: {exc}") from exc
+            memo[key] = img
         return terrain.terrarium(*img.rgb(px, py)), z
 
     # ---- earthquakes -----------------------------------------------------------------------
 
     def earthquakes(
-        self, *, magnitude: str = "4.5", period: str = "week", refresh: bool = False
+        self,
+        *,
+        magnitude: str = "4.5",
+        period: str = "week",
+        completeness_magnitude: float | None = None,
+        bin_width: float = 0.1,
+        refresh: bool = False,
     ) -> dict[str, Any]:
         trace = _Trace(EARTHQUAKES)
         url = quakes.feed_url(magnitude, period)
@@ -283,11 +298,87 @@ class EarthService:
         except quakes.FeedError as exc:
             self.cache.drop(f"usgs:{magnitude}_{period}")
             raise EarthError("malformed", str(exc)) from exc
+        mags = parsed.pop("_magnitudes")
+        gr: dict[str, Any]
+        try:
+            gr = seismic.gutenberg_richter(mags, mc=completeness_magnitude, dm=bin_width)
+            gr["checks"] = [seismic.global_check(gr)] if magnitude != "significant" else []
+            gr["kind"] = "model"
+            gr["label"] = (
+                "model: a maximum-likelihood fit to the observed USGS events of this feed window"
+            )
+            if len(parsed["magnitude_types"]) > 1:
+                gr["warnings"].append(
+                    "the feed mixes magnitude types ("
+                    + ", ".join(parsed["magnitude_types"])
+                    + "); they are not converted to one scale"
+                )
+            if magnitude == "significant":
+                gr["warnings"].append(
+                    "the 'significant' feed is selected by impact, not by magnitude: it is not "
+                    "a complete catalogue and its b-value is not meaningful"
+                )
+        except seismic.SeismicError as exc:
+            gr = {"error": str(exc), "kind": "model"}
         return {
             "feed": f"{magnitude}_{period}",
             **parsed,
+            "gutenberg_richter": gr,
             "provenance": trace.provenance(),
         }
+
+    def gutenberg_richter(
+        self,
+        *,
+        magnitudes: list[float] | None = None,
+        synthetic: dict[str, Any] | None = None,
+        completeness_magnitude: float | None = None,
+        bin_width: float = 0.1,
+    ) -> dict[str, Any]:
+        """b-value of a given catalogue, or of a synthetic FIXTURE catalogue with a known b."""
+        if (magnitudes is None) == (synthetic is None):
+            raise EarthError("invalid", "give either magnitudes or a synthetic catalogue")
+        try:
+            if synthetic is not None:
+                mags = seismic.synthetic_catalogue(dm=bin_width, **synthetic)
+            else:
+                mags = list(magnitudes or [])
+            out = seismic.gutenberg_richter(mags, mc=completeness_magnitude, dm=bin_width)
+        except seismic.SeismicError as exc:
+            raise EarthError("invalid", str(exc)) from exc
+        if synthetic is not None:
+            b_true = float(synthetic["b"])
+            err = abs(out["b"] - b_true)
+            out["input"] = {
+                "kind": "FIXTURE",
+                "label": "FIXTURE: synthetic catalogue drawn from the Gutenberg–Richter law with "
+                "a known b (verification only, not observed data)",
+                **synthetic,
+            }
+            out["checks"] = [
+                {
+                    "name": "recovers the known b of the synthetic catalogue",
+                    "value": out["b"],
+                    "reference": b_true,
+                    "tolerance": f"within 3 σ (σ = {out['b_sigma']})",
+                    "passed": err <= 3 * out["b_sigma"],
+                    "source": "synthetic catalogue (FIXTURE)",
+                },
+                {
+                    "name": "exact binned MLE agrees (Tinti & Mulargia 1987)",
+                    "value": out["b_tinti_mulargia"],
+                    "reference": b_true,
+                    "tolerance": f"within 3 σ (σ = {out['b_sigma']})",
+                    "passed": out["b_tinti_mulargia"] is not None
+                    and abs(out["b_tinti_mulargia"] - b_true) <= 3 * out["b_sigma"],
+                    "source": "synthetic catalogue (FIXTURE)",
+                },
+            ]
+        else:
+            out["input"] = {"kind": "catalogue", "label": "the magnitudes you supplied"}
+            out["checks"] = []
+        prov = _Trace(SEISMIC_B).provenance()
+        return {**out, "provenance": prov}
 
     # ---- weather archive -------------------------------------------------------------------
 
@@ -393,13 +484,31 @@ class EarthService:
             ann = ghcn.annual_means(body, station_id, element)
         except ghcn.StationError as exc:
             raise EarthError("malformed", str(exc)) from exc
-        complete = {y: v["mean"] for y, v in ann["years"].items() if v["days"] >= trend.MIN_DAYS}
+        years = ann["years"]
+        complete = {y: v["mean"] for y, v in years.items() if v["complete"]}
         try:
             result = trend.hindcast(
                 complete, fit_years=fit_years, test_years=test_years, scenario_year=scenario_year
             )
         except ValueError as exc:
             raise EarthError("invalid", str(exc)) from exc
+        for row in result["fit_series"] + result["hindcast"]["rows"]:
+            row["missing_days"] = years[row["year"]]["missing_days"]
+        lo, hi = fit_years[0], test_years[1]
+        excluded = []
+        for y in range(lo, hi + 1):
+            v = years.get(y)
+            if v is None:  # no valid value at all in that year
+                n = 366 if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 365
+                excluded.append({"year": y, "missing_days": n, "failed_months": list(range(1, 13))})
+            elif not v["complete"]:
+                excluded.append(
+                    {
+                        "year": y,
+                        "missing_days": v["missing_days"],
+                        "failed_months": v["failed_months"],
+                    }
+                )
         meta = ghcn.BY_ID.get(station_id)
         prov = trace.provenance()
         # a hindcast alone is a model tested against observation; only an extrapolated
@@ -411,8 +520,9 @@ class EarthService:
             "element": element,
             "unit": "°C",
             "complete_years": len(complete),
-            "incomplete_years_excluded": len(ann["years"]) - len(complete),
-            "min_days_per_year": trend.MIN_DAYS,
+            "incomplete_years_excluded": len(years) - len(complete),
+            "incomplete_years_in_range": excluded,
+            "completeness_rule": ann["completeness_rule"],
             "quality_flagged_excluded": ann["quality_flagged_excluded"],
             "labels": {
                 "input": "observation (NOAA GHCN-Daily)",
