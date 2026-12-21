@@ -851,7 +851,7 @@ def test_b_value_closed_form_on_a_hand_example() -> None:
 
 def test_b_value_recovers_known_b_from_synthetic_catalogues() -> None:
     """FIXTURE catalogues with known b: Aki-Utsu recovers it; Shi & Bolt sigma matches the
-    spread over replicates; dropping Utsu's correction biases b by about +12 %."""
+    spread over replicates; dropping Utsu's correction biases b by about +14 %."""
     for b_true in (0.8, 1.0, 1.5):
         mags = seismic.synthetic_catalogue(b=b_true, n=5000, mc=3.0, seed=7)
         gr = seismic.gutenberg_richter(mags, mc=3.0)

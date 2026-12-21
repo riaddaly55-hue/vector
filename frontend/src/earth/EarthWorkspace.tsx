@@ -169,14 +169,15 @@ function Gutenberg({ g, fixture }: { g: GutenbergData; fixture: boolean }) {
         </dd>
         <dt>{t("earth.gr_a")}</dt>
         <dd>{g.a}</dd>
-        <dt>{t("earth.gr_method")}</dt>
-        <dd className="vx-ms-dim">{g.method}</dd>
         {g.warnings.map((w) => (
           <dd key={w} className="vx-earth-warn">{w}</dd>
         ))}
       </dl>
       <FmdChart g={g} />
       {g.checks.length > 0 && <Checks checks={g.checks} />}
+      <p className="vx-ms-dim">
+        {t("earth.gr_method")}: {g.method}
+      </p>
     </div>
   );
 }
