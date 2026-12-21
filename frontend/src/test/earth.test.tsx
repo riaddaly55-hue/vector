@@ -1,0 +1,166 @@
+/**
+ * Earth twin workspace: grid decoding and colouring, the time scrubber, provenance labels and the command.
+ * The API is mocked and every payload here is a FIXTURE (not live data). jsdom has no WebGL2, so the
+ * globe falls back to its notice while the data panels still work.
+ */
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { vi } from "vitest";
+import { parseCommand } from "../components/shell/command";
+import type { Provenance, QuakeData, TerrainData, ToolAnswer } from "../earth/api";
+import { decodeGrid, elevationColor, latLonToVec3, NO_DATA, quakesAt, sampleGrid, sphereMesh, vec3ToLatLon, type Quake } from "../earth/grid";
+import { earthAr, earthEn } from "../i18n/earthMessages";
+import { I18nProvider } from "../i18n/I18n";
+
+const api = vi.hoisted(() => ({ layers: vi.fn(), terrain: vi.fn(), earthquakes: vi.fn(), station: vi.fn(), energy: vi.fn() }));
+vi.mock("../earth/api", async (orig) => ({ ...(await orig<typeof import("../earth/api")>()), earthApi: api }));
+
+import EarthWorkspace from "../earth/EarthWorkspace";
+
+function b64Int16(values: number[]): string {
+  const bytes = new Uint8Array(values.length * 2);
+  values.forEach((v, i) => {
+    const u = v < 0 ? v + 0x10000 : v;
+    bytes[2 * i] = u & 255;
+    bytes[2 * i + 1] = u >> 8;
+  });
+  return btoa(String.fromCharCode(...bytes));
+}
+
+const prov = (layer: string, kind: Provenance["kind"]): Provenance => ({
+  layer, kind, title: layer, citation: `FIXTURE citation ${layer}`, licence: "fixture", resolution: "fixture res",
+  time_coverage: "fixture time", origin: "network", retrieved: [{ url: "https://x", from: "network", fetched_at: "2026-12-21T00:00:00Z" }],
+  warnings: [],
+});
+
+const quake = (id: string, h: number, mag: number): Quake => ({
+  id, time: "", time_ms: Date.UTC(2026, 11, 14) + h * 3_600_000, magnitude: mag, place: `FIXTURE ${id}`,
+  latitude: 10, longitude: 20, depth_km: 10,
+});
+
+function answer<D>(data: D, p: Provenance): ToolAnswer<D> {
+  return { execution: { id: "exe_1", status: "completed" }, output: { tool: "t", kind: p.kind, data, provenance: p, text: "" } };
+}
+
+describe("earth grid helpers", () => {
+  it("decodes int16 little-endian with nodata as NaN and samples with wrap", () => {
+    // 4x2 grid: north row 100..400, south row -1000 and nodata
+    const g = decodeGrid(b64Int16([100, 200, 300, 400, -1000, -1000, -32768, -1000]), 4, 2, -32768);
+    expect(Array.from(g.values.slice(0, 4))).toEqual([100, 200, 300, 400]);
+    expect(Number.isNaN(g.values[6]!)).toBe(true);
+    // cell centres: d = 90°, first column centred at -135°, first row at 45° N
+    expect(sampleGrid(g, 45, -135)).toBeCloseTo(100);
+    expect(sampleGrid(g, 45, -90)).toBeCloseTo(150);
+    expect(sampleGrid(g, 45, 180)).toBeCloseTo(250); // halfway between the last and (wrapped) first column
+    expect(Number.isNaN(sampleGrid(g, -45, 45))).toBe(true); // touches the nodata cell: never invented
+    expect(() => decodeGrid(b64Int16([1, 2]), 4, 2, -32768)).toThrow();
+  });
+
+  it("colours on the warm ramp and places points consistently", () => {
+    expect(elevationColor(NaN)).toEqual(NO_DATA);
+    const deep = elevationColor(-6000), high = elevationColor(5000);
+    expect(deep[0]).toBeLessThan(high[0]);
+    for (const c of [deep, high, elevationColor(0), elevationColor(1200)]) expect(c[0]).toBeGreaterThanOrEqual(c[2]); // warm: red ≥ blue
+    const [x, y, z] = latLonToVec3(30, -60, 1);
+    const [lat, lon] = vec3ToLatLon(x, y, z);
+    expect(lat).toBeCloseTo(30);
+    expect(lon).toBeCloseTo(-60);
+    expect(latLonToVec3(90, 0, 1)[1]).toBeCloseTo(1);
+  });
+
+  it("builds a sphere mesh with relief only above sea level", () => {
+    const g = decodeGrid(b64Int16(Array(8).fill(6371)), 4, 2, -32768);
+    const m = sphereMesh(g, 2, 1000);
+    expect(m.positions.length).toBe(3 * 3 * 5);
+    expect(m.indices.length).toBe(2 * 4 * 6);
+    expect(Math.hypot(m.positions[0]!, m.positions[1]!, m.positions[2]!)).toBeCloseTo(2); // 1 + 1000·6371/6371000
+    const sea = sphereMesh(decodeGrid(b64Int16(Array(8).fill(-4000)), 4, 2, -32768), 2, 1000);
+    expect(Math.hypot(sea.positions[0]!, sea.positions[1]!, sea.positions[2]!)).toBeCloseTo(1);
+  });
+
+  it("filters events by scrub time", () => {
+    const ev = [quake("a", 0, 5), quake("b", 24, 4.6), quake("c", 48, 6)];
+    expect(quakesAt(ev, ev[1]!.time_ms).map((e) => e.id)).toEqual(["a", "b"]);
+    expect(quakesAt(ev, ev[2]!.time_ms, 20 * 3_600_000).map((e) => e.id)).toEqual(["c"]);
+  });
+});
+
+describe("earth workspace", () => {
+  beforeEach(() => {
+    Object.values(api).forEach((f) => f.mockReset());
+    api.layers.mockResolvedValue({
+      layers: [{ id: "ghcn_daily", title: "GHCN", kind: "observation", citation: "FIXTURE GHCN" }],
+      stations: [{ id: "GM000003319", name: "Berlin-Dahlem", country: "Germany", latitude: 52.46, longitude: 13.3, elevation_m: 51 }],
+      status: { online: true },
+      kinds: {},
+    });
+    const terrain: TerrainData = {
+      width: 4, height: 2, zoom: 2, nodata: -32768, data: b64Int16([100, 200, 300, 400, -1000, -1000, -32768, -1000]),
+      stats: {}, checks: [{ name: "ocean area fraction", value: 0.705, reference: 0.708, passed: true }],
+    };
+    api.terrain.mockResolvedValue(answer(terrain, prov("terrain", "reference")));
+    const quakes: QuakeData = {
+      feed: "4.5_week", title: "", generated: null, count: 3, returned: 3, skipped: 1, max_magnitude: 6,
+      events: [quake("a", 0, 5), quake("b", 24, 4.6), quake("c", 48, 6)],
+    };
+    api.earthquakes.mockResolvedValue(answer(quakes, prov("earthquakes", "observation")));
+  });
+
+  const ui = () =>
+    render(
+      <I18nProvider initial="en">
+        <EarthWorkspace onClose={() => undefined} />
+      </I18nProvider>,
+    );
+
+  it("loads terrain and earthquakes with their kind, source and time labels, and scrubs time", async () => {
+    ui();
+    await waitFor(() => expect(screen.getByTestId("prov-terrain")).toBeTruthy());
+    expect(screen.getByTestId("prov-terrain").textContent).toContain("reference dataset");
+    expect(screen.getByTestId("prov-earthquakes").textContent).toContain("observation");
+    expect(screen.getByTestId("prov-earthquakes").textContent).toContain("FIXTURE citation earthquakes");
+    expect(screen.getByText(/ocean area fraction/).textContent).toContain("passed");
+    expect(api.terrain).toHaveBeenCalledWith(2, 360);
+    expect(api.earthquakes).toHaveBeenCalledWith("4.5", "week");
+    await waitFor(() => expect(screen.getByTestId("scrub-label").textContent).toContain("3 shown"));
+    const slider = screen.getByLabelText("Time") as HTMLInputElement;
+    fireEvent.change(slider, { target: { value: String(Date.UTC(2026, 11, 15, 1)) } });
+    expect(screen.getByTestId("scrub-label").textContent).toContain("2026-12-15 01:00 UTC · 2 shown");
+    expect(await screen.findByText(/no WebGL2/)).toBeTruthy();
+  });
+
+  it("says when Guardian waits for approval instead of showing data", async () => {
+    api.earthquakes.mockResolvedValue({ execution: { id: "exe_2", status: "awaiting_approval", approval_id: "apr_1" }, output: null });
+    ui();
+    await waitFor(() => expect(screen.getByText(/waiting for your approval/)).toBeTruthy());
+  });
+
+  it("runs the energy-balance model and labels a forced run as a scenario", async () => {
+    api.energy.mockResolvedValue(
+      answer(
+        {
+          kind: "scenario", effective_temperature_k: 254.58, surface_temperature_unforced_k: 288, surface_temperature_equilibrium_k: 289.11,
+          warming_k: 1.11, e_folding_years: 2.7, inputs: {}, series: { years: [], temperature_k: [] },
+          checks: [{ name: "relaxation", value: 0.367, reference: 0.368, passed: true }], assumptions: ["no feedbacks"],
+        },
+        prov("energy_balance", "scenario"),
+      ),
+    );
+    ui();
+    fireEvent.click(screen.getByText("Run"));
+    await waitFor(() => expect(screen.getByTestId("energy").textContent).toContain("scenario"));
+    expect(api.energy).toHaveBeenCalledWith({ co2_ratio: 2, years: 50 });
+    expect(screen.getByTestId("energy").textContent).toContain("289.11 K");
+  });
+});
+
+describe("earth command and strings", () => {
+  it("opens from the command bar in English and Arabic", () => {
+    expect(parseCommand("open the earth twin")).toEqual({ kind: "earth" });
+    expect(parseCommand("Vector, show globe")).toEqual({ kind: "earth" });
+    expect(parseCommand("افتح الأرض")).toEqual({ kind: "earth" });
+  });
+  it("has every string in both languages", () => {
+    expect(Object.keys(earthAr).sort()).toEqual(Object.keys(earthEn).sort());
+    for (const v of Object.values(earthAr)) expect(v.length).toBeGreaterThan(0);
+  });
+});

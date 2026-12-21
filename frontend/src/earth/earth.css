@@ -1,0 +1,36 @@
+/* Earth twin workspace. Brand tokens only: golden/orange on black. */
+.vx-earth { grid-template-columns: 300px 1fr 340px; }
+.vx-earth-main { display: grid; grid-template-rows: 1fr auto auto; gap: 8px; padding: 8px; }
+.vx-earth-globe { position: relative; min-height: 320px; border: var(--vx-hair) solid var(--vx-line); border-radius: var(--vx-radius); background: #050403; overflow: hidden; }
+.vx-earth-globe canvas { display: block; }
+.vx-earth-globe > p { position: absolute; inset: auto 12px 12px; }
+.vx-earth-scrub { display: flex; align-items: center; gap: 10px; }
+.vx-earth-scrub input[type="range"] { flex: 1; accent-color: var(--vx-accent); }
+.vx-earth-scrub span { font-family: var(--vx-font-mono); font-size: 11px; color: var(--vx-accent-bright); white-space: nowrap; }
+.vx-earth-layer { margin: 0 0 12px; padding: 8px 10px; border: var(--vx-hair) solid var(--vx-line); border-radius: var(--vx-radius); background: var(--vx-surface-raised); }
+.vx-earth-layer h4 { margin: 0; }
+.vx-earth-field { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--vx-text-2); font-size: 11px; }
+.vx-earth-field input[type="range"] { flex: 1; accent-color: var(--vx-accent); }
+.vx-earth-field input[type="number"], .vx-earth-field select {
+  width: 80px; padding: 3px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius);
+  background: var(--vx-surface); color: var(--vx-text); font: inherit;
+}
+.vx-earth-field select { width: auto; }
+.vx-earth-dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 8px 0; font-size: 11px; }
+.vx-earth-dl dt { color: var(--vx-text-dim); }
+.vx-earth-dl dd { margin: 0; overflow-wrap: anywhere; }
+.vx-earth-dl a { color: var(--vx-accent); }
+.vx-earth-warn { grid-column: 1 / -1; color: var(--vx-warn); }
+.vx-earth-kind { padding: 1px 7px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: 999px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.vx-earth-kind[data-kind="observation"] { border-color: var(--vx-accent); color: var(--vx-accent-bright); }
+.vx-earth-kind[data-kind="reanalysis"], .vx-earth-kind[data-kind="model"] { border-color: var(--vx-gold-500); color: var(--vx-gold-200); }
+.vx-earth-kind[data-kind="reference"] { border-color: var(--vx-gold-600); color: var(--vx-gold-300); }
+.vx-earth-kind[data-kind="scenario"] { border-color: var(--vx-warn); color: var(--vx-warn); border-style: dashed; }
+.vx-earth-checks { margin: 4px 0; padding-inline-start: 16px; font-size: 11px; }
+.vx-earth-checks li[data-passed="true"] strong { color: var(--vx-ok); }
+.vx-earth-checks li[data-passed="false"] strong { color: var(--vx-danger); }
+.vx-earth-checks li[data-passed="null"] strong { color: var(--vx-text-dim); }
+.vx-earth-series { display: block; width: 100%; height: auto; margin: 6px 0; border: var(--vx-hair) solid var(--vx-line); }
+.vx-earth-series path { fill: none; stroke: var(--vx-accent); stroke-width: 1.2; }
+.vx-earth-series text { font: 400 9px/1 var(--vx-font-mono); fill: var(--vx-text-dim); }
+.vx-earth .vx-ms-error { overflow-wrap: anywhere; }

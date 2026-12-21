@@ -45,6 +45,7 @@ type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
 // The modelling workspace and three.js load only when it is opened (a separate chunk).
 const ModelingWorkspace = lazy(() => import("../../reality/ModelingWorkspace"));
 const PerceptionWorkspace = lazy(() => import("../../perception/PerceptionWorkspace"));
+const EarthWorkspace = lazy(() => import("../../earth/EarthWorkspace"));
 const MissionWorkspace = lazy(() => import("../../missions/MissionWorkspace"));
 const ResearchWorkspace = lazy(() => import("../../research/ResearchWorkspace"));
 const PreviewWorkspace = lazy(() => import("../../preview/PreviewWorkspace"));
@@ -120,6 +121,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [researchLab, setResearchLab] = useState(false);
   // the integrated preview hub: every domain with its real status and one real operation
   const [preview, setPreview] = useState(false);
+  // the Earth digital twin (standing track, docs/earth-twin.md)
+  const [earth, setEarth] = useState(false);
   const [missions, setMissions] = useState<{ missionId: string | null; planId?: string | null } | null>(null);
   const cameraView = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [accent, setAccentState] = useState(storedAccent);
@@ -270,11 +273,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, preview, onHome, voice.client, browserVoice.speech]);
+  }, [drawer, screenId, modeling, spatial, missions, preview, earth, onHome, voice.client, browserVoice.speech]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -306,6 +309,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setPreview(true);
         setCommandNote({ text: `${t("command.opening")} ${t("pv.title")}`, failed: false });
+      } else if (nav.kind === "earth") {
+        setDrawer(null);
+        setEarth(true);
+        setCommandNote({ text: `${t("command.opening")} ${t("earth.title")}`, failed: false });
       } else if (nav.kind === "researchLab") {
         setDrawer(null);
         setResearchLab(true);
@@ -596,6 +603,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
                 setModeling({ sceneId });
               }}
             />
+          </Suspense>
+        )}
+        {earth && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("earth.loading")}</p>}>
+            <EarthWorkspace onClose={() => setEarth(false)} />
           </Suspense>
         )}
         {researchLab && (
