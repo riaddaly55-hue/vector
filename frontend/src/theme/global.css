@@ -472,3 +472,23 @@ button:disabled { cursor: not-allowed; }
 .vx-part { margin: 6px 0 0; }
 .vx-part-canvas { width: 100%; height: 260px; border: 1px solid var(--vx-line-2); border-radius: 4px; overflow: hidden; background: #0b0a09; cursor: grab; }
 .vx-part-canvas:active { cursor: grabbing; }
+
+/* ---------- live simulation visuals (Directive #3 step 3): the solver's own numbers, sequential gold ramp ---------- */
+.vx-sim { margin: 8px 0 0; }
+.vx-sim-svg { width: 100%; max-width: 560px; height: auto; display: block; background: #0b0a09; border: 1px solid var(--vx-line-2); border-radius: 4px; }
+.vx-sim-undeformed { stroke: var(--vx-text-faint); stroke-width: 1; stroke-dasharray: 4 4; }
+.vx-sim-member { fill: none; stroke-width: 4; stroke-linecap: round; }
+.vx-sim-member:hover { stroke-width: 6; }
+.vx-sim-node { fill: var(--vx-text-2); }
+.vx-sim-support { fill: none; stroke: var(--vx-text-2); stroke-width: 2; }
+.vx-sim-load line, .vx-sim-load path { stroke: var(--vx-text-dim); stroke-width: 1.5; fill: none; }
+.vx-sim-load text, .vx-sim-tick { fill: var(--vx-text-dim); font-size: 11px; }
+.vx-sim-axis { stroke: var(--vx-line-3); stroke-width: 1; }
+.vx-sim-line { fill: none; stroke: var(--vx-gold-400); stroke-width: 2; }
+.vx-sim-dot { stroke: #0b0a09; stroke-width: 2; }
+.vx-sim-hot { fill: none; stroke: var(--vx-text); stroke-width: 2; }
+.vx-sim-caption { margin: 4px 0 0; font-size: 11px; color: var(--vx-text-dim); }
+.vx-sim-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; font-size: 11px; color: var(--vx-text-dim); }
+.vx-sim-ramp { width: 120px; flex: none; height: 8px; border-radius: 4px; }
+.vx-sim-checks { margin: 4px 0 0; padding-inline-start: 16px; font-size: 11px; color: var(--vx-text-2); }
+.vx-sim-checks code { color: var(--vx-text); }

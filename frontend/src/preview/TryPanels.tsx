@@ -7,6 +7,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { attempt, awaitingApproval, previewApi, type ExecutionRef, type Json, type Outcome } from "./api";
 import { usePreviewText, type PreviewKey } from "./messages";
+import { SimulationVisual } from "../sim/SimulationVisual";
 
 export type PreviewLink = "chat" | "missions" | "research" | "modeling" | "spatial" | "approvals";
 export type OpenFn = (to: PreviewLink, arg?: string) => void;
@@ -609,11 +610,37 @@ export const WALL_SPEC: Json = {
   boundaries: { left: { type: "temperature", temperature: 400 }, right: { type: "temperature", temperature: 300 } },
 };
 
+/** A 0.4 × 0.2 m plate (k = 15 W/m·K) generating 50 kW/m³, every edge held at 300 K: a 2D field. */
+export const HEATED_SPEC: Json = {
+  name: "integrated preview heated plate",
+  dimension: 2,
+  length: 0.4,
+  height: 0.2,
+  nx: 41,
+  ny: 21,
+  material: { conductivity: 15 },
+  heat_generation: 50000,
+  boundaries: {
+    left: { type: "temperature", temperature: 300 },
+    right: { type: "temperature", temperature: 300 },
+    bottom: { type: "temperature", temperature: 300 },
+    top: { type: "temperature", temperature: 300 },
+  },
+};
+
+const simId = (d: { simulation: Json | null }): string | null => {
+  const id = pick(d.simulation, "simulation_id");
+  return typeof id === "string" ? id : null;
+};
+
 export function StructuralThermalTry({ onOpen }: TryProps) {
   const { t } = usePreviewText();
   const [p, setP] = useState("1000");
   const beam = useRun();
   const wall = useRun();
+  const heated = useRun();
+  // the stored simulations the visuals draw (set only from a completed run's own id)
+  const [shown, setShown] = useState<{ beam?: string | null; wall?: string | null; heated?: string | null }>({});
   const pv = Number(p);
   const valid = Number.isFinite(pv) && pv > 0 && pv <= 1e6;
   const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -640,6 +667,7 @@ export function StructuralThermalTry({ onOpen }: TryProps) {
       (d) => {
         // the solver reports the largest displacement magnitude; the closed form is signed (downwards)
         const computed = num(pick(pick(pick(d.simulation, "max"), "displacement"), "value"));
+        setShown((v) => ({ ...v, beam: simId(d) }));
         return rowsOf(d, [
           ["max |deflection| (m)", computed ?? "—"],
           [`${t("pv.reference")} −PL³/3EI (m)`, reference],
@@ -654,10 +682,22 @@ export function StructuralThermalTry({ onOpen }: TryProps) {
       (d) => {
         // a linear steady profile between 400 K and 300 K has mean (400 + 300) / 2
         const computed = num(pick(pick(d.simulation, "summary"), "mean"));
+        setShown((v) => ({ ...v, wall: simId(d) }));
         return rowsOf(d, [
           ["mean T (K)", computed ?? "—"],
           [`${t("pv.reference")} (400 + 300) / 2 (K)`, 350],
           ...agreement(computed, 350),
+        ]);
+      },
+    );
+  const runHeated = () =>
+    heated.run(
+      () => previewApi.simulateDomain("thermal", HEATED_SPEC),
+      (d) => {
+        setShown((v) => ({ ...v, heated: simId(d) }));
+        return rowsOf(d, [
+          ["max T (K)", num(pick(pick(d.simulation, "summary"), "max")) ?? "—"],
+          ["mean T (K)", num(pick(pick(d.simulation, "summary"), "mean")) ?? "—"],
         ]);
       },
     );
@@ -668,9 +708,15 @@ export function StructuralThermalTry({ onOpen }: TryProps) {
           <input id="pv-beam" type="number" min="1" max="1000000" step="any" value={p} onChange={(e) => setP(e.target.value)} />
         </Form>
       </Panel>
+      {shown.beam && <SimulationVisual simulationId={shown.beam} />}
       <Panel r={wall} onOpen={onOpen}>
         <Button id="pv-wall" busy={wall.busy} onClick={() => void runWall()} label={t("pv.t.wall")} />
       </Panel>
+      {shown.wall && <SimulationVisual simulationId={shown.wall} />}
+      <Panel r={heated} onOpen={onOpen}>
+        <Button id="pv-heated" busy={heated.busy} onClick={() => void runHeated()} label={t("pv.t.heated")} />
+      </Panel>
+      {shown.heated && <SimulationVisual simulationId={shown.heated} />}
     </>
   );
 }
