@@ -48,6 +48,14 @@ export class Globe {
   private ro: ResizeObserver;
   private pickables: THREE.Object3D[] = [];
   private down: { x: number; y: number } | null = null;
+  private rim: THREE.Mesh;
+  // marker geometry and materials are shared and created once: the scrubber and Play
+  // redraw the quake layer every 100 ms, so per-call allocations would leak GPU memory
+  private quakeGeo = new THREE.SphereGeometry(1, 10, 8);
+  private quakeMat = new THREE.MeshBasicMaterial({ color: QUAKE, transparent: true, opacity: 0.7 });
+  private quakeRecentMat = new THREE.MeshBasicMaterial({ color: QUAKE_RECENT, transparent: true, opacity: 0.95 });
+  private stationGeo = new THREE.OctahedronGeometry(0.012);
+  private stationMat = new THREE.MeshBasicMaterial({ color: STATION, wireframe: true });
 
   constructor(
     private host: HTMLElement,
@@ -72,10 +80,10 @@ export class Globe {
     );
     this.scene.add(this.surface);
     // a thin golden rim (atmosphere hint, decorative)
-    const rim = new THREE.Mesh(
+    const rim = (this.rim = new THREE.Mesh(
       new THREE.SphereGeometry(1.025, 96, 48),
       new THREE.MeshBasicMaterial({ color: 0xdca43c, transparent: true, opacity: 0.06, side: THREE.BackSide }),
-    );
+    ));
     this.scene.add(rim, this.quakeGroup, this.stationGroup);
     this.scene.add(new THREE.AmbientLight(0xfff3e2, 0.55));
     const sun = new THREE.DirectionalLight(0xffe7b0, 1.6);
@@ -128,13 +136,9 @@ export class Globe {
 
   setQuakes(events: Quake[], now: number, recentMs: number) {
     this.clear(this.quakeGroup);
-    const geo = new THREE.SphereGeometry(1, 10, 8);
     for (const e of events) {
       const recent = now - e.time_ms < recentMs;
-      const m = new THREE.Mesh(
-        geo,
-        new THREE.MeshBasicMaterial({ color: recent ? QUAKE_RECENT : QUAKE, transparent: true, opacity: recent ? 0.95 : 0.7 }),
-      );
+      const m = new THREE.Mesh(this.quakeGeo, recent ? this.quakeRecentMat : this.quakeMat);
       m.scale.setScalar(quakeSize(e.magnitude));
       m.position.set(...latLonToVec3(e.latitude, e.longitude, 1.004));
       m.userData = { kind: "quake", id: e.id, lat: e.latitude, lon: e.longitude };
@@ -145,10 +149,8 @@ export class Globe {
 
   setStations(stations: StationMarker[]) {
     this.clear(this.stationGroup);
-    const geo = new THREE.OctahedronGeometry(0.012);
-    const mat = new THREE.MeshBasicMaterial({ color: STATION, wireframe: true });
     for (const s of stations) {
-      const m = new THREE.Mesh(geo, mat);
+      const m = new THREE.Mesh(this.stationGeo, this.stationMat);
       m.position.set(...latLonToVec3(s.latitude, s.longitude, 1.012));
       m.userData = { kind: "station", id: s.id, lat: s.latitude, lon: s.longitude };
       this.stationGroup.add(m);
@@ -177,11 +179,8 @@ export class Globe {
   }
 
   private clear(g: THREE.Group) {
-    for (const c of [...g.children]) {
-      g.remove(c);
-      const mesh = c as THREE.Mesh;
-      (mesh.material as THREE.Material).dispose();
-    }
+    // markers share geometry and materials (freed once in dispose), so only detach them
+    for (const c of [...g.children]) g.remove(c);
   }
 
   private press = (ev: PointerEvent) => {
@@ -218,7 +217,13 @@ export class Globe {
     this.clear(this.quakeGroup);
     this.clear(this.stationGroup);
     this.surface.geometry.dispose();
+    (this.surface.material as THREE.Material).dispose();
+    this.rim.geometry.dispose();
+    (this.rim.material as THREE.Material).dispose();
+    for (const x of [this.quakeGeo, this.quakeMat, this.quakeRecentMat, this.stationGeo, this.stationMat]) x.dispose();
     this.renderer.dispose();
+    // release the WebGL context now; browsers cap live contexts (about 16)
+    this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
 }

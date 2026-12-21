@@ -39,6 +39,12 @@ same refusal blocks `www.ncei.noaa.gov`, `gml.noaa.gov`, `data.giss.nasa.gov` an
   and the result says so. If nothing is cached, the call fails with `earth_unavailable`. No value is
   ever invented.
 
+- Privacy: the coordinates you click or type (and the station you pick) go to the layer's provider
+  in the request URL, and they are written to the local cache index and the Guardian audit log.
+  Nothing else about you is sent. Use the cached copy or a nearby point if that matters to you.
+- Host scope: the terrain host is the shared `s3.amazonaws.com` (path-style buckets); only
+  URLs the code builds from validated integer z/x/y are fetched there.
+
 ## Verification evidence (2026-12-21)
 
 Every number below comes from live data fetched in this session through the product's own
@@ -106,5 +112,15 @@ by default (3 passed with `EARTH_LIVE=1 EARTH_LIVE_CA=<proxy CA>`). Frontend: ty
 3. Time-varying globe layers, such as ERA5 temperature anomaly fields, on the same scrubber.
 4. Simple hydrology and seismic relations (Gutenberg–Richter b-value from the USGS feed, with a
    published-value check).
-5. Independent-reviewer and security-auditor passes. This agent had no subagent tool, so the review
-   in this round was its own.
+5. Reviews done on 2026-12-21 (main session): security auditor RISK LOW, independent reviewer
+   "approve with fixes", no blockers. Fixed after merge: globe marker geometries and materials are
+   shared and freed, `dispose()` frees the rim and surface and releases the WebGL context; a
+   diverging energy-balance run fails as `earth_invalid` (mixed layer at least 1 m); a station
+   trend without a scenario year is labelled `model`; terrain tiles must be 256 x 256 and a short
+   IHDR is refused; a body that fails to parse is dropped from the cache; absurd quake timestamps
+   are skipped; station ids use a full match; the below-sea-level note covers land depressions.
+   Still open (low): per-month completeness for annual means (a year with 330+ days can miss most
+   of one season), Open-Meteo anomaly compares a gappy period with a full baseline, tool timeouts
+   do not cancel a fetch already running in its thread, decoded tiles are not memoized, a few HUD
+   strings ("ref", "skipped", "grid") and all backend provenance text stay English in Arabic mode,
+   and old trend results stay on screen after another station is picked.

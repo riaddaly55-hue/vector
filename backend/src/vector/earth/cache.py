@@ -49,6 +49,11 @@ class EarthCache:
         h = hashlib.sha256(key.encode()).hexdigest()[:40]
         return self.root / f"{h}.bin", self.root / f"{h}.json"
 
+    def drop(self, key: str) -> None:
+        """Forget an entry whose body failed to parse, so it is never served again."""
+        for p in self._paths(key):
+            p.unlink(missing_ok=True)
+
     def get(self, key: str, ttl_s: float) -> Entry | None:
         body_p, meta_p = self._paths(key)
         try:

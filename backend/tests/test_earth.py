@@ -665,3 +665,52 @@ def test_live_station_trend_hindcast(tmp_path: Path) -> None:
 def test_live_station_record(tmp_path: Path) -> None:
     out = live_service(tmp_path).station_daily(station_id="GM000003319", year=2024)
     assert out["days_with_data"] >= 360 and -20 < out["mean"] < 30
+
+
+# ---- review and audit regressions (2026-12-21) ----------------------------------------------
+
+
+def test_review_regressions_overflow_labels_and_malformed_inputs(tmp_path: Path) -> None:
+    svc = EarthService(tmp_path / "cache", None)
+    # a 1 cm mixed layer diverges with the default step: a clean "invalid", not a crash
+    with pytest.raises(EarthError) as exc:
+        svc.energy_balance(mixed_layer_m=0.01, co2_ratio=2.0, years=5.0)
+    assert exc.value.code == "invalid" and "diverged" in exc.value.message
+
+    # a short IHDR is refused as malformed PNG, not a struct error
+    sig = b"\x89PNG\r\n\x1a\n"
+    ihdr = struct.pack(">II", 4, 4)  # 8 bytes instead of 13
+    body = sig + struct.pack(">I", len(ihdr)) + b"IHDR" + ihdr
+    body += struct.pack(">I", zlib.crc32(b"IHDR" + ihdr))
+    with pytest.raises(PngError):
+        decode(body)
+
+    # a tile that is not 256 x 256 is refused and forgotten, so it is never served again
+    small = encode_rgb(2, 2, bytes(12))
+    url = terrain.tile_url(3, 1, 1)
+    fetch = FakeFetcher({url: (small, "image/png")})
+    tsvc = EarthService(tmp_path / "cache2", fetch)
+    for _ in range(2):
+        with pytest.raises(EarthError) as exc:
+            tsvc.elevation([(40.0, -112.0)], zoom=3)
+    assert len(fetch.calls) == 2  # the bad body was dropped from the cache, so fetched again
+
+    # an absurd timestamp is skipped, never an OverflowError
+    feed = json.loads(QUAKE_FIXTURE)
+    feed["features"][0]["properties"]["time"] = 1e30
+    parsed = quakes.parse(json.dumps(feed).encode())
+    assert "fx1" not in {e["id"] for e in parsed["events"]}
+
+    # station ids: a trailing newline does not pass the pattern
+    with pytest.raises(ghcn_mod.StationError):
+        ghcn_mod.station_url("GM000003319\n")
+
+
+def test_station_trend_without_scenario_is_labelled_model(tmp_path: Path) -> None:
+    body = ghcn_series_fixture(range(1960, 2025), lambda y: 100 + (y - 1960) // 5)
+    fetch = FakeFetcher({ghcn_mod.station_url("GM000003319"): (body, "binary/octet-stream")})
+    out = EarthService(tmp_path / "cache", fetch).station_trend(
+        station_id="GM000003319", fit_years=(1961, 2000), test_years=(2001, 2024)
+    )
+    assert "scenario" not in out or not out["scenario"]
+    assert out["provenance"]["kind"] == "model"

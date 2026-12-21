@@ -58,7 +58,7 @@ class StationError(ValueError):
 
 
 def station_url(station_id: str) -> str:
-    if not STATION_ID.match(station_id):
+    if not STATION_ID.fullmatch(station_id):
         raise StationError(f"{station_id!r} is not a GHCN-Daily station id")
     return f"{BASE_URL}/{station_id}.csv"
 

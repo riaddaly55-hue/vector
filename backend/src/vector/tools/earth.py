@@ -164,7 +164,7 @@ class EnergyArgs(Args):
     forcing_w_m2: float = Field(default=0.0, ge=-100, le=100, allow_inf_nan=False)
     co2_ratio: float | None = Field(default=None, gt=0, le=64, allow_inf_nan=False)
     initial_k: float | None = Field(default=None, gt=0, le=1000, allow_inf_nan=False)
-    mixed_layer_m: float = Field(default=70.0, gt=0, le=5000, allow_inf_nan=False)
+    mixed_layer_m: float = Field(default=70.0, ge=1, le=5000, allow_inf_nan=False)
     years: float = Field(default=50.0, gt=0, le=500, allow_inf_nan=False)
     dt_days: float = Field(default=1.0, ge=0.05, le=30, allow_inf_nan=False)
 

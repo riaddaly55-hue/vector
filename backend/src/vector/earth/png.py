@@ -48,6 +48,8 @@ def decode(data: bytes) -> Image:
             raise PngError("bad chunk CRC")
         pos += 12 + length
         if ctype == b"IHDR":
+            if length != 13:
+                raise PngError("bad IHDR length")
             header = struct.unpack(">IIBBBBB", chunk)
         elif ctype == b"IDAT":
             idat.append(chunk)

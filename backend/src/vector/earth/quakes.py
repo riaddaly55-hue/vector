@@ -25,6 +25,10 @@ class FeedError(ValueError):
     pass
 
 
+# 2100-01-01T00:00:00Z: rejects absurd timestamps before datetime conversion overflows
+MAX_TIME_MS = 4_102_444_800_000
+
+
 def feed_url(magnitude: str, period: str) -> str:
     return f"{BASE_URL}/{magnitude}_{period}.geojson"
 
@@ -65,6 +69,7 @@ def parse(body: bytes, *, limit: int = MAX_EVENTS) -> dict[str, Any]:
             or lat is None
             or mag is None
             or t is None
+            or not (0 <= t <= MAX_TIME_MS)
             or not (-180 <= lon <= 180 and -90 <= lat <= 90)
         ):
             skipped += 1

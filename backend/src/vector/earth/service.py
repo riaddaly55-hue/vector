@@ -20,7 +20,7 @@ from typing import Any
 
 from vector.earth import ebm, ghcn, openmeteo, quakes, terrain, trend
 from vector.earth.cache import EarthCache
-from vector.earth.png import PngError, decode
+from vector.earth.png import Image, PngError, decode
 from vector.earth.sources import (
     EARTHQUAKES,
     ENERGY_BALANCE,
@@ -54,6 +54,16 @@ class EarthError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+def _tile(body: bytes) -> Image:
+    """Decode a terrain tile and insist on the 256 x 256 Terrarium size."""
+    img = decode(body)
+    if img.width != terrain.TILE or img.height != terrain.TILE:
+        raise PngError(
+            f"tile is {img.width} x {img.height}, expected {terrain.TILE} x {terrain.TILE}"
+        )
+    return img
 
 
 class _Trace:
@@ -165,9 +175,11 @@ class EarthService:
                 2_000_000,
                 refresh=refresh,
             )
+            key = f"terrain:tile:{zoom}/{x}/{y}"
             try:
-                tiles[(x, y)] = decode(body)
+                tiles[(x, y)] = _tile(body)
             except PngError as exc:
+                self.cache.drop(key)
                 raise EarthError("malformed", f"tile {zoom}/{x}/{y}: {exc}") from exc
         grid = terrain.global_grid(terrain.Mosaic(zoom, tiles), width)
         stats = terrain.grid_stats(grid, width)
@@ -203,8 +215,10 @@ class EarthService:
                 if zoom > terrain.BATHY_MAX_ZOOM:
                     if v < 0:
                         note = (
-                            f"below sea level at zoom {z}: the tiles' bathymetry is valid only "
-                            f"to zoom {terrain.BATHY_MAX_ZOOM}, so this value is kept"
+                            f"below sea level, read at zoom {z}: the tiles' ocean bathymetry is "
+                            f"valid only to zoom {terrain.BATHY_MAX_ZOOM}, so every point below "
+                            "sea level is read there; for a land depression (such as the Dead "
+                            "Sea) this is coarser than the zoom you asked for"
                         )
                     else:
                         v, z = self._pixel(trace, lat, lon, zoom, refresh)
@@ -248,8 +262,9 @@ class EarthService:
             refresh=refresh,
         )
         try:
-            img = decode(body)
+            img = _tile(body)
         except PngError as exc:
+            self.cache.drop(f"terrain:tile:{z}/{tx}/{ty}")
             raise EarthError("malformed", f"tile {z}/{tx}/{ty}: {exc}") from exc
         return terrain.terrarium(*img.rgb(px, py)), z
 
@@ -266,6 +281,7 @@ class EarthService:
         try:
             parsed = quakes.parse(body)
         except quakes.FeedError as exc:
+            self.cache.drop(f"usgs:{magnitude}_{period}")
             raise EarthError("malformed", str(exc)) from exc
         return {
             "feed": f"{magnitude}_{period}",
@@ -296,6 +312,7 @@ class EarthService:
         try:
             data = openmeteo.parse(body, variables)
         except openmeteo.ArchiveError as exc:
+            self.cache.drop(f"openmeteo:{url}")
             raise EarthError("malformed", str(exc)) from exc
         result: dict[str, Any] = {
             **data,
@@ -310,6 +327,7 @@ class EarthService:
             try:
                 base = openmeteo.parse(bbody, variables)
             except openmeteo.ArchiveError as exc:
+                self.cache.drop(f"openmeteo:{burl}")
                 raise EarthError("malformed", str(exc)) from exc
             result["anomaly"] = {
                 v: openmeteo.anomaly(
@@ -383,6 +401,10 @@ class EarthService:
         except ValueError as exc:
             raise EarthError("invalid", str(exc)) from exc
         meta = ghcn.BY_ID.get(station_id)
+        prov = trace.provenance()
+        # a hindcast alone is a model tested against observation; only an extrapolated
+        # scenario year makes the result a scenario
+        prov["kind"] = "scenario" if result.get("scenario") else "model"
         return {
             "station": station_id,
             "station_name": meta.name if meta else None,
@@ -398,7 +420,7 @@ class EarthService:
                 "scenario": "scenario (statistical extrapolation, not a climate projection)",
             },
             **result,
-            "provenance": trace.provenance(),
+            "provenance": prov,
         }
 
     # ---- models ----------------------------------------------------------------------------
@@ -408,6 +430,12 @@ class EarthService:
             out = ebm.run(**kwargs)
         except ValueError as exc:
             raise EarthError("invalid", str(exc)) from exc
+        except (OverflowError, ZeroDivisionError) as exc:
+            raise EarthError(
+                "invalid",
+                "the integration diverged (heat capacity too small for the time step); "
+                "use a deeper mixed layer or a shorter step",
+            ) from exc
         trace = _Trace(ENERGY_BALANCE)
         prov = trace.provenance()
         prov["kind"] = out["kind"]
