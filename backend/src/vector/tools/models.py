@@ -24,6 +24,7 @@ ToolCategory = Literal[
     "reality",
     "perception",
     "home",
+    "earth",
     "forge",
 ]
 SideEffect = Literal["none", "local_write", "network_read", "compute", "device_control"]

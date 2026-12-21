@@ -130,6 +130,7 @@ class ToolService:
             geometry=b.geometry,
             reality=b.reality,
             perception=b.perception,
+            earth=b.earth,
             forge=b.forge,
             actor=actor,
             execution_id=execution_id,

@@ -88,6 +88,12 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.properties.si.mass_kg", "needs density_kg_m3"),
         ("data.properties.display.volume", "in unit^3"),
     ],
+    "earth.energy_balance": [
+        ("data.effective_temperature_k", "closed form, K (about 255 for S=1361, albedo 0.3)"),
+        ("data.surface_temperature_equilibrium_k", "K, includes the forcing if any"),
+        ("data.warming_k", "equilibrium minus unforced, K (Planck response only)"),
+        ("data.checks[1].passed", "numerical run reached the closed form (true/false)"),
+    ],
 }
 
 # One argument set per tool that produces every path above (used by the test only).
@@ -182,6 +188,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "unit": "mm",
         "density_kg_m3": 7850,
     },
+    "earth.energy_balance": {"co2_ratio": 2.0},
 }
 
 
