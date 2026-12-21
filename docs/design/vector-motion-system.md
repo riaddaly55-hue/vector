@@ -47,7 +47,7 @@ module reports them yet. They are ready for the modules named, which come later.
 | `ready` | the wake's entrance has settled | ends the sequence (stage 5 → 0) |
 | `home` | Esc, a typed "go home" / "الرئيسية" | pulse 0.5 |
 | `workspace.open {id}` / `workspace.close {id}` | a window opens or closes | pulse 0.7 / 0.4 |
-| `activity {state}` | the Core's status and the conversation lifecycle | the state table (§3.2); alert → burst, error → dim, idle → thinking → pulse 0.8, responding → burst 0.5 |
+| `activity {state}` | the Core's status, the conversation lifecycle, plan events and pending Guardian approvals | the state table (§3.2); alert → burst, error → dim, idle → thinking/planning → pulse 0.8, responding → burst 0.5, success → burst 0.6, failure → dim 0.6, awaiting_approval → pulse 0.5, verifying → pulse 0.4 |
 | `voice.input {active, level}` | *(not yet wired)* the voice module, only with a visible microphone | listening; pulse 0.5 when it starts |
 | `speech.output {active, level}` | *(not yet wired)* the voice output | responding; burst 0.6 when speech starts |
 | `research {active}`, `task {active}` | *(not yet wired)* research and agent work | processing (from idle) / executing; pulse 0.6 when it starts |
@@ -179,6 +179,19 @@ maximum difference of 0.
 | responding (level l) | 1.2 | 1.3 | 1.2 + 0.3 l | 0.02 + 0.05 l | 1.3 |
 | alert | 1.1 | 1.1 | 1.1 | 0 | 1.1 |
 | error | 0.4 | 0.4 | 0.6 | −0.1 | 0.7 |
+| planning (as thinking) | 1.6 | 1.8 | 1.35 | 0.02 | 1.25 |
+| verifying | 1.25 | 1.5 | 1.15 | 0.03 | 1.35 |
+| awaiting_approval | 0.75 | 1.15 | 0.9 | 0.01 | 1.1 |
+| success (3.5 s) | 1.0 | 1.5 | 1.25 | 0.05 | 1.45 |
+| failure (3.5 s) | 0.6 | 0.7 | 0.8 | −0.06 | 0.85 |
+
+The mission states (Directive #3 step 1) come from real events only (`frontend/src/chat/energy.ts`):
+`planning` from the lifecycle phase or a drafting plan, `executing` while a plan step runs, `verifying`
+while checks run, `awaiting_approval` while a plan step or any Guardian item waits for the owner,
+`success` for 3.5 s after a result whose checks passed (a plan's checks or an engine's own
+verification; a model answer's integrity checks never count), and `failure` for 3.5 s after a mission
+(plan or engine) failed or its checks failed. A plain chat request that fails stays `alert`. Like every
+other state, they change only motion intensity and timing, never colour, shape or image (I-7).
 
 The columns:
 - Flow is the speed of the cycle's clock. A state changes how fast the cycle runs, never how far anything

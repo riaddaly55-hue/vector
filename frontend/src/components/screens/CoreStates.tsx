@@ -21,10 +21,10 @@ const CELLS: [number, number][] = [[262, 412], [412, 645], [645, 873], [873, 109
 
 export const shownState = (s: CoreState): Shown =>
   s === "listening" ? "listening"
-  : s === "thinking" || s === "processing" ? "thinking"
+  : s === "thinking" || s === "processing" || s === "planning" || s === "verifying" ? "thinking"
   : s === "responding" ? "speaking"
   : s === "executing" ? "executing"
-  : s === "alert" || s === "error" ? "alert"
+  : s === "alert" || s === "error" || s === "failure" || s === "awaiting_approval" ? "alert"
   : "idle";
 
 const THUMB = { w: 132, h: 66 };

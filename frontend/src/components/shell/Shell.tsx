@@ -3,7 +3,7 @@ import { useLatestEvent, usePolling } from "../../api/hooks";
 import type { ApprovalItem, CapabilitiesResponse, SystemStatus } from "../../api/types";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
-import { chatCoreState } from "../../chat/energy";
+import { chatCoreState, recentExpiry } from "../../chat/energy";
 import type { ChatStore } from "../../chat/store";
 import { ChatContext } from "../../chat/useChat";
 import { ConversationDrawer } from "../chat/ConversationDrawer";
@@ -23,7 +23,7 @@ import { TasksPanel } from "../panels/TasksPanel";
 import { ScreenHost } from "../screens/ScreenHost";
 import type { ScreenActions, ScreenData, ScreenId } from "../screens/types";
 import { applyAccent, isOfferedAccent, saveCoreTier, storedAccent, storedCoreTier, type CoreTierSetting } from "../../theme/accent";
-import { toCoreState } from "../../orb/states";
+import { toCoreState, type CoreState } from "../../orb/states";
 import { Frame } from "../ui/Frame";
 import { Wordmark } from "../ui/Wordmark";
 import { motion } from "../../motion/controller";
@@ -32,6 +32,7 @@ import { useGlide } from "../../motion/useGlide";
 import { Backdrop } from "./Backdrop";
 import { parseCommand } from "./command";
 import { CoreSlot } from "./CoreSlot";
+import { MissionTheater } from "./MissionTheater";
 import { stageStyle, type StageFit } from "./stage";
 import { useVoice } from "../../voice/useVoice";
 import { perceptionApi } from "../../perception/api";
@@ -131,6 +132,15 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const dock = useRef<HTMLElement>(null);
   const dockGlide = useRef<HTMLSpanElement>(null);
   const chatState = useSyncExternalStore(chat.subscribe, () => chatCoreState(chat.getState()));
+  // a finished request holds the Orb's success / failure / waiting state for a while: re-render when it ends
+  const chatRecent = useSyncExternalStore(chat.subscribe, () => chat.getState().recent ?? null);
+  const [, setOutcomeTick] = useState(0);
+  useEffect(() => {
+    const ms = recentExpiry(chatRecent, Date.now());
+    if (ms === null) return;
+    const id = setTimeout(() => setOutcomeTick((n) => n + 1), ms + 20);
+    return () => clearTimeout(id);
+  }, [chatRecent]);
   const chatConnection = useSyncExternalStore(chat.subscribe, () => chat.getState().connection);
   // a modelling request answered in the conversation opens its scene
   const chatScene = useSyncExternalStore(chat.subscribe, () => chat.getState().scene ?? null);
@@ -186,7 +196,14 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
 
   const level = status.error ? "danger" : !s ? "warn" : s.guardian.audit_ok ? "ok" : "danger";
   const label = status.error ? t("status.offline") : s?.guardian.audit_ok === false ? t("status.degraded") : t("status.operational");
-  const coreState = status.error ? "error" : s && !s.guardian.audit_ok ? "alert" : (chatState ?? toCoreState(coreEvent?.payload.state));
+  // Guardian approvals waiting on the owner (any source: a plan step, a device command, research)
+  const waitingApproval = (approvals.data?.items ?? []).some((a) => a.status === "pending");
+  const coreState: CoreState = status.error
+    ? "error"
+    : s && !s.guardian.audit_ok
+      ? "alert"
+      : (chatState ??
+        (voiceLive ? "listening" : waitingApproval ? "awaiting_approval" : toCoreState(coreEvent?.payload.state)));
   // the Orb expresses the Core's state through the one motion controller (movement and light only)
   useEffect(() => {
     motion.emit({ type: "activity", state: coreState });
@@ -350,6 +367,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         <ModulesPanel data={caps.data} onMore={() => setDrawer("modules")} />
 
         <CoreSlot state={coreState} onOpen={() => go("core")} />
+        <MissionTheater chat={chat} onOpen={() => setDrawer("chat")} />
 
         <IntelligencePanel state={coreState} accent={accent} onMore={() => go("models")} />
         <TasksPanel

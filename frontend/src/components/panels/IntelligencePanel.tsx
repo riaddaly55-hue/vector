@@ -13,6 +13,7 @@ const BOX = { left: 1152, top: 119, width: 405, height: 136 };
 const AMPLITUDE: Record<CoreState, number> = {
   startup: 0.2, idle: 0.85, listening: 1, thinking: 0.7, processing: 0.7,
   executing: 0.6, responding: 0.9, alert: 0.8, error: 0.1,
+  planning: 0.7, verifying: 0.65, awaiting_approval: 0.45, success: 0.95, failure: 0.25,
 };
 
 const rgbList = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
@@ -180,6 +181,8 @@ export const STATE_LABEL: Record<CoreState, MessageKey> = {
   startup: "state.startup", idle: "state.idle", listening: "state.listening", thinking: "state.thinking",
   processing: "state.processing", executing: "state.executing", responding: "state.responding",
   alert: "state.alert", error: "state.error",
+  planning: "state.planning", verifying: "state.verifying", awaiting_approval: "state.awaiting_approval",
+  success: "state.success", failure: "state.failure",
 };
 
 export function IntelligencePanel({ state, onMore, accent = DEFAULT_ACCENT }: { state: CoreState; onMore?: () => void; accent?: string }) {

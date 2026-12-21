@@ -75,6 +75,14 @@ direct model answer.
 | 17 | A verified team plan whose Verification agent says **needs review** | The card's status says "checks passed (verified); the Verification agent asks you to review it", and the review line shows the agent's note. |
 | 18 | Row 4 or row 9 | The research step in the plan card carries the tag **auto-approved: owner's standing grant**. No approval is asked; the call is still in the Guardian audit (rule `standing_grant`). Other agents and tools still ask. |
 
+#### New in Directive #3 (VECTOR comes alive)
+
+| # | Message or click | What you should see |
+|---|---|---|
+| 19 | `Model a 120 x 80 x 6 mm mounting plate with 2 holes of 8 mm diameter on a 60 mm pitch`, then close the conversation (Esc) | Under the Orb, the **live mission theater**: the request, the Core's real lifecycle (Received → Understanding → Executing → Verifying → Completed), the engine (`CAD (mesh solids)`) and "verified by the engine's checks". The Intelligence panel says **Verified** for about 3 s while the Orb brightens briefly, then returns to "Ready and waiting". Click the theater to reopen the conversation. |
+| 20 | `Unlock the front door` | The Orb slows into **Waiting for your approval** (Intelligence panel) and the theater says "Waiting for your approval (Tasks panel)". Approve or deny in Tasks: the Orb returns to idle. |
+| 21 | Any planned mission (rows 1–11) | The theater lists each plan step with its tool, agent and live state as it runs; the Orb moves through **Planning… → Executing → Verifying… → Verified** (or **Mission failed**). A paused plan keeps the Orb waiting until you **Approve & continue**. |
+
 Live status (honest, 2026-12-21): the live try e2e passed on `91b8651` with 29/31 checks.
 Missions were 11/13, and both failures were Gemini HTTP 503 overload. The other 18/18 checks
 passed, covering pause → Approve & continue, memory context, Forget and the team plan; no

@@ -431,3 +431,38 @@ button:disabled { cursor: not-allowed; }
 .vx-plan-review { margin-top: 6px; font-size: 12px; }
 .vx-plan-review[data-verdict="rejected"] { color: var(--vx-danger, #ff6b4a); }
 .vx-plan-review ul { margin: 2px 0 0; padding-inline-start: 18px; }
+
+/* ---------- live mission theater under the Orb (Directive #3 step 1): recessive glass, gold text only ---------- */
+.vx-theater {
+  z-index: 3; box-sizing: border-box; padding: 7px 12px 6px; display: flex; flex-direction: column; gap: 5px;
+  border: 1px solid var(--vx-line-2); border-radius: 6px; overflow: hidden;
+  background: linear-gradient(180deg, rgba(16, 12, 7, 0.78), rgba(4, 3, 2, 0.82));
+  font-size: 11px; color: var(--vx-text-2); animation: vx-theater-in var(--vx-dur-slow) var(--vx-ease-enter);
+}
+.vx-theater-open { position: absolute; inset: 0; background: none; border: 0; cursor: pointer; z-index: 1; }
+.vx-theater-open:focus-visible { outline: 1px solid var(--vx-gold-300); outline-offset: -2px; }
+.vx-theater-head { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
+.vx-theater-goal { flex: 1; min-width: 0; color: var(--vx-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vx-theater-status { flex: none; max-width: 55%; color: var(--vx-gold-300); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vx-theater-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; max-height: 44px; overflow: hidden; }
+.vx-theater-steps li {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border: 1px solid var(--vx-line); border-radius: 10px;
+  color: var(--vx-text-dim); white-space: nowrap;
+}
+.vx-theater-steps code { color: var(--vx-text-2); font-size: 10.5px; }
+.vx-theater-n { color: var(--vx-text-faint); }
+.vx-theater-agent, .vx-theater-state { color: var(--vx-text-faint); }
+.vx-theater-dot { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--vx-gold-600); }
+.vx-theater-steps li[data-state="completed"] .vx-theater-dot { background: var(--vx-gold-400); border-color: var(--vx-gold-400); }
+.vx-theater-steps li[data-state="run"] { border-color: var(--vx-line-3); color: var(--vx-text-2); }
+.vx-theater-steps li[data-state="run"] .vx-theater-dot { background: var(--vx-gold-200); border-color: var(--vx-gold-200); animation: vx-theater-blink 1.1s ease-in-out infinite; }
+.vx-theater-steps li[data-state="awaiting_approval"] { border-color: var(--vx-gold-500); color: var(--vx-gold-200); }
+.vx-theater-steps li[data-state="failed"] .vx-theater-dot, .vx-theater-steps li[data-state="refused"] .vx-theater-dot { background: var(--vx-grey-500); border-color: var(--vx-grey-500); }
+.vx-theater-foot { display: flex; gap: 14px; color: var(--vx-text-faint); font-size: 10.5px; white-space: nowrap; overflow: hidden; }
+.vx-theater-foot code { color: var(--vx-text-dim); }
+@keyframes vx-theater-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes vx-theater-blink { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .vx-theater { animation: none; }
+  .vx-theater-steps li[data-state="run"] .vx-theater-dot { animation: none; }
+}

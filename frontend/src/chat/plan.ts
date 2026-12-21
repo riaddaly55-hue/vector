@@ -207,3 +207,16 @@ export function planFromReport(t: Raw, runId?: string, runStatus?: string): Plan
     review: reviewOf(t.review),
   };
 }
+
+/** The i18n key of a plan's one-line status (plan card and mission theater). */
+export function planHeadline(plan: PlanView): string {
+  if (plan.status === "drafting") return "plan.drafting";
+  if (plan.status === "skipped") return "plan.skipped";
+  if (plan.status === "awaiting_approval") return "plan.awaiting_approval";
+  if (plan.status === "interrupted") return "plan.interrupted";
+  if (plan.status === "done" || plan.status === "failed") {
+    if (plan.verified) return plan.review?.verdict === "needs_review" ? "plan.done_verified_review" : "plan.done_verified";
+    return plan.status === "failed" && !plan.checks.length ? "plan.failed" : "plan.done_unverified";
+  }
+  return "plan.running";
+}

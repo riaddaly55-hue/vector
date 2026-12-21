@@ -207,7 +207,7 @@ describe("ChatStore", () => {
     ];
     db.tasks.c1 = [task("c1", "req-aaaaaaaa01", "completed", { result_message_id: "c1-m2", verification: verification as TaskRecord["verification"] })];
     sock.push({ type: "task.state", state: "verifying", ...ref });
-    expect(chatCoreState(store.getState())).toBe("processing");
+    expect(chatCoreState(store.getState())).toBe("verifying");
     sock.push({ type: "task.state", state: "completed", ...ref });
     sock.push({ type: "chat.complete", ...ref, verification: verification as ServerEvent["verification"] });
     await waitFor(() => expect(store.getState().live).toHaveLength(0));
@@ -395,7 +395,7 @@ describe("Energy Core mapping", () => {
   const live = (phase: ChatState["live"][number]["phase"], extra = {}) => ({ requestId: "r", conversationId: null, content: "x", phase, phases: [phase], text: "", ...extra });
   it.each([
     ["waiting", "thinking"], ["received", "thinking"], ["understanding", "thinking"], ["context_loading", "thinking"],
-    ["model_selection", "processing"], ["executing", "processing"], ["reasoning", "processing"], ["planning", "processing"], ["verifying", "processing"], ["generating", "responding"],
+    ["model_selection", "processing"], ["executing", "processing"], ["reasoning", "processing"], ["planning", "planning"], ["verifying", "verifying"], ["generating", "responding"],
   ] as const)("%s -> %s", (phase, core) => {
     expect(chatCoreState({ ...base, live: [live(phase)] })).toBe(core);
   });
@@ -863,7 +863,7 @@ describe("HUD conversation", () => {
       chatSock().push({ type: "plan.stage", stage: "draft", strategy: "software_development", tasks: 6, valid: true, ...ref });
     });
     expect(within(dialog).getByText("Planning")).toBeInTheDocument();
-    expect(screen.getByTestId("core-state-label")).toHaveTextContent("Processing…");
+    expect(screen.getByTestId("core-state-label")).toHaveTextContent("Planning…");
     db.conversations = [conv("c11", "Plan the CSV export endpoint", 2)];
     db.messages.c11 = [
       msg("c11", 1, "user", "Plan the CSV export endpoint", { request_id: id }),

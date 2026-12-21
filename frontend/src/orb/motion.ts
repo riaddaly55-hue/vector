@@ -84,11 +84,22 @@ export function stateActivity(state: CoreState, level = 0): Activity {
       return { flow: 1.15, core: 1.1, energy: 1.15 + 0.25 * l, gain: 0.02 + 0.04 * l, glow: 1.2 };
     case "thinking":
     case "processing":
+    case "planning":
       return { flow: 1.6, core: 1.8, energy: 1.35, gain: 0.02, glow: 1.25 };
     case "executing":
       return { flow: 1.3, core: 1.2, energy: 1.2, gain: 0.01, glow: 1.15 };
     case "responding":
       return { flow: 1.2, core: 1.3, energy: 1.2 + 0.3 * l, gain: 0.02 + 0.05 * l, glow: 1.3 };
+    case "verifying":
+      // a steadier, brighter-cored pace than planning: the checks are running
+      return { flow: 1.25, core: 1.5, energy: 1.15, gain: 0.03, glow: 1.35 };
+    case "awaiting_approval":
+      // slowed and held, waiting on the owner; brightness unchanged (never a colour)
+      return { flow: 0.75, core: 1.15, energy: 0.9, gain: 0.01, glow: 1.1 };
+    case "success":
+      return { flow: 1.0, core: 1.5, energy: 1.25, gain: 0.05, glow: 1.45 };
+    case "failure":
+      return { flow: 0.6, core: 0.7, energy: 0.8, gain: -0.06, glow: 0.85 };
     case "alert":
       return { flow: 1.1, core: 1.1, energy: 1.1, gain: 0, glow: 1.1 };
     case "error":

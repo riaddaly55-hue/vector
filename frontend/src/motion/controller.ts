@@ -236,6 +236,11 @@ export class MotionController {
         if (is !== was) {
           if (is === "alert") push("burst", 1);
           else if (is === "error") push("dim", 1);
+          else if (is === "failure") push("dim", 0.6);
+          else if (is === "success") push("burst", 0.6);
+          else if (is === "awaiting_approval") push("pulse", 0.5);
+          else if (is === "verifying") push("pulse", 0.4);
+          else if (is === "planning" && was === "idle") push("pulse", 0.8);
           else if ((is === "thinking" || is === "processing") && was === "idle") push("pulse", 0.8);
           else if (is === "responding") push("burst", 0.5);
         }

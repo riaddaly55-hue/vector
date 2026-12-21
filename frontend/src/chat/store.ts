@@ -91,6 +91,26 @@ export interface ChatState {
   mission?: { missionId: string | null; planId?: string | null; requestId: string } | null;
   /** the Core asked to look through the camera (Phase C Day 5); the workspace answers or the user declines */
   perceptionRequest?: PerceptionAsk | null;
+  /**
+   * The last request that finished, kept after the live copy is replaced by the stored messages, so the
+   * Orb can show its outcome for a moment and the mission theater can keep showing its steps. Copied from
+   * real events only (outcome, verification, plan); `verified` is null when nothing was checked.
+   */
+  recent?: RecentRequest | null;
+}
+
+export interface RecentRequest {
+  requestId: string;
+  content: string;
+  outcome: Outcome;
+  verified: boolean | null;
+  /** clock time it finished (ChatOptions.now) */
+  at: number;
+  phases: Phase[];
+  engine?: string;
+  plan?: PlanView;
+  /** the backend's cause when it did not complete (an engine's own status: failed, awaiting_approval, refused…) */
+  cause?: string;
 }
 
 export interface SocketLike {
@@ -109,6 +129,8 @@ export interface ChatOptions {
   /** Commit scheduler for buffered tokens (default: requestAnimationFrame). */
   schedule?: (cb: () => void) => void;
   newRequestId?: () => string;
+  /** Clock for `recent.at` (default: Date.now). */
+  now?: () => number;
 }
 
 export type SendResult = { ok: true; requestId: string } | { ok: false; reason: "empty" | "busy" | "unavailable" };
@@ -160,6 +182,7 @@ export class ChatStore {
       opts.schedule ??
       ((cb) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => cb()) : setTimeout(cb, 16)));
     this.newRequestId = opts.newRequestId ?? randomId;
+    this.now = opts.now ?? Date.now;
     let activeId: string | null = null;
     try {
       activeId = localStorage.getItem(ACTIVE_KEY);
@@ -192,6 +215,16 @@ export class ChatStore {
   private set(patch: Partial<ChatState>): void {
     this.state = { ...this.state, ...patch };
     for (const fn of this.listeners) fn();
+  }
+
+  private readonly now: () => number;
+
+  /** The owner approved a paused plan and it continues: it is no longer waiting (chat/planActions). */
+  noteResumed(runId: string | undefined): void {
+    const r = this.state.recent;
+    if (r?.plan && r.plan.runId === runId && r.plan.status === "awaiting_approval") {
+      this.set({ recent: { ...r, plan: { ...r.plan, status: "running" }, at: this.now() } });
+    }
   }
 
   private patchLive(requestId: string, patch: Partial<LiveRequest>): void {
@@ -606,7 +639,10 @@ export class ChatStore {
       outcome === "clarification" ? "waiting_for_clarification" : outcome === "incomplete" ? "failed" : outcome;
     const error = patch.error ?? live.error;
     this.patchLive(requestId, { ...patch, outcome, phase, phases: step(live.phases, phase), interrupted: false });
-    if (ALERT_OUTCOMES.has(outcome)) {
+    const done = this.liveById(requestId);
+    if (done) this.set({ recent: recentOf(done, outcome, this.now()) });
+    // waiting for the owner's approval is not an error: the Orb shows it as waiting, not as an alert
+    if (ALERT_OUTCOMES.has(outcome) && error?.cause !== "awaiting_approval") {
       this.set({ alert: { cause: String(error?.cause ?? error?.code ?? outcome), requestId } });
     }
     const conversationId = this.liveById(requestId)?.conversationId;
@@ -621,4 +657,26 @@ export class ChatStore {
     const stored = this.state.messages[conversationId]?.some((m) => m.metadata.request_id === requestId);
     if (ok && stored) this.set({ live: this.state.live.filter((l) => l.requestId !== requestId) });
   }
+}
+
+/**
+ * Whether a finished request's result was checked: true (passed), false (failed), null (not checked).
+ * Only a plan's checks and an engine result's verification count: a model answer's integrity checks are
+ * not a check of correctness, so they never make the Orb show success.
+ */
+function verifiedOf(l: LiveRequest): boolean | null {
+  if (l.plan && (l.plan.status === "done" || l.plan.checks.length)) return l.plan.verified === true;
+  if (!l.engine) return null;
+  const v = l.verification?.status;
+  if (v === "passed" || v === "passed_with_warnings") return true;
+  if (v === "failed") return false;
+  return null;
+}
+
+function recentOf(l: LiveRequest, outcome: Outcome, at: number): RecentRequest {
+  return {
+    requestId: l.requestId, content: l.content, outcome, verified: verifiedOf(l), at,
+    phases: l.phases, engine: l.engine, plan: l.plan,
+    cause: l.error?.cause ? String(l.error.cause) : undefined,
+  };
 }

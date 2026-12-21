@@ -244,7 +244,8 @@ describe("Design-sheet screens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Core States" }));
     const core = await screen.findByRole("dialog", { name: "Core States" });
     const current = core.querySelector("[aria-current]");
-    expect(current).toHaveAttribute("data-state", "idle");
+    // a Guardian item waits for the owner's decision: the Orb is waiting for approval (the sheet's alert cell)
+    expect(current).toHaveAttribute("data-state", "alert");
     // every state shows the same official art: states never change the Orb's picture or colour
     const arts = core.querySelectorAll(".vx-state-orb img");
     expect(arts).toHaveLength(6);

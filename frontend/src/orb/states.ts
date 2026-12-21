@@ -11,10 +11,17 @@ export type CoreState =
   | "executing"
   | "responding"
   | "alert"
-  | "error";
+  | "error"
+  // mission states (Directive #3 step 1), produced by the chat store from real plan/lifecycle events
+  | "planning"
+  | "verifying"
+  | "awaiting_approval"
+  | "success"
+  | "failure";
 
 const STATES: ReadonlySet<string> = new Set([
   "startup", "idle", "listening", "thinking", "processing", "executing", "responding", "alert", "error",
+  "planning", "verifying", "awaiting_approval", "success", "failure",
 ]);
 
 export function toCoreState(value: unknown): CoreState {

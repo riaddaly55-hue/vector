@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
+import { ChatContext } from "../../chat/useChat";
 import { useI18n } from "../../i18n/I18n";
 import { decidePlanStep, forgetMemory, resumePlan } from "../../chat/planActions";
 import { messages as table, type MessageKey } from "../../i18n/messages";
-import type { PlanView } from "../../chat/plan";
+import { planHeadline, type PlanView } from "../../chat/plan";
 
 const has = (key: string): key is MessageKey => key in table.en;
 
@@ -11,6 +12,7 @@ const has = (key: string): key is MessageKey => key in table.en;
  * reported by the backend (chat/plan.ts); nothing is inferred here. */
 export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () => void }) {
   const { t } = useI18n();
+  const chatStore = useContext(ChatContext);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [forgotten, setForgotten] = useState<string[]>([]);
@@ -38,6 +40,7 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
     setNote(null);
     try {
       const r = await fn();
+      if (r.resumed) chatStore?.noteResumed(plan.runId); // the Orb stops waiting once the plan continues
       setNote(r.resumed ? `${t("plan.resumed")}: ${r.run.status}` : `${t("plan.not_resumed")}: ${r.reason ?? r.run.status}`);
       onChanged?.();
     } catch (err) {
@@ -47,24 +50,7 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
     }
   };
   const k = (key: string, fallback: MessageKey) => t(has(key) ? key : fallback);
-  const headline =
-    plan.status === "drafting"
-      ? "plan.drafting"
-      : plan.status === "skipped"
-        ? "plan.skipped"
-        : plan.status === "awaiting_approval"
-          ? "plan.awaiting_approval"
-          : plan.status === "interrupted"
-            ? "plan.interrupted"
-          : plan.status === "done" || plan.status === "failed"
-            ? plan.verified
-              ? plan.review?.verdict === "needs_review"
-                ? "plan.done_verified_review"
-                : "plan.done_verified"
-              : plan.status === "failed" && !plan.checks.length
-                ? "plan.failed"
-                : "plan.done_unverified"
-            : "plan.running";
+  const headline = planHeadline(plan);
   const waiting = plan.steps.find((s) => s.state === "awaiting_approval");
   return (
     <section
