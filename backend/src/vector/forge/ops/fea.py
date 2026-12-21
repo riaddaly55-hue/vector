@@ -234,6 +234,18 @@ def _mesh(model: Model, size: float, scale: float, job_dir: str) -> Mesh:
     for ld in model.loads:
         groups.setdefault(ld.faces, _faces(model.shape, ld.faces))
     refine = [(_faces(model.shape, sel), s * scale) for sel, s in model.refine]
+    # refuse a hopeless mesh before gmsh spends the whole job budget on it: tet10 nodes are
+    # about 12 V / h³ for a uniform size h, plus about 80 A / s² for a face refined to size s
+    # over its 10 s band (calibrated on the templates; rough, so the bound is 3 x the limit)
+    estimate = 12.0 * float(model.shape.Volume()) / size**3 + sum(
+        80.0 * sum(float(f.Area()) for f in fs) / s**2 for fs, s in refine
+    )
+    if estimate > 3 * MAX_NODES:
+        raise OperationError(
+            "too_large",
+            f"the mesh would have about {estimate:.3g} nodes (limit {MAX_NODES}); "
+            "use a larger mesh size",
+        )
     gmsh.initialize(["-noenv"], readConfigFiles=False, interruptible=False)
     try:
         gmsh.option.setNumber("General.Terminal", 0)
@@ -242,9 +254,9 @@ def _mesh(model: Model, size: float, scale: float, job_dir: str) -> Mesh:
         gmsh.model.occ.synchronize()
         if len(gmsh.model.getEntities(3)) != 1:
             raise OperationError("invalid_spec", "FEA needs exactly one solid body")
-        # gmsh's Delaunay surface mesher scrambles some parametric surfaces (e.g. OCC surfaces
-        # of linear extrusion of an ellipse: triangles span the whole face); MeshAdapt meshes
-        # them correctly, so use it on every surface that is not a standard analytic type
+        # gmsh's default Frontal-Delaunay surface mesher scrambles some parametric surfaces (e.g.
+        # OCC surfaces of linear extrusion of an ellipse: triangles span the whole face); MeshAdapt
+        # meshes them correctly, so use it on every surface that is not a standard analytic type
         for _, stag in gmsh.model.getEntities(2):
             if gmsh.model.getType(2, stag) not in _ANALYTIC:
                 gmsh.model.mesh.setAlgorithm(2, stag, 1)
@@ -354,16 +366,18 @@ def _nodal_loads(model: Model, mesh: Mesh, index: Any) -> tuple[dict[int, Any], 
 
 def _write_deck(
     path: str, model: Model, mesh: Mesh, mat: dict[str, Any], spec: FeaSpec, forces: dict[int, Any]
-) -> tuple[dict[int, set[int]], list[float]]:
-    """Write the CalculiX deck; return the support set names and the load carried directly by
+) -> tuple[dict[int, set[int]], list[float], float]:
+    """Write the CalculiX deck; return the held directions per node, the load carried directly by
     held directions (a load on a held degree of freedom never deforms the body: CalculiX's
-    reaction output leaves it out, so it is added back when the reactions are reported)."""
+    reaction output leaves it out, so it is added back when the reactions are reported), and the
+    total magnitude of the loads written on free directions (0 = nothing can deform the body)."""
     sets = []
     held: dict[int, set[int]] = {}
     for sel, dofs in model.supports:
         for node in mesh.groups[sel].reshape(-1).tolist():
             held.setdefault(node, set()).update(_DOF[a] - 1 for a in dofs)
     direct = [0.0, 0.0, 0.0]
+    free_load = 0.0
     with open(path, "w", encoding="ascii") as f:
         f.write("*NODE\n")
         for n, (x, y, z) in zip(mesh.ids.tolist(), mesh.xyz.tolist(), strict=True):
@@ -402,13 +416,14 @@ def _write_deck(
                     if c in held.get(node, ()):
                         direct[c] += float(vec[c])
                     else:
+                        free_load += abs(float(vec[c]))
                         f.write(f"{node},{c + 1},{vec[c]:.12g}\n")
         f.write("*NODE FILE\nU\n")
         if spec.analysis == "static":
             f.write("*EL FILE\nS\n")
             f.write("*NODE PRINT,NSET=SUPALL\nRF\n")
         f.write("*END STEP\n")
-    return held, direct
+    return held, direct, free_load
 
 
 def _frd_blocks(path: str, name: str, ncomp: int) -> list[dict[int, list[float]]]:
@@ -482,12 +497,35 @@ def _von_mises(s: Any) -> Any:
     )
 
 
+# gmsh tet10 mid-side nodes 4..9 sit on edges (0,1) (1,2) (2,0) (3,0) (3,2) (3,1)
+_TET10_EDGES = ((0, 1), (1, 2), (0, 2), (0, 3), (2, 3), (1, 3))
+# a degree-3 rule on the tetrahedron (barycentric points, weights summing to 1); det J of a
+# quadratic tetrahedron is a cubic, so the curved-element volume is integrated exactly
+_TET_RULE = (
+    (0.25, 0.25, 0.25, 0.25, -0.8),
+    *((*(0.5 if i == k else 1.0 / 6.0 for i in range(4)), 0.45) for k in range(4)),
+)
+
+
 def _tet_volume(mesh: Mesh, index: Any) -> float:
+    """Volume of the curved (second-order) elements: their mid-side nodes lie on the true
+    geometry, so a round part's volume is not short by the chord error of straight tets."""
     import numpy as np
 
-    p = mesh.xyz[index[mesh.tets[:, :4]]]
-    a, b, c = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0], p[:, 3] - p[:, 0]
-    return float(np.abs(np.einsum("ij,ij->i", a, np.cross(b, c))).sum() / 6.0)
+    p = mesh.xyz[index[mesh.tets]]  # (m, 10, 3)
+    mid = {e: 4 + k for k, e in enumerate(_TET10_EDGES)}
+    total = np.zeros(len(p))
+    for *lam, w in _TET_RULE:
+        grads = []
+        for a in range(4):  # ∂x/∂L_a with the L treated as independent
+            g = (4 * lam[a] - 1) * p[:, a]
+            for b in range(4):
+                if b != a:
+                    g = g + 4 * lam[b] * p[:, mid[(min(a, b), max(a, b))]]
+            grads.append(g)
+        jac = np.stack([grads[k] - grads[0] for k in (1, 2, 3)], axis=2)
+        total += w * np.linalg.det(jac)
+    return float(np.abs(total).sum() / 6.0)
 
 
 def _solve(
@@ -500,7 +538,7 @@ def _solve(
     index[mesh.ids] = np.arange(len(mesh.ids))
     forces, applied = _nodal_loads(model, mesh, index) if spec.analysis == "static" else ({}, None)
     deck = f"{tag}.inp"
-    held, direct = _write_deck(f"{ctx.job_dir}/{deck}", model, mesh, mat, spec, forces)
+    held, direct, free_load = _write_deck(f"{ctx.job_dir}/{deck}", model, mesh, mat, spec, forces)
     ctx.run_solver("ccx", ["-i", tag], ctx.solver_timeout_s)
     with open(f"{ctx.job_dir}/{tag}.dat", encoding="ascii", errors="replace") as f:
         dat = f.read()
@@ -533,7 +571,10 @@ def _solve(
         umag = np.linalg.norm(u, axis=1)
         # only faces held in every direction (clamps) make singular stresses; a symmetry or
         # roller face held in one direction does not, so it is not excluded
-        clamps = [sel for sel, dofs in model.supports if set("xyz") <= set(dofs)]
+        held_by_face: dict[str, set[str]] = {}
+        for sel, dofs in model.supports:  # one face may be held by several entries (x + yz)
+            held_by_face.setdefault(sel, set()).update(dofs)
+        clamps = [sel for sel, dofs in held_by_face.items() if set("xyz") <= dofs]
         sup_nodes = (
             np.unique(np.concatenate([mesh.groups[sel].reshape(-1) for sel in clamps]))
             if clamps
@@ -568,6 +609,7 @@ def _solve(
             load_on_held_directions_n=[float(x) for x in direct],
             total_reaction_n=None if total_r is None else [float(x) for x in total_r],
             _loaded_force_sum=float(sum(np.abs(v).sum() for v in forces.values())),
+            _free_load_sum=float(free_load),
         )
     else:
         freqs = _frequencies(dat)
@@ -758,6 +800,19 @@ def op_solve(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                     f"{resid / scale:.2e} (≤ 1e-4)",
                 )
             )
+        # a load that lands only on held directions (e.g. a clamped face that is also the loaded
+        # face) deforms nothing: zero response must never read as a verified analysis
+        loaded = res["_loaded_force_sum"]
+        moves = res["max_displacement_mm"] > 0.0 and res["_free_load_sum"] > 1e-9 * max(loaded, 1)
+        checks.append(
+            _check(
+                "load_path",
+                moves,
+                f"{res['_free_load_sum']:.6g} N of {loaded:.6g} N nodal load acts on free "
+                f"directions; max displacement {res['max_displacement_mm']:.6g} mm"
+                + ("" if moves else " — the loads act only on supported directions"),
+            )
+        )
         ys = mat["yield_strength_mpa"]
         peak = res["max_von_mises_away_from_supports_mpa"]
         summary = {
@@ -835,6 +890,13 @@ def op_solve(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                 f"({reference['stress_difference_pct']:+.2f} %)"
             )
         checks.append(_check("reference", ok, detail))
+        # a reference point with no mesh node gives NaN: report it as missing (the check above
+        # already failed), never as a non-JSON number that would crash the worker's reply
+        reference = {
+            k: None if isinstance(v, float) and not math.isfinite(v) else v
+            for k, v in reference.items()
+        }
+    basis = (reference or {}).get("basis", "closed-form reference")
     return {
         "name": model.name,
         "analysis": spec.analysis,
@@ -846,10 +908,10 @@ def op_solve(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         "reference": reference,
         "checks": checks,
         "verified": all(c["status"] == "passed" for c in checks),
-        "evidence": "closed-form reference + numerical checks"
+        "evidence": f"{basis} + numerical checks"
         if reference
-        else "numerical checks only (mesh volume, equilibrium, convergence); no closed-form "
-        "reference exists for this geometry",
+        else "numerical checks only (mesh volume, load path, equilibrium bookkeeping, mesh "
+        "convergence); no closed-form reference exists for this geometry",
         "display": _display(res, spec.analysis),
         "files": {"deck": "fea.inp", "results": "fea.frd"},
         "method": "gmsh second-order tetrahedra (C3D10), CalculiX linear "

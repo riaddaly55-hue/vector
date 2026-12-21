@@ -22,6 +22,10 @@ class ForgeLimits(BaseModel):
     max_artifact_mb: int = Field(default=200, ge=1, le=2048)
     # each solver binary started by a job (ccx, ngspice, ...) has its own wall-clock limit
     solver_timeout_s: float = Field(default=100.0, gt=0, le=1700)
+    # memory the executor reserves against its aggregate budget; None = memory_mb. A job that
+    # starts a solver binary reserves 2 x memory_mb: the worker and the solver child each have
+    # the full address-space limit
+    reserve_memory_mb: int | None = Field(default=None, ge=256, le=16384)
 
     @classmethod
     def for_profile(cls, profile: Profile) -> ForgeLimits:

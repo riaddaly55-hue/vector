@@ -172,6 +172,23 @@ def test_core_recognises_generic_fea_benchmarks_only() -> None:
     assert ar_le1 and ar_le1.arguments["template"] == "nafems_le1"
     assert read_intent("NAFEMS LE1 in aluminium") is None  # the benchmark material is fixed
     assert read_intent("the sale 1 week ago") is None
+    # independent review: other NAFEMS tests, a bare "le-1", questions and LE1 variants with
+    # their own settings are not silently run as the LE1 defaults
+    for text in (
+        "What is NAFEMS?",
+        "Run NAFEMS LE10 thick plate",
+        "NAFEMS FV32 benchmark",
+        "set le-1 flag",
+        "NAFEMS LE1 with a 50 mm mesh",
+        "NAFEMS LE1 modal analysis",
+        "explain stress concentration",
+        "ما هو تركيز الإجهاد؟",
+    ):
+        assert read_intent(text) is None, text
+    eig = read_intent("eigenfrequencies of a cantilever")
+    assert eig and eig.arguments["analysis"] == "modal"
+    ar_modes = read_intent("أنماط الاهتزاز لعارضة كابولية")
+    assert ar_modes and ar_modes.arguments["analysis"] == "modal"
     # own numbers or a named material: the planner fills the parameters instead
     assert read_intent("stress in a 300 mm cantilever with a 2 kN tip load") is None
     assert read_intent("FEA of an aluminium cantilever") is None

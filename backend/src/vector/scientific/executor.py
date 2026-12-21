@@ -218,11 +218,14 @@ class WorkerExecutor:
         """Run one request. Returns the worker's response; raises ``ComputeError`` for
         exhausted capacity, timeouts, cancellation, CPU or memory kills and malformed worker
         output."""
-        await self._acquire(limits.memory_mb, cancel)
+        # a worker that starts a solver child (ccx inherits the worker's RLIMIT_AS) can use
+        # its limit twice over; such limits say so with ``reserve_memory_mb``
+        reserve = int(getattr(limits, "reserve_memory_mb", None) or limits.memory_mb)
+        await self._acquire(reserve, cancel)
         try:
             return await self._run(request, limits, cancel)
         finally:
-            self._release(limits.memory_mb)
+            self._release(reserve)
             self.completed += 1
 
     async def _run(

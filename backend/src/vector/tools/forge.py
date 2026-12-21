@@ -38,7 +38,7 @@ from vector.tools.workspace import Workspace
 CAPABILITY = "forge.compute"
 # A changed definition needs a new version: the registry refuses a stored id/version whose
 # definition differs (an owner's existing data would stop the server from starting).
-_VERSIONS = {"forge.cad_part": "0.2.0", "forge.cad_assembly": "0.2.0", "forge.fea": "0.2.0"}
+_VERSIONS = {"forge.cad_part": "0.2.0", "forge.cad_assembly": "0.2.0", "forge.fea": "0.3.0"}
 
 MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
     "forge.materials",
@@ -504,10 +504,10 @@ def forge_tools() -> list[Tool]:
          "3D finite-element analysis (gmsh second-order tetrahedra, CalculiX): linear static "
          "(displacement, von Mises stress, reactions, safety factor on yield) or modal "
          "(natural frequencies and mode shapes) of a part spec or a textbook benchmark "
-         "(cantilever, plate_with_hole); supports and loads (force, pressure) on faces chosen "
-         "by CadQuery selectors ('A then B' filters A by B); material from the database. "
-         "Checks: mesh volume, equilibrium, mesh convergence, closed-form reference "
-         "(benchmarks).",
+         "(cantilever, plate_with_hole, nafems_le1); supports and loads (force, pressure) on "
+         "faces chosen by CadQuery selectors ('A then B' filters A by B); material from the "
+         "database. Checks: mesh volume, equilibrium, mesh convergence, closed-form or NAFEMS "
+         "reference (benchmarks).",
          FeaArgs, _fea, _compute_scope(FEA), (CAPABILITY,), 0, "compute", _fea_health, 150.0),
         (SAVE, "Forge Save Artifact",
          "Copy a forge artifact (STEP, STL, 3MF, JSON, CSV, report) into the workspace as a new "

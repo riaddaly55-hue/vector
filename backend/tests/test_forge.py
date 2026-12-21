@@ -344,3 +344,22 @@ def test_frontend_fixtures_match_the_engine() -> None:
             assert np.allclose(a["transform"], b["transform"], atol=1e-9), name
         for k, m in fresh["pose2"]["transforms"].items():
             assert np.allclose(stored["pose2"]["transforms"][k], m, atol=1e-9), (name, k)
+
+
+def test_solver_jobs_reserve_twice_their_memory(tmp_path: Path) -> None:
+    """Security audit: ccx inherits the worker's address-space limit, so an FEA job reserves
+    2 x memory_mb against the aggregate budget (one FEA at a time beside a CAD job)."""
+    runner = ForgeRunner(ArtifactStore(tmp_path / "a"))
+    seen: list[Any] = []
+
+    async def fake(request: dict[str, Any], limits: Any) -> dict[str, Any]:
+        seen.append(limits)
+        return {"ok": True, "outputs": []}
+
+    runner.executor.run = fake  # type: ignore[method-assign]
+    asyncio.run(runner.run("fea.solve", {}, "standard"))
+    asyncio.run(runner.run("cad.part", {}, "standard"))
+    assert seen[0].reserve_memory_mb == 2 * seen[0].memory_mb
+    assert seen[1].reserve_memory_mb is None
+    assert runner.executor.aggregate_memory_mb is not None
+    assert 2 * seen[0].reserve_memory_mb > runner.executor.aggregate_memory_mb

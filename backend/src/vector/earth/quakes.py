@@ -40,6 +40,11 @@ def _num(v: Any) -> float | None:
     return f if math.isfinite(f) else None
 
 
+# physically possible magnitudes; anything else in a feed is refused (it would also drive the
+# frequency-magnitude binning loop)
+MAG_MIN, MAG_MAX = -3.0, 10.5
+
+
 def parse(body: bytes, *, limit: int = MAX_EVENTS) -> dict[str, Any]:
     try:
         doc = json.loads(body)
@@ -70,6 +75,7 @@ def parse(body: bytes, *, limit: int = MAX_EVENTS) -> dict[str, Any]:
             or mag is None
             or t is None
             or not (0 <= t <= MAX_TIME_MS)
+            or not (MAG_MIN <= mag <= MAG_MAX)
             or not (-180 <= lon <= 180 and -90 <= lat <= 90)
         ):
             skipped += 1

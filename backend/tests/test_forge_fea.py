@@ -168,6 +168,65 @@ def test_thick_cylinder_pressure_matches_lame(runner: ForgeRunner) -> None:
 
 
 @fea
+def test_load_on_a_held_face_is_not_verified(runner: ForgeRunner) -> None:
+    """Independent review: a force on the clamped face deforms nothing; zero response must
+    fail the load-path check instead of reading as verified."""
+    res = solve(
+        runner,
+        {
+            "part": {
+                "name": "blk",
+                "material": "al6061-t6",
+                "features": [{"op": "box", "x": 40, "y": 10, "z": 10}],
+            },
+            "supports": [{"faces": "<X", "dofs": "xyz"}],
+            "loads": [{"kind": "force", "faces": "<X", "vector": [0, 0, -1000]}],
+            "convergence": False,
+        },
+    )
+    assert not res["verified"]
+    assert check(res, "load_path")["status"] == "failed"
+
+
+@fea
+def test_round_part_volume_uses_curved_elements(runner: ForgeRunner) -> None:
+    """Independent review: straight-sided tets made a default-meshed rod 11.7 % short."""
+    res = solve(
+        runner,
+        {
+            "part": {
+                "name": "rod",
+                "material": "al6061-t6",
+                "features": [{"op": "cylinder", "radius": 10, "height": 100}],
+            },
+            "supports": [{"faces": "<Z", "dofs": "xyz"}],
+            "loads": [{"kind": "force", "faces": ">Z", "vector": [100, 0, 0]}],
+            "convergence": False,
+        },
+    )
+    assert check(res, "mesh_volume")["status"] == "passed"
+    assert res["mesh"]["volume_mm3"] == pytest.approx(math.pi * 100 * 100, rel=0.01)
+    assert check(res, "load_path")["status"] == "passed"
+
+
+@fea
+def test_hopeless_mesh_is_refused_before_meshing(runner: ForgeRunner) -> None:
+    """Security audit: a tiny mesh size on a large part fails at once, not after the budget."""
+    import time
+
+    t0 = time.monotonic()
+    out = asyncio.run(
+        runner.run(
+            "fea.solve",
+            {"fea": {"template": "cantilever", "mesh_size_mm": 0.05, "convergence": False}},
+            "standard",
+        )
+    )
+    assert not out["ok"] and out["error"]["code"] == "too_large", out.get("error")
+    assert time.monotonic() - t0 < 30
+
+
+@fea
 def test_unrestrained_or_bad_selector_fails_cleanly(runner: ForgeRunner) -> None:
     spec = {
         "part": {

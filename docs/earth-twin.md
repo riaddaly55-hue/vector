@@ -162,12 +162,29 @@ restricted client (`EARTH_LIVE=1 pytest -k live`: 3 passed).
   per-request limit. It would still miss the ocean (71 % of the surface). A composite of the
   16 curated stations would not be a global mean, so none is shown.
 
+## Review and audit of round 2 (2026-12-21)
+
+Independent reviewer: approve with fixes (estimator, WMO 11/5 completeness and labelling correct).
+Security auditor: MEDIUM, one finding, fixed:
+
+- USGS feed magnitudes outside −3…10.5 are skipped.
+- `frequency_magnitude` refuses more than 2000 bins.
+- Non-finite magnitudes raise a labelled `SeismicError` instead of an overflow
+  (`test_feed_magnitudes_are_bounded`).
+- A model run on a synthetic catalogue now has the top-level kind "model on FIXTURE input".
+
+Still open (nits):
+
+- A b-value outside 0.8–1.2 on a live feed is a property of the data; it should be shown as
+  informational rather than "failed".
+- Warn when Mc is at the feed floor.
+
 ## Gates (round 2, 2026-12-21)
 
 Backend: ruff, ruff format, mypy (417 files) and lint-imports (28 kept) are clean. The full suite
 gave 1838 passed and 11 skipped (run on the first round-2 commit). After the last small changes,
 test_earth, test_tools, test_toolplan and test_result_shapes gave 129 passed and 4 skipped.
-test_earth alone: 30 passed and 4 live tests skipped. With `EARTH_LIVE=1 EARTH_LIVE_CA=<proxy CA>`
+test_earth alone: 30 passed and 4 live tests skipped (31 after the review fix test). With `EARTH_LIVE=1 EARTH_LIVE_CA=<proxy CA>`
 the three GHCN and terrain live tests passed, and the USGS live test was skipped because the
 host is refused. Registry: 128 tools (9 Earth). API list: 138. Frontend: typecheck clean,
 vitest 285 passed (20 files; earth.test.tsx 16), build passed. Secret scan: 0 findings.

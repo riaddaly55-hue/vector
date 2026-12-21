@@ -169,6 +169,10 @@ class ArtifactStore:
         }
 
 
+# operation families whose worker starts a solver binary (see ``worker.SOLVERS``)
+SOLVER_OPERATIONS = frozenset({"fea"})
+
+
 class ForgeRunner:
     def __init__(self, artifacts: ArtifactStore, *, python: str | None = None) -> None:
         self.artifacts = artifacts
@@ -197,6 +201,8 @@ class ForgeRunner:
         self, operation: str, args: dict[str, Any], profile: Profile = "standard"
     ) -> dict[str, Any]:
         limits = ForgeLimits.for_profile(profile)
+        if operation.split(".", 1)[0] in SOLVER_OPERATIONS:
+            limits = limits.model_copy(update={"reserve_memory_mb": 2 * limits.memory_mb})
         job = f"fj_{uuid.uuid4().hex[:16]}"
         meta = {
             "job": job,

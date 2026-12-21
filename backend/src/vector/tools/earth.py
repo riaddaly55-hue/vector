@@ -222,9 +222,12 @@ async def _call(fn: Any, **kwargs: Any) -> dict[str, Any]:
 
 def _wrap(tool: str, data: dict[str, Any], text: str) -> EarthOut:
     prov = data.pop("provenance", {})
-    return EarthOut(
-        tool=tool, kind=str(prov.get("kind", "")), data=data, provenance=prov, text=text
-    )
+    kind = str(prov.get("kind", ""))
+    inp = data.get("input")
+    if isinstance(inp, dict) and inp.get("kind") == "FIXTURE":
+        # a model run on synthetic input: the top-level label must not lose the FIXTURE mark
+        kind = f"{kind} on FIXTURE input" if kind else "FIXTURE"
+    return EarthOut(tool=tool, kind=kind, data=data, provenance=prov, text=text)
 
 
 def _net_scope(host: str | None) -> Any:

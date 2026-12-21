@@ -52,6 +52,9 @@ CITATIONS = [
 ]
 
 
+MAX_BINS = 2000
+
+
 class SeismicError(ValueError):
     pass
 
@@ -60,7 +63,10 @@ def bin_magnitudes(mags: list[float], dm: float) -> list[float]:
     """Each magnitude rounded to the nearest multiple of ``dm`` (round half up)."""
     if not 0 < dm <= 1:
         raise SeismicError("the bin width must be in (0, 1]")
-    return [round(math.floor(m / dm + 0.5 + 1e-9) * dm, 6) for m in mags]
+    try:
+        return [round(math.floor(m / dm + 0.5 + 1e-9) * dm, 6) for m in mags]
+    except (OverflowError, ValueError) as exc:
+        raise SeismicError("a magnitude is not a finite, physical value") from exc
 
 
 def frequency_magnitude(binned: list[float], dm: float) -> list[dict[str, Any]]:
@@ -70,6 +76,8 @@ def frequency_magnitude(binned: list[float], dm: float) -> list[dict[str, Any]]:
     counts = Counter(binned)
     lo, hi = min(binned), max(binned)
     nbins = round((hi - lo) / dm) + 1
+    if nbins > MAX_BINS:
+        raise SeismicError(f"the magnitudes span {nbins} bins (at most {MAX_BINS})")
     rows: list[dict[str, Any]] = []
     for i in range(nbins):
         m = round(lo + i * dm, 6)

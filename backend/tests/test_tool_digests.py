@@ -12,15 +12,25 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 from vector.tools import builtin_tools
+from vector.tools.home import home_tools
+from vector.tools.spatial import spatial_tools
 
 SNAPSHOT = Path(__file__).with_name("tool_digests.json")
 
 
+def _all_tools() -> list[Any]:
+    # every tool the app registers: the builtins plus the spatial and home tools (definitions
+    # do not depend on the services the handlers close over)
+    home: Any = None
+    return [*builtin_tools(), *spatial_tools(None), *home_tools(home)]
+
+
 def test_tool_definitions_change_only_with_a_new_version() -> None:
     current = {
-        f"{t.definition.id}@{t.definition.version}": t.definition.digest() for t in builtin_tools()
+        f"{t.definition.id}@{t.definition.version}": t.definition.digest() for t in _all_tools()
     }
     known: dict[str, str] = json.loads(SNAPSHOT.read_text()) if SNAPSHOT.exists() else {}
     if os.environ.get("UPDATE_TOOL_DIGESTS") == "1":

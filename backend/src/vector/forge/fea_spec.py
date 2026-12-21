@@ -112,7 +112,9 @@ class FeaSpec(_M):
     density_kg_m3: Annotated[float, Field(gt=0, le=30_000)] | None = None
     supports: list[Support] = Field(default_factory=list, max_length=MAX_SUPPORTS)
     loads: list[Load] = Field(default_factory=list, max_length=MAX_LOADS)
-    mesh_size_mm: Pos | None = None  # None = about a quarter of the smallest bounding-box side
+    # None = the template default, or for a part half its smallest bounding-box side (at least
+    # diagonal / 60)
+    mesh_size_mm: Pos | None = None
     refine: list[Refine] = Field(default_factory=list, max_length=8)
     modes: Annotated[int, Field(ge=1, le=20)] = 6
     convergence: bool = True  # solve again on a finer mesh and compare

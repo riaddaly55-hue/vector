@@ -331,6 +331,23 @@ def test_earthquake_feed_parsing() -> None:
         quakes.parse(b'{"type": "Feature"}')
 
 
+def test_feed_magnitudes_are_bounded() -> None:
+    """Security audit: an absurd feed magnitude must not reach the binning loop."""
+    feed = json.loads(QUAKE_FIXTURE)
+    good = feed["features"][0]
+    for mag in (5000, 1e308, -50):
+        bad = json.loads(json.dumps(good))
+        bad["id"] = f"bad{mag}"
+        bad["properties"]["mag"] = mag
+        feed["features"].append(bad)
+    out = quakes.parse(json.dumps(feed).encode())
+    assert out["count"] == 2 and out["skipped"] == 5
+    with pytest.raises(seismic.SeismicError):
+        seismic.frequency_magnitude(seismic.bin_magnitudes([1.0, 500.0], 0.01), 0.01)
+    with pytest.raises(seismic.SeismicError):
+        seismic.bin_magnitudes([1e308], 0.001)
+
+
 def test_weather_archive_and_anomaly(tmp_path: Path) -> None:
     period = meteo_fixture(date(2024, 7, 1), 3, lambda i, _t: 20.0 + i)  # 20, 21, 22
     base = meteo_fixture(
@@ -933,7 +950,8 @@ def test_gutenberg_tool_through_guardian(earth_env: EarthEnv) -> None:
     )
     assert rec.status == "completed", rec.error
     out = rec.result["output"]
-    assert out["kind"] == "model" and out["text"].startswith("FIXTURE synthetic catalogue")
+    assert out["kind"] == "model on FIXTURE input"
+    assert out["text"].startswith("FIXTURE synthetic catalogue")
     assert out["data"]["input"]["kind"] == "FIXTURE"
     assert all(c["passed"] for c in out["data"]["checks"])
     # an agent may run the R0 model without approval

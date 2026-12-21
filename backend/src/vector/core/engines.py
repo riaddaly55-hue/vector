@@ -273,7 +273,8 @@ _ASSEMBLIES: list[tuple[re.Pattern[str], str, dict[str, str]]] = [
 _FEA_ASK = re.compile(
     r"\b(?:fea|finite[- ]element|stress(?:es)?|deflection|displacement|analy[sz]e|analysis|"
     r"simulate|natural\s+frequenc(?:y|ies)|modal|vibration\s+modes?|mode\s+shapes?|"
-    r"stress\s+concentration)\b|إجهاد|انحراف|تحليل|عناصر\s+محدودة|تردد(?:ات)?\s+(?:ال)?طبيعي",
+    r"stress\s+concentration|eigen\s*frequenc(?:y|ies))\b|إجهاد|انحراف|تحليل|عناصر\s+محدودة|"
+    r"تردد(?:ات)?\s+(?:ال)?طبيعي|أنماط\s+الاهتزاز",
     re.I,
 )
 _FEA_MODAL = re.compile(
@@ -294,7 +295,16 @@ _FEA_MATERIAL_WORD = re.compile(
 # the NAFEMS LE1 benchmark has a fixed geometry, load and material, so its name ("LE1" has a
 # digit) is enough on its own
 _FEA_LE1 = re.compile(
-    r"\bnafems\b|\ble-?1\b|\belliptic(?:al)?\s+membrane\b|(?:ال)?غشاء\s+(?:ال)?(?:إ|ا)هليلجي|نافمز",
+    r"\bnafems\s+le-?1\b|\ble-?1\s+(?:benchmark|test|membrane)\b|"
+    r"\belliptic(?:al)?\s+membrane\b|(?:ال)?غشاء\s+(?:ال)?(?:إ|ا)هليلجي",
+    re.I,
+)
+_FEA_LE1_TOKEN = re.compile(r"\ble-?1\b", re.I)
+# a request to explain a concept is a question for the model, not an analysis to run
+_FEA_EXPLAIN = re.compile(
+    r"\b(?:explain|define|definition|meaning|what\s+does)\b|"
+    r"\bwhat\s+is\s+(?:an?\s+|the\s+)?(?:stress\s+concentration|fea|finite[- ]element|nafems)\b|"
+    r"اشرح|عرّف|عرف\s|معنى|ما\s+(?:هو|هي)\s+(?:تركيز|العناصر|تحليل)",
     re.I,
 )
 _FEA_CANTILEVER = re.compile(r"\bcantilever(?:ed)?\b|كابولي|ناتئ", re.I)
@@ -303,7 +313,16 @@ _FEA_CANTILEVER = re.compile(r"\bcantilever(?:ed)?\b|كابولي|ناتئ", re.
 def _fea(text: str) -> EngineIntent | None:
     """ "FEA of a steel cantilever" → forge.fea cantilever static; "natural frequencies of a
     cantilever" → modal; "stress concentration of a plate with a hole" → plate_with_hole."""
-    if _FEA_LE1.search(text) and not _FEA_MATERIAL_WORD.search(text):
+    if _FEA_EXPLAIN.search(text):
+        return None
+    if _FEA_LE1.search(text):
+        # the benchmark is fixed; anything more (own numbers, a material, modal) is for the
+        # planner, which can say what it changes
+        rest = _FEA_LE1_TOKEN.sub(" ", text)
+        if re.search(r"\d|[٠-٩]", rest) or _FEA_MATERIAL_WORD.search(text):
+            return None
+        if _FEA_MODAL.search(text):
+            return None
         return EngineIntent(
             "forge.fea",
             {"analysis": "static", "template": "nafems_le1"},

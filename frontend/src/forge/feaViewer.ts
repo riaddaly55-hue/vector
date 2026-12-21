@@ -94,7 +94,7 @@ export class FeaViewer {
   setDeformation(field: Float32Array | null, scale: number, oscillate = false): void {
     this.field = field;
     this.scale = scale;
-    this.oscillate = oscillate && !matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    this.oscillate = oscillate && !(typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     cancelAnimationFrame(this.anim);
     this.anim = 0;
     if (this.oscillate && field) {
