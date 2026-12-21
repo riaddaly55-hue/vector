@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from vector.forge import materials
 from vector.forge.cad_spec import AssemblySpec, PartSpec
 from vector.forge.runner import ArtifactStore, ForgeRunner
-from vector.forge.templates import knee_joint
+from vector.forge.templates import robot_arm, two_bar_linkage
 
 HAS_CAD = importlib.util.find_spec("cadquery") is not None
 cad = pytest.mark.skipif(not HAS_CAD, reason="forge extra (CadQuery) not installed")
@@ -79,11 +79,12 @@ def test_specs_reject_code_like_selectors_and_bad_trees() -> None:
                 ]
             }
         )
-    base = knee_joint()
+    base = two_bar_linkage()
     base["instances"].append(dict(base["instances"][1], name="extra", parent="missing"))
     with pytest.raises(ValidationError):
         AssemblySpec.model_validate(base)
-    AssemblySpec.model_validate(knee_joint())  # the template itself is valid
+    AssemblySpec.model_validate(two_bar_linkage())  # the templates themselves are valid
+    AssemblySpec.model_validate(robot_arm())
 
 
 # ---- worker ---------------------------------------------------------------------------------
@@ -237,25 +238,35 @@ def test_failed_feature_is_reported_not_crashing(runner: ForgeRunner) -> None:
 
 
 @cad
-def test_knee_joint_assembly_is_interference_free_over_its_range(runner: ForgeRunner) -> None:
-    out = run(runner, "cad.assembly", {"assembly": knee_joint(), "sweep_samples": 5})
+def test_two_bar_linkage_is_interference_free_over_its_range(runner: ForgeRunner) -> None:
+    out = run(runner, "cad.assembly", {"assembly": two_bar_linkage(), "sweep_samples": 5})
     res = out["result"]
     assert res["verified"], [c for c in res["checks"] if c["status"] != "passed"]
-    assert {a["name"] for a in out["artifacts"]} == {"exo_knee.step"}
+    assert {a["name"] for a in out["artifacts"]} == {"two_bar_linkage.step"}
     total = sum(p["mass_properties"]["mass_kg"] for p in res["parts"].values())
     assert res["mass_properties"]["mass_kg"] == pytest.approx(total)
-    (knee,) = res["joint_ranges"]
-    assert knee["joint"] == "shank" and all(s["clear"] for s in knee["samples"])
-    shank = next(j for j in res["joints"] if j["child"] == "shank")
-    assert shank["type"] == "revolute" and shank["upper"] == 120.0
+    (sweep,) = res["joint_ranges"]
+    assert sweep["joint"] == "bar_b" and all(s["clear"] for s in sweep["samples"])
+    bar_b = next(j for j in res["joints"] if j["child"] == "bar_b")
+    assert bar_b["type"] == "revolute" and bar_b["upper"] == 150.0
+
+
+@cad
+def test_robot_arm_three_joint_chain(runner: ForgeRunner) -> None:
+    out = run(runner, "cad.assembly", {"assembly": robot_arm(), "sweep_samples": 3})
+    res = out["result"]
+    assert res["verified"], [c for c in res["checks"] if c["status"] != "passed"]
+    assert {r["joint"] for r in res["joint_ranges"]} == {"turret", "upper_arm", "forearm"}
+    assert all(s["clear"] for r in res["joint_ranges"] for s in r["samples"])
+    assert len(res["parts"]) == 5
 
 
 @cad
 def test_interference_is_detected(runner: ForgeRunner) -> None:
-    spec = knee_joint()
+    spec = two_bar_linkage()
     pin = next(i for i in spec["instances"] if i["name"] == "pin")
-    pin["part"]["features"][0]["height"] = 80  # far too long: into the actuator housing
+    pin["part"]["features"][0]["radius"] = 6  # larger than the 8 mm bore: presses into bar_b
     out = run(runner, "cad.assembly", {"assembly": spec, "sweep_samples": 0})
     hits = out["result"]["interference"][0]["overlaps"]
-    assert any({h["a"], h["b"]} == {"pin", "actuator"} for h in hits)
+    assert any({h["a"], h["b"]} == {"pin", "bar_b"} for h in hits)
     assert not out["result"]["verified"]

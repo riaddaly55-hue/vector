@@ -1,8 +1,8 @@
-"""Materials database for the engineering chain (capability 7). Pure data; no heavy imports.
+"""Materials database for the engineering tools (capability 7). Pure data; no heavy imports.
 
 Typical room-temperature properties of engineering materials (metals and alloys, polymers,
-composites, fibres and textiles, elastomers, adhesives, and the biopolymers and hydrogels of the
-web-shooter materials research). Each material names its source. Values were transcribed from
+composites, fibres and textiles, elastomers, adhesives, and soft matter: biopolymers, hydrogels and
+polymer-solution formers for polymer, rheology and adhesion studies). Each material names its source. Values were transcribed from
 the named datasheets and handbooks (typical / nominal values, not minimum design allowables).
 For a design that must be certified, use the supplier's certified values. ``cost_usd_kg`` is an
 **indicative** bulk price for comparison only, not a quote.
@@ -238,27 +238,27 @@ _ALL: list[Material] = [
     M("cyanoacrylate", "Cyanoacrylate (ethyl, general purpose)", "adhesive", "polymer-handbook",
       1060, None, None, None, None, None, None, None, None, None, None, 80, lap_shear_mpa=20,
       cost_usd_kg=100.0, notes="lap shear on steel (typical); brittle, poor peel",
-      tags=("instant", "web-shooter-research")),
-    # ---- biopolymers, hydrogels and fibres for the web-shooter materials research ---------------
+      tags=("instant", "soft-matter")),
+    # ---- soft matter: biopolymers, hydrogels and fibres (polymer / rheology / adhesion science) --
     M("spider-silk-dragline", "Spider dragline silk (Araneus diadematus)", "bio", "gosline1999",
       1300, 10, None, 1100, 1100, 27, None, None, None, None, None, None,
       notes="toughness ~160 MJ/m³; natural fibre, properties vary with humidity and species",
-      tags=("silk", "bio", "web-shooter-research")),
+      tags=("silk", "bio", "soft-matter")),
     M("silkworm-silk", "Silkworm silk (Bombyx mori, degummed)", "bio", "gosline1999", 1300, 7,
       None, 600, 600, 18, None, None, None, None, None, None, notes="toughness ~70 MJ/m³",
-      tags=("silk", "bio", "web-shooter-research")),
+      tags=("silk", "bio", "soft-matter")),
     M("alginate-gel", "Calcium alginate hydrogel (2 % w/v)", "bio", "kuo-ma2001", 1020, 0.0001,
       0.45, None, 0.1, None, None, None, 0.6, 4000, None, 50,
       notes="modulus 1-1000 kPa depending on concentration and crosslinking; mostly water",
-      tags=("hydrogel", "web-shooter-research")),
+      tags=("hydrogel", "soft-matter")),
     M("pva", "Polyvinyl alcohol film (dry)", "polymer", "polymer-handbook", 1270, 2.5, None, None,
       55, 200, None, None, 0.2, 1650, 70, 60,
       notes="water-soluble; properties drop sharply with humidity",
-      tags=("water-soluble", "web-shooter-research")),
+      tags=("water-soluble", "soft-matter")),
     M("peo", "Polyethylene oxide (high molecular weight)", "polymer", "polymer-handbook", 1210,
       0.4, None, None, 15, 700, None, None, 0.2, 2000, 150, 50,
       notes="aqueous solutions are strongly shear-thinning and viscoelastic",
-      tags=("shear-thinning", "web-shooter-research")),
+      tags=("shear-thinning", "soft-matter")),
 ]
 
 # fmt: on

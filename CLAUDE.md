@@ -14,14 +14,23 @@ the Model Router, every tool gated by Guardian. Tagline: THINK BEYOND THE KNOWN.
 
 ## Current phase: SUPERVISOR DIRECTIVE #4 — engineering capability build
 
-Owner order, overriding the earlier "no new engines" rule: VECTOR gets every capability the owner's
-engineering projects need (wearable suit / exoskeleton, web-shooter *materials* research), built
-on the strongest open-source engines and integrated deeply. Capabilities 1–17: parametric CAD
-(CadQuery/OpenCascade), 3D FEA (gmsh + CalculiX), structural optimization, manufacturing
-(drawings, BOM, DFM, slicing), human body model, multibody motion (MuJoCo), materials database,
-electronics/power/PCB/firmware, sensors and telemetry, control systems, system thermal, safety and
-reliability, suit HUD, web-shooter materials (safe scope), long projects, deep research,
-experiment design. Then a final integration test: one chat request runs the whole chain.
+Owner order, overriding the earlier "no new engines" rule: VECTOR gets general engineering
+capabilities on the strongest open-source engines, integrated deeply. Capabilities 1–17: parametric
+CAD (CadQuery/OpenCascade), 3D FEA (gmsh + CalculiX), structural optimization, manufacturing
+(drawings, BOM, DFM, slicing), human body model (general anthropometry and ranges of motion),
+multibody motion (MuJoCo), materials database, electronics/power/PCB/firmware, sensors and
+telemetry, control systems, system thermal, safety and reliability, wearable-device HUD
+simulation, polymer/rheology/adhesion materials science, long projects, deep research, experiment
+design. Then a final integration test: one chat request runs the whole chain on a generic machine
+(a small robotic arm).
+
+**OWNER CORRECTION — capabilities only.** Do not start or pre-build any part of the owner's own
+projects (suit, exoskeleton, web-shooter); the owner starts them himself with VECTOR's tools. No
+project-specific templates, presets, demo projects or research reports in the product. Demos and
+tests use generic engineering benchmarks and textbook cases (hinge/linkage, bracket, gearbox,
+unpressurized tank, robot arm, cantilever, heat sink, buck converter, DC motor speed control,
+double pendulum, RC circuits, NAFEMS-style FEA benchmarks, standard control examples). The long
+projects capability ships empty, with one generic demo project.
 Plan, status and order: `docs/directive-4.md`.
 
 Standing track (every directive): **Earth digital twin** (E1 globe, E2 open-data ingestion,
@@ -49,9 +58,10 @@ Rules for this phase:
   reports or commits. `scripts/scan_secrets.py` runs in CI, pre-commit and the edit hook.
 - Owner-approved external model: Gemini free tier for planning (`GEMINI_API_KEY`), with
   automatic fallback to the local model. No paid service without owner approval.
-- Safety boundaries for the engineering research programs (wearable suit, web-shooter): no
-  weapons, launchers or high-pressure projectile devices, no restraint use; web-shooter work is
-  materials research and a non-launching demonstrator only; flight is theoretical study only.
+- Safety boundaries (apply to every request, including the owner's own projects built with
+  these tools): no weapons, launchers or high-pressure projectile devices, no restraint use;
+  web-shooter work is materials research and a non-launching demonstrator only; flight is
+  theoretical study only.
 
 ## Tooling in this repository
 

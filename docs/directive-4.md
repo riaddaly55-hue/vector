@@ -1,9 +1,27 @@
 # SUPERVISOR DIRECTIVE #4 — engineering capability build
 
-Owner order: VECTOR gets every capability the owner's engineering projects need — the wearable
-suit / exoskeleton and web-shooter **materials** research (safe scope) — on the strongest
-open-source engines, deeply integrated. Work continues until every capability passes acceptance.
-This page is the plan and the status. Evidence goes to `docs/verification/`.
+Owner order: VECTOR gets general engineering capabilities on the strongest open-source engines,
+deeply integrated. Work continues until every capability passes acceptance. This page is the plan
+and the status. Evidence goes to `docs/verification/`.
+
+## Owner correction: capabilities only
+
+VECTOR builds the **tools**, not the owner's projects. Nothing in the product starts or pre-builds
+the suit, exoskeleton or web-shooter: the owner starts those projects himself with these tools.
+
+- Demos, templates and tests use generic engineering benchmarks and textbook cases: hinge or
+  linkage assembly, bracket, gearbox, unpressurized tank, robot arm, cantilever, heat sink, buck
+  converter, DC motor speed control, double pendulum, RC circuits, NAFEMS-style FEA benchmarks,
+  standard control examples.
+- No "exoskeleton", "suit" or "web-shooter" templates, presets, projects or research reports.
+- Capability 5 is a general body model (anthropometry, ranges of motion) with no design attached.
+- Capability 13 is a generic wearable-device HUD simulation fed by capability 9 telemetry.
+- Capability 14 is a general polymer, rheology and adhesion materials-science tool.
+- Capability 15 ships an empty project system with one generic demo project.
+- The final integration test uses a generic machine: a small robotic arm.
+- The earlier Directive #3 step 5 (a suit power-budget showcase) is cancelled under this rule.
+- Applied 2026-12-21: the knee-joint template was removed; `vector.forge.templates` now holds a
+  generic two-bar linkage and a three-joint robot arm; material tags are generic ("soft-matter").
 
 ## Architecture (one pattern for every capability)
 
@@ -55,30 +73,30 @@ needs them.
 ## Order and status
 
 Dependency order: materials → CAD → FEA → optimization → body → multibody → control → power
-and electronics → thermal → safety → sensors and telemetry → suit HUD → manufacturing →
-web-shooter materials → experiments → long projects → deep research → final integration test.
+and electronics → thermal → safety → sensors and telemetry → wearable-device HUD → manufacturing →
+polymer/rheology/adhesion materials → experiments → long projects → deep research → final integration test.
 
 | # | Capability | Status |
 |---|---|---|
-| 0 | Forge foundation (worker, artifacts, tool pattern, setup) | in progress |
-| 7 | Materials database | planned |
-| 1 | Parametric CAD + assemblies | planned |
+| 0 | Forge foundation (worker, artifacts, tool pattern, setup) | engine done (14ff00b); tools, setup in progress |
+| 7 | Materials database | data + Ashby selection done; tools and HUD panel in progress |
+| 1 | Parametric CAD + assemblies | engine done (14ff00b); tools, HUD viewer, chat path in progress |
 | 2 | 3D FEA | planned |
 | 3 | Structural optimization | planned |
-| 5 | Human body model | planned |
+| 5 | Human body model (general) | planned |
 | 6 | Multibody motion | planned |
 | 10 | Control systems | planned |
 | 8 | Electronics, power, PCB, firmware | planned |
 | 11 | System thermal | planned |
 | 12 | Safety and reliability | planned |
 | 9 | Sensors, fusion, telemetry | planned |
-| 13 | Suit HUD | planned |
+| 13 | Wearable-device HUD simulation (generic) | planned |
 | 4 | Manufacturing | planned |
-| 14 | Web-shooter materials (safe scope) | planned |
+| 14 | Polymer, rheology and adhesion materials science | planned |
 | 17 | Experiment design and test data | planned |
-| 15 | Long projects | planned |
+| 15 | Long projects (empty system + generic demo project) | planned |
 | 16 | Deep research | planned |
-| — | Final integration test | planned |
+| — | Final integration test (generic small robotic arm) | planned |
 
 Each capability is done when:
 - its results are verified against independent references;
@@ -96,7 +114,8 @@ E4 scenarios with hindcast → E5 Core integration. Status lives in
 
 ## Safety scope
 
-- No weapons, launchers, pressurized projectile mechanisms or restraint use.
-- The web-shooter work is materials research and a non-launching wearable demonstrator only.
+- No weapons, launchers, pressurized projectile mechanisms or restraint use, for any request,
+  including the owner's own projects built with these tools.
+- Web-shooter work by the owner is materials research and a non-launching demonstrator only.
 - Flight is theoretical study only.
 - Every design report includes a safety section (capability 12).
