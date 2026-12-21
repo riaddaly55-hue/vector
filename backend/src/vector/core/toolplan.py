@@ -984,6 +984,7 @@ def unstated_settings(plan: ToolPlan, answer: str | None = None) -> list[CheckRe
     for s in plan.steps:
         if s.tool_id != "home.command":
             continue
+        # 0 and 1 are skipped: they are usually flags or indices, not a value to report
         nums = [n for n in _arg_numbers(s.arguments) if n not in ("0", "1")]
         if not nums:
             continue
@@ -1048,14 +1049,14 @@ def uncovered(plan: ToolPlan) -> list[CheckResult]:
         )
     if not plan.answer_template.strip() and not out and plan.steps:
         # lookups or device steps only: the answer must still say something to the owner
-        first = plan.steps[-1].id
+        last = plan.steps[-1].id
         out.append(
             CheckResult(
-                first,
+                last,
                 "answer",
                 "answer",
                 False,
-                f"answer states no result of {first} (the plan has no answer_template): write "
+                f"answer states no result of {last} (the plan has no answer_template): write "
                 "an answer that states what was found or done",
             )
         )

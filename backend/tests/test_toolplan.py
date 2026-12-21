@@ -1205,3 +1205,30 @@ def test_agents_named_by_the_model_are_cleared_when_none_are_configured() -> Non
         {**GOOD, "steps": [{**GOOD["steps"][0], "agent": "mathematics"}, GOOD["steps"][1]]}
     )
     assert [s.agent for s in TP.assign_agents(named, {}).steps] == [None, None]
+
+
+def test_an_answer_stating_the_value_does_not_verify_a_device_command_that_failed_its_check() -> (
+    None
+):
+    """Review note: an answer may echo the commanded number from the step's arguments; the
+    tool's own verification still decides (a failed device check is never verified)."""
+    cmd = step("s1", "home.command", {"device_id": THERMO, "action": "set_setpoint", "value": 20})
+    p = plan(
+        [cmd],
+        [{"step": "s1", "path": "value", "op": "equals", "value": 20}],
+        answer_template="The thermostat was set to 20 °C ({s1.verification}).",
+    )
+    port = Port(
+        enabled={"home.command"},
+        outputs={
+            "home.command": [
+                EngineResult("completed", output={"verification": "failed", "value": 20})
+            ]
+        },
+    )
+    tp = ToolPlanner(Router([p]), port)
+    report = run(tp.plan("set the thermostat to 20", actor="user:owner"))
+    assert report.status == "planned", report.validation_errors
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert "20" in report.answer
+    assert report.verified is False and report.status == "failed"

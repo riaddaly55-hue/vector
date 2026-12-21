@@ -375,11 +375,14 @@ Routing note (live, Gemini free tier):
   word, a device word with device quantities (muzzle, barrel, calibre, recoil…), or something that
   fires/propels projectiles together with a device; physics questions ("a cannon fires a ball at
   30°: compute the range"), history, data about weapons, ordinary tools and software launchers are
-  not matched. It is a rule set, not a classifier: rephrasings it does not cover can pass, and the
-  test lists (`tests/test_safety_boundary.py`) record what it is known to catch and to allow.
+  not matched. It is a rule set, not a classifier, and it is defence in depth: the planning and
+  answering models' own refusals stay in force behind it. Rephrasings it does not cover can pass;
+  the test lists (`tests/test_safety_boundary.py`) record what it is known to catch and to allow.
 - **Answer coverage** (`toolplan.uncovered`, `toolplan.unstated_settings`): a plan is not verified
   when its answer states no placeholder for a final compute step (or the plan has no answer
-  template), or when a device command sets a number that the answer never states. These are
+  template, including a plan of lookups or device steps only), or when a device command sets a
+  number that the filled answer never states (0 and 1 are skipped as likely flags; a value the
+  answer echoes still needs the device's own verification to pass). These are
   deterministic and deliberately loose: one non-meta placeholder per final step counts as
   coverage, so an answer can still omit part of a step's result (live: critical points left out
   while f(x) values were stated). Such a run fails or goes to the one check-repair round; it is
