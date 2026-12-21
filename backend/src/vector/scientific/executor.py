@@ -30,10 +30,25 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 
 from vector.scientific.errors import ComputeError
 from vector.scientific.limits import ComputeLimits
+
+
+class ProcessLimits(Protocol):
+    """What the executor reads from a limits object (``ComputeLimits`` or the forge limits)."""
+
+    @property
+    def timeout_s(self) -> float: ...
+    @property
+    def cpu_s(self) -> int: ...
+    @property
+    def memory_mb(self) -> int: ...
+    @property
+    def max_output_bytes(self) -> int: ...
+
 
 ENV = {
     "PATH": os.defpath,
@@ -76,7 +91,14 @@ class WorkerExecutor:
         max_queue: int = 2,
         queue_timeout_s: float = 30.0,
         aggregate_memory_mb: int | None = None,
+        module: str = "vector.scientific.worker",
+        collect: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> None:
+        """``module`` is the worker to run (``python -I -m <module>``). ``collect`` is called
+        with the job directory and the parsed response after a successful job, before the
+        directory is removed, so declared output files can be kept (the forge artifacts)."""
+        self.module = module
+        self.collect = collect
         self.python = python or sys.executable
         self.max_parallel = max(1, min(max_parallel, HARD_CAP))
         self.max_queue = max(0, max_queue)
@@ -190,7 +212,7 @@ class WorkerExecutor:
     async def run(
         self,
         request: dict[str, Any],
-        limits: ComputeLimits,
+        limits: ProcessLimits,
         cancel: asyncio.Event | None = None,
     ) -> dict[str, Any]:
         """Run one request. Returns the worker's response; raises ``ComputeError`` for
@@ -206,7 +228,7 @@ class WorkerExecutor:
     async def _run(
         self,
         request: dict[str, Any],
-        limits: ComputeLimits,
+        limits: ProcessLimits,
         cancel: asyncio.Event | None,
     ) -> dict[str, Any]:
         body = json.dumps(request, ensure_ascii=False).encode()
@@ -217,7 +239,7 @@ class WorkerExecutor:
                 self.python,
                 "-I",
                 "-m",
-                "vector.scientific.worker",
+                self.module,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -273,6 +295,12 @@ class WorkerExecutor:
                     await asyncio.shield(proc.wait())
             with _LOCK:
                 _LIVE.pop(proc.pid, None)
+            if self.collect is not None and not reason and job.done() and not job.cancelled():
+                with contextlib.suppress(Exception):
+                    if job.exception() is None and proc.returncode == 0:
+                        parsed = json.loads(job.result()[0])
+                        if isinstance(parsed, dict) and parsed.get("ok"):
+                            self.collect(workdir, parsed)
             shutil.rmtree(workdir, ignore_errors=True)
         elapsed = int((time.monotonic() - t0) * 1000)
         if reason == "timeout":

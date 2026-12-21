@@ -1,0 +1,34 @@
+"""Process limits for forge jobs (solvers are heavier than the scientific worker's operations)."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Profile = Literal["quick", "standard", "heavy"]
+
+
+class ForgeLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    profile: Profile = "standard"
+    timeout_s: float = Field(default=120.0, gt=0, le=1800)
+    cpu_s: int = Field(default=110, ge=1, le=1800)
+    memory_mb: int = Field(default=3072, ge=256, le=8192)
+    max_output_bytes: int = Field(default=8_000_000, ge=1000, le=40_000_000)
+    # bytes a job may write in its directory (RLIMIT_FSIZE per file) and keep as artifacts
+    max_file_mb: int = Field(default=256, ge=1, le=2048)
+    max_artifact_mb: int = Field(default=200, ge=1, le=2048)
+    # each solver binary started by a job (ccx, ngspice, ...) has its own wall-clock limit
+    solver_timeout_s: float = Field(default=100.0, gt=0, le=1700)
+
+    @classmethod
+    def for_profile(cls, profile: Profile) -> ForgeLimits:
+        if profile == "quick":
+            return cls(profile=profile, timeout_s=45, cpu_s=40, solver_timeout_s=35)
+        if profile == "heavy":
+            return cls(
+                profile=profile, timeout_s=900, cpu_s=880, memory_mb=6144, solver_timeout_s=850
+            )
+        return cls()
