@@ -12,16 +12,32 @@ the Model Router, every tool gated by Guardian. Tagline: THINK BEYOND THE KNOWN.
 - **Claude Code (you)** — the implementer. Follow the current directive; when it conflicts with
   older documents, the directive wins unless it would weaken safety or Guardian.
 
-## Current phase: v1 (speed with depth)
+## Current phase: SUPERVISOR DIRECTIVE #4 — engineering capability build
 
-v1 is done when the Core plans real missions with a real model, runs them across the existing
-engines, verifies and reports with sources, keeps project memory, supports a full voice loop,
-shows the official Orb interface, starts with one command, and is merged to `main`.
+Owner order, overriding the earlier "no new engines" rule: VECTOR gets every capability the owner's
+engineering projects need (wearable suit / exoskeleton, web-shooter *materials* research), built
+on the strongest open-source engines and integrated deeply. Capabilities 1–17: parametric CAD
+(CadQuery/OpenCascade), 3D FEA (gmsh + CalculiX), structural optimization, manufacturing
+(drawings, BOM, DFM, slicing), human body model, multibody motion (MuJoCo), materials database,
+electronics/power/PCB/firmware, sensors and telemetry, control systems, system thermal, safety and
+reliability, suit HUD, web-shooter materials (safe scope), long projects, deep research,
+experiment design. Then a final integration test: one chat request runs the whole chain.
+Plan, status and order: `docs/directive-4.md`.
 
-Until v1 is done:
-- **No new engines or domains.** Deepen and connect what exists.
-- **At most 2–3 parallel agents.** Seven parallel agents exhausted the usage limit twice.
-- **Push after every verified step** (`claude/*` branch, never `main`, never force).
+Standing track (every directive): **Earth digital twin** (E1 globe, E2 open-data ingestion,
+E3 physical models, E4 scenarios with hindcast, E5 Core integration), run by one dedicated agent
+that never blocks the main work. Each report has an "EARTH TWIN PROGRESS" section.
+
+Rules for this phase:
+- Every capability is real, verified against independent references, visible in the HUD, usable
+  from chat through the Core planner, and testable in try mode. Each one ends with
+  independent-reviewer and security-auditor passes and a report with WHAT TO TRY IN THE HUD.
+- New tools get a Guardian risk class; solver subprocesses run sandboxed with timeouts.
+- **At most 2–3 parallel agents** (one is the Earth twin agent). Seven exhausted the limit twice.
+- **Push after every verified step** (`claude/*` branch, never `main`, never force). CI is manual
+  (workflow_dispatch / PRs to main): run the local gates before every push.
+- On a usage limit or Gemini quota: write an exact checkpoint in `docs/next-actions.md`, schedule
+  the continuation for the reset time, then resume.
 - Update the capability catalog at milestone ends, not after every commit.
 
 ## Non-negotiable rules
@@ -34,7 +50,8 @@ Until v1 is done:
 - Owner-approved external model: Gemini free tier for planning (`GEMINI_API_KEY`), with
   automatic fallback to the local model. No paid service without owner approval.
 - Safety boundaries for the engineering research programs (wearable suit, web-shooter): no
-  weapons, launchers or high-pressure projectile devices; flight is theoretical study only.
+  weapons, launchers or high-pressure projectile devices, no restraint use; web-shooter work is
+  materials research and a non-launching demonstrator only; flight is theoretical study only.
 
 ## Tooling in this repository
 
