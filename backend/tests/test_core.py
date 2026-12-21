@@ -534,15 +534,20 @@ def test_personal_data_never_goes_to_an_untrusted_cloud(tmp_path: Path) -> None:
     assert out.error["cause"] == "no_eligible_model"
     ok = rig.send("What is DNS?", "req-priv-002", privacy="public")
     assert ok.state is TaskState.COMPLETED
-    # earlier personal content in the conversation keeps the whole context personal
+    # earlier personal content in the conversation: with no model allowed at that level, the
+    # personal turn (and its answer) is withheld from the context instead of blocking the whole
+    # conversation; it never reaches the cloud model
     conv = ok.conversation_id
-    rig.send(
+    salary = rig.send(
         "My salary is 4000, is that ok?", "req-priv-003", conversation_id=conv, privacy="public"
     )
+    assert salary.state is TaskState.BLOCKED  # the personal request itself stays local
     later = rig.send("And DNS again?", "req-priv-004", conversation_id=conv, privacy="public")
-    assert later.state is TaskState.BLOCKED
+    assert later.state is TaskState.COMPLETED
+    sent = repr(cloud.calls[-1])
+    assert "salary" not in sent and "And DNS again?" in sent
     events = rig.core.task(later.task_id)[1]  # type: ignore[index]
-    assert any(e.detail.get("privacy_raised_by_context") for e in events)
+    assert not any(e.detail.get("privacy_raised_by_context") for e in events)
     rig.db.close()
 
 
@@ -842,3 +847,67 @@ def test_ordinary_chat_asks_switchable_models_to_skip_hidden_reasoning(tmp_path:
     r.send("How does DNS resolve a domain name?", "req-think-02")
     assert r.providers["local"].calls[-1].thinking is None
     r.db.close()
+
+
+# ---- owner decision 2026-12-21: hosted model for the conversation, local-only marks -------
+
+
+def _trusted_cloud(tmp_path: Path, name: str) -> tuple[Rig, Scripted]:
+    from dataclasses import replace
+
+    cloud = Scripted("cloud")
+    rig = make_rig(
+        tmp_path / name,
+        [cloud],
+        [cloud_model()],
+        policy=replace(POLICY, personal_providers=("cloud",)),
+    )
+    return rig, cloud
+
+
+def test_a_confidential_turn_is_withheld_not_blocking_the_conversation(tmp_path: Path) -> None:
+    """Live (try mode): after one message marked confidential, every later message in the
+    conversation was refused ("privacy (6)") because no local model exists. The confidential
+    turn now stays on the device and the rest of the conversation is answered."""
+    rig, cloud = _trusted_cloud(tmp_path, "w.db")
+    secret = rig.send("This is confidential: our launch is in May", "req-lo-001")
+    assert secret.state is TaskState.BLOCKED and secret.error["code"] == "local_only"
+    assert "Nothing left this device" in secret.text
+    assert cloud.calls == []
+    hello = rig.send("hello Victor", "req-lo-002", conversation_id=secret.conversation_id)
+    assert hello.state is TaskState.COMPLETED
+    assert len(cloud.calls) == 1 and "launch is in May" not in repr(cloud.calls[0])
+    rig.db.close()
+
+
+def test_a_message_marked_local_only_never_leaves(tmp_path: Path) -> None:
+    rig, cloud = _trusted_cloud(tmp_path, "m.db")
+    out = rig.send("hello Victor", "req-lo-003", privacy="confidential")
+    assert out.state is TaskState.BLOCKED and out.error["cause"] == "local_only"
+    assert cloud.calls == []
+    rig.db.close()
+
+
+def test_a_local_only_project_never_leaves(tmp_path: Path) -> None:
+    rig, cloud = _trusted_cloud(tmp_path, "p.db")
+    project = rig.core.conversations.create_project(
+        ProjectCreate(name="Private", metadata={"privacy": "confidential"})
+    )
+    out = rig.send("hello Victor", "req-lo-004", project_id=project.id)
+    assert out.state is TaskState.BLOCKED and out.error["cause"] == "local_only"
+    again = rig.send("and again", "req-lo-005", conversation_id=out.conversation_id)
+    assert again.state is TaskState.BLOCKED
+    assert cloud.calls == []
+    rig.db.close()
+
+
+def test_a_confidential_turn_still_reaches_a_local_model(tmp_path: Path) -> None:
+    """With a local model the earlier behaviour holds: the route is raised to confidential and
+    the local model answers with the whole conversation."""
+    local = Scripted("local")
+    rig = make_rig(tmp_path / "l.db", [local], [local_model(general=2)])
+    first = rig.send("This is confidential: our launch is in May", "req-lo-006")
+    assert first.state is TaskState.COMPLETED
+    rig.send("hello Victor", "req-lo-007", conversation_id=first.conversation_id)
+    assert "launch is in May" in repr(local.calls[-1])
+    rig.db.close()

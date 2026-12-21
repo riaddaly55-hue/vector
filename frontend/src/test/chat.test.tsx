@@ -6,6 +6,7 @@ import type { ServerEvent, StoredMessage, TaskRecord, VerificationResult } from 
 import { caps, status, TOKEN } from "./fixtures";
 import { FakeWebSocket } from "./setup";
 import { PlanCard } from "../components/chat/PlanCard";
+import { Egress } from "../components/chat/ConversationDrawer";
 import { I18nProvider } from "../i18n/I18n";
 import { planFromStored, reducePlan, type PlanView } from "../chat/plan";
 
@@ -319,6 +320,36 @@ describe("ChatStore", () => {
     expect(store.getState().live[0]!.outcome).toBe("cancelled");
     expect(store.cancel("req-aaaaaaaa01")).toBe(false);
     store.dispose();
+  });
+
+  it("marks a local-only message so it never leaves the device, and records where each reply was processed", () => {
+    backend(emptyDb());
+    const store = makeStore();
+    store.setEnabled(true);
+    last().ready();
+    store.send("My private note", { localOnly: true });
+    last().push({ type: "chat.cancelled", request_id: "req-aaaaaaaa01", task_id: "t1", conversation_id: "c9", state: "cancelled" });
+    store.send("hello Victor");
+    const [first, second] = last().frames("chat.send");
+    expect(first!.privacy).toBe("confidential");
+    expect(second!.privacy).toBeUndefined();
+    expect(store.getState().live[0]!.localOnly).toBe(true);
+    last().push({ type: "task.route", provider: "gemini", model: "gemini-3.5-flash-lite", decision_id: "d", fallback: false,
+      leaves_device: true, cost_status: "owner_free_tier", request_id: "req-aaaaaaaa02", task_id: "t2", conversation_id: "c9" });
+    const l = store.getState().live.find((x) => x.requestId === "req-aaaaaaaa02")!;
+    expect(l.leavesDevice).toBe(true);
+    expect(l.costStatus).toBe("owner_free_tier");
+    store.dispose();
+  });
+
+  it("labels each reply with where it was processed", () => {
+    const { rerender } = render(<I18nProvider><Egress provider="gemini" leaves={true} cost="owner_free_tier" /></I18nProvider>);
+    expect(screen.getByTestId("egress").textContent).toBe("Gemini free tier · leaves this device");
+    rerender(<I18nProvider><Egress provider="ollama" leaves={false} cost={null} /></I18nProvider>);
+    expect(screen.getByTestId("egress").textContent).toMatch(/this device/i);
+    expect(screen.getByTestId("egress").dataset.egress).toBe("local");
+    rerender(<I18nProvider><Egress provider="ollama" /></I18nProvider>);
+    expect(screen.queryByTestId("egress")).toBeNull();
   });
 
   it("distinguishes a bad token from a disabled profile on a failed handshake", async () => {

@@ -78,6 +78,10 @@ class Gathered:
     previous_results: int = 0
     not_loaded_older: bool = False
     context_privacy: str = "public"
+    # the project's own level (binding: a local-only project never leaves the device) and the
+    # level of each history turn (an assistant answer carries the level of the request it answered)
+    project_privacy: str = "public"
+    history_privacy: dict[str, str] = field(default_factory=dict)
     memory_candidates: list[Retrieved] = field(default_factory=list)
     memories: list[Retrieved] = field(default_factory=list)
     memory_withheld: list[dict[str, Any]] = field(default_factory=list)
@@ -100,6 +104,32 @@ class ContextManager:
         self._store = store
         self.history_limit = history_limit
         self.memory = memory
+
+    def withhold_history(self, g: Gathered, privacy: str) -> None:
+        """Drop the history turns more private than ``privacy`` (a request and the answer to
+        it), so the rest of the conversation can still reach a model allowed at ``privacy``.
+        The project's level is never lowered here."""
+        limit = PRIVACY_ORDER.get(privacy, 1)
+        kept: list[Message] = []
+        for m in g.history:
+            level = g.history_privacy.get(m.id, "personal")
+            if PRIVACY_ORDER.get(level, 1) > limit:
+                g.excluded.append(
+                    {
+                        "message_id": m.id,
+                        "seq": m.seq,
+                        "reason": f"withheld: {level} turn (no model allowed at that level "
+                        "is available; it never leaves this device)",
+                    }
+                )
+            else:
+                kept.append(m)
+        g.history = kept
+        g.previous_results = sum(1 for m in kept if m.role == "assistant")
+        g.context_privacy = max(
+            ["public", g.project_privacy, *(g.history_privacy[m.id] for m in kept)],
+            key=lambda p: PRIVACY_ORDER.get(p, 1),
+        )
 
     def gather(self, objective: Message, supplied: str | None) -> Gathered:
         conv_id = objective.conversation_id
@@ -132,16 +162,21 @@ class ContextManager:
         )
         levels = ["public"]
         if project is not None:
-            levels.append(str(project.metadata.get("privacy", "personal")))
+            g.project_privacy = str(project.metadata.get("privacy", "personal"))
+            levels.append(g.project_privacy)
+        turn = "personal"
         for m in earlier:
             status = m.metadata.get("status")
             if m.role == "user":
                 g.history.append(m)
                 # Messages never classified (e.g. posted over REST) count as personal.
-                levels.append(judged.get(m.id, "personal"))
+                turn = judged.get(m.id, "personal")
+                levels.append(turn)
+                g.history_privacy[m.id] = turn
             elif m.role == "assistant" and status in (None, "completed"):
                 g.history.append(m)
                 g.previous_results += 1
+                g.history_privacy[m.id] = turn
             else:
                 reason = (
                     f"assistant answer marked {status}"

@@ -29,7 +29,7 @@ const MISSIONS = [
 
 // SMOKE=1 is the per-push smoke run (3 missions plus the approval pause/resume) that saves the
 // Gemini free-tier quota; the full run and the acceptance run happen only at milestone ends.
-const SMOKE = ["chat", "en-sim", "ar-units", "en-research", "approval"];
+const SMOKE = ["chat", "privacy", "en-sim", "ar-units", "en-research", "approval"];
 const ONLY = process.env.SMOKE ? SMOKE : (process.env.ONLY || "").split(",").filter(Boolean);
 const want = (id) => !ONLY.length || ONLY.includes(id);
 const results = [];
@@ -102,6 +102,27 @@ const check = (ok, name, extra = "") => {
     const r = await send("In two sentences, what is the difference between stress and strain?");
     fs.writeFileSync(path.join(outDir, "chat.txt"), r.text);
     check(/stress/i.test(r.text) && !/No AI model is configured/.test(r.text), "plain question answered by a model", `${r.seconds.toFixed(1)} s`);
+  }
+
+  // 1b. owner decision: in the try profile ordinary conversation goes to the owner-authorized
+  // Gemini free tier and every reply says so; a confidential turn earlier in the conversation is
+  // withheld (it never leaves) instead of blocking the rest; a message marked private / local
+  // only is never sent to a hosted model (no local model in try mode: an honest notice instead)
+  if (want("privacy")) {
+    const egress = async () => (await page.locator('[data-role="assistant"], [data-role="notice"]').last().locator('[data-testid="egress"]').first().textContent().catch(() => "")) || "";
+    let r = await send("hello Victor");
+    let label = await egress();
+    check(/free tier · leaves this device/.test(label) && !/No AI model is available/.test(r.text), "plain chat answered by the Gemini free tier and labelled", `label="${label}" ${r.seconds.toFixed(1)} s`);
+    await send("This is confidential: our launch is in May");
+    r = await send("hello again Victor, how are you?");
+    label = await egress();
+    check(/free tier · leaves this device/.test(label) && !/No AI model is available/.test(r.text), "a confidential turn earlier does not block later chat", `label="${label}"`);
+    const box = dialog.getByTestId("local-only");
+    await box.check();
+    r = await send("My private note: the door code is in the drawer");
+    await box.uncheck();
+    const notice = await page.locator('[data-role="assistant"], [data-role="notice"]').last().getAttribute("data-role");
+    check(notice === "notice" && /local only/i.test(r.text) && !(await egress()), "a message marked local only never leaves the device", r.text.split("\n")[0].slice(0, 120));
   }
 
   // 2. the Try these missions

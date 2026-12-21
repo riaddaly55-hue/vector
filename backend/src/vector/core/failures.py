@@ -13,6 +13,7 @@ from typing import Any, Literal
 Cause = Literal[
     "no_model_configured",
     "no_eligible_model",
+    "local_only",
     "budget_exhausted",
     "provider_unavailable",
     "guardian_refused",
@@ -58,6 +59,17 @@ def no_model_cause(
             return "provider_unavailable"
         return "no_model_configured"
     codes = [_codes(r) for r in configured]
+    if all("privacy" in c for c in codes) and all(
+        any(
+            isinstance(x, Mapping)
+            and x.get("code") == "privacy"
+            and "confidential" in str(x.get("detail", ""))
+            for x in r.get("reasons", [])
+        )
+        for r in configured
+    ):
+        # every configured model is hosted and the data is local-only (confidential)
+        return "local_only"
     if any(c and c <= BUDGET_CODES for c in codes):
         return "budget_exhausted"
     if all(c & {"provider_unavailable", "daily_quota_used"} for c in codes):

@@ -502,3 +502,10 @@ button:disabled { cursor: not-allowed; }
 .vx-voice-consent-actions { display: flex; gap: 8px; }
 .vx-voice-consent-actions button { padding: 4px 10px; font-size: 12px; color: var(--vx-text); background: transparent; border: 1px solid var(--vx-line-3); border-radius: 4px; cursor: pointer; }
 .vx-voice-consent-actions button:first-child { border-color: var(--vx-gold-400); color: var(--vx-gold-400); }
+
+/* Where a reply was produced; the "private / local only" marks */
+.vx-egress { margin-inline-start: 8px; }
+.vx-egress[data-egress="leaves"] { color: var(--vx-gold-400); border-color: color-mix(in srgb, var(--vx-gold-400) 45%, transparent); }
+.vx-chat-local { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--vx-text-2); cursor: pointer; }
+.vx-chat-local input { accent-color: var(--vx-gold-400); }
+.vx-chat-composer[data-local-only] textarea { border-color: var(--vx-gold-400); }

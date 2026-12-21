@@ -4,7 +4,7 @@ import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
 import type { LiveRequest } from "../../chat/store";
 import { useChat, useChatStore } from "../../chat/useChat";
-import type { Phase, StoredMessage, TaskError, TaskRecord, VerificationResult } from "../../chat/types";
+import { projectLocalOnly, type Phase, type StoredMessage, type TaskError, type TaskRecord, type VerificationResult } from "../../chat/types";
 import { IconSend } from "../icons";
 import { Drawer } from "../panels/Drawer";
 import { planFromStored } from "../../chat/plan";
@@ -116,6 +116,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
                 : "chat.model",
         )}
         {meta.provider ? ` · ${String(meta.provider)}/${String(meta.model)}` : ""}
+        <Egress provider={meta.provider as string | undefined} leaves={meta.leaves_device} cost={meta.cost_status} />
         {status !== "completed" && <span className="vx-tag" data-status={status}>{k(`status.${status}`, "status.incomplete")}</span>}
       </span>
       <p dir="auto">{m.content}</p>
@@ -129,13 +130,33 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
   );
 });
 
+/** Where the reply was produced: a hosted model (the conversation left this device) or this device. */
+export function Egress({ provider, leaves, cost }: { provider?: string | null; leaves?: unknown; cost?: unknown }) {
+  const { t } = useI18n();
+  if (typeof leaves !== "boolean" || !provider) return null;
+  const name = provider.charAt(0).toUpperCase() + provider.slice(1);
+  const text = !leaves
+    ? t("chat.egress.local")
+    : cost === "owner_free_tier"
+      ? t("chat.egress.free_tier").replace("{provider}", name)
+      : t("chat.egress.remote").replace("{provider}", name);
+  return (
+    <span className="vx-tag vx-egress" data-egress={leaves ? "leaves" : "local"} data-testid="egress">
+      {text}
+    </span>
+  );
+}
+
 function Live({ l }: { l: LiveRequest }) {
   const { t } = useI18n();
   const plan = l.plan && l.plan.status !== "skipped" ? l.plan : undefined;
   return (
     <>
       <li className="vx-chat-msg" data-role="user" data-live="true">
-        <span className="vx-chat-who">{t("chat.you")}</span>
+        <span className="vx-chat-who">
+          {t("chat.you")}
+          {l.localOnly && <span className="vx-tag vx-egress" data-egress="local" data-testid="local-only-tag">{t("chat.local_only_tag")}</span>}
+        </span>
         <p dir="auto">{l.content}</p>
         <Stages phases={l.phases} final={!!l.outcome} />
         {l.reattached && !l.outcome && <p className="vx-chat-meta">{t("chat.reattached")}</p>}
@@ -148,6 +169,7 @@ function Live({ l }: { l: LiveRequest }) {
             {l.engine ? ` · ${l.engine}` : ""}
             {l.provider ? ` · ${l.provider}/${l.model}` : ""}
             {l.fallback ? ` · ${t("chat.fallback")}` : ""}
+            <Egress provider={l.provider} leaves={l.leavesDevice} cost={l.costStatus} />
           </span>
           {l.text && <p dir="auto">{l.text}</p>}
           {plan && <PlanCard plan={plan} />}
@@ -174,6 +196,8 @@ function Composer({ autoFocus }: { autoFocus: boolean }) {
   const running = useChat((s) => s.live.find((l) => !l.outcome && l.conversationId === s.activeId)?.requestId ?? null);
   const busy = running !== null;
   const [text, setText] = useState("");
+  // "private / local only": stays on until switched off, so a private thought is never sent by accident
+  const [localOnly, setLocalOnly] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (autoFocus) input.current?.focus();
@@ -181,10 +205,14 @@ function Composer({ autoFocus }: { autoFocus: boolean }) {
   const usable = connection !== "disabled" && connection !== "auth_failed" && connection !== "off";
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (store.send(text).ok) setText("");
+    if (store.send(text, { localOnly }).ok) setText("");
   };
   return (
-    <form className="vx-chat-composer" onSubmit={submit}>
+    <form className="vx-chat-composer" onSubmit={submit} data-local-only={localOnly || undefined}>
+      <label className="vx-chat-local" title={t("chat.local_only_hint")}>
+        <input type="checkbox" checked={localOnly} onChange={(e) => setLocalOnly(e.target.checked)} data-testid="local-only" />
+        <span>{t("chat.local_only")}</span>
+      </label>
       <textarea
         ref={input}
         dir="auto"
@@ -207,6 +235,30 @@ function Composer({ autoFocus }: { autoFocus: boolean }) {
         <IconSend size={20} strokeWidth={1.6} />
       </button>
     </form>
+  );
+}
+
+function ProjectLocalOnly({ projectId }: { projectId: string | null }) {
+  const { t } = useI18n();
+  const store = useChatStore();
+  const project = useChat((s) => s.projects.find((p) => p.id === projectId));
+  const [error, setError] = useState<string | null>(null);
+  if (!project) return null;
+  const on = projectLocalOnly(project);
+  return (
+    <label className="vx-chat-local" title={t("chat.project_local_only_hint")}>
+      <input
+        type="checkbox"
+        checked={on}
+        data-testid="project-local-only"
+        onChange={(e) => {
+          setError(null);
+          store.setProjectLocalOnly(project.id, e.target.checked).catch((err: unknown) => setError(String(err)));
+        }}
+      />
+      <span>{t("chat.project_local_only").replace("{name}", project.name)}</span>
+      {error && <small className="vx-chat-cause">{error}</small>}
+    </label>
   );
 }
 
@@ -235,6 +287,7 @@ function Sidebar() {
           </select>
         </label>
       )}
+      <ProjectLocalOnly projectId={activeId === null ? draftProjectId : (conversations.find((c) => c.id === activeId)?.project_id ?? null)} />
       <h3>{t("chat.history")}</h3>
       {loadError && <p className="vx-chat-cause">{t("chat.load_error")}: {loadError}</p>}
       {conversations.length === 0 && !loadError && <p className="vx-note">{t("chat.history_empty")}</p>}
@@ -246,6 +299,7 @@ function Sidebar() {
               <small>
                 {c.message_count} {t("chat.messages")}
                 {c.project_id ? ` · ${projectName(c.project_id) ?? t("chat.project")}` : ""}
+                {c.project_id && projectLocalOnly(projects.find((p) => p.id === c.project_id)) ? ` · ${t("chat.local_only_tag")}` : ""}
               </small>
             </button>
           </li>

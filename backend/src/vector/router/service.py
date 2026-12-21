@@ -110,6 +110,9 @@ class RouteAttempt:
     model: str
     reason: str
     fallback: bool
+    # where the prompt goes: False when the model runs off this device (a hosted provider)
+    local: bool = True
+    cost_eligibility: str = ""
 
 
 @dataclass(frozen=True)
@@ -529,6 +532,8 @@ class ModelRouter:
                 model=sel.model,
                 reason=run.first.reason if attempt == 0 else run.fallbacks[-1]["reason"],
                 fallback=attempt > 0,
+                local=sel.local,
+                cost_eligibility=sel.cost_eligibility,
             )
             gen = _generation(
                 sel.model,

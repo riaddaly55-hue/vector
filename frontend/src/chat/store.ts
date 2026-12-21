@@ -47,6 +47,12 @@ export interface LiveRequest {
   provider?: string | null;
   model?: string | null;
   fallback?: boolean;
+  /** where the answering model runs, from `task.route`: true when the prompt leaves this device */
+  leavesDevice?: boolean;
+  /** the router's cost eligibility for that model (e.g. `owner_free_tier`) */
+  costStatus?: string | null;
+  /** sent marked "private / local only" (privacy confidential): never sent to a hosted model */
+  localOnly?: boolean;
   /** Set by `engine.intent`: the answer is an engine's result selected by rules, not a model's text. */
   engine?: string;
   understanding?: Understanding;
@@ -137,7 +143,7 @@ export interface ChatOptions {
 
 export type SendResult = { ok: true; requestId: string } | { ok: false; reason: "empty" | "busy" | "unavailable" };
 
-type Outbound = { type: "chat.send"; request_id: string; content: string; conversation_id?: string; project_id?: string };
+type Outbound = { type: "chat.send"; request_id: string; content: string; conversation_id?: string; project_id?: string; privacy?: "confidential" };
 
 const defaultUrl = () => {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
@@ -366,6 +372,8 @@ export class ChatStore {
   private outbound(l: LiveRequest): Outbound {
     const msg: Outbound = { type: "chat.send", request_id: l.requestId, content: l.content };
     if (l.conversationId) msg.conversation_id = l.conversationId;
+    // marked private / local only: the Core never sends it (or its answer) to a hosted model
+    if (l.localOnly) msg.privacy = "confidential";
     return msg;
   }
 
@@ -383,7 +391,7 @@ export class ChatStore {
     return this.state.live.some((l) => !l.outcome && l.conversationId === conversationId);
   }
 
-  send(content: string): SendResult {
+  send(content: string, opts: { localOnly?: boolean } = {}): SendResult {
     const text = content.trim();
     if (!text) return { ok: false, reason: "empty" };
     const { connection, activeId } = this.state;
@@ -393,7 +401,7 @@ export class ChatStore {
     // One request at a time per conversation: a second Enter or click cannot submit twice.
     if (this.busy(activeId)) return { ok: false, reason: "busy" };
     const requestId = this.newRequestId();
-    const live: LiveRequest = { requestId, conversationId: activeId, content: text, phase: "waiting", phases: ["waiting"], text: "" };
+    const live: LiveRequest = { requestId, conversationId: activeId, content: text, phase: "waiting", phases: ["waiting"], text: "", ...(opts.localOnly ? { localOnly: true } : {}) };
     this.set({ live: [...this.state.live, live], alert: null });
     const msg = this.outbound(live);
     if (!activeId && this.state.draftProjectId) msg.project_id = this.state.draftProjectId;
@@ -449,6 +457,17 @@ export class ChatStore {
     if (!id || this.state.activeId !== id) return;
     if (this.state.conversations.some((c) => c.id === id)) await this.loadConversation(id);
     else if (!this.state.loadError) this.setActive(null); // deleted meanwhile
+  }
+
+  /** Mark a project local only (or not): its conversations then never reach a hosted model. */
+  async setProjectLocalOnly(projectId: string, on: boolean): Promise<void> {
+    const p = this.state.projects.find((x) => x.id === projectId);
+    if (!p || p.version === undefined) return;
+    const metadata: Record<string, unknown> = { ...(p.metadata ?? {}) };
+    if (on) metadata.privacy = "confidential";
+    else delete metadata.privacy;
+    const updated = await api.patch<Project>(`/projects/${projectId}`, { expected_version: p.version, metadata });
+    this.set({ projects: this.state.projects.map((x) => (x.id === projectId ? updated : x)) });
   }
 
   async loadConversations(): Promise<void> {
@@ -542,7 +561,13 @@ export class ChatStore {
         this.patchLive(id, { engine: typeof ev.engine === "string" ? ev.engine : "engine" });
         return;
       case "task.route":
-        this.patchLive(id, { provider: ev.provider, model: ev.model, fallback: ev.fallback });
+        this.patchLive(id, {
+          provider: ev.provider,
+          model: ev.model,
+          fallback: ev.fallback,
+          leavesDevice: typeof ev.leaves_device === "boolean" ? ev.leaves_device : undefined,
+          costStatus: typeof ev.cost_status === "string" ? ev.cost_status : null,
+        });
         return;
       case "chat.delta":
         this.pendingText.set(id, (this.pendingText.get(id) ?? "") + (ev.text ?? ""));

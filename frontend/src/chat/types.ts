@@ -63,6 +63,10 @@ export interface ServerEvent {
   model?: string | null;
   decision_id?: string | null;
   fallback?: boolean;
+  /** `task.route`: the answering model runs off this device (a hosted provider) */
+  leaves_device?: boolean;
+  /** `task.route`: the router's cost eligibility (e.g. `owner_free_tier`) */
+  cost_status?: string | null;
   verification?: VerificationResult;
   error?: TaskError | null;
   code?: string;
@@ -130,4 +134,12 @@ export interface TaskRecord {
 export interface Project {
   id: string;
   name: string;
+  version?: number;
+  /** `privacy: "confidential"` marks the project local only: none of it ever leaves this device */
+  metadata?: Record<string, unknown>;
+}
+
+/** A project marked local only (its conversations never reach a hosted model). */
+export function projectLocalOnly(p: Project | undefined): boolean {
+  return p?.metadata?.privacy === "confidential";
 }

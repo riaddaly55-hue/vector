@@ -1,9 +1,11 @@
 name: CI
 
+# Actions minutes are limited (owner decision): CI runs on demand (Actions tab, "Run workflow")
+# and on pull requests into main only. Run the gates locally before every push (vector-gates).
 on:
-  push:
-    branches: [main, "claude/**", "feat/**", "fix/**"]
+  workflow_dispatch:
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read

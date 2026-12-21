@@ -166,6 +166,8 @@ class _Handle:
         self.record = record
         self.emit = emit
         self.parts: list[str] = []
+        # where the answering model runs (set per route attempt), shown on the reply
+        self.egress: dict[str, Any] = {}
 
     @property
     def state(self) -> TaskState:
@@ -479,7 +481,7 @@ class CoreEngine:
             await self._transition(h, TaskState.CONTEXT_LOADING)
             g = self.context.gather(user_msg, cmd.context)
             self._visual_context(h, g)
-            privacy = strictest(u.privacy, g.context_privacy)  # type: ignore[arg-type]
+            privacy = self._history_privacy(cmd, u, g)
             privacy = self._memory_privacy(h, cmd, u, g, privacy)
             raised = PRIVACY_ORDER[privacy] > PRIVACY_ORDER[u.privacy]
             if cmd.mode != "chat":
@@ -577,6 +579,30 @@ class CoreEngine:
             return self._outcome(h)
 
     # ---- memory -----------------------------------------------------------------------
+
+    def _history_privacy(self, cmd: ChatCommand, u: Understanding, g: Gathered) -> Privacy:
+        """The route privacy from the request and its conversation. An earlier turn more
+        private than this request (e.g. one marked confidential) raises the route only if
+        some model is eligible at that level (a local model); otherwise that turn and its
+        answer are withheld from the context, so it never leaves the device and the rest of
+        the conversation can still be answered. The request's own level and the project's
+        level are never lowered."""
+        full: Privacy = strictest(u.privacy, g.context_privacy)  # type: ignore[arg-type]
+        floor: Privacy = strictest(u.privacy, g.project_privacy)  # type: ignore[arg-type]
+        if PRIVACY_ORDER[full] <= PRIVACY_ORDER[floor]:
+            return full
+        probe = RouteRequest(
+            task=u.task,
+            complexity=u.complexity,
+            accuracy=u.constraints.accuracy,
+            privacy=full,
+            input_tokens=token_bound(g.objective.content),
+            max_output_tokens=cmd.max_output_tokens or self.config.max_output_tokens,
+        )
+        if self.router.evaluate(probe).selected is not None:
+            return full
+        self.context.withhold_history(g, floor)
+        return strictest(floor, g.context_privacy)  # type: ignore[arg-type]
 
     def _memory_privacy(
         self, h: _Handle, cmd: ChatCommand, u: Understanding, g: Gathered, privacy: Privacy
@@ -782,6 +808,7 @@ class CoreEngine:
 
     async def _on_attempt(self, h: _Handle, ev: RouteAttempt) -> None:
         self._save(h, routing_decision_id=ev.decision_id, provider=ev.provider, model=ev.model)
+        h.egress = {"leaves_device": not ev.local, "cost_status": ev.cost_eligibility or None}
         await self._event(
             h,
             {
@@ -802,6 +829,7 @@ class CoreEngine:
                 "model": ev.model,
                 "fallback": ev.fallback,
                 "reason": ev.reason,
+                **h.egress,
             },
         )
 
@@ -1697,6 +1725,38 @@ class CoreEngine:
         *,
         appendix: str | None = None,
     ) -> TaskOutcome:
+        cause = (
+            no_model_cause(rejected)
+            if rejected is not None
+            else self._decision_cause(decision_id)
+        )
+        if cause == "local_only":
+            en = (
+                "This message is private / local only (marked so by you, by its project, or "
+                "because it contains key material), so it is not sent to any hosted model, and "
+                "no local model is installed here. Nothing left this device.\n"
+                "To answer it, install a local model (models.local.yaml), or send it without "
+                "the local-only mark if it may go to the hosted model."
+            )
+            ar = (
+                "هذه الرسالة خاصة / محلية فقط (بتحديدك أو بتحديد مشروعها أو لأنها تحوي مفاتيح)، "
+                "لذلك لا تُرسَل إلى أي نموذج مستضاف، ولا يوجد نموذج محلي مثبت هنا. لم يغادر شيء "
+                "هذا الجهاز.\nللإجابة عنها: ثبّت نموذجًا محليًا (models.local.yaml)، أو أرسلها "
+                "دون علامة «محلي فقط» إن كان يجوز إرسالها إلى النموذج المستضاف."
+            )
+            return await self._notice(
+                h,
+                TaskState.BLOCKED,
+                "notice",
+                _msg(u, en, ar),
+                {
+                    "code": "local_only",
+                    "cause": "local_only",
+                    "message": reason,
+                    "decision_id": decision_id,
+                    "rejected": (rejected or [])[:20],
+                },
+            )
         en = (
             "No AI model is available for this request, so no answer was generated.\n"
             f"Reason: {reason}\n"
@@ -1716,9 +1776,7 @@ class CoreEngine:
             _msg(u, en, ar) + (f"\n\n{appendix}" if appendix else ""),
             {
                 "code": "no_eligible_model",
-                "cause": no_model_cause(rejected)
-                if rejected is not None
-                else self._decision_cause(decision_id),
+                "cause": cause,
                 "message": reason,
                 "decision_id": decision_id,
                 "rejected": (rejected or [])[:20],
@@ -2828,6 +2886,7 @@ class CoreEngine:
                 "provider": h.record.provider,
                 "model": h.record.model,
                 "generated_by": "model",
+                **h.egress,
             },
         )
         self._save(h, result_message_id=message.id)
