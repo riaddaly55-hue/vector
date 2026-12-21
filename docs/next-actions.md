@@ -5,31 +5,34 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
-## Last session (2026-12-20/21, SUPERVISOR DIRECTIVE #2 — missions with memory, agents and a visible plan)
+## Last session (2026-12-21, SUPERVISOR DIRECTIVE #2 — missions with memory, agents and a visible plan)
 
-| Commit | What | Live try e2e |
+All D2 steps are implemented and visible in the HUD (preview rows 11–17). Pushed through
+`842fdb5`+docs. CI was green on `91b8651`.
+
+| Commit | What | Evidence |
 |---|---|---|
-| `495dede`…`5ff5c7e` | D2.1 visible plan card; per-model 429 cool-down; path relocate | PASS 26/27 (missions 9/10) |
-| `69a4e99` (pushed) | D2.2/D2.3 pause for approval → **Approve & continue** / Deny / Resume; durable plan runs (migration 0024); "Plans from chat" | PASS 27/28 (missions 10/11; pause-resume failed once: planner guessed a device id) |
-| `a2cc28f` | D2.4 verified results → memory (`plan_result`); memory as labelled CONTEXT (never evidence); Forget in card and Missions workspace; device ids given to the planner | run failed: en-math answer omitted the roots (prompt fixed in `1ea0eec`), then daily quota |
-| `1ea0eec` | D2.5 team plans (agent per step, Guardian as that agent, Verification agent review); 20 s model cool-down + one draft retry; dedup memory access log | **pending**: both Gemini free-tier daily quotas exhausted (flash-lite 500/day, flash-preview 20/day; probe 23:40 UTC) |
+| `3f28d27`, `01f3910` | D2.1–D2.5 (visible plan, pause/resume, durable runs, memory as context, team plans); answer-coverage check | try e2e PASS 33/33 and 32/33 |
+| `619627f`, `75f5ace` | independent-review fixes: safety boundary (Core chat and Missions planner), empty-template / device-setting / rejection honesty, plan-memory supersede, needs-review label | reviewer: REJECT → REJECT → APPROVE WITH NOTES |
+| `91b8651` | device-setting check reads the filled answer | try e2e PASS 29/31 (2 × Gemini 503); full suite 1662 passed / 6 skipped; CI green |
+| `0389fb9`, `842fdb5` | review notes; unit "-" = dimensionless; text-written references read the tool output | unit tests; not yet in an acceptance run |
 
-`a2cc28f` and `1ea0eec` are committed locally and are **not pushed** until the try e2e passes
-(standing rule). Unit and HUD tests pass: backend partial suites 401 passed, 1 skipped; vitest
-230/230; mypy and lint-imports clean.
+Acceptance (31 held-out live missions): run 1 22/31, run 2 24/31 (1 wrong-verified, since fixed),
+run 3 21/31 (0 wrong-verified; 21 Gemini 503s). **Target ≥ 80 % not met.** Details:
+[core-model-planning](verification/core-model-planning.md#directive-2-acceptance-held-out-live-missions-2026-12-21).
 
 ## Exact next actions (in order)
 
 1. Directive #2 completion:
-   - after the Gemini quota reset (08:00 UTC): `run_try.sh HEAD`, then the try e2e with
-     `resume,memory,team`, then the full run. Push `a2cc28f`/`1ea0eec` only when it passes;
-   - live restart durability: create a paused run, restart with `keepdata`, then Approve &
-     continue;
-   - acceptance: ≥ 30 held-out live missions (≥ 8 multi-engine with ≥ 3 steps, ≥ 4
-     pause/resume, ≥ 4 must-refuse, ≥ 4 memory, ≥ 3 multi-agent), ≥ 80 %, 0 wrong answers
-     reported as verified. This needs about 2 model calls per mission, so it fits one day's
-     flash-lite quota only if nothing else runs that day;
-   - independent-reviewer subagent; vector-handoff report.
+   - acceptance run 4 on a day when Gemini is not overloaded, after the 08:00 UTC quota reset
+     (about 110 calls), with the same 31 missions; the dataset is kept outside the repository;
+   - step-count misses: the planner merges steps that the held-out missions expect to be
+     separate. Decide with the supervisor whether "≥ 3 steps" should stay a pass criterion when
+     the answer is correct and verified, or whether the prompt should ask for one step per stated
+     operation;
+   - live restart durability check (paused run → restart with `keepdata` → Approve & continue);
+     covered by unit tests only so far;
+   - red-team the safety boundary (security-auditor subagent or the owner).
 2. Breadth items still missing from the Integrated Preview:
    - runtime: hybrid/cloud mode switching (only the local profile is real);
    - voice: an end-to-end spoken loop verified with real audio through the Core;
@@ -50,13 +53,15 @@ not here. The mapping from the final vision to the catalog is in
 
 ## Owner decisions pending
 
-1. Mission-scoped approval grants (documented as a future option only; not implemented, because it
+1. Whether the Research agent may run the R2 scholarly search without asking each time (today each
+   research step in a plan pauses for **Approve & continue**, because agents have autonomy L1).
+2. Mission-scoped approval grants (documented as a future option only; not implemented, because it
    raises agent autonomy).
-2. Whether to keep the Gemini free tier long term (key rotation: decided, keep the current key).
-3. Whether approved-but-unused approvals should keep surviving a restart (today they are reloaded and
+3. Whether to keep the Gemini free tier long term (key rotation: decided, keep the current key).
+4. Whether approved-but-unused approvals should keep surviving a restart (today they are reloaded and
    stay usable until their original deadline).
-4. Approval storage: keep in `audit.db` or move to `vector.db`.
-5. Whether agent-initiated CAD exports into the workspace should need approval (today they are
+5. Approval storage: keep in `audit.db` or move to `vector.db`.
+6. Whether agent-initiated CAD exports into the workspace should need approval (today they are
    create-only writes inside the workspace; flagged by the CAD package).
 
 ## Deferred by owner
