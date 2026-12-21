@@ -1232,3 +1232,19 @@ def test_an_answer_stating_the_value_does_not_verify_a_device_command_that_faile
     run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
     assert "20" in report.answer
     assert report.verified is False and report.status == "failed"
+
+
+def test_a_reference_written_as_text_in_an_expression_reads_the_tool_output() -> None:
+    """Live (D2 acceptance run 3): ``"x^2 = s1.result.descriptive.mean"`` failed to parse."""
+    outputs = {"s1": {"result": {"descriptive": {"mean": 25.0, "n": 4}}}}
+    args = {"equations": ["x^2 = s1.result.descriptive.mean"], "variables": ["x"]}
+    fixed, notes = TP.inline_bare_refs(args, outputs)
+    assert fixed["equations"] == ["x^2 = {{s1.result.descriptive.mean}}"] and len(notes) == 1
+    assert TP.resolve(fixed, outputs)["equations"] == ["x^2 = 25"]
+    # tokens that do not resolve, already-inline refs and $ref objects are left alone
+    same = {
+        "e": "s9.result.value + 1",
+        "f": "{{s1.result.descriptive.mean}}",
+        "g": {"$ref": "s1.x"},
+    }
+    assert TP.inline_bare_refs(same, outputs) == (same, [])

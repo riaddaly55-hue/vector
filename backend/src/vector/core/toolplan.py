@@ -795,6 +795,44 @@ def unwrap_args(arguments: Any, outputs: Mapping[str, Any]) -> tuple[Any, list[s
     return _map_refs(arguments, fn), notes
 
 
+_BARE_REF = re.compile(r"(?<![\w.{$])(s[0-9]{1,2}(?:\.[A-Za-z_]\w*|\[[0-9]+\])+)")
+
+
+def inline_bare_refs(arguments: Any, outputs: Mapping[str, Any]) -> tuple[Any, list[str]]:
+    """A reference written as plain text inside an expression (observed live:
+    ``"x^2 = s1.result.descriptive.mean"``) becomes the inline form ``{{s1....}}`` when it
+    resolves to a number in the real outputs, so :func:`resolve` reads the value from the tool
+    output (nothing is guessed; a token that does not resolve is left as it was)."""
+    notes: list[str] = []
+
+    def text(v: str) -> str:
+        def sub(m: re.Match[str]) -> str:
+            ref = m.group(1)
+            try:
+                found = lookup(outputs, ref)
+            except RefError:
+                return ref
+            if _num(found) is None and _num(_text(found)) is None:
+                return ref
+            notes.append(f"{ref} (written as text) → {{{{{ref}}}}}")
+            return "{{" + ref + "}}"
+
+        return _BARE_REF.sub(sub, v)
+
+    def walk(v: Any) -> Any:
+        if isinstance(v, dict):
+            if set(v) == {"$ref"}:
+                return v
+            return {k: walk(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        if isinstance(v, str) and _BARE_REF.search(v):
+            return text(v)
+        return v
+
+    return walk(arguments), notes
+
+
 def resolve(value: Any, outputs: Mapping[str, Any]) -> Any:
     """Replace every reference in an argument value by the referenced output."""
     if isinstance(value, dict):
@@ -1049,14 +1087,14 @@ def uncovered(plan: ToolPlan) -> list[CheckResult]:
         )
     if not plan.answer_template.strip() and not out and plan.steps:
         # lookups or device steps only: the answer must still say something to the owner
-        last = plan.steps[-1].id
+        final_id = plan.steps[-1].id
         out.append(
             CheckResult(
-                last,
+                final_id,
                 "answer",
                 "answer",
                 False,
-                f"answer states no result of {last} (the plan has no answer_template): write "
+                f"answer states no result of {final_id} (the plan has no answer_template): write "
                 "an answer that states what was found or done",
             )
         )

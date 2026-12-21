@@ -100,9 +100,17 @@ def registry() -> Any:
     return _UREG
 
 
+_DIMENSIONLESS = frozenset({"-", "–", "—", "1", "none", "unitless", "dimensionless", "بدون وحدة"})
+
+
 def normalise_unit(text: str) -> tuple[str, list[str]]:
     notes: list[str] = []
     out = text.strip()
+    if out.lower() in _DIMENSIONLESS:
+        # observed live: a planner wrote unit "-" for a plain number
+        return "dimensionless", [
+            f"{text!r} read as dimensionless"
+        ] if out != "dimensionless" else []
     for a, b in _SYMBOLS:
         if a in out:
             out = out.replace(a, b)

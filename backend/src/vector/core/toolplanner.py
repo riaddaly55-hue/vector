@@ -348,6 +348,13 @@ class ToolPlanner:
             if s.id in outputs:
                 i += 1
                 continue
+            inlined, notes = TP.inline_bare_refs(s.arguments, outputs)
+            if notes:
+                plan = _with_arguments(plan, s.id, inlined)
+                report.plan = plan.model_dump(mode="json")
+                report.path_fixes.extend(notes)
+                steps = list(plan.steps)
+                s = steps[i]
             try:
                 args = TP.resolve(s.arguments, outputs)
             except TP.RefError as exc:

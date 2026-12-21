@@ -523,3 +523,11 @@ def test_evaluate_takes_its_variables_from_values_unless_given() -> None:
     given = NumericalSpec(method="evaluate", expression="x", values={"x": 1}, variables=["x", "y"])
     assert given.variables == ["x", "y"]
     assert NumericalSpec(method="root", expression="x-1", x0=[0.0]).variables == ["x"]
+
+
+@pytest.mark.parametrize("text", ["-", "1", "dimensionless", "unitless"])
+def test_a_plain_number_unit_is_read_as_dimensionless(text: str) -> None:
+    """Live (D2 acceptance run 3): a planner wrote unit "-" for a plain number."""
+    from vector.scientific.ops.units import normalise_unit
+
+    assert normalise_unit(text)[0] == "dimensionless"
