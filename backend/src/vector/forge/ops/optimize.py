@@ -7,11 +7,13 @@ Andreassen et al., 2011). FEA sizing repeats the real gmsh + CalculiX analysis o
 
 Each result carries checks. ``verified`` is true only when every check passes:
 
-* truss: optimizer success, every constraint met at the optimum (stress, displacement, area
-  bounds), equilibrium of the final design, and the published optimum for a benchmark;
-* topology: the volume constraint, convergence, an optimality check of the converged design (a
-  finite-difference probe of the compliance sensitivity) and, for the tie bar, the closed-form
-  optimum C = F² L / (E h t);
+* truss: the KKT optimality conditions at the final design, every constraint met (stress,
+  displacement, area bounds), the support reactions balancing the loads, and the published
+  optimum for a benchmark;
+* topology: the volume constraint, convergence, a load path of solid material from every main
+  load to a support (with little strain energy in void or grey material), a finite-difference
+  check of the design gradient the update uses (through filter and projection) and, for the tie
+  bar, the closed-form optimum C = F² L / (E h t);
 * FEA sizing: the limit is met within tolerance by the final FEA run, the FEA run's own checks,
   and for the cantilever deflection limit the Timoshenko closed-form height.
 """
@@ -19,7 +21,9 @@ Each result carries checks. ``verified`` is true only when every check passes:
 from __future__ import annotations
 
 import base64
+import dataclasses
 import math
+import time
 from typing import Any
 
 from vector.forge.catalog import JobContext, Operation, OperationError
@@ -60,6 +64,7 @@ def _three_bar() -> tuple[TrussSpec, dict[str, Any]]:
     a1 = (1 + 1 / math.sqrt(3)) / 2
     a2 = math.sqrt(2 / 3) / 2
     ref = {
+        "name": "three-bar truss",
         "quantity": "minimum volume (2√2 A1 + A2) L",
         "expected": (2 * math.sqrt(2) * a1 + a2) * length,
         "expected_areas": [a1, a2, a1],
@@ -102,6 +107,7 @@ def _ten_bar() -> tuple[TrussSpec, dict[str, Any]]:
         }
     )
     ref = {
+        "name": "ten-bar truss (stress and displacement limits)",
         "quantity": "minimum weight (lb)",
         "expected": 5060.85,
         "expected_areas": [30.52, 0.1, 23.20, 15.22, 0.1, 0.551, 7.457, 21.04, 21.53, 0.1],
@@ -112,7 +118,9 @@ def _ten_bar() -> tuple[TrussSpec, dict[str, Any]]:
     return spec, ref
 
 
-def _truss_fem(spec: TrussSpec, areas: Any) -> tuple[Any, Any, list[tuple[Any, Any, Any]]]:
+def _truss_fem(
+    spec: TrussSpec, areas: Any, *, check_rank: bool = False
+) -> tuple[Any, Any, list[tuple[Any, Any, Any]]]:
     """Member lengths, direction cosines and, per load case, (displacements, stresses,
     reactions-residual)."""
     import numpy as np
@@ -134,7 +142,7 @@ def _truss_fem(spec: TrussSpec, areas: Any) -> tuple[Any, Any, list[tuple[Any, A
     fixed = sorted({2 * s.node + (0 if a == "x" else 1) for s in spec.supports for a in s.dofs})
     free = np.setdiff1d(np.arange(2 * n), fixed)
     kff = k[np.ix_(free, free)]
-    if np.linalg.matrix_rank(kff) < len(free):
+    if check_rank and np.linalg.matrix_rank(kff) < len(free):
         raise OperationError(
             "unstable", "the truss is a mechanism (not enough members or supports)"
         )
@@ -147,6 +155,10 @@ def _truss_fem(spec: TrussSpec, areas: Any) -> tuple[Any, Any, list[tuple[Any, A
         u = np.zeros(2 * n)
         u[free] = np.linalg.solve(kff, f[free])
         s = spec.youngs_modulus / lengths * np.einsum("ij,ij->i", t, u[dofs])
+        if not (np.all(np.isfinite(u)) and np.all(np.isfinite(s))):
+            raise OperationError(
+                "ill_conditioned", "the truss response is not finite (check units and bounds)"
+            )
         residual = k @ u - f  # nonzero only at supports (the reactions)
         out.append((u, s, residual))
     return lengths, cs, out
@@ -163,7 +175,8 @@ def _kkt_residual(f: Any, g: Any, x: Any, lo: float, hi: float) -> float:
     def grad(fun: Any) -> Any:
         cols = []
         for i in range(n):
-            h = 1e-6 * max(1.0, abs(x[i]))
+            # never step through zero: a non-positive area is not a truss
+            h = min(1e-6 * max(1.0, abs(x[i])), 0.5 * abs(x[i]))
             xp, xm = x.copy(), x.copy()
             xp[i] += h
             xm[i] -= h
@@ -196,6 +209,7 @@ def _truss(spec: TrussSpec) -> dict[str, Any]:
         spec = spec.model_copy(update={"displacement_limit": None})
         ref = {
             **ref,
+            "name": "ten-bar truss (stress limits only)",
             "expected": 1593.2,
             "expected_areas": [7.94, 0.1, 8.06, 3.94, 0.1, 0.1, 5.74, 5.57, 5.57, 0.1],
             "source": "ten-bar truss with stress limits only (Venkayya, 1971); published "
@@ -208,7 +222,8 @@ def _truss(spec: TrussSpec) -> dict[str, Any]:
         raise OperationError("invalid_spec", "groups must use every index from 0 upwards")
     sig_t = spec.allowable_stress
     sig_c = spec.allowable_compression or sig_t
-    lengths, _, _ = _truss_fem(spec, np.ones(m))
+    # a mechanism is refused once, with unit areas (the rank does not depend on the areas)
+    lengths, _, _ = _truss_fem(spec, np.ones(m), check_rank=True)
     nfix = {2 * s.node + (0 if a == "x" else 1) for s in spec.supports for a in s.dofs}
     free = np.asarray([d for d in range(2 * len(spec.nodes)) if d not in nfix])
 
@@ -246,7 +261,9 @@ def _truss(spec: TrussSpec) -> dict[str, Any]:
     feasible = [t for t in tries if float(cons(t.x).min()) >= -1e-6] or tries
     best = min(feasible, key=lambda t: weight(t.x))
     run = sl(best.x)
-    if weight(run.x) > weight(best.x) + 1e-9 * max(1.0, weight(best.x)):
+    if weight(run.x) > weight(best.x) + 1e-9 * max(1.0, weight(best.x)) or float(
+        cons(run.x).min()
+    ) < -1e-6 <= float(cons(best.x).min()):
         run = best
     a = areas(run.x)
     _, _, res = _truss_fem(spec, a)
@@ -268,14 +285,21 @@ def _truss(spec: TrussSpec) -> dict[str, Any]:
             + " limits as fractions; ≥ −1e-6)",
         ),
     ]
-    applied = [
-        float(math.hypot(sum(ld.fx for ld in c), sum(ld.fy for ld in c))) for c in spec.load_cases
-    ]
-    eq = max(
-        float(np.abs(r[free]).max()) / max(applied[i], 1e-12) for i, (_, _, r) in enumerate(res)
-    )
+    # equilibrium of the solved model: no out-of-balance force at a free node, and the support
+    # reactions cancel the applied loads in x and y (a consistency check of the linear solve
+    # and the support bookkeeping, not an independent analysis)
+    eq = 0.0
+    for case, (_, _, r) in zip(spec.load_cases, res, strict=True):
+        fx, fy = sum(ld.fx for ld in case), sum(ld.fy for ld in case)
+        rx, ry = float(r[0::2].sum()), float(r[1::2].sum())  # residual = reactions
+        scale = max(sum(abs(ld.fx) + abs(ld.fy) for ld in case), 1e-12)
+        eq = max(eq, math.hypot(rx + fx, ry + fy) / scale, float(np.abs(r[free]).max()) / scale)
     checks.append(
-        _check("equilibrium", eq < 1e-8, f"largest free-node force residual {eq:.2e} of the load")
+        _check(
+            "equilibrium",
+            eq < 1e-8,
+            f"free-node residual and support reactions vs applied loads: {eq:.2e} of the load",
+        )
     )
     reference = None
     w = weight(run.x)
@@ -293,7 +317,7 @@ def _truss(spec: TrussSpec) -> dict[str, Any]:
     stresses = [r[1].tolist() for r in res]
     return {
         "kind": "truss",
-        "benchmark": spec.benchmark if ref is None else (ref["source"].split(",")[0]),
+        "benchmark": ref["name"] if ref is not None else None,
         "objective": {"name": "weight", "value": w},
         "areas": a.tolist(),
         "members": [list(p) for p in spec.members],
@@ -342,7 +366,7 @@ def _ke(nu: float) -> Any:
     return np.array([[k[j] for j in row] for row in idx]) / (1 - nu**2)
 
 
-def _topology(spec: TopologySpec) -> dict[str, Any]:
+def _topology(spec: TopologySpec, budget_s: float = 1e9) -> dict[str, Any]:
     import numpy as np
     import scipy.sparse as sp
     import scipy.sparse.linalg as spl
@@ -375,9 +399,7 @@ def _topology(spec: TopologySpec) -> dict[str, Any]:
         # tie bar: clamped left edge, unit axial load spread over a band of height h = vf·H
         # on the right edge; the stiffest design is a straight bar of that height, with
         # compliance F² L / (E h t) (unit thickness)
-        h = round(vf * nely)
-        if h < 2:
-            raise OperationError("invalid_spec", "the tie bar needs volume_fraction × nely ≥ 2")
+        h = round(vf * nely)  # whole by validation (TopologySpec)
         y0 = (nely - h) // 2
         band = list(range(y0, y0 + h + 1))
         w = np.ones(len(band))
@@ -425,6 +447,8 @@ def _topology(spec: TopologySpec) -> dict[str, Any]:
         u[free] = spl.spsolve(kmat[free][:, free], f[free])
         ce = np.einsum("ij,jk,ik->i", u[edof], ke, u[edof])
         c = float(((emin + xp**penal * (e0 - emin)) * ce).sum())
+        if not math.isfinite(c):
+            raise OperationError("ill_conditioned", "the compliance is not finite")
         return c, ce, u
 
     x = np.full(nelx * nely, vf)
@@ -433,7 +457,12 @@ def _topology(spec: TopologySpec) -> dict[str, Any]:
     history: list[float] = []
     loop, change, it = 0, 1.0, 0
     converged = False
+    stopped = ""
+    start = time.monotonic()
     for step in range(1, spec.max_iterations + 1):
+        if time.monotonic() - start > budget_s:
+            stopped = f"stopped by the time budget ({budget_s:.0f} s)"
+            break
         it = step
         c, ce, _ = solve(xp)
         history.append(c)
@@ -443,7 +472,11 @@ def _topology(spec: TopologySpec) -> dict[str, Any]:
         dv = hmat @ (dp / hs)
         lo, hi = 0.0, 1e9
         move = 0.2 if beta < 8 else 0.05  # smaller steps once the projection is sharp
-        while (hi - lo) / (lo + hi) > 1e-3:
+        # bisection on the volume multiplier; bounded, so an unreachable volume cannot loop
+        # down to hi = 0 (it shows as a failed volume check instead)
+        for _ in range(200):
+            if hi - lo <= 1e-3 * (lo + hi) or hi < 1e-30:
+                break
             lm = 0.5 * (lo + hi)
             xn = np.clip(
                 x * np.sqrt(np.maximum(-dc, 0) / dv / lm),
@@ -462,12 +495,10 @@ def _topology(spec: TopologySpec) -> dict[str, Any]:
         if spec.projection and beta < 32 and (loop >= 50 or change < 0.01):
             beta *= 2
             loop = 0
+            xp, _ = project(xt)  # the next solve uses the new projection
             continue
-        settled = (
-            len(history) > 20
-            and abs(history[-1] - history[-11]) <= 1e-3 * abs(history[-1])
-            and loop >= 10
-        )
+        tail = history[-10:]
+        settled = loop >= 10 and (max(tail) - min(tail)) <= 1e-3 * abs(tail[-1])
         if (change < 0.01 or settled) and (not spec.projection or beta >= 32):
             converged = True
             break
@@ -490,27 +521,65 @@ def _topology(spec: TopologySpec) -> dict[str, Any]:
             + ")",
         ),
     ]
-    # finite-difference probe of the analytic sensitivity at the final design (unfiltered,
-    # on physical densities): the update is only as good as this gradient
+    if stopped:
+        checks[1] = _check("convergence", False, f"{stopped} after {it} iterations")
+    # load path: every main load reaches a support through solid elements (ρ > 0.5), and void
+    # or grey material carries little of the strain energy. Volume, convergence and gradient
+    # checks cannot see a design that has lost its load path
+    from scipy.sparse.csgraph import connected_components
+
+    solid = xp > 0.5
+    en = edof[solid][:, [0, 2, 4, 6]] // 2
+    nn = (nelx + 1) * (nely + 1)
+    pairs = np.concatenate([en[:, [0, 1]], en[:, [1, 2]], en[:, [2, 3]], en[:, [3, 0]]])
+    graph = sp.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(nn, nn))
+    _, label = connected_components(graph, directed=False)
+    fnode = np.abs(f).reshape(-1, 2).max(axis=1)
+    loaded = np.where(fnode >= 0.5 * fnode.max())[0]
+    held = {int(label[d // 2]) for d in fixed.tolist()}
+    reach = all(int(label[n]) in held and solid.any() for n in loaded)
+    energy = (emin + xp**penal * (e0 - emin)) * ce
+    weak = float(energy[xp < 0.5].sum() / max(energy.sum(), 1e-300))
+    checks.append(
+        _check(
+            "load_path",
+            reach and weak < 0.05,
+            f"main loads {'reach' if reach else 'do NOT reach'} a support through solid "
+            f"elements (ρ > 0.5); strain energy in elements with ρ < 0.5: {100 * weak:.2f} % "
+            "(< 5 %)",
+        )
+    )
+    # gradient check: the update uses dC/dx through the density filter and the projection;
+    # compare it with central differences in x at elements with a large gradient. A converged
+    # design at β = 32 is black and white, so its gradients sit below finite-difference
+    # resolution; the same chain-rule code is therefore checked at β = 2 on the final design
+    beta = min(beta, 2.0)
+    xpc, dp = project(xt)
+    _, cec, _ = solve(xpc)
+    dcp = -penal * (e0 - emin) * xpc ** (penal - 1) * cec
+    dcx = hmat @ (dcp * dp / hs)
+    big = np.where(np.abs(dcx) >= 0.1 * np.abs(dcx).max())[0]
     rng = np.random.default_rng(0)
-    mid = np.where((xp > 0.2) & (xp < 0.8))[0]
-    probe = rng.choice(mid if len(mid) >= 3 else np.where(xp > 0.5)[0], 3)
+    probe = rng.choice(big, size=min(3, len(big)), replace=False)
     worst = 0.0
     for e in probe.tolist():
-        up, dn = min(1e-4, 1.0 - xp[e]), min(1e-4, xp[e])  # stay inside [0, 1]
-        if up + dn <= 0:
-            continue
-        xp2, xp3 = xp.copy(), xp.copy()
-        xp2[e] += up
-        xp3[e] -= dn
-        fd = (solve(xp2)[0] - solve(xp3)[0]) / (up + dn)  # central where both sides fit
-        an = -penal * (e0 - emin) * xp[e] ** (penal - 1) * ce[e]
-        worst = max(worst, abs(fd - an) / max(abs(an), 1e-12))
+        dx = 1e-4
+        vals = []
+        for sgn in (1.0, -1.0):
+            x2 = x.copy()
+            x2[e] += sgn * dx
+            xp2, _ = project((hmat @ x2) / hs)
+            vals.append(solve(xp2)[0])
+        fd = (vals[0] - vals[1]) / (2 * dx)
+        worst = max(worst, abs(fd - dcx[e]) / max(abs(dcx[e]), 1e-300))
     checks.append(
         _check(
             "sensitivity",
-            worst < 1e-3,
-            f"analytic vs finite-difference ∂C/∂ρ at 3 elements: largest relative gap {worst:.2e}",
+            worst < 1e-2,
+            "design gradient dC/dx (through filter"
+            + (" and projection, at β = 2" if spec.projection else "")
+            + f") vs central differences at {len(probe)} elements with large gradients: "
+            f"largest relative gap {worst:.2e} (< 1e-2)",
         )
     )
     reference = None
@@ -562,8 +631,19 @@ def _sizing(spec: SizingSpec, ctx: JobContext) -> dict[str, Any]:
 
     base = CantileverParams.model_validate(spec.params).model_dump()
     runs: list[dict[str, Any]] = []
+    # every FEA run shares one time budget (the solver allowance of the job), so the sizing
+    # fails with a clear message instead of being killed at the job's wall-clock limit
+    start, budget = time.monotonic(), ctx.solver_timeout_s
 
     def evaluate(v: float) -> float:
+        left = budget - (time.monotonic() - start)
+        if left < 2.0:
+            raise OperationError(
+                "time_budget",
+                f"the FEA runs used the {budget:g} s budget after {len(runs)} runs; "
+                "widen the tolerance or narrow the bounds",
+                runs=runs,
+            )
         params = {**base, spec.variable: v}
         fspec: dict[str, Any] = {
             "template": spec.template,
@@ -572,7 +652,7 @@ def _sizing(spec: SizingSpec, ctx: JobContext) -> dict[str, Any]:
         }
         if spec.material:
             fspec["material"] = spec.material
-        res = fea.op_solve({"fea": fspec}, ctx)
+        res = fea.op_solve({"fea": fspec}, dataclasses.replace(ctx, solver_timeout_s=left))
         q = float(res[spec.quantity])
         runs.append(
             {
@@ -595,23 +675,36 @@ def _sizing(spec: SizingSpec, ctx: JobContext) -> dict[str, Any]:
             f"{q_lo:.4g} (at {lo:g} mm); widen the bounds",
             runs=runs,
         )
-    # safeguarded secant in log-log space (q ∝ v^-n for a beam), then bisection fallback
-    best = hi
+    # Illinois (modified regula falsi) in log-log space, q ∝ v^-n for a beam: the bracket
+    # always holds the limit, and an end kept twice has its weight halved so it cannot stall
+    ln_l = math.log(spec.limit)
+    fa, fb = math.log(q_lo) - ln_l, math.log(q_hi) - ln_l  # fa ≥ 0 ≥ fb
+    kept = ""
+    tol = spec.tolerance_pct / 100
     for _ in range(spec.max_runs - 2):
-        slope = (math.log(q_hi) - math.log(q_lo)) / (math.log(hi) - math.log(lo))
-        v = math.exp(math.log(lo) + (math.log(spec.limit) - math.log(q_lo)) / slope)
+        if fa - fb <= 0:
+            break
+        v = math.exp((math.log(lo) * fb - math.log(hi) * fa) / (fb - fa))
         if not (lo < v < hi):
             v = math.sqrt(lo * hi)
         q = evaluate(v)
+        fv = math.log(q) - ln_l
         if q <= spec.limit:
-            hi, q_hi, best = v, q, v
+            hi, fb = v, fv
+            if kept == "hi":
+                fa /= 2
+            kept = "hi"
         else:
-            lo, q_lo = v, q
-        if abs(q - spec.limit) / spec.limit * 100 <= spec.tolerance_pct and q <= spec.limit * (
-            1 + spec.tolerance_pct / 100
-        ):
-            best = v
+            lo, fa = v, fv
+            if kept == "lo":
+                fb /= 2
+            kept = "lo"
+        if abs(q - spec.limit) <= tol * spec.limit:
             break
+    # the answer is the smallest size whose run meets the limit, or exceeds it by no more than
+    # the tolerance (labelled, since that design is not conservative)
+    ok = [r for r in runs if r[spec.quantity] <= spec.limit * (1 + tol)]
+    best = min(r[spec.variable] for r in ok)
     # the job keeps no deck: the files of the last FEA run need not be the chosen design's
     ctx.outputs[:] = [o for o in ctx.outputs if o not in ("fea.inp", "fea.frd")]
     final = next(r for r in reversed(runs) if r[spec.variable] == best)
@@ -625,6 +718,7 @@ def _sizing(spec: SizingSpec, ctx: JobContext) -> dict[str, Any]:
         ),
         _check("fea_checks", final["verified"], "the final FEA run passed its own checks"),
     ]
+    conservative = final[spec.quantity] <= spec.limit
     reference = None
     if spec.quantity == "max_displacement_mm" and spec.variable == "height":
         mat = final["material"]
@@ -637,7 +731,12 @@ def _sizing(spec: SizingSpec, ctx: JobContext) -> dict[str, Any]:
 
         from scipy.optimize import brentq
 
-        h_ref = float(brentq(lambda h: tip(h) - spec.limit, 1e-3, 1e4))
+        try:
+            h_ref = float(brentq(lambda h: tip(h) - spec.limit, 1e-3, 1e4))
+        except ValueError as exc:
+            raise OperationError(
+                "invalid_spec", "the deflection limit is outside the closed form's range"
+            ) from exc
         diff = 100 * (best - h_ref) / h_ref
         reference = {
             "quantity": "section height meeting the tip-deflection limit (mm)",
@@ -662,11 +761,18 @@ def _sizing(spec: SizingSpec, ctx: JobContext) -> dict[str, Any]:
         "quantity": spec.quantity,
         "limit": spec.limit,
         "objective": {"name": f"smallest {spec.variable} (mm)", "value": best},
+        "conservative": conservative,
+        "tolerance_pct": spec.tolerance_pct,
+        "note": "meets the limit"
+        if conservative
+        else f"exceeds the limit by {gap:.2f} % (within the {spec.tolerance_pct:g} % tolerance; "
+        "not conservative)",
         "runs": [{k: v for k, v in r.items() if k != "material"} for r in runs],
         "reference": reference,
         "checks": checks,
         "verified": all(c["status"] == "passed" for c in checks),
-        "method": "safeguarded secant iterations in log space on 3D FEA runs (gmsh tet10 + "
+        "method": "Illinois (modified regula falsi) iterations in log space on 3D FEA runs "
+        "(gmsh tet10 + "
         "CalculiX); the limit is assumed monotonic in the variable",
     }
 
@@ -683,7 +789,8 @@ def op_optimize(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         return _truss(spec.truss)
     if spec.kind == "topology":
         assert spec.topology is not None
-        return _topology(spec.topology)
+        # stop with an honest "not converged" before the worker's wall-clock kill
+        return _topology(spec.topology, budget_s=0.8 * ctx.solver_timeout_s)
     assert spec.sizing is not None
     return _sizing(spec.sizing, ctx)
 

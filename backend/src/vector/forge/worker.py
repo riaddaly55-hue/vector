@@ -285,7 +285,16 @@ def main() -> None:
                 response["_job_echo"] = request["job"][:40]
         except ValueError:
             response = _error("invalid_request", "request is not valid JSON")
-    sys.stdout.write(json.dumps(response, ensure_ascii=False, allow_nan=False, default=str))
+    try:
+        out = json.dumps(response, ensure_ascii=False, allow_nan=False, default=str)
+    except ValueError:
+        # a result with NaN or infinity is not a result: say so instead of crashing
+        echo = response.get("_job_echo")
+        response = _error("non_finite_result", "the result contains NaN or infinite values")
+        if echo:
+            response["_job_echo"] = echo
+        out = json.dumps(response, ensure_ascii=False)
+    sys.stdout.write(out)
     sys.stdout.flush()
 
 

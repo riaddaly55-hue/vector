@@ -146,9 +146,11 @@ def test_mbb_topology_converges_to_a_black_and_white_design(runner: ForgeRunner)
     assert res["verified"], failed(res)
     assert res["volume_fraction"] == pytest.approx(0.5, abs=0.005)
     assert res["grey_fraction"] < 0.05
-    # top88 (Andreassen et al. 2011) reports c ≈ 216.8 for this case without projection;
-    # the projected black-and-white design is stiffer per unit of solid material
-    assert 180 < res["objective"]["value"] < 220
+    # a regression band around this implementation's value (189.5, with projection), not a
+    # published number: the published top88 figures use other filters and no projection
+    assert res["objective"]["value"] == pytest.approx(189.5, rel=0.03)
+    names = {c["name"] for c in res["checks"]}
+    assert {"volume", "convergence", "load_path", "sensitivity"} <= names
     assert res["history"][-1] < res["history"][0]
 
 
@@ -183,3 +185,60 @@ def test_opt_spec_validation() -> None:
         OptSpec.model_validate({"kind": "fea_sizing", "sizing": {"lower": 50, "upper": 10}})
     with pytest.raises(ValidationError):
         OptSpec.model_validate({"kind": "fea_sizing", "sizing": {"params": {"height": 10}}})
+
+
+@scipy_only
+def test_extreme_inputs_are_refused_or_fail_cleanly(runner: ForgeRunner) -> None:
+    with pytest.raises(ValidationError):
+        OptSpec.model_validate({"kind": "truss", "truss": {"benchmark": None, "area_min": 1e-300}})
+    base = {
+        "nodes": [(0, 0), (0, -1000), (1000, 0)],
+        "members": [(0, 2), (1, 2)],
+        "supports": [{"node": 0}, {"node": 1}],
+        "load_cases": [[{"node": 2, "fy": -1e6}]],
+        "allowable_stress": 1e9,
+        "area_min": 1e-9,
+        "area_max": 1e-2,
+    }
+    with pytest.raises(ValidationError):  # an area range wider than 1e8
+        OptSpec.model_validate({"kind": "truss", "truss": {**base, "area_max": 1e3}})
+    out = asyncio.run(
+        runner.run(
+            "opt.solve",
+            {"opt": {"kind": "truss", "truss": {**base, "youngs_modulus": 1e-9}}},
+        )
+    )
+    # whatever the numbers do, the job ends with a labelled answer, never a worker crash
+    assert out["ok"] or out["error"]["code"] in ("ill_conditioned", "non_finite_result"), out
+
+
+@scipy_only
+def test_chat_tie_bar_arguments_are_verified(runner: ForgeRunner) -> None:
+    from vector.core.engines import read_intent
+
+    got = read_intent("topology optimization of a tie bar")
+    assert got is not None
+    res = solve(runner, got.arguments)
+    assert res["verified"], failed(res)
+    with pytest.raises(ValidationError):  # 20 x 0.5 = 10 is whole; 25 x 0.3 = 7.5 is not
+        OptSpec.model_validate(
+            {
+                "kind": "topology",
+                "topology": {"problem": "tie_bar", "nely": 25, "volume_fraction": 0.3},
+            }
+        )
+
+
+@scipy_only
+@pytest.mark.parametrize(("problem", "vf"), [("cantilever", 0.15), ("mbb", 0.05)])
+def test_a_design_without_a_load_path_is_not_verified(
+    runner: ForgeRunner, problem: str, vf: float
+) -> None:
+    # too little material for the 60 x 20 grid: the optimizer must not crash, and the result
+    # must fail its load-path check rather than come back verified
+    res = solve(
+        runner, {"kind": "topology", "topology": {"problem": problem, "volume_fraction": vf}}
+    )
+    assert not res["verified"]
+    path = next(c for c in res["checks"] if c["name"] == "load_path")
+    assert path["status"] == "failed", path

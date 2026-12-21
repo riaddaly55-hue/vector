@@ -217,7 +217,7 @@ def test_core_recognises_generic_optimization_benchmarks_only() -> None:
         },
         "topology optimization of a tie bar": {
             "kind": "topology",
-            "topology": {"problem": "tie_bar"},
+            "topology": {"problem": "tie_bar", "nelx": 60, "nely": 30, "volume_fraction": 0.3},
         },
         "Size the cantilever height for a deflection limit": {"kind": "fea_sizing"},
         "حسّن جمالون بثلاثة قضبان لأقل وزن": {"kind": "truss", "truss": {"benchmark": "three_bar"}},
@@ -236,6 +236,15 @@ def test_core_recognises_generic_optimization_benchmarks_only() -> None:
         "optimize my aluminium bracket",
         "optimize the exoskeleton frame",  # no project presets
         "what size is the truss",
+        # security audit: questions about the method are for the model, not a run
+        "what is topology optimization of a beam?",
+        "how does topology optimization of a cantilever work?",
+        "tell me about the ten-bar truss sizing",
+        "حسن جمالون بثلاثة قضبان",
+        # independent review: more questions, and "topology" without an optimization word
+        "What is topology optimization of an MBB beam?",
+        "what size is the ten-bar truss?",
+        "topology of a tie rod joint",  # حسن without the shadda is "good" / a name
     ):
         assert read_intent(text) is None, text
     # an FEA request is still an FEA request
@@ -260,9 +269,13 @@ def test_optimize_route_runs_the_three_bar_truss(client: Any, auth: dict[str, st
     topo = client.post(
         "/api/v1/forge/optimize",
         headers=auth,
-        json={"kind": "topology", "topology": {"problem": "tie_bar", "nelx": 30, "nely": 15}},
+        json={
+            "kind": "topology",
+            "topology": {"problem": "tie_bar", "nelx": 30, "nely": 15, "volume_fraction": 0.4},
+        },
     ).json()["output"]
-    assert "density" not in topo["data"]  # the image is served to the HUD, not to the model
+    # the image and the iteration history are served to the HUD, not to the model
+    assert "density" not in topo["data"] and "history" not in topo["data"]
     assert any(a["name"] == "result.json" for a in topo["artifacts"])
     bad = client.post(
         "/api/v1/forge/optimize", headers=auth, json={"kind": "topology", "topology": {"nelx": 3}}

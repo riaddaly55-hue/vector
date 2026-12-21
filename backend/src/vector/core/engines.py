@@ -370,7 +370,7 @@ def _fea(text: str) -> EngineIntent | None:
 # optimization and a benchmark; own numbers or materials go to the planner.
 _OPT_ASK = re.compile(
     r"\b(?:optimi[sz](?:e|ed|ation|ing)|minimum[- ]weight|lightest|minimi[sz]e\s+(?:the\s+)?"
-    r"(?:weight|mass|compliance)|size|sizing|topology)\b|تحسين|حسّن|حسن\s|أمثلة|أخف\s+وزن|"
+    r"(?:weight|mass|compliance)|size|sizing|topology)\b|تحسين|حسّن|حسِّن|أمثلة|أخف\s+وزن|"
     r"أقل\s+وزن|تحجيم|طوبولوجي",
     re.I,
 )
@@ -378,7 +378,12 @@ _OPT_THREE_BAR = re.compile(
     r"\b(?:three|3)[- ]bar\s+truss\b|جمالون\s+(?:ب)?ثلاث(?:ة)?\s+قضبان", re.I
 )
 _OPT_TEN_BAR = re.compile(r"\b(?:ten|10)[- ]bar\s+truss\b|جمالون\s+(?:ب)?عشر(?:ة)?\s+قضبان", re.I)
-_OPT_TOPOLOGY = re.compile(r"\btopolog(?:y|ical)\b|طوبولوجي", re.I)
+# "topology" alone is too common ("topology of a joint"): an optimization word must follow
+_OPT_TOPOLOGY = re.compile(
+    r"\btopolog(?:y|ical)\s+optimi[sz]\w*|\btopology\s+design\b|"
+    r"تحسين\s+(?:ال)?طوبولوجي|(?:ال)?تصميم\s+(?:ال)?طوبولوجي",
+    re.I,
+)
 _OPT_MBB = re.compile(r"\bmbb\b|messerschmitt", re.I)
 _OPT_TIE = re.compile(r"\btie[- ]?bar\b|\btie\s+rod\b|قضيب\s+شد", re.I)
 _OPT_SIZE_FOR = re.compile(
@@ -388,10 +393,19 @@ _OPT_SIZE_FOR = re.compile(
 )
 
 
+# a question about the method is for the model, not a run
+_OPT_EXPLAIN = re.compile(
+    r"\b(?:how\s+(?:does|do|is|are)|tell\s+me\s+about|why|what\s+size)\b|"
+    r"\bwhat\s+(?:is|are)\s+(?:an?\s+|the\s+)?(?:topology|structural|truss|ten|three|10|3)\b|"
+    r"كيف\s+(?:يعمل|تعمل)|ما\s+(?:هو|هي)\s+(?:ال)?تحسين|أخبرني\s+عن",
+    re.I,
+)
+
+
 def _optimize(text: str) -> EngineIntent | None:
     """ "optimize the three-bar truss" → truss sizing benchmark; "topology optimization of a
     cantilever" → SIMP; "size the cantilever height for a deflection limit" → FEA sizing."""
-    if _FEA_EXPLAIN.search(text) or not _OPT_ASK.search(text):
+    if _FEA_EXPLAIN.search(text) or _OPT_EXPLAIN.search(text) or not _OPT_ASK.search(text):
         return None
     bench = _OPT_THREE_BAR.sub(" ", _OPT_TEN_BAR.sub(" ", text))
     if re.search(r"\d|[٠-٩]", bench) or _FEA_MATERIAL_WORD.search(text):
@@ -434,9 +448,13 @@ def _optimize(text: str) -> EngineIntent | None:
             "cantilever": ("a cantilever", "عارضة كابولية"),
             "tie_bar": ("a tie bar", "قضيب شد"),
         }[problem]
+        # the tie bar runs at the size its closed-form check is verified for
+        topo: dict[str, Any] = {"problem": problem}
+        if problem == "tie_bar":
+            topo.update({"nelx": 60, "nely": 30, "volume_fraction": 0.3})
         return EngineIntent(
             tool,
-            {"kind": "topology", "topology": {"problem": problem}},
+            {"kind": "topology", "topology": topo},
             engine,
             {
                 "en": f"Running a 2D topology optimization of {names[0]} (SIMP)",

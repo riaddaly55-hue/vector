@@ -7,23 +7,27 @@ not here. The mapping from the final vision to the catalog is in
 
 ## Checkpoint (2026-12-21, SUPERVISOR DIRECTIVE #4 — engineering capabilities)
 
-Plan and status: [`directive-4.md`](directive-4.md). Pushed through `18b585f`.
+Plan and status: [`directive-4.md`](directive-4.md). Pushed through the cap 3 review-fix commit (see `git log`).
 
-- Caps 1 (CAD) + 7 (materials): built, in the HUD and chat, reviewed (reviewer pass with fixes,
-  auditor LOW-MEDIUM), fixes pushed in `b13b799`. Report still to write.
-- Cap 2 (FEA, gmsh + CalculiX): done and in the HUD/chat/planner/REST (`27f5cb0`..`18b585f`);
-  benchmarks cantilever −0.78 %, plate Kt +0.79 %, modal −0.26 %, Lamé, NAFEMS LE1 −0.05 %
-  ([verification](verification/d4-fea.md)). Full suite 1842 passed / 11 skipped; vitest 289.
-  Live try check passed for all four Preview buttons and chat (EN cantilever, AR modal, LE1).
-  Independent-reviewer and security-auditor passes running at this checkpoint; then fixes and
-  the caps 1/7 + 2 report.
-- Tool definitions are versioned (`forge.cad_*` 0.2.0, `forge.fea` 0.2.0,
+- Caps 1 (CAD) + 7 (materials): built, in the HUD and chat, reviewed, fixes in `b13b799`.
+- Cap 2 (FEA, gmsh + CalculiX): done, reviewed (approve with fixes); fixes in `425f4a6`
+  (load_path check, curved tet10 volume, pre-mesh node estimate, solver memory reservation,
+  LE1 recogniser). Full suite after fixes 1847 passed / 11 skipped; vitest 289.
+- Cap 3 (structural optimization, `forge.optimize`): truss sizing (three-bar 0.000 %, ten-bar
+  5060.85 / 1593.2 lb as published), SIMP topology (tie bar −0.2 % vs bar theory), FEA sizing
+  (cantilever height −0.15 % vs Timoshenko) — [verification](verification/d4-opt.md); chat,
+  planner, REST, HUD view and Preview card live-checked. Security audit LOW and independent
+  review (REJECT, 5 blockers) both done; all blockers and findings fixed (load-path check,
+  gradient check through filter/projection, bounded OC bisection, tie-bar validation and chat
+  spec, Illinois sizing, time budgets, non-finite handling, recogniser guards). Full suite after
+  fixes 1861 passed / 11 skipped; vitest 292. Next: one report for caps 1/7 + 2 + 3, then cap 5.
+- Tool definitions are versioned (`forge.cad_*` 0.2.0, `forge.fea` 0.3.0, `forge.optimize` 0.1.0,
   `earth.earthquakes` 0.2.0); `tests/test_tool_digests.py` fails when a definition changes
   without a version bump (refresh: `UPDATE_TOOL_DIGESTS=1 uv run pytest tests/test_tool_digests.py`).
 - Earth twin: round 1 merged in `5754ea9` (fixes `1cebf24`); round 2 (Gutenberg–Richter
   b-value tool `earth.gutenberg_richter`, monthly completeness, matched-day anomaly) merged;
-  reviews running. USGS and Open-Meteo hosts still blocked by this environment's proxy.
-- Order after FEA: 3 optimization → 5 body → 6 multibody → 10 control → 8 electronics →
+  reviewed, fixes in `425f4a6`. USGS and Open-Meteo hosts still blocked by this environment's proxy.
+- Order after optimization: 5 body → 6 multibody → 10 control → 8 electronics →
   11 thermal → 12 safety → 9 sensors → 13 HUD sim → 4 manufacturing → 14 polymer →
   17 experiments → 15 long projects → 16 deep research → robot-arm integration test.
 

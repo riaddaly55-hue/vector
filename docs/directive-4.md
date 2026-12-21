@@ -85,7 +85,7 @@ polymer/rheology/adhesion materials → experiments → long projects → deep r
 | 7 | Materials database | done; reviewed, fixes applied: tool forge.materials (R0), API, chat recogniser, Preview panel (d7c7dea) |
 | 1 | Parametric CAD + assemblies | done; reviewed, blockers fixed: tools forge.cad_part/cad_assembly (R0), save_artifact (R1), 3D viewer with joint sliders in chat and Preview, verified live in try mode (d7c7dea); STEP import tool still to expose |
 | 2 | 3D FEA | done; tool forge.fea (R0), chat recogniser + planner, REST, HUD stress viewer; cantilever, plate-with-hole Kt, modal, Lamé and NAFEMS LE1 (−0.05 %) verified (docs/verification/d4-fea.md); reviewed (approve with fixes, fixes in 425f4a6) |
-| 3 | Structural optimization | done; tool forge.optimize (R0), chat recogniser + planner, REST, HUD view; three-bar (0.000 %), ten-bar with/without displacement limits (5060.85 / 1593.2 lb, published), tie-bar topology (−0.2 % vs bar theory), FEA cantilever sizing (−0.15 % vs Timoshenko) (docs/verification/d4-opt.md); reviews pending |
+| 3 | Structural optimization | done; tool forge.optimize (R0), chat recogniser + planner, REST, HUD view; three-bar (0.000 %), ten-bar with/without displacement limits (5060.85 / 1593.2 lb, published), tie-bar topology (−0.2 % vs bar theory, chat and Preview at 60 × 30 vf 0.3), load-path check against degenerate designs, FEA cantilever sizing (−0.15 % vs Timoshenko) (docs/verification/d4-opt.md); security audit LOW and independent review (REJECT, 5 blockers) done, all fixed |
 | 5 | Human body model (general) | planned |
 | 6 | Multibody motion | planned |
 | 10 | Control systems | planned |

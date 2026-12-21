@@ -20,13 +20,15 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-MAX_NODES = 60
-MAX_MEMBERS = 150
+# kept small: SLSQP differentiates the constraints by finite differences (one FEM solve per
+# variable), which must fit the worker's time limit
+MAX_NODES = 30
+MAX_MEMBERS = 40
 MAX_CASES = 4
 MAX_ELEMENTS = 12_000
 
 Num = Annotated[float, Field(ge=-1e6, le=1e6, allow_inf_nan=False)]
-Pos = Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
+Pos = Annotated[float, Field(ge=1e-9, le=1e9, allow_inf_nan=False)]
 
 
 class _M(BaseModel):
@@ -82,6 +84,8 @@ class TrussSpec(_M):
             raise ValueError("every load case needs at least one load")
         if self.area_min >= self.area_max:
             raise ValueError("area_min must be below area_max")
+        if self.area_max / self.area_min > 1e8:
+            raise ValueError("area_max / area_min may be at most 1e8")
         if self.groups is not None and len(self.groups) != len(self.members):
             raise ValueError("groups needs one variable index per member")
         return self
@@ -101,6 +105,14 @@ class TopologySpec(_M):
     def _size(self) -> TopologySpec:
         if self.nelx * self.nely > MAX_ELEMENTS:
             raise ValueError(f"at most {MAX_ELEMENTS} elements (nelx x nely)")
+        if self.problem == "tie_bar":
+            # the closed form needs a bar of whole elements that exactly uses the volume
+            h = self.volume_fraction * self.nely
+            if abs(h - round(h)) > 1e-9 or round(h) < 2:
+                raise ValueError(
+                    "the tie bar needs volume_fraction × nely to be a whole number ≥ 2 "
+                    "(e.g. 60 × 30 at 0.3)"
+                )
         return self
 
 

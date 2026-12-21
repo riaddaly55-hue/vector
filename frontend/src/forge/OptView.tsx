@@ -111,7 +111,7 @@ export function OptView({ job, executionId }: { job?: string; executionId?: stri
                 <td>{i + 1}</td>
                 <td>{fmt(r.value, 5)}</td>
                 <td>
-                  {fmt(r.quantity, 5)} {view.sizing?.limit !== null && r.quantity <= (view.sizing?.limit ?? 0) * 1.005 ? "≤" : ">"} {fmt(view.sizing?.limit ?? null)}
+                  {fmt(r.quantity, 5)} {view.sizing?.limit != null && r.quantity <= view.sizing.limit ? "≤" : ">"} {fmt(view.sizing?.limit ?? null)}
                 </td>
                 <td>{r.verified ? "✓" : "✗"}</td>
               </tr>
@@ -136,7 +136,7 @@ export function OptView({ job, executionId }: { job?: string; executionId?: stri
         {view.volumeFraction !== null && ` · ${t("opt.volume")} ${fmt(view.volumeFraction, 3)}`}
         {view.iterations !== null && ` · ${view.iterations} ${t("opt.iterations")}`}
         {failed.length > 0 && ` · ${t("forge.failed")}: ${failed.map((c) => c.name).join(", ")}`}
-        {view.engines && ` · ${view.engines}`}
+        {view.sizing?.note && ` · ${view.sizing.note}`}
       </figcaption>
       {view.truss && (
         <table className="vx-forge-parts" data-testid="opt-areas">

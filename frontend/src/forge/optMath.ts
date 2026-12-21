@@ -51,11 +51,10 @@ export interface OptResultView {
   truss: TrussView | null;
   density: DensityView | null;
   runs: { value: number; quantity: number; verified: boolean }[];
-  sizing: { variable: string; quantity: string; limit: number | null } | null;
+  sizing: { variable: string; quantity: string; limit: number | null; note: string } | null;
   reference: OptReference | null;
   checks: { name: string; passed: boolean; detail: string }[];
   method: string;
-  engines: string;
 }
 
 export function decodeDensity(d: Raw): DensityView | null {
@@ -103,7 +102,7 @@ export function optFromResult(job: string, res: Raw): OptResultView {
             return { value: Number(x[String(res.variable)]), quantity: Number(x[String(res.quantity)]), verified: x.verified === true };
           })
         : [],
-    sizing: kind === "fea_sizing" ? { variable: String(res.variable ?? ""), quantity: String(res.quantity ?? ""), limit: num(res.limit) } : null,
+    sizing: kind === "fea_sizing" ? { variable: String(res.variable ?? ""), quantity: String(res.quantity ?? ""), limit: num(res.limit), note: String(res.note ?? "") } : null,
     reference: res.reference
       ? {
           quantity: String(ref.quantity ?? ""),
@@ -118,7 +117,6 @@ export function optFromResult(job: string, res: Raw): OptResultView {
       .map(obj)
       .map((c) => ({ name: String(c.name), passed: c.status === "passed", detail: String(c.detail ?? "") })),
     method: String(res.method ?? ""),
-    engines: Object.entries(obj(res.engines)).map(([k, v]) => `${k} ${String(v)}`).join(", "),
   };
 }
 

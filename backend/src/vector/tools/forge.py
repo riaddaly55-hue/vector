@@ -174,12 +174,13 @@ def _runner(ctx: ToolContext) -> ForgeRunner:
 
 
 def _strip_meshes(result: dict[str, Any]) -> dict[str, Any]:
-    # drop drawable geometry (CAD "mesh" with positions, FEA "display", topology "density");
+    # drop drawable geometry (CAD "mesh" with positions, FEA "display", topology "density")
+    # and the topology "history" (up to 600 numbers; the planner gets the final objective);
     # keep FEA mesh statistics; the HUD reads the full result.json artifact
     out = {
         k: v
         for k, v in result.items()
-        if k not in ("display", "density")
+        if k not in ("display", "density", "history")
         and not (k == "mesh" and (v is None or "positions_b64" in v))
     }
     if isinstance(out.get("parts"), dict):
@@ -213,7 +214,10 @@ async def _run_cad(
         )
     result: dict[str, Any] = response.get("result") or {}
     artifacts = list(response.get("artifacts") or [])
-    full = svc.artifacts.put_json(job, "result.json", result)
+    # the HUD views read result.json alone, so it carries the engine versions too
+    full = svc.artifacts.put_json(
+        job, "result.json", {**result, "engines": response.get("engines", {})}
+    )
     if full:
         artifacts.append(full)
     verified = bool(result.get("verified"))
