@@ -26,6 +26,7 @@ export function View3D({ executionId }: { executionId: string }) {
 }
 
 const AssemblyView = lazy(() => import("../../forge/AssemblyView"));
+const FeaView = lazy(() => import("../../forge/FeaView"));
 
 /** Forge CAD tools whose runs keep a full result (meshes, joints) in the artifact store. */
 export const FORGE_TOOLS: ReadonlySet<string> = new Set(["forge.cad_assembly", "forge.cad_part"]);
@@ -42,6 +43,27 @@ export function ViewForge({ executionId }: { executionId: string }) {
       {open && (
         <Suspense fallback={<p className="vx-chat-meta">{t("forge.loading")}</p>}>
           <AssemblyView executionId={executionId} />
+        </Suspense>
+      )}
+    </div>
+  );
+}
+
+/** Forge FEA runs: the solved mesh, stresses and mode shapes are kept in the artifact store. */
+export const FEA_TOOLS: ReadonlySet<string> = new Set(["forge.fea"]);
+
+/** "View FEA result in 3D" for one forge FEA execution: stress colours, deformation, checks. */
+export function ViewFea({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="view-fea" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? t("fea.hide") : t("fea.show")}
+      </button>
+      {open && (
+        <Suspense fallback={<p className="vx-chat-meta">{t("forge.loading")}</p>}>
+          <FeaView executionId={executionId} />
         </Suspense>
       )}
     </div>

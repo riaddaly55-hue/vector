@@ -47,6 +47,7 @@ const api = vi.hoisted(() => ({
   cadCapabilities: vi.fn(),
   forgeStatus: vi.fn(),
   forgeAssembly: vi.fn(),
+  forgeFea: vi.fn(),
   forgeMaterials: vi.fn(),
   analyzeDataset: vi.fn(),
   spatialCapabilities: vi.fn(),
@@ -102,7 +103,7 @@ beforeEach(() => {
   api.cadCapabilities.mockResolvedValue({ operations: [], formats: [] });
   api.spatialCapabilities.mockResolvedValue({ tools: ["spatial.calibrate"], tracking: "none", face_recognition: false });
   api.home.mockResolvedValue({ simulated: true, adapters: ["simulator"], devices: 8, rooms: 5, execution_enabled: true });
-  api.forgeStatus.mockResolvedValue({ cad_available: true, templates: ["robot_arm", "two_bar_linkage"], materials: 50, indices: {} });
+  api.forgeStatus.mockResolvedValue({ cad_available: true, fea_available: true, templates: ["robot_arm", "two_bar_linkage"], materials: 50, indices: {} });
 });
 
 const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
@@ -117,7 +118,7 @@ const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
 describe("integrated preview", () => {
   it("shows every approved domain with registry maturity, live status and honest probes", async () => {
     ui();
-    expect(DOMAINS).toHaveLength(24);
+    expect(DOMAINS).toHaveLength(25);
     for (const d of DOMAINS) expect(screen.getByTestId(`pv-card-${d.id}`)).toBeTruthy();
     const sci = screen.getByTestId("pv-card-science");
     await waitFor(() => expect(within(sci).getByText(/M2 · Started/)).toBeTruthy());
@@ -301,5 +302,25 @@ describe("integrated preview", () => {
     const card = screen.getByTestId("pv-card-forgecad");
     await waitFor(() => expect(within(card).getByTestId("pv-row-verdict").textContent).toBe("verified"));
     expect(within(card).getByTestId("pv-row-files").textContent).toBe("robot_arm.step");
+  });
+
+  it("runs the cantilever FEA benchmark and shows the closed-form comparison", async () => {
+    api.forgeFea.mockResolvedValue({
+      execution: { id: "exe-f", status: "completed", approval_id: null },
+      output: {
+        verdict: "verified",
+        text: "forge.fea: verified",
+        data: { job: "fj_00112233445566aa", mesh: { nodes: 4321 }, reference: { difference_pct: -0.78, tolerance_pct: 2 } },
+        artifacts: [{ name: "fea.inp" }],
+      },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-fea-cantilever-run"));
+    await waitFor(() => expect(api.forgeFea).toHaveBeenCalledWith("cantilever", "static"));
+    const card = screen.getByTestId("pv-card-forgefea");
+    await waitFor(() => expect(within(card).getByTestId("pv-row-verdict").textContent).toBe("verified"));
+    expect(within(card).getByText(/-0\.78 % \(≤ 2 %\)/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("pv-fea-modal-run"));
+    await waitFor(() => expect(api.forgeFea).toHaveBeenCalledWith("cantilever", "modal"));
   });
 });

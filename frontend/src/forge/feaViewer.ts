@@ -1,0 +1,151 @@
+/**
+ * A forge FEA result in WebGL: the surface of the solved mesh (mm, Z up), coloured by von Mises
+ * stress or displacement, deformed by the engine's displacements times a scale the user picks.
+ * Mode shapes oscillate (normalised; amplitude is arbitrary for an eigenmode). Loaded on demand.
+ */
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { colours, norms, type DecodedFea } from "./feaMath";
+
+export class FeaViewer {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1e5);
+  private controls: OrbitControls;
+  private resize: ResizeObserver | null = null;
+  private frame = 0;
+  private anim = 0;
+  private geo = new THREE.BufferGeometry();
+  private base: Float32Array;
+  private field: Float32Array | null = null;
+  private scale = 0;
+  private oscillate = false;
+  private undeformed: THREE.LineSegments;
+
+  constructor(
+    private host: HTMLElement,
+    d: DecodedFea,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setClearColor(0x0b0a09, 1);
+    host.appendChild(this.renderer.domElement);
+
+    this.base = d.positions;
+    this.geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.base), 3));
+    this.geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(this.base.length).fill(0.6), 3));
+    this.geo.setIndex(new THREE.BufferAttribute(d.indices, 1));
+    this.geo.computeVertexNormals();
+    const root = new THREE.Group();
+    root.rotation.x = -Math.PI / 2; // engine is Z up, three.js is Y up
+    root.add(new THREE.Mesh(this.geo, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.7 })));
+    // the undeformed outline, faint, so the deformation reads against the original shape
+    const ref = new THREE.BufferGeometry();
+    ref.setAttribute("position", new THREE.BufferAttribute(this.base, 3));
+    ref.setIndex(new THREE.BufferAttribute(d.indices, 1));
+    this.undeformed = new THREE.LineSegments(
+      new THREE.EdgesGeometry(ref, 30),
+      new THREE.LineBasicMaterial({ color: 0xdca43c, transparent: true, opacity: 0.3 }),
+    );
+    ref.dispose();
+    root.add(this.undeformed);
+    this.scene.add(root);
+    this.scene.add(new THREE.HemisphereLight(0xfff3e2, 0x1a1106, 1.3));
+    const key = new THREE.DirectionalLight(0xfff3e2, 1.6);
+    key.position.set(1, 2, 1.5);
+    this.scene.add(key);
+
+    const box = new THREE.Box3().setFromObject(root);
+    const centre = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3()).length() || 1;
+    this.camera.near = size / 1000;
+    this.camera.far = size * 100;
+    this.camera.position.set(centre.x + size * 0.6, centre.y + size * 0.45, centre.z + size * 0.9);
+    this.camera.updateProjectionMatrix();
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.copy(centre);
+    this.controls.enableDamping = true;
+    this.controls.minDistance = size * 0.1;
+    this.controls.maxDistance = size * 6;
+    this.controls.addEventListener("change", () => this.request());
+
+    this.resize = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fit()) : null;
+    this.resize?.observe(host);
+    this.fit();
+  }
+
+  /** Colour by a scalar per vertex over [lo, hi]. */
+  setColours(values: Float32Array, lo: number, hi: number): void {
+    (this.geo.getAttribute("color") as THREE.BufferAttribute).copyArray(colours(values, lo, hi)).needsUpdate = true;
+    this.request();
+  }
+
+  /** Deform by `field` (packed xyz, mm) times `scale`; a mode shape oscillates when `oscillate`. */
+  setDeformation(field: Float32Array | null, scale: number, oscillate = false): void {
+    this.field = field;
+    this.scale = scale;
+    this.oscillate = oscillate && !matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    cancelAnimationFrame(this.anim);
+    this.anim = 0;
+    if (this.oscillate && field) {
+      const tick = (ms: number) => {
+        this.apply(Math.sin(ms / 400));
+        this.anim = requestAnimationFrame(tick);
+      };
+      this.anim = requestAnimationFrame(tick);
+    } else this.apply(1);
+  }
+
+  /** Colour a mode by its displacement magnitude (normalised to 1). */
+  colourByMagnitude(field: Float32Array): void {
+    this.setColours(norms(field), 0, 1);
+  }
+
+  private apply(phase: number): void {
+    const pos = this.geo.getAttribute("position") as THREE.BufferAttribute;
+    const arr = pos.array as Float32Array;
+    const f = this.field;
+    const s = this.scale * phase;
+    for (let i = 0; i < arr.length; i++) arr[i] = this.base[i]! + (f ? f[i]! * s : 0);
+    pos.needsUpdate = true;
+    this.geo.computeVertexNormals();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private fit(): void {
+    const w = Math.max(1, this.host.clientWidth);
+    const h = Math.max(1, this.host.clientHeight);
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = "100%";
+    this.renderer.domElement.style.height = "100%";
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.request();
+  }
+
+  private request(): void {
+    if (this.frame || !this.controls) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      const moving = this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+      if (moving) this.request();
+    });
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.anim);
+    this.resize?.disconnect();
+    this.controls.dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose());
+    });
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+}

@@ -10,6 +10,7 @@ import { usePreviewText, type PreviewKey } from "./messages";
 import { SimulationVisual } from "../sim/SimulationVisual";
 
 const AssemblyView = lazy(() => import("../forge/AssemblyView"));
+const FeaView = lazy(() => import("../forge/FeaView"));
 
 export type PreviewLink = "chat" | "missions" | "research" | "modeling" | "spatial" | "approvals";
 export type OpenFn = (to: PreviewLink, arg?: string) => void;
@@ -837,6 +838,49 @@ export function ForgeCadTry({ onOpen }: TryProps) {
       {job && (
         <Suspense fallback={<p className="vx-ms-dim">{t("pv.running")}</p>}>
           <AssemblyView key={job.id} job={job.id} artifacts={job.artifacts} />
+        </Suspense>
+      )}
+    </Panel>
+  );
+}
+
+/** 3D FEA on textbook benchmarks: each result is checked against its closed form. */
+export function ForgeFeaTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const r = useRun();
+  const [job, setJob] = useState<string | null>(null);
+  const go = (template: string, analysis: "static" | "modal") =>
+    r.run(
+      () => previewApi.forgeFea(template, analysis),
+      (d) => {
+        const data = (d.output?.data ?? {}) as Json;
+        const id = typeof data.job === "string" ? data.job : "";
+        setJob(id || null);
+        const ref = (data.reference ?? null) as Json | null;
+        return {
+          raw: d,
+          execution: d.execution,
+          rows: [
+            ["status", d.execution.status],
+            ["verdict", d.output?.verdict],
+            [t("pv.t.fea_reference"), ref ? `${Number(ref.difference_pct).toFixed(2)} % (≤ ${String(ref.tolerance_pct)} %)` : "—"],
+            [t("pv.t.fea_nodes"), pick(pick(data, "mesh"), "nodes")],
+          ],
+          list: d.output?.text ? [d.output.text] : undefined,
+        };
+      },
+    );
+  return (
+    <Panel r={r} onOpen={onOpen}>
+      <p className="vx-ms-dim">{t("pv.t.fea_note")}</p>
+      <div className="vx-pv-actions">
+        <Button id="pv-fea-cantilever" busy={r.busy} onClick={() => void go("cantilever", "static")} label={t("pv.t.fea_cantilever")} />
+        <Button id="pv-fea-plate" busy={r.busy} onClick={() => void go("plate_with_hole", "static")} label={t("pv.t.fea_plate")} />
+        <Button id="pv-fea-modal" busy={r.busy} onClick={() => void go("cantilever", "modal")} label={t("pv.t.fea_modal")} />
+      </div>
+      {job && (
+        <Suspense fallback={<p className="vx-ms-dim">{t("pv.running")}</p>}>
+          <FeaView key={job} job={job} />
         </Suspense>
       )}
     </Panel>

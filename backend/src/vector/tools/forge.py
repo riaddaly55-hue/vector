@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import posixpath
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -65,6 +66,11 @@ class ForgeService:
         self.artifacts = ArtifactStore(artifacts_root)
         self.cad_available = enabled and importlib.util.find_spec("cadquery") is not None
         self.runner = ForgeRunner(self.artifacts) if self.cad_available else None
+        self.fea_available = (
+            self.cad_available
+            and importlib.util.find_spec("gmsh") is not None
+            and shutil.which("ccx") is not None
+        )
 
 
 # ---- arguments and output ------------------------------------------------------------------
@@ -153,7 +159,12 @@ def _runner(ctx: ToolContext) -> ForgeRunner:
 
 
 def _strip_meshes(result: dict[str, Any]) -> dict[str, Any]:
-    out = {k: v for k, v in result.items() if k not in ("mesh", "display")}
+    # drop drawable geometry (CAD "mesh" with positions, FEA "display"); keep FEA mesh statistics
+    out = {
+        k: v
+        for k, v in result.items()
+        if k != "display" and not (k == "mesh" and (v is None or "positions_b64" in v))
+    }
     if isinstance(out.get("parts"), dict):
         out["parts"] = {
             name: {k: v for k, v in part.items() if k != "mesh"} if isinstance(part, dict) else part
@@ -427,8 +438,6 @@ def _fea_health(ctx: ToolContext) -> tuple[str, list[str]]:
     status, notes = _cad_health(ctx)
     if status != "available":
         return status, notes
-    import shutil
-
     if importlib.util.find_spec("gmsh") is None:
         return "unavailable", ["gmsh not installed (backend 'forge' extra)"]
     if shutil.which("ccx") is None:

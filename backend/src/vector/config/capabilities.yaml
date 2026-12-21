@@ -899,6 +899,29 @@ capabilities:
     volume, closed mesh, B-rep validity, STEP round trip). Generic templates only (two-bar linkage,
     robot arm). HUD 3D viewer with joint sliders; chat recogniser and planner tools. Deferred -
     mates solved from constraints, drawings (capability 4). Not measured on the reference device.'
+- id: forge.fea
+  name: 3D finite element analysis (gmsh + CalculiX forge)
+  phase: 12
+  maturity: M2
+  depends_on:
+  - forge.cad
+  - forge.materials
+  - guardian.policy
+  feasibility: high
+  complexity: high
+  priority: P1
+  hardware: CPU only; the 'forge' extra (gmsh, CadQuery) and the CalculiX solver (ccx).
+  security: 'forge.compute R0: validated FeaSpec runs in the isolated forge worker (no network,
+    job-directory writes only, ccx allowlisted, time/CPU/memory limits, node cap 250 000).'
+  notes: 'Directive #4 capability 2 (docs/verification/d4-fea.md). Linear static and modal analysis
+    of CAD parts on second-order tetrahedra (C3D10); faces chosen with CadQuery selectors; fixed
+    supports per direction, forces and pressures as consistent nodal loads; material from the
+    materials database. Every result carries mesh-volume, equilibrium (reactions vs loads) and
+    mesh-convergence checks, plus a closed-form reference where one exists (cantilever vs
+    Timoshenko and Euler-Bernoulli, plate with a hole vs Heywood Kt; Lame thick cylinder in the
+    tests). Stress peaks at supports are reported separately as singular. HUD stress viewer with
+    deformation scale and mode shapes. Deferred - contact, plasticity, large deflection, thermal
+    loads, shells/beams, NAFEMS LE1/LE10 decks. Not measured on the reference device.'
 - id: forge.materials
   name: Engineering materials database with Ashby selection
   phase: 12

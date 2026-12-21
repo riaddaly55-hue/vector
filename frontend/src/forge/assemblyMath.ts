@@ -120,7 +120,7 @@ export interface InlineMesh {
   triangles: number;
 }
 
-function b64(s: string): ArrayBuffer {
+export function b64(s: string): ArrayBuffer {
   const bin = atob(s);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);

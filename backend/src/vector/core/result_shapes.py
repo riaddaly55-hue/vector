@@ -26,6 +26,15 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.joints[0].child", "one entry per joint"),
         ("artifacts[0].name", "STEP file name (download from the artifact store)"),
     ],
+    "forge.fea": [
+        ("verdict", "'verified' when every check passed (incl. the closed-form reference)"),
+        ("data.max_displacement_mm", "static: largest displacement magnitude, mm"),
+        ("data.max_von_mises_away_from_supports_mpa", "static: peak stress outside supports"),
+        ("data.safety_factor_yield", "static: yield strength / that peak (may be null)"),
+        ("data.frequencies_hz[0]", "modal: first natural frequency, Hz"),
+        ("data.reference.difference_pct", "difference from the closed form, % (may be null)"),
+        ("data.mesh.nodes", "mesh size"),
+    ],
     "math.solve": [
         ("result.solutions[0].x.exact", "one dict per solution, keyed by variable name"),
         ("result.solutions[0].x.numeric", "decimal value (may be null)"),
@@ -183,6 +192,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     },
     "forge.materials": {"action": "get", "material": "al6061-t6"},
     "forge.cad_assembly": {"template": "two_bar_linkage", "sweep_samples": 0},
+    "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},
         "unit": "mm",

@@ -20,10 +20,12 @@ from vector.tools import ToolError
 from vector.tools.forge import (
     CAD_ASSEMBLY,
     CAD_PART,
+    FEA,
     MATERIALS,
     SAVE,
     TEMPLATES,
     AssemblyArgs,
+    FeaArgs,
     ForgeService,
     MaterialsArgs,
     PartArgs,
@@ -73,6 +75,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
         svc = forge(c)
         return {
             "cad_available": svc.cad_available,
+            "fea_available": svc.fea_available,
             "templates": sorted(TEMPLATES),
             "materials": len(materials.all_materials()),
             "indices": {k: v[4] for k, v in materials.INDICES.items()},
@@ -90,6 +93,10 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/cad/assembly")
     async def assembly(body: AssemblyArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, CAD_ASSEMBLY, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/fea")
+    async def fea(body: FeaArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, FEA, body.model_dump(mode="json", exclude_none=True))
 
     @router.post("/artifacts/save")
     async def save(body: SaveArgs, c: Ctx) -> dict[str, Any]:

@@ -58,9 +58,9 @@ export function viewFromResult(job: string, res: Raw, artifacts: string[] = []):
   };
 }
 
-const JOB = /^fj_[0-9a-f]{16}$/;
+export const JOB = /^fj_[0-9a-f]{16}$/;
 
-async function download(job: string, name: string): Promise<void> {
+export async function download(job: string, name: string): Promise<void> {
   const token = getToken();
   const res = await fetch(`/api/v1/forge/artifacts/${job}/${encodeURIComponent(name)}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -76,7 +76,7 @@ async function download(job: string, name: string): Promise<void> {
 }
 
 /** The job behind a forge tool execution (its output names it). */
-async function jobOfExecution(executionId: string): Promise<{ job: string; artifacts: string[] }> {
+export async function jobOfExecution(executionId: string): Promise<{ job: string; artifacts: string[] }> {
   const view = await api.get<Raw>(`/tools/executions/${encodeURIComponent(executionId)}`);
   const out = obj(obj(view.result).output);
   const job = String(obj(out.data).job ?? "");

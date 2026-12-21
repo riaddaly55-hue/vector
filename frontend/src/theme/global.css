@@ -478,6 +478,11 @@ button:disabled { cursor: not-allowed; }
 .vx-forge-joint input[type="range"] { accent-color: var(--vx-accent, #dca43c); width: 100%; }
 .vx-forge-parts { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; }
 .vx-forge-parts th, .vx-forge-parts td { text-align: start; padding: 2px 6px; border-bottom: 1px solid var(--vx-line-2); }
+.vx-fea-controls { display: grid; gap: 6px; margin: 8px 0; }
+.vx-fea-fields { display: flex; flex-wrap: wrap; gap: 6px; }
+.vx-fea-fields .vx-btn[aria-checked="true"] { border-color: var(--vx-accent, #dca43c); color: var(--vx-accent, #dca43c); }
+.vx-fea-legend { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 12px; color: var(--vx-text-2, inherit); }
+.vx-fea-ramp { height: 8px; border-radius: 4px; }
 
 /* ---------- live simulation visuals (Directive #3 step 3): the solver's own numbers, sequential gold ramp ---------- */
 .vx-sim { margin: 8px 0 0; }

@@ -268,6 +268,69 @@ _ASSEMBLIES: list[tuple[re.Pattern[str], str, dict[str, str]]] = [
         },
     ),
 ]
+# 3D FEA on the generic textbook benchmarks only (capability 2): a request names the benchmark
+# and asks for stress, deflection, a stress concentration or natural frequencies.
+_FEA_ASK = re.compile(
+    r"\b(?:fea|finite[- ]element|stress(?:es)?|deflection|displacement|analy[sz]e|analysis|"
+    r"simulate|natural\s+frequenc(?:y|ies)|modal|vibration\s+modes?|mode\s+shapes?|"
+    r"stress\s+concentration)\b|إجهاد|انحراف|تحليل|عناصر\s+محدودة|تردد(?:ات)?\s+طبيعي",
+    re.I,
+)
+_FEA_MODAL = re.compile(
+    r"\bnatural\s+frequenc(?:y|ies)\b|\bmodal\b|\bvibration\s+modes?\b|\bmode\s+shapes?\b|"
+    r"\beigen\s*frequenc|تردد(?:ات)?\s+طبيعي|أنماط\s+الاهتزاز",
+    re.I,
+)
+_FEA_PLATE = re.compile(
+    r"\bplate\s+with\s+(?:a\s+)?(?:central\s+|circular\s+)?hole\b|\bholed\s+plate\b|"
+    r"\bstress\s+concentration\b|لوح\s+(?:به|بها|مع)?\s*ثقب|تركيز\s+الإجهاد",
+    re.I,
+)
+_FEA_MATERIAL_WORD = re.compile(
+    r"\b(?:alumin(?:i)?um|titanium|copper|brass|bronze|magnesium|nylon|abs|pla|wood|carbon|"
+    r"stainless|cast\s+iron|concrete|plastic|polymer|composite)\b|ألمنيوم|تيتانيوم|نحاس",
+    re.I,
+)
+_FEA_CANTILEVER = re.compile(r"\bcantilever(?:ed)?\b|كابولي|ناتئ", re.I)
+
+
+def _fea(text: str) -> EngineIntent | None:
+    """ "FEA of a steel cantilever" → forge.fea cantilever static; "natural frequencies of a
+    cantilever" → modal; "stress concentration of a plate with a hole" → plate_with_hole."""
+    if not _FEA_ASK.search(text):
+        return None
+    # a request with its own dimensions, loads or material goes to the planner, which fills
+    # the template parameters; the recogniser would silently run the textbook defaults
+    if re.search(r"\d|[٠-٩]", text) or _FEA_MATERIAL_WORD.search(text):
+        return None
+    if _FEA_PLATE.search(text):
+        return EngineIntent(
+            "forge.fea",
+            {"analysis": "static", "template": "plate_with_hole"},
+            "FEA (gmsh + CalculiX)",
+            {
+                "en": "Running a 3D FEA of a plate with a central hole in tension",
+                "ar": "تشغيل تحليل عناصر محدودة ثلاثي الأبعاد للوح بثقب مركزي تحت الشد",
+            },
+        )
+    if _FEA_CANTILEVER.search(text):
+        modal = bool(_FEA_MODAL.search(text))
+        return EngineIntent(
+            "forge.fea",
+            {"analysis": "modal" if modal else "static", "template": "cantilever"},
+            "FEA (gmsh + CalculiX)",
+            {
+                "en": "Computing the natural frequencies of a cantilever beam (3D FEA)"
+                if modal
+                else "Running a 3D FEA of a cantilever beam with a tip load",
+                "ar": "حساب الترددات الطبيعية لعارضة كابولية (عناصر محدودة ثلاثية الأبعاد)"
+                if modal
+                else "تشغيل تحليل عناصر محدودة ثلاثي الأبعاد لعارضة كابولية بحمل طرفي",
+            },
+        )
+    return None
+
+
 _MATERIAL = re.compile(
     r"^\s*(?:what\s+are\s+the\s+|show\s+(?:me\s+)?(?:the\s+)?|give\s+me\s+the\s+)?"
     r"material\s+(?:properties|data)\s+(?:of|for)\s+"
@@ -279,6 +342,9 @@ _MATERIAL = re.compile(
 def _forge(text: str) -> EngineIntent | None:
     """ "design a robot arm assembly and export STEP" → forge.cad_assembly (generic template);
     "material properties of Ti-6Al-4V" → forge.materials."""
+    fea = _fea(text)
+    if fea is not None:
+        return fea
     m = _MATERIAL.match(text)
     if m:
         name = m.group(1).strip()

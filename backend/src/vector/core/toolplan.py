@@ -63,6 +63,7 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "forge.materials",
     "forge.cad_part",
     "forge.cad_assembly",
+    "forge.fea",
     "discovery.analyze_dataset",
     "web.search_scholarly",
     "home.list",

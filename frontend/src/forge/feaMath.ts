@@ -1,0 +1,115 @@
+/**
+ * Decoding and colouring of a forge FEA result (fea.solve "display" block): surface vertices in mm
+ * with per-vertex displacement (mm), von Mises stress (MPa) or normalised mode shapes. Nothing is
+ * re-computed here; the viewer only scales the engine's own displacements.
+ */
+import { b64 } from "./assemblyMath";
+
+export interface FeaDisplay {
+  unit: string;
+  vertices: number;
+  triangles: number;
+  positions_b64: string;
+  indices_b64: string;
+  displacement_b64?: string;
+  von_mises_b64?: string;
+  modes_b64?: string[];
+}
+
+export interface DecodedFea {
+  positions: Float32Array;
+  indices: Uint32Array;
+  displacement: Float32Array | null;
+  vonMises: Float32Array | null;
+  modes: Float32Array[];
+}
+
+export function decodeFea(d: FeaDisplay): DecodedFea {
+  const positions = new Float32Array(b64(d.positions_b64));
+  const indices = new Uint32Array(b64(d.indices_b64));
+  if (positions.length !== d.vertices * 3 || indices.length !== d.triangles * 3) throw new Error("mesh size mismatch");
+  for (let i = 0; i < indices.length; i++) if (indices[i]! >= d.vertices) throw new Error("index out of range");
+  const vec = (s: string | undefined, n: number): Float32Array | null => {
+    if (!s) return null;
+    const a = new Float32Array(b64(s));
+    if (a.length !== n) throw new Error("field size mismatch");
+    return a;
+  };
+  return {
+    positions,
+    indices,
+    displacement: vec(d.displacement_b64, d.vertices * 3),
+    vonMises: vec(d.von_mises_b64, d.vertices),
+    modes: (d.modes_b64 ?? []).map((m) => vec(m, d.vertices * 3)!),
+  };
+}
+
+/** Largest vector length in a packed xyz array. */
+export function maxNorm(v: Float32Array): number {
+  let m = 0;
+  for (let i = 0; i < v.length; i += 3) m = Math.max(m, Math.hypot(v[i]!, v[i + 1]!, v[i + 2]!));
+  return m;
+}
+
+/** Length of the bounding-box diagonal of packed xyz positions. */
+export function diagonal(p: Float32Array): number {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3)
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k]!, p[i + k]!);
+      hi[k] = Math.max(hi[k]!, p[i + k]!);
+    }
+  return Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) || 1;
+}
+
+/** The deformation scale that draws the largest displacement at `fraction` of the model size. */
+export function autoScale(positions: Float32Array, field: Float32Array | null, fraction = 0.08): number {
+  if (!field) return 0;
+  const m = maxNorm(field);
+  return m > 0 ? (fraction * diagonal(positions)) / m : 0;
+}
+
+/**
+ * Sequential ramp, one hue (VECTOR amber) from dark to light: low values recede into the black
+ * background, high values glow. t is clamped to [0, 1].
+ */
+const RAMP: [number, number, number][] = [
+  [0x2a, 0x1c, 0x10],
+  [0x6b, 0x3a, 0x12],
+  [0xb0, 0x5e, 0x14],
+  [0xe0, 0x8f, 0x2a],
+  [0xf6, 0xc4, 0x6a],
+  [0xff, 0xf0, 0xcc],
+];
+
+export function ramp(t: number): [number, number, number] {
+  const x = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0)) * (RAMP.length - 1);
+  const i = Math.min(RAMP.length - 2, Math.floor(x));
+  const f = x - i;
+  const a = RAMP[i]!;
+  const b = RAMP[i + 1]!;
+  return [0, 1, 2].map((k) => (a[k]! + (b[k]! - a[k]!) * f) / 255) as [number, number, number];
+}
+
+export const RAMP_CSS = `linear-gradient(to right, ${RAMP.map((c) => `rgb(${c.join(",")})`).join(", ")})`;
+
+/** Per-vertex rgb (0–1) for scalar values over [lo, hi]; values above hi saturate. */
+export function colours(values: Float32Array, lo: number, hi: number): Float32Array {
+  const out = new Float32Array(values.length * 3);
+  const span = hi > lo ? hi - lo : 1;
+  for (let i = 0; i < values.length; i++) {
+    const [r, g, b] = ramp((values[i]! - lo) / span);
+    out[3 * i] = r;
+    out[3 * i + 1] = g;
+    out[3 * i + 2] = b;
+  }
+  return out;
+}
+
+/** Vector magnitudes of a packed xyz array. */
+export function norms(v: Float32Array): Float32Array {
+  const out = new Float32Array(v.length / 3);
+  for (let i = 0; i < out.length; i++) out[i] = Math.hypot(v[3 * i]!, v[3 * i + 1]!, v[3 * i + 2]!);
+  return out;
+}

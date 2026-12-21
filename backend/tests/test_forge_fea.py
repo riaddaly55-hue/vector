@@ -64,6 +64,22 @@ def test_cantilever_matches_beam_theory(runner: ForgeRunner) -> None:
     assert check(res, "mesh_convergence")["status"] == "passed"
     disp = res["display"]
     assert disp["triangles"] > 0 and disp["von_mises_b64"] and disp["displacement_b64"]
+    # the HUD draws the engine's own surface values: sizes agree and the drawn peaks are the
+    # reported peaks (surface nodes carry the extremes of a cantilever)
+    import base64
+
+    import numpy as np
+
+    pos = np.frombuffer(base64.b64decode(disp["positions_b64"]), "<f4").reshape(-1, 3)
+    idx = np.frombuffer(base64.b64decode(disp["indices_b64"]), "<u4")
+    u = np.frombuffer(base64.b64decode(disp["displacement_b64"]), "<f4").reshape(-1, 3)
+    vm = np.frombuffer(base64.b64decode(disp["von_mises_b64"]), "<f4")
+    assert len(pos) == len(u) == len(vm) == disp["vertices"] and len(idx) == 3 * disp["triangles"]
+    assert int(idx.max()) < disp["vertices"]
+    assert float(np.linalg.norm(u, axis=1).max()) == pytest.approx(
+        res["max_displacement_mm"], rel=1e-5
+    )
+    assert float(vm.max()) == pytest.approx(res["max_von_mises_mpa"], rel=1e-5)
 
 
 @fea

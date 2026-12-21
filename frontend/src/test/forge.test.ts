@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { axisRotation, clampValue, decodeMesh, maxDiff, placements, type InstanceInfo, type JointInfo, type Mat4 } from "../forge/assemblyMath";
 import { viewFromResult } from "../forge/AssemblyView";
+import { feaFromResult } from "../forge/FeaView";
+import { autoScale, colours, decodeFea, maxNorm, ramp, type FeaDisplay } from "../forge/feaMath";
 import mechanism from "../forge/mechanism.fixture.json";
 import fixture from "../forge/robotArm.fixture.json";
 
@@ -70,5 +72,76 @@ describe("forge assembly maths", () => {
     expect(v.sweeps).toEqual([{ joint: "x", samples: 2, clear: 1 }]);
     expect(v.parts[0]!.massKg).toBe(2);
     expect(v.engines).toContain("cadquery 2.8.0");
+  });
+});
+
+describe("forge FEA viewer maths", () => {
+  const enc = (a: Float32Array | Uint32Array) => {
+    const bytes = new Uint8Array(a.buffer);
+    let s = "";
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s);
+  };
+  // FIXTURE: one triangle, 1 mm tip displacement along -z at vertex 2, stresses 0 / 50 / 100 MPa
+  const display: FeaDisplay = {
+    unit: "mm",
+    vertices: 3,
+    triangles: 1,
+    positions_b64: enc(new Float32Array([0, 0, 0, 100, 0, 0, 100, 10, 0])),
+    indices_b64: enc(new Uint32Array([0, 1, 2])),
+    displacement_b64: enc(new Float32Array([0, 0, 0, 0, 0, -0.5, 0, 0, -1])),
+    von_mises_b64: enc(new Float32Array([0, 50, 100])),
+  };
+
+  it("decodes the engine's display block and refuses inconsistent sizes", () => {
+    const d = decodeFea(display);
+    expect(Array.from(d.indices)).toEqual([0, 1, 2]);
+    expect(d.vonMises?.[2]).toBe(100);
+    expect(maxNorm(d.displacement!)).toBeCloseTo(1);
+    expect(() => decodeFea({ ...display, vertices: 4 })).toThrow("mesh size mismatch");
+    expect(() => decodeFea({ ...display, von_mises_b64: enc(new Float32Array([1, 2])) })).toThrow("field size mismatch");
+    expect(() => decodeFea({ ...display, indices_b64: enc(new Uint32Array([0, 1, 7])) })).toThrow("index out of range");
+  });
+
+  it("scales the deformation to a fraction of the model and ramps colour from dark to light", () => {
+    const d = decodeFea(display);
+    const diag = Math.hypot(100, 10);
+    expect(autoScale(d.positions, d.displacement, 0.08)).toBeCloseTo(0.08 * diag);
+    expect(autoScale(d.positions, null)).toBe(0);
+    const lum = (t: number) => ramp(t).reduce((a, b) => a + b, 0);
+    for (let t = 0; t < 1; t += 0.1) expect(lum(t + 0.1)).toBeGreaterThan(lum(t));
+    expect(ramp(5)).toEqual(ramp(1)); // saturates above the range
+    const c = colours(d.vonMises!, 0, 50);
+    expect([c[6], c[7], c[8]]).toEqual([c[3], c[4], c[5]]); // 100 MPa saturates like 50 MPa
+  });
+
+  it("reads a fea.solve result without inventing values", () => {
+    const v = feaFromResult("fj_00112233445566aa", {
+      name: "cantilever",
+      analysis: "static",
+      verified: true,
+      material: { name: "AISI 1018 steel" },
+      mesh: { nodes: 4321 },
+      max_displacement_mm: 0.9755,
+      max_von_mises_away_from_supports_mpa: 142.3,
+      max_von_mises_mpa: 210.0,
+      max_von_mises_at_support: true,
+      safety_factor_yield: 2.6,
+      reference: { quantity: "tip deflection (mm)", formula: "Timoshenko", expected: 0.9832, computed: 0.9755, difference_pct: -0.78, tolerance_pct: 2 },
+      checks: [
+        { name: "equilibrium", status: "passed", detail: "residual 2e-9" },
+        { name: "reference", status: "passed", detail: "ok" },
+      ],
+      display,
+    });
+    expect(v.analysis).toBe("static");
+    expect(v.peakAtSupport).toBe(true);
+    expect(v.reference?.differencePct).toBe(-0.78);
+    expect(v.checks.every((c) => c.passed)).toBe(true);
+    expect(v.frequencies).toEqual([]);
+    const m = feaFromResult("fj_00112233445566aa", { analysis: "modal", frequencies_hz: [411.15, 411.16, 2466.7], checks: [] });
+    expect(m.analysis).toBe("modal");
+    expect(m.reference).toBeNull();
+    expect(m.safetyFactor).toBeNull();
   });
 });
