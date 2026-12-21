@@ -203,6 +203,10 @@ class Settings(BaseSettings):
     # which operations are available; nothing is installed at runtime.
     compute_enabled: bool = True
     compute_profile: Literal["standard", "low_memory"] = "standard"
+    # Engineering forge (Directive #4): CAD, FEA and solver jobs in an isolated worker; the
+    # CAD/meshing engines come from the optional 'forge' extra. Artifacts live under
+    # <data_dir>/artifacts/forge.
+    forge_enabled: bool = True
     # Optional owner-run SearXNG-compatible endpoint for web.search (free, no key). Its host
     # is the only private/loopback host the web tools may reach.
     search_backend_url: str | None = None

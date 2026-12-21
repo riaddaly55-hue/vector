@@ -1,0 +1,118 @@
+"""Forge REST routes (token required; the token holder is the owner).
+
+Every computation goes through the tool service, so Guardian decides it (``forge.compute``;
+saving an artifact into the workspace also needs ``fs.write`` on the target). Artifacts are
+served read-only from the artifact store: only files a Guardian-allowed forge job produced are
+there, addressed by a job id and a validated file name.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+
+from vector.api.data import Ctx
+from vector.forge import materials
+from vector.forge.runner import MEDIA
+from vector.tools import ToolError
+from vector.tools.forge import (
+    CAD_ASSEMBLY,
+    CAD_PART,
+    MATERIALS,
+    SAVE,
+    TEMPLATES,
+    AssemblyArgs,
+    ForgeService,
+    MaterialsArgs,
+    PartArgs,
+    SaveArgs,
+)
+
+ACTOR = "user:owner"
+_INLINE = {".json", ".csv", ".md", ".svg"}
+
+
+def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
+    router = APIRouter(prefix=f"{api_prefix}/forge", dependencies=deps)
+
+    def forge(c: Any) -> ForgeService:
+        svc = getattr(getattr(c.tools, "base", None), "forge", None)
+        if svc is None:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "unavailable", "message": "the forge is not configured"},
+            )
+        out: ForgeService = svc
+        return out
+
+    async def run(c: Any, tool_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        if not c.settings.tools_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "tools_disabled", "message": "tools are disabled in this profile"},
+            )
+        forge(c)
+        try:
+            rec = await c.tools.submit(tool_id, args, actor=ACTOR, origin={"api": "forge"})
+        except ToolError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.to_dict()) from exc
+        return {
+            "execution": {
+                "id": rec.id,
+                "status": rec.status,
+                "approval_id": rec.approval_id,
+                "error": rec.error or None,
+            },
+            "output": (rec.result or {}).get("output"),
+        }
+
+    @router.get("/status")
+    def status(c: Ctx) -> dict[str, Any]:
+        svc = forge(c)
+        return {
+            "cad_available": svc.cad_available,
+            "templates": sorted(TEMPLATES),
+            "materials": len(materials.all_materials()),
+            "indices": {k: v[4] for k, v in materials.INDICES.items()},
+            "tools_enabled": bool(c.settings.tools_enabled),
+        }
+
+    @router.post("/materials")
+    async def materials_route(body: MaterialsArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, MATERIALS, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/cad/part")
+    async def part(body: PartArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, CAD_PART, body.model_dump(mode="json"))
+
+    @router.post("/cad/assembly")
+    async def assembly(body: AssemblyArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, CAD_ASSEMBLY, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/artifacts/save")
+    async def save(body: SaveArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, SAVE, body.model_dump(mode="json"))
+
+    @router.get("/artifacts/{job}/{name}")
+    def artifact(job: str, name: str, c: Ctx) -> FileResponse:
+        p = forge(c).artifacts.path(job, name)
+        if p is None:
+            raise HTTPException(
+                status_code=404, detail={"code": "not_found", "message": "no such artifact"}
+            )
+        suffix = p.suffix.lower()
+        return FileResponse(
+            p,
+            media_type=MEDIA.get(suffix, "application/octet-stream"),
+            filename=name,
+            content_disposition_type="inline" if suffix in _INLINE else "attachment",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox; default-src 'none'",
+                "Cache-Control": "private, max-age=60",
+            },
+        )
+
+    return router

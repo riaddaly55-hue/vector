@@ -1,0 +1,397 @@
+"""Engineering capability tools on the forge (docs/directive-4.md): materials and CAD.
+
+* ``forge.materials`` - look up materials (cited source, units) or rank them by an Ashby
+  performance index after screening; pure data in this process (R0 ``forge.compute``).
+* ``forge.cad_part`` - build one parametric part (CadQuery / OpenCascade) from a validated
+  feature list; mass properties, independent checks, STEP/STL/3MF artifacts.
+* ``forge.cad_assembly`` - build an assembly (an explicit spec, or a generic template such as a
+  two-bar linkage or a three-joint robot arm); joints, interference at sampled poses, assembly
+  STEP.
+* ``forge.save_artifact`` - copy an artifact into the workspace (``fs.write`` on the target,
+  new file only).
+
+The CAD tools run in the forge worker: an isolated process with no network, writes only inside
+its own job directory, child processes only for allowlisted solver binaries, wall-clock, CPU and
+memory limits, and only the fixed operation catalogue on validated JSON. Outputs are kept in the
+artifact store; the tool result references them and leaves meshes out (the HUD fetches the full
+result, with meshes, from the artifact store).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import posixpath
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import Field
+
+from vector.forge import materials, templates
+from vector.forge.runner import ArtifactStore, ForgeRunner
+from vector.tools.base import Args, Handler, Out, Tool, ToolContext, define
+from vector.tools.models import Limits, ToolError
+from vector.tools.workspace import Workspace
+
+CAPABILITY = "forge.compute"
+MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
+    "forge.materials",
+    "forge.cad_part",
+    "forge.cad_assembly",
+    "forge.save_artifact",
+)
+TEMPLATES: dict[str, Callable[..., dict[str, Any]]] = {
+    "two_bar_linkage": templates.two_bar_linkage,
+    "robot_arm": templates.robot_arm,
+}
+_SAVE_SUFFIXES = (".step", ".stp", ".stl", ".3mf", ".json", ".csv", ".md", ".svg", ".dxf")
+MAX_SAVE_BYTES = 64 * 1024 * 1024
+
+JobId = Annotated[str, Field(pattern=r"^fj_[0-9a-f]{16}$")]
+ArtifactName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,95}$")]
+Profile = Literal["quick", "standard", "heavy"]
+Export = Literal["step", "stl", "3mf"]
+_DEFAULT_EXPORTS: tuple[Export, ...] = ("step", "stl")
+
+
+class ForgeService:
+    """The forge runner and artifact store, or nothing when the ``forge`` extra is missing."""
+
+    def __init__(self, artifacts_root: Path, *, enabled: bool = True) -> None:
+        self.artifacts = ArtifactStore(artifacts_root)
+        self.cad_available = enabled and importlib.util.find_spec("cadquery") is not None
+        self.runner = ForgeRunner(self.artifacts) if self.cad_available else None
+
+
+# ---- arguments and output ------------------------------------------------------------------
+
+
+class MaterialsArgs(Args):
+    action: Literal["get", "list", "select", "indices"] = "get"
+    material: str | None = Field(default=None, max_length=64)
+    category: str | None = Field(default=None, max_length=24)
+    index: str | None = Field(default=None, max_length=32)
+    categories: list[str] | None = Field(default=None, max_length=12)
+    minimum: dict[str, float] | None = None
+    maximum: dict[str, float] | None = None
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class PartArgs(Args):
+    part: dict[str, Any]
+    exports: list[Export] = Field(default_factory=lambda: list(_DEFAULT_EXPORTS), max_length=3)
+    profile: Profile = "standard"
+
+
+class AssemblyArgs(Args):
+    assembly: dict[str, Any] | None = None
+    template: Literal["two_bar_linkage", "robot_arm"] | None = None
+    params: dict[str, float | str] = Field(default_factory=dict, max_length=24)
+    sweep_samples: int = Field(default=7, ge=0, le=19)
+    profile: Profile = "standard"
+
+
+class SaveArgs(Args):
+    job: JobId
+    name: ArtifactName
+    path: str = Field(min_length=1, max_length=512)
+
+
+class ForgeOut(Out):
+    tool: str
+    verdict: Literal["verified", "not_verified", "failed", "data"]
+    data: dict[str, Any]
+    artifacts: list[dict[str, Any]] = Field(default_factory=list)
+    files: list[dict[str, Any]] = Field(default_factory=list)
+    text: str = ""
+
+
+# ---- helpers -------------------------------------------------------------------------------
+
+
+def _forge(ctx: ToolContext) -> ForgeService:
+    svc = ctx.forge
+    if svc is None:
+        raise ToolError("unavailable", "the forge is not configured", status=503)
+    out: ForgeService = svc
+    return out
+
+
+def _runner(ctx: ToolContext) -> ForgeRunner:
+    svc = _forge(ctx)
+    if svc.runner is None:
+        raise ToolError(
+            "dependency_unavailable",
+            "the CAD engine is not installed (install the backend 'forge' extra)",
+            status=503,
+        )
+    return svc.runner
+
+
+def _strip_meshes(result: dict[str, Any]) -> dict[str, Any]:
+    out = {k: v for k, v in result.items() if k != "mesh"}
+    if isinstance(out.get("parts"), dict):
+        out["parts"] = {
+            name: {k: v for k, v in part.items() if k != "mesh"} if isinstance(part, dict) else part
+            for name, part in out["parts"].items()
+        }
+    return out
+
+
+async def _run_cad(
+    ctx: ToolContext, tool: str, operation: str, args: dict[str, Any], profile: Profile
+) -> ForgeOut:
+    svc = _forge(ctx)
+    response = await _runner(ctx).run(operation, args, profile)
+    job = response.get("job", "")
+    if not response.get("ok"):
+        err = response.get("error") or {}
+        code = str(err.get("code", "failed"))
+        message = str(err.get("message", "the operation failed"))
+        return ForgeOut(
+            tool=tool,
+            verdict="failed",
+            data={"job": job, "error": {"code": code, "message": message[:2000]}},
+            text=f"{tool} failed ({code}): {message[:300]}",
+        )
+    result: dict[str, Any] = response.get("result") or {}
+    artifacts = list(response.get("artifacts") or [])
+    full = svc.artifacts.put_json(job, "result.json", result)
+    if full:
+        artifacts.append(full)
+    verified = bool(result.get("verified"))
+    checks = result.get("checks") or []
+    failed = [c.get("name") for c in checks if isinstance(c, dict) and c.get("status") != "passed"]
+    mp = result.get("mass_properties") or {}
+    summary = (
+        f"{tool}: {'verified' if verified else 'NOT verified'}"
+        f"; mass {mp.get('mass_kg', 0):.4g} kg, volume {mp.get('volume_mm3', 0):.6g} mm³"
+        + (f"; failed checks: {', '.join(map(str, failed))}" if failed else "")
+    )
+    files = [str(a["name"]) for a in artifacts if a.get("name") and a["name"] != "result.json"]
+    if files:
+        summary += f"; files: {', '.join(files)} (job {job})"
+    data = {"job": job, "engines": response.get("engines", {}), **_strip_meshes(result)}
+    return ForgeOut(
+        tool=tool,
+        verdict="verified" if verified else "not_verified",
+        data=data,
+        artifacts=artifacts,
+        text=summary,
+    )
+
+
+def _target(ws: Workspace, rel: str) -> str:
+    parent = posixpath.dirname(rel)
+    base = ws.resolve(parent) if parent not in ("", ".") else ws.root
+    ws.resolve(rel)
+    return str(base / posixpath.basename(rel))
+
+
+def _ws(ctx: ToolContext) -> Workspace:
+    if ctx.workspace is None:
+        raise ToolError("unavailable", "no workspace is configured", status=503)
+    ws: Workspace = ctx.workspace
+    return ws
+
+
+# ---- handlers ------------------------------------------------------------------------------
+
+
+async def _materials(a: MaterialsArgs, ctx: ToolContext) -> Out:
+    if a.action == "indices":
+        data: dict[str, Any] = {
+            "indices": {k: v[4] for k, v in materials.INDICES.items()},
+            "property_units": materials.PROPERTY_UNITS,
+        }
+        return ForgeOut(tool=MATERIALS, verdict="data", data=data, text="Ashby indices listed")
+    if a.action == "get":
+        if not a.material:
+            raise ToolError("invalid_input", "give a material id or name", status=422)
+        m = materials.get(a.material)
+        if m is None:
+            raise ToolError("not_found", f"no material {a.material!r} in the database", status=404)
+        return ForgeOut(
+            tool=MATERIALS,
+            verdict="data",
+            data={"material": m.as_dict(), "property_units": materials.PROPERTY_UNITS},
+            text=f"{m.name}: source {materials.SOURCES.get(m.source, m.source)}",
+        )
+    if a.action == "list":
+        rows = [
+            {"id": m.id, "name": m.name, "category": m.category, "source": m.source}
+            for m in materials.all_materials()
+            if a.category is None or m.category == a.category
+        ]
+        return ForgeOut(
+            tool=MATERIALS, verdict="data", data={"materials": rows}, text=f"{len(rows)} materials"
+        )
+    if not a.index:
+        raise ToolError("invalid_input", "select needs an index (see action 'indices')", status=422)
+    try:
+        sel = materials.select(
+            a.index,
+            categories=a.categories,
+            minimum=a.minimum,
+            maximum=a.maximum,
+            limit=a.limit,
+        )
+    except KeyError as exc:
+        raise ToolError("invalid_input", str(exc).strip("'\""), status=422) from exc
+    top = ", ".join(r["id"] for r in sel.get("ranked", [])[:5])
+    return ForgeOut(tool=MATERIALS, verdict="data", data=sel, text=f"{a.index}: {top}")
+
+
+async def _part(a: PartArgs, ctx: ToolContext) -> Out:
+    return await _run_cad(
+        ctx, CAD_PART, "cad.part", {"part": a.part, "exports": list(a.exports)}, a.profile
+    )
+
+
+def _assembly_spec(a: AssemblyArgs) -> dict[str, Any]:
+    if (a.assembly is None) == (a.template is None):
+        raise ToolError("invalid_input", "give exactly one of 'assembly' or 'template'", status=422)
+    if a.assembly is not None:
+        return a.assembly
+    assert a.template is not None
+    try:
+        return TEMPLATES[a.template](**a.params)
+    except TypeError as exc:
+        raise ToolError("invalid_input", f"template parameters: {exc}", status=422) from exc
+
+
+async def _assembly(a: AssemblyArgs, ctx: ToolContext) -> Out:
+    spec = _assembly_spec(a)
+    out = await _run_cad(
+        ctx,
+        CAD_ASSEMBLY,
+        "cad.assembly",
+        {"assembly": spec, "sweep_samples": a.sweep_samples},
+        a.profile,
+    )
+    if a.template:
+        out.data["template"] = {"name": a.template, "params": dict(a.params)}
+    return out
+
+
+async def _save(a: SaveArgs, ctx: ToolContext) -> Out:
+    svc = _forge(ctx)
+    src = svc.artifacts.path(a.job, a.name)
+    if src is None:
+        raise ToolError("not_found", f"no artifact {a.job}/{a.name}", status=404)
+    if src.stat().st_size > MAX_SAVE_BYTES:
+        raise ToolError("limit_exceeded", "artifact too large to save", status=413)
+    ws = _ws(ctx)
+    data = src.read_bytes()
+    real, _prev = ws.write_atomic(a.path, data, mode="create", expected_sha256=None)
+    f = {"path": ws.relative(real), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    return ForgeOut(
+        tool=SAVE, verdict="data", data={"saved": f}, files=[f], text=f"saved {f['path']}"
+    )
+
+
+# ---- scopes, health, registration ----------------------------------------------------------
+
+
+def _compute_scope(tool_id: str) -> Callable[[Any, ToolContext], list[tuple[str, str | None]]]:
+    return lambda args, ctx: [(CAPABILITY, tool_id)]
+
+
+def _save_scope(a: SaveArgs, ctx: ToolContext) -> list[tuple[str, str | None]]:
+    if not a.path.lower().endswith(_SAVE_SUFFIXES):
+        raise ToolError(
+            "unsupported_file_type",
+            f"saved artifacts must end with one of {', '.join(_SAVE_SUFFIXES)}",
+            status=422,
+        )
+    if posixpath.splitext(a.path.lower())[1] != posixpath.splitext(a.name.lower())[1]:
+        raise ToolError("invalid_input", "the target must keep the artifact's suffix", status=422)
+    return [(CAPABILITY, SAVE), ("fs.write", _target(_ws(ctx), a.path))]
+
+
+def _sources(args: Any, out: Any) -> tuple[str, str, str | None, list[str]]:
+    digest = out.artifacts[0].get("sha256") if getattr(out, "artifacts", None) else None
+    return ("tool", f"forge:{out.tool}", digest, [getattr(out, "text", "")])
+
+
+def _data_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    return "available", []
+
+
+def _cad_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    svc = ctx.forge
+    if svc is None:
+        return "unavailable", ["the forge is not configured"]
+    if not svc.cad_available:
+        return "unavailable", ["CadQuery/OpenCascade not installed (backend 'forge' extra)"]
+    return "available", []
+
+
+def _save_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    if ctx.forge is None or ctx.workspace is None:
+        return "unavailable", ["the forge or the workspace is not configured"]
+    return "available", []
+
+
+_DOC = (
+    " Runs in the isolated forge worker (no network; writes only in its job directory; solver "
+    "processes from an allowlist only; time, CPU and memory limits). Every result names the "
+    "engine and version and lists its independent checks (mesh volume vs exact B-rep volume, "
+    "closed mesh, B-rep validity, STEP round trip; for assemblies also interference at sampled "
+    "joint poses). 'verified' means every check passed."
+)
+
+
+_Def = tuple[str, str, str, type[Args], Handler, Any, tuple[str, ...], int, str, Any, float]
+
+
+def forge_tools() -> list[Tool]:
+    limits = Limits(max_input_bytes=1_000_000, max_output_bytes=4_000_000)
+    defs: list[_Def] = [
+        (MATERIALS, "Forge Materials",
+         "Engineering materials database (metals, polymers, composites, fibres, elastomers, "
+         "adhesives, soft matter): look up typical properties with units and cited sources, "
+         "list by category, or screen by property limits and rank by an Ashby performance "
+         "index (stiff/strong light tie, beam, panel; strong cheap beam; spring; heat spreader).",
+         MaterialsArgs, _materials, _compute_scope(MATERIALS), (CAPABILITY,), 0, "compute",
+         _data_health, 10.0),
+        (CAD_PART, "Forge CAD Part",
+         "Parametric B-rep part (CadQuery/OpenCascade): box, cylinder, sphere, extrude, revolve, "
+         "loft, sweep (polyline or helix), fillet, chamfer, shell, holes (counterbore), linear "
+         "and polar patterns, booleans, transforms; material from the database; exact mass "
+         "properties; STEP/STL/3MF artifacts.",
+         PartArgs, _part, _compute_scope(CAD_PART), (CAPABILITY,), 0, "compute", _cad_health,
+         150.0),
+        (CAD_ASSEMBLY, "Forge CAD Assembly",
+         "Assembly of parametric parts with fixed, revolute and prismatic joints (explicit spec "
+         "or a generic template: two_bar_linkage, robot_arm); assembly mass and inertia, "
+         "interference checks at check poses and over sampled joint ranges, assembly STEP.",
+         AssemblyArgs, _assembly, _compute_scope(CAD_ASSEMBLY), (CAPABILITY,), 0, "compute",
+         _cad_health, 150.0),
+        (SAVE, "Forge Save Artifact",
+         "Copy a forge artifact (STEP, STL, 3MF, JSON, CSV, report) into the workspace as a new "
+         "file (fs.write on the target; never overwrites).",
+         SaveArgs, _save, _save_scope, (CAPABILITY, "fs.write"), 1, "local_write",
+         _save_health, 20.0),
+    ]  # fmt: skip
+    tools: list[Tool] = []
+    for tid, name, desc, a_model, handler, scopes, caps, risk, side, health, timeout in defs:
+        d = define(
+            id=tid,
+            name=name,
+            description=desc,
+            category="forge",
+            input_model=a_model,
+            output_model=ForgeOut,
+            capabilities=caps,
+            risk=risk,
+            side_effect=side,
+            status="implemented",
+            timeout_s=timeout,
+            limits=limits,
+            idempotent=side != "local_write",
+            documentation=desc + (_DOC if tid in (CAD_PART, CAD_ASSEMBLY) else ""),
+        )
+        tools.append(Tool(d, a_model, ForgeOut, handler, scopes, _sources, health))
+    return tools

@@ -30,6 +30,7 @@ from vector.api import design as design_routes
 from vector.api import discovery as discovery_routes
 from vector.api import engineering as engineering_routes
 from vector.api import engines as engine_routes
+from vector.api import forge as forge_routes
 from vector.api import geometry as geometry_routes
 from vector.api import home as home_routes
 from vector.api import knowledge as knowledge_routes
@@ -98,6 +99,7 @@ from vector.tools import (
     DesignService,
     DiscoveryService,
     EngineeringService,
+    ForgeService,
     GeometryService,
     NetPolicy,
     PerceptionService,
@@ -322,6 +324,7 @@ def build_tools(
     design = DesignService(db)
     geometry = GeometryService(db)
     reality = RealityService(db)
+    forge = ForgeService(settings.data_dir / "artifacts" / "forge", enabled=settings.forge_enabled)
     perception = PerceptionService(
         enabled=settings.perception_enabled, ttl_s=settings.perception_observation_ttl_s
     )
@@ -344,6 +347,7 @@ def build_tools(
             geometry=geometry,
             reality=reality,
             perception=perception,
+            forge=forge,
         ),
     )
     engineering.tools = service
@@ -761,6 +765,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(concept_routes.build_router(API, [Depends(require_token)]))
     app.include_router(design_routes.build_router(API, [Depends(require_token)]))
     app.include_router(geometry_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(forge_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))
     app.include_router(perception_routes.build_router(API, [Depends(require_token)]))
