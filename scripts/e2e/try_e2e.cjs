@@ -111,6 +111,24 @@ const check = (ok, name, extra = "") => {
       check(false, `mission ${id}`, `no reply: ${e.message.split("\n")[0]}`);
       continue;
     }
+    // a research step runs as the Research agent (autonomy L1); the scholarly search is R2, so
+    // Guardian asks the owner first and the plan pauses: approve it in the card, as the owner would
+    if (r.card && r.card.status === "awaiting_approval") {
+      const n = await page.locator('[data-role="assistant"], [data-role="notice"]').count();
+      await page.locator('[data-role="notice"] [data-testid="plan-card"][data-status="awaiting_approval"]').last().getByTestId("plan-approve").click();
+      await page.waitForFunction((k) => document.querySelectorAll('[data-role="assistant"], [data-role="notice"]').length > k && !document.querySelector("[data-live]"), n, { timeout: 120000 }).catch(() => {});
+      await page.waitForTimeout(800);
+      const last = page.locator('[data-role="assistant"], [data-role="notice"]').last();
+      const answer = await last.locator(":scope > p").first().innerText().catch(() => "");
+      const card = await last.locator('[data-testid="plan-card"]').evaluate((el) => ({
+        status: el.dataset.status,
+        verified: el.dataset.verified,
+        by: el.querySelector('[data-testid="plan-by"]')?.textContent ?? "",
+        steps: [...el.querySelectorAll('[data-testid="plan-step"]')].map((s) => s.dataset.state),
+        checks: el.querySelectorAll('[data-testid="plan-checks"] li').length,
+      })).catch(() => null);
+      r = { ...r, text: `${r.text}\n\n--- after Approve & continue ---\n\n${await last.innerText()}`, answer, card };
+    }
     fs.writeFileSync(path.join(outDir, `${id}.txt`), r.text);
     // the footer is localized: "Planned by gemini/… · verified" or "الخطة من gemini/… · تم التحقق"
     const planned = /(Planned by|الخطة من) gemini\//.test(r.answer);
@@ -213,7 +231,8 @@ const check = (ok, name, extra = "") => {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(1500);
     if (await open.isVisible()) await open.click();
-    const approve = page.getByRole("button", { name: "Approve" }).first();
+    // the door's request specifically (another pending request may be listed first)
+    const approve = page.locator('li.vx-task[title*="home."]').getByRole("button", { name: "Approve" }).first();
     await approve.waitFor({ timeout: 20000 });
     await page.screenshot({ path: path.join(outDir, "approval-pending.png") });
     await approve.click();

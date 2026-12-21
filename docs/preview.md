@@ -50,12 +50,12 @@ All of these ran live through the HUD in a simulated codespace with the real Gem
 | 1 | Find all real roots of x^3 - 6x^2 + 11x - 6 = 0, then verify each root by substituting it back into the polynomial. | roots 1, 2, 3 |
 | 2 | A steel cantilever beam 2 m long (E = 200 GPa, I = 8e-6 m^4, A = 0.005 m^2) carries a 10 kN downward point load at its free end. Simulate it to find the tip deflection, then verify it against the formula PL^3/(3EI). | ≈ 0.0167 m |
 | 3 | Model a 120 x 80 x 6 mm mounting plate with 4 holes of 8 mm diameter on a 60 mm pitch, then check that the part is valid and report its volume. | ≈ 56 400 mm³ |
-| 4 | Search the scholarly literature for papers on perovskite solar cell stability and list three of them with their titles and years. | three papers with sources |
+| 4 | Search the scholarly literature for papers on perovskite solar cell stability and list three of them with their titles and years. | the **Research agent** asks your approval first (a scholarly search is an R2 network call): click **Approve & continue** in the plan card, then three papers with sources |
 | 5 | Compute the determinant and the eigenvalues of the matrix [[4, 1], [2, 3]], then check that the product of the eigenvalues equals the determinant. | det 10, eigenvalues 2 and 5 |
 | 6 | احسب التكامل المحدد للدالة x*e^x من 0 إلى 1، ثم تحقق من النتيجة عدديًا. | 1 |
 | 7 | حوّل 72 كم/ساعة إلى متر/ثانية، ثم تحقق من النتيجة بحساب 72*1000/3600. | 20 m/s |
 | 8 | صمّم صفيحة 100×100×5 مم فيها أربعة ثقوب قطر كل منها 10 مم بتباعد 50 مم، ثم احسب كتلتها إذا كانت من الألومنيوم بكثافة 2700 kg/m^3. | ≈ 0.131 kg |
-| 9 | ابحث في الأدبيات العلمية عن أوراق حول تخزين الطاقة بالهيدروجين واذكر ثلاثة منها مع عناوينها وسنواتها. | three papers with sources |
+| 9 | ابحث في الأدبيات العلمية عن أوراق حول تخزين الطاقة بالهيدروجين واذكر ثلاثة منها مع عناوينها وسنواتها. | approve the Research agent's search in the card (**Approve & continue**), then three papers with sources |
 | 10 | احسب المتوسط والانحراف المعياري لهذه القياسات وتحقق من المتوسط: 12.1, 11.8, 12.4, 12.0, 11.9, 12.2 | mean ≈ 12.07 |
 | — | **Approval demo:** `Unlock the front door` → Tasks panel → **Approve** | the simulated door unlocks; nothing real is touched |
 

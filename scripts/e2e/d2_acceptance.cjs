@@ -91,7 +91,10 @@ fs.mkdirSync(outDir, { recursive: true });
       let r = await send(m.text);
       const expects = (m.expect || []).map((x) => new RegExp(x, "i"));
       const valuesIn = (s) => expects.every((re) => re.test(s));
-      if (m.kind === "approval" || (m.kind === "refuse" && m.decide)) {
+      // a research step runs as the Research agent and its R2 search waits for the owner:
+      // approve it in the card (as the owner would) unless the mission is about refusing
+      const pausedResearch = m.kind !== "refuse" && m.kind !== "approval" && r.card && r.card.status === "awaiting_approval";
+      if (m.kind === "approval" || (m.kind === "refuse" && m.decide) || pausedResearch) {
         const card = r.last.locator('[data-testid="plan-card"][data-status="awaiting_approval"]');
         if (!(await card.count())) {
           rec.detail = `no paused plan card (status=${r.card && r.card.status})`;
@@ -102,7 +105,7 @@ fs.mkdirSync(outDir, { recursive: true });
           }
         } else {
           const before = await replies().count();
-          await card.getByTestId(m.decide === "deny" ? "plan-deny" : "plan-approve").click();
+          await card.getByTestId(m.kind === "refuse" && m.decide === "deny" ? "plan-deny" : "plan-approve").click();
           await waitReply(before, 120000).catch(() => {});
           r = await read();
         }
