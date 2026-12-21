@@ -1241,6 +1241,18 @@ def test_a_reference_written_as_text_in_an_expression_reads_the_tool_output() ->
     fixed, notes = TP.inline_bare_refs(args, outputs)
     assert fixed["equations"] == ["x^2 = {{s1.result.descriptive.mean}}"] and len(notes) == 1
     assert TP.resolve(fixed, outputs)["equations"] == ["x^2 = 25"]
+    # a whole reference written as a string becomes a real reference (live: "{$ref: 's1…'}")
+    written = {"x": "{$ref: 's1.result.descriptive.mean'}", "y": "s1.result.descriptive.n"}
+    fixed2, notes2 = TP.inline_bare_refs(written, outputs)
+    assert (
+        fixed2
+        == {
+            "x": {"$ref": "s1.result.descriptive.mean"},
+            "y": {"$ref": "s1.result.descriptive.n"},
+        }
+        and len(notes2) == 2
+    )
+    assert TP.resolve(fixed2, outputs) == {"x": 25.0, "y": 4}
     # tokens that do not resolve, already-inline refs and $ref objects are left alone
     same = {
         "e": "s9.result.value + 1",
@@ -1248,3 +1260,12 @@ def test_a_reference_written_as_text_in_an_expression_reads_the_tool_output() ->
         "g": {"$ref": "s1.x"},
     }
     assert TP.inline_bare_refs(same, outputs) == (same, [])
+
+
+def test_a_check_path_missing_only_a_unit_suffix_is_repointed() -> None:
+    """Live (try e2e): a check on ``state.setpoint`` where the device reports ``setpoint_c``."""
+    outputs = {"s3": {"devices": [{"state": {"setpoint_c": 21.0, "temperature_c": 19.5}}]}}
+    assert TP.relocate(outputs, "s3.devices[0].state.setpoint") == "s3.devices[0].state.setpoint_c"
+    # two candidates with a suffix: not unique, not guessed
+    two = {"s1": {"state": {"t_c": 1.0, "t_f": 33.8}}}
+    assert TP.relocate(two, "s1.state.t") is None

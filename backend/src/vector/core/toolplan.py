@@ -667,8 +667,10 @@ def relocate(outputs: Mapping[str, Any], ref: str) -> str | None:
     levels below the point of the miss (observed live, repeatedly: ``s1.result.numeric`` for
     ``s1.result.value.numeric``). None when ``ref`` resolves, or the fix is not unique.
 
-    Deterministic and narrow: only a missing *key* (never an index), only the same key name,
-    and the rest of the path must then resolve. The value still comes from the tool's output."""
+    Deterministic and narrow: only a missing *key* (never an index), only the same key name
+    (or that name with a short unit suffix, ``setpoint`` → ``setpoint_c``, when it is the only
+    such key), and the rest of the path must then resolve. The value still comes from the
+    tool's output."""
     try:
         lookup(outputs, ref)
         return None
@@ -692,6 +694,16 @@ def relocate(outputs: Mapping[str, Any], ref: str) -> str | None:
             continue
         if key is None or not isinstance(cur, Mapping):
             return None
+        # the same name with a unit suffix (observed live: ``setpoint`` for ``setpoint_c``)
+        suffixed = [a for a in cur if re.fullmatch(rf"{re.escape(key)}_[a-z0-9]{{1,6}}", str(a))]
+        if len(suffixed) == 1:
+            cand = [*toks[:n], (suffixed[0], None), *toks[n + 1 :]]
+            text = _render(step, cand)
+            try:
+                lookup(outputs, text)
+            except RefError:
+                return None
+            return text
         found: list[str] = []
         for a, va in cur.items():
             if not isinstance(va, Mapping):
@@ -798,6 +810,13 @@ def unwrap_args(arguments: Any, outputs: Mapping[str, Any]) -> tuple[Any, list[s
 _BARE_REF = re.compile(r"(?<![\w.{$])(s[0-9]{1,2}(?:\.[A-Za-z_]\w*|\[[0-9]+\])+)")
 
 
+_REF_STRING = re.compile(
+    r"""\s*(?:\{\s*["']?\$ref["']?\s*:\s*["']?)?"""
+    r"(s[0-9]{1,2}(?:\.[A-Za-z_]\w*|\[[0-9]+\])+)"
+    r"""(?:["']?\s*\})?\s*"""
+)
+
+
 def inline_bare_refs(arguments: Any, outputs: Mapping[str, Any]) -> tuple[Any, list[str]]:
     """A reference written as plain text inside an expression (observed live:
     ``"x^2 = s1.result.descriptive.mean"``) becomes the inline form ``{{s1....}}`` when it
@@ -826,6 +845,15 @@ def inline_bare_refs(arguments: Any, outputs: Mapping[str, Any]) -> tuple[Any, l
             return {k: walk(x) for k, x in v.items()}
         if isinstance(v, list):
             return [walk(x) for x in v]
+        if isinstance(v, str) and (m := _REF_STRING.fullmatch(v)):
+            # a whole reference written as a string ('{$ref: "s1.x"}' or just 's1.x'): a real
+            # reference, so the value keeps its type (observed live)
+            try:
+                lookup(outputs, m.group(1))
+            except RefError:
+                return v
+            notes.append(f"{v.strip()} (written as text) → $ref {m.group(1)}")
+            return {"$ref": m.group(1)}
         if isinstance(v, str) and _BARE_REF.search(v):
             return text(v)
         return v
