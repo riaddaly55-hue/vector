@@ -118,7 +118,7 @@ const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
 describe("integrated preview", () => {
   it("shows every approved domain with registry maturity, live status and honest probes", async () => {
     ui();
-    expect(DOMAINS).toHaveLength(25);
+    expect(DOMAINS).toHaveLength(26);
     for (const d of DOMAINS) expect(screen.getByTestId(`pv-card-${d.id}`)).toBeTruthy();
     const sci = screen.getByTestId("pv-card-science");
     await waitFor(() => expect(within(sci).getByText(/M2 · Started/)).toBeTruthy());

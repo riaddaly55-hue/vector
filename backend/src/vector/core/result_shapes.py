@@ -37,6 +37,16 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.reference.difference_pct", "difference from the closed form, % (may be null)"),
         ("data.mesh.nodes", "mesh size"),
     ],
+    "forge.optimize": [
+        ("verdict", "'verified' when every check passed (incl. the benchmark reference)"),
+        (
+            "data.objective.value",
+            "optimum: weight (truss), compliance (topology; data.volume_fraction is the "
+            "material fraction) or the size in mm (fea_sizing; data.runs lists each FEA run)",
+        ),
+        ("data.areas", "truss: optimal member areas, in member order"),
+        ("data.reference.difference_pct", "difference from the published optimum, % (or null)"),
+    ],
     "math.solve": [
         ("result.solutions[0].x.exact", "one dict per solution, keyed by variable name"),
         ("result.solutions[0].x.numeric", "decimal value (may be null)"),
@@ -202,6 +212,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "forge.materials": {"action": "get", "material": "al6061-t6"},
     "forge.cad_assembly": {"template": "two_bar_linkage", "sweep_samples": 0},
     "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},
+    "forge.optimize": {"kind": "truss", "truss": {"benchmark": "three_bar"}},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},
         "unit": "mm",

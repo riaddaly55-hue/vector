@@ -69,3 +69,26 @@ export function ViewFea({ executionId }: { executionId: string }) {
     </div>
   );
 }
+
+const OptView = lazy(() => import("../../forge/OptView"));
+
+/** Forge structural optimization runs: the optimal design and its checks are kept in the artifact store. */
+export const OPT_TOOLS: ReadonlySet<string> = new Set(["forge.optimize"]);
+
+/** "View optimization result" for one forge optimization: density map or truss, history, checks. */
+export function ViewOpt({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="view-opt" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? t("opt.hide") : t("opt.show")}
+      </button>
+      {open && (
+        <Suspense fallback={<p className="vx-chat-meta">{t("forge.loading")}</p>}>
+          <OptView executionId={executionId} />
+        </Suspense>
+      )}
+    </div>
+  );
+}

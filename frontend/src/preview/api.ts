@@ -115,11 +115,13 @@ export const previewApi = {
     api.post<{ execution: ExecutionView; simulation: Json | null }>(`/simulation-domains/${domain}`, { specification, purpose: "integrated preview" }),
   cadPlate: (requirements: Json) => api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json } | null } & Json>("/geometry/cad/plate", { requirements }),
   cadCapabilities: () => api.get<Json>("/geometry/cad/capabilities"),
-  forgeStatus: () => api.get<{ cad_available: boolean; fea_available?: boolean; templates: string[]; materials: number; indices: Record<string, string> } & Json>("/forge/status"),
+  forgeStatus: () => api.get<{ cad_available: boolean; fea_available?: boolean; opt_available?: boolean; templates: string[]; materials: number; indices: Record<string, string> } & Json>("/forge/status"),
   forgeAssembly: (template: string, params: Json = {}) =>
     api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json; artifacts: Json[] } | null } & Json>("/forge/cad/assembly", { template, params, sweep_samples: 7 }),
   forgeFea: (template: string, analysis: "static" | "modal" = "static") =>
     api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json; artifacts: Json[] } | null } & Json>("/forge/fea", { template, analysis }),
+  forgeOptimize: (body: Json) =>
+    api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json; artifacts: Json[] } | null } & Json>("/forge/optimize", body),
   forgeMaterials: (body: Json) => api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json } | null } & Json>("/forge/materials", body),
   analyzeDataset: (text: string) => api.post<{ execution: ExecutionView; output: Json | null } & Json>("/discovery/datasets/analyze", { text, format: "csv" }),
   spatialCapabilities: () => api.get<{ tools: string[]; tracking: string; face_recognition: boolean } & Json>("/spatial/capabilities"),

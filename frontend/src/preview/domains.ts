@@ -13,6 +13,7 @@ import {
   PlateTry,
   ForgeCadTry,
   ForgeFeaTry,
+  ForgeOptTry,
   MaterialsTry,
   CoreTry,
   DiscoveryTry,
@@ -210,6 +211,17 @@ export const DOMAINS: Domain[] = [
       return { level: f.fea_available ? "ok" : "off", facts: [["pv.f.forge_fea", Boolean(f.fea_available)]] };
     },
     Try: ForgeFeaTry,
+  },
+  {
+    id: "forgeopt",
+    title: "pv.d.forgeopt",
+    available: "pv.a.forgeopt",
+    caps: ["forge.optimize"],
+    status: async () => {
+      const f = await previewApi.forgeStatus();
+      return { level: f.opt_available ? "ok" : "off", facts: [["pv.f.forge_opt", Boolean(f.opt_available)]] };
+    },
+    Try: ForgeOptTry,
   },
   {
     id: "materials",

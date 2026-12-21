@@ -11,6 +11,7 @@ import { SimulationVisual } from "../sim/SimulationVisual";
 
 const AssemblyView = lazy(() => import("../forge/AssemblyView"));
 const FeaView = lazy(() => import("../forge/FeaView"));
+const OptView = lazy(() => import("../forge/OptView"));
 
 export type PreviewLink = "chat" | "missions" | "research" | "modeling" | "spatial" | "approvals";
 export type OpenFn = (to: PreviewLink, arg?: string) => void;
@@ -882,6 +883,51 @@ export function ForgeFeaTry({ onOpen }: TryProps) {
       {job && (
         <Suspense fallback={<p className="vx-ms-dim">{t("pv.running")}</p>}>
           <FeaView key={job} job={job} />
+        </Suspense>
+      )}
+    </Panel>
+  );
+}
+
+/** Structural optimization on generic benchmarks: each optimum is checked against a published or closed form. */
+export function ForgeOptTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const r = useRun();
+  const [job, setJob] = useState<string | null>(null);
+  const go = (body: Json) =>
+    r.run(
+      () => previewApi.forgeOptimize(body),
+      (d) => {
+        const data = (d.output?.data ?? {}) as Json;
+        const id = typeof data.job === "string" ? data.job : "";
+        setJob(id || null);
+        const ref = (data.reference ?? null) as Json | null;
+        return {
+          raw: d,
+          execution: d.execution,
+          rows: [
+            ["status", d.execution.status],
+            ["verdict", d.output?.verdict],
+            [String(pick(pick(data, "objective"), "name") ?? t("pv.t.opt_objective")), pick(pick(data, "objective"), "value")],
+            [t("pv.t.opt_reference"), ref ? `${Number(ref.difference_pct).toFixed(2)} % (≤ ${String(ref.tolerance_pct)} %)` : "—"],
+          ],
+          list: d.output?.text ? [d.output.text] : undefined,
+        };
+      },
+    );
+  return (
+    <Panel r={r} onOpen={onOpen}>
+      <p className="vx-ms-dim">{t("pv.t.opt_note")}</p>
+      <div className="vx-pv-actions">
+        <Button id="pv-opt-three-bar" busy={r.busy} onClick={() => void go({ kind: "truss", truss: { benchmark: "three_bar" } })} label={t("pv.t.opt_three_bar")} />
+        <Button id="pv-opt-ten-bar" busy={r.busy} onClick={() => void go({ kind: "truss", truss: { benchmark: "ten_bar" } })} label={t("pv.t.opt_ten_bar")} />
+        <Button id="pv-opt-mbb" busy={r.busy} onClick={() => void go({ kind: "topology", topology: { problem: "mbb" } })} label={t("pv.t.opt_mbb")} />
+        <Button id="pv-opt-tie" busy={r.busy} onClick={() => void go({ kind: "topology", topology: { problem: "tie_bar", nelx: 60, nely: 30, volume_fraction: 0.3 } })} label={t("pv.t.opt_tie")} />
+        <Button id="pv-opt-sizing" busy={r.busy} onClick={() => void go({ kind: "fea_sizing" })} label={t("pv.t.opt_sizing")} />
+      </div>
+      {job && (
+        <Suspense fallback={<p className="vx-ms-dim">{t("pv.running")}</p>}>
+          <OptView key={job} job={job} />
         </Suspense>
       )}
     </Panel>

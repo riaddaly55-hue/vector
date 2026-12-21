@@ -47,6 +47,7 @@ MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
     "forge.save_artifact",
 )
 FEA = "forge.fea"
+OPTIMIZE = "forge.optimize"
 TEMPLATES: dict[str, Callable[..., dict[str, Any]]] = {
     "two_bar_linkage": templates.two_bar_linkage,
     "robot_arm": templates.robot_arm,
@@ -125,6 +126,16 @@ class FeaArgs(Args):
     profile: Profile = "standard"
 
 
+class OptimizeArgs(Args):
+    """A structural optimization; the fields are those of ``vector.forge.opt_spec.OptSpec``."""
+
+    kind: Literal["truss", "topology", "fea_sizing"]
+    truss: dict[str, Any] | None = None
+    topology: dict[str, Any] | None = None
+    sizing: dict[str, Any] | None = None
+    profile: Profile = "standard"
+
+
 class SaveArgs(Args):
     job: JobId
     name: ArtifactName
@@ -163,11 +174,13 @@ def _runner(ctx: ToolContext) -> ForgeRunner:
 
 
 def _strip_meshes(result: dict[str, Any]) -> dict[str, Any]:
-    # drop drawable geometry (CAD "mesh" with positions, FEA "display"); keep FEA mesh statistics
+    # drop drawable geometry (CAD "mesh" with positions, FEA "display", topology "density");
+    # keep FEA mesh statistics; the HUD reads the full result.json artifact
     out = {
         k: v
         for k, v in result.items()
-        if k != "display" and not (k == "mesh" and (v is None or "positions_b64" in v))
+        if k not in ("display", "density")
+        and not (k == "mesh" and (v is None or "positions_b64" in v))
     }
     if isinstance(out.get("parts"), dict):
         out["parts"] = {
@@ -386,6 +399,44 @@ async def _fea(a: FeaArgs, ctx: ToolContext) -> Out:
     return await _run_cad(ctx, FEA, "fea.solve", {"fea": spec}, a.profile, _fea_text)
 
 
+def _opt_text(r: dict[str, Any]) -> str:
+    obj = r.get("objective") or {}
+    kind = r.get("kind")
+    if kind == "truss":
+        head = f"truss sizing ({r.get('benchmark') or 'custom truss'})"
+    elif kind == "topology":
+        head = (
+            f"topology optimization ({r.get('problem')}), material fraction "
+            f"{r.get('volume_fraction', 0):.3f}, {r.get('iterations')} iterations"
+        )
+    else:
+        head = (
+            f"FEA sizing of the {r.get('template')} {r.get('variable')} for "
+            f"{r.get('quantity')} ≤ {r.get('limit')}, {len(r.get('runs') or [])} FEA runs"
+        )
+    parts = [head, f"{obj.get('name')} {obj.get('value', 0):.6g}"]
+    ref = r.get("reference")
+    if ref:
+        parts.append(
+            f"reference {ref['expected']:.6g} vs computed {ref['computed']:.6g} "
+            f"({ref['difference_pct']:+.2f} %)"
+        )
+    return "; ".join(parts)
+
+
+async def _optimize(a: OptimizeArgs, ctx: ToolContext) -> Out:
+    from vector.forge.opt_spec import OptSpec
+
+    spec = a.model_dump(exclude={"profile"}, exclude_none=True)
+    try:
+        OptSpec.model_validate(spec)
+    except ValueError as exc:
+        raise ToolError(
+            "invalid_input", f"optimization specification: {exc}"[:1500], status=422
+        ) from exc
+    return await _run_cad(ctx, OPTIMIZE, "opt.solve", {"opt": spec}, a.profile, _opt_text)
+
+
 async def _save(a: SaveArgs, ctx: ToolContext) -> Out:
     svc = _forge(ctx)
     src = svc.artifacts.path(a.job, a.name)
@@ -450,6 +501,15 @@ def _fea_health(ctx: ToolContext) -> tuple[str, list[str]]:
     return "available", []
 
 
+def _opt_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    svc = ctx.forge
+    if svc is None or svc.runner is None:
+        return "unavailable", ["the forge worker is not configured"]
+    if importlib.util.find_spec("scipy") is None:
+        return "unavailable", ["SciPy not installed (backend 'numerical' extra)"]
+    return "available", []
+
+
 def _save_health(ctx: ToolContext) -> tuple[str, list[str]]:
     if ctx.forge is None or ctx.workspace is None:
         return "unavailable", ["the forge or the workspace is not configured"]
@@ -471,6 +531,16 @@ _FEA_DOC = (
     "peak away from supports (used for the safety factor). 'verified' means every check "
     "passed; for a part without a closed-form reference the evidence is numerical only "
     "(mesh volume, equilibrium, convergence) and the result says so."
+)
+
+
+_OPT_DOC = (
+    " Runs in the isolated forge worker (FEA sizing starts CalculiX as an allowlisted solver "
+    "with its own time limit). 'verified' means every check passed: for trusses the KKT "
+    "optimality conditions, constraints and equilibrium; for topology the volume, "
+    "convergence and a finite-difference check of the sensitivities; for FEA sizing the "
+    "limit, the FEA run's own checks and, for the cantilever deflection, the Timoshenko "
+    "closed form. Benchmarks are compared with published or closed-form optima."
 )
 
 
@@ -509,6 +579,14 @@ def forge_tools() -> list[Tool]:
          "database. Checks: mesh volume, equilibrium, mesh convergence, closed-form or NAFEMS "
          "reference (benchmarks).",
          FeaArgs, _fea, _compute_scope(FEA), (CAPABILITY,), 0, "compute", _fea_health, 150.0),
+        (OPTIMIZE, "Forge Structural Optimization",
+         "Structural optimization: minimum-weight truss sizing under stress and displacement "
+         "limits (custom 2D truss or the three_bar / ten_bar benchmarks; SLSQP, several load "
+         "cases); 2D minimum-compliance topology optimization (SIMP with density filter and "
+         "Heaviside projection; mbb, cantilever, tie_bar); and sizing one cantilever dimension "
+         "so a 3D FEA result meets a limit (gmsh + CalculiX runs).",
+         OptimizeArgs, _optimize, _compute_scope(OPTIMIZE), (CAPABILITY,), 0, "compute",
+         _opt_health, 150.0),
         (SAVE, "Forge Save Artifact",
          "Copy a forge artifact (STEP, STL, 3MF, JSON, CSV, report) into the workspace as a new "
          "file (fs.write on the target; never overwrites).",
@@ -532,7 +610,7 @@ def forge_tools() -> list[Tool]:
             limits=limits,
             idempotent=side != "local_write",
             documentation=desc
-            + (_DOC if tid in (CAD_PART, CAD_ASSEMBLY) else _FEA_DOC if tid == FEA else ""),
+            + {CAD_PART: _DOC, CAD_ASSEMBLY: _DOC, FEA: _FEA_DOC, OPTIMIZE: _OPT_DOC}.get(tid, ""),
             # 0.2.0: the heavy profile was removed from the CAD tools (stored definitions differ)
             version=_VERSIONS.get(tid, "0.1.0"),
         )

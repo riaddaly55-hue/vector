@@ -169,8 +169,9 @@ class ArtifactStore:
         }
 
 
-# operation families whose worker starts a solver binary (see ``worker.SOLVERS``)
-SOLVER_OPERATIONS = frozenset({"fea"})
+# operation families whose worker may start a solver binary (see ``worker.SOLVERS``); "opt"
+# runs CalculiX for FEA sizing
+SOLVER_OPERATIONS = frozenset({"fea", "opt"})
 
 
 class ForgeRunner:

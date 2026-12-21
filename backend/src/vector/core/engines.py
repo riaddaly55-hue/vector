@@ -366,6 +366,96 @@ def _fea(text: str) -> EngineIntent | None:
     return None
 
 
+# Structural optimization on the generic benchmarks (capability 3). A request names an
+# optimization and a benchmark; own numbers or materials go to the planner.
+_OPT_ASK = re.compile(
+    r"\b(?:optimi[sz](?:e|ed|ation|ing)|minimum[- ]weight|lightest|minimi[sz]e\s+(?:the\s+)?"
+    r"(?:weight|mass|compliance)|size|sizing|topology)\b|تحسين|حسّن|حسن\s|أمثلة|أخف\s+وزن|"
+    r"أقل\s+وزن|تحجيم|طوبولوجي",
+    re.I,
+)
+_OPT_THREE_BAR = re.compile(
+    r"\b(?:three|3)[- ]bar\s+truss\b|جمالون\s+(?:ب)?ثلاث(?:ة)?\s+قضبان", re.I
+)
+_OPT_TEN_BAR = re.compile(r"\b(?:ten|10)[- ]bar\s+truss\b|جمالون\s+(?:ب)?عشر(?:ة)?\s+قضبان", re.I)
+_OPT_TOPOLOGY = re.compile(r"\btopolog(?:y|ical)\b|طوبولوجي", re.I)
+_OPT_MBB = re.compile(r"\bmbb\b|messerschmitt", re.I)
+_OPT_TIE = re.compile(r"\btie[- ]?bar\b|\btie\s+rod\b|قضيب\s+شد", re.I)
+_OPT_SIZE_FOR = re.compile(
+    r"\b(?:size|sizing|optimi[sz]e)\b.*\b(?:height|depth|section)\b.*\bdeflection\b|"
+    r"تحجيم.*(?:ارتفاع|مقطع).*انحراف",
+    re.I,
+)
+
+
+def _optimize(text: str) -> EngineIntent | None:
+    """ "optimize the three-bar truss" → truss sizing benchmark; "topology optimization of a
+    cantilever" → SIMP; "size the cantilever height for a deflection limit" → FEA sizing."""
+    if _FEA_EXPLAIN.search(text) or not _OPT_ASK.search(text):
+        return None
+    bench = _OPT_THREE_BAR.sub(" ", _OPT_TEN_BAR.sub(" ", text))
+    if re.search(r"\d|[٠-٩]", bench) or _FEA_MATERIAL_WORD.search(text):
+        return None
+    tool, engine = "forge.optimize", "structural optimization"
+    if _OPT_TEN_BAR.search(text):
+        return EngineIntent(
+            tool,
+            {"kind": "truss", "truss": {"benchmark": "ten_bar"}},
+            engine,
+            {
+                "en": "Sizing the ten-bar truss benchmark for minimum weight",
+                "ar": "تحجيم جمالون القضبان العشرة المرجعي لأقل وزن",
+            },
+        )
+    if _OPT_THREE_BAR.search(text):
+        return EngineIntent(
+            tool,
+            {"kind": "truss", "truss": {"benchmark": "three_bar"}},
+            engine,
+            {
+                "en": "Sizing the three-bar truss benchmark for minimum weight",
+                "ar": "تحجيم جمالون القضبان الثلاثة المرجعي لأقل وزن",
+            },
+        )
+    if _OPT_TOPOLOGY.search(text):
+        problem = (
+            "tie_bar"
+            if _OPT_TIE.search(text)
+            else "cantilever"
+            if _FEA_CANTILEVER.search(text)
+            else "mbb"
+            if _OPT_MBB.search(text) or re.search(r"\bbeam\b|عارضة", text, re.I)
+            else None
+        )
+        if problem is None:
+            return None
+        names = {
+            "mbb": ("an MBB beam", "عارضة MBB"),
+            "cantilever": ("a cantilever", "عارضة كابولية"),
+            "tie_bar": ("a tie bar", "قضيب شد"),
+        }[problem]
+        return EngineIntent(
+            tool,
+            {"kind": "topology", "topology": {"problem": problem}},
+            engine,
+            {
+                "en": f"Running a 2D topology optimization of {names[0]} (SIMP)",
+                "ar": f"تشغيل تحسين طوبولوجي ثنائي الأبعاد لـ{names[1]} (SIMP)",
+            },
+        )
+    if _OPT_SIZE_FOR.search(text) and _FEA_CANTILEVER.search(text):
+        return EngineIntent(
+            tool,
+            {"kind": "fea_sizing"},
+            engine,
+            {
+                "en": "Sizing the cantilever height for a 1 mm tip deflection with 3D FEA runs",
+                "ar": "تحجيم ارتفاع العارضة الكابولية لانحراف طرفي 1 مم بتحليلات عناصر محدودة",
+            },
+        )
+    return None
+
+
 _MATERIAL = re.compile(
     r"^\s*(?:what\s+are\s+the\s+|show\s+(?:me\s+)?(?:the\s+)?|give\s+me\s+the\s+)?"
     r"material\s+(?:properties|data)\s+(?:of|for)\s+"
@@ -377,6 +467,9 @@ _MATERIAL = re.compile(
 def _forge(text: str) -> EngineIntent | None:
     """ "design a robot arm assembly and export STEP" → forge.cad_assembly (generic template);
     "material properties of Ti-6Al-4V" → forge.materials."""
+    opt = _optimize(text)
+    if opt is not None:
+        return opt
     fea = _fea(text)
     if fea is not None:
         return fea

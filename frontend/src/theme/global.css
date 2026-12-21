@@ -483,6 +483,11 @@ button:disabled { cursor: not-allowed; }
 .vx-fea-fields .vx-btn[aria-checked="true"] { border-color: var(--vx-accent, #dca43c); color: var(--vx-accent, #dca43c); }
 .vx-fea-legend { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 12px; color: var(--vx-text-2, inherit); }
 .vx-fea-ramp { height: 8px; border-radius: 4px; }
+.vx-opt-density { width: 100%; max-width: 640px; image-rendering: pixelated; border: 1px solid var(--vx-line-2); display: block; }
+.vx-opt-truss { width: 100%; max-width: 640px; display: block; }
+.vx-opt-node { fill: var(--vx-text, #f2e8d8); }
+.vx-opt-support { fill: none; stroke: var(--vx-text-2, #b8a88f); stroke-width: 1.5; }
+.vx-opt-history { display: grid; gap: 2px; color: var(--vx-accent, #dca43c); max-width: 320px; }
 
 /* ---------- live simulation visuals (Directive #3 step 3): the solver's own numbers, sequential gold ramp ---------- */
 .vx-sim { margin: 8px 0 0; }

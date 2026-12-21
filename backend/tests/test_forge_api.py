@@ -24,6 +24,7 @@ def test_forge_tools_are_registered_with_a_guardian_risk_class() -> None:
         "forge.cad_part",
         "forge.cad_assembly",
         "forge.fea",
+        "forge.optimize",
         "forge.save_artifact",
     ):
         assert tid in tools
@@ -32,6 +33,7 @@ def test_forge_tools_are_registered_with_a_guardian_risk_class() -> None:
     assert "fs.write" in tools["forge.save_artifact"].required_capabilities
     assert tools["forge.cad_assembly"].risk == 0
     assert tools["forge.fea"].risk == 0
+    assert tools["forge.optimize"].risk == 0
     assert CAPABILITIES["forge.compute"].min_risk == Risk.R0
 
 
@@ -194,6 +196,81 @@ def test_core_recognises_generic_fea_benchmarks_only() -> None:
     assert read_intent("FEA of an aluminium cantilever") is None
     assert read_intent("the cantilever looks nice") is None  # no analysis asked
     assert read_intent("stress analysis of an exoskeleton strut") is None  # no project presets
+
+
+def test_core_recognises_generic_optimization_benchmarks_only() -> None:
+    from vector.core.engines import read_intent
+
+    cases = {
+        "Optimize the three-bar truss": {"kind": "truss", "truss": {"benchmark": "three_bar"}},
+        "minimum-weight sizing of the 10-bar truss": {
+            "kind": "truss",
+            "truss": {"benchmark": "ten_bar"},
+        },
+        "Topology optimization of a cantilever": {
+            "kind": "topology",
+            "topology": {"problem": "cantilever"},
+        },
+        "topology optimisation of the MBB beam": {
+            "kind": "topology",
+            "topology": {"problem": "mbb"},
+        },
+        "topology optimization of a tie bar": {
+            "kind": "topology",
+            "topology": {"problem": "tie_bar"},
+        },
+        "Size the cantilever height for a deflection limit": {"kind": "fea_sizing"},
+        "حسّن جمالون بثلاثة قضبان لأقل وزن": {"kind": "truss", "truss": {"benchmark": "three_bar"}},
+        "تحسين طوبولوجي لعارضة كابولية": {
+            "kind": "topology",
+            "topology": {"problem": "cantilever"},
+        },
+    }
+    for text, args in cases.items():
+        got = read_intent(text)
+        assert got and got.tool_id == "forge.optimize" and got.arguments == args, text
+    for text in (
+        "what is topology optimization? explain",
+        "topology optimization",  # no benchmark named
+        "optimize a 3-bar truss with 5 kN loads",  # own numbers: the planner
+        "optimize my aluminium bracket",
+        "optimize the exoskeleton frame",  # no project presets
+        "what size is the truss",
+    ):
+        assert read_intent(text) is None, text
+    # an FEA request is still an FEA request
+    fea_req = read_intent("Run an FEA of a cantilever beam")
+    assert fea_req and fea_req.tool_id == "forge.fea"
+
+
+@pytest.mark.skipif(importlib.util.find_spec("scipy") is None, reason="SciPy not installed")
+def test_optimize_route_runs_the_three_bar_truss(client: Any, auth: dict[str, str]) -> None:
+    r = client.post(
+        "/api/v1/forge/optimize",
+        headers=auth,
+        json={"kind": "truss", "truss": {"benchmark": "three_bar"}, "profile": "quick"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["execution"]["status"] == "completed", body
+    out = body["output"]
+    assert out["verdict"] == "verified"
+    assert abs(out["data"]["reference"]["difference_pct"]) < 0.01
+    assert "truss sizing" in out["text"]
+    topo = client.post(
+        "/api/v1/forge/optimize",
+        headers=auth,
+        json={"kind": "topology", "topology": {"problem": "tie_bar", "nelx": 30, "nely": 15}},
+    ).json()["output"]
+    assert "density" not in topo["data"]  # the image is served to the HUD, not to the model
+    assert any(a["name"] == "result.json" for a in topo["artifacts"])
+    bad = client.post(
+        "/api/v1/forge/optimize", headers=auth, json={"kind": "topology", "topology": {"nelx": 3}}
+    ).json()["execution"]
+    # the spec is checked before the worker starts; the execution records the refusal
+    assert bad["status"] == "failed" and "invalid_input" in str(bad["error"])
+    unknown = client.post("/api/v1/forge/optimize", headers=auth, json={"kind": "shape"})
+    assert unknown.status_code == 422
 
 
 fea = pytest.mark.skipif(

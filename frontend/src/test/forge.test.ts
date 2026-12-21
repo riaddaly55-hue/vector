@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { axisRotation, clampValue, decodeMesh, maxDiff, placements, type InstanceInfo, type JointInfo, type Mat4 } from "../forge/assemblyMath";
 import { viewFromResult } from "../forge/AssemblyView";
 import { feaFromResult } from "../forge/FeaView";
+import { decodeDensity, historyPath, optFromResult, trussLayout } from "../forge/optMath";
 import { autoScale, colours, decodeFea, maxNorm, ramp, type FeaDisplay } from "../forge/feaMath";
 import mechanism from "../forge/mechanism.fixture.json";
 import fixture from "../forge/robotArm.fixture.json";
@@ -150,5 +151,58 @@ describe("forge FEA viewer maths", () => {
     expect(m.analysis).toBe("modal");
     expect(m.reference).toBeNull();
     expect(m.safetyFactor).toBeNull();
+  });
+});
+
+describe("structural optimization view model", () => {
+  const f32b64 = (a: number[]) => Buffer.from(new Float32Array(a).buffer).toString("base64");
+
+  it("decodes a topology density map and refuses a size mismatch", () => {
+    const v = optFromResult("fj_00112233445566aa", {
+      kind: "topology",
+      problem: "tie_bar",
+      verified: true,
+      objective: { name: "compliance", value: 6.6533 },
+      volume_fraction: 0.5,
+      iterations: 25,
+      history: [20, 10, 6.65],
+      density: { nelx: 3, nely: 2, dtype: "float32", b64: f32b64([0, 1, 0, 1, 1, 1]) },
+      reference: { quantity: "compliance", expected: 6.6667, computed: 6.6533, difference_pct: -0.2, tolerance_pct: 2, formula: "C = F² L / (E h t)" },
+      checks: [{ name: "volume", status: "passed", detail: "0.5" }],
+    });
+    expect(v.kind).toBe("topology");
+    expect(v.density?.nelx).toBe(3);
+    expect(Array.from(v.density!.rho)).toEqual([0, 1, 0, 1, 1, 1]);
+    expect(v.reference?.source).toContain("F² L");
+    expect(() => decodeDensity({ nelx: 4, nely: 2, dtype: "float32", b64: f32b64([0, 1]) })).toThrow();
+  });
+
+  it("lays out a truss with width by area and dashes for compression", () => {
+    const v = optFromResult("fj_00112233445566aa", {
+      kind: "truss",
+      benchmark: "bracket",
+      nodes: [[0, 0], [0, -1000], [1000, 0]],
+      members: [[0, 2], [1, 2]],
+      areas: [100, 141.4],
+      stresses: [[100, -100]],
+      stress_ratio: [[1, 1]],
+      supports: [{ node: 0 }, { node: 1 }],
+      load_cases: [[{ node: 2, fy: -10000 }]],
+      checks: [],
+    });
+    const g = trussLayout(v.truss!, 480, 260);
+    expect(g.members).toHaveLength(2);
+    expect(g.members[0]!.compression).toBe(false);
+    expect(g.members[1]!.compression).toBe(true);
+    expect(g.members[1]!.width).toBeCloseTo(10, 5); // the largest area gets the full width
+    expect(g.members[0]!.width).toBeCloseTo(1 + 9 * Math.sqrt(100 / 141.4), 5);
+    // y up in the model is up on screen: node 1 (y = −1000) is drawn below node 0
+    expect(g.nodes[1]![1]).toBeGreaterThan(g.nodes[0]![1]);
+  });
+
+  it("draws the objective history on a log scale when it spans a decade", () => {
+    const p = historyPath([1000, 100, 10], 300, 60).split(" ").map((s) => s.split(",").map(Number));
+    expect(p[1]![1]).toBeCloseTo(30, 5); // log10 midpoint
+    expect(historyPath([5], 300, 60)).toBe("");
   });
 });

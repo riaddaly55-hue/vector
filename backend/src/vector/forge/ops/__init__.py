@@ -8,9 +8,9 @@ REGISTRY: list[Operation] = []
 
 
 def _collect() -> None:
-    from vector.forge.ops import cad, fea
+    from vector.forge.ops import cad, fea, optimize
 
-    for module in (cad, fea):
+    for module in (cad, fea, optimize):
         REGISTRY.extend(module.OPS)
 
 

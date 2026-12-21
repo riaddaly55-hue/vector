@@ -100,7 +100,7 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 # Untyped engine bindings used by the forge worker (OpenCascade, meshing, multibody).
-module = ["OCP", "OCP.*", "gmsh", "mujoco", "mujoco.*", "control", "control.*"]
+module = ["OCP", "OCP.*", "gmsh", "mujoco", "mujoco.*", "control", "control.*", "scipy", "scipy.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

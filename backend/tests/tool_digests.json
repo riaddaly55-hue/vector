@@ -65,6 +65,7 @@
  "forge.fea@0.2.0": "7f8aab43d64680573fc5a896bed705f6bdb6a2bba8e5a91b73089cab4ec11ec6",
  "forge.fea@0.3.0": "d3134e7bf33c96d10b3de9f69f9dda9f46d8c827cb21d5e03b1b21232256456f",
  "forge.materials@0.1.0": "54bbdae23f3608e2779c2de79b966f2bff58f327a9867f0b5671b6ee377a97a8",
+ "forge.optimize@0.1.0": "6e4e71b7a392571a43c7fb76a0827e84c54d643f3c71f98e046cdea3a9dc4aa2",
  "forge.save_artifact@0.1.0": "cda3977ecefe0ff934bee80d01d4cdb85c13700876bb7dd80ff0eb648c1eaa39",
  "geometry.boolean@0.1.0": "128e42e6b3365f25dfc6cc5d5a82dcd1486a58d38482b10d3f119e90e6602996",
  "geometry.cad_plate@0.1.0": "83d8f82572f5aaa0536ada481a02c667cf7ca9db27196f3cffe15bd4e5a95d89",
