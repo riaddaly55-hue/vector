@@ -108,17 +108,23 @@ HUD (browser)                                         gateway (FastAPI, loopback
 Where the server pipeline has no local models (try-it mode in a Codespace), the HUD can use the
 browser's own speech APIs instead (`frontend/src/voice/browserSpeech.ts`). The directive allows this
 when it is labelled. It differs from the rules above in one way: **in Chrome, the audio of each press
-goes to Google's speech service** to become text. That is why:
+goes to Google's speech service the whole time the button is held** (the words shown while you
+hold come back from it); V.E.C.T.O.R.'s Core gets the words only on release. That is why:
 
 - it is off until the owner agrees to a notice that says exactly this (stored in the browser;
   right-click the mic to see it again or turn it off). A test enforces that the recognizer is never
   created before consent, and that this is the only module touching the browser speech APIs;
 - it is push-to-talk only: it listens while the mic button (or Space/Enter on it) is held. Nothing
-  is sent to the Core until release, and Esc drops the press;
+  is sent to the Core until release. Esc, focus leaving the mic, the window losing focus, a hidden
+  tab, or browser mode ending mid-press all drop the press without sending it; a key or pointer
+  release anywhere ends it;
 - it is always shown: the mic is lit, a "● Listening · browser speech" chip shows the words as
   heard, and the Orb shows Listening;
-- replies are spoken with `speechSynthesis` (the browser's or OS's installed voices), only for
-  requests the owner spoke, and never for typed ones. Pressing the mic or Esc stops a spoken reply;
+- replies are spoken with `speechSynthesis` only with a voice that runs on the device
+  (`localService`). Chrome's "Google …" voices are network voices and would send the reply's text
+  away, so they are never used; without a local voice the reply stays text and the HUD says so.
+  Replies are spoken only for requests the owner spoke, never for typed ones. Pressing the mic or
+  Esc stops a spoken reply;
 - AR/EN follows the HUD language (`ar-SA` / `en-US`). A spoken request is an ordinary Core request,
   under the same Guardian rules as a typed one.
 

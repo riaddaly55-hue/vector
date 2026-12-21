@@ -192,7 +192,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   // Browser voice (push-to-talk with the browser's speech APIs) where the server pipeline is not usable.
   const browserVoice = useBrowserVoice(
     chat,
-    (text) => runCommand(text) ?? null,
+    (text) => runCommand(text, true) ?? null,
     () => t("voice.browser.done"),
   );
   const [voiceConsent, setVoiceConsent] = useState(false);
@@ -221,9 +221,21 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     }
     browserVoice.speech.start(lang === "ar" ? "ar" : "en");
   };
+  // release always ends a press, even if browser mode ended while the button was held
   const releaseMic = () => {
-    if (browserMode) browserVoice.speech.stop();
+    if (browserVoice.speech.state.status === "listening") browserVoice.speech.stop();
   };
+  useEffect(() => {
+    if (!browserMode) browserVoice.speech.abort();
+  }, [browserMode, browserVoice.speech]);
+  // a keyboard hold ends wherever the key comes up
+  useEffect(() => {
+    const up = (e: KeyboardEvent) => {
+      if ((e.key === " " || e.key === "Enter") && browserVoice.speech.state.status === "listening") browserVoice.speech.stop();
+    };
+    window.addEventListener("keyup", up);
+    return () => window.removeEventListener("keyup", up);
+  }, [browserVoice.speech]);
 
   const level = status.error ? "danger" : !s ? "warn" : s.guardian.audit_ok ? "ok" : "danger";
   const label = status.error ? t("status.offline") : s?.guardian.audit_ok === false ? t("status.degraded") : t("status.operational");
@@ -275,11 +287,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
    * Run typed or spoken words: a navigation command, or a conversation request. Returns the chat request id
    * when a request was sent, null when the words were handled otherwise, undefined when nothing happened.
    */
-  function runCommand(command: string): string | null | undefined {
+  function runCommand(command: string, spoken = false): string | null | undefined {
     // navigation commands work in every profile and never reach a model ("Vector, open Research")
     const nav = parseCommand(command);
     if (nav) {
-      setCommand("");
+      if (!spoken) setCommand(""); // spoken words never wipe what the owner typed
       setCommandNote(null);
       if (nav.kind === "home") onHome();
       else if (nav.kind === "spatial") {
@@ -462,7 +474,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
               pressMic();
             }}
             onKeyUp={(e) => {
-              if (browserMode && (e.key === " " || e.key === "Enter")) releaseMic();
+              if (e.key === " " || e.key === "Enter") releaseMic();
+            }}
+            onBlur={() => {
+              // focus left the mic during a press: drop it without sending anything
+              if (browserVoice.speech.state.status === "listening") browserVoice.speech.abort();
             }}
             onContextMenu={(e) => {
               if (!browserMode) return;
@@ -496,6 +512,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
                   <button
                     type="button"
                     onClick={() => {
+                      browserVoice.speech.abort();
                       browserVoice.speech.setConsent(false);
                       setVoiceConsent(false);
                     }}

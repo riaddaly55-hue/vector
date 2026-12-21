@@ -37,8 +37,22 @@ export function useBrowserVoice(
   useEffect(() => () => speech.dispose(), [speech]);
   useEffect(() => {
     const off = () => speech.abort();
+    // leaving the window or the tab drops a press without sending it (a lost keyup or pointerup must not
+    // leave the microphone listening)
+    const away = () => {
+      if (speech.state.status === "listening") speech.abort();
+    };
+    const hidden = () => {
+      if (document.visibilityState === "hidden") off();
+    };
     window.addEventListener("pagehide", off);
-    return () => window.removeEventListener("pagehide", off);
+    window.addEventListener("blur", away);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pagehide", off);
+      window.removeEventListener("blur", away);
+      document.removeEventListener("visibilitychange", hidden);
+    };
   }, [speech]);
   // speak the reply of a request the owner spoke, once, when it finishes
   useEffect(

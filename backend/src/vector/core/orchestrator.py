@@ -2261,9 +2261,9 @@ class CoreEngine:
             text = (
                 _msg(
                     u,
-                    "Today's free quota of every planning model is used up, so nothing was run. "
-                    "It resets at midnight Pacific time (08:00 UTC).",
-                    "نفدت الحصة المجانية لهذا اليوم لكل نماذج التخطيط، لذلك لم يُنفَّذ شيء. "
+                    "Today's free quota of the hosted planning models is used up, so nothing was "
+                    "run. It resets at midnight Pacific time (08:00 UTC).",
+                    "نفدت الحصة المجانية لهذا اليوم لنماذج التخطيط المستضافة، لذلك لم يُنفَّذ شيء. "
                     "تتجدد الحصة عند منتصف الليل بتوقيت المحيط الهادئ (08:00 UTC).",
                 )
                 if daily

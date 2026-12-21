@@ -3,16 +3,16 @@
  * server voice pipeline has no local STT/TTS models (try-it mode in a Codespace).
  *
  * - Speech to text is the Web Speech API's `SpeechRecognition`. In Chrome it sends the audio to the browser
- *   maker's speech service, so it is used only after the owner agreed once to a notice that says so, and only
- *   while the owner holds the mic button. Nothing listens in the background.
- * - Spoken replies use `speechSynthesis` (the voices installed in the browser or OS), only for requests the
- *   owner spoke.
+ *   maker's speech service while the button is held, so it is used only after the owner agreed once to a
+ *   notice that says so. Nothing listens in the background; the Core gets the words only on release.
+ * - Spoken replies use `speechSynthesis` with a voice that runs on this device (`localService`), only for
+ *   requests the owner spoke; without such a voice the reply stays text.
  * - Language follows the HUD: Arabic (ar-SA) or English (en-US).
  */
 
 export type SpeechLang = "en" | "ar";
 export type BrowserSpeechStatus = "off" | "listening" | "speaking";
-export type BrowserSpeechProblem = "mic_denied" | "mic_no_device" | "network" | "no_speech" | "unsupported" | "other";
+export type BrowserSpeechProblem = "mic_denied" | "mic_no_device" | "network" | "no_speech" | "unsupported" | "no_local_voice" | "other";
 
 export interface BrowserSpeechView {
   status: BrowserSpeechStatus;
@@ -216,11 +216,23 @@ export class BrowserSpeech {
     const Utterance = this.w.SpeechSynthesisUtterance;
     const said = speakable(text);
     if (!synth || !Utterance || !said || this.rec) return false;
+    // only a voice that runs on this device: Chrome's "Google …" voices are network voices that would send
+    // the reply's text away, and so can the default voice, so without a local voice the reply stays text
+    const voice = synth.getVoices().find((v) => v.localService && v.lang.toLowerCase().startsWith(lang));
+    if (!voice) {
+      this.set({ problem: "no_local_voice" });
+      return false;
+    }
+    let u: SpeechSynthesisUtterance;
+    try {
+      u = new Utterance(said);
+      u.lang = BCP47[lang];
+      u.voice = voice;
+    } catch {
+      this.set({ problem: "other" });
+      return false;
+    }
     synth.cancel();
-    const u = new Utterance(said);
-    u.lang = BCP47[lang];
-    const voice = synth.getVoices().find((v) => v.lang.toLowerCase().startsWith(lang));
-    if (voice) u.voice = voice;
     const done = () => {
       if (this.state.status === "speaking") this.set({ status: "off" });
       this.hooks.onSpeech?.(false);

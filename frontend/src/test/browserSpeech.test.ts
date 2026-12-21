@@ -35,13 +35,16 @@ class FakeUtterance {
   constructor(public text: string) {}
 }
 
+let voices: { lang: string; name: string; localService: boolean }[] = [];
+
 function setup(consent = true) {
+  voices = [{ lang: "en-US", name: "Google US English", localService: false }, { lang: "ar-SA", name: "Arabic", localService: true }, { lang: "en-US", name: "English", localService: true }];
   const store = new Map<string, string>(consent ? [[CONSENT_KEY, "1"]] : []);
   const spoken: FakeUtterance[] = [];
   const synth = {
     speak: (u: FakeUtterance) => spoken.push(u),
     cancel: vi.fn(),
-    getVoices: () => [{ lang: "ar-SA", name: "Arabic" }, { lang: "en-US", name: "English" }],
+    getVoices: () => voices,
   };
   const w = {
     webkitSpeechRecognition: FakeRecognition,
@@ -123,6 +126,16 @@ describe("browser voice (push-to-talk)", () => {
     expect(synth.cancel).toHaveBeenCalled();
     expect(s.state.status).toBe("listening");
     expect(speech).toEqual([true, false]);
+  });
+
+  it("speaks only with a voice that runs on this device; otherwise the reply stays text", () => {
+    const { s, spoken } = setup();
+    expect(s.speak("Done.", "en")).toBe(true);
+    expect((spoken[0]!.voice as { name: string }).name).toBe("English"); // not the network voice listed first
+    voices = voices.filter((v) => v.lang !== "ar-SA");
+    expect(s.speak("تم.", "ar")).toBe(false);
+    expect(s.state.problem).toBe("no_local_voice");
+    expect(spoken).toHaveLength(1);
   });
 
   it("keeps spoken replies short and readable", () => {
