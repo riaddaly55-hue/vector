@@ -396,6 +396,8 @@ NUMERICAL = [
         "variables": ["x", "y"],
         "values": {"x": 1, "y": 2},
     },
+    # variables omitted: taken from values (a planner wrote "a * 7" with {"a": 3})
+    {"method": "evaluate", "expression": "a * 7", "values": {"a": 3}},
     {"method": "root", "expression": "cos(x) - x", "bracket": [0, 1]},
     {"method": "root", "expression": "x^3 - 2", "x0": [1.0]},
     {"method": "integrate", "expression": "exp(-x^2)", "lower": 0, "upper": 1},
@@ -512,3 +514,12 @@ def test_unit_errors_in_process() -> None:
         },
         "dimension_mismatch",
     )
+
+
+def test_evaluate_takes_its_variables_from_values_unless_given() -> None:
+    from vector.scientific.specs import NumericalSpec
+
+    assert NumericalSpec(method="evaluate", expression="a*7", values={"a": 3}).variables == ["a"]
+    given = NumericalSpec(method="evaluate", expression="x", values={"x": 1}, variables=["x", "y"])
+    assert given.variables == ["x", "y"]
+    assert NumericalSpec(method="root", expression="x-1", x0=[0.0]).variables == ["x"]

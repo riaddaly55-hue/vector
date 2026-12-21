@@ -226,6 +226,10 @@ class NumericalSpec(Spec):
     @model_validator(mode="after")
     def _needs(self) -> NumericalSpec:
         m = self.method
+        if m == "evaluate" and self.values and "variables" not in self.model_fields_set:
+            # evaluate names its variables in ``values``: the ["x"] default would reject
+            # "a * 7" with {"a": 3} (a live planner failure); explicit variables still rule
+            self.__dict__["variables"] = _names(list(self.values)[:10])
         need: dict[str, tuple[str, ...]] = {
             "evaluate": ("expression", "values"),
             "root": ("expression",),
