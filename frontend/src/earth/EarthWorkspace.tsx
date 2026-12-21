@@ -15,6 +15,7 @@ import {
   earthApi,
   type Check,
   type EnergyData,
+  type GutenbergData,
   type LayersResponse,
   type Provenance,
   type QuakeData,
@@ -80,7 +81,7 @@ function Checks({ checks }: { checks: Check[] }) {
       {checks.map((c) => (
         <li key={c.name} data-passed={String(c.passed)}>
           <strong>{c.passed === null ? t("earth.info") : c.passed ? t("earth.passed") : t("earth.failed")}</strong> {c.name}:{" "}
-          {JSON.stringify(c.value)} (ref {JSON.stringify(c.reference)}
+          {JSON.stringify(c.value)} ({t("earth.ref")} {JSON.stringify(c.reference)}
           {c.tolerance ? `, ${c.tolerance}` : ""})
         </li>
       ))}
@@ -116,6 +117,68 @@ function TrendChart({ d }: { d: TrendData }) {
       <text x={2} y={10}>{y1.toFixed(1)} °C</text>
       <text x={2} y={H - 2}>{y0.toFixed(1)} °C</text>
     </svg>
+  );
+}
+
+/** Frequency–magnitude distribution: log10 of the cumulative count per bin and the fitted G–R line. SVG, no library. */
+function FmdChart({ g }: { g: GutenbergData }) {
+  const { t } = useI18n();
+  const pts = g.fmd.filter((r) => r.cumulative > 0);
+  if (pts.length < 2) return null;
+  const W = 300, H = 110;
+  const m0 = pts[0]!.magnitude, m1 = pts[pts.length - 1]!.magnitude;
+  const l1 = Math.log10(pts[0]!.cumulative);
+  const x = (m: number) => ((m - m0) / Math.max(m1 - m0, 1e-6)) * W;
+  const y = (n: number) => H - (Math.log10(Math.max(n, 1)) / Math.max(l1, 1e-6)) * (H - 12);
+  const fit = g.fit.filter((r) => r.cumulative >= 1);
+  const line = fit.map((r, i) => `${i ? "L" : "M"}${x(r.magnitude).toFixed(1)},${y(r.cumulative).toFixed(1)}`).join("");
+  return (
+    <svg className="vx-earth-series" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t("earth.gr_chart")} data-testid="fmd-chart">
+      <line className="vx-earth-mc" x1={x(g.completeness_magnitude)} x2={x(g.completeness_magnitude)} y1={0} y2={H} />
+      {line && <path d={line} />}
+      {pts.map((r) => (
+        <circle key={r.magnitude} cx={x(r.magnitude)} cy={y(r.cumulative)} r={1.8} data-used={r.magnitude >= g.completeness_magnitude - 1e-9 ? "1" : "0"} />
+      ))}
+      <text x={2} y={10}>N ≥ M: {pts[0]!.cumulative}</text>
+      <text x={2} y={H - 2}>M{m0} – M{m1}</text>
+    </svg>
+  );
+}
+
+function Gutenberg({ g, fixture }: { g: GutenbergData; fixture: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className="vx-earth-gr" data-testid={fixture ? "gr-fixture" : "gr-feed"}>
+      <h4>{t("earth.gr")}</h4>
+      <p className="vx-ms-dim">
+        <span className="vx-earth-kind" data-kind={fixture ? "fixture" : "model"}>{fixture ? "FIXTURE" : t("earth.kind.model")}</span>{" "}
+        {fixture ? t("earth.gr_fixture") : t("earth.gr_feed_label")}
+      </p>
+      <dl className="vx-earth-dl">
+        <dt>{t("earth.gr_b")}</dt>
+        <dd>
+          {g.b} ± {g.b_sigma} (95 % {g.b_95.join(" … ")})
+        </dd>
+        <dt>{t("earth.gr_mc")}</dt>
+        <dd>
+          M{g.completeness_magnitude} · {g.mc_method}
+        </dd>
+        <dt>{t("earth.gr_n")}</dt>
+        <dd>
+          {g.n_used} / {g.n_total}
+        </dd>
+        <dt>{t("earth.gr_a")}</dt>
+        <dd>{g.a}</dd>
+        {g.warnings.map((w) => (
+          <dd key={w} className="vx-earth-warn">{w}</dd>
+        ))}
+      </dl>
+      <FmdChart g={g} />
+      {g.checks.length > 0 && <Checks checks={g.checks} />}
+      <p className="vx-ms-dim">
+        {t("earth.gr_method")}: {g.method}
+      </p>
+    </div>
   );
 }
 
@@ -156,6 +219,7 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
   const [co2, setCo2] = useState(2);
   const [energy, setEnergy] = useState<Loaded<EnergyData>>(null);
   const [trendRes, setTrendRes] = useState<Loaded<TrendData>>(null);
+  const [grFixture, setGrFixture] = useState<Loaded<GutenbergData>>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -267,9 +331,28 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
 
   const picked = pick?.kind === "quake" ? events.find((e) => e.id === pick.id) : undefined;
   const pickedStation = pick?.kind === "station" ? info?.stations.find((s) => s.id === pick.id) : undefined;
+  // results belong to one station: picking another clears them, and a late answer for the
+  // previous station is dropped
+  const stationId = pickedStation?.id ?? null;
+  const currentStation = useRef<string | null>(null);
+  useEffect(() => {
+    if (stationId === null) return;
+    currentStation.current = stationId;
+    setStation((s) => (s && s.data.station !== stationId ? null : s));
+    setTrendRes((r) => (r && r.data.station !== stationId ? null : r));
+  }, [stationId]);
   const loadStation = (id: string, y: number) =>
-    task("station", async () => setStation(unwrap(await earthApi.station(id, y, "TMAX"), t)));
-  const loadTrend = (id: string) => task("trend", async () => setTrendRes(unwrap(await earthApi.trend(id, 2040), t)));
+    task("station", async () => {
+      const r = unwrap(await earthApi.station(id, y, "TMAX"), t);
+      if (currentStation.current === id) setStation(r);
+    });
+  const loadTrend = (id: string) =>
+    task("trend", async () => {
+      const r = unwrap(await earthApi.trend(id, 2040), t);
+      if (currentStation.current === id) setTrendRes(r);
+    });
+  const runGrFixture = () => task("gr", async () => setGrFixture(unwrap(await earthApi.gutenbergSynthetic(), t)));
+  const grFeed = quakes?.data.gutenberg_richter;
   const runEnergy = () => task("energy", async () => setEnergy(unwrap(await earthApi.energy({ co2_ratio: co2, years: 50 }), t)));
 
   const layerInfo = (id: string) => info?.layers.find((l) => l.id === id);
@@ -341,11 +424,23 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
           {quakes && (
             <>
               <p className="vx-ms-dim">
-                {quakes.data.count} · M{quakes.data.max_magnitude ?? "–"} · {quakes.data.skipped} skipped
+                {quakes.data.count} · M{quakes.data.max_magnitude ?? "–"} · {quakes.data.skipped} {t("earth.skipped")}
               </p>
               <Prov p={quakes.provenance} />
+              {grFeed && "b" in grFeed ? (
+                <Gutenberg g={grFeed} fixture={false} />
+              ) : grFeed ? (
+                <p className="vx-ms-dim" data-testid="gr-none">
+                  {t("earth.gr_none")}: {grFeed.error}
+                </p>
+              ) : null}
             </>
           )}
+          <button type="button" disabled={busy.gr} onClick={() => void runGrFixture()}>
+            {busy.gr ? t("earth.loading_layer") : t("earth.gr_synthetic")}
+          </button>
+          {err("gr")}
+          {grFixture && <Gutenberg g={grFixture.data} fixture />}
         </div>
 
         <div className="vx-earth-layer">
@@ -498,7 +593,7 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
                 <dt>{t("earth.layer.terrain")}</dt>
                 <dd>
                   {Number.isFinite(sampleGrid(grid, pick.lat, pick.lon)) ? `${Math.round(sampleGrid(grid, pick.lat, pick.lon))} m` : "–"} ({terrain.data.width}×
-                  {terrain.data.height} grid, {t("earth.kind.reference")})
+                  {terrain.data.height} {t("earth.grid")}, {t("earth.kind.reference")})
                 </dd>
               </>
             )}

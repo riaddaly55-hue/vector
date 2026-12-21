@@ -80,6 +80,7 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "earth.station_daily",
     "earth.station_trend",
     "earth.energy_balance",
+    "earth.gutenberg_richter",
 )
 
 # tools whose results are lists of records, where presence checks are the meaningful ones

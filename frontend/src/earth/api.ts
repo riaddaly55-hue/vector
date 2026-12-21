@@ -73,6 +73,28 @@ export interface TerrainData {
   checks: Check[];
 }
 
+export interface GutenbergData {
+  b: number;
+  b_sigma: number;
+  b_95: [number, number];
+  b_sigma_aki: number;
+  b_tinti_mulargia: number | null;
+  a: number;
+  completeness_magnitude: number;
+  mc_method: string;
+  bin_width: number;
+  n_total: number;
+  n_used: number;
+  max_magnitude: number;
+  fmd: { magnitude: number; count: number; cumulative: number }[];
+  fit: { magnitude: number; cumulative: number }[];
+  method: string;
+  warnings: string[];
+  checks: Check[];
+  kind?: string;
+  input?: { kind: string; label: string };
+}
+
 export interface QuakeData {
   feed: string;
   title: string;
@@ -81,6 +103,8 @@ export interface QuakeData {
   returned: number;
   skipped: number;
   max_magnitude: number | null;
+  magnitude_types?: Record<string, number>;
+  gutenberg_richter?: GutenbergData | { error: string; kind?: string };
   events: Quake[];
 }
 
@@ -150,6 +174,8 @@ export const earthApi = {
       test_end_year: 2024,
       scenario_year,
     }),
+  gutenbergSynthetic: (b = 1, n = 2000, mc = 3, seed = 0) =>
+    api.post<ToolAnswer<GutenbergData>>("/earth/gutenberg-richter", { synthetic: { b, n, mc, seed } }),
   energy: (args: { co2_ratio?: number; forcing_w_m2?: number; years?: number }) =>
     api.post<ToolAnswer<EnergyData>>("/earth/energy-balance", args),
 };
