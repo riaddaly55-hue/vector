@@ -141,6 +141,7 @@ layers = [
     "vector.spatial",
     "vector.reality",
     "vector.forge",
+    "vector.earth",
     "vector.geometry",
     "vector.design",
     "vector.concepts",

@@ -255,8 +255,8 @@ def echo_tool(tool_id: str = "test.echo", **kw: Any) -> Tool:
 def test_registry_validation_versions_and_health(env: Env) -> None:
     reg = env.registry
     assert (
-        len(reg.list()) == 114
-    )  # 14 file/web/document, 18 math/science, 4 engineering, 7 programming, 18 discovery
+        len(reg.list()) == 121
+    )  # 7 earth twin (docs/earth-twin.md), 14 file/web/document, 18 math/science, 4 engineering, 7 programming, 18 discovery
     # (incl. analyze_dataset), 9 concepts (Day 19), 9 design (Day 20), 8 geometry (Day 21),
     # 6 reality (Phase C Day 4), 7 CAD mesh tools, 9 programming workflow,
     # 3 perception (Phase C Day 5)
@@ -274,6 +274,7 @@ def test_registry_validation_versions_and_health(env: Env) -> None:
         "geometry",
         "reality",
         "perception",
+        "earth",
     }
     with pytest.raises(RegistryError) as dup:
         reg.register(builtin_tools()[0])

@@ -28,6 +28,7 @@ from vector.api import concepts as concept_routes
 from vector.api import data
 from vector.api import design as design_routes
 from vector.api import discovery as discovery_routes
+from vector.api import earth as earth_routes
 from vector.api import engineering as engineering_routes
 from vector.api import engines as engine_routes
 from vector.api import geometry as geometry_routes
@@ -55,6 +56,7 @@ from vector.api.auth import load_or_create_token, tokens_match
 from vector.api.security import GatewaySecurityMiddleware
 from vector.core import CoreConfig, CoreEngine
 from vector.core.toolplanner import ToolPlanner
+from vector.earth import EarthService
 from vector.guardian import (
     USER,
     ActionRequest,
@@ -112,6 +114,7 @@ from vector.tools import (
     Workspace,
     builtin_tools,
 )
+from vector.tools.earth import earth_fetcher
 from vector.tools.home import build_home, home_tools
 from vector.tools.proxy import ProxyConfig, from_environment, parse_proxy_url
 from vector.tools.scholarly import PROVIDERS, ScholarlyBackend
@@ -344,6 +347,10 @@ def build_tools(
             geometry=geometry,
             reality=reality,
             perception=perception,
+            earth=EarthService(
+                settings.data_dir / "earth" / "cache",
+                earth_fetcher(web) if web is not None else None,
+            ),
         ),
     )
     engineering.tools = service
@@ -761,6 +768,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(concept_routes.build_router(API, [Depends(require_token)]))
     app.include_router(design_routes.build_router(API, [Depends(require_token)]))
     app.include_router(geometry_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(earth_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))
     app.include_router(perception_routes.build_router(API, [Depends(require_token)]))

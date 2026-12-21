@@ -67,10 +67,29 @@ PLANNER_TOOLS: tuple[str, ...] = (
     # a device command in a plan is decided by Guardian like any other: sensitive classes and
     # real devices always wait for the owner's approval, and the plan pauses at that step
     "home.command",
+    # Earth twin (docs/earth-twin.md): public open data (R2, read-only) and pure models (R0)
+    "earth.layers",
+    "earth.terrain",
+    "earth.elevation",
+    "earth.earthquakes",
+    "earth.weather_archive",
+    "earth.station_daily",
+    "earth.energy_balance",
 )
 
 # tools whose results are lists of records, where presence checks are the meaningful ones
-LOOKUP_TOOLS = frozenset({"web.search_scholarly", "home.list", "home.status"})
+LOOKUP_TOOLS = frozenset(
+    {
+        "web.search_scholarly",
+        "home.list",
+        "home.status",
+        "earth.layers",
+        "earth.earthquakes",
+        "earth.elevation",
+        "earth.weather_archive",
+        "earth.station_daily",
+    }
+)
 MAX_REL_TOLERANCE = 0.05
 VALUE_OPS = frozenset({"equals", "approx", "between", "gt", "lt"})
 
@@ -81,6 +100,7 @@ ENGINE_OF = {
     "discovery": "discovery",
     "web": "research",
     "home": "smart_home",
+    "earth": "earth_twin",
 }
 
 

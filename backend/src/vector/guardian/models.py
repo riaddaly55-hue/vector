@@ -183,6 +183,14 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Store a named AR anchor (a point or plane in a calibration target's "
             "frame) in the local database; no images",
         ),
+        # Earth twin (docs/earth-twin.md): source registry and pure global models; its data
+        # tools use net.fetch (R2) scoped to the Earth source hosts
+        CapabilitySpec(
+            "earth.model",
+            Risk.R0,
+            description="Read the Earth source registry and run pure Earth-system models "
+            "(energy balance) on validated numbers; no code, files, network or processes",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),
