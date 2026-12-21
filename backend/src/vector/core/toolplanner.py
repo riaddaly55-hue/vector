@@ -351,6 +351,20 @@ class ToolPlanner:
             try:
                 args = TP.resolve(s.arguments, outputs)
             except TP.RefError as exc:
+                # a key one level off in an argument reference: re-pointed deterministically
+                # (unique in the tool's own output) and reported, before asking the model
+                moved, notes = TP.repoint_args(s.arguments, outputs)
+                if notes:
+                    try:
+                        TP.resolve(moved, outputs)
+                    except TP.RefError:
+                        pass
+                    else:
+                        plan = _with_arguments(plan, s.id, moved)
+                        report.plan = plan.model_dump(mode="json")
+                        report.path_fixes.extend(notes)
+                        steps = list(plan.steps)
+                        continue
                 if repaired:
                     report.steps.append(StepRun(s.id, s.tool_id, s.role, "failed", error=str(exc)))
                     report.status = "failed"
@@ -380,6 +394,19 @@ class ToolPlanner:
             # arguments with references are validated only once resolved: a mismatch is the
             # plan's error (handled like a tool error below), never sent to the tool service
             bad = self.port.check_arguments(s.tool_id, args)
+            if bad:
+                # a reference that landed on a result object where the tool wants its number:
+                # re-pointed only if the tool's own input model then accepts the arguments
+                moved, notes = TP.unwrap_args(s.arguments, outputs)
+                if notes:
+                    unwrapped = TP.resolve(moved, outputs)
+                    if not self.port.check_arguments(s.tool_id, unwrapped):
+                        args, bad = unwrapped, []
+                        plan = _with_arguments(plan, s.id, moved)
+                        s = next(x for x in plan.steps if x.id == s.id)
+                        report.plan = plan.model_dump(mode="json")
+                        report.path_fixes.extend(notes)
+                        steps = list(plan.steps)
             if bad:
                 res = EngineResult(
                     "failed",
@@ -759,3 +786,10 @@ def _path_miss(check: Mapping[str, Any]) -> bool:
         or "is not a number" in d
         or "is an object, not a single value" in d
     )
+
+
+def _with_arguments(plan: TP.ToolPlan, step_id: str, arguments: Any) -> TP.ToolPlan:
+    steps = [
+        x.model_copy(update={"arguments": arguments}) if x.id == step_id else x for x in plan.steps
+    ]
+    return plan.model_copy(update={"steps": steps})

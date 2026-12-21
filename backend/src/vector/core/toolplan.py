@@ -731,6 +731,63 @@ def relocate_plan(plan: ToolPlan, outputs: Mapping[str, Any]) -> tuple[ToolPlan,
     return plan.model_copy(update={"checks": checks, "answer_template": template}), notes
 
 
+def _map_refs(value: Any, fn: Any) -> Any:
+    """``value`` with every ``{"$ref": r}`` replaced by ``fn(r)`` (a new ref string)."""
+    if isinstance(value, dict):
+        if set(value) == {"$ref"} and isinstance(value["$ref"], str):
+            return {"$ref": fn(value["$ref"])}
+        return {k: _map_refs(v, fn) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_map_refs(v, fn) for v in value]
+    return value
+
+
+def repoint_args(arguments: Any, outputs: Mapping[str, Any]) -> tuple[Any, list[str]]:
+    """Argument references that miss a key, re-pointed by :func:`relocate` (the same narrow,
+    unique, deterministic rule as for checks). Returns the arguments and the notes."""
+    notes: list[str] = []
+
+    def fn(ref: str) -> str:
+        new = relocate(outputs, ref)
+        if new is None:
+            return ref
+        notes.append(f"{ref} → {new}")
+        return new
+
+    return _map_refs(arguments, fn), notes
+
+
+_SCALAR_KEYS = ("value", "numeric", "result")
+
+
+def unwrap_args(arguments: Any, outputs: Mapping[str, Any]) -> tuple[Any, list[str]]:
+    """Argument references that land on a result *object* (``s2.result`` = ``{"value": 9.0}``)
+    re-pointed to its number through ``value`` / ``numeric`` / ``result`` (observed live,
+    repeatedly). Used only when the tool's own input model rejects the arguments, and kept
+    only if it then accepts them; the value still comes from the tool's output."""
+    notes: list[str] = []
+
+    def fn(ref: str) -> str:
+        try:
+            cur = lookup(outputs, ref)
+        except RefError:
+            return ref
+        path = ref
+        for _ in range(3):
+            if not isinstance(cur, Mapping):
+                break
+            key = next((k for k in _SCALAR_KEYS if k in cur), None)
+            if key is None:
+                return ref
+            cur, path = cur[key], f"{path}.{key}"
+        if path == ref or isinstance(cur, Mapping) or _num(cur) is None:
+            return ref
+        notes.append(f"{ref} → {path}")
+        return path
+
+    return _map_refs(arguments, fn), notes
+
+
 def resolve(value: Any, outputs: Mapping[str, Any]) -> Any:
     """Replace every reference in an argument value by the referenced output."""
     if isinstance(value, dict):

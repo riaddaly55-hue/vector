@@ -892,6 +892,13 @@ def test_unverified_or_refused_plans_are_not_remembered(ctx: AppContext) -> None
     ctx.guardian.resolve(ctx.tools.get_record(run.paused_execution_id).approval_id, False, by=USER)
     assert asyncio.run(ctx.core.resume_plan(run.id))["run"]["status"] == "refused"
     assert ctx.core.memory.list(rule="plan_result") == []
+    # the next plan's context never carries a "Request '…' ended as …" failure record
+    assert any("ended as" in m.content for m in ctx.core.memory.list())
+    ctx.core.toolplanner = ToolPlanner(Router([PAUSING]), ctx.core.engines)
+    sink2 = Sink()
+    asyncio.run(ctx.core.handle(ChatCommand(request_id="tp-nomem-2", content=text), sink2))
+    context = sink2.of("plan.proposed")[0]["context"]
+    assert not [c for c in context if "ended as" in c["content"]]
 
 
 def test_memory_inputs_flag_only_numbers_absent_from_the_mission() -> None:
@@ -1034,3 +1041,41 @@ def test_a_memory_retrieved_twice_for_a_task_is_logged_once(ctx: AppContext) -> 
     mem.log_access(out.task_id, [(items[0], True, "plan context")])
     mem.log_access(out.task_id, [(items[0], True, "chat context")])  # no IntegrityError
     assert len(mem.accesses(out.task_id)) == before + 1
+
+
+def test_argument_references_are_repointed_or_unwrapped_deterministically() -> None:
+    """Live (D2 acceptance): "s2.result" handed {"value": 9.0} to a number field, and
+    "s2.result.numeric" missed "s2.result.result.numeric". Both are re-pointed without a model
+    call, only when unique / accepted by the tool's input model, and reported as path fixes."""
+    outputs = {"s1": {"result": {"value": 9.0}}, "s2": {"result": {"result": {"numeric": "4"}}}}
+    moved, notes = TP.repoint_args({"v": {"$ref": "s2.result.numeric"}}, outputs)
+    assert moved == {"v": {"$ref": "s2.result.result.numeric"}} and len(notes) == 1
+    moved, notes = TP.unwrap_args({"v": {"$ref": "s1.result"}, "k": 3}, outputs)
+    assert moved == {"v": {"$ref": "s1.result.value"}, "k": 3}
+    assert notes == ["s1.result → s1.result.value"]
+    # an object without a single number path is left alone
+    assert TP.unwrap_args({"v": {"$ref": "s1"}}, {"s1": {"a": 1, "b": 2}})[1] == []
+
+    class NumPort(Port):
+        def check_arguments(self, tool_id: str, arguments: dict[str, Any]) -> list[str]:
+            if tool_id == "math.substitute" and not isinstance(arguments.get("v"), int | float):
+                return ["v: Input should be a valid number"]
+            return super().check_arguments(tool_id, arguments)
+
+    p = plan(
+        [
+            step("s1", "math.solve", {"equations": ["x = 9"]}),
+            step("s2", "math.substitute", {"v": {"$ref": "s1.result"}}, ["s1"]),
+        ],
+        [{"step": "s1", "path": "result.value", "op": "equals", "value": 9}],
+    )
+    port = NumPort(
+        outputs={"math.solve": [EngineResult("completed", output={"result": {"value": 9.0}})]}
+    )
+    tp = ToolPlanner(Router([p]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.status == "completed", report.steps
+    assert port.calls[1] == ("math.substitute", {"v": 9.0})
+    assert report.path_fixes == ["s1.result → s1.result.value"]
+    assert [c.purpose for c in report.model_calls] == ["draft"]  # no repair call was needed

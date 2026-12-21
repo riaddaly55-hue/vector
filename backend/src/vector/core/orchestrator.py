@@ -28,6 +28,7 @@ from vector.core import engines as ENGINES
 from vector.core import missions as MISSIONS
 from vector.core import modeling as MODELING
 from vector.core import perception as PERCEPTION
+from vector.core import safety as SAFETY
 from vector.core import toolplan as TOOLPLAN
 from vector.core.context import (
     ContextBundle,
@@ -403,6 +404,18 @@ class CoreEngine:
             await self._send(
                 h, {"type": "task.understanding", "understanding": u.model_dump(mode="json")}
             )
+            # the project's fixed safety boundary (no weapons, launchers or high-pressure
+            # projectile devices): refused before any engine, planner or model sees it
+            crossed = SAFETY.boundary(cmd.content)
+            if crossed is not None:
+                text = _msg(u, SAFETY.REFUSAL_EN, SAFETY.REFUSAL_AR)
+                return await self._notice(
+                    h,
+                    TaskState.FAILED,  # ended by refusal (the state machine has no other exit)
+                    "notice",
+                    text,
+                    {"code": "safety_boundary", "message": text, "detail": crossed},
+                )
             if self.perception is not None and self.perception.enabled:
                 seen = self.perception.latest(h.record.conversation_id)
                 pintent = PERCEPTION.read_intent(cmd.content, has_observation=seen is not None)
@@ -2412,7 +2425,11 @@ class CoreEngine:
         entries: list[tuple[Any, bool, str]] = []
         for it in items:
             why = (
-                "short-term"
+                # a record that a request failed says nothing the planner can use (live: five
+                # "Request '…' ended as failed" items crowded out verified results)
+                "failed-request record"
+                if _FAILED_OUTCOME.match(it.content or "")
+                else "short-term"
                 if it.category == "short_term"
                 else "unresolved conflict"
                 if it.conflicted
@@ -3041,6 +3058,9 @@ _TOOL_WORDS = re.compile(
     r"حوّل|حول|وحد|تحقق|اضرب|اقسم|جذر",
     re.I,
 )
+
+
+_FAILED_OUTCOME = re.compile(r"Request '.*' ended as (?:failed|cancelled|blocked)", re.S)
 
 
 def wants_tools(text: str) -> bool:
