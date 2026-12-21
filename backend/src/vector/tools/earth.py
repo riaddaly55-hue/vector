@@ -5,9 +5,9 @@
 * ``earth.energy_balance`` (R0, ``earth.model``): the zero-dimensional energy-balance model,
   checked against its closed forms on every run. A run with a forcing is labelled a scenario.
 * ``earth.terrain``, ``earth.elevation``, ``earth.earthquakes``, ``earth.weather_archive``,
-  ``earth.station_daily`` (R2, ``net.fetch`` scoped to the layer's host): read-only public open
-  data, cached under ``<data_dir>/earth/cache``. The web client they use is the platform's
-  SSRF-hardened client, further restricted to the Earth source hosts only
+  ``earth.station_daily``, ``earth.station_trend`` (R2, ``net.fetch`` scoped to the layer's
+  host): read-only public open data, cached under ``<data_dir>/earth/cache``. The web client
+  they use is the platform's SSRF-hardened client, further restricted to the Earth source hosts only
   (:data:`vector.earth.EARTH_HOSTS`, HTTPS on 443). An unreachable host is reported as such:
   the tool fails, or serves a stale cached copy and says so; nothing is invented.
 
@@ -26,7 +26,7 @@ from pydantic import Field, model_validator
 from vector.earth import EARTH_HOSTS, EarthError, EarthService, Fetched, Fetcher, catalogue, ghcn
 from vector.earth.openmeteo import Variable
 from vector.earth.quakes import Magnitude, Period
-from vector.earth.sources import EARTHQUAKES, STATIONS, TERRAIN, WEATHER_ARCHIVE
+from vector.earth.sources import EARTHQUAKES, STATION_TREND, STATIONS, TERRAIN, WEATHER_ARCHIVE
 from vector.tools.base import Args, Out, Tool, ToolContext, define
 from vector.tools.models import Limits, ToolError
 from vector.tools.net import NetPolicy, WebClient
@@ -133,6 +133,27 @@ class StationArgs(Args):
     year: int = Field(ge=1763, le=2100)
     element: Literal["TMAX", "TMIN"] = "TMAX"
     refresh: bool = False
+
+
+class TrendArgs(Args):
+    station_id: str = Field(pattern=r"^[A-Z0-9]{2}[A-Z0-9-]{9}$")
+    element: Literal["TMAX", "TMIN"] = "TMAX"
+    fit_start_year: int = Field(default=1961, ge=1763, le=2100)
+    fit_end_year: int = Field(default=2000, ge=1763, le=2100)
+    test_start_year: int = Field(default=2001, ge=1763, le=2100)
+    test_end_year: int = Field(default=2024, ge=1763, le=2100)
+    scenario_year: int | None = Field(default=None, ge=1763, le=2200)
+    refresh: bool = False
+
+    @model_validator(mode="after")
+    def _check(self) -> TrendArgs:
+        if not self.fit_start_year < self.fit_end_year < self.test_start_year <= self.test_end_year:
+            raise ValueError(
+                "need fit_start_year < fit_end_year < test_start_year <= test_end_year"
+            )
+        if self.scenario_year is not None and self.scenario_year <= self.test_end_year:
+            raise ValueError("scenario_year must come after test_end_year")
+        return self
 
 
 class EnergyArgs(Args):
@@ -302,6 +323,33 @@ async def _station(a: StationArgs, ctx: ToolContext) -> EarthOut:
     )
 
 
+async def _trend(a: TrendArgs, ctx: ToolContext) -> EarthOut:
+    d = await _call(
+        _svc(ctx).station_trend,
+        station_id=a.station_id,
+        element=a.element,
+        fit_years=(a.fit_start_year, a.fit_end_year),
+        test_years=(a.test_start_year, a.test_end_year),
+        scenario_year=a.scenario_year,
+        refresh=a.refresh,
+    )
+    f, h = d["fit"], d["hindcast"]
+    text = (
+        f"GHCN-Daily {a.station_id} annual mean {a.element}: trend "
+        f"{f['slope_per_decade']} °C/decade "
+        f"over {f['years'][0]}-{f['years'][1]}; hindcast {h['years'][0]}-{h['years'][1]}: RMSE "
+        f"{h['rmse']} °C (climatology {h['rmse_climatology']} °C), {h['inside_95']}/{h['n_years']} "
+        "years inside the 95 % interval"
+    )
+    if "scenario" in d:
+        sc = d["scenario"]
+        text += (
+            f"; scenario {sc['year']}: {sc['value']} °C (95 % {sc['interval_95'][0]} to "
+            f"{sc['interval_95'][1]}), a statistical extrapolation, not a climate projection"
+        )
+    return _wrap("earth.station_trend", d, text)
+
+
 async def _energy(a: EnergyArgs, ctx: ToolContext) -> EarthOut:
     d = await _call(
         _svc(ctx).energy_balance,
@@ -455,5 +503,16 @@ def earth_tools() -> list[Tool]:
             StationArgs,
             _station,
             STATIONS.host,
+        ),
+        _net_tool(
+            "earth.station_trend",
+            "Station trend hindcast and scenario (NOAA GHCN-Daily)",
+            "Linear trend of a GHCN-Daily station's annual mean TMAX or TMIN fitted on chosen "
+            "years, tested (hindcast) on later years it never saw (bias, RMSE, skill against "
+            "climatology, 95 % interval coverage), and optionally extrapolated to a scenario "
+            "year with a 95 % prediction interval (labelled a statistical scenario).",
+            TrendArgs,
+            _trend,
+            STATION_TREND.host,
         ),
     ]

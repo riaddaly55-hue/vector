@@ -98,6 +98,28 @@ export interface StationData {
   station_meta: StationInfo | null;
 }
 
+export interface TrendData {
+  station: string;
+  station_name: string | null;
+  element: string;
+  complete_years: number;
+  incomplete_years_excluded: number;
+  labels: Record<string, string>;
+  fit: { years: [number, number]; n_years: number; slope_per_decade: number; slope_per_decade_95: [number, number]; mean: number; residual_sd: number };
+  hindcast: {
+    years: [number, number];
+    n_years: number;
+    bias: number;
+    rmse: number;
+    rmse_climatology: number;
+    skill_vs_climatology: number | null;
+    inside_95: number;
+    rows: { year: number; observed: number; predicted: number; interval_95: [number, number]; inside: boolean }[];
+  };
+  fit_series: { year: number; observed: number }[];
+  scenario?: { year: number; value: number; interval_95: [number, number]; assumption: string };
+}
+
 export interface EnergyData {
   kind: string;
   effective_temperature_k: number;
@@ -118,6 +140,16 @@ export const earthApi = {
     api.post<ToolAnswer<QuakeData>>("/earth/earthquakes", { magnitude, period }),
   station: (station_id: string, year: number, element = "TMAX") =>
     api.post<ToolAnswer<StationData>>("/earth/stations", { station_id, year, element }),
+  trend: (station_id: string, scenario_year: number) =>
+    api.post<ToolAnswer<TrendData>>("/earth/station-trend", {
+      station_id,
+      element: "TMAX",
+      fit_start_year: 1961,
+      fit_end_year: 2000,
+      test_start_year: 2001,
+      test_end_year: 2024,
+      scenario_year,
+    }),
   energy: (args: { co2_ratio?: number; forcing_w_m2?: number; years?: number }) =>
     api.post<ToolAnswer<EnergyData>>("/earth/energy-balance", args),
 };

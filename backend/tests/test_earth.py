@@ -33,6 +33,7 @@ from vector.earth import (
     openmeteo,
     quakes,
     terrain,
+    trend,
 )
 from vector.earth import ghcn as ghcn_mod
 from vector.earth.cache import EarthCache
@@ -422,6 +423,83 @@ def test_energy_balance_against_closed_forms_and_published_values() -> None:
         ebm.emissivity_for(1361.0, 0.3, 400.0)
 
 
+# ---- station trend: hindcast and scenario (E4) ---------------------------------------------
+
+
+def test_t_quantiles_match_published_tables() -> None:
+    # two-sided 95 % critical values from standard t tables
+    table = {1: 12.706, 2: 4.303, 3: 3.182, 5: 2.571, 10: 2.228, 22: 2.074, 30: 2.042, 120: 1.980}
+    for df, ref in table.items():
+        assert trend.t_quantile(0.975, df) == pytest.approx(ref, abs=1e-3)
+    assert trend.t_quantile(0.995, 10) == pytest.approx(3.169, abs=1e-3)
+    with pytest.raises(ValueError):
+        trend.t_quantile(0.4, 10)
+
+
+def test_ols_against_closed_form_and_numpy() -> None:
+    np = pytest.importorskip("numpy")
+    xs = [float(x) for x in range(1961, 2001)]
+    noise = [((i * 37) % 11 - 5) / 10.0 for i in range(len(xs))]  # deterministic, mean ~0
+    ys = [10.0 + 0.03 * (x - 1961) + e for x, e in zip(xs, noise, strict=True)]
+    fit = trend.ols(xs, ys)
+    slope, intercept = np.polyfit(xs, ys, 1)
+    assert fit["slope"] == pytest.approx(slope, rel=1e-9)
+    assert fit["intercept_at_mean"] == pytest.approx(intercept + slope * fit["x_mean"], rel=1e-9)
+    resid = np.array(ys) - (intercept + slope * np.array(xs))
+    assert fit["residual_sd"] == pytest.approx(float(np.sqrt((resid**2).sum() / (len(xs) - 2))))
+    # exact line: zero residuals, prediction interval collapses
+    exact = trend.ols([1.0, 2.0, 3.0, 4.0], [2.0, 4.0, 6.0, 8.0])
+    assert exact["slope"] == 2.0 and exact["residual_sd"] == 0.0
+    assert trend.predict(exact, 10.0) == (20.0, 0.0)
+
+
+def ghcn_series_fixture(years: range, fn: Any) -> bytes:
+    """FIXTURE station file: every day of each year carries ``fn(year)`` (tenths of °C)."""
+    lines = [b"ID,DATE,ELEMENT,DATA_VALUE,M_FLAG,Q_FLAG,S_FLAG,OBS_TIME"]
+    for y in years:
+        n = 366 if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 365
+        for d in range(n):
+            day = date.fromordinal(date(y, 1, 1).toordinal() + d).strftime("%Y%m%d")
+            lines.append(f"GM000003319,{day},TMAX,{fn(y)},,,E,".encode())
+    lines.append(b"GM000003319,19990101,TMAX,999,,X,E,")  # flagged: excluded
+    return b"\n".join(lines) + b"\n"
+
+
+def test_station_trend_hindcast_and_scenario(tmp_path: Path) -> None:
+    # FIXTURE: annual mean rises 0.2 °C per decade with a +/-0.1 °C alternation; 1975 incomplete
+    def tenths(y: int) -> int:
+        return round(100 + 0.2 * (y - 1960) + (1 if y % 2 else -1))
+
+    body = ghcn_series_fixture(range(1960, 2025), tenths)
+    body = b"\n".join(ln for ln in body.split(b"\n") if not ln.startswith(b"GM000003319,1975"))
+    fetch = FakeFetcher({ghcn_mod.station_url("GM000003319"): (body, "binary/octet-stream")})
+    svc = EarthService(tmp_path / "cache", fetch)
+    out = svc.station_trend(
+        station_id="GM000003319",
+        fit_years=(1961, 2000),
+        test_years=(2001, 2024),
+        scenario_year=2040,
+    )
+    assert out["incomplete_years_excluded"] == 0 and out["complete_years"] == 64
+    assert out["quality_flagged_excluded"] == 1
+    assert out["fit"]["n_years"] == 39  # 1975 missing
+    assert out["fit"]["slope_per_decade"] == pytest.approx(0.2, abs=0.01)
+    h = out["hindcast"]
+    assert (
+        h["n_years"] == 24 and abs(h["bias"]) < 0.02 and h["rmse"] == pytest.approx(0.1, abs=0.02)
+    )
+    assert h["skill_vs_climatology"] > 0.9 and h["inside_95"] == 24
+    sc = out["scenario"]
+    assert sc["kind"] == "scenario" and "not a climate projection" in sc["assumption"]
+    assert sc["value"] == pytest.approx(10.0 + 0.02 * (2040 - 1960), abs=0.05)
+    assert sc["interval_95"][0] < sc["value"] < sc["interval_95"][1]
+    assert out["provenance"]["kind"] == "scenario" and out["labels"]["input"].startswith(
+        "observation"
+    )
+    with pytest.raises(EarthError):
+        svc.station_trend(station_id="GM000003319", fit_years=(1961, 1965), test_years=(2001, 2024))
+
+
 # ---- tools, Guardian and the restricted web client ---------------------------------------
 
 
@@ -456,7 +534,7 @@ def test_earth_tools_risk_classes_and_execution(earth_env: EarthEnv) -> None:
     defs = {
         t.definition.id: t.definition for t in builtin_tools() if t.definition.category == "earth"
     }
-    assert len(defs) == 7
+    assert len(defs) == 8
     for tid, d in defs.items():
         net = tid not in ("earth.layers", "earth.energy_balance")
         assert d.risk == (2 if net else 0)
@@ -512,6 +590,40 @@ def test_earth_api_routes(client: Any, auth: dict[str, str]) -> None:
     assert body["output"]["provenance"]["layer"] == "energy_balance"
 
 
+# ---- Core chat integration (E5) ----------------------------------------------------------
+
+
+def test_core_plans_an_earth_model_through_guardian(ctx: Any) -> None:
+    """A SCRIPTED planner reply (no model call) asks for the energy-balance tool; the Core runs it
+    through the tool service and Guardian and verifies the plan's checks."""
+    from tests.test_toolplan import Router, Sink, plan, step
+    from vector.core.orchestrator import ChatCommand
+    from vector.core.toolplanner import ToolPlanner
+
+    p = plan(
+        [step("s1", "earth.energy_balance", {"co2_ratio": 2.0, "years": 40})],
+        [
+            {
+                "step": "s1",
+                "path": "data.warming_k",
+                "op": "between",
+                "value": 1.0,
+                "upper": 1.3,
+            },
+            {"step": "s1", "path": "data.checks[1].passed", "op": "equals", "value": True},
+        ],
+        answer_template="Doubling CO2 warms the surface by {s1.data.warming_k} K "
+        "(Planck response only).",
+    )
+    ctx.core.toolplanner = ToolPlanner(Router([p]), ctx.core.engines)
+    sink = Sink()
+    text = "Use the energy balance model to estimate the warming from doubling CO2 and verify it"
+    out = asyncio.run(ctx.core.handle(ChatCommand(request_id="earth-plan-1", content=text), sink))
+    (checked,) = sink.of("plan.checked")
+    assert checked["verified"] is True, json.dumps(checked["checks"], default=str)[:800]
+    assert "Doubling CO2 warms the surface by 1.1" in out.text
+
+
 # ---- live checks (real hosts; run with EARTH_LIVE=1) ----------------------------------------
 
 LIVE = os.environ.get("EARTH_LIVE") == "1"
@@ -534,6 +646,19 @@ def live_service(tmp: Path) -> EarthService:
 def test_live_terrain_matches_published_hypsometry(tmp_path: Path) -> None:
     out = live_service(tmp_path).terrain(zoom=2, width=360)
     assert all(c["passed"] for c in out["checks"]), out["checks"]
+
+
+@pytest.mark.skipif(not LIVE, reason="live network check; set EARTH_LIVE=1")
+def test_live_station_trend_hindcast(tmp_path: Path) -> None:
+    out = live_service(tmp_path).station_trend(
+        station_id="GM000003319",
+        fit_years=(1961, 2000),
+        test_years=(2001, 2024),
+        scenario_year=2040,
+    )
+    assert out["fit"]["n_years"] >= 35 and out["hindcast"]["n_years"] >= 20
+    assert 0.0 < out["fit"]["slope_per_decade"] < 1.0
+    assert out["hindcast"]["skill_vs_climatology"] > 0
 
 
 @pytest.mark.skipif(not LIVE, reason="live network check; set EARTH_LIVE=1")

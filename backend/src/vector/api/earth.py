@@ -22,6 +22,7 @@ from vector.tools.earth import (
     QuakeArgs,
     StationArgs,
     TerrainArgs,
+    TrendArgs,
     WeatherArgs,
 )
 
@@ -91,6 +92,10 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/stations")
     async def station(c: Ctx, b: StationArgs) -> dict[str, Any]:
         return await run(c, "earth.station_daily", dump(b))
+
+    @router.post("/station-trend")
+    async def station_trend(c: Ctx, b: TrendArgs) -> dict[str, Any]:
+        return await run(c, "earth.station_trend", dump(b))
 
     @router.post("/energy-balance")
     async def energy(c: Ctx, b: EnergyArgs) -> dict[str, Any]:

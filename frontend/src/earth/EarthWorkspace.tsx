@@ -20,6 +20,7 @@ import {
   type QuakeData,
   type StationData,
   type TerrainData,
+  type TrendData,
   type ToolAnswer,
 } from "./api";
 import { decodeGrid, quakesAt, sampleGrid, type TerrainGrid } from "./grid";
@@ -87,6 +88,37 @@ function Checks({ checks }: { checks: Check[] }) {
   );
 }
 
+/** Annual means (fit years), hindcast years with their 95 % band, and the scenario point. SVG, no library. */
+function TrendChart({ d }: { d: TrendData }) {
+  const W = 300, H = 110;
+  const pts = [
+    ...d.fit_series.map((p) => [p.year, p.observed] as const),
+    ...d.hindcast.rows.map((r) => [r.year, r.observed] as const),
+  ];
+  const bands = [...d.hindcast.rows.map((r) => [r.year, ...r.interval_95] as const)];
+  if (d.scenario) bands.push([d.scenario.year, ...d.scenario.interval_95] as const);
+  const xs = [...pts.map((p) => p[0]), ...bands.map((b) => b[0])];
+  const ys = [...pts.map((p) => p[1]), ...bands.flatMap((b) => [b[1], b[2]])];
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const x = (v: number) => ((v - x0) / Math.max(x1 - x0, 1)) * W;
+  const y = (v: number) => H - ((v - y0) / Math.max(y1 - y0, 1e-6)) * H;
+  const band =
+    bands.map((b, i) => `${i ? "L" : "M"}${x(b[0]).toFixed(1)},${y(b[2]).toFixed(1)}`).join("") +
+    [...bands].reverse().map((b) => `L${x(b[0]).toFixed(1)},${y(b[1]).toFixed(1)}`).join("") +
+    "Z";
+  return (
+    <svg className="vx-earth-series" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${x0}–${x1}`} data-testid="trend-chart">
+      <path className="vx-earth-band" d={band} />
+      {pts.map(([yr, v]) => (
+        <circle key={yr} cx={x(yr)} cy={y(v)} r={1.6} data-test={yr >= d.hindcast.years[0] ? "1" : "0"} />
+      ))}
+      {d.scenario && <circle className="vx-earth-scenario" cx={x(d.scenario.year)} cy={y(d.scenario.value)} r={3} />}
+      <text x={2} y={10}>{y1.toFixed(1)} °C</text>
+      <text x={2} y={H - 2}>{y0.toFixed(1)} °C</text>
+    </svg>
+  );
+}
+
 /** Small line chart of one station's daily values (SVG, no library). */
 function Series({ time, values }: { time: string[]; values: number[] }) {
   if (values.length < 2) return null;
@@ -123,6 +155,7 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
   const [year, setYear] = useState(() => new Date().getUTCFullYear() - 1);
   const [co2, setCo2] = useState(2);
   const [energy, setEnergy] = useState<Loaded<EnergyData>>(null);
+  const [trendRes, setTrendRes] = useState<Loaded<TrendData>>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -236,6 +269,7 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
   const pickedStation = pick?.kind === "station" ? info?.stations.find((s) => s.id === pick.id) : undefined;
   const loadStation = (id: string, y: number) =>
     task("station", async () => setStation(unwrap(await earthApi.station(id, y, "TMAX"), t)));
+  const loadTrend = (id: string) => task("trend", async () => setTrendRes(unwrap(await earthApi.trend(id, 2040), t)));
   const runEnergy = () => task("energy", async () => setEnergy(unwrap(await earthApi.energy({ co2_ratio: co2, years: 50 }), t)));
 
   const layerInfo = (id: string) => info?.layers.find((l) => l.id === id);
@@ -319,6 +353,25 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
             <input type="checkbox" checked={show.stations} onChange={(e) => setShow((s) => ({ ...s, stations: e.target.checked }))} />{" "}
             {t("earth.layer.stations")} ({info?.stations.length ?? 0})
           </label>
+          <label className="vx-earth-field">
+            <select
+              aria-label={t("earth.layer.stations")}
+              value={pick?.kind === "station" ? pick.id : ""}
+              onChange={(e) => {
+                const st = info?.stations.find((x) => x.id === e.target.value);
+                if (!st) return;
+                setPick({ kind: "station", id: st.id, lat: st.latitude, lon: st.longitude });
+                globe.current?.focus(st.latitude, st.longitude);
+              }}
+            >
+              <option value="">–</option>
+              {info?.stations.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.name} ({st.country})
+                </option>
+              ))}
+            </select>
+          </label>
           {layerInfo("ghcn_daily") && (
             <p className="vx-ms-dim">
               <span className="vx-earth-kind" data-kind="observation">{t("earth.kind.observation")}</span> {layerInfo("ghcn_daily")!.citation}
@@ -391,6 +444,47 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
               {busy.station ? t("earth.loading_layer") : t("earth.load")}
             </button>
             {err("station")}
+            <h4>{t("earth.trend")}</h4>
+            <button type="button" disabled={busy.trend} onClick={() => void loadTrend(pickedStation.id)}>
+              {busy.trend ? t("earth.loading_layer") : t("earth.trend_run")}
+            </button>
+            {err("trend")}
+          </div>
+        )}
+        {trendRes && (
+          <div className="vx-earth-layer" data-testid="trend">
+            <h4>
+              {trendRes.data.station_name ?? trendRes.data.station} · {t("earth.trend")}
+            </h4>
+            <TrendChart d={trendRes.data} />
+            <dl className="vx-earth-dl">
+              <dt>{t("earth.trend_slope")}</dt>
+              <dd>
+                {trendRes.data.fit.slope_per_decade} {t("earth.per_decade")} ({trendRes.data.fit.slope_per_decade_95.join(" … ")}) ·{" "}
+                {trendRes.data.fit.years.join("–")}
+              </dd>
+              <dt>{t("earth.hindcast")}</dt>
+              <dd>
+                {trendRes.data.hindcast.years.join("–")} · {t("earth.rmse")} {trendRes.data.hindcast.rmse} °C · {t("earth.rmse_clim")}{" "}
+                {trendRes.data.hindcast.rmse_climatology} °C · {t("earth.bias")} {trendRes.data.hindcast.bias} °C
+              </dd>
+              <dt>{t("earth.skill")}</dt>
+              <dd>
+                {trendRes.data.hindcast.skill_vs_climatology ?? "–"} · {trendRes.data.hindcast.inside_95}/{trendRes.data.hindcast.n_years}{" "}
+                {t("earth.inside")}
+              </dd>
+              {trendRes.data.scenario && (
+                <>
+                  <dt>
+                    <span className="vx-earth-kind" data-kind="scenario">{t("earth.kind.scenario")}</span> {trendRes.data.scenario.year}
+                  </dt>
+                  <dd>
+                    {trendRes.data.scenario.value} °C ({trendRes.data.scenario.interval_95.join(" … ")}) · {t("earth.scenario_note")}
+                  </dd>
+                </>
+              )}
+            </dl>
+            <Prov p={trendRes.provenance} />
           </div>
         )}
         {pick?.kind === "surface" && (

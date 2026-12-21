@@ -11,7 +11,7 @@ import { decodeGrid, elevationColor, latLonToVec3, NO_DATA, quakesAt, sampleGrid
 import { earthAr, earthEn } from "../i18n/earthMessages";
 import { I18nProvider } from "../i18n/I18n";
 
-const api = vi.hoisted(() => ({ layers: vi.fn(), terrain: vi.fn(), earthquakes: vi.fn(), station: vi.fn(), energy: vi.fn() }));
+const api = vi.hoisted(() => ({ layers: vi.fn(), terrain: vi.fn(), earthquakes: vi.fn(), station: vi.fn(), trend: vi.fn(), energy: vi.fn() }));
 vi.mock("../earth/api", async (orig) => ({ ...(await orig<typeof import("../earth/api")>()), earthApi: api }));
 
 import EarthWorkspace from "../earth/EarthWorkspace";
@@ -150,6 +150,53 @@ describe("earth workspace", () => {
     await waitFor(() => expect(screen.getByTestId("energy").textContent).toContain("scenario"));
     expect(api.energy).toHaveBeenCalledWith({ co2_ratio: 2, years: 50 });
     expect(screen.getByTestId("energy").textContent).toContain("289.11 K");
+  });
+});
+
+describe("earth station trend", () => {
+  beforeEach(() => {
+    Object.values(api).forEach((f) => f.mockReset());
+    api.layers.mockResolvedValue({
+      layers: [],
+      stations: [{ id: "GM000003319", name: "Berlin-Dahlem", country: "Germany", latitude: 52.46, longitude: 13.3, elevation_m: 51 }],
+      status: { online: true },
+      kinds: {},
+    });
+    api.terrain.mockReturnValue(new Promise(() => undefined));
+    api.earthquakes.mockReturnValue(new Promise(() => undefined));
+  });
+
+  it("runs the hindcast for a chosen station and labels the scenario", async () => {
+    api.trend.mockResolvedValue(
+      answer(
+        {
+          station: "GM000003319", station_name: "Berlin-Dahlem", element: "TMAX", complete_years: 60, incomplete_years_excluded: 0, labels: {},
+          fit: { years: [1961, 2000], n_years: 40, slope_per_decade: 0.35, slope_per_decade_95: [0.12, 0.58], mean: 13.2, residual_sd: 0.8 },
+          hindcast: {
+            years: [2001, 2003], n_years: 3, bias: 0.3, rmse: 0.9, rmse_climatology: 1.7, skill_vs_climatology: 0.73, inside_95: 3,
+            rows: [2001, 2002, 2003].map((y) => ({ year: y, observed: 14, predicted: 14.2, interval_95: [12.5, 16] as [number, number], inside: true })),
+          },
+          fit_series: [{ year: 1961, observed: 12.9 }, { year: 2000, observed: 14.1 }],
+          scenario: { year: 2040, value: 15.2, interval_95: [13.1, 17.4], assumption: "fixture" },
+        },
+        prov("station_trend", "scenario"),
+      ),
+    );
+    render(
+      <I18nProvider initial="en">
+        <EarthWorkspace onClose={() => undefined} />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(screen.getByText(/Berlin-Dahlem \(Germany\)/)).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Weather stations"), { target: { value: "GM000003319" } });
+    fireEvent.click(await screen.findByText(/Fit 1961–2000/));
+    await waitFor(() => expect(screen.getByTestId("trend")).toBeTruthy());
+    expect(api.trend).toHaveBeenCalledWith("GM000003319", 2040);
+    const text = screen.getByTestId("trend").textContent ?? "";
+    expect(text).toContain("0.35 °C per decade");
+    expect(text).toContain("3/3 inside the 95 % interval");
+    expect(text).toContain("not a climate projection");
+    expect(screen.getByTestId("trend-chart")).toBeTruthy();
   });
 });
 

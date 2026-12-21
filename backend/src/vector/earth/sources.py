@@ -130,8 +130,28 @@ ENERGY_BALANCE = Layer(
     "stated in the assumptions",
 )
 
+STATION_TREND = Layer(
+    id="station_trend",
+    title="Station trend: hindcast and scenario (from NOAA GHCN-Daily)",
+    kind="scenario",
+    provider="computed here (vector.earth.trend) from NOAA GHCN-Daily station records",
+    host="noaa-ghcn-pds.s3.amazonaws.com",
+    licence="input: NOAA open data; output computed here",
+    licence_url="https://registry.opendata.aws/noaa-ghcn/",
+    citation="Menne, M.J. et al. (2012) GHCN-Daily, doi:10.7289/V5D21VHZ (observations); "
+    "OLS trend with Student-t prediction intervals (Hill 1970, CACM 13(10) Alg. 396)",
+    time_coverage="fit and test periods you choose inside the station record; scenario year "
+    "after them",
+    resolution="one station, annual means of daily values (years with at least 330 valid days)",
+    refresh_s=7 * 86400,
+    tool="earth.station_trend",
+    notes="the hindcast compares the model with observed years it never saw; the scenario is "
+    "a statistical extrapolation of the observed trend, not a climate projection",
+)
+
 LAYERS: dict[str, Layer] = {
-    layer.id: layer for layer in (TERRAIN, EARTHQUAKES, WEATHER_ARCHIVE, STATIONS, ENERGY_BALANCE)
+    layer.id: layer
+    for layer in (TERRAIN, EARTHQUAKES, WEATHER_ARCHIVE, STATIONS, ENERGY_BALANCE, STATION_TREND)
 }
 EARTH_HOSTS: frozenset[str] = frozenset(
     layer.host for layer in LAYERS.values() if layer.host is not None

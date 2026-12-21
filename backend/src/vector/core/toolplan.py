@@ -74,6 +74,7 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "earth.earthquakes",
     "earth.weather_archive",
     "earth.station_daily",
+    "earth.station_trend",
     "earth.energy_balance",
 )
 

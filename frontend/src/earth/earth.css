@@ -34,3 +34,7 @@
 .vx-earth-series path { fill: none; stroke: var(--vx-accent); stroke-width: 1.2; }
 .vx-earth-series text { font: 400 9px/1 var(--vx-font-mono); fill: var(--vx-text-dim); }
 .vx-earth .vx-ms-error { overflow-wrap: anywhere; }
+.vx-earth-series circle { fill: var(--vx-gold-300); }
+.vx-earth-series circle[data-test="1"] { fill: var(--vx-gold-50); }
+.vx-earth-series .vx-earth-scenario { fill: none; stroke: var(--vx-warn); stroke-width: 1.5; stroke-dasharray: 2 1.5; }
+.vx-earth-series .vx-earth-band { fill: color-mix(in srgb, var(--vx-accent) 22%, transparent); stroke: none; }

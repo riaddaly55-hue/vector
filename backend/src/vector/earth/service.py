@@ -18,12 +18,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from vector.earth import ebm, ghcn, openmeteo, quakes, terrain
+from vector.earth import ebm, ghcn, openmeteo, quakes, terrain, trend
 from vector.earth.cache import EarthCache
 from vector.earth.png import PngError, decode
 from vector.earth.sources import (
     EARTHQUAKES,
     ENERGY_BALANCE,
+    STATION_TREND,
     STATIONS,
     TERRAIN,
     WEATHER_ARCHIVE,
@@ -348,6 +349,55 @@ class EarthService:
                 "longitude": meta.longitude,
                 "elevation_m": meta.elevation_m,
             },
+            "provenance": trace.provenance(),
+        }
+
+    def station_trend(
+        self,
+        *,
+        station_id: str,
+        element: str = "TMAX",
+        fit_years: tuple[int, int],
+        test_years: tuple[int, int],
+        scenario_year: int | None = None,
+        refresh: bool = False,
+    ) -> dict[str, Any]:
+        trace = _Trace(STATION_TREND)
+        try:
+            url = ghcn.station_url(station_id)
+        except ghcn.StationError as exc:
+            raise EarthError("invalid", str(exc)) from exc
+        # same cache key as station_daily: one download serves both
+        body = self._get(
+            trace, f"ghcn:raw:{station_id}", url, CSV_TYPES, ghcn.MAX_STATION_BYTES, refresh=refresh
+        )
+        try:
+            ann = ghcn.annual_means(body, station_id, element)
+        except ghcn.StationError as exc:
+            raise EarthError("malformed", str(exc)) from exc
+        complete = {y: v["mean"] for y, v in ann["years"].items() if v["days"] >= trend.MIN_DAYS}
+        try:
+            result = trend.hindcast(
+                complete, fit_years=fit_years, test_years=test_years, scenario_year=scenario_year
+            )
+        except ValueError as exc:
+            raise EarthError("invalid", str(exc)) from exc
+        meta = ghcn.BY_ID.get(station_id)
+        return {
+            "station": station_id,
+            "station_name": meta.name if meta else None,
+            "element": element,
+            "unit": "°C",
+            "complete_years": len(complete),
+            "incomplete_years_excluded": len(ann["years"]) - len(complete),
+            "min_days_per_year": trend.MIN_DAYS,
+            "quality_flagged_excluded": ann["quality_flagged_excluded"],
+            "labels": {
+                "input": "observation (NOAA GHCN-Daily)",
+                "hindcast": "model checked against observed years it never saw",
+                "scenario": "scenario (statistical extrapolation, not a climate projection)",
+            },
+            **result,
             "provenance": trace.provenance(),
         }
 

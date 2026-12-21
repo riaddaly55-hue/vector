@@ -111,3 +111,39 @@ def parse_year(body: bytes, station_id: str, year: int, element: str) -> dict[st
         "max": max(values) if values else None,
         "min": min(values) if values else None,
     }
+
+
+def annual_means(body: bytes, station_id: str, element: str) -> dict[str, Any]:
+    """Per-year mean of the station's daily ``element`` values (°C), quality-flagged rows
+    excluded, with the number of valid days in each year."""
+    if not body[:40].startswith(b"ID,DATE,ELEMENT,DATA_VALUE"):
+        raise StationError("the station file does not have the GHCN-Daily CSV header")
+    prefix = f"{station_id},".encode()
+    tag = element.encode()
+    sums: dict[int, float] = {}
+    days: dict[int, int] = {}
+    flagged = 0
+    for line in body.splitlines():
+        if not line.startswith(prefix):
+            continue
+        parts = line.split(b",")
+        if len(parts) < 6 or parts[2] != tag:
+            continue
+        if parts[5].strip():
+            flagged += 1
+            continue
+        try:
+            year = int(parts[1][:4])
+            v = int(parts[3]) / 10.0
+        except ValueError:
+            flagged += 1
+            continue
+        sums[year] = sums.get(year, 0.0) + v
+        days[year] = days.get(year, 0) + 1
+    return {
+        "station": station_id,
+        "element": element,
+        "unit": "°C",
+        "years": {y: {"mean": sums[y] / days[y], "days": days[y]} for y in sorted(sums)},
+        "quality_flagged_excluded": flagged,
+    }
