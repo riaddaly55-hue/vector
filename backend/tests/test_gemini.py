@@ -223,6 +223,7 @@ FREE = RoutingPolicy(
     local_max_params_b=8.0,
     local_limit_basis="test",
     free_tier_providers=("gemini",),
+    free_tier_models=("gemini/gemini-3.5-flash-lite", "gemini/gemini-3-flash-preview"),
     personal_providers=("gemini",),
 )
 
@@ -264,7 +265,13 @@ def test_free_tier_is_eligible_only_when_the_owner_lists_the_provider(tmp_path: 
     assert ev.selected is not None and ev.selected.provider == "local"
     # personal data still may not leave unless the owner trusts the provider for it
     ev = decide(
-        RoutingPolicy(local_max_params_b=8.0, free_tier_providers=("gemini",)), planning(), tmp_path
+        RoutingPolicy(
+            local_max_params_b=8.0,
+            free_tier_providers=("gemini",),
+            free_tier_models=FREE.free_tier_models,
+        ),
+        planning(),
+        tmp_path,
     )
     assert ev.selected is not None and ev.selected.provider == "local"
 
@@ -360,6 +367,39 @@ def test_external_calls_are_audited_as_external(tmp_path: Path) -> None:
 def test_settings_field_names() -> None:
     assert "gemini_api_key" in Settings.model_fields
     assert "router_free_tier_providers" in Settings.model_fields
+    assert "router_free_tier_models" in Settings.model_fields
+
+
+def test_only_listed_models_count_as_free_tier(tmp_path: Path) -> None:
+    """Owner decision 2026-12-21: the free tier covers named models only. An unlisted Gemini
+    model (e.g. one added to the catalog later) is unpriced and stays blocked, so a fallback
+    can never reach a model that could be billed if billing were turned on."""
+    from dataclasses import replace
+
+    only_lite = replace(FREE, free_tier_models=("gemini/gemini-3.5-flash-lite",))
+    db = Database.open(tmp_path / "r.db")
+    quota = ProviderError(
+        ErrorKind.RATE_LIMITED,
+        "quota",
+        provider="gemini",
+        code="quota_exhausted_daily",
+        retryable=False,
+    )
+    gem = FakeProvider("gemini", [quota, ok("gemini", "gemini-3-flash-preview")])
+    local = FakeProvider("local", [ok("local", "qwen")])
+    router = make_router(db, [gem, local], policy=only_lite, catalog=CATALOG)
+    router.locality = LOCALITY
+    ev = router.evaluate(planning())
+    preview = next(r for r in ev.rejected if r.model == "gemini-3-flash-preview")
+    assert [c.code for c in preview.reasons] == ["paid_spending_disabled"]
+    result = run(router.generate(planning(), MSG))
+    # flash-lite's quota is gone: the unlisted flash-preview is skipped, the local model answers
+    assert (result.provider, result.model) == ("local", "qwen")
+    assert [a["model"] for a in result.attempts] == ["gemini-3.5-flash-lite", "qwen"]
+    # the provider alone is not enough: no listed model, nothing of Gemini is free
+    none = replace(FREE, free_tier_models=())
+    assert decide(none, planning(), tmp_path).selected.provider == "local"
+    db.close()
 
 
 def test_a_model_rate_limit_cools_down_for_twenty_seconds_not_the_failure_ttl(

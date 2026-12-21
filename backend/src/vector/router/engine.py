@@ -54,7 +54,10 @@ def _eligibility(c: Candidate, policy: RoutingPolicy) -> CostEligibility:
         return "priced"
     # A free tier the owner explicitly authorized: no price is invented; the call is
     # treated as zero-cost and labelled so in every decision and report.
-    if c.model.provider in policy.free_tier_providers:
+    if (
+        c.model.provider in policy.free_tier_providers
+        and f"{c.model.provider}/{c.model.id}" in policy.free_tier_models
+    ):
         return "owner_free_tier"
     return "unknown_price"
 

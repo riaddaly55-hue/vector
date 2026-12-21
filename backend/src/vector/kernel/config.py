@@ -149,10 +149,14 @@ class Settings(BaseSettings):
     router_personal_providers: list[str] = Field(default_factory=list)
     router_excluded_models: list[str] = Field(default_factory=list)  # "provider/model"
     router_failure_ttl_s: int = Field(default=120, ge=0, le=3600)
-    # Remote providers whose FREE tier the owner has authorized. Their models (with no sourced
-    # price) become eligible at zero cost, labelled "owner_free_tier"; nothing is ever assumed
-    # free otherwise. A quota error (429) marks the provider down and the Router falls back.
+    # Remote providers whose FREE tier the owner has authorized, and the exact models
+    # ("provider/model") it covers. Only a listed model of a listed provider (with no sourced
+    # price) is eligible at zero cost, labelled "owner_free_tier": a new or fallback model of the
+    # same provider is never assumed free (if billing were ever turned on for the provider's
+    # project it could be billed). A quota error (429) cools that model down and the Router
+    # falls back to the next listed model, then the local model.
     router_free_tier_providers: list[str] = Field(default_factory=list)
+    router_free_tier_models: list[str] = Field(default_factory=list)
     # Local inference: largest local model (billions of parameters) the router may pick.
     # None -> derived from detected hardware (0 when local inference is not feasible).
     local_model_max_params_b: float | None = Field(default=None, ge=0, le=1000)

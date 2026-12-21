@@ -117,8 +117,9 @@ through the tool registry under Guardian (Phase 07).
 - **Not available to new keys (2026-12-20):** `gemini-2.5-flash` and `gemini-2.5-flash-lite`
   return 404 "no longer available to new users". `gemini-3.5-flash` did not answer within
   120 s in the check and is not catalogued.
-- **Cost and policy:** free tier only. It is eligible only when the owner lists `gemini` in
-  `router_free_tier_providers` (see [router.md](router.md#owner-authorized-free-tier-gemini));
+- **Cost and policy:** free tier only. A model is eligible only when the owner lists `gemini` in
+  `router_free_tier_providers` **and** that model in `router_free_tier_models` (the try profile
+  lists flash-lite and flash-preview; see [router.md](router.md#owner-authorized-free-tier-gemini));
   Google may use free-tier prompts, which the owner accepted.
 - **Guardian:** every call to a non-local provider requests `model.invoke` **and**
   `model.invoke_external` (R2), so the audit log names each prompt that left the machine

@@ -103,13 +103,19 @@ worst-case cost (unknown last) → provider id, model id.
 ### Owner-authorized free tier (Gemini)
 
 A remote model with no sourced price is "unknown price" and blocked by default. The owner can
-authorize a provider's **free tier** with `router_free_tier_providers` (e.g. `["gemini"]`):
-its unpriced models then have cost eligibility `owner_free_tier`, need no budget hold, are
+authorize a provider's **free tier** with `router_free_tier_providers` (e.g. `["gemini"]`)
+together with the exact models it covers in `router_free_tier_models` (e.g.
+`["gemini/gemini-3.5-flash-lite", "gemini/gemini-3-flash-preview"]`; env
+`VECTOR_ROUTER_FREE_TIER_MODELS` as a JSON list). Both are required (owner decision
+2026-12-21): an unlisted model of the same provider stays "unknown price" and blocked
+(`paid_spending_disabled`), so a fallback can never reach a model that could be billed if
+billing were ever turned on for the provider's project. Listed models have cost eligibility
+`owner_free_tier`, need no budget hold, are
 recorded with `cost_status: owner_free_tier` and `cost_usd: 0`, and every decision says
 "owner-authorized free tier (no API cost; provider quota applies)". No price is ever written
-into the catalog for it. Quota is the provider's: a daily-quota 429 marks the provider down for
-`router_failure_ttl_s` and the router falls back under the same requirements (for planning:
-the local model). Free-tier prompts may be used by the provider; this is the owner's decision
+into the catalog for it. Quota is per model: a daily-quota 429 cools that model down until the
+quota resets (midnight Pacific) and the router falls back under the same requirements to the
+next listed model, then the local model. Free-tier prompts may be used by the provider; this is the owner's decision
 (Supervisor Directive #1, 2026-12-20), and `personal` data reaches Gemini only if the owner
 also lists it in `router_personal_providers`. See [providers.md](providers.md#gemini).
 

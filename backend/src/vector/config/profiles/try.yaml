@@ -17,6 +17,9 @@ max_heavy_jobs: 1
 core_model_planning: true
 core_planning_providers: [gemini]
 router_free_tier_providers: [gemini]
+# only these models count as free tier (owner decision 2026-12-21); any other Gemini model is
+# unpriced and stays blocked, so a fallback can never reach a model that could be billed
+router_free_tier_models: [gemini/gemini-3.5-flash-lite, gemini/gemini-3-flash-preview]
 # conversation text counts as personal data; the owner allows it to reach Gemini's free tier.
 # Confidential requests still never leave the machine (and get the "no model" notice here).
 router_personal_providers: [gemini]
