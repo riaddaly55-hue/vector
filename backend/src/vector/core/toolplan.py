@@ -973,11 +973,12 @@ def _arg_numbers(value: Any) -> list[str]:
     return []
 
 
-def unstated_settings(plan: ToolPlan) -> list[CheckResult]:
+def unstated_settings(plan: ToolPlan, answer: str | None = None) -> list[CheckResult]:
     """Device commands that set a number (a setpoint, a level) whose answer never states it
     (observed live: "the thermostat was set and its status is verified" for a 20 degree
-    setpoint was reported verified). The number must appear literally in the answer template's
-    text; a placeholder does not count (it may name a status reading, not the value set)."""
+    setpoint was reported verified). The number must appear in ``answer`` (the filled answer,
+    where a placeholder already resolved to a tool's value); without it, in the template's
+    literal text."""
     out: list[CheckResult] = []
     tpl = plan.answer_template
     for s in plan.steps:
@@ -986,7 +987,7 @@ def unstated_settings(plan: ToolPlan) -> list[CheckResult]:
         nums = [n for n in _arg_numbers(s.arguments) if n not in ("0", "1")]
         if not nums:
             continue
-        text = re.sub(r"\{[^{}]*\}", " ", tpl)
+        text = answer if answer is not None else re.sub(r"\{[^{}]*\}", " ", tpl)
         if any(re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", text) for n in nums):
             continue
         out.append(

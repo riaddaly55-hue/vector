@@ -600,7 +600,8 @@ class ToolPlanner:
         results = [TP.run_check(c, outputs) for c in plan.checks]
         results += TP.unresolved(plan.answer_template, outputs)
         results += TP.uncovered(plan)
-        results += TP.unstated_settings(plan)
+        filled = TP.fill(plan.answer_template, outputs) if plan.answer_template else ""
+        results += TP.unstated_settings(plan, filled)
         report.checks = [vars(r) for r in results]
         tool_fail = [
             s for s in report.steps if (s.tool_verification or "") in TP.FAILED_VERIFICATION
@@ -614,7 +615,7 @@ class ToolPlanner:
         )
         report.verified = ok
         report.status = "completed" if ok else "failed"
-        report.answer = TP.fill(plan.answer_template, outputs) if plan.answer_template else ""
+        report.answer = filled
 
     async def _check_repair(
         self,

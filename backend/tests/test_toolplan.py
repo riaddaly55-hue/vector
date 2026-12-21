@@ -1188,6 +1188,10 @@ def test_a_device_setting_the_answer_never_states_is_not_verified() -> None:
         plan([cmd], answer_template="Set to 20 °C ({s1.verification})")
     )
     assert TP.unstated_settings(stated) == []
+    # the filled answer counts: a placeholder that resolved to 21 states it
+    via = TP.ToolPlan.model_validate(plan([cmd], answer_template="Set to {s0.v} °C"))
+    assert TP.unstated_settings(via, "Set to 20 °C") == []
+    assert len(TP.unstated_settings(via, "Set to [n/a] °C")) == 1
     # a number given as a string counts too
     as_text = step("s1", "home.command", {"device_id": THERMO, "action": "set", "value": "20"})
     assert len(TP.unstated_settings(TP.ToolPlan.model_validate(plan([as_text])))) == 1
