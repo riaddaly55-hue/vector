@@ -90,12 +90,12 @@ restricted client (`EARTH_LIVE=1 pytest -k live`: 3 passed).
   service and Guardian, and verifies its checks. The live planner model has not been exercised for
   Earth requests.
 
-## Gates at the last commit
+## Gates at the last commit (after merging `claude/clever-fermi-cvtjzg`)
 
-Backend: ruff, ruff format, mypy (412 files) and lint-imports (28 kept) are clean.
-`test_earth.py` gives 18 passed and 3 live tests skipped by default (3 passed with `EARTH_LIVE=1`).
-The related tool, toolplan, guardian, api, core, result-shape and catalog files give 223 passed
-together with test_earth. Frontend: typecheck, vitest 270 passed (19 files) and build all pass.
+Backend: ruff, ruff format, mypy (414 files) and lint-imports (28 kept) are clean. The full suite
+gives 1815 passed and 10 skipped, including test_earth.py at 18 passed with 3 live tests skipped
+by default (3 passed with `EARTH_LIVE=1 EARTH_LIVE_CA=<proxy CA>`). Frontend: typecheck, vitest
+278 passed (20 files) and build all pass. Secret scan: 0 findings.
 
 ## Next
 
