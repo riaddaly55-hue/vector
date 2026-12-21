@@ -728,6 +728,7 @@ def op_assembly(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                 "lower": inst.joint.lower,
                 "upper": inst.joint.upper,
                 "value": inst.joint.value,
+                "mm_per_unit": scale,  # prismatic values are in the spec unit
             }
         )
     for p in parts.values():

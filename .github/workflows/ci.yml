@@ -54,15 +54,20 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: Install (with sympy, numpy, scipy, pint)
-        run: uv sync --python 3.12 --locked --extra scientific --extra vault
+      - name: System libraries for the forge engines (OpenCascade, gmsh) and solvers
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends
+          libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx ngspice
+      - name: Install (with sympy, numpy, scipy, pint and the forge engines)
+        run: uv sync --python 3.12 --locked --extra scientific --extra forge --extra vault
       - name: Type check
         run: uv run mypy
       - name: Scientific, simulation, engineering and mission tests (real isolated worker)
         run: >-
           uv run pytest tests/test_scientific.py tests/test_scientific_ops.py tests/test_simulation.py
           tests/test_engineering.py tests/test_missions.py tests/test_missions_team.py
-          tests/test_missions_restart.py tests/test_vault.py tests/test_result_shapes.py -v
+          tests/test_missions_restart.py tests/test_vault.py tests/test_result_shapes.py
+          tests/test_forge.py tests/test_forge_api.py -v
       - name: "Coverage A: operation logic, measured in process"
         run: >-
           uv run pytest -q tests/test_scientific_ops.py tests/test_simulation.py -k "in_process or handle_ or interpret"

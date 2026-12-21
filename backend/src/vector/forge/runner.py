@@ -96,6 +96,22 @@ class ArtifactStore:
         (dest / "_manifest.json").write_text(json.dumps({**meta, "artifacts": kept}, indent=1))
         return kept
 
+    def put_json(self, job: str, name: str, obj: Any) -> dict[str, Any] | None:
+        """Keep a JSON document produced by the parent (e.g. the full result with meshes)."""
+        if not _JOB_RE.match(job) or not _NAME_RE.match(name) or not name.endswith(".json"):
+            return None
+        dest = self.root / job
+        dest.mkdir(parents=True, exist_ok=True)
+        data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        (dest / name).write_bytes(data)
+        return {
+            "job": job,
+            "name": name,
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "media_type": "application/json",
+        }
+
 
 class ForgeRunner:
     def __init__(self, artifacts: ArtifactStore, *, python: str | None = None) -> None:

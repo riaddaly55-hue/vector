@@ -131,6 +131,7 @@ class ToolService:
             reality=b.reality,
             perception=b.perception,
             earth=b.earth,
+            forge=b.forge,
             actor=actor,
             execution_id=execution_id,
             cancel=self._cancels.setdefault(execution_id, asyncio.Event())

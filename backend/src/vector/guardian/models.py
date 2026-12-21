@@ -83,6 +83,15 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "in a resource-limited worker (no code, files, network or processes)",
         ),
         CapabilitySpec(
+            "forge.compute",
+            Risk.R0,
+            description="Engineering computation from the forge operation catalogue (CAD, "
+            "meshing, solvers) on validated JSON in an isolated worker: no network, writes only "
+            "in its own job directory, child processes only for allowlisted solver binaries, "
+            "each with a timeout; outputs kept in the artifact store; workspace writes are a "
+            "separate fs.write decision",
+        ),
+        CapabilitySpec(
             "engineering.analysis",
             Risk.R0,
             description="Structured engineering analysis of a validated problem specification "

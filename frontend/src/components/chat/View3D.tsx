@@ -24,3 +24,26 @@ export function View3D({ executionId }: { executionId: string }) {
     </div>
   );
 }
+
+const AssemblyView = lazy(() => import("../../forge/AssemblyView"));
+
+/** Forge CAD tools whose runs keep a full result (meshes, joints) in the artifact store. */
+export const FORGE_TOOLS: ReadonlySet<string> = new Set(["forge.cad_assembly", "forge.cad_part"]);
+
+/** "View assembly in 3D" for one forge execution: parts, joints with sliders, checks, STEP download. */
+export function ViewForge({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="view-forge" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? t("forge.hide") : t("forge.show")}
+      </button>
+      {open && (
+        <Suspense fallback={<p className="vx-chat-meta">{t("forge.loading")}</p>}>
+          <AssemblyView executionId={executionId} />
+        </Suspense>
+      )}
+    </div>
+  );
+}

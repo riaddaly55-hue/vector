@@ -4,10 +4,12 @@
  * when there is one, and Guardian's hold when the operation waits for the owner's approval. Any number shown
  * as a reference is computed from the inputs by a closed formula, next to (never instead of) the backend value.
  */
-import { useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react";
 import { attempt, awaitingApproval, previewApi, type ExecutionRef, type Json, type Outcome } from "./api";
 import { usePreviewText, type PreviewKey } from "./messages";
 import { SimulationVisual } from "../sim/SimulationVisual";
+
+const AssemblyView = lazy(() => import("../forge/AssemblyView"));
 
 export type PreviewLink = "chat" | "missions" | "research" | "modeling" | "spatial" | "approvals";
 export type OpenFn = (to: PreviewLink, arg?: string) => void;
@@ -793,6 +795,108 @@ export function DatasetTry({ onOpen }: TryProps) {
     <Panel r={r} onOpen={onOpen}>
       <p className="vx-ms-dim">{t("pv.t.dataset_note")}</p>
       <Button id="pv-dataset" busy={r.busy} onClick={() => void go()} label={t("pv.t.dataset")} />
+    </Panel>
+  );
+}
+
+// ---- Directive #4: engineering forge ------------------------------------------------------------------------
+
+/** Generic textbook assemblies built by the CAD engine, shown in 3D with movable joints. */
+export function ForgeCadTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const r = useRun();
+  const [job, setJob] = useState<{ id: string; artifacts: string[] } | null>(null);
+  const go = (template: string) =>
+    r.run(
+      () => previewApi.forgeAssembly(template),
+      (d) => {
+        const data = (d.output?.data ?? {}) as Json;
+        const id = typeof data.job === "string" ? data.job : "";
+        const artifacts = ((d.output?.artifacts ?? []) as Json[]).map((a) => String(a.name));
+        setJob(id ? { id, artifacts } : null);
+        return {
+          raw: d,
+          execution: d.execution,
+          rows: [
+            ["status", d.execution.status],
+            ["verdict", d.output?.verdict],
+            [`${t("pv.t.mass")} (kg)`, pick(pick(data, "mass_properties"), "mass_kg")],
+            [t("pv.t.files"), artifacts.filter((a) => a !== "result.json").join(", ")],
+          ],
+          list: d.output?.text ? [d.output.text] : undefined,
+        };
+      },
+    );
+  return (
+    <Panel r={r} onOpen={onOpen}>
+      <p className="vx-ms-dim">{t("pv.t.forge_note")}</p>
+      <div className="vx-pv-actions">
+        <Button id="pv-forge-linkage" busy={r.busy} onClick={() => void go("two_bar_linkage")} label={t("pv.t.forge_linkage")} />
+        <Button id="pv-forge-arm" busy={r.busy} onClick={() => void go("robot_arm")} label={t("pv.t.forge_arm")} />
+      </div>
+      {job && (
+        <Suspense fallback={<p className="vx-ms-dim">{t("pv.running")}</p>}>
+          <AssemblyView key={job.id} job={job.id} artifacts={job.artifacts} />
+        </Suspense>
+      )}
+    </Panel>
+  );
+}
+
+/** Materials database: a cited lookup, or an Ashby ranking after screening. */
+export function MaterialsTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const r = useRun();
+  const [name, setName] = useState("Ti-6Al-4V");
+  const [index, setIndex] = useState("stiff_light_beam");
+  const lookup = () =>
+    r.run(
+      () => previewApi.forgeMaterials({ action: "get", material: name }),
+      (d) => {
+        const m = (pick(d.output?.data, "material") ?? {}) as Json;
+        return {
+          raw: d,
+          execution: d.execution,
+          rows: [
+            ["status", d.execution.status],
+            [t("pv.t.material"), m.name],
+            ["ρ (kg/m³)", m.density_kg_m3],
+            ["E (GPa)", m.youngs_modulus_gpa],
+            ["σy (MPa)", m.yield_strength_mpa],
+            ["σu (MPa)", m.ultimate_strength_mpa],
+            ["k (W/m·K)", m.thermal_conductivity_w_mk],
+            [t("pv.t.source"), m.source_text],
+          ],
+        };
+      },
+    );
+  const rank = () =>
+    r.run(
+      () => previewApi.forgeMaterials({ action: "select", index, limit: 8 }),
+      (d) => {
+        const ranked = (pick(d.output?.data, "ranked") ?? []) as Json[];
+        return {
+          raw: d,
+          execution: d.execution,
+          rows: [["status", d.execution.status], [t("pv.t.index"), pick(d.output?.data, "formula") ?? index]],
+          list: ranked.map((x, i) => `${i + 1}. ${String(x.name ?? x.id)} — ${fmt(x.index)}`),
+        };
+      },
+    );
+  return (
+    <Panel r={r} onOpen={onOpen}>
+      <Form id="pv-material" label={t("pv.t.material_lookup")} busy={r.busy} onSubmit={() => void lookup()}>
+        <input id="pv-material" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} />
+      </Form>
+      <Form id="pv-ashby" label={t("pv.t.ashby")} busy={r.busy} onSubmit={() => void rank()}>
+        <select id="pv-ashby" value={index} onChange={(e) => setIndex(e.target.value)}>
+          {["stiff_light_tie", "stiff_light_beam", "stiff_light_panel", "strong_light_tie", "strong_light_beam", "strong_cheap_beam", "spring", "heat_spreader"].map((k) => (
+            <option key={k} value={k}>
+              {k}
+            </option>
+          ))}
+        </select>
+      </Form>
     </Panel>
   );
 }

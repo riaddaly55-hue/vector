@@ -23,6 +23,7 @@ Missing values are ``None`` (unknown), never guessed.
 # ruff: noqa: E501  (data tables: one material per entry)
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -291,9 +292,30 @@ _ALIASES = {
 }
 
 
+def _norm(text: str) -> str:
+    t = text.strip().lower()
+    for word, short in (("aluminium", "al"), ("aluminum", "al"), ("stainless steel", "ss")):
+        t = t.replace(word, short)
+    return re.sub(r"[^a-z0-9]", "", t)
+
+
+_BY_NORM = {_norm(m.id): m for m in _ALL}
+
+
 def get(key: str) -> Material | None:
+    """By id, alias, or a spelling that differs only in case, spaces and punctuation
+    ("Ti-6Al-4V", "steel 4340", "aluminium 6061-T6")."""
     k = key.strip().lower()
-    return _BY_ID.get(k) or _BY_ID.get(_ALIASES.get(k, ""))
+    hit = _BY_ID.get(k) or _BY_ID.get(_ALIASES.get(k, ""))
+    if hit is not None:
+        return hit
+    n = _norm(key)
+    if not n:
+        return None
+    if n in _BY_NORM:
+        return _BY_NORM[n]
+    names = [m for m in _ALL if _norm(m.name).startswith(n)]
+    return names[0] if len(names) == 1 else None
 
 
 def all_materials() -> list[Material]:

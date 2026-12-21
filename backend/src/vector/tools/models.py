@@ -25,6 +25,7 @@ ToolCategory = Literal[
     "perception",
     "home",
     "earth",
+    "forge",
 ]
 SideEffect = Literal["none", "local_write", "network_read", "compute", "device_control"]
 ImplStatus = Literal["implemented", "partial", "planned"]

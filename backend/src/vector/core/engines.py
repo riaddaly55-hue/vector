@@ -242,6 +242,68 @@ def _dataset(text: str) -> EngineIntent | None:
     )
 
 
+# ---- forge (engineering capability build) -------------------------------------------------
+# Only generic textbook assemblies are built from words; anything else goes to the planner.
+
+_ASSEMBLY_VERB = re.compile(
+    r"\b(?:design|build|model|make|create|generate|show)\b|صمّم|صمم|ابن|أنشئ|انشئ|اعرض", re.I
+)
+_ASSEMBLIES: list[tuple[re.Pattern[str], str, dict[str, str]]] = [
+    (
+        re.compile(r"\brobot(?:ic)?\s+arm\b|ذراع\s+(?:ال)?روبوت", re.I),
+        "robot_arm",
+        {
+            "en": "Building a three-joint robot arm assembly",
+            "ar": "بناء تجميعة ذراع روبوت بثلاثة مفاصل",
+        },
+    ),
+    (
+        re.compile(
+            r"\b(?:two|2)[- ]bar\s+linkage\b|\bpin[- ]jointed\s+linkage\b|وصلة\s+بقضيبين", re.I
+        ),
+        "two_bar_linkage",
+        {
+            "en": "Building a pin-jointed two-bar linkage assembly",
+            "ar": "بناء تجميعة وصلة بقضيبين ومسمار",
+        },
+    ),
+]
+_MATERIAL = re.compile(
+    r"^\s*(?:what\s+are\s+the\s+|show\s+(?:me\s+)?(?:the\s+)?|give\s+me\s+the\s+)?"
+    r"material\s+(?:properties|data)\s+(?:of|for)\s+"
+    r"([A-Za-z0-9][A-Za-z0-9 \-./]{1,40}?)\s*[?.!]?\s*$",
+    re.I,
+)
+
+
+def _forge(text: str) -> EngineIntent | None:
+    """ "design a robot arm assembly and export STEP" → forge.cad_assembly (generic template);
+    "material properties of Ti-6Al-4V" → forge.materials."""
+    m = _MATERIAL.match(text)
+    if m:
+        name = m.group(1).strip()
+        return EngineIntent(
+            "forge.materials",
+            {"action": "get", "material": name},
+            "materials database",
+            {
+                "en": f"Looking up {name} in the materials database",
+                "ar": f"البحث عن {name} في قاعدة المواد",
+            },
+        )
+    if not _ASSEMBLY_VERB.search(text):
+        return None
+    for pattern, template, summary in _ASSEMBLIES:
+        if pattern.search(text):
+            return EngineIntent(
+                "forge.cad_assembly",
+                {"template": template, "sweep_samples": 7},
+                "CAD (OpenCascade B-rep)",
+                summary,
+            )
+    return None
+
+
 # ---- smart home -----------------------------------------------------------------------------
 # A command names an action and a device in words. The words are resolved against the device
 # list the home engine itself returns (through the tool service), never guessed: an unknown
@@ -408,7 +470,13 @@ def resolve_device(
     )  # fmt: skip
 
 
-RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [_scientific, _plate, _dataset, _home]
+RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
+    _scientific,
+    _plate,
+    _forge,
+    _dataset,
+    _home,
+]
 
 
 def read_intent(text: str) -> EngineIntent | None:

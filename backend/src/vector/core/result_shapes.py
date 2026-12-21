@@ -13,6 +13,19 @@ from __future__ import annotations
 from typing import Any
 
 RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
+    "forge.materials": [
+        ("data.material.density_kg_m3", "action get: typical density, kg/m³"),
+        ("data.material.youngs_modulus_gpa", "GPa (may be null)"),
+        ("data.material.yield_strength_mpa", "MPa (may be null)"),
+        ("data.material.source_text", "cited source"),
+    ],
+    "forge.cad_assembly": [
+        ("verdict", "'verified' when every check passed"),
+        ("data.mass_properties.mass_kg", "assembly mass"),
+        ("data.parts.bar_a.mass_properties.mass_kg", "per part, keyed by <instance name>"),
+        ("data.joints[0].child", "one entry per joint"),
+        ("artifacts[0].name", "STEP file name (download from the artifact store)"),
+    ],
     "math.solve": [
         ("result.solutions[0].x.exact", "one dict per solution, keyed by variable name"),
         ("result.solutions[0].x.numeric", "decimal value (may be null)"),
@@ -168,6 +181,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "density_kg_m3": 2700,
         }
     },
+    "forge.materials": {"action": "get", "material": "al6061-t6"},
+    "forge.cad_assembly": {"template": "two_bar_linkage", "sweep_samples": 0},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},
         "unit": "mm",

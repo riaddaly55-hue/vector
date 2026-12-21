@@ -6,7 +6,7 @@
   },
   // 2-core machine is enough and keeps usage inside the free monthly quota longest.
   "hostRequirements": { "cpus": 2, "memory": "4gb" },
-  "postCreateCommand": "pip install --user --quiet uv && export PATH=\"$HOME/.local/bin:$PATH\" && ./scripts/setup.sh && (cd backend && uv sync --extra scientific)",
+  "postCreateCommand": "pip install --user --quiet uv && export PATH=\"$HOME/.local/bin:$PATH\" && ./scripts/setup.sh && (cd backend && uv sync --extra scientific --extra forge)",
   // Owner try-it mode: chat, tools and Gemini planning; approvals in the HUD (docs/preview.md).
   // The observe-only preview is still available: ./scripts/preview.sh
   "postAttachCommand": "./scripts/try.sh",

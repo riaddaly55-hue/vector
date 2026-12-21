@@ -1,0 +1,145 @@
+"""Forge tools through the tool service and REST routes (Guardian-gated; artifacts served
+read-only from the store)."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vector.guardian.models import CAPABILITIES, Risk
+from vector.tools import builtin_tools
+
+cad = pytest.mark.skipif(
+    importlib.util.find_spec("cadquery") is None, reason="forge extra (CadQuery) not installed"
+)
+
+
+def test_forge_tools_are_registered_with_a_guardian_risk_class() -> None:
+    tools = {t.definition.id: t.definition for t in builtin_tools()}
+    for tid in ("forge.materials", "forge.cad_part", "forge.cad_assembly", "forge.save_artifact"):
+        assert tid in tools
+        assert "forge.compute" in tools[tid].required_capabilities
+    assert tools["forge.save_artifact"].risk == 1
+    assert "fs.write" in tools["forge.save_artifact"].required_capabilities
+    assert tools["forge.cad_assembly"].risk == 0
+    assert CAPABILITIES["forge.compute"].min_risk == Risk.R0
+
+
+def test_materials_route_get_and_select(client: Any, auth: dict[str, str]) -> None:
+    st = client.get("/api/v1/forge/status", headers=auth).json()
+    assert st["materials"] >= 50 and "robot_arm" in st["templates"]
+    r = client.post(
+        "/api/v1/forge/materials", headers=auth, json={"action": "get", "material": "al6061-t6"}
+    )
+    assert r.status_code == 200, r.text
+    out = r.json()["output"]
+    assert out["data"]["material"]["density_kg_m3"] == 2700
+    assert out["data"]["material"]["source_text"]
+    assert "density 2700 kg/m³" in out["text"] and "E 68.9 GPa" in out["text"]
+    assert "typical values; source" in out["text"]
+    sel = client.post(
+        "/api/v1/forge/materials",
+        headers=auth,
+        json={"action": "select", "index": "stiff_light_beam", "categories": ["metal"]},
+    ).json()["output"]
+    assert sel["data"]["ranked"]
+    missing = client.post(
+        "/api/v1/forge/materials", headers=auth, json={"action": "get", "material": "unobtanium"}
+    ).json()
+    assert missing["execution"]["status"] == "failed"
+
+
+def test_artifact_route_rejects_bad_names(client: Any, auth: dict[str, str]) -> None:
+    for job, name in (
+        ("fj_0000000000000000", "x.step"),
+        ("..", "etc"),
+        ("fj_0000000000000000", "..%2Fsecret"),
+        ("nope", "result.json"),
+    ):
+        r = client.get(f"/api/v1/forge/artifacts/{job}/{name}", headers=auth)
+        assert r.status_code == 404
+    assert client.get("/api/v1/forge/status").status_code == 401
+
+
+@cad
+def test_assembly_route_template_artifacts_and_save(
+    client: Any, auth: dict[str, str], workspace: Path
+) -> None:
+    r = client.post(
+        "/api/v1/forge/cad/assembly",
+        headers=auth,
+        json={"template": "two_bar_linkage", "sweep_samples": 3},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["execution"]["status"] == "completed", body
+    out = body["output"]
+    assert out["verdict"] == "verified"
+    assert all("mesh" not in p for p in out["data"]["parts"].values())  # meshes stay out
+    job = out["data"]["job"]
+    names = {a["name"] for a in out["artifacts"]}
+    assert {"two_bar_linkage.step", "result.json"} <= names
+    full = client.get(f"/api/v1/forge/artifacts/{job}/result.json", headers=auth)
+    assert full.status_code == 200
+    assert full.headers["content-security-policy"].startswith("sandbox")
+    assert all(p["mesh"]["positions_b64"] for p in full.json()["parts"].values())
+    step = client.get(f"/api/v1/forge/artifacts/{job}/two_bar_linkage.step", headers=auth)
+    assert step.status_code == 200 and b"ISO-10303-21" in step.content[:200]
+    assert "attachment" in step.headers["content-disposition"]
+
+    saved = client.post(
+        "/api/v1/forge/artifacts/save",
+        headers=auth,
+        json={"job": job, "name": "two_bar_linkage.step", "path": "linkage.step"},
+    ).json()
+    assert saved["execution"]["status"] == "completed", saved
+    assert (workspace / "linkage.step").read_bytes() == step.content
+    again = client.post(
+        "/api/v1/forge/artifacts/save",
+        headers=auth,
+        json={"job": job, "name": "two_bar_linkage.step", "path": "linkage.step"},
+    ).json()
+    assert again["execution"]["status"] != "completed"  # never overwrites
+    wrong = client.post(
+        "/api/v1/forge/artifacts/save",
+        headers=auth,
+        json={"job": job, "name": "two_bar_linkage.step", "path": "linkage.sh"},
+    ).json()
+    assert wrong["execution"]["status"] != "completed"
+
+
+@cad
+def test_assembly_route_rejects_both_or_neither(client: Any, auth: dict[str, str]) -> None:
+    r = client.post("/api/v1/forge/cad/assembly", headers=auth, json={}).json()
+    assert r["execution"]["status"] == "failed"
+    bad = client.post(
+        "/api/v1/forge/cad/assembly",
+        headers=auth,
+        json={"template": "robot_arm", "params": {"no_such_param": 1}},
+    ).json()
+    assert bad["execution"]["status"] == "failed"
+
+
+def test_core_recognises_generic_forge_requests_only() -> None:
+    from vector.core.engines import read_intent
+
+    arm = read_intent("Design a robot arm assembly and export it to STEP")
+    assert arm and arm.tool_id == "forge.cad_assembly" and arm.arguments["template"] == "robot_arm"
+    link = read_intent("صمم وصلة بقضيبين")
+    assert link and link.arguments["template"] == "two_bar_linkage"
+    mat = read_intent("material properties of Ti-6Al-4V")
+    assert mat and mat.tool_id == "forge.materials"
+    assert read_intent("the robot arm is broken") is None  # no design verb
+    assert read_intent("design an exoskeleton knee joint") is None  # no project presets
+
+
+def test_material_lookup_tolerates_spelling() -> None:
+    from vector.forge import materials
+
+    assert materials.get("Ti-6Al-4V").id == "ti6al4v"  # type: ignore[union-attr]
+    assert materials.get("aluminium 6061-T6").id == "al6061-t6"  # type: ignore[union-attr]
+    assert materials.get("steel 4340").id == "steel-4340"  # type: ignore[union-attr]
+    assert materials.get("unobtanium") is None
