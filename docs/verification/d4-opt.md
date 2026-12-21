@@ -136,6 +136,19 @@ ten-bar-stress benchmark and the source labels were added):
 
 There were 0 browser errors.
 
+After the review fixes, at `5c86799`, all five buttons came back verified:
+
+| Button | Time |
+|--------|------|
+| Three-bar | 3.1 s |
+| Ten-bar | 3.5 s |
+| MBB | 6.5 s |
+| Tie bar | 3.7 s |
+| Sizing | 13.4 s |
+
+The chat request `topology optimization of a tie bar` was verified (6.65333 vs 6.66667,
+−0.20 %). There were 0 browser errors.
+
 ## Limits (honest scope)
 
 - **Topology** is 2D plane stress on a regular grid with unit loads and E = 1. A 3D topology
