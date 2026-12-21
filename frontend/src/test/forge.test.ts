@@ -137,6 +137,13 @@ describe("forge FEA viewer maths", () => {
     expect(v.analysis).toBe("static");
     expect(v.peakAtSupport).toBe(true);
     expect(v.reference?.differencePct).toBe(-0.78);
+    expect(v.reference?.benchmark).toBe(false);
+    const le1 = feaFromResult("fj_00112233445566aa", {
+      analysis: "static",
+      reference: { quantity: "σyy at D", expected: 92.7, computed: 92.65, basis: "NAFEMS reference value" },
+      checks: [],
+    });
+    expect(le1.reference?.benchmark).toBe(true);
     expect(v.checks.every((c) => c.passed)).toBe(true);
     expect(v.frequencies).toEqual([]);
     const m = feaFromResult("fj_00112233445566aa", { analysis: "modal", frequencies_hz: [411.15, 411.16, 2466.7], checks: [] });

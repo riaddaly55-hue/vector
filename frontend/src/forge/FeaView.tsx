@@ -16,6 +16,8 @@ export interface FeaReference {
   computed: number | null;
   differencePct: number | null;
   tolerancePct: number | null;
+  /** set when the reference is a published benchmark value rather than a closed form */
+  benchmark: boolean;
 }
 
 export interface FeaResultView {
@@ -65,6 +67,7 @@ export function feaFromResult(job: string, res: Raw): FeaResultView {
           computed: num(ref.computed),
           differencePct: num(ref.difference_pct),
           tolerancePct: num(ref.tolerance_pct),
+          benchmark: typeof ref.basis === "string" && /nafems/i.test(ref.basis),
         }
       : null,
     checks: checks.map((c) => ({ name: String(c.name), passed: c.status === "passed", detail: String(c.detail ?? "") })),
@@ -240,7 +243,7 @@ export function FeaView({ job, executionId }: { job?: string; executionId?: stri
       </table>
       {view.reference && (
         <p className="vx-chat-meta" data-testid="fea-reference">
-          {t("fea.reference")}: {view.reference.quantity} — {fmt(view.reference.computed, 6)} vs {fmt(view.reference.expected, 6)} (
+          {t(view.reference.benchmark ? "fea.reference_benchmark" : "fea.reference")}: {view.reference.quantity} — {fmt(view.reference.computed, 6)} vs {fmt(view.reference.expected, 6)} (
           {view.reference.differencePct !== null ? `${view.reference.differencePct >= 0 ? "+" : ""}${view.reference.differencePct.toFixed(2)} %` : "—"}, {t("fea.tolerance")}{" "}
           {fmt(view.reference.tolerancePct, 2)} %) · {view.reference.formula}
         </p>

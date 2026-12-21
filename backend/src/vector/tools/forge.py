@@ -367,7 +367,8 @@ def _fea_text(r: dict[str, Any]) -> str:
     ref = r.get("reference")
     if ref:
         parts.append(
-            f"closed form {ref['expected']:.5g} vs computed {ref['computed']:.5g} "
+            f"{ref.get('basis', 'closed form')} {ref['expected']:.5g} "
+            f"vs computed {ref['computed']:.5g} "
             f"({ref['difference_pct']:+.2f} %)"
         )
     parts.append(f"{mesh.get('nodes', 0)} nodes, C3D10")
