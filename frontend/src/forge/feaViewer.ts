@@ -7,6 +7,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { colours, norms, type DecodedFea } from "./feaMath";
 
+const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+
 export class FeaViewer {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -38,7 +40,7 @@ export class FeaViewer {
     this.geo.computeVertexNormals();
     const root = new THREE.Group();
     root.rotation.x = -Math.PI / 2; // engine is Z up, three.js is Y up
-    root.add(new THREE.Mesh(this.geo, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.7 })));
+    root.add(new THREE.Mesh(this.geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
     // the undeformed outline, faint, so the deformation reads against the original shape
     const ref = new THREE.BufferGeometry();
     ref.setAttribute("position", new THREE.BufferAttribute(this.base, 3));
@@ -50,8 +52,9 @@ export class FeaViewer {
     ref.dispose();
     root.add(this.undeformed);
     this.scene.add(root);
-    this.scene.add(new THREE.HemisphereLight(0xfff3e2, 0x1a1106, 1.3));
-    const key = new THREE.DirectionalLight(0xfff3e2, 1.6);
+    // mostly ambient light: the colours carry the data, shading only hints at the shape
+    this.scene.add(new THREE.AmbientLight(0xffffff, 2.3));
+    const key = new THREE.DirectionalLight(0xffffff, 0.7);
     key.position.set(1, 2, 1.5);
     this.scene.add(key);
 
@@ -60,7 +63,10 @@ export class FeaViewer {
     const size = box.getSize(new THREE.Vector3()).length() || 1;
     this.camera.near = size / 1000;
     this.camera.far = size * 100;
-    this.camera.position.set(centre.x + size * 0.6, centre.y + size * 0.45, centre.z + size * 0.9);
+    // fit the bounding sphere in the (narrower) horizontal field of view, from above and in front
+    const fit = (size / 2 / Math.sin(((this.camera.fov / 2) * Math.PI) / 180)) * 1.05;
+    const dir = new THREE.Vector3(0.25, 0.6, 1).normalize().multiplyScalar(fit);
+    this.camera.position.copy(centre).add(dir);
     this.camera.updateProjectionMatrix();
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.copy(centre);
@@ -72,11 +78,15 @@ export class FeaViewer {
     this.resize = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fit()) : null;
     this.resize?.observe(host);
     this.fit();
+    this.frameFor(this.camera.aspect);
   }
 
   /** Colour by a scalar per vertex over [lo, hi]. */
   setColours(values: Float32Array, lo: number, hi: number): void {
-    (this.geo.getAttribute("color") as THREE.BufferAttribute).copyArray(colours(values, lo, hi)).needsUpdate = true;
+    // the ramp is sRGB; three.js shades in linear space and converts back on output
+    const c = colours(values, lo, hi);
+    for (let i = 0; i < c.length; i++) c[i] = srgbToLinear(c[i]!);
+    (this.geo.getAttribute("color") as THREE.BufferAttribute).copyArray(c).needsUpdate = true;
     this.request();
   }
 
@@ -121,6 +131,13 @@ export class FeaViewer {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.request();
+  }
+
+  /** Move the camera back along its view line so the model also fits a narrow canvas. */
+  private frameFor(aspect: number): void {
+    if (aspect >= 1) return;
+    const off = this.camera.position.clone().sub(this.controls.target);
+    this.camera.position.copy(this.controls.target).add(off.multiplyScalar(1 / Math.max(aspect, 0.4)));
   }
 
   private request(): void {

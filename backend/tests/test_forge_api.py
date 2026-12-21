@@ -162,6 +162,8 @@ def test_core_recognises_generic_fea_benchmarks_only() -> None:
     assert modal and modal.arguments["analysis"] == "modal"
     plate = read_intent("stress concentration of a plate with a hole")
     assert plate and plate.arguments["template"] == "plate_with_hole"
+    ar_modal = read_intent("ما الترددات الطبيعية لعارضة كابولية؟")
+    assert ar_modal and ar_modal.arguments["analysis"] == "modal"
     ar = read_intent("حلل الإجهاد في عارضة كابولية")
     assert ar and ar.tool_id == "forge.fea" and ar.arguments["template"] == "cantilever"
     # own numbers or a named material: the planner fills the parameters instead

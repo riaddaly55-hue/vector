@@ -273,12 +273,12 @@ _ASSEMBLIES: list[tuple[re.Pattern[str], str, dict[str, str]]] = [
 _FEA_ASK = re.compile(
     r"\b(?:fea|finite[- ]element|stress(?:es)?|deflection|displacement|analy[sz]e|analysis|"
     r"simulate|natural\s+frequenc(?:y|ies)|modal|vibration\s+modes?|mode\s+shapes?|"
-    r"stress\s+concentration)\b|إجهاد|انحراف|تحليل|عناصر\s+محدودة|تردد(?:ات)?\s+طبيعي",
+    r"stress\s+concentration)\b|إجهاد|انحراف|تحليل|عناصر\s+محدودة|تردد(?:ات)?\s+(?:ال)?طبيعي",
     re.I,
 )
 _FEA_MODAL = re.compile(
     r"\bnatural\s+frequenc(?:y|ies)\b|\bmodal\b|\bvibration\s+modes?\b|\bmode\s+shapes?\b|"
-    r"\beigen\s*frequenc|تردد(?:ات)?\s+طبيعي|أنماط\s+الاهتزاز",
+    r"\beigen\s*frequenc|تردد(?:ات)?\s+(?:ال)?طبيعي|أنماط\s+الاهتزاز",
     re.I,
 )
 _FEA_PLATE = re.compile(

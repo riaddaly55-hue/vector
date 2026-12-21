@@ -28,10 +28,12 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
     ],
     "forge.fea": [
         ("verdict", "'verified' when every check passed (incl. the closed-form reference)"),
-        ("data.max_displacement_mm", "static: largest displacement magnitude, mm"),
+        (
+            "data.max_displacement_mm",
+            "static: largest displacement, mm (modal runs give data.frequencies_hz, a list in Hz)",
+        ),
         ("data.max_von_mises_away_from_supports_mpa", "static: peak stress outside supports"),
         ("data.safety_factor_yield", "static: yield strength / that peak (may be null)"),
-        ("data.frequencies_hz[0]", "modal: first natural frequency, Hz"),
         ("data.reference.difference_pct", "difference from the closed form, % (may be null)"),
         ("data.mesh.nodes", "mesh size"),
     ],
