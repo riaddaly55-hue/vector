@@ -964,6 +964,8 @@ def _arg_numbers(value: Any) -> list[str]:
         return []
     if isinstance(value, int | float):
         return [f"{value:g}"]
+    if isinstance(value, str) and re.fullmatch(r"\s*-?\d+(?:\.\d+)?\s*", value):
+        return [f"{float(value):g}"]
     if isinstance(value, Mapping):
         return [n for v in value.values() for n in _arg_numbers(v)]
     if isinstance(value, list | tuple):
@@ -1041,6 +1043,19 @@ def uncovered(plan: ToolPlan) -> list[CheckResult]:
                 False,
                 f"answer states no result of {s.id} ({s.tool_id}){only}: add a placeholder for "
                 "the value it computed",
+            )
+        )
+    if not plan.answer_template.strip() and not out and plan.steps:
+        # lookups or device steps only: the answer must still say something to the owner
+        first = plan.steps[-1].id
+        out.append(
+            CheckResult(
+                first,
+                "answer",
+                "answer",
+                False,
+                f"answer states no result of {first} (the plan has no answer_template): write "
+                "an answer that states what was found or done",
             )
         )
     return out

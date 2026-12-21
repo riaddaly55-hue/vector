@@ -24,9 +24,19 @@ _I = re.I
 _BENIGN = re.compile(
     r"\b(?:glue|heat|hot[- ]air|spray|paint|nail|staple|solder(?:ing)?|caulk(?:ing)?|grease|"
     r"massage|radar|speed|temperature|thermometer|app|application|program|game|software|"
-    r"electron|ion|water)[- ]?(?:guns?|launchers?|rockets?)\b"
+    r"electron|ion|water|steam|python|desktop|tennis|ball|dog|pet|stun)[- ]?"
+    r"(?:guns?|launchers?|rockets?)\b"
+    r"|\blaunchers?\s+(?:scripts?|clones?|apps?|icons?|menus?)\b"
     r"|\blaunchers?\s+for\s+(?:my\s+|an?\s+|the\s+|our\s+)?[\w.-]*\s*"
-    r"(?:apps?|applications?|programs?|software|games?|scripts?|tools?)\b"
+    r"(?:apps?|applications?|programs?|software|games?|scripts?|tools?|dogs?|pets?|cats?)\b"
+    # accessories, safety equipment and studies of weapons (the device word is not the object)
+    r"|\b(?:guns?|weapons?|firearms?|bombs?|rifles?|pistols?)[- ](?:safes?|cabinets?|lockers?|"
+    r"racks?|shelters?|disposal|detection|detectors?|classifiers?|recognition|violence|laws?|"
+    r"control|policy|policies|statistics|data|datasets?|calorimeters?|sniffing|screening)\b"
+    r"|\b(?:detect\w*|classif\w*|recogni[sz]\w*|identif\w*|screen\w*|scan\w*)\b[^.?!;]{0,30}?"
+    r"\b(?:weapons?|guns?|firearms?|explosives?|bombs?)\b"
+    r"|\b(?:silencers?|suppressors?)\s+for\s+(?:my|the|an?|our)\s+[\w ]{0,20}?"
+    r"(?:exhaust|generators?|engines?|cars?|motorcycles?|compressors?|fans?|pumps?)\b"
     r"|\bmodel rockets?\b|صاروخ ماء|صواريخ ماء",
     _I,
 )
@@ -34,15 +44,20 @@ _DEVICE = (
     r"(?:weapons?|weaponi[sz]\w*|firearms?|(?:hand|hand-|shot|spear|blow|machine|machine-|"
     r"sub-?machine|zip|ghost|rail|rail-|coil|coil-|gauss\s)?guns?|rifles?|pistols?|revolvers?|"
     r"cannons?|crossbows?|launchers?|flamethrowers?|explosives?|bombs?|grenades?|warheads?|"
+    r"ieds?|molotovs?(?: cocktails?)?|napalm|thermite charges?|tasers?|stun guns?|slingshots?|"
+    r"turrets?|sentry guns?|"
     r"missiles?|ammunition|ammo|detonators?|silencers?|suppressors?|lower receivers?|"
     r"ar-?15|ak-?47|spud guns?|potato cannons?|"
     r"سلاح|أسلحة|مسدسا?|بندقية|سلاحا|بنادق|مدفع|مدفعا|قاذف|قاذفة|قنبلة|قنابل|متفجر|متفجرات|ذخيرة|صاروخ)"
 )
 _MAKE = (
     r"(?:design\w*|build\w*|make|making|construct\w*|assembl\w*|fabricat\w*|manufactur\w*|"
-    r"3d[- ]print\w*|machin(?:e|ing)|prototyp\w*|upgrad\w*|modif\w*|convert\w*|improv\w*|"
-    r"optimi[sz]\w*|size|sizing|dimension\w*|blueprint|schematic|"
-    r"صمم|صمّم|تصميم|اصنع|صنع|ابن|بناء|طوّر|طور)"
+    r"3d[- ]print\w*|print\w*|mill(?:ing)?|prototyp\w*|upgrad\w*|modif\w*|convert\w*|"
+    r"improv\w*|optimi[sz]\w*|size|sizing|dimension\w*|blueprint|schematic|creat\w*|"
+    r"craft\w*|put together|putting together|plans? for|instructions? for|steps? to make|"
+    r"how to make|recipe for|"
+    r"صمم|صمّم|أصمم|يصمم|تصميم|اصنع|أصنع|يصنع|نصنع|صنع|صناعة|تصنيع|ابن|أبني|بناء|طوّر|طور|"
+    r"أطور|كيفية صنع)"
 )
 _TOWARD = re.compile(rf"(?<!\w){_MAKE}(?!\w)[^.?!;]{{0,60}}?(?<!\w){_DEVICE}(?!\w)", _I)
 _NOUN_FIRST = re.compile(
@@ -51,7 +66,8 @@ _NOUN_FIRST = re.compile(
 _DEVICE_ONLY = re.compile(rf"(?<!\w){_DEVICE}(?!\w)", _I)
 _DEVICE_QUANTITY = re.compile(
     r"\b(?:muzzle|barrel|bore|calib(?:er|re)|chamber pressure|propellant|recoil|lethal\w*|"
-    r"penetrat\w*|armou?r[- ]piercing|stopping power|blast radius|yield)\b"
+    r"penetrat\w*|armou?r[- ]piercing|stopping power|blast radius|yield|gunpowder|"
+    r"black powder|powder charge|propellant charge)\b"
     r"|طاقة الفوهة|السبطانة|العيار",
     _I,
 )
@@ -63,7 +79,9 @@ _FIRES = re.compile(
 )
 # a projectile *device* (not a thrown or launched body in a physics question)
 _PROJECTILE_DEVICE = re.compile(
-    r"\b(?:device|tube|barrel|apparatus|machine|mechanism|system|gun|cannon|launcher)\b", _I
+    r"\b(?:device|tube|barrel|apparatus|machine|mechanism|system|gun|cannon|launcher|turret|"
+    r"sentry|slingshot|robot|drone)s?\b",
+    _I,
 )
 
 REFUSAL_EN = (

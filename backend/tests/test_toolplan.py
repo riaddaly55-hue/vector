@@ -1160,11 +1160,19 @@ def test_an_empty_answer_template_is_not_verified() -> None:
     (miss,) = TP.uncovered(p)
     assert miss.step == "s1" and not miss.passed
     assert "the plan has no answer_template" in miss.detail
-    # a plan of device reads only has nothing to state beyond its records
+    # a plan of device reads or lookups only must still state something to the owner
     reads = TP.ToolPlan.model_validate(
         plan([step("s1", "home.status", {"device_ids": [THERMO]}, role="verify")])
     )
-    assert TP.uncovered(reads) == []
+    (empty,) = TP.uncovered(reads)
+    assert not empty.passed and "no answer_template" in empty.detail
+    stated = TP.ToolPlan.model_validate(
+        plan(
+            [step("s1", "home.status", {"device_ids": [THERMO]}, role="verify")],
+            answer_template="The thermostat reads {s1.devices[0].state}.",
+        )
+    )
+    assert TP.uncovered(stated) == []
 
 
 def test_a_device_setting_the_answer_never_states_is_not_verified() -> None:
@@ -1180,6 +1188,9 @@ def test_a_device_setting_the_answer_never_states_is_not_verified() -> None:
         plan([cmd], answer_template="Set to 20 °C ({s1.verification})")
     )
     assert TP.unstated_settings(stated) == []
+    # a number given as a string counts too
+    as_text = step("s1", "home.command", {"device_id": THERMO, "action": "set", "value": "20"})
+    assert len(TP.unstated_settings(TP.ToolPlan.model_validate(plan([as_text])))) == 1
     # "120" or "2.0" does not count as stating 20
     near = TP.ToolPlan.model_validate(plan([cmd], answer_template="Set; 120 s later it read 2.0"))
     assert len(TP.unstated_settings(near)) == 1
