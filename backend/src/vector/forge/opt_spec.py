@@ -4,7 +4,8 @@ Three problem kinds, each checked against an independent reference where one exi
 
 * ``truss``     minimum-weight sizing of a 2D pin-jointed truss under stress (and optional
                 displacement) limits, several load cases; SLSQP on member areas. Generic
-                benchmarks: the three-bar truss and the ten-bar truss (Venkayya case 1).
+                benchmarks: the three-bar truss and the ten-bar truss (with stress and
+                displacement limits, or stress limits only).
 * ``topology``  2D minimum-compliance topology optimization (SIMP, density filter, Heaviside
                 projection with continuation, optimality-criteria update). Generic benchmarks:
                 MBB half-beam, cantilever, and a tie bar with a closed-form optimum.
@@ -46,7 +47,7 @@ class NodeLoad(_M):
 class TrussSpec(_M):
     """Consistent units are the caller's (the ten-bar benchmark uses in, kip, ksi, lb/in³)."""
 
-    benchmark: Literal["three_bar", "ten_bar"] | None = None
+    benchmark: Literal["three_bar", "ten_bar", "ten_bar_stress"] | None = None
     nodes: list[tuple[Num, Num]] = Field(default_factory=list, max_length=MAX_NODES)
     members: list[tuple[int, int]] = Field(default_factory=list, max_length=MAX_MEMBERS)
     supports: list[NodeSupport] = Field(default_factory=list, max_length=MAX_NODES)

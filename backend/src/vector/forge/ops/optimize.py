@@ -69,11 +69,12 @@ def _three_bar() -> tuple[TrussSpec, dict[str, Any]]:
     return spec, ref
 
 
-# Ten-bar truss, Venkayya (1971) case 1: 720 × 360 in, P 100 kip down at the two free lower
-# nodes, E 1e4 ksi, ρ 0.1 lb/in³, |σ| ≤ 25 ksi, |u| ≤ 2 in, A ≥ 0.1 in². Best published feasible
-# weight 5060.85 lb (Haftka & Gürdal, Elements of Structural Optimization, 1992); several
-# methods stop at a second local optimum near 5076.7 lb (member 6 at its lower bound), which is
-# why the optimizer is started from several points.
+# Ten-bar truss (Venkayya, 1971): 720 × 360 in, P 100 kip down at the two free lower nodes,
+# E 1e4 ksi, ρ 0.1 lb/in³, |σ| ≤ 25 ksi, A ≥ 0.1 in². With |u| ≤ 2 in the published optimum is
+# 5060.85 lb at areas 30.52, 0.1, 23.20, 15.22, 0.1, 0.55, 7.46, 21.04, 21.53, 0.1 (Haftka &
+# Gürdal, Elements of Structural Optimization; reproduced by the CoFE/NASTRAN 10-bar example);
+# with stress limits only it is 1593.2 lb. Several methods stop at a second local optimum near
+# 5076.7 lb (member 6 at its lower bound), which is why the optimizer starts from several points.
 def _ten_bar() -> tuple[TrussSpec, dict[str, Any]]:
     spec = TrussSpec.model_validate(
         {
@@ -105,8 +106,8 @@ def _ten_bar() -> tuple[TrussSpec, dict[str, Any]]:
         "expected": 5060.85,
         "expected_areas": [30.52, 0.1, 23.20, 15.22, 0.1, 0.551, 7.457, 21.04, 21.53, 0.1],
         "tolerance_pct": 0.1,
-        "source": "ten-bar truss, Venkayya (1971) case 1; best published optimum (Haftka & "
-        "Gürdal, 1992)",
+        "source": "ten-bar truss with stress and displacement limits (Venkayya, 1971); "
+        "published optimum (Haftka & Gürdal, Elements of Structural Optimization)",
     }
     return spec, ref
 
@@ -190,6 +191,16 @@ def _truss(spec: TrussSpec) -> dict[str, Any]:
         spec, ref = _three_bar()
     elif spec.benchmark == "ten_bar":
         spec, ref = _ten_bar()
+    elif spec.benchmark == "ten_bar_stress":
+        spec, ref = _ten_bar()
+        spec = spec.model_copy(update={"displacement_limit": None})
+        ref = {
+            **ref,
+            "expected": 1593.2,
+            "expected_areas": [7.94, 0.1, 8.06, 3.94, 0.1, 0.1, 5.74, 5.57, 5.57, 0.1],
+            "source": "ten-bar truss with stress limits only (Venkayya, 1971); published "
+            "optimum (Haftka & Gürdal, Elements of Structural Optimization)",
+        }
     m = len(spec.members)
     groups = np.asarray(spec.groups if spec.groups is not None else range(m), dtype=int)
     nvar = int(groups.max()) + 1

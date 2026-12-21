@@ -75,6 +75,17 @@ def test_ten_bar_truss_reaches_the_published_optimum(runner: ForgeRunner) -> Non
 
 
 @scipy_only
+def test_ten_bar_truss_with_stress_limits_only(runner: ForgeRunner) -> None:
+    res = solve(runner, {"kind": "truss", "truss": {"benchmark": "ten_bar_stress"}})
+    assert res["verified"], failed(res)
+    assert res["objective"]["value"] == pytest.approx(1593.2, rel=1e-3)
+    # published areas (Haftka & Gürdal), to their two decimals
+    assert res["areas"] == pytest.approx(
+        [7.94, 0.1, 8.06, 3.94, 0.1, 0.1, 5.74, 5.57, 5.57, 0.1], abs=0.006
+    )
+
+
+@scipy_only
 def test_custom_truss_and_its_validation(runner: ForgeRunner) -> None:
     # a two-bar bracket: horizontal tie and a 45° strut carrying a vertical load at the tip
     spec = {

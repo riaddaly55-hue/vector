@@ -581,9 +581,10 @@ def forge_tools() -> list[Tool]:
          FeaArgs, _fea, _compute_scope(FEA), (CAPABILITY,), 0, "compute", _fea_health, 150.0),
         (OPTIMIZE, "Forge Structural Optimization",
          "Structural optimization: minimum-weight truss sizing under stress and displacement "
-         "limits (custom 2D truss or the three_bar / ten_bar benchmarks; SLSQP, several load "
-         "cases); 2D minimum-compliance topology optimization (SIMP with density filter and "
-         "Heaviside projection; mbb, cantilever, tie_bar); and sizing one cantilever dimension "
+         "limits (custom 2D truss or the three_bar, ten_bar, ten_bar_stress benchmarks; SLSQP, "
+         "several load cases); 2D minimum-compliance topology optimization (SIMP with density "
+         "filter and Heaviside projection; mbb, cantilever, tie_bar); and sizing one cantilever "
+         "dimension "
          "so a 3D FEA result meets a limit (gmsh + CalculiX runs).",
          OptimizeArgs, _optimize, _compute_scope(OPTIMIZE), (CAPABILITY,), 0, "compute",
          _opt_health, 150.0),
