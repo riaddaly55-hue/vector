@@ -36,6 +36,10 @@ from vector.tools.models import Limits, ToolError
 from vector.tools.workspace import Workspace
 
 CAPABILITY = "forge.compute"
+# A changed definition needs a new version: the registry refuses a stored id/version whose
+# definition differs (an owner's existing data would stop the server from starting).
+_VERSIONS = {"forge.cad_part": "0.2.0", "forge.cad_assembly": "0.2.0"}
+
 MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
     "forge.materials",
     "forge.cad_part",
@@ -528,6 +532,8 @@ def forge_tools() -> list[Tool]:
             idempotent=side != "local_write",
             documentation=desc
             + (_DOC if tid in (CAD_PART, CAD_ASSEMBLY) else _FEA_DOC if tid == FEA else ""),
+            # 0.2.0: the heavy profile was removed from the CAD tools (stored definitions differ)
+            version=_VERSIONS.get(tid, "0.1.0"),
         )
         tools.append(Tool(d, a_model, ForgeOut, handler, scopes, _sources, health))
     return tools
