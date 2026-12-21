@@ -199,6 +199,29 @@ def _ws(ctx: ToolContext) -> Workspace:
 # ---- handlers ------------------------------------------------------------------------------
 
 
+_SUMMARY_PROPS = (
+    ("density_kg_m3", "density", "kg/m³"),
+    ("youngs_modulus_gpa", "E", "GPa"),
+    ("yield_strength_mpa", "yield", "MPa"),
+    ("ultimate_strength_mpa", "UTS", "MPa"),
+    ("thermal_conductivity_w_mk", "k", "W/(m·K)"),
+    ("cte_um_mk", "CTE", "µm/(m·K)"),
+    ("max_service_c", "max service", "°C"),
+    ("lap_shear_mpa", "lap shear", "MPa"),
+)
+
+
+def _material_text(m: Any) -> str:
+    """One-line summary of the main properties (typical values) with the cited source."""
+    vals = [
+        f"{label} {getattr(m, attr):g} {unit}"
+        for attr, label, unit in _SUMMARY_PROPS
+        if getattr(m, attr, None) is not None
+    ]
+    src = materials.SOURCES.get(m.source, m.source)
+    return f"{m.name}: {', '.join(vals)} (typical values; source {src})"
+
+
 async def _materials(a: MaterialsArgs, ctx: ToolContext) -> Out:
     if a.action == "indices":
         data: dict[str, Any] = {
@@ -216,7 +239,7 @@ async def _materials(a: MaterialsArgs, ctx: ToolContext) -> Out:
             tool=MATERIALS,
             verdict="data",
             data={"material": m.as_dict(), "property_units": materials.PROPERTY_UNITS},
-            text=f"{m.name}: source {materials.SOURCES.get(m.source, m.source)}",
+            text=_material_text(m),
         )
     if a.action == "list":
         rows = [

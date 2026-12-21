@@ -38,6 +38,8 @@ def test_materials_route_get_and_select(client: Any, auth: dict[str, str]) -> No
     out = r.json()["output"]
     assert out["data"]["material"]["density_kg_m3"] == 2700
     assert out["data"]["material"]["source_text"]
+    assert "density 2700 kg/m³" in out["text"] and "E 68.9 GPa" in out["text"]
+    assert "typical values; source" in out["text"]
     sel = client.post(
         "/api/v1/forge/materials",
         headers=auth,
