@@ -184,23 +184,25 @@ const check = (ok, name, extra = "") => {
       await last.locator(`[data-testid="plan-forget"][data-memory="${hit.id}"]`).click();
       await last.getByTestId("plan-forgotten").first().waitFor({ timeout: 10000 }).catch(() => {});
       const after = await api(`/memory/${hit.id}`);
-      check(after.status === 404 || after.body.status === "deleted", "Forget on the plan card deletes the remembered result", `GET /memory/${hit.id} → ${after.status} ${after.body.status || ""}`);
+      const st = (after.body.memory || after.body).status;
+      check(after.status === 404 || st === "deleted", "Forget on the plan card deletes the remembered result", `GET /memory/${hit.id} → ${after.status} ${st || ""}`);
     }
   }
 
   // D2.5: a team plan — the Coordinator (planner) assigns each step to a specialist agent,
   // Guardian decides each call as that agent, and the Verification agent reviews the results
   if (want("team")) {
-    const r = await send("Convert 72 km/h to m/s, then compute the distance in metres covered in 3 seconds at that speed");
+    // the tools span two specialists (math.solve → mathematics, unit_convert → scientific)
+    const r = await send("Solve x^2 - 16 = 0 for x, then convert the positive root from metres to centimetres");
     fs.writeFileSync(path.join(outDir, "team.txt"), r.text);
     const last = page.locator('[data-role="assistant"]').last();
     const agents = await last.locator('[data-testid="plan-step-agent"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-agent")));
     const distinct = [...new Set(agents)];
     const review = await last.locator('[data-testid="plan-review"]').getAttribute("data-verdict").catch(() => null);
     const ok = Boolean(r.card && r.card.verified === "true");
-    const value = /\b60(\.0+)?\b/.test(r.answer || "");
+    const value = /\b400(\.0+)?\b/.test(r.answer || "");
     await page.screenshot({ path: path.join(outDir, "plan-team.png") });
-    check(distinct.length >= 2 && Boolean(review) && ok && value, "mission team", `agents=${distinct.join(",")} review=${review} verified=${ok} value60=${value}`);
+    check(distinct.length >= 2 && Boolean(review) && ok && value, "mission team", `agents=${distinct.join(",")} review=${review} verified=${ok} value400=${value}`);
   }
 
   // 3. a Guardian approval from the HUD: unlocking the (simulated) front door is R4

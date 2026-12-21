@@ -70,7 +70,7 @@ direct model answer.
 | 12 | Missions workspace → **Plans from chat** | Every plan from chat with its status and progress (e.g. `completed · 3/3`). Click one to open its card. A plan cut off by a restart shows **Resume**. |
 | 13 | `Solve x^2 - 9 = 0 for x and verify both roots by substitution`, then `Multiply the positive root of x^2 - 9 = 0 that we found earlier by 7` | The first card says "Verified result saved to memory". The second card lists "Context from project memory (not evidence…)" with that result, and the answer 21 still comes from a tool step. |
 | 14 | **Forget** on a context item, or Missions workspace → **Remembered results** → **Forget** | The memory is deleted and is no longer offered to the planner. |
-| 15 | `Convert 72 km/h to m/s, then compute the distance in metres covered in 3 seconds at that speed` | A team plan: s1 has the **Scientific agent** badge and s2 the **Mathematics agent** badge, with a "Team" line. The Verification agent's verdict appears under the checks. Expect 20 m/s and 60 m. |
+| 15 | `Solve x^2 - 16 = 0 for x, then convert the positive root from metres to centimetres` | A team plan: the solve step has the **Mathematics agent** badge and the conversion the **Scientific agent** badge, with a "Team" line. The Verification agent's verdict appears under the checks. Expect roots ±4 and 400 cm. (The planner picks the tools; a plan whose tools all belong to one specialist runs as a single agent with no review.) |
 
 Live status (honest): rows 11–12 passed the live try e2e on 69a4e99 in the second run. The
 first run failed because the planner guessed the thermostat id; that is fixed, since the

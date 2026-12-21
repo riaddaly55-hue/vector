@@ -187,6 +187,8 @@ class ToolSpec:
     input_schema: Mapping[str, Any]
     output_schema: Mapping[str, Any]
     risk: int = 0
+    # facts the planner needs verbatim (e.g. registered device ids): never truncated
+    notes: str = ""
 
 
 def _ref_target(schema: Mapping[str, Any], root: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -273,6 +275,8 @@ def catalogue_text(tools: Sequence[ToolSpec], *, max_chars: int = 2400) -> str:
         if len(outp) > 900:
             outp = outp[:900] + "…"
         line = f"- {t.id}: {t.description.strip()[:300]}\n  input: {inp}\n  output: {outp}"
+        if t.notes:
+            line += f"\n  {t.notes[:1500]}"
         where = shape_text(t.id)
         if where:
             line += f"\n  values are at (example paths from a real run): {where}"

@@ -47,15 +47,18 @@ class ToolEnginePort:
             if t is None:
                 continue
             d = t.definition
-            description = d.description
+            notes = ""
             if tid.startswith("home.") and (devices := self._devices()):
-                description += " Registered device ids (use exactly): " + "; ".join(
+                # a separate field: descriptions are cut to a few hundred characters in the
+                # prompt, which once hid every device after the second (live e2e)
+                notes = "registered device ids (use exactly): " + "; ".join(
                     f"{x.id} ({x.name})" for x in devices
                 )
             out.append(
                 ToolSpec(
                     id=d.id,
-                    description=description,
+                    description=d.description,
+                    notes=notes,
                     input_schema=d.input_schema,
                     output_schema=d.output_schema,
                     risk=d.risk,

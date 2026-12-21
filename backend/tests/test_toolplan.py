@@ -911,7 +911,9 @@ def test_the_planner_sees_registered_device_ids_and_a_guessed_id_gets_a_repair(
     lists registered ids and a wrong id is a validation error naming the valid ones."""
     port = ctx.core.engines
     (spec,) = port.specs(["home.command"])
-    assert THERMO in spec.description
+    # every registered id reaches the prompt itself (a cut description once hid all but two)
+    prompt = TP.system_prompt([spec])
+    assert THERMO in prompt and "sim.hallway.front_door" in prompt
     errs = port.check_arguments(
         "home.command",
         {"device_id": "living_room_thermostat", "action": "set_setpoint", "value": 21},
