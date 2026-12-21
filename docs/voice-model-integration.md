@@ -103,6 +103,28 @@ HUD (browser)                                         gateway (FastAPI, loopback
 | Start, stop, mute | The mic button toggles. The mute button stops sending audio immediately (verified: 0 frames in 1.5 s). Esc and the stop button close the track and the socket. The page closing stops everything. |
 | Authority | Spoken requests are ordinary Core requests. Guardian classifies them exactly like typed ones, and anything needing approval still needs the on-screen confirmation. Voice cannot approve. |
 
+### 5.1 Browser voice (Directive #3 step 4) — a labelled exception
+
+Where the server pipeline has no local models (try-it mode in a Codespace), the HUD can use the
+browser's own speech APIs instead (`frontend/src/voice/browserSpeech.ts`). The directive allows this
+when it is labelled. It differs from the rules above in one way: **in Chrome, the audio of each press
+goes to Google's speech service** to become text. That is why:
+
+- it is off until the owner agrees to a notice that says exactly this (stored in the browser;
+  right-click the mic to see it again or turn it off). A test enforces that the recognizer is never
+  created before consent, and that this is the only module touching the browser speech APIs;
+- it is push-to-talk only: it listens while the mic button (or Space/Enter on it) is held. Nothing
+  is sent to the Core until release, and Esc drops the press;
+- it is always shown: the mic is lit, a "● Listening · browser speech" chip shows the words as
+  heard, and the Orb shows Listening;
+- replies are spoken with `speechSynthesis` (the browser's or OS's installed voices), only for
+  requests the owner spoke, and never for typed ones. Pressing the mic or Esc stops a spoken reply;
+- AR/EN follows the HUD language (`ar-SA` / `en-US`). A spoken request is an ordinary Core request,
+  under the same Guardian rules as a typed one.
+
+Verified here with a stand-in recognizer injected into Chromium, because Google's speech service is
+not reachable from this sandbox. The owner's own Chrome performs the real recognition.
+
 ## 6. Tests
 
 | Test | What it proves |

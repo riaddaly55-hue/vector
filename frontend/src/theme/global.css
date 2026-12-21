@@ -492,3 +492,13 @@ button:disabled { cursor: not-allowed; }
 .vx-sim-ramp { width: 120px; flex: none; height: 8px; border-radius: 4px; }
 .vx-sim-checks { margin: 4px 0 0; padding-inline-start: 16px; font-size: 11px; color: var(--vx-text-2); }
 .vx-sim-checks code { color: var(--vx-text); }
+
+/* Browser voice (push-to-talk) */
+.vx-voice-chip { position: absolute; left: 64px; top: -22px; font-size: 11px; letter-spacing: 0.04em; color: var(--vx-gold-400); white-space: nowrap; pointer-events: none; }
+.vx-voice-chip[data-state="speaking"] { color: var(--vx-text-2); }
+.vx-voice-consent { position: absolute; left: 0; bottom: calc(100% + 10px); width: 460px; padding: 12px 14px; background: rgba(11, 10, 9, 0.96); border: 1px solid var(--vx-line-3); border-radius: 6px; font-size: 12px; line-height: 1.45; color: var(--vx-text-2); z-index: 20; }
+.vx-voice-consent p { margin: 0 0 8px; }
+.vx-voice-consent strong { color: var(--vx-text); }
+.vx-voice-consent-actions { display: flex; gap: 8px; }
+.vx-voice-consent-actions button { padding: 4px 10px; font-size: 12px; color: var(--vx-text); background: transparent; border: 1px solid var(--vx-line-3); border-radius: 4px; cursor: pointer; }
+.vx-voice-consent-actions button:first-child { border-color: var(--vx-gold-400); color: var(--vx-gold-400); }

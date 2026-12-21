@@ -617,8 +617,13 @@ describe("privacy", () => {
     expect(read("perception/camera.ts")).toMatch(/getUserMedia\(\{ video, audio: false \}\)/);
     const devices = files.filter((f) => /enumerateDevices/.test(read(f))).map((f) => f.replace(/\\/g, "/"));
     expect(devices).toEqual(["perception/camera.ts"]); // camera selection; labels never leave the page
-    const others = files.filter((f) => /getDisplayMedia|SpeechRecognition|speechSynthesis|SpeechSynthesisUtterance|FaceDetector/.test(read(f)));
-    expect(others).toEqual([]); // no screen capture, no face detection, no browser recognizer, no fallback voice
+    const others = files.filter((f) => /getDisplayMedia|FaceDetector/.test(read(f)));
+    expect(others).toEqual([]); // no screen capture, no face detection
+    // Directive #3 step 4 allows the browser's speech APIs, labelled: one module, push-to-talk, and never
+    // before the owner agreed to the notice that says where the audio goes (browserSpeech.test.ts)
+    const browser = files.filter((f) => /SpeechRecognition|speechSynthesis|SpeechSynthesisUtterance/.test(read(f))).map((f) => f.replace(/\\/g, "/"));
+    expect(browser).toEqual(["voice/browserSpeech.ts"]);
+    expect(read("voice/browserSpeech.ts")).toMatch(/if \(!this\.consented && !this\.pageConsent\) return false;/);
   });
 });
 

@@ -35,6 +35,7 @@ import { CoreSlot } from "./CoreSlot";
 import { MissionTheater } from "./MissionTheater";
 import { stageStyle, type StageFit } from "./stage";
 import { useVoice } from "../../voice/useVoice";
+import { useBrowserVoice } from "../../voice/useBrowserVoice";
 import { perceptionApi } from "../../perception/api";
 import { camera } from "../../perception/camera";
 import "../../perception/perception.css";
@@ -188,11 +189,41 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     : voiceUsable
       ? t("voice.start")
       : `${t("command.voice")} — ${voice.availability?.enabled === false || !chatUsable ? t("voice.off_profile") : t("voice.not_ready")}`;
+  // Browser voice (push-to-talk with the browser's speech APIs) where the server pipeline is not usable.
+  const browserVoice = useBrowserVoice(
+    chat,
+    (text) => runCommand(text) ?? null,
+    () => t("voice.browser.done"),
+  );
+  const [voiceConsent, setVoiceConsent] = useState(false);
+  const browserMode = chatUsable && !voiceUsable && !voiceLive && browserVoice.supported;
+  const browserListening = browserVoice.view.status === "listening";
+  const browserSpeaking = browserVoice.view.status === "speaking";
+  const browserProblem = browserVoice.view.problem;
   const voiceNote = voice.view.problem
     ? t((`voice.problem.${voice.view.problem.code}` in voiceProblemKeys ? `voice.problem.${voice.view.problem.code}` : "voice.problem.other") as MessageKey)
     : voiceLive
       ? voice.view.heard || t(`voice.stage.${voice.view.stage}` as MessageKey)
-      : "";
+      : browserListening
+        ? browserVoice.view.heard || t("voice.browser.listening")
+        : browserSpeaking
+          ? t("voice.browser.speaking")
+          : browserProblem && browserMode
+            ? t(`voice.browser.problem.${browserProblem}` as MessageKey)
+            : "";
+  const micLabel = browserMode ? (browserListening ? t("voice.browser.listening") : t("voice.browser.hold")) : voiceLabel;
+  const pressMic = () => {
+    if (!browserMode) return;
+    if (browserSpeaking) browserVoice.speech.cancelSpeech();
+    if (!browserVoice.speech.consented) {
+      setVoiceConsent(true);
+      return;
+    }
+    browserVoice.speech.start(lang === "ar" ? "ar" : "en");
+  };
+  const releaseMic = () => {
+    if (browserMode) browserVoice.speech.stop();
+  };
 
   const level = status.error ? "danger" : !s ? "warn" : s.guardian.audit_ok ? "ok" : "danger";
   const label = status.error ? t("status.offline") : s?.guardian.audit_ok === false ? t("status.degraded") : t("status.operational");
@@ -203,7 +234,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     : s && !s.guardian.audit_ok
       ? "alert"
       : (chatState ??
-        (voiceLive ? "listening" : waitingApproval ? "awaiting_approval" : toCoreState(coreEvent?.payload.state)));
+        (voiceLive || browserListening ? "listening" : browserSpeaking ? "responding" : waitingApproval ? "awaiting_approval" : toCoreState(coreEvent?.payload.state)));
   // the Orb expresses the Core's state through the one motion controller (movement and light only)
   useEffect(() => {
     motion.emit({ type: "activity", state: coreState });
@@ -217,6 +248,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   // Esc returns home only when nothing is open: drawers and screens close themselves on Esc first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && browserVoice.speech.state.status !== "off") {
+        browserVoice.speech.abort(); // Esc drops a press without sending it and stops a spoken reply
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Escape" && !e.defaultPrevented && voice.client.state.status !== "off") {
         voice.client.stop(); // Esc always switches the microphone off first
         e.preventDefault();
@@ -226,13 +262,20 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, preview, onHome, voice.client]);
+  }, [drawer, screenId, modeling, spatial, missions, preview, onHome, voice.client, browserVoice.speech]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
   }, [chat]);
   const submitCommand = (e: FormEvent) => {
     e.preventDefault();
+    if (runCommand(command) !== undefined) setCommand("");
+  };
+  /**
+   * Run typed or spoken words: a navigation command, or a conversation request. Returns the chat request id
+   * when a request was sent, null when the words were handled otherwise, undefined when nothing happened.
+   */
+  function runCommand(command: string): string | null | undefined {
     // navigation commands work in every profile and never reach a model ("Vector, open Research")
     const nav = parseCommand(command);
     if (nav) {
@@ -267,7 +310,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setScreenId(nav.screen);
         setCommandNote({ text: `${t("command.opening")} ${t(nav.label)}`, failed: false });
       }
-      return;
+      return null;
     }
     if (!chatUsable) {
       if (command.trim()) {
@@ -275,11 +318,12 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         // the bar says no without colour of its own: a short shake, as every refused input
         commandForm.current?.setAttribute("data-feedback", "error");
       }
-      return;
+      return undefined;
     }
-    if (command.trim() && chat.send(command).ok) setCommand("");
+    const sent = command.trim() ? chat.send(command) : null;
     setDrawer("chat");
-  };
+    return sent?.ok ? sent.requestId : undefined;
+  }
   const screenActions: ScreenActions = {
     open: setScreenId,
     close: () => setScreenId(null),
@@ -393,15 +437,77 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
           <button
             type="button"
             className="vx-mic"
-            disabled={!voiceUsable && !voiceLive}
-            aria-pressed={voiceLive}
-            aria-label={voiceLabel}
-            title={voiceLabel}
-            data-live={voiceLive ? (voice.view.muted ? "muted" : "listening") : undefined}
-            onClick={() => (voiceLive ? voice.client.stop() : void voice.client.start())}
+            disabled={!voiceUsable && !voiceLive && !browserMode}
+            aria-pressed={voiceLive || browserListening}
+            aria-label={micLabel}
+            title={micLabel}
+            data-live={voiceLive ? (voice.view.muted ? "muted" : "listening") : browserListening ? "listening" : undefined}
+            data-voice={browserMode ? "browser" : undefined}
+            data-testid="mic"
+            onClick={() => {
+              if (browserMode) return; // browser voice is push-to-talk: press and hold
+              if (voiceLive) voice.client.stop();
+              else void voice.client.start();
+            }}
+            onPointerDown={(e) => {
+              if (!browserMode || e.button !== 0) return;
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              pressMic();
+            }}
+            onPointerUp={releaseMic}
+            onPointerCancel={releaseMic}
+            onKeyDown={(e) => {
+              if (!browserMode || e.repeat || (e.key !== " " && e.key !== "Enter")) return;
+              e.preventDefault();
+              pressMic();
+            }}
+            onKeyUp={(e) => {
+              if (browserMode && (e.key === " " || e.key === "Enter")) releaseMic();
+            }}
+            onContextMenu={(e) => {
+              if (!browserMode) return;
+              e.preventDefault(); // the notice again, to withdraw or give consent
+              setVoiceConsent(true);
+            }}
           >
             <IconMic size={ICON.mic.size} strokeWidth={ICON.mic.stroke} />
           </button>
+          {browserMode && (browserListening || browserSpeaking) && (
+            <span className="vx-voice-chip" data-testid="browser-voice-chip" data-state={browserVoice.view.status}>
+              {browserListening ? t("voice.browser.chip_listening") : t("voice.browser.chip_speaking")}
+            </span>
+          )}
+          {voiceConsent && (
+            <div className="vx-voice-consent" role="dialog" aria-modal="false" aria-labelledby="vx-voice-consent-title" data-testid="browser-voice-consent">
+              <p id="vx-voice-consent-title"><strong>{t("voice.browser.consent_title")}</strong></p>
+              <p>{t("voice.browser.consent_body")}</p>
+              <div className="vx-voice-consent-actions">
+                <button
+                  type="button"
+                  data-testid="browser-voice-allow"
+                  onClick={() => {
+                    browserVoice.speech.setConsent(true);
+                    setVoiceConsent(false);
+                  }}
+                >
+                  {t("voice.browser.allow")}
+                </button>
+                {browserVoice.speech.consented ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      browserVoice.speech.setConsent(false);
+                      setVoiceConsent(false);
+                    }}
+                  >
+                    {t("voice.browser.revoke")}
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => setVoiceConsent(false)}>{t("voice.browser.deny")}</button>
+                )}
+              </div>
+            </div>
+          )}
           {voiceLive && (
             <button
               type="button"

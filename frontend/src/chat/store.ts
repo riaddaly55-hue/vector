@@ -111,6 +111,8 @@ export interface RecentRequest {
   plan?: PlanView;
   /** the backend's cause when it did not complete (an engine's own status: failed, awaiting_approval, refused…) */
   cause?: string;
+  /** the reply's text as streamed (or the notice when there was no answer), for a spoken reply */
+  reply?: string;
 }
 
 export interface SocketLike {
@@ -678,5 +680,6 @@ function recentOf(l: LiveRequest, outcome: Outcome, at: number): RecentRequest {
     requestId: l.requestId, content: l.content, outcome, verified: verifiedOf(l), at,
     phases: l.phases, engine: l.engine, plan: l.plan,
     cause: l.error?.cause ? String(l.error.cause) : undefined,
+    reply: (l.text || l.notice || "").slice(0, 4000) || undefined,
   };
 }
