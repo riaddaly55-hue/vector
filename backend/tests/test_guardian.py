@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from vector.api.app import AppContext
 from vector.guardian import (
     USER,
     ActionRequest,
@@ -259,3 +260,110 @@ def test_audit_deletion_detected(audit: AuditLog) -> None:
     audit._conn.executescript("DROP TRIGGER audit_no_delete; DELETE FROM audit_event WHERE seq=2;")
     v = audit.verify()
     assert not v.ok and v.first_invalid_seq == 3
+
+
+# ---- owner standing grants (Directive #2 owner decision) -----------------------
+
+
+def _search(**kw: object) -> ActionRequest:
+    return ActionRequest(
+        tool="web.search_scholarly",
+        capabilities=(CapabilityRequest(name="net.fetch", scope="api.openalex.org"),),
+        risk=Risk.R2,
+        **kw,
+    )
+
+
+def test_a_standing_grant_lets_only_that_agent_run_only_that_tool(guardian: Guardian) -> None:
+    assert guardian.authorize(AGENT, _search()).verdict is Verdict.ASK  # L1 vs R2: asks
+    guardian.grant_tool(AGENT, "web.search_scholarly", Risk.R2, by=USER, reason="owner")
+    d = guardian.authorize(AGENT, _search())
+    assert d.verdict is Verdict.ALLOW and d.rule == "standing_grant" and d.approval_id is None
+    # audited per use under its own rule
+    rec = next(r for r in guardian.audit.recent(10) if r.action == "authorize:web.search_scholarly")
+    assert rec.outcome == "allow" and rec.payload["rule"] == "standing_grant"
+    # another agent, another tool, or tainted input still ask
+    other = Actor(ActorKind.AGENT, "mathematics")
+    assert guardian.authorize(other, _search()).verdict is Verdict.ASK
+    fetch = ActionRequest(
+        tool="web.fetch",
+        capabilities=(CapabilityRequest(name="net.fetch", scope="example.org"),),
+        risk=Risk.R2,
+    )
+    assert guardian.authorize(AGENT, fetch).verdict is Verdict.ASK
+    assert guardian.authorize(AGENT, _search(tainted=True)).rule == "tainted_action"
+    assert [g["tool"] for g in guardian.standing_grants()] == ["web.search_scholarly"]
+
+
+def test_only_the_owner_grants_and_never_above_r2(guardian: Guardian) -> None:
+    with pytest.raises(AutonomyChangeDenied):
+        guardian.grant_tool(AGENT, "web.search_scholarly", Risk.R2, by=AGENT, reason="self")
+    with pytest.raises(AutonomyChangeDenied):
+        guardian.grant_tool(AGENT, "code.run", Risk.R3, by=USER, reason="too much")
+    with pytest.raises(AutonomyChangeDenied):
+        guardian.grant_tool(USER, "web.search_scholarly", Risk.R2, by=USER, reason="not an agent")
+    assert guardian.standing_grants() == []
+
+
+def test_the_wired_grant_matches_the_tool_service_request_and_its_one_host(
+    ctx: AppContext,
+) -> None:
+    # security audit (D2): the grant was keyed by the bare id while the tool service asks for
+    # "tool:<id>@<version>", so it never applied; this goes through the request the service
+    # really builds, on the context the app really wires
+    from vector.persistence.models import ToolExecutionRecord
+
+    research = Actor(ActorKind.AGENT, "research")
+
+    def request(tool_id: str, scope: str, *, tainted: bool = False) -> ActionRequest:
+        rec = ToolExecutionRecord.model_construct(
+            id="e1",
+            tool_id=tool_id,
+            tool_version="0.1.0",
+            capabilities=[{"name": "net.fetch", "scope": scope}],
+            risk=int(Risk.R2),
+            args_digest="d",
+            tainted=tainted,
+        )
+        return ctx.tools._request(rec)
+
+    req = request("web.search_scholarly", "api.openalex.org")
+    assert req.tool == "tool:web.search_scholarly@0.1.0"
+    d = ctx.guardian.authorize(research, req)
+    assert d.verdict is Verdict.ALLOW and d.rule == "standing_grant"
+    # another host (arXiv), a look-alike tool id, tainted input, or another agent still ask
+    assert (
+        ctx.guardian.authorize(
+            research, request("web.search_scholarly", "export.arxiv.org")
+        ).verdict
+        is Verdict.ASK
+    )
+    assert (
+        ctx.guardian.authorize(
+            research, request("web.search_scholarly_x", "api.openalex.org")
+        ).verdict
+        is Verdict.ASK
+    )
+    tainted = ctx.guardian.authorize(
+        research, request("web.search_scholarly", "api.openalex.org", tainted=True)
+    )
+    assert tainted.verdict is Verdict.ASK and tainted.rule == "tainted_action"
+    other = Actor(ActorKind.AGENT, "mathematics")
+    assert ctx.guardian.authorize(other, req).verdict is Verdict.ASK
+    assert ctx.guardian.standing_grants() == [
+        {
+            "actor": "agent:research",
+            "tool": "web.search_scholarly",
+            "max_risk": "R2",
+            "scopes": ["api.openalex.org"],
+        }
+    ]
+
+
+def test_a_refused_grant_attempt_is_audited(guardian: Guardian) -> None:
+    with pytest.raises(AutonomyChangeDenied):
+        guardian.grant_tool(AGENT, "code.run", Risk.R3, by=USER, reason="too much")
+    with pytest.raises(AutonomyChangeDenied):
+        guardian.grant_tool(AGENT, "tool:web.search_scholarly@0.1.0", Risk.R2, by=USER, reason="x")
+    denied = [r for r in guardian.audit.recent(10) if r.action == "grant.tool"]
+    assert len(denied) == 2 and all(r.outcome == "denied" for r in denied)

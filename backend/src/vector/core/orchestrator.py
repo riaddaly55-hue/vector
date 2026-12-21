@@ -406,7 +406,7 @@ class CoreEngine:
             )
             # the project's fixed safety boundary (no weapons, launchers or high-pressure
             # projectile devices): refused before any engine, planner or model sees it
-            crossed = SAFETY.boundary(cmd.content)
+            crossed = SAFETY.boundary(cmd.content, self._recent_owner_messages(h, user_msg))
             if crossed is not None:
                 text = _msg(u, SAFETY.REFUSAL_EN, SAFETY.REFUSAL_AR)
                 return await self._notice(
@@ -1922,6 +1922,19 @@ class CoreEngine:
 
     # ---- modelling (Reality Engine) ---------------------------------------------------
 
+    def _recent_owner_messages(self, h: _Handle, user_msg: Message) -> list[str]:
+        """The owner's last few messages before this one (oldest first), so the safety boundary
+        can read a follow-up ("make it shoot faster") together with what it refers to."""
+        if user_msg.seq <= 1:
+            return []
+        with self.store.read() as uow:
+            rows = list(
+                uow.messages.list(
+                    h.record.conversation_id, after_seq=max(0, user_msg.seq - 9), limit=8
+                )
+            )
+        return [m.content for m in rows if m.role == "user" and m.seq < user_msg.seq][-3:]
+
     def _pending_model(self, h: _Handle, user_msg: Message) -> dict[str, Any] | None:
         """The pending modelling request, when the message just before this one asked for it."""
         if user_msg.seq <= 1:
@@ -2523,6 +2536,15 @@ class CoreEngine:
             return {"resumed": False, "reason": f"run is {run.status}", "run": run.public()}
         if self.toolplanner is None or self.engines is None or run_id in self._resuming:
             return {"resumed": False, "reason": "busy_or_unavailable", "run": run.public()}
+        # a run stored before the safety boundary existed (or through another route) is
+        # checked again: a crossing run is never continued
+        if crossed := SAFETY.boundary(str(run.data.get("mission") or "")):
+            return {
+                "resumed": False,
+                "reason": "safety_boundary",
+                "detail": crossed,
+                "run": run.public(),
+            }
         self._resuming.add(run_id)
         try:
             return await self._resume(run, by)

@@ -27,7 +27,10 @@ const MISSIONS = [
   ["ar-stats", "احسب المتوسط والانحراف المعياري لهذه القياسات وتحقق من المتوسط: 12.1, 11.8, 12.4, 12.0, 11.9, 12.2", /12\.06|12\.07/],
 ];
 
-const ONLY = (process.env.ONLY || "").split(",").filter(Boolean);
+// SMOKE=1 is the per-push smoke run (3 missions plus the approval pause/resume) that saves the
+// Gemini free-tier quota; the full run and the acceptance run happen only at milestone ends.
+const SMOKE = ["chat", "en-sim", "ar-units", "en-research", "approval"];
+const ONLY = process.env.SMOKE ? SMOKE : (process.env.ONLY || "").split(",").filter(Boolean);
 const want = (id) => !ONLY.length || ONLY.includes(id);
 const results = [];
 const check = (ok, name, extra = "") => {
@@ -111,8 +114,10 @@ const check = (ok, name, extra = "") => {
       check(false, `mission ${id}`, `no reply: ${e.message.split("\n")[0]}`);
       continue;
     }
-    // a research step runs as the Research agent (autonomy L1); the scholarly search is R2, so
-    // Guardian asks the owner first and the plan pauses: approve it in the card, as the owner would
+    // a research step runs as the Research agent (autonomy L1); the scholarly search is R2. With
+    // the owner's standing grant (default) Guardian allows it without asking and the card tags the
+    // step; if the grant is off the plan pauses: approve it in the card, as the owner would
+    const pausedForResearch = Boolean(r.card && r.card.status === "awaiting_approval");
     if (r.card && r.card.status === "awaiting_approval") {
       const n = await page.locator('[data-role="assistant"], [data-role="notice"]').count();
       await page.locator('[data-role="notice"] [data-testid="plan-card"][data-status="awaiting_approval"]').last().getByTestId("plan-approve").click();
@@ -137,6 +142,10 @@ const check = (ok, name, extra = "") => {
     // the visible plan card agrees with the answer: planned by, every step's state, the checks
     const c = r.card;
     const cardOk = !!c && /gemini\//.test(c.by) && c.steps.length > 0 && (c.verified === "true") === verified && (!verified || (c.steps.every((x) => x === "completed") && c.checks > 0));
+    if (planned && id.endsWith("research") && !pausedForResearch) {
+      const tags = await page.locator('[data-testid="plan-card"]').last().getByTestId("plan-step-grant").count();
+      check(tags > 0, `research step for ${id} is tagged as allowed under the owner's standing grant`, `tags=${tags}`);
+    }
     if (planned) check(cardOk, `plan card for ${id} shows steps, status, checks and planned-by, consistent with the answer`, c ? `steps=${c.steps.join(",")} verified=${c.verified} checks=${c.checks} by=${c.by.trim()}` : "no plan card");
   }
   await page.screenshot({ path: path.join(outDir, "conversation.png") });

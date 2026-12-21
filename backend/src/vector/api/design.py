@@ -15,6 +15,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from vector.api.data import Ctx
+from vector.api.safety_gate import guard
 from vector.design import TOOL_IDS
 from vector.design import configs as d_configs
 from vector.design import project as d_project
@@ -168,6 +169,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
 
     @router.post("/projects", status_code=201)
     async def create(c: Ctx, b: CreateArgs) -> dict[str, Any]:
+        guard(c, b.model_dump(mode="json"), "design.create")
         return await run(c, CREATE, b.model_dump(mode="json", exclude_none=True, by_alias=True))
 
     @router.get("/projects")

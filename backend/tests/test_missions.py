@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from vector.kernel.config import Settings, load_settings
 from vector.missions import Execution, Mission, MissionEngine, MissionError, compile_objective
 from vector.missions import refs as R
 from vector.missions.engine import validate
@@ -21,6 +23,20 @@ S3_STATUS = "completed" if VERIFIED else "check_failed"
 DONE = "completed" if VERIFIED else "completed_with_issues"
 
 NOW = datetime(2026, 12, 14, tzinfo=UTC)
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    """These tests exercise the research step's approval pause, so the owner's standing grant
+    for the Research agent's scholarly search (on by default) is turned off here."""
+    return load_settings(
+        profile="test",
+        data_dir=str(tmp_path / "data"),
+        frontend_dist=str(tmp_path / "nodist"),
+        research_agent_search_grant=False,
+    )
+
+
 GEARS = (
     "Create two meshing gears: the driver gear has 20 teeth and the driven gear has 50 teeth, "
     "module 2 mm, driver speed 1500 rpm"
@@ -86,14 +102,22 @@ class FakeTools:
         self.calls: list[tuple[str, dict[str, Any], str, dict[str, str]]] = []
         self.records: dict[str, Execution] = {}
         self.tool_of: dict[str, str] = {}
+        self.derived: dict[str, list[str]] = {}
 
     def exists(self, tool_id: str) -> bool:
         return tool_id in self.outputs or tool_id in ("concepts.create",)
 
     async def submit(
-        self, tool_id: str, arguments: dict[str, Any], *, actor: str, origin: dict[str, str]
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        actor: str,
+        origin: dict[str, str],
+        derived_from: Any = (),
     ) -> Execution:
         await asyncio.sleep(0)
+        self.derived[tool_id] = list(derived_from)
         self.calls.append((tool_id, arguments, actor, origin))
         eid = f"x{len(self.calls)}"
         self.tool_of[eid] = tool_id
@@ -234,6 +258,10 @@ def test_mission_runs_as_agents_pauses_for_approval_and_verifies_across_engines(
     # the solver step received the scene id produced by S1
     sim = next(c for c in tools.calls if c[0] == "reality.simulate")
     assert sim[1]["scene_id"] == "scene-1" and sim[3]["mission_step"] == "S2"
+    # ...and is declared derived from S1's execution, so the tool service taints it (security
+    # audit: an agent's standing grant never covers a step built from tool output)
+    assert tools.derived["reality.simulate"] == [m.steps[0].execution_id]
+    assert tools.derived["reality.create"] == []
     assert m.steps[3].approval_id and m.steps[3].decision.rule == "exceeds_autonomy"
     m = _run(eng.resume(m, {"S4": True}))
     assert m.status == "completed", m.verification["issues"]

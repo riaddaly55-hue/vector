@@ -65,7 +65,7 @@ from vector.guardian import (
     Guardian,
     PermissionDenied,
 )
-from vector.guardian.models import CAPABILITIES
+from vector.guardian.models import CAPABILITIES, Risk
 from vector.guardian.vault import VAULT_FILENAME, SecretsVault
 from vector.jobs import JobQueue, Worker
 from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
@@ -427,6 +427,15 @@ def build_context(settings: Settings) -> AppContext:
     guardian = Guardian(
         audit, bus, settings.resolved_workspace_roots, settings.approval_ttl_seconds
     )
+    if settings.research_agent_search_grant:
+        guardian.grant_tool(
+            Actor(ActorKind.AGENT, "research"),
+            "web.search_scholarly",
+            Risk.R2,
+            by=USER,
+            reason="owner decision (Directive #2): public read-only scholarly search",
+            scopes=("api.openalex.org",),
+        )
     # Opens (creating if needed) and migrates; a pre-migration backup is taken automatically.
     db = Database.open(settings.data_dir / DB_FILENAME)
     # Builds adapters for configured providers only; no network call happens here.
@@ -488,7 +497,9 @@ def build_context(settings: Settings) -> AppContext:
             thinking=settings.core_planning_thinking,
             # the Coordinator assigns each step to the enabled specialist allowed to run it
             agents=planner_agents(core.agents),
-            busy_retry_s=21.0,  # one retry after a rate limit's cool-down (router: 20 s)
+            # a busy provider (rate limit, overload / HTTP 503) is retried after 30 s, then 60 s,
+            # before the plan reports "busy" (the router's own rate-limit cool-down is 20 s)
+            busy_retry_s=(30.0, 60.0),
         )
     if tools.base.perception is not None:  # camera requests: observations from the browser
         core.perception = perception_routes.ServicePerceptionPort(

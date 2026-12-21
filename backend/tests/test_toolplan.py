@@ -10,6 +10,7 @@ in docs/verification/core-model-planning.md.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from dataclasses import dataclass, field
 from typing import Any
@@ -1269,3 +1270,78 @@ def test_a_check_path_missing_only_a_unit_suffix_is_repointed() -> None:
     # two candidates with a suffix: not unique, not guessed
     two = {"s1": {"state": {"t_c": 1.0, "t_f": 33.8}}}
     assert TP.relocate(two, "s1.state.t") is None
+
+
+def test_an_overloaded_provider_is_retried_twice_with_a_long_backoff_before_busy() -> None:
+    """Supervisor: 30-60 s backoff with 2 retries on overload before reporting busy."""
+    from vector.providers.errors import ErrorKind, ProviderError
+
+    slept: list[float] = []
+
+    async def sleep(s: float) -> None:
+        slept.append(s)
+
+    def over() -> ProviderError:
+        return ProviderError(ErrorKind.OVERLOADED, "503 overloaded", provider="gemini")
+
+    port = Port()
+    tp = ToolPlanner(Router([over(), over(), GOOD]), port, busy_retry_s=(30.0, 60.0), sleep=sleep)
+    rep = run(tp.plan("solve x^2 = 4", actor="user:owner"))
+    assert rep.status == "planned" and slept == [30.0, 60.0]
+    assert [c.ok for c in rep.model_calls] == [False, False, True]
+    # still busy after both retries: reported as unavailable, no third wait
+    slept.clear()
+    tp = ToolPlanner(Router([over(), over(), over()]), port, busy_retry_s=(30.0, 60.0), sleep=sleep)
+    assert run(tp.plan("solve x^2 = 4", actor="user:owner")).status == "planner_unavailable"
+    assert slept == [30.0, 60.0]
+
+
+@dataclass
+class TaintPort(Port):
+    """Records which executions each step was declared to derive from (security audit, D2)."""
+
+    derived: list[tuple[str, list[str]]] = field(default_factory=list)
+
+    async def run(self, tool_id: str, arguments: dict[str, Any], **kw: Any) -> EngineResult:
+        res = await super().run(tool_id, arguments)
+        self.derived.append((tool_id, list(kw.get("derived_from") or [])))
+        return dataclasses.replace(res, execution_id=f"ex-{len(self.derived)}")
+
+
+def test_a_step_using_an_earlier_output_is_proposed_as_derived_from_it() -> None:
+    # the tool service marks such a step tainted, so Guardian's tainted_action rule applies
+    # (an agent's standing grant never covers it)
+    port = TaintPort(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([GOOD]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert port.derived == [("math.solve", []), ("math.substitute", ["ex-1"])]
+
+
+def test_after_the_model_saw_tool_outputs_every_later_step_is_derived() -> None:
+    # a runtime repair shows the model sample values of completed steps (untrusted tool
+    # output); the repaired plan's later steps are derived from all of them, and the flag
+    # survives a save and reload (a paused run resumes tainted)
+    from vector.core.planruns import report_data, report_from
+
+    wrong = json.loads(json.dumps(GOOD))
+    wrong["steps"][1]["arguments"]["values"]["x"] = {"$ref": "s1.result.roots[0]"}
+    fixed = json.loads(json.dumps(GOOD))
+    fixed["steps"][1]["arguments"]["values"]["x"] = 2  # no reference left
+    port = TaintPort(outputs={"math.solve": [SOLVED], "math.substitute": [ZERO]})
+    tp = ToolPlanner(Router([wrong, fixed]), port)
+    report = run(tp.plan("m", actor="user:owner"))
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert report.outputs_seen
+    assert port.derived[-1] == ("math.substitute", ["ex-1"])
+    assert report_from(report_data(report)).outputs_seen
+
+
+def test_busy_matches_provider_conditions_not_words_that_contain_rate() -> None:
+    from vector.core.toolplanner import _busy
+
+    assert _busy("ProviderError: 429 rate limited")
+    assert _busy("provider gemini: overloaded (503)")
+    assert _busy("no eligible model; 6 rejected: provider_unavailable (2)")
+    assert not _busy("RoutingError: could not generate a separate moderate reply")
+    assert not _busy("PermissionDenied: rate limit of approvals")

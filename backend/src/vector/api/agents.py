@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from vector.agents import AgentRegistry, CoordinationError, Coordinator, RegistryError
 from vector.api.data import Ctx
+from vector.api.safety_gate import guard
 
 ACTOR = "user:owner"
 
@@ -97,6 +98,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
 
     @router.post("/runs", status_code=201)
     async def start_run(c: Ctx, body: RunBody) -> dict[str, Any]:
+        guard(c, body.objective, "agents.run.create")
         try:
             run = coordinator(c).create_run(
                 body.objective,

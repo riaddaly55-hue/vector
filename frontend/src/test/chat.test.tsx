@@ -804,6 +804,27 @@ describe("HUD conversation", () => {
     expect(screen.getByTestId("plan-card")).toHaveAttribute("data-verified", "false");
   });
 
+  it("tags a step Guardian allowed under the owner's standing grant", () => {
+    let plan = reducePlan(undefined, { type: "plan.drafting" });
+    plan = reducePlan(plan, {
+      type: "plan.proposed", run_id: "plan-g", planned_by: { provider: "gemini", model: "m" },
+      plan: { summary: "s", steps: [
+        { id: "s1", tool_id: "web.search_scholarly", purpose: "find", role: "lookup", agent: "research" },
+        { id: "s2", tool_id: "math.simplify", purpose: "p", role: "compute", agent: "mathematics" },
+      ] },
+    });
+    plan = reducePlan(plan, { type: "plan.step", step: "s1", state: "completed", agent: "research", grant: "standing" });
+    plan = reducePlan(plan, { type: "plan.step", step: "s2", state: "completed", agent: "mathematics", grant: null });
+    render(
+      <I18nProvider initial="en">
+        <PlanCard plan={plan!} />
+      </I18nProvider>,
+    );
+    const tags = screen.getAllByTestId("plan-step-grant");
+    expect(tags).toHaveLength(1);
+    expect(tags[0]).toHaveTextContent("auto-approved: owner's standing grant");
+  });
+
   it("labels a verified plan whose review asks for the owner's review honestly", () => {
     let plan = reducePlan(undefined, { type: "plan.drafting" });
     plan = reducePlan(plan, {

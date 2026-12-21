@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
 from vector.api.data import Ctx
+from vector.api.safety_gate import guard
 from vector.api.science import MemoryBody
 from vector.concepts import evidence as c_evidence
 from vector.concepts import lifecycle
@@ -187,6 +188,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
 
     @router.post("/projects", status_code=201)
     async def create(c: Ctx, b: CreateBody) -> dict[str, Any]:
+        guard(c, b.model_dump(mode="json"), "concepts.create")
         return await run(c, CREATE, b.model_dump(mode="json", exclude_none=True))
 
     @router.get("/projects")

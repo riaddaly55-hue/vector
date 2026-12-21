@@ -18,13 +18,27 @@ import textwrap
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from tests.test_missions import GEARS, FakeScholarly
 from vector.api.app import AppContext, build_context, create_app
-from vector.kernel.config import Settings
+from vector.kernel.config import Settings, load_settings
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    """These tests exercise the research step's approval pause, so the owner's standing grant
+    for the Research agent's scholarly search (on by default) is turned off here."""
+    return load_settings(
+        profile="test",
+        data_dir=str(tmp_path / "data"),
+        frontend_dist=str(tmp_path / "nodist"),
+        research_agent_search_grant=False,
+    )
 
 
 @contextmanager
@@ -250,3 +264,32 @@ def test_a_gateway_killed_mid_step_leaves_a_recoverable_record(settings: Setting
         assert client.post(f"/api/v1/missions/{mid}/resume", headers=auth).status_code == 202
         _wait(client, auth, mid, {"awaiting_approval", "failed", "completed_with_issues"})
         assert len(ctx.jobs.jobs(kinds=["mission.run"])) == 2
+
+
+def test_with_the_owners_standing_grant_the_research_step_runs_without_asking(
+    tmp_path: Path,
+) -> None:
+    # end to end through the real tool service and Guardian (security audit, D2: the grant
+    # was keyed wrongly and never applied); the call is still audited under its own rule
+    granted = load_settings(
+        profile="test",
+        data_dir=str(tmp_path / "granted"),
+        frontend_dist=str(tmp_path / "nodist"),
+    )
+    assert granted.research_agent_search_grant  # on by default (owner decision)
+    with gateway(granted) as (ctx, client, auth):
+        fake = FakeScholarly()
+        ctx.tools.base.scholarly = {"openalex": fake}
+        mid = client.post("/api/v1/missions", headers=auth, json={"objective": GEARS}).json()["id"]
+        assert client.post(f"/api/v1/missions/{mid}/start", headers=auth).status_code == 202
+        m = _wait(client, auth, mid, {"completed", "completed_with_issues", "failed"})
+        s4 = {s["id"]: s for s in m["steps"]}["S4"]
+        assert s4["status"] == "completed" and not s4.get("approval_id"), s4
+        assert fake.queries
+        assert client.get("/api/v1/guardian/approvals", headers=auth).json()["items"] == []
+        uses = [
+            e
+            for e in ctx.guardian.audit.recent(200)
+            if e.action.startswith("authorize:tool:web.search_scholarly")
+        ]
+        assert uses and uses[0].payload["rule"] == "standing_grant"

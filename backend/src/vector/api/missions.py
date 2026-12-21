@@ -20,7 +20,7 @@ import asyncio
 import contextlib
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -98,10 +98,22 @@ class ToolServicePort:
         return self.svc.registry.get(tool_id) is not None
 
     async def submit(
-        self, tool_id: str, arguments: dict[str, Any], *, actor: str, origin: dict[str, str]
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        actor: str,
+        origin: dict[str, str],
+        derived_from: Sequence[str] = (),
     ) -> Execution:
         try:
-            rec = await self.svc.submit(tool_id, arguments, actor=actor, origin=origin)
+            rec = await self.svc.submit(
+                tool_id,
+                arguments,
+                actor=actor,
+                origin=origin,
+                derived_from=sorted(set(derived_from)) or None,
+            )
         except ToolError as exc:
             raise MissionError(exc.code, exc.message, status=exc.status) from exc
         return self._ex(rec)
@@ -423,7 +435,15 @@ class MissionService:
 
     # ---- lifecycle -----------------------------------------------------------------------
 
+    def _safety(self, objective: str, action: str) -> None:
+        """The project's safety boundary (CLAUDE.md, non-negotiable) applies to every mission
+        entry point as to Core chat: nothing is planned, compiled or run."""
+        if crossed := SAFETY.boundary(objective):
+            self.ctx.guardian.audit.append("agent:planning", action, "refused", {"reason": crossed})
+            raise MissionError("safety_boundary", SAFETY.refusal(objective), status=422)
+
     def create(self, objective: str, *, template: str | None, research: bool) -> Mission:
+        self._safety(objective, "mission.create")
         m = compile_objective(
             objective, now=datetime.now(UTC), template=template, research=research
         )
@@ -583,15 +603,7 @@ class MissionService:
 
     def begin_plan(self, objective: str, *, start: bool) -> dict[str, Any]:
         """Start planning in the background; the client follows ``plan_job``."""
-        if crossed := SAFETY.boundary(objective):
-            # the project's safety boundary applies to the workspace planner as to Core chat:
-            # no model is asked and nothing is planned (CLAUDE.md, non-negotiable)
-            self.ctx.guardian.audit.append(
-                "agent:planning", "mission.plan", "refused", {"reason": crossed}
-            )
-            arabic = re.search(r"[\u0600-\u06ff]", objective)
-            text = SAFETY.REFUSAL_AR if arabic else SAFETY.REFUSAL_EN
-            raise MissionError("safety_boundary", text, status=422)
+        self._safety(objective, "mission.plan")
         if not self.model_available():
             raise MissionError(
                 "model_unavailable", "no language model is configured for planning", status=503
@@ -778,6 +790,7 @@ class MissionService:
         m = self.load(mission_id)
         if m.status != "interrupted":
             raise MissionError("invalid_state", f"mission is {m.status}", status=409)
+        self._safety(m.objective, "mission.resume")  # stored before the boundary existed
         m.status = "running"
         m.outcome = {}
         m.verification = {k: v for k, v in m.verification.items() if k != "error"}

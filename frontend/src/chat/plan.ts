@@ -13,6 +13,8 @@ export interface PlanStepView {
   role: string;
   /** the specialist agent that runs the step (Guardian decides the call as that agent) */
   agent?: string;
+  /** "standing" when Guardian allowed the step under the owner's standing grant (no approval asked) */
+  grant?: string;
   /** the planned arguments (shown when the owner is asked to approve this step) */
   args?: Record<string, unknown>;
   state: StepState;
@@ -98,6 +100,7 @@ function stepsOf(plan: unknown): PlanStepView[] {
     purpose: str(s.purpose),
     role: str(s.role) || "compute",
     agent: str(s.agent) || undefined,
+    grant: str(s.grant) || undefined,
     args: s.arguments && typeof s.arguments === "object" ? (s.arguments as Record<string, unknown>) : undefined,
     state: "pending",
   }));
@@ -129,6 +132,7 @@ function withRuns(steps: PlanStepView[], runs: Raw[]): PlanStepView[] {
     if (r.tool_verification !== undefined) s.toolVerification = r.tool_verification as string | null;
     if (r.error !== undefined) s.error = r.error as string | null;
     if (typeof r.agent === "string" && r.agent) s.agent = r.agent;
+    if (typeof r.grant === "string" && r.grant) s.grant = r.grant;
   }
   return out;
 }
@@ -163,7 +167,7 @@ export function reducePlan(prev: PlanView | undefined, ev: Raw): PlanView | unde
 }
 
 function toRaw(s: PlanStepView): Raw {
-  return { id: s.id, tool_id: s.toolId, role: s.role, agent: s.agent, status: s.state, execution_id: s.executionId, latency_s: s.latencyS, tool_verification: s.toolVerification, error: s.error };
+  return { id: s.id, tool_id: s.toolId, role: s.role, agent: s.agent, grant: s.grant, status: s.state, execution_id: s.executionId, latency_s: s.latencyS, tool_verification: s.toolVerification, error: s.error };
 }
 
 /** The plan view stored with a toolplan message (`metadata.toolplan`), if any. */

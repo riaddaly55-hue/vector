@@ -10,6 +10,7 @@ unexpired, unused approval. Every decision is audited and published as an event.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import uuid
@@ -28,10 +29,15 @@ from vector.guardian.models import (
     ActorKind,
     Autonomy,
     Decision,
+    Risk,
     Verdict,
 )
-from vector.guardian.policy import DEFAULT_AUTONOMY, evaluate
+from vector.guardian.policy import DEFAULT_AUTONOMY, PolicyResult, evaluate
 from vector.kernel.events import EventBus
+
+_TOOL_ID = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")
+# the tool service's request id: tool:<id>@<version>
+_REQUEST_TOOL = re.compile(r"tool:([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)@[^@\s]+")
 
 T = TypeVar("T")
 
@@ -94,6 +100,8 @@ class Guardian:
         self._lock = threading.RLock()
         self._approvals: dict[str, Approval] = {}
         self._autonomy: dict[str, Autonomy] = {}
+        # owner standing grants: (actor, tool) -> highest risk allowed without asking
+        self._grants: dict[tuple[str, str], tuple[Risk, tuple[str, ...]]] = {}
         # Durable: approvals survive restarts (same SQLite file as the audit log by default).
         # Reloading restores exactly the stored state: a pending approval stays pending until
         # the owner decides it or it passes its original deadline; nothing is approved here.
@@ -142,9 +150,89 @@ class Guardian:
             "guardian.autonomy", {"target": str(target), "level": level.name}, "guardian"
         )
 
+    # ---- standing grants ------------------------------------------------
+    def grant_tool(
+        self,
+        target: Actor,
+        tool: str,
+        max_risk: Risk,
+        *,
+        by: Actor,
+        reason: str,
+        scopes: tuple[str, ...] = (),
+    ) -> None:
+        """An owner decision that ``target`` may run ``tool`` without asking each time, up to
+        ``max_risk`` (at most R2). It replaces only the autonomy ceiling: tainted inputs, code
+        execution, user-only capabilities and R4 still follow their own rules, and every use
+        is audited under rule ``standing_grant``.
+
+        ``tool`` is the bare tool id; it matches the tool service's request id
+        ``tool:<id>@<version>`` exactly (never a prefix of another id). With ``scopes``, every
+        scoped capability of the request must be one of them (e.g. the one host allowed)."""
+        if by.kind is not ActorKind.USER:
+            self.audit.append(
+                str(by), "grant.tool", "denied", {"target": str(target), "tool": tool}
+            )
+            raise AutonomyChangeDenied("only the user can grant standing tool permissions")
+        if target.kind is not ActorKind.AGENT or max_risk > Risk.R2 or not _TOOL_ID.match(tool):
+            self.audit.append(
+                str(by),
+                "grant.tool",
+                "denied",
+                {"target": str(target), "tool": tool, "max_risk": max_risk.name},
+            )
+            raise AutonomyChangeDenied("standing grants are for agents, one tool id, at most R2")
+        with self._lock:
+            self._grants[(str(target), tool)] = (max_risk, tuple(scopes))
+        self.audit.append(
+            str(by),
+            "grant.tool",
+            "ok",
+            {
+                "target": str(target),
+                "tool": tool,
+                "max_risk": max_risk.name,
+                "scopes": list(scopes),
+                "reason": reason,
+            },
+        )
+
+    def standing_grants(self) -> list[dict[str, Any]]:
+        with self._lock:
+            items = sorted(self._grants.items())
+        return [
+            {"actor": a, "tool": t, "max_risk": r.name, "scopes": list(sc)}
+            for (a, t), (r, sc) in items
+        ]
+
+    def _granted(self, actor: Actor, request: ActionRequest) -> Risk | None:
+        m = _REQUEST_TOOL.fullmatch(request.tool)
+        tool = m.group(1) if m else request.tool
+        with self._lock:
+            grant = self._grants.get((str(actor), tool))
+        if grant is None:
+            return None
+        risk, scopes = grant
+        if scopes and any(c.scope not in scopes for c in request.capabilities if c.scope):
+            return None
+        return risk
+
     # ---- decisions -----------------------------------------------------
     def authorize(self, actor: Actor, request: ActionRequest) -> Decision:
         result = evaluate(request, actor, self.autonomy_of(actor), self._roots)
+        granted = self._granted(actor, request)
+        if (
+            granted is not None
+            and result.verdict is Verdict.ASK
+            and result.rule == "exceeds_autonomy"
+            and result.effective_risk <= granted
+        ):
+            result = PolicyResult(
+                Verdict.ALLOW,
+                f"{result.effective_risk.name} under the owner's standing grant for {request.tool}",
+                "standing_grant",
+                result.effective_risk,
+            )
         approval_id = None
         if result.verdict is Verdict.ASK:
             approval_id = self._create_approval(actor, request, result.reason).id

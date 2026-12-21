@@ -236,6 +236,10 @@ class Settings(BaseSettings):
     # calls. Off by default; planning_providers rank first (e.g. ["gemini"]) and the router
     # falls back to any other eligible model (the local one) when they are unavailable.
     core_model_planning: bool = False
+    # Owner decision (Directive #2): the Research agent may run the public, read-only
+    # scholarly search (R2) without asking each time. Audited per use (rule standing_grant)
+    # and shown in the plan; set False to have every search ask again.
+    research_agent_search_grant: bool = True
     core_planning_providers: list[str] = Field(default_factory=list)
     # per planning call; a local CPU model may need several minutes for a long tool catalogue
     core_planning_timeout_s: float = Field(default=180.0, ge=5.0, le=900.0)

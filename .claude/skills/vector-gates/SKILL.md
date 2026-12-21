@@ -50,6 +50,14 @@ uv run pytest -q tests/test_scientific.py tests/test_scientific_ops.py tests/tes
 The full backend suite is slow on a CPU-only container: start it in the background and keep
 working, then read the summary line.
 
+## Live try e2e (Gemini quota)
+
+- Every push: the smoke run only (3 missions plus the approval pause/resume), from `frontend/`
+  with the try server running: `SMOKE=1 node ../scripts/e2e/try_e2e.cjs <url> <token-file> <out>`.
+- The full try e2e and the held-out acceptance run happen only at milestone ends.
+- The e2e blocks a push only on CODE failures. If the only failures are external (Gemini 429/503,
+  OpenAlex 429) and all gates and CI pass, push and say so in the report.
+
 ## Reporting
 
 - Quote the exact summary lines (e.g. `1499 passed, 6 skipped`). Never round or infer.

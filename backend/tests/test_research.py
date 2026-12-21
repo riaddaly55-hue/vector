@@ -1191,6 +1191,8 @@ def test_denying_a_research_retrieval_through_the_api_refuses_it_without_running
         data_dir=str(tmp_path / "d"),
         frontend_dist=str(tmp_path / "nodist"),
         scholarly_providers=["openalex"],
+        # this test exercises the approval flow: the owner's standing grant is turned off
+        research_agent_search_grant=False,
     )
     ctx = build_context(s)
     try:
@@ -1234,6 +1236,8 @@ def test_approving_a_stale_research_retrieval_records_it_expired_without_running
         data_dir=str(tmp_path / "d"),
         frontend_dist=str(tmp_path / "nodist"),
         scholarly_providers=["openalex"],
+        # this test exercises the approval flow: the owner's standing grant is turned off
+        research_agent_search_grant=False,
     )
     ctx = build_context(s)
     try:

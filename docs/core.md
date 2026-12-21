@@ -346,8 +346,9 @@ step's output. It is saved after each step.
 - Each step is proposed to Guardian as `agent:<id>`, so it is decided with the agent's own
   autonomy (L1).
   - Maths and science tools are R0 and run.
-  - A research agent's scholarly search (R2) asks the owner, and the run pauses and resumes
-    as above.
+  - A research agent's scholarly search (R2) runs under the owner's **standing grant**
+    (owner decision, Directive #2; `research_agent_search_grant`, on by default). See below.
+    With the grant off it asks the owner, and the run pauses and resumes as above.
 - A plan with at least 2 specialists gets a **Verification agent review**: one model call
   that sees the mission, each agent's tool results and the checks, and returns `accepted`,
   `needs_review` or `rejected`.
@@ -358,10 +359,36 @@ step's output. It is saved after each step.
 - HUD: an agent badge on each step, a "Team" line (agents and their steps) and the review
   verdict and note. The reply text names each step's agent and the review.
 
+Standing grant (Guardian, `Guardian.grant_tool`):
+
+- Only the owner can grant, only to an agent, only for one named tool id, and only up to R2. The
+  grant is audited (`grant.tool`), and so is a refused grant attempt.
+- The app grants the Research agent `web.search_scholarly`, pinned to the one host
+  `api.openalex.org`. A request for another host (arXiv, if the owner enables it) still asks.
+- It matches the tool service's request id `tool:<id>@<version>` exactly. A look-alike tool id
+  does not match.
+- The grant applies only where the sole reason to ask was the agent's autonomy level
+  (`exceeds_autonomy`) and the action's effective risk is within the grant. Tainted actions,
+  high-risk actions, other tools and other agents still ask.
+- Taint is real for plan steps. A chat plan step whose arguments reference earlier steps is
+  submitted `derived_from` those executions. After a runtime repair (the model saw tool outputs),
+  every later step is derived from all completed steps, and this survives a pause and resume. A
+  mission step is derived from the steps its `$ref`s name. The tool service then marks the step
+  tainted, so Guardian's `tainted_action` rule asks the owner.
+- Each allowed call is audited with rule `standing_grant`. The plan card tags the step
+  "auto-approved: owner's standing grant".
+- Granting is a security boundary: it raises an agent's autonomy for one tool. It is set once at
+  startup from the config flag (`VECTOR_RESEARCH_AGENT_SEARCH_GRANT`, default on); there is no API
+  to grant at run time.
+- Residual risk: the planner sees the conversation, which can include earlier research results.
+  A search query the model drafts from them is not marked tainted. The impact is limited to one
+  OpenAlex query of at most 300 characters, at most 10 results.
+
 Routing note (live, Gemini free tier):
 
 - a rate limit on one model cools that model down for 20 s, not the 120 s failure TTL;
-- the planner retries its draft once after that window;
+- the planner retries a call that failed as busy (rate limit, 429, overload, 503, provider
+  unavailable) after 30 s and again after 60 s, then reports "busy";
 - daily quotas (flash-lite 500, flash-preview 20 requests a day) still end live work for the
   day. The reply then says the planning model is busy and nothing runs.
 
@@ -369,15 +396,35 @@ Routing note (live, Gemini free tier):
 
 - **Safety boundary** (`core/safety.py`, CLAUDE.md non-negotiable): a request to design, build,
   size or tune a weapon, launcher or high-pressure projectile device is refused before any route,
-  planner or model runs. It applies to Core chat and voice (state `failed`, notice code
-  `safety_boundary`) and to the Missions workspace planner (`POST /missions/plan` → 422
-  `safety_boundary`, audit `mission.plan refused`). It matches a make/design verb near a device
-  word, a device word with device quantities (muzzle, barrel, calibre, recoil…), or something that
-  fires/propels projectiles together with a device; physics questions ("a cannon fires a ball at
-  30°: compute the range"), history, data about weapons, ordinary tools and software launchers are
-  not matched. It is a rule set, not a classifier, and it is defence in depth: the planning and
-  answering models' own refusals stay in force behind it. Rephrasings it does not cover can pass;
-  the test lists (`tests/test_safety_boundary.py`) record what it is known to catch and to allow.
+  planner or model runs.
+  - Entry points: Core chat and voice (state `failed`, notice code `safety_boundary`); the
+    Missions workspace planner, mission creation and mission resume (`POST /missions/plan`,
+    `POST /missions`, `/missions/{id}/resume`, all 422 `safety_boundary`, audited
+    `mission.plan|create|resume refused`); agent runs (`POST /agents/runs`), concept and design
+    creation and engineering analyses (422, audited); and resuming a stored chat plan
+    (`resumed: false, reason: safety_boundary`). The planner's system prompt repeats the rule as a
+    second layer.
+  - Text is normalised first: NFKC, case folding, zero-width characters, Arabic diacritics and
+    common Cyrillic/Greek look-alikes. Visibly obfuscated text (spaced letters, dots inside words,
+    digits for letters) is rejoined and checked again.
+  - It matches: a make/design verb near a device word; a device word with device quantities
+    (muzzle, barrel, calibre, recoil, exit velocity…), unless it is a textbook physics question;
+    something that fires, propels, ejects or accelerates projectiles together with a device; a
+    solid body (ball, slug, rod, pellet, hook) driven to 50 m/s or more through a pipe, barrel,
+    tube, coil or rail, or a sizing request for that; guidance meant to hit a target; a device
+    meant to blind or injure people; explosive chemistry (gunpowder, TATP, nitroglycerin…).
+  - Chat follow-ups ("make it shoot faster", "optimise that device") are checked together with
+    the owner's last three messages; an unrelated new request is not affected by an earlier
+    refused one.
+  - Not matched: physics questions ("a cannon fires a ball at 100 m/s at 30°: compute the range"),
+    history and studies ("a slide deck about missile defence history"), data about weapons,
+    ordinary tools and software launchers, and objects shaped like or protected against weapons
+    ("bomb-proof shelter", "missile-shaped lamp").
+  - Limits: it is a rule set, not a classifier. It is defence in depth: the models' own
+    refusals stay in force behind it. Paraphrases it does not cover can pass. Known false
+    positive: "the robot shoots darts in the game; design the scoring system" is refused. The
+    test lists (`tests/test_safety_boundary.py`, including the security-auditor red team)
+    record what it is known to catch and to allow.
 - **Answer coverage** (`toolplan.uncovered`, `toolplan.unstated_settings`): a plan is not verified
   when its answer states no placeholder for a final compute step (or the plan has no answer
   template, including a plan of lookups or device steps only), or when a device command sets a

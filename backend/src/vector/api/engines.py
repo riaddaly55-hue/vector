@@ -97,13 +97,19 @@ class ToolEnginePort:
         actor: str,
         conversation_id: str,
         task_id: str,
+        derived_from: Sequence[str] = (),
     ) -> EngineResult:
         try:
+            # ``derived_from``: the executions this step's arguments came from; the tool service
+            # marks the proposal tainted, so Guardian asks (rule tainted_action) where it must.
+            # The origin keeps its Core keys: a scope taint (every earlier tool output in the
+            # conversation) would make every later network step ask.
             rec = await self.tools.submit(
                 tool_id,
                 arguments,
                 actor=actor,
                 origin={"core": task_id, "conversation": conversation_id},
+                derived_from=list(derived_from) or None,
             )
         except ToolError as exc:
             return EngineResult("refused", error=exc.to_dict())
@@ -111,7 +117,10 @@ class ToolEnginePort:
             actor, "core.engine.request", rec.status, {"execution_id": rec.id, "tool": tool_id}
         )
         out = (rec.result or {}).get("output") or {}
-        return EngineResult(rec.status, output=out, execution_id=rec.id, error=rec.error or {})
+        rule = (rec.decision or {}).get("rule") if isinstance(rec.decision, dict) else None
+        return EngineResult(
+            rec.status, output=out, execution_id=rec.id, error=rec.error or {}, rule=rule
+        )
 
     def execution(self, execution_id: str) -> EngineResult:
         """The current state of one tool execution (a plan step), read only."""

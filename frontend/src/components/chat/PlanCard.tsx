@@ -119,6 +119,9 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
               <span className="vx-plan-state">{k(`plan.step.${s.state}`, "plan.step.pending")}</span>
               {typeof s.latencyS === "number" && s.state !== "run" && <span className="vx-muted"> · {s.latencyS.toFixed(2)} s</span>}
               {s.toolVerification && <span className="vx-muted"> · {s.toolVerification}</span>}
+              {s.grant === "standing" && (
+                <span className="vx-tag" data-testid="plan-step-grant">{t("plan.grant.standing")}</span>
+              )}
               {plan.memoryInputs?.some((m) => m.step === s.id) && (
                 <span className="vx-tag" data-testid="plan-memory-input">{t("plan.from_memory")}</span>
               )}

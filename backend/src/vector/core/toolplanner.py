@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -46,6 +47,7 @@ class ToolPort(Protocol):
         actor: str,
         conversation_id: str,
         task_id: str,
+        derived_from: Sequence[str] = (),
     ) -> EngineResult: ...
 
 
@@ -74,6 +76,7 @@ class StepRun:
     error: str | None = None
     output_preview: str = ""
     agent: str | None = None  # the specialist that ran it (Guardian decided as that agent)
+    grant: str | None = None  # "standing": allowed by the owner's standing grant, not asked
 
 
 @dataclass
@@ -103,6 +106,9 @@ class PlanReport:
     memory_inputs: list[dict[str, Any]] = field(default_factory=list)
     # the Verification agent's review of a team plan (>= 2 specialists): verdict, issues, note
     review: dict[str, Any] | None = None
+    # set once the model has seen tool outputs (a runtime repair): every later step is then
+    # derived from that untrusted material and is proposed to Guardian as tainted
+    outputs_seen: bool = False
 
     @property
     def planner(self) -> ModelCall | None:
@@ -132,6 +138,7 @@ class PlanReport:
             "memory_inputs": self.memory_inputs,
             "team": TP.team(self.plan),
             "review": self.review,
+            "outputs_seen": self.outputs_seen,
             "verified": self.verified,
             "answer": self.answer,
             "plan_latency_s": round(self.plan_latency_s, 2),
@@ -143,6 +150,18 @@ class PlanReport:
 
 
 Notify = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+def _derived_from(report: PlanReport, step: TP.PlanStep) -> list[str]:
+    """The tool executions a step's arguments come from, so the tool service marks the step
+    tainted (Guardian rule ``tainted_action``): the steps it references, or every completed
+    step once the model has seen tool outputs while repairing the plan."""
+    used = {r.split(".", 1)[0] for r in TP.refs(step.arguments)}
+    return [
+        r.execution_id
+        for r in report.steps
+        if r.execution_id and r.status == "completed" and (report.outputs_seen or r.id in used)
+    ]
 
 
 async def _quiet(_: dict[str, Any]) -> None:
@@ -176,7 +195,7 @@ class ToolPlanner:
         timeout_s: float | None = 120.0,
         thinking: bool | None = None,
         agents: Mapping[str, Sequence[str]] | None = None,
-        busy_retry_s: float = 0.0,
+        busy_retry_s: float | Sequence[float] = 0.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self.router = router
@@ -185,8 +204,12 @@ class ToolPlanner:
         self.allowlist = tuple(allowlist)
         self.timeout_s = timeout_s
         self.thinking = thinking
-        # one more try of the draft after a rate limit's short cool-down (router: 20 s)
-        self.busy_retry_s = busy_retry_s
+        # waits before each retry of a model call that failed on a passing provider condition
+        # (rate limit, overload / HTTP 503); after the last one the plan reports "busy"
+        self.busy_retries: tuple[float, ...] = (
+            (busy_retry_s,) if isinstance(busy_retry_s, int | float) else tuple(busy_retry_s)
+        )
+        self.busy_retries = tuple(w for w in self.busy_retries if w > 0)
         self._sleep = sleep
         # specialist agent id -> tool ids it may run (the agent registry); empty: no team
         self.agents: dict[str, tuple[str, ...]] = {a: tuple(ts) for a, ts in (agents or {}).items()}
@@ -195,6 +218,30 @@ class ToolPlanner:
         return self.port.specs([t for t in self.allowlist if self.port.available(t)])
 
     async def _ask(
+        self,
+        report: PlanReport,
+        purpose: str,
+        messages: list[ChatMessage],
+        system: str,
+        actor: str,
+        conversation_id: str | None,
+        privacy: str,
+    ) -> str | None:
+        """One model call, retried after each wait in ``busy_retries`` while the provider is
+        busy (each attempt is recorded in ``report.model_calls``)."""
+        text = await self._ask_once(
+            report, purpose, messages, system, actor, conversation_id, privacy
+        )
+        for wait in self.busy_retries:
+            if text is not None or not _busy(report.model_calls[-1].error):
+                break
+            await self._sleep(wait)
+            text = await self._ask_once(
+                report, purpose, messages, system, actor, conversation_id, privacy
+            )
+        return text
+
+    async def _ask_once(
         self,
         report: PlanReport,
         purpose: str,
@@ -275,11 +322,6 @@ class ToolPlanner:
         system = TP.system_prompt(tools, self.agents)
         messages = [ChatMessage(role="user", content=TP.with_context(mission, report.context))]
         text = await self._ask(report, "draft", messages, system, actor, conversation_id, privacy)
-        if text is None and self.busy_retry_s > 0 and _busy(report.model_calls[-1].error):
-            await self._sleep(self.busy_retry_s)
-            text = await self._ask(
-                report, "draft", messages, system, actor, conversation_id, privacy
-            )
         for attempt in range(MAX_ROUNDS):
             if text is None:
                 report.status = "planner_unavailable"
@@ -428,6 +470,7 @@ class ToolPlanner:
                     actor=f"agent:{s.agent}" if s.agent else actor,
                     conversation_id=conversation_id,
                     task_id=task_id,
+                    derived_from=_derived_from(report, s),
                 )
             run = StepRun(
                 s.id,
@@ -440,6 +483,7 @@ class ToolPlanner:
                 error=str(res.error.get("message") or "")[:300] or None,
                 output_preview=json.dumps(res.output, ensure_ascii=False, default=str)[:400],
                 agent=s.agent,
+                grant="standing" if res.rule == "standing_grant" else None,
             )
             report.steps.append(run)
             await notify(
@@ -453,6 +497,7 @@ class ToolPlanner:
                     "tool_verification": run.tool_verification,
                     "error": run.error,
                     "agent": s.agent,
+                    "grant": run.grant,
                 }
             )
             if res.status == "failed" and not exec_repaired:
@@ -698,6 +743,7 @@ class ToolPlanner:
         """One repair round when a reference does not resolve: the model sees the real outputs
         of the completed steps and returns the plan with corrected references. Completed steps
         must be kept unchanged (they are not run again)."""
+        report.outputs_seen = True  # tool output (untrusted) is shown to the model below
         content = (
             f"While running your plan, step {step.id} failed: {problem}\n"
             "Actual output shapes of the completed steps (path = sample value):\n"
@@ -752,7 +798,14 @@ class ToolPlanner:
 def _busy(error: str | None) -> bool:
     """A passing provider condition worth one retry (rate limit, overload, cooling down)."""
     e = (error or "").lower()
-    return any(m in e for m in ("rate", "429", "overload", "provider_unavailable", "503"))
+    if e.startswith(("permissiondenied", "approvalrequired")):
+        return False  # Guardian's decisions are never retried
+    return bool(_BUSY.search(e))
+
+
+_BUSY = re.compile(
+    r"\b(429|503|rate[ _-]?limit\w*|overload\w*|provider_unavailable|resource_exhausted)\b"
+)
 
 
 REVIEW_SYSTEM = (

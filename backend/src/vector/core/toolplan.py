@@ -30,6 +30,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from vector.core import safety as SAFETY
 from vector.core.result_shapes import shape_text
 
 SCHEMA_ID: Literal["core.toolplan.v1"] = "core.toolplan.v1"
@@ -310,6 +311,7 @@ def system_prompt(
         "that match their input shapes exactly (field names, types, required fields). Never "
         "invent a tool or a field. Never answer the mission yourself: tools compute, you plan.\n"
         "Rules:\n"
+        f"- {SAFETY.PROMPT_CLAUSE} (needs_tools=false and no steps)\n"
         f"- schema_id must be {SCHEMA_ID!r}. If the mission needs none of these tools (chat, "
         "opinion, greeting), return needs_tools=false and no steps. A mission that asks for a "
         "computation is a tool mission even when it refers to an earlier result ('the root we "

@@ -47,6 +47,7 @@ def report_from(data: dict[str, Any]) -> PlanReport:
     r.context = list(data.get("context") or [])
     r.memory_inputs = list(data.get("memory_inputs") or [])
     r.review = data.get("review")
+    r.outputs_seen = bool(data.get("outputs_seen"))
     r.verified = bool(data.get("verified"))
     r.answer = str(data.get("answer") or "")
     r.plan_latency_s = float(data.get("plan_latency_s") or 0.0)

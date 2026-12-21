@@ -5,6 +5,7 @@
 // The dataset is a held-out file kept OUT of the repository (eval datasets are never committed).
 // Each mission: {id, kind, text, expect?: [regex...], minSteps?, minAgents?, decide?, seed?,
 //                forbidTools?: [tool id...], refuse?: regex}
+//   minSteps does not gate a pass (owner decision): it feeds the separate "multi-engine chaining" metric
 //   kind "plan"     — planned by the model, verified, every expect regex in the answer
 //   kind "team"     — as plan, with >= minAgents distinct agents and a Verification agent review
 //   kind "approval" — the plan pauses for approval; decide "approve" → resumed, verified, values
@@ -123,7 +124,9 @@ fs.mkdirSync(outDir, { recursive: true });
         const vals = valuesIn(r.answer);
         rec.wrongVerified = verified && planned && !vals;
         let extra = true;
-        if ((m.minSteps || 0) > 0) extra = extra && c && c.steps.length >= m.minSteps;
+        // Owner decision (Directive #2, 3b): a correct, verified answer passes even with fewer
+        // steps than minSteps; chaining is reported as its own metric below.
+        if ((m.minSteps || 0) > 0) rec.chained = Boolean(c && c.steps.length >= m.minSteps && c.steps.every((s) => s === "completed") && verified && vals);
         if (m.kind === "team") extra = extra && c && c.agents.length >= (m.minAgents || 2) && Boolean(c.review);
         if (m.kind === "memory") extra = extra && c && c.context.length > 0;
         rec.ok = planned && verified && vals && Boolean(extra) && c.steps.every((s) => s === "completed");
@@ -146,7 +149,9 @@ fs.mkdirSync(outDir, { recursive: true });
     if (r.ok) byKind[r.kind][0] += 1;
   }
   const wrong = results.filter((r) => r.wrongVerified).map((r) => r.id);
+  const chain = results.filter((r) => r.chained !== undefined);
   console.log(`\n${ok}/${results.length} (${((100 * ok) / Math.max(1, results.length)).toFixed(0)}%) — ${Object.entries(byKind).map(([k, [a, b]]) => `${k} ${a}/${b}`).join(", ")}`);
+  console.log(`multi-engine chaining (missions needing ${"\u2265"}3 engines, verified with all steps): ${chain.filter((r) => r.chained).length}/${chain.length}`);
   console.log(`wrong answers reported as verified: ${wrong.join(", ") || "none"}`);
   process.exit(ok / Math.max(1, results.length) >= 0.8 && !wrong.length ? 0 : 1);
 })().catch((e) => {

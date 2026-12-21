@@ -17,6 +17,8 @@ All D2 steps are implemented and visible in the HUD (preview rows 11–17). Push
 | `91b8651` | device-setting check reads the filled answer | try e2e PASS 29/31 (2 × Gemini 503); full suite 1662 passed / 6 skipped; CI green |
 | `0389fb9`, `842fdb5` | review notes; unit "-" = dimensionless; text-written references read the tool output | unit tests; not yet in an acceptance run |
 
+| (this commit) | supervisor unblock: Research agent standing grant (owner decision 3a) with the HUD tag; 30/60 s busy backoff; smoke e2e per push; acceptance scoring 3b ("multi-engine chaining" metric). Security-auditor pass (RISK HIGH) fixed: boundary normalisation and new rules, all free-text entry points and resumes guarded, grant matched to the real tool request id and pinned to api.openalex.org, plan and mission steps proposed `derived_from` their inputs (taint), busy retry on provider codes only | unit + integration tests; full gates (see the report) |
+
 Acceptance (31 held-out live missions): run 1 22/31, run 2 24/31 (1 wrong-verified, since fixed),
 run 3 21/31 (0 wrong-verified; 21 Gemini 503s). **Target ≥ 80 % not met.** Details:
 [core-model-planning](verification/core-model-planning.md#directive-2-acceptance-held-out-live-missions-2026-12-21).
@@ -26,13 +28,12 @@ run 3 21/31 (0 wrong-verified; 21 Gemini 503s). **Target ≥ 80 % not met.** Det
 1. Directive #2 completion:
    - acceptance run 4 on a day when Gemini is not overloaded, after the 08:00 UTC quota reset
      (about 110 calls), with the same 31 missions; the dataset is kept outside the repository;
-   - step-count misses: the planner merges steps that the held-out missions expect to be
-     separate. Decide with the supervisor whether "≥ 3 steps" should stay a pass criterion when
-     the answer is correct and verified, or whether the prompt should ask for one step per stated
-     operation;
+   - scoring decided (owner 3b): a correct, verified answer passes with fewer steps; the
+     separate "multi-engine chaining" metric covers missions needing 3+ engines;
    - live restart durability check (paused run → restart with `keepdata` → Approve & continue);
      covered by unit tests only so far;
-   - red-team the safety boundary (security-auditor subagent or the owner).
+   - safety boundary: security-auditor pass done (findings fixed, regression tests added); a
+     second red-team round after the fixes is still open.
 2. Breadth items still missing from the Integrated Preview:
    - runtime: hybrid/cloud mode switching (only the local profile is real);
    - voice: an end-to-end spoken loop verified with real audio through the Core;
@@ -53,8 +54,9 @@ run 3 21/31 (0 wrong-verified; 21 Gemini 503s). **Target ≥ 80 % not met.** Det
 
 ## Owner decisions pending
 
-1. Whether the Research agent may run the R2 scholarly search without asking each time (today each
-   research step in a plan pauses for **Approve & continue**, because agents have autonomy L1).
+1. Decided (Directive #2 unblock): the Research agent runs `web.search_scholarly` (public,
+   read-only) under the owner's standing grant, audited and tagged in the plan card. Turn off with
+   `VECTOR_RESEARCH_AGENT_SEARCH_GRANT=false`.
 2. Mission-scoped approval grants (documented as a future option only; not implemented, because it
    raises agent autonomy).
 3. Whether to keep the Gemini free tier long term (key rotation: decided, keep the current key).

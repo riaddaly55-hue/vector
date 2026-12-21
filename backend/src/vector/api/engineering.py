@@ -17,6 +17,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from vector.api.data import Ctx
+from vector.api.safety_gate import guard
 from vector.engineering import ANALYZE, COMPARE, FEASIBILITY, VERIFY
 from vector.engineering import report as eng_report
 from vector.engineering.templates import TEMPLATES
@@ -157,6 +158,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
 
     @router.post("/analyses", status_code=201)
     async def create(c: Ctx, body: AnalyzeBody) -> dict[str, Any]:
+        guard(c, body.model_dump(mode="json"), "engineering.analyze")
         out = await run(c, ANALYZE, body.model_dump(mode="json", exclude_none=True))
         aid = (out["output"] or {}).get("analysis_id")
         out["analysis"] = eng_report.overview(row(c, aid).record) if aid else None

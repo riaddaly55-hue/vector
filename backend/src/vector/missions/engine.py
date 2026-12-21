@@ -15,7 +15,7 @@ import hashlib
 import json
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -49,7 +49,13 @@ class Execution:
 
 class ToolPort(Protocol):
     async def submit(
-        self, tool_id: str, arguments: dict[str, Any], *, actor: str, origin: dict[str, str]
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        actor: str,
+        origin: dict[str, str],
+        derived_from: Sequence[str] = (),
     ) -> Execution: ...
 
     async def execute_approved(self, execution_id: str) -> Execution: ...
@@ -391,6 +397,16 @@ class MissionEngine:
                     args,
                     actor=actor_of(step.owner),
                     origin={"mission_id": mission.id, "mission_step": step.id},
+                    # the executions this step's arguments come from: the tool service marks
+                    # it tainted, so Guardian's tainted_action rule applies (security audit)
+                    derived_from=[
+                        e
+                        for e in (
+                            mission.step(refs.split_ref(r)[0]).execution_id
+                            for r in refs.refs_in(step.arguments)
+                        )
+                        if e
+                    ],
                 )
             except MissionError as exc:
                 self._finish(step, "refused", error=exc.to_dict())

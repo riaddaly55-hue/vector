@@ -35,6 +35,7 @@ class EngineResult:
     output: dict[str, Any] = field(default_factory=dict)
     execution_id: str | None = None
     error: dict[str, Any] = field(default_factory=dict)
+    rule: str | None = None  # the Guardian rule that decided it (e.g. "standing_grant")
 
 
 class EnginePort(Protocol):
