@@ -84,7 +84,7 @@ polymer/rheology/adhesion materials → experiments → long projects → deep r
 | 0 | Forge foundation (worker, artifacts, tool pattern, setup) | done (14ff00b, 5cd0425, d7c7dea); try.sh / devcontainer sync the forge extra |
 | 7 | Materials database | done; reviewed, fixes applied: tool forge.materials (R0), API, chat recogniser, Preview panel (d7c7dea) |
 | 1 | Parametric CAD + assemblies | done; reviewed, blockers fixed: tools forge.cad_part/cad_assembly (R0), save_artifact (R1), 3D viewer with joint sliders in chat and Preview, verified live in try mode (d7c7dea); STEP import tool still to expose |
-| 2 | 3D FEA | planned |
+| 2 | 3D FEA | done; tool forge.fea (R0), chat recogniser + planner, REST, HUD stress viewer; cantilever, plate-with-hole Kt, modal, Lamé and NAFEMS LE1 (−0.05 %) verified (docs/verification/d4-fea.md); reviews pending |
 | 3 | Structural optimization | planned |
 | 5 | Human body model (general) | planned |
 | 6 | Multibody motion | planned |

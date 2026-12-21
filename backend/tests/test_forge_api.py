@@ -166,6 +166,12 @@ def test_core_recognises_generic_fea_benchmarks_only() -> None:
     assert ar_modal and ar_modal.arguments["analysis"] == "modal"
     ar = read_intent("حلل الإجهاد في عارضة كابولية")
     assert ar and ar.tool_id == "forge.fea" and ar.arguments["template"] == "cantilever"
+    le1 = read_intent("Run the NAFEMS LE1 benchmark")
+    assert le1 and le1.arguments == {"analysis": "static", "template": "nafems_le1"}
+    ar_le1 = read_intent("شغّل اختبار الغشاء الإهليلجي")
+    assert ar_le1 and ar_le1.arguments["template"] == "nafems_le1"
+    assert read_intent("NAFEMS LE1 in aluminium") is None  # the benchmark material is fixed
+    assert read_intent("the sale 1 week ago") is None
     # own numbers or a named material: the planner fills the parameters instead
     assert read_intent("stress in a 300 mm cantilever with a 2 kN tip load") is None
     assert read_intent("FEA of an aluminium cantilever") is None

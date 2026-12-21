@@ -38,7 +38,7 @@ from vector.tools.workspace import Workspace
 CAPABILITY = "forge.compute"
 # A changed definition needs a new version: the registry refuses a stored id/version whose
 # definition differs (an owner's existing data would stop the server from starting).
-_VERSIONS = {"forge.cad_part": "0.2.0", "forge.cad_assembly": "0.2.0"}
+_VERSIONS = {"forge.cad_part": "0.2.0", "forge.cad_assembly": "0.2.0", "forge.fea": "0.2.0"}
 
 MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
     "forge.materials",
@@ -109,7 +109,7 @@ class FeaArgs(Args):
     """A 3D FEA request; the fields are those of ``vector.forge.fea_spec.FeaSpec``."""
 
     analysis: Literal["static", "modal"] = "static"
-    template: Literal["cantilever", "plate_with_hole"] | None = None
+    template: Literal["cantilever", "plate_with_hole", "nafems_le1"] | None = None
     params: dict[str, float] = Field(default_factory=dict, max_length=12)
     part: dict[str, Any] | None = None
     material: str | None = Field(default=None, max_length=48)

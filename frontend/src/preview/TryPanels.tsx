@@ -877,6 +877,7 @@ export function ForgeFeaTry({ onOpen }: TryProps) {
         <Button id="pv-fea-cantilever" busy={r.busy} onClick={() => void go("cantilever", "static")} label={t("pv.t.fea_cantilever")} />
         <Button id="pv-fea-plate" busy={r.busy} onClick={() => void go("plate_with_hole", "static")} label={t("pv.t.fea_plate")} />
         <Button id="pv-fea-modal" busy={r.busy} onClick={() => void go("cantilever", "modal")} label={t("pv.t.fea_modal")} />
+        <Button id="pv-fea-le1" busy={r.busy} onClick={() => void go("nafems_le1", "static")} label={t("pv.t.fea_le1")} />
       </div>
       {job && (
         <Suspense fallback={<p className="vx-ms-dim">{t("pv.running")}</p>}>

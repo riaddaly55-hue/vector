@@ -291,12 +291,28 @@ _FEA_MATERIAL_WORD = re.compile(
     r"stainless|cast\s+iron|concrete|plastic|polymer|composite)\b|ألمنيوم|تيتانيوم|نحاس",
     re.I,
 )
+# the NAFEMS LE1 benchmark has a fixed geometry, load and material, so its name ("LE1" has a
+# digit) is enough on its own
+_FEA_LE1 = re.compile(
+    r"\bnafems\b|\ble-?1\b|\belliptic(?:al)?\s+membrane\b|(?:ال)?غشاء\s+(?:ال)?(?:إ|ا)هليلجي|نافمز",
+    re.I,
+)
 _FEA_CANTILEVER = re.compile(r"\bcantilever(?:ed)?\b|كابولي|ناتئ", re.I)
 
 
 def _fea(text: str) -> EngineIntent | None:
     """ "FEA of a steel cantilever" → forge.fea cantilever static; "natural frequencies of a
     cantilever" → modal; "stress concentration of a plate with a hole" → plate_with_hole."""
+    if _FEA_LE1.search(text) and not _FEA_MATERIAL_WORD.search(text):
+        return EngineIntent(
+            "forge.fea",
+            {"analysis": "static", "template": "nafems_le1"},
+            "FEA (gmsh + CalculiX)",
+            {
+                "en": "Running the NAFEMS LE1 elliptic membrane benchmark (3D FEA)",
+                "ar": "تشغيل اختبار NAFEMS LE1 للغشاء الإهليلجي (عناصر محدودة ثلاثية الأبعاد)",
+            },
+        )
     if not _FEA_ASK.search(text):
         return None
     # a request with its own dimensions, loads or material goes to the planner, which fills

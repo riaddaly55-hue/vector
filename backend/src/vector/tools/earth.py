@@ -436,6 +436,10 @@ async def _energy(a: EnergyArgs, ctx: ToolContext) -> EarthOut:
 # ---- definitions --------------------------------------------------------------------------
 
 
+# 0.2.0: earth.earthquakes gained the Gutenberg-Richter fit (description and output)
+_NET_VERSIONS = {"earth.earthquakes": "0.2.0"}
+
+
 def _net_tool(
     tool_id: str, name: str, desc: str, model: type[Args], handler: Any, host: str | None
 ) -> Tool:
@@ -457,6 +461,8 @@ def _net_tool(
             "times; a failed refresh serves a stale copy and says so. See docs/earth-twin.md.",
             timeout_s=180,
             limits=Limits(max_output_bytes=1_000_000),
+            # a changed definition needs a new version (stored definitions are keyed by it)
+            version=_NET_VERSIONS.get(tool_id, "0.1.0"),
         ),
         model,
         EarthOut,

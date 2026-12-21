@@ -79,6 +79,24 @@ def _template(spec: FeaSpec) -> Model:
             reference={"template": "cantilever", **p.model_dump()},
             name="cantilever",
         )
+    if spec.template == "nafems_le1":
+        # NAFEMS LE1 elliptic membrane (NAFEMS R0015, 1990): a quarter of the membrane between
+        # x²/2000² + y²/1000² = 1 and x²/3250² + y²/2750² = 1 (mm), 10 MPa outward pressure on
+        # the outer edge, symmetry on x = 0 and y = 0. Plane stress is modelled as half the
+        # 100 mm thickness with a mid-plane symmetry face, which is exact for in-plane loading.
+        t = 50.0
+        outer = cq.Workplane().ellipse(3250.0, 2750.0).extrude(t)
+        inner = cq.Workplane().ellipse(2000.0, 1000.0).extrude(t)
+        quadrant = cq.Workplane().box(3300.0, 2800.0, t, centered=False)
+        return Model(
+            shape=outer.cut(inner).intersect(quadrant).val(),
+            supports=[("<Y", "y"), ("<X", "x"), ("<Z", "z")],
+            loads=[PressureLoad(faces="not %PLANE then >X", value=-10.0)],
+            refine=[("not %PLANE then <X", 25.0)],
+            mesh_size=spec.mesh_size_mm or 100.0,
+            reference={"template": "nafems_le1"},
+            name="nafems_le1",
+        )
     p2 = PlateHoleParams.model_validate(spec.params)
     shape = (
         cq.Workplane()
@@ -125,6 +143,18 @@ def _material(spec: FeaSpec) -> dict[str, Any]:
     from vector.forge import materials
 
     mid = spec.material or (spec.part.material if spec.part else None)
+    explicit = mid is not None or spec.youngs_modulus_mpa is not None
+    if spec.template == "nafems_le1" and not explicit:
+        # the benchmark's own material, so its published target applies
+        return {
+            "id": None,
+            "name": "NAFEMS LE1 benchmark material (E 210 GPa, ν 0.3)",
+            "youngs_modulus_mpa": 210_000.0,
+            "poisson": 0.3,
+            "density_kg_m3": 7800.0,
+            "yield_strength_mpa": None,
+            "source": "NAFEMS R0015 (1990), test LE1",
+        }
     if spec.template is not None and mid is None and spec.youngs_modulus_mpa is None:
         mid = "steel-1018"
     m = materials.get(mid) if mid else None
@@ -191,6 +221,9 @@ def _match_surfaces(gmsh: Any, faces: list[Any]) -> list[int]:
     return tags
 
 
+_ANALYTIC = {"Plane", "Cylinder", "Cone", "Sphere", "Torus"}
+
+
 def _mesh(model: Model, size: float, scale: float, job_dir: str) -> Mesh:
     import gmsh
     import numpy as np
@@ -209,6 +242,12 @@ def _mesh(model: Model, size: float, scale: float, job_dir: str) -> Mesh:
         gmsh.model.occ.synchronize()
         if len(gmsh.model.getEntities(3)) != 1:
             raise OperationError("invalid_spec", "FEA needs exactly one solid body")
+        # gmsh's Delaunay surface mesher scrambles some parametric surfaces (e.g. OCC surfaces
+        # of linear extrusion of an ellipse: triangles span the whole face); MeshAdapt meshes
+        # them correctly, so use it on every surface that is not a standard analytic type
+        for _, stag in gmsh.model.getEntities(2):
+            if gmsh.model.getType(2, stag) not in _ANALYTIC:
+                gmsh.model.mesh.setAlgorithm(2, stag, 1)
         tags = {sel: _match_surfaces(gmsh, fs) for sel, fs in groups.items()}
         gmsh.option.setNumber("Mesh.MeshSizeMax", size)
         gmsh.option.setNumber("Mesh.MeshSizeMin", size / 50.0)
@@ -492,8 +531,13 @@ def _solve(
                 s[index[n]] = v
         vm = _von_mises(s)
         umag = np.linalg.norm(u, axis=1)
-        sup_nodes = np.unique(
-            np.concatenate([mesh.groups[sel].reshape(-1) for sel, _ in model.supports])
+        # only faces held in every direction (clamps) make singular stresses; a symmetry or
+        # roller face held in one direction does not, so it is not excluded
+        clamps = [sel for sel, dofs in model.supports if set("xyz") <= set(dofs)]
+        sup_nodes = (
+            np.unique(np.concatenate([mesh.groups[sel].reshape(-1) for sel in clamps]))
+            if clamps
+            else np.zeros(0, dtype=int)
         )
         sup_xyz = mesh.xyz[index[sup_nodes]]
         near = np.zeros(len(mesh.ids), dtype=bool)
@@ -597,6 +641,23 @@ def _reference(model: Model, mat: dict[str, Any], res: dict[str, Any], spec: Fea
         }
     if spec.analysis == "modal":
         return None
+    if ref["template"] == "nafems_le1":
+        mesh = res["_mesh"]
+        tol = 1e-3
+        at_d = np.where((np.abs(mesh.xyz[:, 0] - 2000.0) < tol) & (np.abs(mesh.xyz[:, 1]) < tol))[0]
+        got = float(res["s"][at_d, 1].mean()) if len(at_d) else float("nan")
+        target = 92.7
+        return {
+            "quantity": "σyy at point D (x 2000, y 0 mm), MPa",
+            "formula": "NAFEMS LE1 target value 92.7 MPa (NAFEMS R0015, 1990)",
+            "expected": target,
+            "basis": "NAFEMS reference value",
+            "computed": got,
+            "difference_pct": 100 * (got - target) / target,
+            "tolerance_pct": 3.0,
+            "note": f"mean of the {len(at_d)} nodes through the thickness at D; NAFEMS judges "
+            "results within 2-3 % of the target as good for coarse meshes",
+        }
     w, d, sigma = ref["width"], ref["hole_diameter"], ref["stress_mpa"]
     net = sigma * w / (w - d)
     kt = 2.0 + (1.0 - d / w) ** 3
@@ -761,8 +822,9 @@ def op_solve(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     if reference is not None:
         ok = abs(reference["difference_pct"]) <= reference["tolerance_pct"]
         detail = (
-            f"{reference['quantity']}: computed {reference['computed']:.6g}, closed form "
-            f"{reference['expected']:.6g} ({reference['difference_pct']:+.2f} %, tolerance "
+            f"{reference['quantity']}: computed {reference['computed']:.6g}, "
+            f"{reference.get('basis', 'closed form')} {reference['expected']:.6g} "
+            f"({reference['difference_pct']:+.2f} %, tolerance "
             f"{reference['tolerance_pct']:g} %)"
         )
         if "stress_difference_pct" in reference:

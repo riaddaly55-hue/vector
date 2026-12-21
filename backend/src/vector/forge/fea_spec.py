@@ -104,7 +104,7 @@ class PlateHoleParams(_M):
 class FeaSpec(_M):
     analysis: Literal["static", "modal"] = "static"
     part: PartSpec | None = None
-    template: Literal["cantilever", "plate_with_hole"] | None = None
+    template: Literal["cantilever", "plate_with_hole", "nafems_le1"] | None = None
     params: dict[str, float] = Field(default_factory=dict)
     material: str | None = Field(default=None, max_length=48)
     youngs_modulus_mpa: Annotated[float, Field(gt=0, le=2e6)] | None = None
@@ -125,6 +125,11 @@ class FeaSpec(_M):
             CantileverParams.model_validate(self.params)
         elif self.template == "plate_with_hole":
             PlateHoleParams.model_validate(self.params)
+        elif self.template == "nafems_le1":
+            if self.params:
+                raise ValueError("the NAFEMS LE1 benchmark has fixed dimensions (no params)")
+            if self.analysis != "static":
+                raise ValueError("the NAFEMS LE1 benchmark is a static analysis")
         elif self.params:
             raise ValueError("'params' only applies to a template")
         if self.part is not None:

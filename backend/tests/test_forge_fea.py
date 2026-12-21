@@ -96,6 +96,19 @@ def test_plate_with_hole_stress_concentration(runner: ForgeRunner) -> None:
 
 
 @fea
+def test_nafems_le1_elliptic_membrane(runner: ForgeRunner) -> None:
+    """NAFEMS LE1 (R0015, 1990): σyy at point D (2000, 0) must reach the 92.7 MPa target.
+    The elliptic faces also exercise the MeshAdapt surface path (Delaunay scrambles them)."""
+    res = solve(runner, {"template": "nafems_le1"})
+    assert res["verified"], [c for c in res["checks"] if c["status"] != "passed"]
+    ref = res["reference"]
+    assert ref["expected"] == 92.7 and ref["basis"] == "NAFEMS reference value"
+    assert abs(ref["difference_pct"]) < 3
+    assert check(res, "mesh_volume")["status"] == "passed"
+    assert res["material"]["youngs_modulus_mpa"] == 210_000
+
+
+@fea
 def test_cantilever_first_bending_frequency(runner: ForgeRunner) -> None:
     res = solve(runner, {"template": "cantilever", "analysis": "modal", "modes": 4})
     assert res["verified"], [c for c in res["checks"] if c["status"] != "passed"]
@@ -177,6 +190,10 @@ def test_fea_spec_validation() -> None:
         FeaSpec.model_validate({"template": "cantilever", "params": {"length": -1}})
     with pytest.raises(ValidationError):
         FeaSpec.model_validate({"template": "plate_with_hole", "params": {"hole_diameter": 90}})
+    with pytest.raises(ValidationError):  # the benchmark geometry is fixed
+        FeaSpec.model_validate({"template": "nafems_le1", "params": {"length": 10}})
+    with pytest.raises(ValidationError):  # LE1 is a static benchmark
+        FeaSpec.model_validate({"template": "nafems_le1", "analysis": "modal"})
     with pytest.raises(ValidationError):  # selectors are data, not code
         FeaSpec.model_validate(
             {
