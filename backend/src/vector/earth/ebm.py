@@ -127,7 +127,8 @@ def run(
             "name": "effective temperature (closed form)",
             "value": round(te, 3),
             "reference": "T_e = (S(1-α)/(4σ))^(1/4); ≈ 254.6 K for S = 1361 W/m², α = 0.3",
-            "passed": True,
+            "passed": None,
+            "note": "closed-form value, reported for information (not a test)",
         },
         {
             "name": "numerical run reaches the closed-form equilibrium",

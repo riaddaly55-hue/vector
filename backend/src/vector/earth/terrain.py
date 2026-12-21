@@ -24,7 +24,7 @@ MAX_LAT = math.degrees(math.atan(math.sinh(math.pi)))  # 85.0511287798...
 BASE_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium"
 GLOBE_MAX_ZOOM = 3
 POINT_MAX_ZOOM = 12
-BATHY_MAX_ZOOM = 10  # ocean pixels read 0 or wrong values from zoom 11 (observed)
+BATHY_MAX_ZOOM = 10  # deep-ocean pixels read 0 m from zoom 11 (observed: Mariana Trench)
 
 # Published reference values (independent of this dataset) used by ``checks``.
 REFERENCES: dict[str, dict[str, Any]] = {

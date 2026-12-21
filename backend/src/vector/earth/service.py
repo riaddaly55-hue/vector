@@ -135,12 +135,10 @@ class EarthService:
                     {"url": url, "from": "network", "fetched_at": meta["fetched_at"]}
                 )
                 return f.body
-            except Exception as exc:
-                if entry is None:
-                    raise
+            except Exception as exc:  # any fetch failure: fall back to the cache, or say so
                 failure = f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"
         if entry is None:
-            raise EarthError("unavailable", f"{failure}; nothing cached for {url}")
+            raise EarthError("unavailable", f"{failure[:300]}; nothing cached for {url}")
         trace.warnings.append(
             f"refresh failed ({failure[:200]}); serving the cached copy from "
             f"{entry.meta.get('fetched_at')}"
@@ -232,7 +230,7 @@ class EarthService:
             "note": "the value of the tile pixel containing each point (no interpolation); a "
             "summit or a pit is smoothed over the pixel size. Land points use the requested "
             f"zoom; points below sea level use zoom {terrain.BATHY_MAX_ZOOM} at most (observed "
-            "2026-12-21: ocean pixels read 0 or wrong values from zoom 11)",
+            "2026-12-21: deep-ocean pixels such as the Mariana Trench read 0 m from zoom 11)",
             "provenance": trace.provenance(),
         }
 
