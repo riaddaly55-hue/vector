@@ -5,6 +5,22 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-21, SUPERVISOR DIRECTIVE #4 — engineering capabilities)
+
+Plan and status: [`directive-4.md`](directive-4.md). Pushed through `1cebf24`.
+
+- Caps 1 (CAD) + 7 (materials): built, in the HUD and chat, reviewed (reviewer pass with fixes,
+  auditor LOW-MEDIUM), fixes pushed in `b13b799`. Report still to write.
+- Cap 2 (FEA, gmsh + CalculiX): backend engine and `forge.fea` tool (R0) pushed in `b13b799`
+  (cantilever 0.78 % vs Timoshenko, plate Kt 0.79 % vs Heywood, modal 0.26 % vs Euler–Bernoulli,
+  Lamé tube 0.3 %). Next: catalog entry, planner/recogniser, `/api/v1/forge/fea`, HUD stress
+  viewer + Preview panel, verification doc, live try check, reviews, report.
+- Earth twin: E1 globe, E4 station-trend hindcast, E5 Core tools merged in `5754ea9`; review
+  and audit fixes in `1cebf24`. Open items listed in [`earth-twin.md`](earth-twin.md#next).
+- Order after FEA: 3 optimization → 5 body → 6 multibody → 10 control → 8 electronics →
+  11 thermal → 12 safety → 9 sensors → 13 HUD sim → 4 manufacturing → 14 polymer →
+  17 experiments → 15 long projects → 16 deep research → robot-arm integration test.
+
 ## Last session (2026-12-21, SUPERVISOR DIRECTIVE #2 — missions with memory, agents and a visible plan)
 
 All D2 steps are implemented and visible in the HUD (preview rows 11–17). Pushed through
