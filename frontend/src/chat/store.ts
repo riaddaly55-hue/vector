@@ -464,8 +464,8 @@ export class ChatStore {
     const p = this.state.projects.find((x) => x.id === projectId);
     if (!p || p.version === undefined) return;
     const metadata: Record<string, unknown> = { ...(p.metadata ?? {}) };
-    if (on) metadata.privacy = "confidential";
-    else delete metadata.privacy;
+    // removing the mark is explicit: the server keeps a privacy that a write leaves out
+    metadata.privacy = on ? "confidential" : "personal";
     const updated = await api.patch<Project>(`/projects/${projectId}`, { expected_version: p.version, metadata });
     this.set({ projects: this.state.projects.map((x) => (x.id === projectId ? updated : x)) });
   }

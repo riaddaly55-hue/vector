@@ -74,7 +74,29 @@ The manifest's `sources.memory` lists every included and withheld memory with it
   produced them from provenance (for example `from mission m_…`), never from model text. The system prompt states that there are no tools or internet, that the
   model cannot change memory, and that proposed actions are never executed.
 - History privacy = strictest stored judgement of the included turns; it can raise the task's
-  privacy (`privacy_raised_by_context`).
+  privacy (`privacy_raised_by_context`). When no model allowed at that raised level is available
+  (for example one confidential turn earlier in a try-mode conversation, which has no local
+  model), the stricter turns are **withheld** instead: they stay out of the prompt (listed in the
+  manifest as `withheld: … it never leaves this device`) and the new message is routed at its own
+  level, so one confidential turn no longer blocks the rest of the conversation. The floor is
+  never lowered: the message's own privacy and its project's privacy always apply.
+- **Private / local only.** A message sent with `privacy: "confidential"` (the composer's
+  *Private / local only* box) or in a project whose `metadata.privacy` is `confidential` (the
+  sidebar's *local only* toggle) is never sent to a hosted model; with no local model the reply
+  is a notice with cause `local_only` and nothing leaves the device. The project's level is
+  applied right after understanding, before any engine, tool planner or mission sees the
+  request; a confidential request never takes the mission path (hosted planner, web research).
+  Removing a project's mark is explicit (`privacy: "personal"`; a metadata write that leaves
+  `privacy` out keeps it), asks the owner to confirm in the HUD, and is audited
+  (`project.privacy`).
+- **An answer keeps the level it was produced at.** When a request's route was raised (for
+  example by a confidential turn in its context), the task records `route_privacy`; its stored
+  answer and anything remembered from it keep that level, so withholding later drops the answer
+  together with the turn it may restate. An answer of unknown origin counts as confidential.
+- **Where a reply was processed.** `task.route` and the stored reply carry `leaves_device` and
+  `cost_status`; the HUD labels every model reply (for example *Gemini free tier · leaves this
+  device*, or *On this device*). In the try profile the owner authorized ordinary conversation
+  (`personal`) for the named Gemini free-tier models (`router_personal_providers`).
 
 The full manifest is stored on the task and sent as `task.context`.
 

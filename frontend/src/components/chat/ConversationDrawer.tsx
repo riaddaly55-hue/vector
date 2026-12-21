@@ -253,7 +253,10 @@ function ProjectLocalOnly({ projectId }: { projectId: string | null }) {
         data-testid="project-local-only"
         onChange={(e) => {
           setError(null);
-          store.setProjectLocalOnly(project.id, e.target.checked).catch((err: unknown) => setError(String(err)));
+          const next = e.target.checked;
+          // lifting the mark lets this project's earlier conversation reach the hosted model
+          if (!next && !window.confirm(t("chat.project_local_only_off").replace("{name}", project.name))) return;
+          store.setProjectLocalOnly(project.id, next).catch((err: unknown) => setError(String(err)));
         }}
       />
       <span>{t("chat.project_local_only").replace("{name}", project.name)}</span>

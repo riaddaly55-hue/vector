@@ -97,6 +97,10 @@ class ContextBundle:
     input_tokens: int
 
 
+def _strictest(*levels: str) -> str:
+    return max(levels, key=lambda p: PRIVACY_ORDER.get(p, 1))
+
+
 class ContextManager:
     def __init__(
         self, store: Store, *, history_limit: int = 40, memory: MemoryService | None = None
@@ -127,7 +131,11 @@ class ContextManager:
         g.history = kept
         g.previous_results = sum(1 for m in kept if m.role == "assistant")
         g.context_privacy = max(
-            ["public", g.project_privacy, *(g.history_privacy[m.id] for m in kept)],
+            [
+                "personal" if g.visual else "public",  # a camera observation stays personal
+                g.project_privacy,
+                *(g.history_privacy[m.id] for m in kept),
+            ],
             key=lambda p: PRIVACY_ORDER.get(p, 1),
         )
 
@@ -147,10 +155,20 @@ class ContextManager:
                 if m.seq < objective.seq
             ]
             # Privacy of earlier requests, as classified when they were received.
+            tasks = uow.tasks.list(conversation_id=conv_id, limit=1000, offset=0)
             judged = {
                 t.user_message_id: str(t.understanding.get("privacy", "personal"))
-                for t in uow.tasks.list(conversation_id=conv_id, limit=1000, offset=0)
+                for t in tasks
                 if t.user_message_id
+            }
+            # an answer keeps the level it was produced at: the request's own level, raised
+            # when its route was raised (e.g. by a confidential turn earlier in the context)
+            answered = {
+                t.id: _strictest(
+                    str(t.understanding.get("privacy", "personal")),
+                    str(t.understanding.get("route_privacy", "public")),
+                )
+                for t in tasks
             }
         g = Gathered(
             conversation_id=conv_id,
@@ -164,7 +182,9 @@ class ContextManager:
         if project is not None:
             g.project_privacy = str(project.metadata.get("privacy", "personal"))
             levels.append(g.project_privacy)
-        turn = "personal"
+        # an answer at the start of the window whose request is outside it, with no task to
+        # say how it was produced, is treated as the strictest level (withheld unless allowed)
+        turn = "confidential"
         for m in earlier:
             status = m.metadata.get("status")
             if m.role == "user":
@@ -176,7 +196,11 @@ class ContextManager:
             elif m.role == "assistant" and status in (None, "completed"):
                 g.history.append(m)
                 g.previous_results += 1
-                g.history_privacy[m.id] = turn
+                task_id = m.metadata.get("task_id")
+                # a task no longer listed (very long conversation): strictest, never guessed
+                level = answered.get(str(task_id), "confidential") if task_id else turn
+                g.history_privacy[m.id] = level
+                levels.append(level)
             else:
                 reason = (
                     f"assistant answer marked {status}"

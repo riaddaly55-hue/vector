@@ -911,3 +911,27 @@ def test_a_confidential_turn_still_reaches_a_local_model(tmp_path: Path) -> None
     rig.send("hello Victor", "req-lo-007", conversation_id=first.conversation_id)
     assert "launch is in May" in repr(local.calls[-1])
     rig.db.close()
+
+
+def test_an_answer_keeps_the_level_it_was_produced_at(tmp_path: Path) -> None:
+    """Security audit: an answer produced while the route was raised to confidential (by an
+    earlier confidential turn) was labelled with its own request's level (personal), so if the
+    local model later went away it could be sent to a hosted model with the secret restated.
+    It now keeps the route's level; an answer of unknown origin counts as confidential."""
+    local = Scripted("local")
+    rig = make_rig(tmp_path / "k.db", [local], [local_model(general=2)])
+    first = rig.send("This is confidential: our launch is in May", "req-lv-001")
+    second = rig.send("hello Victor", "req-lv-002", conversation_id=first.conversation_id)
+    third = rig.send("and again", "req-lv-003", conversation_id=first.conversation_id)
+    assert third.state is TaskState.COMPLETED
+    msgs = rig.core.conversations.list_messages(first.conversation_id)
+    objective = msgs[-2]  # the third request
+    g = rig.core.context.gather(objective, None)
+    answer2 = next(m for m in msgs if m.id == second.result_message_id)
+    hello = next(m for m in msgs if m.role == "user" and m.content == "hello Victor")
+    assert g.history_privacy[hello.id] == "personal"
+    assert g.history_privacy[answer2.id] == "confidential"
+    rig.core.context.withhold_history(g, "personal")
+    assert [m.content for m in g.history] == ["hello Victor"]
+    assert g.context_privacy == "personal"
+    rig.db.close()

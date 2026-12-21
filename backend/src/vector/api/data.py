@@ -115,7 +115,21 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
 
     @router.patch("/projects/{project_id}")
     def update_project(project_id: str, body: ProjectUpdate, c: Ctx) -> dict[str, Any]:
-        return dict(c.conversations.update_project(project_id, body).model_dump(mode="json"))
+        before = str(c.conversations.get_project(project_id).metadata.get("privacy", "personal"))
+        if body.metadata is not None and "privacy" not in body.metadata:
+            # a metadata write that does not name the privacy keeps it: a local-only mark is
+            # removed only explicitly ("privacy": "personal"), never by omission
+            body = body.model_copy(update={"metadata": {**body.metadata, "privacy": before}})
+        project = c.conversations.update_project(project_id, body)
+        after = str(project.metadata.get("privacy", "personal"))
+        if after != before:
+            c.guardian.audit.append(
+                "user:owner",
+                "project.privacy",
+                "ok",
+                {"id": project_id, "from": before, "to": after},
+            )
+        return dict(project.model_dump(mode="json"))
 
     @router.delete("/projects/{project_id}", status_code=204)
     def delete_project(project_id: str, c: Ctx) -> None:

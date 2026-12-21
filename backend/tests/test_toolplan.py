@@ -1363,3 +1363,65 @@ def test_busy_matches_provider_conditions_not_words_that_contain_rate() -> None:
     assert _busy("no eligible model; 6 rejected: provider_unavailable (2)")
     assert not _busy("RoutingError: could not generate a separate moderate reply")
     assert not _busy("PermissionDenied: rate limit of approvals")
+
+
+def test_a_local_only_project_raises_the_planner_route(ctx: AppContext) -> None:
+    """Security audit: the tool planner ran before the project's privacy was applied, so a
+    request in a project marked private / local only was planned by a hosted model at
+    "personal". The project's level now applies before any planner sees the request."""
+    from vector.persistence.models import ProjectCreate
+
+    chat = {"schema_id": TP.SCHEMA_ID, "needs_tools": False, "steps": []}
+    router = Router([chat])
+    ctx.core.toolplanner = ToolPlanner(router, ctx.core.engines)
+    project = ctx.core.conversations.create_project(
+        ProjectCreate(name="Private", metadata={"privacy": "confidential"})
+    )
+    sink = Sink()
+    asyncio.run(
+        ctx.core.handle(
+            ChatCommand(
+                request_id="toolplan-lo-1",
+                content="Please find both roots of x squared minus nine equals zero and verify them",
+                project_id=project.id,
+            ),
+            sink,
+        )
+    )
+    assert router.requests and all(r[0].privacy == "confidential" for r in router.requests)
+    (understood,) = sink.of("task.understanding")
+    assert understood["understanding"]["privacy"] == "confidential"
+
+
+def test_a_local_only_request_never_starts_a_hosted_mission(ctx: AppContext) -> None:
+    """Security audit: "mission: ..." went to the mission planner (hosted, web research) even
+    when marked local only. A confidential request never takes the mission path."""
+    from vector.core.missions import MissionLaunch
+
+    launched: list[str] = []
+
+    class Missions:
+        async def launch(self, objective: str, *, conversation_id: str) -> MissionLaunch:
+            launched.append(objective)
+            return MissionLaunch("refused", error={"message": "test"})
+
+    ctx.core.missions = Missions()  # type: ignore[assignment]
+    sink = Sink()
+    asyncio.run(
+        ctx.core.handle(
+            ChatCommand(
+                request_id="mission-lo-1",
+                content="mission: survey our unreleased product notes",
+                privacy="confidential",
+            ),
+            sink,
+        )
+    )
+    assert launched == []
+    asyncio.run(
+        ctx.core.handle(
+            ChatCommand(request_id="mission-lo-2", content="mission: survey perovskite papers"),
+            sink,
+        )
+    )
+    assert launched == ["survey perovskite papers"]

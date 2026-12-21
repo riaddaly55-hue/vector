@@ -402,6 +402,9 @@ class CoreEngine:
                 privacy=cmd.privacy,
                 output_format=cmd.output_format,
             )
+            # a project marked private / local only raises every request in it before any
+            # engine, planner or model sees it (missions, tool planner, engines, chat alike)
+            u = self._project_floor(h, u)
             self._save(h, understanding=u.model_dump(mode="json"))
             await self._send(
                 h, {"type": "task.understanding", "understanding": u.model_dump(mode="json")}
@@ -423,7 +426,9 @@ class CoreEngine:
                 pintent = PERCEPTION.read_intent(cmd.content, has_observation=seen is not None)
                 if pintent is not None and pintent.kind != "scene_question":
                     return await self._perceive(h, u, pintent, seen, started)
-            if self.missions is not None:
+            # a mission is planned by a hosted model and its research steps search the web:
+            # a confidential (local-only) request never takes that path
+            if self.missions is not None and u.privacy != "confidential":
                 objective = MISSIONS.read_intent(cmd.content)
                 if objective is not None:
                     return await self._mission(h, u, objective, started)
@@ -483,6 +488,10 @@ class CoreEngine:
             self._visual_context(h, g)
             privacy = self._history_privacy(cmd, u, g)
             privacy = self._memory_privacy(h, cmd, u, g, privacy)
+            # the level this request's answer is produced at: its stored answer, and anything
+            # remembered from it, keep that level (a confidential context stays confidential)
+            if privacy != u.privacy:
+                self._save(h, understanding={**h.record.understanding, "route_privacy": privacy})
             raised = PRIVACY_ORDER[privacy] > PRIVACY_ORDER[u.privacy]
             if cmd.mode != "chat":
                 prepared = self.reasoning.prepare(
@@ -580,6 +589,27 @@ class CoreEngine:
 
     # ---- memory -----------------------------------------------------------------------
 
+    def _project_floor(self, h: _Handle, u: Understanding) -> Understanding:
+        """Raise the request to its project's privacy (never lower it)."""
+        with self.store.read() as uow:
+            conversation = uow.conversations.get(h.record.conversation_id)
+            project = (
+                uow.projects.get(conversation.project_id)
+                if conversation is not None and conversation.project_id
+                else None
+            )
+        if project is None:
+            return u
+        level = str(project.metadata.get("privacy", "personal"))
+        if level not in PRIVACY_ORDER or PRIVACY_ORDER[level] <= PRIVACY_ORDER[u.privacy]:
+            return u
+        return u.model_copy(
+            update={
+                "privacy": level,
+                "privacy_note": f"{u.privacy_note}; raised to {level} by its project".lstrip("; "),
+            }
+        )
+
     def _history_privacy(self, cmd: ChatCommand, u: Understanding, g: Gathered) -> Privacy:
         """The route privacy from the request and its conversation. An earlier turn more
         private than this request (e.g. one marked confidential) raises the route only if
@@ -659,7 +689,10 @@ class CoreEngine:
                 plan = uow.plans.by_task(outcome.task_id)
             if record is None:
                 return
-            levels = [str(record.understanding.get("privacy", "personal"))]
+            levels = [
+                str(record.understanding.get("privacy", "personal")),
+                str(record.understanding.get("route_privacy", "public")),
+            ]
             if project is not None:
                 levels.append(str(project.metadata.get("privacy", "personal")))
             src = SourceRef(
@@ -1726,9 +1759,7 @@ class CoreEngine:
         appendix: str | None = None,
     ) -> TaskOutcome:
         cause = (
-            no_model_cause(rejected)
-            if rejected is not None
-            else self._decision_cause(decision_id)
+            no_model_cause(rejected) if rejected is not None else self._decision_cause(decision_id)
         )
         if cause == "local_only":
             en = (

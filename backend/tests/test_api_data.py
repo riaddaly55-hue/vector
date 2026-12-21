@@ -115,3 +115,34 @@ def test_preview_cannot_delete_or_backup(tmp_path: Path) -> None:
         assert {r.action for r in denied} == {"conversation.delete", "database.backup"}
     finally:
         pctx.close()
+
+
+def test_a_project_privacy_mark_is_kept_unless_removed_explicitly_and_changes_are_audited(
+    client: TestClient, ctx: AppContext, auth: dict[str, str]
+) -> None:
+    """Security audit: a metadata PATCH that left out "privacy" silently dropped a project's
+    local-only mark, and lowering it was not audited."""
+    p = client.post(
+        "/api/v1/projects",
+        headers=auth,
+        json={"name": "Private", "metadata": {"privacy": "confidential"}},
+    ).json()
+    r = client.patch(
+        f"/api/v1/projects/{p['id']}",
+        headers=auth,
+        json={"expected_version": p["version"], "metadata": {"color": "amber"}},
+    )
+    assert r.status_code == 200
+    assert r.json()["metadata"] == {"color": "amber", "privacy": "confidential"}
+    r = client.patch(
+        f"/api/v1/projects/{p['id']}",
+        headers=auth,
+        json={"expected_version": r.json()["version"], "metadata": {"privacy": "personal"}},
+    )
+    assert r.json()["metadata"]["privacy"] == "personal"
+    audited = [a for a in ctx.guardian.audit.recent(20) if a.action == "project.privacy"]
+    assert len(audited) == 1 and audited[0].payload == {
+        "id": p["id"],
+        "from": "confidential",
+        "to": "personal",
+    }
