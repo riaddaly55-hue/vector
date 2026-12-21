@@ -106,8 +106,9 @@ through the tool registry under Guardian (Phase 07).
   `medium` when on); llama.cpp's `chat_template_kwargs` and `seed` are not sent.
 - **Quota:** a 429 `RESOURCE_EXHAUSTED` with a per-minute quota violation is
   `rate_limited_minute`, retried after the server's `RetryInfo` delay. A per-day violation is
-  `quota_exhausted_daily`, not retried: the router marks Gemini down and falls back (for
-  planning, to the local model). Error bodies may be a one-element JSON list.
+  `quota_exhausted_daily`, not retried: the router cools down that model only, until the quota
+  resets at midnight Pacific time, and falls back to Gemini's other model (its own quota), then
+  to the local model. Error bodies may be a one-element JSON list.
 - **Models:** `/models` ids arrive as `models/<id>`; the prefix is removed. The catalog ships
   `gemini-3.5-flash-lite` (fastest in the connectivity check; planning default) and
   `gemini-3-flash-preview`, with the limits the models API reports (1,048,576 input,

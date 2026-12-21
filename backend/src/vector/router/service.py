@@ -256,10 +256,11 @@ class ModelRouter:
 
     # ---- execution --------------------------------------------------------------------
 
-    def _mark_failed(self, key: str, kind: ErrorKind) -> None:
-        """``key`` is a provider id, or ``provider/model`` for a failure of one model."""
+    def _mark_failed(self, key: str, kind: ErrorKind, label: str | None = None) -> None:
+        """``key`` is a provider id, or ``provider/model`` for a failure of one model;
+        ``label`` overrides the recorded kind (``quota_daily``: cooled down until the reset)."""
         with self._lock:
-            self._failures[key] = (self._clock(), kind.value)
+            self._failures[key] = (self._clock(), label or kind.value)
 
     def _save(self, record: RoutingDecisionRecord, **changes: Any) -> RoutingDecisionRecord:
         updated = record.model_copy(update=changes)
@@ -367,7 +368,11 @@ class ModelRouter:
         if exc.kind is ErrorKind.RATE_LIMITED:
             # rate limits are per model (Gemini's free tier gives each model its own per-minute
             # and per-day quota): cool down this model only, the provider's others stay usable
-            self._mark_failed(f"{sel.provider}/{sel.model}", exc.kind)
+            # a used-up daily quota stays cooled down until the quota resets
+            daily = getattr(exc, "code", None) == "quota_exhausted_daily"
+            self._mark_failed(
+                f"{sel.provider}/{sel.model}", exc.kind, "quota_daily" if daily else None
+            )
         elif exc.kind in PROVIDER_DOWN:
             self._mark_failed(sel.provider, exc.kind)
         run.exclude.add(candidate.key)

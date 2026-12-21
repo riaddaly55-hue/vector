@@ -60,7 +60,7 @@ def no_model_cause(
     codes = [_codes(r) for r in configured]
     if any(c and c <= BUDGET_CODES for c in codes):
         return "budget_exhausted"
-    if all("provider_unavailable" in c for c in codes):
+    if all(c & {"provider_unavailable", "daily_quota_used"} for c in codes):
         return "provider_unavailable"
     if all(c & {"context_exceeded"} for c in codes):
         return "context_exceeded"

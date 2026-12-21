@@ -2257,12 +2257,23 @@ class CoreEngine:
             # limit, timeout): say so instead of falling through to a chat route that would
             # report "no model configured", which is not true and sends the owner the wrong way
             named = f" ({busy.provider})" if busy.provider else ""
-            text = _msg(
-                u,
-                f"The planning model{named} is busy right now (rate limit or overload), so "
-                "nothing was run. Please try again in a minute.",
-                f"نموذج التخطيط{named} مشغول الآن (حدّ الطلبات أو ضغط)، لذلك لم يُنفَّذ شيء. "
-                "يرجى المحاولة مرة أخرى بعد دقيقة.",
+            daily = _daily_quota_only(busy.error)
+            text = (
+                _msg(
+                    u,
+                    "Today's free quota of every planning model is used up, so nothing was run. "
+                    "It resets at midnight Pacific time (08:00 UTC).",
+                    "نفدت الحصة المجانية لهذا اليوم لكل نماذج التخطيط، لذلك لم يُنفَّذ شيء. "
+                    "تتجدد الحصة عند منتصف الليل بتوقيت المحيط الهادئ (08:00 UTC).",
+                )
+                if daily
+                else _msg(
+                    u,
+                    f"The planning model{named} is busy right now (rate limit or overload), so "
+                    "nothing was run. Please try again in a minute.",
+                    f"نموذج التخطيط{named} مشغول الآن (حدّ الطلبات أو ضغط)، لذلك لم يُنفَّذ شيء. "
+                    "يرجى المحاولة مرة أخرى بعد دقيقة.",
+                )
             )
             return await self._notice(
                 h,
@@ -2270,7 +2281,7 @@ class CoreEngine:
                 "notice",
                 text,
                 {
-                    "code": "planner_busy",
+                    "code": "planner_quota_daily" if daily else "planner_busy",
                     "cause": "provider_unavailable",
                     "message": text,
                     "detail": (busy.error or "")[:200],
@@ -3190,6 +3201,12 @@ def _plan_card(summary: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _daily_quota_only(error: str | None) -> bool:
+    """Every planning model was refused for a used-up daily quota (nothing to wait for)."""
+    e = (error or "").lower()
+    return "daily_quota_used" in e and "provider_unavailable" not in e
+
+
 def _planner_busy(report: Any) -> Any:
     """The failed planning call when the planner was unavailable for a passing provider
     reason (not when no planner is configured, which keeps the ordinary fall-through)."""
@@ -3200,7 +3217,7 @@ def _planner_busy(report: Any) -> Any:
         return None
     last = failed[-1]
     err = (last.error or "").lower()
-    if "no eligible model" in err and "provider_unavailable" in err:
+    if "no eligible model" in err and ("provider_unavailable" in err or "daily_quota_used" in err):
         # a configured planning provider is cooling down after an error (e.g. a 429 rate
         # limit): it is busy, not missing, so "configure a provider" would be the wrong advice
         return last

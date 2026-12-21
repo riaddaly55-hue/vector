@@ -581,6 +581,24 @@ def test_a_busy_planning_model_is_reported_not_hidden(ctx: AppContext, error: st
     assert "configure" not in errors[-1]["error"]["message"]
 
 
+def test_used_up_daily_quotas_are_reported_with_the_reset_time(ctx: AppContext) -> None:
+    # every planning model refused for its daily quota: one call (no busy retries) and a reply
+    # that says when the quota comes back instead of "try again in a minute"
+    error = (
+        "RoutingError: no eligible model for planning (needs planning >= 2); 3 rejected: "
+        "daily_quota_used (2), failed_this_request (2), not_configured (1)"
+    )
+    router = Router([RuntimeError(error), RuntimeError(error), RuntimeError(error)])
+    ctx.core.toolplanner = ToolPlanner(router, ctx.core.engines)
+    text = "Simulate a cantilever beam with a 10 kN tip load, then verify the deflection"
+    sink = Sink()
+    asyncio.run(ctx.core.handle(ChatCommand(request_id="toolplan-quota", content=text), sink))
+    assert len(router.requests) == 1
+    errors = [e for e in sink.events if (e.get("error") or {}).get("code") == "planner_quota_daily"]
+    assert errors, [e["type"] for e in sink.events]
+    assert "08:00 UTC" in errors[-1]["error"]["message"]
+
+
 def test_resolved_arguments_are_validated_and_repaired() -> None:
     p = json.loads(json.dumps(GOOD))
     p["steps"].append(

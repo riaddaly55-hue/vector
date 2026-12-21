@@ -137,7 +137,12 @@ export function MissionTheater({ chat, onOpen }: { chat: ChatStore; onOpen: () =
       </ol>
       <footer className="vx-theater-foot">
         {view.engine && <span>{t("theater.engine")}: <code>{view.engine}</code></span>}
-        {plan?.plannedBy && <span>{t("plan.planned_by")} <code>{plan.plannedBy}</code></span>}
+        {plan?.plannedBy && (
+          <span>
+            {t("plan.planned_by")} <code>{plan.plannedBy}</code>
+            {plan.plannedByFallback && <> · {t("plan.fallback")}</>}
+          </span>
+        )}
         {plan && plan.checks.length > 0 && (
           <span data-testid="theater-checks">{t("plan.checks")}: {passed}/{plan.checks.length}</span>
         )}

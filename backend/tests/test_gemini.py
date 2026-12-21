@@ -393,3 +393,61 @@ def test_a_model_rate_limit_cools_down_for_twenty_seconds_not_the_failure_ttl(
     # a provider-wide failure keeps the full TTL
     assert failing(RATE_LIMIT_TTL_S + 1, "server", "gemini") is not None
     db.close()
+
+
+def test_a_used_up_daily_quota_keeps_that_model_out_until_the_reset(tmp_path: Path) -> None:
+    """flash-lite's daily quota is gone: later requests go straight to flash (its own quota)
+    until midnight Pacific, instead of paying a refused call every 20 s."""
+    from datetime import UTC, datetime, timedelta
+
+    from vector.router.candidates import seconds_to_quota_reset
+
+    t = [datetime(2026, 12, 21, 14, 0, tzinfo=UTC)]  # 06:00 Pacific (PST, UTC-8)
+    assert seconds_to_quota_reset(t[0]) == 18 * 3600
+    db = Database.open(tmp_path / "r.db")
+    quota = ProviderError(
+        ErrorKind.RATE_LIMITED,
+        "quota",
+        provider="gemini",
+        code="quota_exhausted_daily",
+        retryable=False,
+    )
+    gem = FakeProvider("gemini", [quota, ok("gemini", "gemini-3-flash-preview")])
+    router = make_router(db, [gem], policy=FREE, catalog=CATALOG, clock=lambda: t[0])
+    router.locality = LOCALITY
+    result = run(router.generate(planning(), MSG))
+    assert (result.provider, result.model) == ("gemini", "gemini-3-flash-preview")
+    for later in (timedelta(minutes=5), timedelta(hours=17, minutes=59)):
+        t[0] = datetime(2026, 12, 21, 14, 0, tzinfo=UTC) + later
+        ev = router.evaluate(planning())
+        assert ev.selected is not None and ev.selected.model == "gemini-3-flash-preview"
+    t[0] = datetime(2026, 12, 22, 8, 0, 1, tzinfo=UTC)  # just after midnight Pacific
+    ev = router.evaluate(planning())
+    assert ev.selected is not None and ev.selected.model == "gemini-3.5-flash-lite"
+    db.close()
+
+
+def test_both_daily_quotas_used_up_is_not_reported_as_busy(tmp_path: Path) -> None:
+    from vector.core.toolplanner import _busy
+    from vector.router.service import RoutingError
+
+    db = Database.open(tmp_path / "r.db")
+    quota = ProviderError(
+        ErrorKind.RATE_LIMITED,
+        "quota",
+        provider="gemini",
+        code="quota_exhausted_daily",
+        retryable=False,
+    )
+    gem = FakeProvider("gemini", [quota, quota])
+    router = make_router(db, [gem], policy=FREE, catalog=CATALOG)
+    router.locality = LOCALITY
+    with pytest.raises(RoutingError) as info:
+        run(router.generate(planning(), MSG))
+    msg = f"RoutingError: {info.value}"
+    assert "daily_quota_used (2)" in msg and "provider_unavailable" not in msg
+    # the planner does not wait 30 s and 60 s for a quota that resets at midnight Pacific
+    assert not _busy(msg)
+    # a per-minute limit on the other model is still worth the wait
+    assert _busy("RoutingError: no eligible model; daily_quota_used (1), provider_unavailable (1)")
+    db.close()

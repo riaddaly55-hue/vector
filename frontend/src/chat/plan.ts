@@ -36,6 +36,7 @@ export interface PlanView {
   /** drafting: the model is planning · proposed/running · done: checks reported · skipped */
   status: "drafting" | "running" | "done" | "skipped" | "awaiting_approval" | "interrupted" | "failed";
   plannedBy?: string;
+  plannedByFallback?: boolean;
   summary?: string;
   steps: PlanStepView[];
   checks: PlanCheckView[];
@@ -92,6 +93,11 @@ function plannedBy(v: unknown): string | undefined {
   return p.provider ? `${str(p.provider)}/${str(p.model)}` : undefined;
 }
 
+/** True when the router fell back from its first-choice planning model (e.g. a used-up quota). */
+function plannedByFallback(v: unknown): boolean | undefined {
+  return v && typeof v === "object" && (v as Raw).fallback === true ? true : undefined;
+}
+
 function stepsOf(plan: unknown): PlanStepView[] {
   const p = (plan ?? {}) as Raw;
   return arr(p.steps).map((s) => ({
@@ -143,10 +149,10 @@ export function reducePlan(prev: PlanView | undefined, ev: Raw): PlanView | unde
     case "plan.drafting":
       return { status: "drafting", steps: [], checks: [] };
     case "plan.skipped":
-      return { ...(prev ?? { steps: [], checks: [] }), status: "skipped", plannedBy: plannedBy(ev.planned_by), errors: Array.isArray(ev.errors) ? ev.errors.map(String) : undefined };
+      return { ...(prev ?? { steps: [], checks: [] }), status: "skipped", plannedBy: plannedBy(ev.planned_by), plannedByFallback: plannedByFallback(ev.planned_by), errors: Array.isArray(ev.errors) ? ev.errors.map(String) : undefined };
     case "plan.proposed": {
       const plan = (ev.plan ?? {}) as Raw;
-      return { status: "running", plannedBy: plannedBy(ev.planned_by), summary: str(plan.summary), steps: stepsOf(plan), checks: [], runId: str(ev.run_id) || undefined, context: contextOf(ev.context), memoryInputs: memoryInputsOf(ev.memory_inputs) };
+      return { status: "running", plannedBy: plannedBy(ev.planned_by), plannedByFallback: plannedByFallback(ev.planned_by), summary: str(plan.summary), steps: stepsOf(plan), checks: [], runId: str(ev.run_id) || undefined, context: contextOf(ev.context), memoryInputs: memoryInputsOf(ev.memory_inputs) };
     }
     case "plan.step": {
       const base = prev ?? { status: "running" as const, steps: [], checks: [] };
@@ -194,6 +200,7 @@ export function planFromReport(t: Raw, runId?: string, runStatus?: string): Plan
               ? "failed"
               : "done",
     plannedBy: plannedBy(t.planned_by),
+    plannedByFallback: plannedByFallback(t.planned_by),
     summary: str(((t.plan ?? {}) as Raw).summary),
     steps: withRuns(stepsOf(t.plan), arr(t.steps)),
     checks: checksOf(t.checks),

@@ -77,7 +77,9 @@ def _check(
     if not c.configured:
         no("not_configured", f"provider {m.provider!r} is not configured")
     if c.failing:
-        no("provider_unavailable", c.failing)
+        # a used-up daily quota is its own code: waiting a minute will not help, so callers
+        # must not retry it as "busy" (Gemini's free tier, quota per model)
+        no("daily_quota_used" if "quota_daily" in c.failing else "provider_unavailable", c.failing)
     if c.key in exclude:
         no("failed_this_request", "already attempted for this request and failed")
     if (

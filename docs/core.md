@@ -389,8 +389,16 @@ Routing note (live, Gemini free tier):
 - a rate limit on one model cools that model down for 20 s, not the 120 s failure TTL;
 - the planner retries a call that failed as busy (rate limit, 429, overload, 503, provider
   unavailable) after 30 s and again after 60 s, then reports "busy";
-- daily quotas (flash-lite 500, flash-preview 20 requests a day) still end live work for the
-  day. The reply then says the planning model is busy and nothing runs.
+- quotas are per model (the live 429s named different daily limits: flash-lite 500,
+  flash-preview 20 requests a day). The router therefore falls back across the free-tier models
+  before the local model: flash-lite → flash-preview → local (where one is configured).
+- a used-up daily quota (`quota_exhausted_daily`) keeps that model out until the quota resets at
+  midnight Pacific time (08:00 UTC in winter); the router goes straight to the next model
+  instead of paying a refused call every 20 s. The rejection code is `daily_quota_used`.
+- when every planning model is out for the day, the planner does not wait 30 s and 60 s: the
+  reply says the free quota is used up and when it resets (notice code `planner_quota_daily`).
+- the plan card and the mission theater show the model that actually planned, with
+  "fallback" when the router moved past its first choice. No paid model is ever activated.
 
 ## Safety boundary and answer checks (D2 review)
 

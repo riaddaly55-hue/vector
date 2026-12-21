@@ -10,8 +10,9 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from vector.kernel.config import Settings, is_loopback_host
 from vector.providers.catalog import ModelCatalog
@@ -86,6 +87,15 @@ def parse_params_b(value: str | None) -> float | None:
 
 
 RATE_LIMIT_TTL_S = 20
+# Gemini's per-day request quotas reset at midnight Pacific time
+QUOTA_RESET_TZ = ZoneInfo("America/Los_Angeles")
+
+
+def seconds_to_quota_reset(when: datetime) -> float:
+    """Seconds from ``when`` to the next midnight Pacific time (the daily quota reset)."""
+    local = when.astimezone(QUOTA_RESET_TZ)
+    reset = datetime.combine(local.date() + timedelta(days=1), time(0), QUOTA_RESET_TZ)
+    return (reset - local).total_seconds()
 
 
 def build_candidates(
@@ -110,13 +120,15 @@ def build_candidates(
         ):
             failing[pid] = f"last health check: {last.state}"
     for pid, (when, kind) in (failures or {}).items():
-        # a rate limit on one model (provider/model key) is mostly a per-minute window: a
-        # short cool-down; a daily quota then costs one fast refused call per window
-        ttl = (
-            min(failure_ttl_s, RATE_LIMIT_TTL_S)
-            if kind == "rate_limited" and "/" in pid
-            else failure_ttl_s
-        )
+        # a rate limit on one model (provider/model key) is a per-minute window: a short
+        # cool-down; a used-up daily quota keeps that model out until the quota resets, so the
+        # router goes straight to the provider's next model (e.g. flash-lite -> flash)
+        if kind == "quota_daily" and "/" in pid:
+            ttl = seconds_to_quota_reset(when)
+        elif kind == "rate_limited" and "/" in pid:
+            ttl = min(failure_ttl_s, RATE_LIMIT_TTL_S)
+        else:
+            ttl = failure_ttl_s
         if (now - when).total_seconds() < ttl:
             failing[pid] = f"recent request failure: {kind}"
     out = []

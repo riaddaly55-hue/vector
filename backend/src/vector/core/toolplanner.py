@@ -126,7 +126,12 @@ class PlanReport:
             "rounds": self.rounds,
             "model_calls": [vars(c) for c in self.model_calls],
             "planned_by": (
-                {"provider": self.planner.provider, "model": self.planner.model}
+                {
+                    "provider": self.planner.provider,
+                    "model": self.planner.model,
+                    # the router moved on from the first-choice model (e.g. a used-up quota)
+                    **({"fallback": True} if self.planner.fallback else {}),
+                }
                 if self.planner
                 else None
             ),

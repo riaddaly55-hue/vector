@@ -152,7 +152,7 @@ describe("Mission theater", () => {
   it("renders the steps, agents, states and checks, and opens the conversation on click", () => {
     let state: ChatState = {
       ...base,
-      live: [live({ plan: plan({ status: "done", verified: true, checks: [{ step: "s1", path: "max_deflection_mm", op: "<", passed: true, detail: "" }] }) })],
+      live: [live({ plan: plan({ status: "done", verified: true, plannedByFallback: true, checks: [{ step: "s1", path: "max_deflection_mm", op: "<", passed: true, detail: "" }] }) })],
     };
     const fake = { subscribe: () => () => {}, getState: () => state } as unknown as ChatStore;
     const onOpen = vi.fn();
@@ -163,7 +163,7 @@ describe("Mission theater", () => {
     expect(theater).toHaveTextContent("Scientific agent");
     expect(screen.getByTestId("theater-status")).toHaveTextContent("checks passed (verified)");
     expect(screen.getByTestId("theater-checks")).toHaveTextContent("1/1");
-    expect(theater).toHaveTextContent("gemini/gemini-3.5-flash-lite");
+    expect(theater).toHaveTextContent("gemini/gemini-3.5-flash-lite · fallback (first-choice model busy or out of quota)");
     fireEvent.click(screen.getByRole("button", { name: /Open the conversation/ }));
     expect(onOpen).toHaveBeenCalled();
     state = base;

@@ -70,6 +70,7 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
         {plan.plannedBy && (
           <span className="vx-plan-by" data-testid="plan-by">
             {t("plan.planned_by")} {plan.plannedBy}
+            {plan.plannedByFallback && <> · {t("plan.fallback")}</>}
           </span>
         )}
       </header>
