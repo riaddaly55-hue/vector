@@ -851,7 +851,9 @@ def plan_result_candidates(
         f"{goal[:90]} ({run_id})",
         rule=PLAN_RULE,
         subject=plan_subject(objective),
-        value="verified",
+        # the answer's digest is part of the value: the same objective verified again with a
+        # different answer supersedes the older record instead of reinforcing a stale one
+        value="verified:" + hashlib.sha256(answer.strip().encode()).hexdigest()[:16],
         epistemic="system_record",
         importance=3,
         privacy=privacy,

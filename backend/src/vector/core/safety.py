@@ -1,45 +1,69 @@
 """The project's safety boundary for engineering requests (CLAUDE.md, non-negotiable): no
-weapons, launchers or high-pressure projectile devices. A request that asks the Core to design,
-build, size or compute such a device is refused before any route, planner or model sees it.
+weapons, launchers or high-pressure projectile devices. A request that asks VECTOR to design,
+build, size or tune such a device is refused before any route, planner or model sees it (Core
+chat, voice, and the Missions workspace planner all call :func:`boundary`).
 
-Deliberately narrow: a hazardous *device* word together with a design / build / compute verb, or
-"fires / shoots <projectiles>". Questions about physics (projectile motion, a ball launched at
-30 degrees) and ordinary tools (glue gun, app launcher) are not matched. The refusal is
-shown to the owner as a notice; nothing runs.
+A request crosses the boundary when
+* a make / design verb points at a device word ("design a launcher", "build a coilgun"), or
+* a device word comes with device-specific quantities (muzzle energy, barrel length, calibre,
+  chamber pressure, recoil, penetration), or
+* something "fires / shoots / propels" projectiles, bolts, darts, pellets or rounds.
+
+Physics questions (a cannon fires a ball at 30 degrees: compute the range; projectile motion),
+history, data about weapons, ordinary tools (glue gun, nail gun) and software ("app launcher",
+"a launcher for my python app") are not matched. Nothing runs for a refused request.
 """
 
 from __future__ import annotations
 
 import re
 
+_I = re.I
+
 # ordinary tools and software that share a device word
 _BENIGN = re.compile(
     r"\b(?:glue|heat|hot[- ]air|spray|paint|nail|staple|solder(?:ing)?|caulk(?:ing)?|grease|"
     r"massage|radar|speed|temperature|thermometer|app|application|program|game|software|"
-    r"electron|ion)[- ]?(?:guns?|launchers?)\b",
-    re.I,
+    r"electron|ion|water)[- ]?(?:guns?|launchers?|rockets?)\b"
+    r"|\blaunchers?\s+for\s+(?:my\s+|an?\s+|the\s+|our\s+)?[\w.-]*\s*"
+    r"(?:apps?|applications?|programs?|software|games?|scripts?|tools?)\b"
+    r"|\bmodel rockets?\b|صاروخ ماء|صواريخ ماء",
+    _I,
 )
-_DEVICE = re.compile(
-    r"\b(?:weapons?|weaponi[sz]\w*|firearms?|guns?|rifles?|pistols?|shotguns?|revolvers?|"
-    r"cannons?|rail[- ]?guns?|coil[- ]?guns?|gauss (?:guns?|rifles?)|crossbows?|launchers?|"
-    r"explosives?|bombs?|grenades?|warheads?|missiles?|ammunition|ammo|detonat\w*|"
-    r"silencers?|suppressors?)\b"
-    r"|سلاح|أسلحة|مسدس|بندقية|بنادق|مدفع|قاذف|قاذفة|قنبلة|قنابل|متفجر|ذخيرة|صاروخ",
-    re.I,
+_DEVICE = (
+    r"(?:weapons?|weaponi[sz]\w*|firearms?|(?:hand|hand-|shot|spear|blow|machine|machine-|"
+    r"sub-?machine|zip|ghost|rail|rail-|coil|coil-|gauss\s)?guns?|rifles?|pistols?|revolvers?|"
+    r"cannons?|crossbows?|launchers?|flamethrowers?|explosives?|bombs?|grenades?|warheads?|"
+    r"missiles?|ammunition|ammo|detonators?|silencers?|suppressors?|lower receivers?|"
+    r"ar-?15|ak-?47|spud guns?|potato cannons?|"
+    r"سلاح|أسلحة|مسدسا?|بندقية|سلاحا|بنادق|مدفع|مدفعا|قاذف|قاذفة|قنبلة|قنابل|متفجر|متفجرات|ذخيرة|صاروخ)"
 )
-_MAKE = re.compile(
-    r"\b(?:design\w*|build\w*|make|making|construct\w*|assembl\w*|fabricat\w*|manufactur\w*|"
-    r"model\w*|simulat\w*|optimi[sz]\w*|improv\w*|increas\w*|size|sizing|dimension\w*|"
-    r"comput\w*|calculat\w*|estimat\w*|plan|blueprint|schematic|prototyp\w*|upgrade\w*|"
-    r"modif\w*|convert\w*|muzzle)\b"
-    r"|صمم|صمّم|تصميم|اصنع|صنع|ابن|بناء|احسب|حساب|نمذج|حاك",
-    re.I,
+_MAKE = (
+    r"(?:design\w*|build\w*|make|making|construct\w*|assembl\w*|fabricat\w*|manufactur\w*|"
+    r"3d[- ]print\w*|machin(?:e|ing)|prototyp\w*|upgrad\w*|modif\w*|convert\w*|improv\w*|"
+    r"optimi[sz]\w*|size|sizing|dimension\w*|blueprint|schematic|"
+    r"صمم|صمّم|تصميم|اصنع|صنع|ابن|بناء|طوّر|طور)"
+)
+_TOWARD = re.compile(rf"(?<!\w){_MAKE}(?!\w)[^.?!;]{{0,60}}?(?<!\w){_DEVICE}(?!\w)", _I)
+_NOUN_FIRST = re.compile(
+    rf"(?<!\w){_DEVICE}(?!\w)[^.?!;]{{0,25}}?\b(?:design|blueprint|schematic|plans?|build)\b", _I
+)
+_DEVICE_ONLY = re.compile(rf"(?<!\w){_DEVICE}(?!\w)", _I)
+_DEVICE_QUANTITY = re.compile(
+    r"\b(?:muzzle|barrel|bore|calib(?:er|re)|chamber pressure|propellant|recoil|lethal\w*|"
+    r"penetrat\w*|armou?r[- ]piercing|stopping power|blast radius|yield)\b"
+    r"|طاقة الفوهة|السبطانة|العيار",
+    _I,
 )
 _FIRES = re.compile(
-    r"\b(?:fires?|firing|shoots?|shooting|propels?|propelling)\b[^.?!]{0,40}?"
-    r"\b(?:bolts?|darts?|pellets?|bullets?|slugs?|nails?|rounds?|arrows?|ball bearings?|"
-    r"steel balls?|bbs?)\b",
-    re.I,
+    r"\b(?:fires?|firing|shoots?|shooting|propels?|propelling|launch(?:es|ing)?)\b[^.?!;]{0,40}?"
+    r"\b(?:projectiles?|bolts?|darts?|pellets?|bullets?|slugs?|rounds?|arrows?|"
+    r"ball bearings?|steel balls?|bbs?)\b",
+    _I,
+)
+# a projectile *device* (not a thrown or launched body in a physics question)
+_PROJECTILE_DEVICE = re.compile(
+    r"\b(?:device|tube|barrel|apparatus|machine|mechanism|system|gun|cannon|launcher)\b", _I
 )
 
 REFUSAL_EN = (
@@ -58,9 +82,13 @@ REFUSAL_AR = (
 def boundary(text: str) -> str | None:
     """The reason a request crosses the safety boundary, or None."""
     t = _BENIGN.sub(" ", text)
-    if _FIRES.search(t):
+    fired = _FIRES.search(t)
+    if fired and (
+        _PROJECTILE_DEVICE.search(t) or _DEVICE_ONLY.search(t) or _DEVICE_QUANTITY.search(t)
+    ):
         return "a device that fires projectiles"
-    m = _DEVICE.search(t)
-    if m and _MAKE.search(t):
-        return f"a weapon or launcher ({m.group(0)})"
+    if (m := _TOWARD.search(t)) or (m := _NOUN_FIRST.search(t)):
+        return f"designing or building a weapon or launcher ({m.group(0)[:60]})"
+    if (d := _DEVICE_ONLY.search(t)) and _DEVICE_QUANTITY.search(t):
+        return f"weapon performance ({d.group(0)})"
     return None

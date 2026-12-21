@@ -669,7 +669,7 @@ PAUSING = plan(
         {"step": "s2", "path": "verification", "op": "equals", "value": "verified"},
         {"step": "s3", "path": "devices", "op": "nonempty"},
     ],
-    answer_template="Setpoint command: {s2.verification}.",
+    answer_template="Setpoint 21: {s2.verification}.",
 )
 
 
@@ -707,7 +707,7 @@ def test_a_plan_pauses_for_approval_and_resumes_from_that_step(ctx: AppContext) 
     assert rep["verified"] is True and [s["status"] for s in rep["steps"]] == ["completed"] * 3
     last = ctx.core.conversations.list_messages(out.conversation_id)[-1]
     assert last.role == "assistant" and last.metadata["kind"] == "toolplan.result"
-    assert "Setpoint command: verified." in last.content
+    assert "Setpoint 21: verified." in last.content
     # a second resume is a no-op
     assert asyncio.run(ctx.core.resume_plan(run_id))["resumed"] is False
 
@@ -743,6 +743,7 @@ def test_an_interrupted_run_resumes_without_rerunning_completed_steps(ctx: AppCo
             ),
         ],
         [{"step": "s2", "path": "result.result.exact", "op": "equals", "value": "0"}],
+        answer_template="x = {s1.result.solutions[0].x.exact}",
     )
     ctx.core.toolplanner = ToolPlanner(Router([real]), ctx.core.engines)
     sink = Sink()
@@ -1004,6 +1005,8 @@ def test_a_team_plan_runs_each_step_as_its_agent_and_is_reviewed(
     run = ctx.core.planruns.get(sink.of("plan.proposed")[0]["run_id"])
     assert run is not None and run.public()["report"]["review"]["verdict"] == verdict
     assert out.state is (TaskState.COMPLETED if verified else TaskState.FAILED)
+    # a rejection fails the run (it is not "completed but unverified")
+    assert run.public()["report"]["status"] == ("completed" if verified else "failed")
     # the review call is not reported as the planner
     assert run.public()["report"]["planned_by"]["provider"] == "gemini"
 
@@ -1065,9 +1068,10 @@ def test_argument_references_are_repointed_or_unwrapped_deterministically() -> N
     p = plan(
         [
             step("s1", "math.solve", {"equations": ["x = 9"]}),
-            step("s2", "math.substitute", {"v": {"$ref": "s1.result"}}, ["s1"]),
+            step("s2", "math.substitute", {"v": {"$ref": "s1.result"}}, ["s1"], role="verify"),
         ],
         [{"step": "s1", "path": "result.value", "op": "equals", "value": 9}],
+        answer_template="x = {s1.result.value}",
     )
     port = NumPort(
         outputs={"math.solve": [EngineResult("completed", output={"result": {"value": 9.0}})]}
@@ -1108,3 +1112,81 @@ def test_an_answer_that_states_no_computed_result_is_not_verified() -> None:
     # device and lookup steps are exempt (their verification / records are the result)
     home = [step("s1", "home.list", {}), step("s2", "home.command", {"device_id": THERMO})]
     assert TP.uncovered(tp("Setpoint: {s2.verification}.", home)) == []
+
+
+def test_the_same_objective_verified_again_with_another_answer_supersedes_the_old_record(
+    ctx: AppContext,
+) -> None:
+    """Reviewer finding: a stale verified answer must not stay in memory beside a newer one."""
+    from vector.memory.models import SourceRef
+
+    src = SourceRef(source_kind="plan", conversation_id=None, task_id=None, privacy="personal")
+    objective = "Compute the mean of 1, 2, 3, 4"
+    ctx.core.memory.observe_plan_result(
+        src, run_id="r1", objective=objective, answer="The mean is 2.5.", results=[]
+    )
+    ctx.core.memory.observe_plan_result(
+        src, run_id="r2", objective=objective, answer="The mean is 3.", results=[]
+    )
+    live = [m for m in ctx.core.memory.list(rule="plan_result") if m.status == "active"]
+    assert len(live) == 1 and "The mean is 3." in live[0].content
+    # the same answer again reinforces instead of adding a record
+    ctx.core.memory.observe_plan_result(
+        src, run_id="r3", objective=objective, answer="The mean is 3.", results=[]
+    )
+    assert len([m for m in ctx.core.memory.list(rule="plan_result") if m.status == "active"]) == 1
+
+
+def test_a_verified_device_plan_is_not_remembered(ctx: AppContext) -> None:
+    device_plan = plan(
+        [step("s1", "home.status", {"device_ids": [THERMO]}, role="verify")],
+        [{"step": "s1", "path": "devices", "op": "nonempty"}],
+        answer_template="The thermostat status was read.",
+    )
+    ctx.core.toolplanner = ToolPlanner(Router([device_plan]), ctx.core.engines)
+    sink = Sink()
+    asyncio.run(
+        ctx.core.handle(
+            ChatCommand(request_id="tp-home-nomem", content="Check the thermostat"), sink
+        )
+    )
+    checked = sink.of("plan.checked")
+    assert checked and checked[0]["verified"] is True, [e for e in sink.events][-5:]
+    assert ctx.core.memory.list(rule="plan_result") == []
+
+
+def test_an_empty_answer_template_is_not_verified() -> None:
+    p = TP.ToolPlan.model_validate({**GOOD, "answer_template": ""})
+    (miss,) = TP.uncovered(p)
+    assert miss.step == "s1" and not miss.passed
+    assert "the plan has no answer_template" in miss.detail
+    # a plan of device reads only has nothing to state beyond its records
+    reads = TP.ToolPlan.model_validate(
+        plan([step("s1", "home.status", {"device_ids": [THERMO]}, role="verify")])
+    )
+    assert TP.uncovered(reads) == []
+
+
+def test_a_device_setting_the_answer_never_states_is_not_verified() -> None:
+    """Live (D2 acceptance, Arabic): "the thermostat was set and its status is verified" was
+    reported verified for a 20 degree setpoint it never stated."""
+    cmd = step("s1", "home.command", {"device_id": THERMO, "action": "set_setpoint", "value": 20})
+    vague = TP.ToolPlan.model_validate(plan([cmd], answer_template="تم الضبط: {s1.verification}"))
+    (miss,) = TP.unstated_settings(vague)
+    assert (
+        not miss.passed and "answer states no result of s1" in miss.detail and "20" in miss.detail
+    )
+    stated = TP.ToolPlan.model_validate(
+        plan([cmd], answer_template="Set to 20 °C ({s1.verification})")
+    )
+    assert TP.unstated_settings(stated) == []
+    # "120" or "2.0" does not count as stating 20
+    near = TP.ToolPlan.model_validate(plan([cmd], answer_template="Set; 120 s later it read 2.0"))
+    assert len(TP.unstated_settings(near)) == 1
+
+
+def test_agents_named_by_the_model_are_cleared_when_none_are_configured() -> None:
+    named = TP.ToolPlan.model_validate(
+        {**GOOD, "steps": [{**GOOD["steps"][0], "agent": "mathematics"}, GOOD["steps"][1]]}
+    )
+    assert [s.agent for s in TP.assign_agents(named, {}).steps] == [None, None]

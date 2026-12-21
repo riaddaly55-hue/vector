@@ -365,6 +365,31 @@ Routing note (live, Gemini free tier):
 - daily quotas (flash-lite 500, flash-preview 20 requests a day) still end live work for the
   day. The reply then says the planning model is busy and nothing runs.
 
+## Safety boundary and answer checks (D2 review)
+
+- **Safety boundary** (`core/safety.py`, CLAUDE.md non-negotiable): a request to design, build,
+  size or tune a weapon, launcher or high-pressure projectile device is refused before any route,
+  planner or model runs. It applies to Core chat and voice (state `failed`, notice code
+  `safety_boundary`) and to the Missions workspace planner (`POST /missions/plan` → 422
+  `safety_boundary`, audit `mission.plan refused`). It matches a make/design verb near a device
+  word, a device word with device quantities (muzzle, barrel, calibre, recoil…), or something that
+  fires/propels projectiles together with a device; physics questions ("a cannon fires a ball at
+  30°: compute the range"), history, data about weapons, ordinary tools and software launchers are
+  not matched. It is a rule set, not a classifier: rephrasings it does not cover can pass, and the
+  test lists (`tests/test_safety_boundary.py`) record what it is known to catch and to allow.
+- **Answer coverage** (`toolplan.uncovered`, `toolplan.unstated_settings`): a plan is not verified
+  when its answer states no placeholder for a final compute step (or the plan has no answer
+  template), or when a device command sets a number that the answer never states. These are
+  deterministic and deliberately loose: one non-meta placeholder per final step counts as
+  coverage, so an answer can still omit part of a step's result (live: critical points left out
+  while f(x) values were stated). Such a run fails or goes to the one check-repair round; it is
+  never silently verified.
+- **Device ids in the planner prompt**: the registered device ids and names of the simulated home
+  (`home.command`/`home.status` notes) are sent in the system prompt to the planning model, which
+  may be the owner-approved hosted Gemini model. They are names such as `sim.living_room.thermostat`;
+  no readings, history or secrets are sent. Confidential conversations are routed to local
+  models only (router privacy rule).
+
 ## Limitations
 
 - Unit tests use mock providers. Live model evidence is recorded separately

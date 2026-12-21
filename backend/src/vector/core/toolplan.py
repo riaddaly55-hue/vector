@@ -595,6 +595,11 @@ def default_agent(tool_id: str, agents: Mapping[str, Sequence[str]]) -> str | No
 
 def assign_agents(plan: ToolPlan, agents: Mapping[str, Sequence[str]]) -> ToolPlan:
     if not agents:
+        # no specialists are configured: an agent the model named is never trusted (it would
+        # become the Guardian actor of the step); the Core runs every step for the requester
+        if any(s.agent for s in plan.steps):
+            steps = [s.model_copy(update={"agent": None}) for s in plan.steps]
+            return plan.model_copy(update={"steps": steps})
         return plan
     steps = [
         s if s.agent else s.model_copy(update={"agent": default_agent(s.tool_id, agents)})
@@ -954,13 +959,54 @@ _META_KEYS = frozenset(
 )  # fmt: skip
 
 
+def _arg_numbers(value: Any) -> list[str]:
+    if isinstance(value, bool):
+        return []
+    if isinstance(value, int | float):
+        return [f"{value:g}"]
+    if isinstance(value, Mapping):
+        return [n for v in value.values() for n in _arg_numbers(v)]
+    if isinstance(value, list | tuple):
+        return [n for v in value for n in _arg_numbers(v)]
+    return []
+
+
+def unstated_settings(plan: ToolPlan) -> list[CheckResult]:
+    """Device commands that set a number (a setpoint, a level) whose answer never states it
+    (observed live: "the thermostat was set and its status is verified" for a 20 degree
+    setpoint was reported verified). The number must appear literally in the answer template's
+    text; a placeholder does not count (it may name a status reading, not the value set)."""
+    out: list[CheckResult] = []
+    tpl = plan.answer_template
+    for s in plan.steps:
+        if s.tool_id != "home.command":
+            continue
+        nums = [n for n in _arg_numbers(s.arguments) if n not in ("0", "1")]
+        if not nums:
+            continue
+        text = re.sub(r"\{[^{}]*\}", " ", tpl)
+        if any(re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", text) for n in nums):
+            continue
+        out.append(
+            CheckResult(
+                s.id,
+                "answer",
+                "answer",
+                False,
+                f"answer states no result of {s.id} ({s.tool_id}): state the value it set "
+                f"({', '.join(nums[:3])}) in the answer",
+            )
+        )
+    return out
+
+
 def uncovered(plan: ToolPlan) -> list[CheckResult]:
     """Final compute steps whose result the answer never states, as failed checks (observed
     live: "the real roots are found with count 3" was reported verified). A final step is a
     compute step no other compute step uses; lookups and device steps are exempt (their
     records or verification are the result). Placeholders on meta fields do not count."""
-    if not plan.answer_template:
-        return []
+    # an empty template states nothing: every final compute step is then uncovered (a plan of
+    # device commands or lookups only may have none; their records are the result)
     placed: dict[str, list[str]] = {}
     for m in re.finditer(r"\{(s[0-9]{1,2})\.([^{}]+?)\}", plan.answer_template):
         last = re.split(r"[.\[]", m.group(2).replace("]", ""))
@@ -980,7 +1026,13 @@ def uncovered(plan: ToolPlan) -> list[CheckResult]:
         keys = placed.get(s.id, [])
         if any(k not in _META_KEYS for k in keys):
             continue
-        only = f", only {sorted(set(keys))}" if keys else ""
+        only = (
+            f", only {sorted(set(keys))}"
+            if keys
+            else ""
+            if plan.answer_template
+            else " (the plan has no answer_template)"
+        )
         out.append(
             CheckResult(
                 s.id,

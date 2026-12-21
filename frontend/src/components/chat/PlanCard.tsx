@@ -58,7 +58,9 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
             ? "plan.interrupted"
           : plan.status === "done" || plan.status === "failed"
             ? plan.verified
-              ? "plan.done_verified"
+              ? plan.review?.verdict === "needs_review"
+                ? "plan.done_verified_review"
+                : "plan.done_verified"
               : plan.status === "failed" && !plan.checks.length
                 ? "plan.failed"
                 : "plan.done_unverified"

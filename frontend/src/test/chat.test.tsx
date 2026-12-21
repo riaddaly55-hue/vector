@@ -804,6 +804,26 @@ describe("HUD conversation", () => {
     expect(screen.getByTestId("plan-card")).toHaveAttribute("data-verified", "false");
   });
 
+  it("labels a verified plan whose review asks for the owner's review honestly", () => {
+    let plan = reducePlan(undefined, { type: "plan.drafting" });
+    plan = reducePlan(plan, {
+      type: "plan.proposed", run_id: "plan-r", planned_by: { provider: "gemini", model: "m" },
+      plan: { summary: "s", steps: [{ id: "s1", tool_id: "math.simplify", purpose: "p", role: "compute", agent: "mathematics" }] },
+    });
+    plan = reducePlan(plan, { type: "plan.step", step: "s1", state: "completed", agent: "mathematics" });
+    plan = reducePlan(plan, {
+      type: "plan.checked", verified: true, checks: [{ step: "s1", path: "result", op: "exists", passed: true }],
+      team: ["mathematics"], review: { verdict: "needs_review", note: "check the units", issues: [] },
+    });
+    render(
+      <I18nProvider initial="en">
+        <PlanCard plan={plan!} />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("plan-card")).toHaveTextContent("the Verification agent asks you to review it");
+    expect(screen.getByTestId("plan-card")).toHaveAttribute("data-verified", "true");
+  });
+
   it("follows a planning lifecycle and labels a stored model plan as validated and not executed", async () => {
     const db = emptyDb();
     backend(db);

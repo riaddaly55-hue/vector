@@ -2456,6 +2456,8 @@ class CoreEngine:
         Unverified or failed plans are never saved. Returns the memory ids touched."""
         if not report.verified or report.status != "completed":
             return []
+        if any(s.tool_id.startswith("home.") for s in report.steps):
+            return []  # a live device reading or command is not a durable fact to plan from
         try:
             with self.store.read() as uow:
                 conv = uow.conversations.get(run.conversation_id)

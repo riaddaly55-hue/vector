@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from vector.memory.extraction import MISSION_RULE
+from vector.memory.extraction import MISSION_RULE, PLAN_RULE
 from vector.memory.models import USER_EPISTEMIC, Candidate
 from vector.memory.text import canonical
 from vector.persistence.models import MemoryRecord
@@ -48,6 +48,12 @@ def decide(candidate: Candidate, existing: MemoryRecord) -> Decision:
         and existing.provenance.get("rule") == MISSION_RULE
     ):
         return "supersede"
+    if (
+        candidate.rule == PLAN_RULE
+        and candidate.epistemic == "system_record"
+        and existing.provenance.get("rule") == PLAN_RULE
+    ):
+        return "supersede"  # a newer verified result of the same objective replaces the older
     if (
         candidate.update_cue
         and candidate.epistemic in USER_EPISTEMIC

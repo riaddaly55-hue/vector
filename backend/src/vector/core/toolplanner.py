@@ -585,6 +585,7 @@ class ToolPlanner:
                          "note": note, "by": by}  # fmt: skip
         if verdict == "rejected" and report.verified:
             report.verified = False
+            report.status = "failed"  # the run is not "completed" once its reviewer rejects it
             report.checks.append(
                 {
                     "step": "review",
@@ -599,6 +600,7 @@ class ToolPlanner:
         results = [TP.run_check(c, outputs) for c in plan.checks]
         results += TP.unresolved(plan.answer_template, outputs)
         results += TP.uncovered(plan)
+        results += TP.unstated_settings(plan)
         report.checks = [vars(r) for r in results]
         tool_fail = [
             s for s in report.steps if (s.tool_verification or "") in TP.FAILED_VERIFICATION

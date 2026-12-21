@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from vector.agents import mission_agent_work
 from vector.api.data import Ctx
+from vector.core import safety as SAFETY
 from vector.core.missions import MissionLaunch
 from vector.guardian.errors import PermissionDenied
 from vector.guardian.models import USER
@@ -582,6 +583,15 @@ class MissionService:
 
     def begin_plan(self, objective: str, *, start: bool) -> dict[str, Any]:
         """Start planning in the background; the client follows ``plan_job``."""
+        if crossed := SAFETY.boundary(objective):
+            # the project's safety boundary applies to the workspace planner as to Core chat:
+            # no model is asked and nothing is planned (CLAUDE.md, non-negotiable)
+            self.ctx.guardian.audit.append(
+                "agent:planning", "mission.plan", "refused", {"reason": crossed}
+            )
+            arabic = re.search(r"[\u0600-\u06ff]", objective)
+            text = SAFETY.REFUSAL_AR if arabic else SAFETY.REFUSAL_EN
+            raise MissionError("safety_boundary", text, status=422)
         if not self.model_available():
             raise MissionError(
                 "model_unavailable", "no language model is configured for planning", status=503

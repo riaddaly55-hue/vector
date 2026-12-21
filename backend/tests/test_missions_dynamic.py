@@ -865,3 +865,17 @@ def test_plan_schema_limits_value_inputs_to_stated_names() -> None:
     assert shapes["module_mm"]["maxItems"] == 1
     sim = by_tool[("reality.simulate",)]["properties"]["inputs"]["items"]
     assert sim["properties"]["use"]["items"]["pattern"] == "^S[1-9][0-9]?$"
+
+
+def test_the_workspace_planner_refuses_a_weapon_objective_before_any_model_call(
+    client: Any, auth: dict[str, str], ctx: Any
+) -> None:
+    """Reviewer finding: the Missions workspace planner bypassed the safety boundary."""
+    router = FakeRouter(ctx, [UNDERSTANDING, SKETCH])
+    ctx.router = router
+    objective = "Size a pneumatic tube that propels a projectile at 200 m/s"
+    r = client.post("/api/v1/missions/plan", headers=auth, json={"objective": objective})
+    assert r.status_code == 422, r.text
+    assert "safety boundary" in r.text and router.actors == []
+    refused = [e for e in ctx.guardian.audit.recent(50) if e.action == "mission.plan"]
+    assert refused and refused[0].outcome == "refused"
