@@ -36,6 +36,12 @@ class FeasibilityOut(Out):
     text: str
 
 
+def _ratio(r: float | None) -> str:
+    if r is None:
+        return "n/a"
+    return f"{r:,.0f}×" if r >= 1000 else f"{r:.3g}×"
+
+
 async def _analyze(a: FeasibilityArgs, _ctx: ToolContext) -> FeasibilityOut:
     try:
         d = analyze(a.concept, a.category, dict(a.params))
@@ -44,10 +50,7 @@ async def _analyze(a: FeasibilityArgs, _ctx: ToolContext) -> FeasibilityOut:
     c, best = d["classification"], d["best_path"]
     rank = {"inconsistent": 0, "breakthrough": 1, "unknown": 2, "difficult": 3, "established": 4}
     worst = sorted(d["requirements"], key=lambda r: (rank[r["class"]], -(r["ratio"] or 0)))[:3]
-    gaps = "; ".join(
-        f"{r['name']} {format(r['ratio'], ',.3g' if r['ratio'] < 1000 else ',.0f') + '×' if r['ratio'] is not None else 'n/a'} ({r['class']})"
-        for r in worst
-    )
+    gaps = "; ".join(f"{r['name']} {_ratio(r['ratio'])} ({r['class']})" for r in worst)
     text = (
         f"{a.concept}: {c['label']} as described ({d['category_label']}). Best known path: "
         f"{best['label']}" + (f" — {best['option']}" if best["option"] else "") + f". Largest "
