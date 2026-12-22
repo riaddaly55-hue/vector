@@ -135,51 +135,81 @@ def mc_stability(
 ) -> dict[str, Any]:
     """Completeness magnitude by b-value stability (Cao & Gao 2002; Woessner & Wiemer 2005).
 
-    For each trial ``Mc`` from the smallest bin upward: ``b(Mc)`` and its Shi & Bolt ``σ``;
-    ``b_ave`` = the mean of ``b`` over the trial values ``Mc, Mc + Δm, …, Mc + window``
-    (5 bins for ``window`` 0.5 and ``Δm`` 0.1); ``Mc`` is the first trial with
-    ``|b_ave − b(Mc)| ≤ σ(Mc)``. Every trial needs ``min_events`` events at or above it.
+    For each trial ``Mc`` from the smallest bin upward: ``b(Mc)`` (Aki–Utsu) and its Shi & Bolt
+    ``σ``; ``b_ave`` = the mean of ``b`` over the ``w = window / Δm`` trial values
+    ``Mc, Mc + Δm, …, Mc + (w − 1)·Δm`` (the half-open window ``[Mc, Mc + window)``: 5 values for
+    the usual 0.5 and 0.1, the divisor of Woessner & Wiemer 2005, eq. 5). ``Mc`` is the first
+    trial with ``|b_ave − b(Mc)| ≤ σ(Mc)``. Every trial in a window needs ``min_events`` events
+    at or above it. ``window`` must be a whole number (at least 2) of bins.
+
+    Cost O(n + bins): one pass bins the events, suffix sums of the count, ``ΣM`` and ``ΣM²`` give
+    every trial's ``b`` and ``σ`` (the same formulas as :func:`b_value`).
     """
     if not binned:
         raise SeismicError("no magnitudes")
-    nwin = round(window / dm)
+    ratio = window / dm
+    nwin = round(ratio)
+    if nwin < 2 or abs(ratio - nwin) > 1e-6:
+        raise SeismicError(
+            f"the stability window {window} must be a whole number (≥ 2) of bins of {dm}"
+        )
     lo, hi = min(binned), max(binned)
-    trials = [round(lo + k * dm, 6) for k in range(round((hi - lo) / dm) + 1)]
-    if len(trials) > MAX_BINS:
-        raise SeismicError(f"the magnitudes span {len(trials)} bins (at most {MAX_BINS})")
-    est: dict[float, dict[str, Any]] = {}
-    for m in trials:
-        n = sum(1 for x in binned if x >= m - 1e-9)
-        if n < min_events:
+    nbins = round((hi - lo) / dm) + 1
+    if nbins > MAX_BINS:
+        raise SeismicError(f"the magnitudes span {nbins} bins (at most {MAX_BINS})")
+    count = [0] * nbins
+    for x in binned:
+        count[min(nbins - 1, max(0, round((x - lo) / dm)))] += 1
+    # suffix sums over the bins (values measured from lo, which keeps ΣM² well conditioned)
+    n_ge = [0] * (nbins + 1)
+    s1 = [0.0] * (nbins + 1)
+    s2 = [0.0] * (nbins + 1)
+    filled = [0] * (nbins + 1)  # non-empty bins at or above
+    for k in range(nbins - 1, -1, -1):
+        v = k * dm
+        n_ge[k] = n_ge[k + 1] + count[k]
+        s1[k] = s1[k + 1] + count[k] * v
+        s2[k] = s2[k + 1] + count[k] * v * v
+        filled[k] = filled[k + 1] + (count[k] > 0)
+    est: list[tuple[float, float, int]] = []
+    for k in range(nbins):
+        n = n_ge[k]
+        if n < max(min_events, 2) or filled[k] < 2:
             break
-        try:
-            est[m] = b_value(binned, m, dm)
-        except SeismicError:
+        mean = s1[k] / n  # relative to lo
+        spread = mean - (k * dm - dm / 2.0)
+        if spread <= 0:
             break
+        b = LOG10_E / spread
+        var = max(0.0, s2[k] - n * mean * mean) / (n * (n - 1))
+        est.append((b, LN10 * b * b * math.sqrt(var), n))
     table = []
     found: float | None = None
-    for k, m in enumerate(trials):
-        if m not in est:
-            break
-        nxt = [trials[k + j] for j in range(nwin + 1) if k + j < len(trials)]
-        if len(nxt) < nwin + 1 or any(x not in est for x in nxt):
-            break
-        b_ave = sum(est[x]["b"] for x in nxt) / len(nxt)
-        b, sig = est[m]["b"], est[m]["sigma_shi_bolt"]
+    for k in range(len(est) - nwin + 1):
+        b, sig, n = est[k]
+        b_ave = sum(e[0] for e in est[k : k + nwin]) / nwin
         stable = abs(b_ave - b) <= sig
+        m = round(lo + k * dm, 6)
         table.append(
             {
                 "mc": m,
                 "b": round(b, 4),
                 "sigma": round(sig, 4),
                 "b_ave": round(b_ave, 4),
-                "n": est[m]["n"],
+                "n": n,
                 "stable": stable,
             }
         )
         if stable and found is None:
             found = m
-    return {"mc": found, "table": table, "window": window}
+    return {
+        "mc": found,
+        "table": table,
+        "window": window,
+        "window_bins": nwin,
+        "convention": "b_ave over the trials Mc … Mc + window − Δm (Woessner & Wiemer 2005, "
+        "eq. 5; Cao & Gao 2002)",
+    }
 
 
 def gutenberg_richter(
@@ -204,7 +234,9 @@ def gutenberg_richter(
     pre_warnings: list[str] = []
     stability: dict[str, Any] | None = None
     if mc is None and mc_rule == "mbs":
-        stability = mc_stability(binned, dm)
+        # the 0.5-magnitude window as a whole number of bins (5 at Δm 0.1)
+        window = max(2, round(MBS_WINDOW / dm)) * dm
+        stability = mc_stability(binned, dm, window=window)
         if stability["mc"] is None:
             pre_warnings.append(
                 "b-value stability found no stable completeness magnitude; maximum curvature "
@@ -214,7 +246,8 @@ def gutenberg_richter(
         mc_used = stability["mc"]
         mc_method = (
             f"b-value stability (Cao & Gao 2002; Woessner & Wiemer 2005): first Mc with "
-            f"|b_ave − b| ≤ σ over a {stability['window']:g} window"
+            f"|b_ave − b| ≤ σ, b_ave over the {stability['window_bins']} trials Mc … "
+            f"Mc + {stability['window'] - dm:g}"
         )
     elif mc is None:
         maxc = max_curvature(binned)

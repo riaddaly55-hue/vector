@@ -21,6 +21,7 @@
 .vx-earth-dl dd { margin: 0; overflow-wrap: anywhere; }
 .vx-earth-dl a { color: var(--vx-accent); }
 .vx-earth-warn { grid-column: 1 / -1; color: var(--vx-warn); }
+.vx-earth-caveat { color: var(--vx-warn); }
 .vx-earth-kind { padding: 1px 7px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: 999px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
 .vx-earth-kind[data-kind="observation"] { border-color: var(--vx-accent); color: var(--vx-accent-bright); }
 .vx-earth-kind[data-kind="reanalysis"], .vx-earth-kind[data-kind="model"] { border-color: var(--vx-gold-500); color: var(--vx-gold-200); }

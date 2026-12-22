@@ -13,9 +13,10 @@
   ``earth.climate_hindcast``, ``earth.reanalysis_anomaly``, ``earth.regional_catalogue`` (R2,
   ``net.fetch`` scoped to the layer's host; the ERA5 tool also reads the HadCRUT5 host for its
   cross-check): read-only public open data, cached under ``<data_dir>/earth/cache``. The web client
-  they use is the platform's SSRF-hardened client, further restricted to the Earth source hosts only
-  (:data:`vector.earth.EARTH_HOSTS`, HTTPS on 443). An unreachable host is reported as such:
-  the tool fails, or serves a stale cached copy and says so; nothing is invented.
+  they use is the platform's SSRF-hardened client, further restricted, for each run, to the hosts
+  of that tool's own Guardian scope (a subset of :data:`vector.earth.EARTH_HOSTS`, HTTPS on 443),
+  so neither a request nor a redirect can reach another host. An unreachable host is reported
+  as such: the tool fails, or serves a stale cached copy and says so; nothing is invented.
 
 All provider text (place names, titles) is untrusted output.
 """
@@ -29,9 +30,19 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
-from vector.earth import EARTH_HOSTS, EarthError, EarthService, Fetched, Fetcher, catalogue, ghcn
+from vector.earth import (
+    EARTH_HOSTS,
+    EarthError,
+    EarthService,
+    Fetched,
+    Fetcher,
+    catalogue,
+    ghcn,
+    scedc,
+)
 from vector.earth.openmeteo import Variable
 from vector.earth.quakes import Magnitude, Period
+from vector.earth.service import Stop
 from vector.earth.sources import (
     CLIMATE_HINDCAST,
     EARTHQUAKES,
@@ -50,31 +61,49 @@ from vector.tools.net import NetPolicy, WebClient
 MODEL_CAP = "earth.model"
 EARTH_MAX_BYTES = 24 * 1_048_576
 EARTH_TIMEOUT_S = 90.0
+ERA5_DEADLINE_S = 170.0  # inside the tool's 180 s timeout
 
 Lat = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
 Lon = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
 
 
-def earth_fetcher(web: WebClient) -> Fetcher:
-    """A fetcher on a copy of ``web`` that may contact only the Earth source hosts."""
-    p = web.policy
-    only = EARTH_HOSTS if p.only_hosts is None else (p.only_hosts & EARTH_HOSTS)
-    policy: NetPolicy = replace(
-        p,
-        only_hosts=frozenset(only),
-        allowed_hosts=frozenset(),
-        max_bytes=EARTH_MAX_BYTES,
-        timeout_s=max(p.timeout_s, EARTH_TIMEOUT_S),
-    )
-    client = WebClient(policy, resolver=web.resolver, tls=web.tls, proxy=web.proxy)
+class EarthFetcher:
+    """A fetcher on a copy of ``web`` that may contact only the given Earth source hosts.
 
-    def fetch(url: str, accept: frozenset[str], max_bytes: int) -> Fetched:
-        f = client.fetch(url, accept=accept, max_bytes=max_bytes)
+    ``earth_fetcher(web)`` admits every Earth host; :meth:`only` narrows it to one tool's own
+    Guardian scope (``EarthService.scoped`` calls it per tool run), so neither a request nor a
+    redirect can reach a host that the approved scope does not name.
+    """
+
+    def __init__(self, web: WebClient, hosts: frozenset[str]) -> None:
+        p = web.policy
+        only = hosts & EARTH_HOSTS
+        if p.only_hosts is not None:
+            only &= p.only_hosts
+        self._web = web
+        self.hosts = frozenset(only)
+        policy: NetPolicy = replace(
+            p,
+            only_hosts=self.hosts,
+            allowed_hosts=frozenset(),
+            max_bytes=EARTH_MAX_BYTES,
+            timeout_s=max(p.timeout_s, EARTH_TIMEOUT_S),
+        )
+        self._client = WebClient(policy, resolver=web.resolver, tls=web.tls, proxy=web.proxy)
+
+    def only(self, hosts: frozenset[str]) -> EarthFetcher:
+        return EarthFetcher(self._web, self.hosts & frozenset(hosts))
+
+    def __call__(self, url: str, accept: frozenset[str], max_bytes: int) -> Fetched:
+        f = self._client.fetch(url, accept=accept, max_bytes=max_bytes)
         return Fetched(
             body=f.body, content_type=f.content_type, final_url=f.final_url, truncated=f.truncated
         )
 
-    return fetch
+
+def earth_fetcher(web: WebClient) -> Fetcher:
+    """A fetcher that may contact only the Earth source hosts (narrowed per tool run)."""
+    return EarthFetcher(web, EARTH_HOSTS)
 
 
 # ---- argument and output models ---------------------------------------------------------
@@ -275,6 +304,8 @@ class RegionalArgs(Args):
 
     @model_validator(mode="after")
     def _check(self) -> RegionalArgs:
+        if self.year > scedc.last_year():
+            raise ValueError(f"year must be {scedc.last_year()} or earlier (no future catalogue)")
         edges = (self.south, self.north, self.west, self.east)
         if any(e is None for e in edges) and any(e is not None for e in edges):
             raise ValueError("give all four box edges (south, north, west, east) or none")
@@ -295,11 +326,22 @@ def _svc(ctx: ToolContext) -> EarthService:
     return svc
 
 
-async def _call(fn: Any, **kwargs: Any) -> dict[str, Any]:
+_STATUS = {"unavailable": 503, "invalid": 422, "forbidden": 403, "cancelled": 409, "timeout": 504}
+
+
+async def _call(fn: Any, *, stop: Stop | None = None, **kwargs: Any) -> dict[str, Any]:
+    """Run a blocking service call in a worker thread. With ``stop``, a cancelled or timed-out
+    tool run sets the flag, and the service stops at its next request or decode."""
+    if stop is not None:
+        kwargs["stop"] = stop
     try:
         out: dict[str, Any] = await asyncio.to_thread(fn, **kwargs)
+    except asyncio.CancelledError:
+        if stop is not None:
+            stop.set()
+        raise
     except EarthError as exc:
-        status = 503 if exc.code == "unavailable" else 422 if exc.code == "invalid" else 502
+        status = _STATUS.get(exc.code, 502)
         raise ToolError(f"earth_{exc.code}", exc.message, status=status) from exc
     return out
 
@@ -326,6 +368,18 @@ def _era5_scope(a: Any, _ctx: ToolContext) -> list[tuple[str, str | None]]:
     if getattr(a, "compare_hadcrut5", False):
         scopes.append(("net.fetch", GLOBAL_TEMPERATURE.host))  # the HadCRUT5 cross-check
     return scopes
+
+
+def _scoped(handler: Any, scope: Any) -> Any:
+    """Run ``handler`` on an Earth service view limited to the tool's own scope hosts."""
+
+    async def run(a: Any, ctx: ToolContext) -> Any:
+        if ctx.earth is not None:
+            hosts = frozenset(h for cap, h in scope(a, ctx) if cap == "net.fetch" and h)
+            ctx = replace(ctx, earth=ctx.earth.scoped(hosts))
+        return await handler(a, ctx)
+
+    return run
 
 
 def _model_scope(_a: Any, _ctx: ToolContext) -> list[tuple[str, str | None]]:
@@ -570,6 +624,7 @@ async def _hindcast(a: HindcastArgs, ctx: ToolContext) -> EarthOut:
 async def _era5(a: Era5Args, ctx: ToolContext) -> EarthOut:
     d = await _call(
         _svc(ctx).era5_anomaly,
+        stop=Stop(deadline_s=ERA5_DEADLINE_S),
         year=a.year,
         months=list(a.months),
         compare=a.compare_hadcrut5,
@@ -633,6 +688,7 @@ def _net_tool(
     host: str | None,
     scope: Any = None,
 ) -> Tool:
+    scope = scope or _net_scope(host)
     return Tool(
         define(
             id=tool_id,
@@ -656,8 +712,8 @@ def _net_tool(
         ),
         model,
         EarthOut,
-        handler,
-        scope or _net_scope(host),
+        _scoped(handler, scope),
+        scope,
         _sources,
         _net_health,
     )

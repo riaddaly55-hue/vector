@@ -405,7 +405,10 @@ const regionalFixture = (): RegionalData => ({
     fitted_rate: [{ t_days: 0.1, rate_per_day: 200 }, { t_days: 100, rate_per_day: 0.2 }],
   },
   events: [quake("r1", 0, 7.1), quake("r2", 1, 3.0)],
-  checks: [{ name: "Omori–Utsu p of the aftershock sequence", value: 1.12, reference: "typical 0.9–1.5", passed: true }],
+  checks: [
+    { name: "b-value against the published Southern California value", value: 1.16, reference: "≈ 1.0 (0.8–1.2)", passed: true, caveat: "the catalogue mixes magnitude types (l: 2, w: 1)" },
+    { name: "Omori–Utsu p of the aftershock sequence", value: 1.12, reference: "typical 0.9–1.5", passed: true },
+  ],
 });
 
 describe("earth round 3 workspace", () => {
@@ -461,6 +464,10 @@ describe("earth round 3 workspace", () => {
     expect(api.regional).toHaveBeenCalledWith(2019, true);
     expect(screen.getByTestId("omori-chart")).toBeTruthy();
     expect(screen.getByTestId("gr-regional").textContent).toContain("SCEDC");
+    // the mixed-magnitude caveat sits beside the pass mark of the b-value check
+    const caveat = screen.getByTestId("gr-regional").querySelector("[data-testid=check-caveat]")!;
+    expect(caveat.textContent).toContain("mixes magnitude types");
+    expect(caveat.previousElementSibling?.textContent).toBe("passed");
     expect(screen.getByTestId("scrub-label").textContent).toContain("2 shown");
     // back to the USGS feed
     fireEvent.change(screen.getByLabelText("Globe shows"), { target: { value: "usgs" } });

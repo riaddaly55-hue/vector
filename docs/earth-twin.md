@@ -63,10 +63,18 @@ earthquake catalogue on hosts this network allows (see the probe below).
   URLs the code builds from validated integer z/x/y are fetched there. `raw.githubusercontent.com`
   and `storage.googleapis.com` are shared too: only fixed paths are fetched there (two CSV files,
   and the WeatherBench 2 Zarr store's metadata and chunk keys built from validated integers).
-  Redirects are validated hop by hop against the same host list.
+  Each tool run gets a web client limited to the hosts of that tool's own Guardian scope (for
+  example `earth.regional_catalogue` reaches only `scedc-pds.s3.amazonaws.com`), so a redirect
+  cannot reach another Earth host either; redirects are validated hop by hop. A same-host
+  redirect is recorded in the provenance as `final_url`.
 - Decoding: the Zarr chunks are decoded by a pure-Python Blosc 1 / LZ4 decoder with explicit
-  bounds (declared sizes checked, at most 64 MiB out, bit shuffle and other codecs refused), and
-  the array layout and time coordinate are checked against the store's metadata on every call.
+  bounds: the output is limited to the exact size the caller expects, block sizes must be a
+  multiple of the type size, no larger than the buffer and at least 128 bytes (the c-blosc
+  minimum) unless one block holds the whole buffer, block starts must follow the table and
+  strictly increase, and bit shuffle and other codecs are refused. The array layout and time
+  coordinate are checked against the store's metadata on every call. The ERA5 tool checks a
+  shared deadline and cancel flag before every request and every decode, so a cancelled or
+  timed-out run stops instead of downloading on in its worker thread.
 
 ## Verification evidence (2026-12-21)
 
@@ -279,6 +287,8 @@ it against the providers' published 2024 numbers and the two analyses against ea
 - **SCEDC 2019 and the Ridgecrest aftershocks** (`earth.regional_catalogue`, 1 request, 5.5 MB):
   65 856 local earthquakes (skipped and counted: 691 quarry blasts, 60 regional events);
   magnitude types ML 65 354, `lr` 249, Mw 173, `h` 80 (a warning says they are not converted).
+  (These Round 3 stability numbers used a six-value window; they are superseded by the corrected
+  five-value window, see "Review and audit fixes" below.)
   b-value stability gives Mc 3.4 and b = **1.163 ± 0.047** (671 events); below 3.4 the b-value
   rises steadily with Mc (0.63 at M0.8, 0.80 at M1.8, 0.91 at M3.0), so no lower Mc is stable in
   this year, which is dominated by one sequence with early incompleteness and mixed magnitude
@@ -315,8 +325,9 @@ Screenshots: `docs/verification/earth-round3/earth-r3-hindcast.png`,
 Backend: ruff and ruff format clean; lint-imports 28 kept; mypy clean for every file except five
 `import-not-found` errors for numpy/cadquery in `forge/ops` (those extras are not installed in
 this worktree's environment; no Earth file is involved). test_earth + test_earth_round3:
-45 passed, 9 skipped (the live tests and one numpy check); with the live flag 7 passed and the
-USGS one skipped. test_earth, test_earth_round3, test_tools, test_toolplan, test_result_shapes:
+45 passed, 9 skipped in this worktree (8 live tests and one numpy check); 46 passed, 8 skipped
+where numpy is installed (the coordinator's run after the merge). With the live flag 7 passed and
+the USGS one skipped. test_earth, test_earth_round3, test_tools, test_toolplan, test_result_shapes:
 136 passed, 19 skipped. Registry 134 tools (13 Earth), API list 144. Frontend: typecheck clean,
 vitest 298 passed (20 files; earth.test.tsx 21), build passed. Secret scan: 0 findings.
 Full backend suite (once, at the end): 1694 passed, 180 skipped, 2 failed. One failure was mine:
@@ -324,6 +335,68 @@ the tool-digest snapshot lacked the four new tools and `earth.gutenberg_richter@
 refreshed with `UPDATE_TOOL_DIGESTS=1` (additions only, no definition changed in place) and now
 passes. The other, `test_forge.py::test_frontend_fixtures_match_the_engine`, needs numpy, which is
 not installed in this worktree's environment (forge code, not touched here).
+
+## Review and audit fixes of round 3 (2026-12-22)
+
+The review accepted round 3 with no blockers and the security audit rated it LOW. The follow-ups:
+
+- **Blosc bounds.** `era5.floats` passes `max_bytes = n × itemsize` (the exact expected size).
+  The decoder refuses a block size larger than the buffer, not a multiple of the type size, or
+  below 128 bytes with more than one block, and block starts that do not strictly increase from
+  the end of the table.
+- **Recorded real-encoder fixture.** `backend/tests/fixtures/earth/era5_t2m_1959-01-01T00_64x32.blosc`
+  (6021 bytes, SHA-256 `76d4b710…`): the first 6-hourly step of the store's chunk
+  `2m_temperature/0.0.0`, encoded by the reference c-blosc 1.21.7 (numcodecs 0.17.1) with the
+  store's settings (LZ4, clevel 5, byte shuffle, float32). Our decoder reproduces c-blosc's
+  decoded SHA-256 (`96e0378d…`). A live test also decodes the full provider chunk (580 139 bytes,
+  two blocks, the second a non-split leftover) and matches c-blosc's decoded SHA-256
+  (`cdf3d9f9…`); it passed.
+- **Cancel and deadline.** `EarthService.era5_anomaly` takes a `Stop` (deadline 170 s inside the
+  tool's 180 s timeout); the tools layer sets it when the run is cancelled or times out. Checked
+  before every request and decode (tests: cancel before start, a passed deadline, cancel after
+  the third request, and the tool wrapper setting the flag on cancellation).
+- **Per-tool hosts.** `EarthService.scoped(hosts)` gives each tool run a view with the hosts of
+  its own scope; the tools layer's `EarthFetcher.only(hosts)` rebuilds the web client with exactly
+  those `only_hosts`. Any URL outside them is refused (`earth_forbidden`) before the cache or the
+  network is consulted. `final_url` enters the provenance when it differs from the URL.
+- **SCEDC input.** Event type, geographic type, magnitude type and quality codes must be 1–4
+  letters or digits (else `other`); an event id must be 1–12 digits (else the line counts as
+  malformed); at most 20 distinct skip reasons are kept (the rest count under `other`). The year
+  is capped at the current year (argument validation and URL builder).
+- **b-value stability window.** The docstring and code disagreed (six trials Mc … Mc + 0.5 in
+  the code, "5 bins" in the text). The code now follows Woessner & Wiemer (2005), eq. 5 (divisor
+  5 for Δm = 0.1) and the SeismoStats implementation of the Swiss Seismological Service
+  (`estimate_mc_b_stability`, `stability_range = 0.5`, "5x0.1 in the original paper"): b_ave over
+  the w = window / Δm trials Mc … Mc + window − Δm. A window that is not a whole number (≥ 2) of
+  bins is refused; `gutenberg_richter` rounds the 0.5 window to whole bins for other Δm. The
+  computation is now O(n + bins) with suffix sums of the count, ΣM and ΣM²; a test checks every
+  trial against `b_value()` and the five-trial mean.
+  **Effect on the live numbers (honest change):** SCEDC 2019 now gives Mc 1.9, b = **0.811 ±
+  0.008** (10 154 events; maximum curvature + 0.2 gives Mc 1.1, b = 0.706). This is inside the
+  0.8–1.2 reference, but only just, and is likely lowered by early-aftershock incompleteness and
+  mixed magnitude scales in a year dominated by Ridgecrest. Ridgecrest aftershocks (their own
+  Mc 1.9, b = 0.796 ± 0.009): Omori–Utsu **p = 1.167 ± 0.013**, c = 0.256 d, 6375 events; the KS
+  distance 0.0213 now exceeds the 5 % critical value 0.0170, so one Omori–Utsu law does not
+  describe the whole window at this lower magnitude; this is now a warning in the fit and a caveat
+  on the check. SCEDC 2023 is unchanged: Mc 1.5, b = 0.916 ± 0.016. The FIXTURE catalogue
+  (complete above M3.0, b = 1) is unchanged: Mc 3.0, b = 1.010 ± 0.014.
+- **Wording.** The SCEDC b-value note now reads "scored only with at least 100 events at or above
+  Mc; a year dominated by one aftershock sequence can legitimately differ from the long-term
+  value" (or "not scored: fewer than 100 events at or above Mc").
+- **Hindcast caveat.** The output carries `caveats` and both skill checks a `caveat`: the IGCC/AR6
+  aerosol forcing is partly constrained by the observed warming itself, so the test years are not
+  fully independent and the skill is somewhat optimistic.
+- **HUD.** A check's `caveat` (mixed magnitude scales, the hindcast forcing caveat, a rejected
+  KS test) is shown beside its pass mark ("passed ⚠ caveat: …"), not only in the warning list.
+
+Gates for these fixes: ruff and ruff format clean (502 files); lint-imports 28 kept; mypy clean
+except six `import-not-found` errors for numpy/cadquery in `forge/` (extras not installed here).
+test_earth + test_earth_round3: 53 passed, 10 skipped (9 live tests, one numpy check); with
+`EARTH_LIVE=1` 8 passed and the USGS one skipped. test_earth, test_earth_round3, test_tools,
+test_toolplan, test_result_shapes, test_tool_digests: 145 passed, 20 skipped (no tool definition
+changed). Frontend: typecheck clean, vitest 300 passed (21 files; earth.test.tsx 21), build passed.
+Secret scan: 1069 files, 0 findings. Full backend suite: 1707 passed, 183 skipped, 1 failed
+(`test_forge.py::test_frontend_fixtures_match_the_engine` needs numpy, not installed here).
 
 ## Next
 
@@ -337,6 +410,7 @@ not installed in this worktree's environment (forge code, not touched here).
    temperature) and a "same month across years" scrubber; a finer grid (1.5°) if the globe needs it.
 4. Seismic: b-value maps per region, Mc by goodness of fit next to stability, ETAS-free
    declustering before the b-value of a sequence year; hydrology relations still open.
-5. Still open (low): tool timeouts do not cancel a fetch already running in its thread; all
-   backend provenance and method text stays English in Arabic mode; the review nits from round 2
+5. Still open (low): a timed-out tool stops ERA5 at its next request or decode, but a single
+   request already in flight runs to its own network timeout, and the other data tools (one or a
+   few requests each) do not take the cancel flag yet; all backend provenance and method text stays English in Arabic mode; the review nits from round 2
    (live b outside 0.8–1.2 shown as informational; warn when Mc sits at the feed floor).

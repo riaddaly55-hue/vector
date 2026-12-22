@@ -10,7 +10,9 @@ ET is the event type (``eq`` earthquake, ``qb`` quarry blast, ``sn`` sonic, ``nt
 test, ``ex`` explosion, ...), GT the geographic type (``l`` local, ``r`` regional, ``t``
 teleseism), M the magnitude type (``l`` ML, ``w`` Mw, ``h``, ``c``, ``d``, ``n``, ...), Q the
 location quality. Only local earthquakes (ET ``eq``, GT ``l``) are kept; every other line is
-counted by reason, never silently dropped.
+counted by reason, never silently dropped. Provider codes are untrusted: a code that is not 1–4
+letters or digits becomes ``other``, an event id must be 1–12 digits (else the line counts as
+malformed), and at most 20 distinct skip reasons are kept (the rest count under ``other``).
 """
 
 from __future__ import annotations
@@ -25,16 +27,28 @@ BASE_URL = "https://scedc-pds.s3.amazonaws.com/earthquake_catalogs/SCEC_DC/"
 FIRST_YEAR = 1932
 MAX_BYTES = 16_000_000
 _DATE = re.compile(r"^\d{4}/\d{2}/\d{2}$")
+_TOKEN = re.compile(r"^[A-Za-z0-9]{1,4}$")
+_ID = re.compile(r"^\d{1,12}$")
+MAX_SKIP_KEYS = 20  # distinct skip reasons kept; the rest are counted under "other"
 
 
 class CatalogueError(ValueError):
     pass
 
 
+def last_year() -> int:
+    return datetime.now(UTC).year
+
+
 def catalogue_url(year: int) -> str:
-    if not FIRST_YEAR <= year <= 2100:
-        raise CatalogueError(f"year must be {FIRST_YEAR} or later")
+    if not FIRST_YEAR <= year <= last_year():
+        raise CatalogueError(f"year must be {FIRST_YEAR}–{last_year()}")
     return f"{BASE_URL}{int(year)}.catalog"
+
+
+def _token(value: str) -> str:
+    """A provider code as shown to the user and used as a key: short alphanumerics only."""
+    return value if _TOKEN.match(value) else "other"
 
 
 def parse(body: bytes) -> dict[str, Any]:
@@ -45,19 +59,26 @@ def parse(body: bytes) -> dict[str, Any]:
         raise CatalogueError("the catalogue is not ASCII text") from exc
     events: list[dict[str, Any]] = []
     skipped: Counter[str] = Counter()
+
+    def skip(reason: str) -> None:
+        if reason in skipped or len(skipped) < MAX_SKIP_KEYS - 1:
+            skipped[reason] += 1
+        else:
+            skipped["other"] += 1
+
     for line in text.splitlines():
         if not line.strip() or line.startswith("#"):
             continue
         f = line.split()
-        if len(f) < 11 or not _DATE.match(f[0]):
-            skipped["malformed"] += 1
+        if len(f) < 11 or not _DATE.match(f[0]) or not _ID.match(f[10]):
+            skip("malformed")
             continue
-        et, gt = f[2], f[3]
+        et, gt = _token(f[2]), _token(f[3])
         if et != "eq":
-            skipped[f"event type {et}"] += 1
+            skip(f"event type {et}")
             continue
         if gt != "l":
-            skipped[f"geographic type {gt}"] += 1
+            skip(f"geographic type {gt}")
             continue
         try:
             sec = float(f[1][6:])
@@ -67,7 +88,7 @@ def parse(body: bytes) -> dict[str, Any]:
             t = datetime(y, mo, d, hh, mm, min(whole, 59), tzinfo=UTC)
             mag, lat, lon, depth = float(f[4]), float(f[6]), float(f[7]), float(f[8])
         except (ValueError, IndexError):
-            skipped["malformed"] += 1
+            skip("malformed")
             continue
         vals = (mag, lat, lon, depth)
         if (
@@ -76,18 +97,18 @@ def parse(body: bytes) -> dict[str, Any]:
             or not -90 <= lat <= 90
             or not -180 <= lon <= 180
         ):
-            skipped["non-physical value"] += 1
+            skip("non-physical value")
             continue
         events.append(
             {
                 "time_ms": round(t.timestamp() * 1000 + (sec - whole) * 1000),
                 "time": f"{f[0].replace('/', '-')}T{f[1][:8]}Z",
                 "magnitude": mag,
-                "magnitude_type": f[5],
+                "magnitude_type": _token(f[5]),
                 "latitude": lat,
                 "longitude": lon,
                 "depth_km": depth,
-                "quality": f[9],
+                "quality": _token(f[9]),
                 "id": f[10],
             }
         )
