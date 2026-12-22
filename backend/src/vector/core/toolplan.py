@@ -838,6 +838,13 @@ def unwrap_args(arguments: Any, outputs: Mapping[str, Any]) -> tuple[Any, list[s
 
 
 _BARE_REF = re.compile(r"(?<![\w.{$])(s[0-9]{1,2}(?:\.[A-Za-z_]\w*|\[[0-9]+\])+)")
+# a {"$ref": "s1...."} object written as text inside a longer expression (observed live:
+# ``({$ref: "s1.result.eigen[0].eigenvalue.exact"}) * (...)``)
+_EMBED_REF = re.compile(
+    r"""\{\s*["']?\$ref["']?\s*:\s*["']?(?:\{\{\s*)?"""
+    r"(s[0-9]{1,2}(?:\.[A-Za-z_]\w*|\[[0-9]+\])+)"
+    r"""(?:\s*\}\})?["']?\s*\}"""
+)
 
 
 _REF_STRING = re.compile(
@@ -866,7 +873,18 @@ def inline_bare_refs(arguments: Any, outputs: Mapping[str, Any]) -> tuple[Any, l
             notes.append(f"{ref} (written as text) → {{{{{ref}}}}}")
             return "{{" + ref + "}}"
 
+        def unwrap(m: re.Match[str]) -> str:
+            return sub(m) if sub_ok(m.group(1)) else m.group(0)
+
+        v = _EMBED_REF.sub(unwrap, v)
         return _BARE_REF.sub(sub, v)
+
+    def sub_ok(ref: str) -> bool:
+        try:
+            found = lookup(outputs, ref)
+        except RefError:
+            return False
+        return _num(found) is not None or _num(_text(found)) is not None
 
     def walk(v: Any) -> Any:
         if isinstance(v, dict):
@@ -922,6 +940,27 @@ def _text(v: Any) -> str:
     return json.dumps(v, ensure_ascii=False, default=str)[:200]
 
 
+def _same_number(a: Any, b: Any) -> bool:
+    """Equal numbers up to floating-point rounding (a unit conversion of 9 m² gives
+    90000.00000000001 cm², which is 90000): relative 1e-9, nothing looser."""
+    x, y = _num(a), _num(b)
+    if x is None or y is None:
+        return False
+    return x == y or abs(x - y) <= 1e-9 * max(abs(x), abs(y))
+
+
+def _same_text(a: Any, b: Any) -> bool:
+    """The same expression in two spellings of the power operator and spacing
+    (``3*x^2 - 3`` and ``3*x**2 - 3``); no algebra, so different forms still differ."""
+    if not (isinstance(a, str) and isinstance(b, str)):
+        return False
+
+    def norm(t: str) -> str:
+        return re.sub(r"\s+", "", t.replace("**", "^"))
+
+    return norm(a) == norm(b)
+
+
 def _value_ref(v: Any) -> str | None:
     if isinstance(v, Mapping) and set(v) == {"$ref"} and isinstance(v["$ref"], str):
         return str(v["$ref"])
@@ -974,7 +1013,7 @@ def run_check(c: PlanCheck, outputs: Mapping[str, Any]) -> CheckResult:
     if c.op == "nonempty":
         return res(bool(got), f"value {_text(got)}")
     if c.op == "equals":
-        same = got == expected or (_num(got) is not None and _num(got) == _num(expected))
+        same = got == expected or _same_number(got, expected) or _same_text(got, expected)
         if (
             not same
             and isinstance(got, Mapping | list)

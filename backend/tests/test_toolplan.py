@@ -1279,6 +1279,34 @@ def test_a_reference_written_as_text_in_an_expression_reads_the_tool_output() ->
         "g": {"$ref": "s1.x"},
     }
     assert TP.inline_bare_refs(same, outputs) == (same, [])
+    # a $ref object written as text INSIDE an expression (live: D2 acceptance run 4, mx-diag)
+    eig = {
+        "s1": {
+            "result": {"eigen": [{"eigenvalue": {"exact": "2"}}, {"eigenvalue": {"exact": "5"}}]}
+        }
+    }
+    expr = {"expression": '({$ref: "{{s1.result.eigen[0].eigenvalue.exact}}"}) * '
+            '({"$ref": "s1.result.eigen[1].eigenvalue.exact"})'}  # fmt: skip
+    fixed3, notes3 = TP.inline_bare_refs(expr, eig)
+    assert TP.resolve(fixed3, eig)["expression"] == "(2) * (5)" and len(notes3) == 2
+    # one that does not resolve is left as written (nothing guessed)
+    bad = {"expression": '({$ref: "s1.result.nothing"}) * 2'}
+    assert TP.inline_bare_refs(bad, eig) == (bad, [])
+
+
+def test_equals_ignores_float_rounding_and_power_spelling_only() -> None:
+    """Live (D2 acceptance run 4): 90000 vs 90000.00000000001 (mx-area) and 3*x^2 - 3 vs
+    3*x**2 - 3 (mx-crit) were reported as different."""
+    outs = {"s1": {"result": {"value": 9 * 10000.000000000002, "d": "3*x^2 - 3"}}}
+
+    def chk(**kw: Any) -> TP.CheckResult:
+        return TP.run_check(TP.PlanCheck(step="s1", **kw), outs)
+
+    assert chk(path="result.value", op="equals", value=90000).passed
+    assert not chk(path="result.value", op="equals", value=90000.01).passed
+    assert chk(path="result.d", op="equals", value="3*x**2 - 3").passed
+    assert chk(path="result.d", op="equals", value="3 * x ** 2 - 3").passed
+    assert not chk(path="result.d", op="equals", value="3*(x^2 - 1)").passed  # no algebra
 
 
 def test_a_check_path_missing_only_a_unit_suffix_is_repointed() -> None:
