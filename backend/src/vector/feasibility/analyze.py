@@ -298,7 +298,13 @@ class _B:
                 "class": cls or classify_ratio(ratio),
                 "reason": None
                 if math.isfinite(ratio)
-                else ("not modelled" if not math.isfinite(need) else "no available technology"),
+                else (
+                    "not modelled"
+                    if not math.isfinite(need)
+                    else "excluded by physics"
+                    if cls == "inconsistent"
+                    else "no available technology"
+                ),
                 "basis": basis,
                 "ref": ref,
             }
