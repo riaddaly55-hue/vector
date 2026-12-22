@@ -1,12 +1,24 @@
 /**
  * The Earth twin globe (three.js, WebGL2). It draws only what the backend returned: the terrain grid from
  * `earth.terrain` (relief exaggerated for display, the factor is shown in the HUD), earthquake markers from
- * `earth.earthquakes` and the curated GHCN station positions. No texture or tile is fetched from the browser.
+ * `earth.earthquakes` (or `earth.regional_catalogue`), the curated GHCN station positions, and an ERA5 monthly
+ * anomaly frame from `earth.reanalysis_anomaly` that recolours the surface while keeping its relief. No texture or tile is fetched from the browser.
  * Loaded with the Earth workspace only (its own chunk).
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { latLonToVec3, quakeSize, sphereMesh, srgbToLinear, vec3ToLatLon, type Quake, type TerrainGrid } from "./grid";
+import {
+  anomalyColor,
+  latLonToVec3,
+  quakeSize,
+  sampleField,
+  sphereMesh,
+  srgbToLinear,
+  vec3ToLatLon,
+  type Field,
+  type Quake,
+  type TerrainGrid,
+} from "./grid";
 
 export interface GlobePick {
   kind: "quake" | "station" | "surface";
@@ -49,6 +61,9 @@ export class Globe {
   private pickables: THREE.Object3D[] = [];
   private down: { x: number; y: number } | null = null;
   private rim: THREE.Mesh;
+  // terrain colours (linear) kept so an anomaly overlay can be removed again
+  private terrainColors: Float32Array | null = null;
+  private anomaly: Field | null = null;
   // marker geometry and materials are shared and created once: the scrubber and Play
   // redraw the quake layer every 100 ms, so per-call allocations would leak GPU memory
   private quakeGeo = new THREE.SphereGeometry(1, 10, 8);
@@ -124,6 +139,7 @@ export class Globe {
     geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     // the ramp is written in sRGB; three.js shades in linear space
     for (let i = 0; i < colors.length; i++) colors[i] = srgbToLinear(colors[i]!);
+    this.terrainColors = colors.slice();
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
     geo.computeVertexNormals();
@@ -131,6 +147,44 @@ export class Globe {
     (this.surface.material as THREE.Material).dispose();
     this.surface.geometry = geo;
     this.surface.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.1 });
+    this.applyColors();
+    this.dirty = true;
+  }
+
+  /** Colour the surface by an anomaly field (kelvin), or restore the terrain colours with `null`. */
+  setAnomaly(field: Field | null) {
+    this.anomaly = field;
+    this.applyColors();
+  }
+
+  private applyColors() {
+    const geo = this.surface.geometry;
+    const pos = geo.getAttribute("position");
+    let attr = geo.getAttribute("color") as THREE.BufferAttribute | undefined;
+    if (!this.anomaly) {
+      if (attr && this.terrainColors && attr.array.length === this.terrainColors.length) {
+        (attr.array as Float32Array).set(this.terrainColors);
+        attr.needsUpdate = true;
+      }
+      this.dirty = true;
+      return;
+    }
+    if (!attr) {
+      // the placeholder sphere has no colours yet: give it some and switch the material to use them
+      attr = new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3);
+      geo.setAttribute("color", attr);
+      (this.surface.material as THREE.Material).dispose();
+      this.surface.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.1 });
+    }
+    const out = attr.array as Float32Array;
+    for (let i = 0; i < pos.count; i++) {
+      const [lat, lon] = vec3ToLatLon(pos.getX(i), pos.getY(i), pos.getZ(i));
+      const c = anomalyColor(sampleField(this.anomaly, lat, lon));
+      out[3 * i] = srgbToLinear(c[0]);
+      out[3 * i + 1] = srgbToLinear(c[1]);
+      out[3 * i + 2] = srgbToLinear(c[2]);
+    }
+    attr.needsUpdate = true;
     this.dirty = true;
   }
 

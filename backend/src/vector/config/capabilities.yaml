@@ -282,6 +282,17 @@ capabilities:
   name: Earth digital twin (federated, T1-T5)
   phase: 10
   maturity: M1
+  notes: Standing track (docs/earth-twin.md). Implemented and tested in CI - 13 Guardian-gated
+    earth.* tools (R0 models, R2 read-only open data on exact hosts) with provenance on every
+    result; globe with terrain, earthquakes, GHCN stations and ERA5 monthly anomaly frames on a
+    scrubber; zero-dimensional and two-layer energy-balance models; HadCRUT5/GISTEMP global
+    series and a forced two-layer hindcast (IGCC 2024 forcing, test years unseen by the fit);
+    GHCN station trend hindcast; Gutenberg-Richter b-value (Mc by maximum curvature or b-value
+    stability) and Omori-Utsu aftershock fit on the SCEDC catalogue. Verified live from the
+    development network for terrain, GHCN, global temperature, forcing, ERA5 (WeatherBench 2)
+    and SCEDC; USGS and Open-Meteo parsers tested on fixtures only (hosts refused here).
+    Deferred - regional b-value maps, hydrology, ocean and air-quality layers. Not measured on
+    the reference device.
 - id: engineering.intelligence
   name: Engineering intelligence & invention pipelines
   phase: 11
@@ -922,6 +933,40 @@ capabilities:
     tests). Stress peaks at supports are reported separately as singular. HUD stress viewer with
     deformation scale and mode shapes. Deferred - contact, plasticity, large deflection, thermal
     loads, shells/beams, NAFEMS LE1/LE10 decks. Not measured on the reference device.'
+- id: forge.design
+  name: Detailed generic designs and the 74-part components library
+  phase: 12
+  maturity: M2
+  depends_on:
+  - tools.registry
+  feasibility: high
+  complexity: high
+  priority: P1
+  hardware: None.
+  security: 'forge.compute R0: validated arguments run in the isolated forge worker (no network,
+    job-directory writes only, time/CPU/memory limits).'
+  notes: 'Directive #5 items B1 and C (docs/directive-5.md). Desktop 6-axis arm as real
+    CadQuery/OpenCascade geometry (113 solids, 87 parts, 46 ISO fasteners, 6 library actuators,
+    bearings, swept cables, suction bellows gripper), parameters that rebuild it, collision-free
+    joint limits from an interference sweep, BOM and mass, GLB for the studio viewer, STEP on
+    request. Library of 74 parametric parts in 12 families with datasheet or ISO dimensions and
+    named sources. Housings are solid bodies (mass is an upper bound).'
+- id: forge.render
+  name: Offline photoreal rendering (Blender Cycles, CPU)
+  phase: 12
+  maturity: M1
+  depends_on:
+  - forge.design
+  feasibility: high
+  complexity: medium
+  priority: P1
+  hardware: Optional Blender Python 3.13 environment (scripts/setup-blender.sh, about 1 GB).
+  security: 'forge.render R1 (asks first): Blender runs from its own venv as an allowlisted
+    solver inside the isolated forge worker with a fixed copied script and a job file; no
+    network; writes only in the job directory.'
+  notes: 'Directive #5 item D (offline part). Studio scene (area lights, seamless backdrop, AgX),
+    the same 28 material presets as the real-time viewer, depth of field, OpenImageDenoise;
+    still or turntable MP4 (ffmpeg). Limited to the 300 s tool timeout.'
 - id: forge.body
   name: General human body model (generic adult anthropometry and ranges of motion)
   phase: 12

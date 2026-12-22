@@ -46,6 +46,7 @@ _VERSIONS = {
     "forge.fea": "0.3.0",
     "forge.body": "0.2.0",
 }
+RENDER_CAPABILITY = "forge.render"
 
 MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
     "forge.materials",
@@ -57,6 +58,8 @@ FEA = "forge.fea"
 OPTIMIZE = "forge.optimize"
 BODY = "forge.body"
 MULTIBODY = "forge.multibody"
+DESIGN = "forge.design"
+RENDER = "forge.render"
 TEMPLATES: dict[str, Callable[..., dict[str, Any]]] = {
     "two_bar_linkage": templates.two_bar_linkage,
     "robot_arm": templates.robot_arm,
@@ -114,6 +117,39 @@ class BodyArgs(Args):
     payload_kg: float = Field(default=0.0, ge=0.0, le=100.0)
     shoulder_flexion_deg: float = Field(default=90.0, ge=-90.0, le=200.0)
     samples: int = Field(default=13, ge=3, le=41)
+
+
+class DesignArgs(Args):
+    """A detailed generic design (B1 desktop 6-axis arm) or one library component."""
+
+    action: Literal["build", "part", "library"] = "build"
+    design: Literal["arm6"] = "arm6"
+    params: dict[Annotated[str, StringConstraints(max_length=40)], float] = Field(
+        default_factory=dict, max_length=16
+    )
+    step: bool = False
+    quality: Literal["draft", "standard", "fine"] = "standard"
+    component: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9_]+$")
+    query: str = Field(default="", max_length=60)
+    family: str | None = Field(default=None, max_length=24)
+
+
+class RenderArgs(Args):
+    """Offline photoreal render of a design with Blender Cycles (CPU)."""
+
+    design: Literal["arm6"] = "arm6"
+    params: dict[Annotated[str, StringConstraints(max_length=40)], float] = Field(
+        default_factory=dict, max_length=16
+    )
+    mode: Literal["still", "turntable"] = "still"
+    width: int = Field(default=1920, ge=320, le=3840)
+    height: int = Field(default=1080, ge=180, le=2160)
+    samples: int = Field(default=96, ge=4, le=512)
+    seconds: float = Field(default=10.0, ge=1.0, le=20.0)
+    fps: int = Field(default=24, ge=8, le=30)
+    azimuth: float = Field(default=35.0, ge=-360, le=360)
+    elevation: float = Field(default=16.0, ge=-10, le=85)
+    dof: bool = True
 
 
 class PartArgs(Args):
@@ -233,7 +269,7 @@ async def _run_cad(
     tool: str,
     operation: str,
     args: dict[str, Any],
-    profile: Profile,
+    profile: Profile | Literal["render"],
     describe: Callable[[dict[str, Any]], str] | None = None,
 ) -> ForgeOut:
     svc = _forge(ctx)
@@ -368,6 +404,58 @@ async def _materials(a: MaterialsArgs, ctx: ToolContext) -> Out:
 
 def _short_sources(srcs: list[str]) -> str:
     return "; ".join(x.split(",")[0] for x in srcs)
+
+
+def _design_text(r: dict[str, Any]) -> str:
+    c = r.get("counts") or {}
+    text = (
+        f"{c.get('parts', 0)} parts ({c.get('solids', 0)} solids), {c.get('joints', 0)} joints, "
+        f"{c.get('motors', 0)} motors, {c.get('fasteners', 0)} fasteners, "
+        f"{c.get('triangles', 0)} triangles, mass {r.get('mass_g', 0) / 1000:.3g} kg, "
+        f"built in {(r.get('timing_s') or {}).get('total', 0)} s"
+    )
+    if r.get("render"):
+        rr = r["render"]
+        text += f"; rendered {rr['width']}x{rr['height']} {rr['mode']} in {rr['seconds']} s"
+    return text
+
+
+async def _design(a: DesignArgs, ctx: ToolContext) -> Out:
+    from vector.forge import library
+
+    if a.action == "library":
+        rows = library.search(a.query, family=a.family)[:40]
+        per = {f: sum(c.family == f for c in library.CATALOGUE.values()) for f in library.FAMILIES}
+        fams = ", ".join(f"{k} {v}" for k, v in per.items())
+        return ForgeOut(
+            tool=DESIGN,
+            verdict="data",
+            data={"count": len(library.CATALOGUE), "families": per, "parts": rows},
+            text=f"{len(rows)} of {len(library.CATALOGUE)} library parts ({fams})",
+        )
+    if a.action == "part":
+        if not a.component or a.component not in library.CATALOGUE:
+            raise ToolError("invalid_input", "name a library component id", status=422)
+        return await _run_cad(
+            ctx,
+            DESIGN,
+            "design.part",
+            {"component": a.component},
+            "standard",
+            lambda r: f"{r['component']['name']}, {r['component']['triangles']} triangles",
+        )
+    return await _run_cad(
+        ctx,
+        DESIGN,
+        "design.build",
+        {"design": a.design, "params": a.params, "step": a.step, "quality": a.quality},
+        "standard",
+        _design_text,
+    )
+
+
+async def _render(a: RenderArgs, ctx: ToolContext) -> Out:
+    return await _run_cad(ctx, RENDER, "design.render", a.model_dump(), "render", _design_text)
 
 
 async def _body(a: BodyArgs, ctx: ToolContext) -> Out:
@@ -684,6 +772,19 @@ def _multibody_health(ctx: ToolContext) -> tuple[str, list[str]]:
     return "available", []
 
 
+def _render_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    status, notes = _cad_health(ctx)
+    if status != "available":
+        return status, notes
+    from vector.forge.worker import blender_python
+
+    if blender_python() is None:
+        return "unavailable", ["Blender (bpy) not installed: run scripts/setup-blender.sh"]
+    if shutil.which("ffmpeg") is None:
+        return "degraded", ["ffmpeg missing: stills work, turntable MP4s do not"]
+    return "available", []
+
+
 def _save_health(ctx: ToolContext) -> tuple[str, list[str]]:
     if ctx.forge is None or ctx.workspace is None:
         return "unavailable", ["the forge or the workspace is not configured"]
@@ -791,6 +892,23 @@ def forge_tools() -> list[Tool]:
          "the model spec the digital twin loads).",
          MultibodyArgs, _multibody, _compute_scope(MULTIBODY), (CAPABILITY,), 0, "compute",
          _multibody_health, 150.0),
+        (DESIGN, "Forge Detailed Design",
+         "Detailed generic designs and the components library. build: the desktop 6-axis "
+         "robot arm (arm6) as real CadQuery geometry with filleted housings, cover plates, six "
+         "library actuators, ISO fasteners, bearings, routed cables and a suction gripper; "
+         "parameters (link lengths, base diameter, arm width, fillet, plate size, finish) "
+         "rebuild it; returns joints with collision-free limits, assembly tree, BOM, mass and "
+         "a GLB for the studio viewer (STEP on request). library: search the 74 parametric "
+         "parts (servos, NEMA steppers, BLDC, bearings, ISO M2-M8 screws/nuts/washers, boards, "
+         "displays, cells, packs, connectors) with datasheet dimensions. part: one component.",
+         DesignArgs, _design, _compute_scope(DESIGN), (CAPABILITY,), 0, "compute", _cad_health,
+         150.0),
+        (RENDER, "Forge Photoreal Render",
+         "Offline photoreal render of a detailed design with Blender Cycles on the CPU: studio "
+         "lights, seamless backdrop, physically based materials, depth of field, denoising; "
+         "a 1920x1080 still or a turntable MP4. Takes up to 5 minutes and uses every core.",
+         RenderArgs, _render, lambda a, c: [(RENDER_CAPABILITY, RENDER)], (RENDER_CAPABILITY,),
+         1, "compute", _render_health, 300.0),
         (SAVE, "Forge Save Artifact",
          "Copy a forge artifact (STEP, STL, 3MF, JSON, CSV, report) into the workspace as a new "
          "file (fs.write on the target; never overwrites).",

@@ -6,13 +6,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { vi } from "vitest";
 import { parseCommand } from "../components/shell/command";
-import type { GutenbergData, Provenance, QuakeData, TerrainData, ToolAnswer, TrendData } from "../earth/api";
-import { decodeGrid, elevationColor, latLonToVec3, NO_DATA, quakesAt, sampleGrid, sphereMesh, vec3ToLatLon, type Quake } from "../earth/grid";
+import type { Era5Data, GutenbergData, HindcastData, Provenance, QuakeData, RegionalData, TerrainData, ToolAnswer, TrendData } from "../earth/api";
+import { ANOMALY_RAMP, anomalyColor, decodeGrid, elevationColor, latLonToVec3, NO_DATA, quakesAt, sampleField, sampleGrid, sphereMesh, vec3ToLatLon, type Quake } from "../earth/grid";
 import { earthAr, earthEn } from "../i18n/earthMessages";
 import { I18nProvider } from "../i18n/I18n";
 
 const api = vi.hoisted(() => ({
   layers: vi.fn(), terrain: vi.fn(), earthquakes: vi.fn(), station: vi.fn(), trend: vi.fn(), energy: vi.fn(), gutenbergSynthetic: vi.fn(),
+  globalTemperature: vi.fn(), hindcast: vi.fn(), era5: vi.fn(), regional: vi.fn(),
 }));
 vi.mock("../earth/api", async (orig) => ({ ...(await orig<typeof import("../earth/api")>()), earthApi: api }));
 
@@ -338,5 +339,138 @@ describe("earth round 2: b-value, strings, station results", () => {
     expect(panel.textContent).not.toContain("(ref ");
     expect(screen.getByText(new RegExp(earthAr["earth.skipped"]))).toBeTruthy();
     expect(earthAr["earth.grid"]).not.toBe(earthEn["earth.grid"]);
+  });
+});
+
+// ---- round 3: global temperature, forced hindcast, ERA5 frames, SCEDC and Omori (FIXTURE payloads) ----
+
+describe("earth round 3 helpers", () => {
+  it("samples a centred field with longitude wrap and clamped poles", () => {
+    // 4 x 2 cells of 90°: column 0 centred on 180°, row 0 centred on 45° N
+    const f = { width: 4, height: 2, lon0: -180, lat0: 45, step: 90, values: [0, 1, 2, 3, 10, 11, 12, 13] };
+    expect(sampleField(f, 45, -180)).toBeCloseTo(0);
+    expect(sampleField(f, 45, -90)).toBeCloseTo(1);
+    expect(sampleField(f, 45, 180)).toBeCloseTo(0); // wraps
+    expect(sampleField(f, 45, 135)).toBeCloseTo(1.5); // between column 3 (90°) and column 0 (180°)
+    expect(sampleField(f, 0, -180)).toBeCloseTo(5); // halfway between the rows
+    expect(sampleField(f, 89, -90)).toBeCloseTo(1); // clamps north of the first row centre
+  });
+
+  it("colours anomalies on a warm/neutral diverging ramp", () => {
+    expect(anomalyColor(-99)).toEqual(ANOMALY_RAMP[0]![1]);
+    expect(anomalyColor(99)).toEqual(ANOMALY_RAMP[ANOMALY_RAMP.length - 1]![1]);
+    expect(anomalyColor(NaN)).toEqual(NO_DATA);
+    const lum = (c: number[]) => c[0]! + c[1]! + c[2]!;
+    expect(lum(anomalyColor(0))).toBeLessThan(lum(anomalyColor(-3)));
+    expect(lum(anomalyColor(0))).toBeLessThan(lum(anomalyColor(3)));
+    for (const [, [r, g, b]] of ANOMALY_RAMP) {
+      // neutral or warm: red >= green >= blue (no cool or green hue)
+      expect(r).toBeGreaterThanOrEqual(g);
+      expect(g).toBeGreaterThanOrEqual(b);
+    }
+  });
+});
+
+const hindcastFixture: HindcastData = {
+  dataset: "hadcrut5", observed_label: "observation (FIXTURE)", forcing_label: "FIXTURE forcing",
+  lambda_w_m2_k: 1.24, implied_ecs_k: 3.17,
+  fit: { years: [1850, 1990], n_years: 141, rmse: 0.13 },
+  hindcast: { years: [1991, 2024], n_years: 34, rmse: 0.19, bias: 0.12, rmse_climatology: 0.85, rmse_linear_trend: 0.53, skill_vs_climatology: 0.95, skill_vs_linear_trend: 0.87 },
+  uncalibrated_cmip5_mean: { lambda_w_m2_k: 1.13, rmse: 0.25, bias: 0.19 },
+  series: { years: [1850, 1990, 1991, 2024], observed: [0, 0.4, null, 1.5], model: [0, 0.45, 0.5, 1.6], model_cmip5_mean_lambda: [0, 0.5, 0.55, 1.7], forcing_total: [0.3, 1.5, 1.6, 3.3] },
+  baseline: [1850, 1900],
+  checks: [{ name: "hindcast 1991–2024 beats the fit-period climatology", value: 0.95, reference: "> 0", passed: true }],
+  assumptions: ["FIXTURE assumption"],
+};
+
+const eraFixture: Era5Data = {
+  year: 2016, months: [1, 2],
+  grid: { width: 4, height: 2, lon0: -180, lat0: 45, step_deg: 90, layout: "fixture" },
+  climatology: "fixture", method: "FIXTURE method",
+  frames: [
+    { month: "2016-01", steps: 124, global_mean_k: 286.1, global_anomaly_k: 0.53, hadcrut5_anomaly_k: 0.57, anomaly_k: [1, 1, 1, 1, 2, 2, 2, 2], mean_k: [], anomaly_range_k: [1, 2] },
+    { month: "2016-02", steps: 116, global_mean_k: 286.6, global_anomaly_k: 0.68, hadcrut5_anomaly_k: 0.67, anomaly_k: [3, 3, 3, 3, 3, 3, 3, 3], mean_k: [], anomaly_range_k: [3, 3] },
+  ],
+  checks: [{ name: "ERA5 global-mean anomaly against HadCRUT5", value: 0.04, reference: "< 0.15 K", passed: true }],
+};
+
+const regionalFixture = (): RegionalData => ({
+  year: 2019, count: 3, returned: 2, max_magnitude: 7.1, skipped: { "event type qb": 1 }, magnitude_types: { l: 2, w: 1 },
+  gutenberg_richter: gr({ checks: [] }),
+  aftershocks: {
+    mainshock: { id: "m", time: "2019-07-06T03:19:53Z", magnitude: 7.1, magnitude_type: "w", latitude: 35.77, longitude: -117.6 },
+    radius_km: 50, count: 2,
+    omori: { K: 37.6, c_days: 0.0007, p: 1.12, sigma: { K: 5, c: 0.04, p: 0.05 }, n: 245, window_days: [0.1, 178], ks_distance: 0.05, ks_critical_5pct: 0.087, min_magnitude: 3.4, min_magnitude_rule: "fixture rule", warnings: [], method: "FIXTURE Omori method" },
+    observed_rate: [{ t_days: 0.2, rate_per_day: 100, count: 20 }, { t_days: 2, rate_per_day: 10, count: 20 }],
+    fitted_rate: [{ t_days: 0.1, rate_per_day: 200 }, { t_days: 100, rate_per_day: 0.2 }],
+  },
+  events: [quake("r1", 0, 7.1), quake("r2", 1, 3.0)],
+  checks: [
+    { name: "b-value against the published Southern California value", value: 1.16, reference: "≈ 1.0 (0.8–1.2)", passed: true, caveat: "the catalogue mixes magnitude types (l: 2, w: 1)" },
+    { name: "Omori–Utsu p of the aftershock sequence", value: 1.12, reference: "typical 0.9–1.5", passed: true },
+  ],
+});
+
+describe("earth round 3 workspace", () => {
+  beforeEach(() => {
+    Object.values(api).forEach((f) => f.mockReset());
+    api.layers.mockResolvedValue({ layers: [], stations: [], status: { online: true }, kinds: {} });
+    api.terrain.mockReturnValue(new Promise(() => undefined));
+    const quakes: QuakeData = { feed: "4.5_week", title: "", generated: null, count: 1, returned: 1, skipped: 0, max_magnitude: 5, events: [quake("u", 0, 5)] };
+    api.earthquakes.mockResolvedValue(answer(quakes, prov("earthquakes", "observation")));
+  });
+
+  const ui = () =>
+    render(
+      <I18nProvider initial="en">
+        <EarthWorkspace onClose={() => undefined} />
+      </I18nProvider>,
+    );
+
+  it("runs the forced hindcast and labels it a model with unseen test years", async () => {
+    api.hindcast.mockResolvedValue(answer(hindcastFixture, prov("climate_hindcast", "model")));
+    ui();
+    fireEvent.click(screen.getByText("Hindcast: fit 1850–1990, test 1991–2024"));
+    const box = await screen.findByTestId("hindcast");
+    expect(api.hindcast).toHaveBeenCalledWith(1990);
+    expect(screen.getByTestId("hindcast-chart")).toBeTruthy();
+    expect(box.textContent).toContain("1.24 W m⁻² K⁻¹");
+    expect(box.textContent).toContain("1991–2024");
+    expect(box.textContent).toContain("model");
+    expect(screen.getByTestId("prov-climate_hindcast")).toBeTruthy();
+  });
+
+  it("shows ERA5 frames on the month scrubber with legend, checks and the reanalysis label", async () => {
+    api.era5.mockResolvedValue(answer(eraFixture, prov("era5_monthly", "reanalysis")));
+    ui();
+    const layer = screen.getByTestId("era-layer");
+    fireEvent.click(layer.querySelector("button")!);
+    await waitFor(() => expect(screen.getByTestId("era-frame").textContent).toContain("2016-01"));
+    expect(api.era5).toHaveBeenCalledWith(2016);
+    expect(screen.getByTestId("anomaly-legend")).toBeTruthy();
+    expect(screen.getByTestId("prov-era5_monthly").textContent).toContain("reanalysis");
+    expect(screen.getByTestId("era-frame").textContent).toContain("HadCRUT5 (observation) +0.57 K");
+    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "1" } });
+    expect(screen.getByTestId("era-scrub-label").textContent).toContain("2016-02 · +0.68 K");
+  });
+
+  it("loads an SCEDC year onto the globe and shows the b-value and the Omori fit", async () => {
+    api.regional.mockResolvedValue(answer(regionalFixture(), prov("regional_catalogue", "observation")));
+    ui();
+    await waitFor(() => expect(screen.getByTestId("scrub-label").textContent).toContain("1 shown"));
+    const layer = screen.getByTestId("regional-layer");
+    fireEvent.click(layer.querySelector("button")!);
+    await waitFor(() => expect(screen.getByTestId("omori").textContent).toContain("1.12 ± 0.05"));
+    expect(api.regional).toHaveBeenCalledWith(2019, true);
+    expect(screen.getByTestId("omori-chart")).toBeTruthy();
+    expect(screen.getByTestId("gr-regional").textContent).toContain("SCEDC");
+    // the mixed-magnitude caveat sits beside the pass mark of the b-value check
+    const caveat = screen.getByTestId("gr-regional").querySelector("[data-testid=check-caveat]")!;
+    expect(caveat.textContent).toContain("mixes magnitude types");
+    expect(caveat.previousElementSibling?.textContent).toBe("passed");
+    expect(screen.getByTestId("scrub-label").textContent).toContain("2 shown");
+    // back to the USGS feed
+    fireEvent.change(screen.getByLabelText("Globe shows"), { target: { value: "usgs" } });
+    expect(screen.getByTestId("scrub-label").textContent).toContain("1 shown");
   });
 });

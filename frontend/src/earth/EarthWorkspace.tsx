@@ -1,6 +1,8 @@
 /**
- * The Earth twin workspace (standing track, docs/earth-twin.md): a 3D globe with terrain relief, USGS
- * earthquakes with a time scrubber, the curated NOAA GHCN-Daily stations and the energy-balance model.
+ * The Earth twin workspace (standing track, docs/earth-twin.md): a 3D globe with terrain relief, USGS or SCEDC
+ * earthquakes with a time scrubber, ERA5 monthly anomaly frames with a month scrubber, the curated NOAA
+ * GHCN-Daily stations, the observed global temperature with a forced two-layer hindcast, the Omori–Utsu
+ * aftershock fit and the energy-balance model.
  *
  * Every layer is one `earth.*` tool execution on the gateway, decided by Guardian (network reads are R2),
  * and every result is shown with its kind (observation, reanalysis, reference, model, scenario), source,
@@ -15,6 +17,10 @@ import {
   earthApi,
   type Check,
   type EnergyData,
+  type Era5Data,
+  type GlobalTempData,
+  type HindcastData,
+  type RegionalData,
   type GutenbergData,
   type LayersResponse,
   type Provenance,
@@ -24,7 +30,8 @@ import {
   type TrendData,
   type ToolAnswer,
 } from "./api";
-import { decodeGrid, quakesAt, sampleGrid, type TerrainGrid } from "./grid";
+import { AnomalyLegend, GlobalTempChart, HindcastChart, OmoriChart } from "./ClimateCharts";
+import { decodeGrid, quakesAt, sampleField, sampleGrid, type Field, type TerrainGrid } from "./grid";
 import type { Globe, GlobePick } from "./globe";
 import "./earth.css";
 
@@ -80,7 +87,13 @@ function Checks({ checks }: { checks: Check[] }) {
     <ul className="vx-earth-checks" aria-label={t("earth.checks")}>
       {checks.map((c) => (
         <li key={c.name} data-passed={String(c.passed)}>
-          <strong>{c.passed === null ? t("earth.info") : c.passed ? t("earth.passed") : t("earth.failed")}</strong> {c.name}:{" "}
+          <strong>{c.passed === null ? t("earth.info") : c.passed ? t("earth.passed") : t("earth.failed")}</strong>
+          {c.caveat && (
+            <span className="vx-earth-caveat" data-testid="check-caveat" title={c.caveat}>
+              {" "}⚠ {t("earth.caveat")}: {c.caveat}
+            </span>
+          )}{" "}
+          {c.name}:{" "}
           {JSON.stringify(c.value)} ({t("earth.ref")} {JSON.stringify(c.reference)}
           {c.tolerance ? `, ${c.tolerance}` : ""})
         </li>
@@ -145,14 +158,14 @@ function FmdChart({ g }: { g: GutenbergData }) {
   );
 }
 
-function Gutenberg({ g, fixture }: { g: GutenbergData; fixture: boolean }) {
+function Gutenberg({ g, fixture, label, testId }: { g: GutenbergData; fixture: boolean; label?: string; testId?: string }) {
   const { t } = useI18n();
   return (
-    <div className="vx-earth-gr" data-testid={fixture ? "gr-fixture" : "gr-feed"}>
+    <div className="vx-earth-gr" data-testid={testId ?? (fixture ? "gr-fixture" : "gr-feed")}>
       <h4>{t("earth.gr")}</h4>
       <p className="vx-ms-dim">
         <span className="vx-earth-kind" data-kind={fixture ? "fixture" : "model"}>{fixture ? "FIXTURE" : t("earth.kind.model")}</span>{" "}
-        {fixture ? t("earth.gr_fixture") : t("earth.gr_feed_label")}
+        {fixture ? t("earth.gr_fixture") : (label ?? t("earth.gr_feed_label"))}
       </p>
       <dl className="vx-earth-dl">
         <dt>{t("earth.gr_b")}</dt>
@@ -220,6 +233,17 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
   const [energy, setEnergy] = useState<Loaded<EnergyData>>(null);
   const [trendRes, setTrendRes] = useState<Loaded<TrendData>>(null);
   const [grFixture, setGrFixture] = useState<Loaded<GutenbergData>>(null);
+  const [gt, setGt] = useState<Loaded<GlobalTempData>>(null);
+  const [hc, setHc] = useState<Loaded<HindcastData>>(null);
+  const [era, setEra] = useState<Loaded<Era5Data>>(null);
+  const [eraYear, setEraYear] = useState(2016);
+  const [eraIdx, setEraIdx] = useState(0);
+  const [eraShow, setEraShow] = useState(true);
+  const [eraPlaying, setEraPlaying] = useState(false);
+  const [regional, setRegional] = useState<Loaded<RegionalData>>(null);
+  const [regYear, setRegYear] = useState(2019);
+  const [regAfter, setRegAfter] = useState(true);
+  const [source, setSource] = useState<"usgs" | "scedc">("usgs");
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -296,7 +320,10 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
     if (info && globe.current) globe.current.setStations(info.stations);
   }, [info, webgl]);
 
-  const events = useMemo(() => quakes?.data.events ?? [], [quakes]);
+  const events = useMemo(
+    () => (source === "scedc" && regional ? regional.data.events : (quakes?.data.events ?? [])),
+    [quakes, regional, source],
+  );
   const range = useMemo(() => {
     if (!events.length) return null;
     return { lo: events[0]!.time_ms, hi: events[events.length - 1]!.time_ms };
@@ -329,6 +356,25 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
     return () => window.clearInterval(h);
   }, [playing, range]);
 
+  // the ERA5 frame on the globe (recolours the surface, relief kept), and its month scrubber
+  const frame = era ? era.data.frames[Math.min(eraIdx, era.data.frames.length - 1)] : undefined;
+  const field: Field | null = useMemo(
+    () =>
+      era && frame
+        ? { width: era.data.grid.width, height: era.data.grid.height, lon0: era.data.grid.lon0, lat0: era.data.grid.lat0, step: era.data.grid.step_deg, values: frame.anomaly_k }
+        : null,
+    [era, frame],
+  );
+  useEffect(() => {
+    globe.current?.setAnomaly(eraShow ? field : null);
+  }, [field, eraShow, webgl, grid]);
+  useEffect(() => {
+    if (!eraPlaying || !era) return;
+    const n = era.data.frames.length;
+    const h = window.setInterval(() => setEraIdx((i) => (i + 1) % n), 900);
+    return () => window.clearInterval(h);
+  }, [eraPlaying, era]);
+
   const picked = pick?.kind === "quake" ? events.find((e) => e.id === pick.id) : undefined;
   const pickedStation = pick?.kind === "station" ? info?.stations.find((s) => s.id === pick.id) : undefined;
   // results belong to one station: picking another clears them, and a late answer for the
@@ -354,6 +400,25 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
   const runGrFixture = () => task("gr", async () => setGrFixture(unwrap(await earthApi.gutenbergSynthetic(), t)));
   const grFeed = quakes?.data.gutenberg_richter;
   const runEnergy = () => task("energy", async () => setEnergy(unwrap(await earthApi.energy({ co2_ratio: co2, years: 50 }), t)));
+
+  const loadGt = () => task("gt", async () => setGt(unwrap(await earthApi.globalTemperature("hadcrut5"), t)));
+  const runHc = () => task("hc", async () => setHc(unwrap(await earthApi.hindcast(1990), t)));
+  const loadEra = () =>
+    task("era", async () => {
+      const r = unwrap(await earthApi.era5(eraYear), t);
+      setEra(r);
+      setEraIdx(0);
+      setEraPlaying(false);
+    });
+  const loadRegional = () =>
+    task("regional", async () => {
+      const r = unwrap(await earthApi.regional(regYear, regAfter), t);
+      setRegional(r);
+      setSource("scedc");
+      setScrub(null);
+      const m = r.data.aftershocks?.mainshock;
+      globe.current?.focus(m?.latitude ?? 34.5, m?.longitude ?? -118.0);
+    });
 
   const layerInfo = (id: string) => info?.layers.find((l) => l.id === id);
   const err = (k: string) => (errors[k] ? <p className="vx-ms-error" role="alert">{errors[k]}</p> : null);
@@ -443,6 +508,122 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
           {grFixture && <Gutenberg g={grFixture.data} fixture />}
         </div>
 
+        <div className="vx-earth-layer" data-testid="regional-layer">
+          <div className="vx-rs-row">
+            <h4>{t("earth.layer.regional")}</h4>
+            <button type="button" disabled={busy.regional} onClick={() => void loadRegional()}>
+              {busy.regional ? t("earth.loading_layer") : t("earth.load")}
+            </button>
+          </div>
+          <label className="vx-earth-field">
+            {t("earth.reg_year")}{" "}
+            <input type="number" min={1932} max={new Date().getUTCFullYear()} value={regYear} onChange={(e) => setRegYear(Number(e.target.value))} />
+          </label>
+          <label className="vx-earth-field">
+            <input type="checkbox" checked={regAfter} onChange={(e) => setRegAfter(e.target.checked)} /> {t("earth.reg_aftershocks")}
+          </label>
+          {regional && (
+            <label className="vx-earth-field">
+              {t("earth.reg_source")}{" "}
+              <select
+                aria-label={t("earth.reg_source")}
+                value={source}
+                onChange={(e) => {
+                  setSource(e.target.value as "usgs" | "scedc");
+                  setScrub(null);
+                }}
+              >
+                <option value="usgs">{t("earth.source_usgs")}</option>
+                <option value="scedc">{t("earth.source_scedc")}</option>
+              </select>
+            </label>
+          )}
+          {err("regional")}
+          {regional && (
+            <>
+              <p className="vx-ms-dim">
+                {regional.data.count} · M{regional.data.max_magnitude} · {regional.data.returned} {t("earth.shown")}
+              </p>
+              <Prov p={regional.provenance} />
+              <Gutenberg g={{ ...regional.data.gutenberg_richter, checks: regional.data.checks }} fixture={false} label={t("earth.reg_label")} testId="gr-regional" />
+              {regional.data.aftershocks && (
+                <div className="vx-earth-gr" data-testid="omori">
+                  <h4>{t("earth.omori")}</h4>
+                  <p className="vx-ms-dim">
+                    {t("earth.mainshock")}: M{regional.data.aftershocks.mainshock.magnitude} {regional.data.aftershocks.mainshock.magnitude_type} ·{" "}
+                    {regional.data.aftershocks.mainshock.time}
+                  </p>
+                  {regional.data.aftershocks.error && <p className="vx-earth-warn">{regional.data.aftershocks.error}</p>}
+                  {regional.data.aftershocks.omori && (
+                    <>
+                      <p>
+                        <span className="vx-earth-kind" data-kind="model">{t("earth.kind.model")}</span>
+                      </p>
+                      <dl className="vx-earth-dl">
+                        <dt>p</dt>
+                        <dd>
+                          {regional.data.aftershocks.omori.p} ± {regional.data.aftershocks.omori.sigma.p ?? "–"}
+                        </dd>
+                        <dt>c</dt>
+                        <dd>
+                          {regional.data.aftershocks.omori.c_days} ± {regional.data.aftershocks.omori.sigma.c ?? "–"} {t("earth.days")}
+                        </dd>
+                        <dt>K</dt>
+                        <dd>{regional.data.aftershocks.omori.K}</dd>
+                        <dt>{t("earth.omori_n")}</dt>
+                        <dd>
+                          {regional.data.aftershocks.omori.n} · M ≥ {regional.data.aftershocks.omori.min_magnitude} ({regional.data.aftershocks.omori.min_magnitude_rule})
+                        </dd>
+                        <dt>{t("earth.ks")}</dt>
+                        <dd>
+                          {regional.data.aftershocks.omori.ks_distance} ({regional.data.aftershocks.omori.ks_critical_5pct})
+                        </dd>
+                        {regional.data.aftershocks.omori.warnings.map((w) => (
+                          <dd key={w} className="vx-earth-warn">{w}</dd>
+                        ))}
+                      </dl>
+                      <OmoriChart a={regional.data.aftershocks} />
+                      <p className="vx-ms-dim">{regional.data.aftershocks.omori.method}</p>
+                    </>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="vx-earth-layer" data-testid="era-layer">
+          <div className="vx-rs-row">
+            <h4>{t("earth.layer.era5")}</h4>
+            <button type="button" disabled={busy.era} onClick={() => void loadEra()}>
+              {busy.era ? t("earth.loading_layer") : t("earth.load")}
+            </button>
+          </div>
+          <label className="vx-earth-field">
+            {t("earth.era_year")}{" "}
+            <input type="number" min={1959} max={2022} value={eraYear} onChange={(e) => setEraYear(Number(e.target.value))} />
+          </label>
+          <label className="vx-earth-field">
+            <input type="checkbox" checked={eraShow} onChange={(e) => setEraShow(e.target.checked)} /> {t("earth.era_show")}
+          </label>
+          {err("era")}
+          {era && frame && (
+            <>
+              <AnomalyLegend />
+              <p className="vx-ms-dim" data-testid="era-frame">
+                {frame.month} · {t("earth.era_global")} {frame.global_mean_k} K · {t("earth.era_anom")} {frame.global_anomaly_k > 0 ? "+" : ""}
+                {frame.global_anomaly_k} K
+                {frame.hadcrut5_anomaly_k !== undefined && frame.hadcrut5_anomaly_k !== null
+                  ? ` · ${t("earth.era_hadcrut")} ${frame.hadcrut5_anomaly_k > 0 ? "+" : ""}${frame.hadcrut5_anomaly_k} K`
+                  : ""}
+              </p>
+              <Prov p={era.provenance} />
+              <Checks checks={era.data.checks} />
+              <p className="vx-ms-dim">{era.data.method}</p>
+            </>
+          )}
+        </div>
+
         <div className="vx-earth-layer">
           <label>
             <input type="checkbox" checked={show.stations} onChange={(e) => setShow((s) => ({ ...s, stations: e.target.checked }))} />{" "}
@@ -498,6 +679,29 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
             />
             <span data-testid="scrub-label">
               {fmtTime(now)} · {visible.length} {t("earth.shown")}
+            </span>
+          </div>
+        )}
+        {era && era.data.frames.length > 1 && (
+          <div className="vx-earth-scrub">
+            <button type="button" onClick={() => setEraPlaying((p) => !p)} aria-pressed={eraPlaying}>
+              {eraPlaying ? t("earth.pause") : t("earth.play")}
+            </button>
+            <input
+              type="range"
+              aria-label={t("earth.era_month")}
+              min={0}
+              max={era.data.frames.length - 1}
+              step={1}
+              value={eraIdx}
+              onChange={(e) => {
+                setEraPlaying(false);
+                setEraIdx(Number(e.target.value));
+              }}
+            />
+            <span data-testid="era-scrub-label">
+              ERA5 {frame?.month} · {frame && frame.global_anomaly_k > 0 ? "+" : ""}
+              {frame?.global_anomaly_k} K
             </span>
           </div>
         )}
@@ -597,6 +801,14 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
                 </dd>
               </>
             )}
+            {field && frame && (
+              <>
+                <dt>ERA5 {frame.month}</dt>
+                <dd data-testid="era-pick">
+                  {sampleField(field, pick.lat, pick.lon).toFixed(2)} K {t("earth.era_anom")} ({t("earth.kind.reanalysis")})
+                </dd>
+              </>
+            )}
           </dl>
         )}
         {station && (
@@ -610,6 +822,73 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
               {t("earth.min")} {station.data.min} °C · {station.data.quality_flagged_excluded} {t("earth.flagged")}
             </p>
             <Prov p={station.provenance} />
+          </div>
+        )}
+
+        <h3>{t("earth.climate")}</h3>
+        <div className="vx-earth-field">
+          <button type="button" disabled={busy.gt} onClick={() => void loadGt()}>
+            {busy.gt ? t("earth.loading_layer") : t("earth.gt_load")}
+          </button>
+          <button type="button" disabled={busy.hc} onClick={() => void runHc()}>
+            {busy.hc ? t("earth.loading_layer") : t("earth.hc_run")}
+          </button>
+        </div>
+        {err("gt")}
+        {gt && (
+          <div className="vx-earth-layer" data-testid="global-temp">
+            <h4>{gt.data.dataset_name}</h4>
+            <GlobalTempChart d={gt.data} />
+            <dl className="vx-earth-dl">
+              <dt>{t("earth.gt_latest")}</dt>
+              <dd>
+                {gt.data.latest_month}
+                {gt.data.incomplete_years.map((y) => ` · ${y.year}: ${y.months}/12, ${t("earth.gt_incomplete")}`).join("")}
+              </dd>
+            </dl>
+            <Checks checks={gt.data.checks} />
+            <Prov p={gt.provenance} />
+          </div>
+        )}
+        {err("hc")}
+        {hc && (
+          <div className="vx-earth-layer" data-testid="hindcast">
+            <p>
+              <span className="vx-earth-kind" data-kind="model">{t("earth.kind.model")}</span> {hc.data.observed_label}
+            </p>
+            <HindcastChart d={hc.data} />
+            <p className="vx-ms-dim">{t("earth.hc_chart")}</p>
+            <dl className="vx-earth-dl">
+              <dt>{t("earth.hc_lambda")}</dt>
+              <dd>{hc.data.lambda_w_m2_k} W m⁻² K⁻¹</dd>
+              <dt>{t("earth.hc_ecs")}</dt>
+              <dd>{hc.data.implied_ecs_k} K</dd>
+              <dt>{t("earth.hc_fit")}</dt>
+              <dd>
+                {hc.data.fit.years.join("–")} · {t("earth.rmse")} {hc.data.fit.rmse} °C
+              </dd>
+              <dt>{t("earth.hindcast")}</dt>
+              <dd>
+                {hc.data.hindcast.years.join("–")} · {t("earth.rmse")} {hc.data.hindcast.rmse} °C · {t("earth.bias")} {hc.data.hindcast.bias} °C
+              </dd>
+              <dt>{t("earth.skill")}</dt>
+              <dd>
+                {hc.data.hindcast.skill_vs_climatology} · {t("earth.hc_skill_lin")} {hc.data.hindcast.skill_vs_linear_trend}
+              </dd>
+              <dt>{t("earth.hc_cmip")}</dt>
+              <dd>
+                λ {hc.data.uncalibrated_cmip5_mean.lambda_w_m2_k} · {t("earth.rmse")} {hc.data.uncalibrated_cmip5_mean.rmse} °C
+              </dd>
+              <dt>{t("earth.hc_forcing")}</dt>
+              <dd>{hc.data.forcing_label}</dd>
+            </dl>
+            <Checks checks={hc.data.checks} />
+            <ul className="vx-ms-dim">
+              {hc.data.assumptions.map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
+            <Prov p={hc.provenance} />
           </div>
         )}
 

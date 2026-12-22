@@ -1,0 +1,492 @@
+"""B1: a generic desktop 6-axis robot arm, detailed (Directive #5 item B1).
+
+Every part is real CadQuery/OpenCascade geometry: filleted housings with proud cover plates
+(panel lines), flange adaptors, six library actuators (5 steppers and a serial bus servo), ISO
+fasteners at every mount, bearings, cable runs swept along splines with clips, amber warning
+labels, and a suction gripper with a three-convolution bellows. Each part belongs to one
+kinematic link; joints are given at the zero pose in the world frame (mm, Z up) so a viewer can
+animate them by products of exponentials.
+
+Zero pose: upper arm vertical, forearm horizontal along +X, tool pointing down.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from typing import Any
+
+from vector.forge.designs import PARAM, Design, DesignPart, Joint, bounded
+from vector.forge.library import get as component
+from vector.forge.library.build import build as build_component
+
+PARAMS: dict[str, PARAM] = {
+    "upper_arm_length": (220.0, 160.0, 320.0, "mm", "Upper arm length (J2 to J3)"),
+    "forearm_length": (200.0, 150.0, 300.0, "mm", "Forearm length (J3 to J5)"),
+    "base_diameter": (124.0, 104.0, 170.0, "mm", "Base tower diameter"),
+    "arm_width": (40.0, 30.0, 56.0, "mm", "Upper arm thickness"),
+    "housing_fillet": (8.0, 3.0, 14.0, "mm", "Housing edge fillet"),
+    "plate_size": (190.0, 150.0, 260.0, "mm", "Base plate size"),
+    "finish": (0.0, 0.0, 1.0, "", "Finish: 0 silver/graphite, 1 white/amber"),
+}
+
+# Directive #5 item B1 minimums, checked on every build
+MINIMUMS = {"joints": 6, "parts": 40, "motors": 6, "fasteners": 24}
+
+AL, STEEL, ABS, RUBBER = 2.70, 7.85, 1.05, 1.15  # g/cm3
+
+
+def _cq() -> Any:
+    import cadquery as cq
+
+    return cq
+
+
+def _rot_to(cq: Any, shape: Any, to: tuple[float, float, float]) -> Any:
+    """Rotate a shape so its +Z axis points along `to` (about the origin)."""
+    z = cq.Vector(0, 0, 1)
+    t = cq.Vector(*to).normalized()
+    axis = z.cross(t)
+    dot = max(-1.0, min(1.0, z.dot(t)))
+    if axis.Length < 1e-9:
+        return shape if dot > 0 else shape.rotate(cq.Vector(0, 0, 0), cq.Vector(1, 0, 0), 180)
+    return shape.rotate(cq.Vector(0, 0, 0), axis, math.degrees(math.acos(dot)))
+
+
+def _place(
+    cq: Any,
+    shape: Any,
+    to: tuple[float, float, float],
+    at: tuple[float, float, float],
+    spin: float = 0.0,
+) -> Any:
+    s = shape.rotate(cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), spin) if spin else shape
+    return _rot_to(cq, s, to).translate(cq.Vector(*at))
+
+
+def _fillet(wp: Any, sel: str, r: float) -> Any:
+    try:
+        return wp.edges(sel).fillet(r)
+    except Exception:  # OpenCascade refuses some fillets; keep the sharp body
+        return wp
+
+
+class _Builder:
+    def __init__(self, p: dict[str, float]) -> None:
+        self.cq = _cq()
+        self.p = p
+        self.parts: list[DesignPart] = []
+        self.features: list[dict[str, Any]] = []
+        self.n: dict[str, int] = {}
+        white = p["finish"] >= 0.5
+        self.housing = "paint_gloss_white" if white else "aluminum_anodized_silver"
+        self.accent = "anodized_orange" if white else "anodized_dark"
+        self.cover = "anodized_dark" if white else "gunmetal"
+
+    def add(
+        self,
+        name: str,
+        link: str,
+        shape: Any,
+        material: str,
+        kind: str | None = None,
+        density: float | None = AL,
+    ) -> None:
+        self.parts.append(DesignPart(name, link, shape, material, kind or name, density))
+
+    def feature(self, name: str, kind: str, **dims: float) -> None:
+        self.features.append({"name": name, "kind": kind, "dims": dims})
+
+    def lib(
+        self,
+        cid: str,
+        link: str,
+        to: tuple[float, float, float],
+        at: tuple[float, float, float],
+        spin: float = 0.0,
+        tag: str = "",
+        **over: float,
+    ) -> None:
+        comp = component(cid)
+        k = self.n.get(cid, 0) + 1
+        self.n[cid] = k
+        for sub, shape, mat in build_component(cid, **over):
+            placed = _place(self.cq, shape, to, at, spin)
+            name = f"{tag or cid}_{k}/{sub}"
+            self.parts.append(DesignPart(name, link, placed, mat, cid, None, comp.mass_g, cid))
+
+    def screw(
+        self,
+        size: str,
+        length: float,
+        link: str,
+        normal: tuple[float, float, float],
+        at: tuple[float, float, float],
+    ) -> None:
+        self.lib(f"screw_{size}", link, normal, at, length=length)
+
+
+def _rounded_box(
+    cq: Any,
+    x: tuple[float, float],
+    y: tuple[float, float],
+    z: tuple[float, float],
+    r: float,
+    top: float = 0.0,
+) -> Any:
+    b = (
+        cq.Workplane("XY")
+        .box(x[1] - x[0], y[1] - y[0], z[1] - z[0], centered=False)
+        .translate((x[0], y[0], z[0]))
+    )
+    b = _fillet(b, "|Z", r)
+    if top:
+        b = _fillet(b, ">Z", top)
+    return b
+
+
+def _link_profile(cq: Any, r0: float, r1: float, length: float, y0: float, width: float) -> Any:
+    """A two-hub link in the XZ plane from z=0 to z=length, extruded from y0 by -width."""
+    k = 0.86
+    wp = (
+        cq.Workplane("XZ", origin=(0, y0, 0))
+        .polyline([(-r0 * k, 0), (r0 * k, 0), (r1 * k, length), (-r1 * k, length)])
+        .close()
+        .extrude(width)
+    )
+    hub0 = cq.Workplane("XZ", origin=(0, y0, 0)).circle(r0).extrude(width)
+    hub1 = cq.Workplane("XZ", origin=(0, y0, 0)).center(0, length).circle(r1).extrude(width)
+    return wp.union(hub0).union(hub1)
+
+
+def _cable(cq: Any, pts: Sequence[tuple[float, float, float]], r: float = 3.2) -> Any:
+    path = cq.Workplane("XY").spline([cq.Vector(*p) for p in pts], includeCurrent=False)
+    start, nxt = cq.Vector(*pts[0]), cq.Vector(*pts[1])
+    tangent = (nxt - start).normalized()
+    plane = cq.Plane(
+        origin=start,
+        xDir=tangent.cross(cq.Vector(0, 0, 1)).normalized()
+        if abs(tangent.z) < 0.95
+        else cq.Vector(1, 0, 0),
+        normal=tangent,
+    )
+    return cq.Workplane(plane).circle(r).sweep(path, isFrenet=False, transition="round")
+
+
+def _label(
+    cq: Any, at: tuple[float, float, float], normal: tuple[float, float, float], size: float = 18.0
+) -> Any:
+    tri = (
+        cq.Workplane("XY")
+        .polyline([(-size / 2, -size * 0.36), (size / 2, -size * 0.36), (0, size * 0.5)])
+        .close()
+        .extrude(0.5)
+    )
+    tri = _fillet(tri, "|Z", 1.2)
+    return _place(cq, tri.val(), normal, at)
+
+
+def build(params: dict[str, Any] | None = None) -> Design:
+    p = bounded(params or {}, PARAMS)
+    b = _Builder(p)
+    cq = b.cq
+    L2, L3, R = p["upper_arm_length"], p["forearm_length"], p["base_diameter"] / 2
+    W, F, S = p["arm_width"], p["housing_fillet"], p["plate_size"]
+    wall = 4.0
+
+    # ---- base: plate, tower with flange, J1 motor and bearing --------------------------------
+    plate = _rounded_box(cq, (-S / 2, S / 2), (-S / 2, S / 2), (0, 8), 14, 1.5)
+    hole = S / 2 - 14
+    plate = (
+        plate.faces(">Z")
+        .workplane()
+        .pushPoints([(hole, hole), (-hole, hole), (hole, -hole), (-hole, -hole)])
+        .hole(6.6)
+    )
+    b.add("base_plate", "base", plate.val(), b.cover, density=AL)
+    b.feature("base_plate", "box", size=S, thickness=8.0)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            b.lib("washer_m6", "base", (0, 0, 1), (sx * hole, sy * hole, 8.0))
+            b.screw("m6", 16.0, "base", (0, 0, 1), (sx * hole, sy * hole, 9.6))
+    flange = cq.Workplane("XY", origin=(0, 0, 8)).circle(R + 9).extrude(6)
+    flange = _fillet(flange, ">Z", 1.5)
+    tower = cq.Workplane("XY", origin=(0, 0, 14)).circle(R).extrude(86)
+    tower = _fillet(tower, ">Z", 6)
+    inner = cq.Workplane("XY", origin=(0, 0, 8 + wall)).circle(R - wall).extrude(100 - 2 * wall - 8)
+    groove = cq.Workplane("XY", origin=(0, 0, 56)).circle(R + 1).circle(R - 0.7).extrude(0.8)
+    tower = flange.union(tower).cut(inner).cut(groove)
+    b.add("base_tower", "base", tower.val(), b.housing)
+    b.feature("base_tower", "cylinder", diameter=2 * R, height=92.0, wall=wall)
+    for i in range(6):
+        a = math.radians(30 + 60 * i)
+        b.screw(
+            "m4", 10.0, "base", (0, 0, 1), ((R + 4.5) * math.cos(a), (R + 4.5) * math.sin(a), 14.0)
+        )
+    b.lib("nema17_48", "base", (0, 0, 1), (0, 0, 8 + wall), tag="J1_motor")
+    b.lib("bearing_6806", "base", (0, 0, 1), (0, 0, 100.0))
+    b.add(
+        "base_label",
+        "base",
+        _label(cq, (R + 0.05, 0, 40), (1, 0, 0)),
+        "plastic_yellow",
+        density=ABS,
+    )
+
+    # ---- link1: turret and shoulder block, J2 flange and motor ---------------------------------
+    z2 = 107 + 18 + 55.0  # J2 axis height
+    turret = cq.Workplane("XY", origin=(0, 0, 107)).circle(R - 2).extrude(18)
+    turret = _fillet(turret, ">Z or <Z", 2.5)
+    block = _rounded_box(cq, (-44, 44), (-50, 50), (125, z2 + 35), 16, 12)
+    shoulder = turret.union(block)
+    b.add("turret", "link1", shoulder.val(), b.housing)
+    b.feature("turret", "rounded_box", length=88.0, width=100.0, height=z2 + 35 - 125)
+    cover = _rounded_box(cq, (44, 46), (-30, 30), (138, z2 + 18), 6)
+    b.add("turret_cover", "link1", cover.val(), b.cover)
+    for dy in (-24, 24):
+        for dz in (144, z2 + 12):
+            b.screw("m3", 8.0, "link1", (1, 0, 0), (46, dy, dz))
+    b.add(
+        "turret_label",
+        "link1",
+        _label(cq, (46.05, 0, z2 - 12), (1, 0, 0), 14),
+        "plastic_yellow",
+        density=ABS,
+    )
+    fl2 = cq.Workplane("XZ", origin=(0, 50, 0)).center(0, z2).rect(56, 56).extrude(-6)
+    fl2 = _fillet(fl2, "|Y", 6)
+    b.add("J2_flange", "link1", fl2.val(), b.accent)
+    for dx in (-23.0, 23.0):
+        for dz in (-23.0, 23.0):
+            b.screw("m3", 10.0, "link1", (0, 1, 0), (dx, 56, z2 + dz))
+    b.lib("nema17_48", "link1", (0, -1, 0), (0, 56 + 48, z2), tag="J2_motor")
+    b.add(
+        "link1_cable",
+        "link1",
+        _cable(cq, [(-47, 0, 128), (-52, 30, 165), (-30, 70, z2 + 30), (0, 100, z2 + 27)]).val(),
+        "rubber_black",
+        density=RUBBER,
+    )
+
+    # ---- link2: upper arm with cover, hub cap, J3 flange and motor, cable with clips ---------
+    y_in, y_out = -52.0, -52.0 - W
+    arm = _link_profile(cq, 40, 34, L2, y_in, W).translate((0, 0, z2))
+    arm = _fillet(arm, "#Y", F)
+    b.add("upper_arm", "link2", arm.val(), b.housing)
+    b.feature("upper_arm", "link", length=L2, width=W, hub_r0=40.0, hub_r1=34.0, fillet=F)
+    cov = (
+        cq.Workplane("XZ", origin=(0, y_out, 0))
+        .polyline([(-24, z2 + 46), (24, z2 + 46), (20, z2 + L2 - 50), (-20, z2 + L2 - 50)])
+        .close()
+        .extrude(1.6)
+    )
+    cov = _fillet(cov, "|Y", 5)
+    b.add("upper_arm_cover", "link2", cov.val(), b.cover)
+    for sx, zz in ((-17, z2 + 54), (17, z2 + 54), (-14, z2 + L2 - 58), (14, z2 + L2 - 58)):
+        b.screw("m3", 8.0, "link2", (0, -1, 0), (sx, y_out - 1.6, zz))
+    cap = cq.Workplane("XZ", origin=(0, y_out, 0)).center(0, z2).circle(26).extrude(3)
+    cap = _fillet(cap, "%CIRCLE", 1.0)
+    b.add("J2_cap", "link2", cap.val(), b.accent)
+    b.add(
+        "upper_arm_label",
+        "link2",
+        _label(cq, (0, y_out - 1.65, z2 + L2 * 0.5), (0, -1, 0), 14),
+        "plastic_yellow",
+        density=ABS,
+    )
+    z3 = z2 + L2
+    fl3 = cq.Workplane("XZ", origin=(0, y_out, 0)).center(0, z3).rect(52, 52).extrude(6)
+    fl3 = _fillet(fl3, "|Y", 6)
+    b.add("J3_flange", "link2", fl3.val(), b.accent)
+    for dx in (-21.5, 21.5):
+        for dz in (-21.5, 21.5):
+            b.screw("m3", 10.0, "link2", (0, -1, 0), (dx, y_out - 6, z3 + dz))
+    b.lib("nema17_40", "link2", (0, 1, 0), (0, y_out - 6 - 40, z3), tag="J3_motor")
+    cab2 = [(-47, -66, z2 + 8), (-49, -66, z2 + L2 * 0.5), (-42, -66, z3 - 10)]
+    b.add("link2_cable", "link2", _cable(cq, cab2).val(), "rubber_black", density=RUBBER)
+    for t in (0.3, 0.7):
+        zc = z2 + 8 + (L2 - 18) * t
+        clip = _rounded_box(cq, (-52, -38), (-70, -62), (zc - 4, zc + 4), 1.5)
+        b.add(f"cable_clip_{int(t * 10)}", "link2", clip.val(), "plastic_black", density=ABS)
+
+    # ---- link3: elbow and proximal forearm, J4 motor at the back, J4 bearing ----------------
+    yc = -31.0  # forearm centre plane
+    elbow = cq.Workplane("XZ", origin=(0, -12, 0)).center(0, z3).circle(36).extrude(38)
+    beam = _rounded_box(cq, (-60, 110), (-50, -12), (z3 - 24, z3 + 24), 10)
+    beam = _fillet(beam, ">Z or <Z", 6)
+    fore = elbow.union(beam)
+    b.add("forearm", "link3", fore.val(), b.housing)
+    b.feature("forearm", "beam", length=170.0, width=38.0, height=48.0)
+    top = _rounded_box(cq, (-30, 80), (-44, -18), (z3 + 24, z3 + 25.4), 5)
+    b.add("forearm_cover", "link3", top.val(), b.cover)
+    for xx in (-24, 74):
+        for yy in (-39, -23):
+            b.screw("m3", 6.0, "link3", (0, 0, 1), (xx, yy, z3 + 25.4))
+    fl4 = cq.Workplane("YZ", origin=(-60, 0, 0)).center(yc, z3).rect(40, 40).extrude(-6)
+    fl4 = _fillet(fl4, "|X", 5)
+    b.add("J4_flange", "link3", fl4.val(), b.accent)
+    for dy in (-17, 17):
+        for dz in (-17, 17):
+            b.screw("m3", 8.0, "link3", (-1, 0, 0), (-66, yc + dy, z3 + dz))
+    b.lib("nema14_34", "link3", (1, 0, 0), (-66 - 34, yc, z3), tag="J4_motor")
+    b.lib("bearing_6805", "link3", (1, 0, 0), (110.0, yc, z3))
+    b.add(
+        "link3_cable",
+        "link3",
+        _cable(cq, [(-56, yc, z3 + 31), (20, yc + 2, z3 + 31), (104, yc, z3 + 30)], 2.8).val(),
+        "rubber_black",
+        density=RUBBER,
+    )
+
+    # ---- link4: distal forearm and wrist yoke, J5 motor -----------------------------------
+    x5 = L3 + 15.0  # J5 axis x
+    tube = cq.Workplane("YZ", origin=(118, 0, 0)).center(yc, z3).circle(22).extrude(x5 - 118 - 60)
+    yoke = cq.Workplane("XY")
+    for y0, y1 in ((yc - 24, yc - 18), (yc + 18, yc + 24)):
+        cheek = _rounded_box(cq, (x5 - 62, x5), (y0, y1), (z3 - 22, z3 + 22), 0)
+        hub = cq.Workplane("XZ", origin=(0, y1, 0)).center(x5, z3).circle(22).extrude(y1 - y0)
+        yoke = yoke.union(cheek).union(hub)
+    # the bridge sits behind the wrist body's swept circle (r = 55 mm) so J5 can swing both ways
+    bridge = _rounded_box(cq, (x5 - 66, x5 - 58), (yc - 24, yc + 24), (z3 - 22, z3 + 22), 4)
+    dist = tube.union(yoke).union(bridge)
+    dist = _fillet(dist, "|Y", 3)
+    b.add("wrist_yoke", "link4", dist.val(), b.housing)
+    b.feature("wrist_yoke", "yoke", cheek_gap=36.0, tube_r=22.0)
+    ring = cq.Workplane("YZ", origin=(118, 0, 0)).center(yc, z3).circle(24).circle(22).extrude(6)
+    b.add("J4_ring", "link4", ring.val(), b.accent)
+    fl5 = cq.Workplane("XZ", origin=(0, yc - 24, 0)).center(x5, z3).rect(40, 40).extrude(5)
+    fl5 = _fillet(fl5, "|Y", 5)
+    b.add("J5_flange", "link4", fl5.val(), b.accent)
+    for dx in (-16, 16):
+        for dz in (-16, 16):
+            b.screw("m3", 8.0, "link4", (0, -1, 0), (x5 + dx, yc - 29, z3 + dz))
+    b.lib("nema14_28", "link4", (0, 1, 0), (x5, yc - 29 - 28, z3), tag="J5_motor")
+    b.add(
+        "link4_cable",
+        "link4",
+        _cable(
+            cq, [(124, yc, z3 + 25), (x5 - 40, yc - 12, z3 + 27), (x5 - 6, yc - 60, z3 + 18)], 2.6
+        ).val(),
+        "rubber_black",
+        density=RUBBER,
+    )
+
+    # ---- link5: wrist body and J6 servo ----------------------------------------------------
+    z6 = z3 - 52.0  # wrist body bottom / servo top
+    wb_hub = cq.Workplane("XZ", origin=(0, yc + 17, 0)).center(x5, z3).circle(20).extrude(34)
+    wb = _rounded_box(cq, (x5 - 17, x5 + 17), (yc - 17, yc + 17), (z6, z3), 6)
+    wrist = wb_hub.union(wb)
+    bore = cq.Workplane("XZ", origin=(0, yc - 17, 0)).center(x5, z3).circle(2.6).extrude(-20)
+    wrist = wrist.cut(bore)  # J5 motor shaft bore (5 mm shaft, 0.1 mm clearance)
+    b.add("wrist_body", "link5", wrist.val(), b.housing)
+    b.feature("wrist_body", "block", width=34.0, depth=34.0, height=52.0)
+    sts = component("servo_sts3215").dims
+    shaft_x = sts["body_length"] / 2 - sts["shaft_offset"]
+    # flip the servo upside down about Y so its output points down (local +x -> -x)
+    servo_at = (x5 + shaft_x, yc, z6)
+    for sub, shape, mat in build_component("servo_sts3215"):
+        flipped = shape.rotate(cq.Vector(0, 0, 0), cq.Vector(0, 1, 0), 180).translate(
+            cq.Vector(*servo_at)
+        )
+        link = "link6" if sub == "horn" else "link5"
+        b.parts.append(
+            DesignPart(
+                f"J6_servo_1/{sub}",
+                link,
+                flipped,
+                mat,
+                "servo_sts3215",
+                None,
+                component("servo_sts3215").mass_g if sub == "case" else None,
+                "servo_sts3215",
+            )
+        )
+    b.add(
+        "wrist_label",
+        "link5",
+        _label(cq, (x5 + 17.05, yc, z3 - 26), (1, 0, 0), 10),
+        "plastic_yellow",
+        density=ABS,
+    )
+
+    # ---- link6: tool flange and suction gripper -------------------------------------------
+    horn_bottom = z6 - sts["body_height"] - 4.0 - 1.6
+    zf = horn_bottom - 0.6
+    tool = cq.Workplane("XY", origin=(x5, yc, zf - 6)).circle(19).extrude(6)
+    tool = tool.faces("<Z").workplane().polarArray(13, 45, 360, 4).hole(2.9)
+    tool = _fillet(tool, "%CIRCLE", 0.8)
+    b.add("tool_flange", "link6", tool.val(), b.accent)
+    for i in range(4):
+        a = math.radians(45 + 90 * i)
+        b.screw(
+            "m2_5", 8.0, "link6", (0, 0, -1), (x5 + 13 * math.cos(a), yc + 13 * math.sin(a), zf - 6)
+        )
+    ad = _rounded_box(cq, (x5 - 13, x5 + 13), (yc - 13, yc + 13), (zf - 6 - 20, zf - 6), 4)
+    b.add("vacuum_adapter", "link6", ad.val(), "aluminum_brushed")
+    zs = zf - 26
+    stem = cq.Workplane("XY", origin=(x5, yc, zs - 16)).circle(4).extrude(16)
+    b.add("vacuum_stem", "link6", stem.val(), "steel_polished", density=STEEL)
+    prof = [(0, 0), (16.5, 0), (16.5, 1.2), (10.5, 6.0)]
+    zz = 6.0
+    for _ in range(3):
+        prof += [(14.0, zz + 3.0), (10.0, zz + 6.5)]
+        zz += 6.5
+    prof += [(5.0, zz + 1.5), (0, zz + 1.5)]
+    bellows = (
+        cq.Workplane("XZ")
+        .polyline(prof)
+        .close()
+        .revolve(360, (0, 0, 0), (0, 1, 0))
+        .translate((x5, yc, zs - 16 - zz - 1.5))
+    )
+    b.add("suction_bellows", "link6", bellows.val(), "rubber_black", density=RUBBER)
+    # the vacuum port faces +Y, away from the arm plane, so the hose clears the upper arm
+    fit = cq.Workplane("XZ", origin=(0, yc + 13, 0)).center(x5, zf - 16).circle(3).extrude(-8)
+    b.add("vacuum_fitting", "link6", fit.val(), "brass", density=8.5)
+    # the hose stays below the J6 servo so it turns with the tool without touching link5
+    b.add(
+        "vacuum_hose",
+        "link6",
+        _cable(
+            cq,
+            [(x5, yc + 21, zf - 16), (x5 + 3, yc + 33, zf - 19), (x5 + 6, yc + 42, zf - 30)],
+            2.4,
+        ).val(),
+        "rubber_black",
+        density=RUBBER,
+    )
+    coupler = _place(
+        cq,
+        cq.Workplane("XY").circle(4.2).extrude(9).edges().chamfer(0.6).val(),
+        (0.2, 0.5, -0.84),
+        (x5 + 6, yc + 42, zf - 30),
+    )
+    b.add("hose_coupler", "link6", coupler, "brass", density=8.5)
+
+    joints = [
+        Joint("J1", "base", "link1", (0, 0, 100), (0, 0, 1), -170, 170, driver="nema17_48"),
+        Joint("J2", "link1", "link2", (0, 0, z2), (0, -1, 0), -80, 85, driver="nema17_48"),
+        Joint("J3", "link2", "link3", (0, 0, z3), (0, -1, 0), -40, 65, driver="nema17_40"),
+        Joint("J4", "link3", "link4", (114, yc, z3), (1, 0, 0), -180, 180, driver="nema14_34"),
+        Joint("J5", "link4", "link5", (x5, yc, z3), (0, -1, 0), -55, 110, driver="nema14_28"),
+        Joint("J6", "link5", "link6", (x5, yc, zf), (0, 0, -1), -180, 180, driver="servo_sts3215"),
+    ]
+    return Design(
+        "desktop 6-axis arm",
+        b.parts,
+        joints,
+        ["base", "link1", "link2", "link3", "link4", "link5", "link6"],
+        b.features,
+        notes=[
+            "Generic desktop arm; dimensions are parameters, not a product copy.",
+            "Steppers are drawn without gearboxes; torque sizing is a separate analysis.",
+            "Joint limits J2 -80..85, J3 -40..65, J5 -55..110 and J2+J3 >= -100 are the "
+            "collision-free ranges found by the interference sweep (5 degree steps).",
+            "J2-J4 drive shafts and belts inside the housings are not modelled.",
+            "The interference sweep checks self-collision; reaching below the table top is a "
+            "workspace limit the controller enforces (z >= 0), reported separately.",
+        ],
+        coupled=[
+            (("J2", "J3"), -100.0, "shoulder and elbow folded back together reach the base tower")
+        ],
+    )

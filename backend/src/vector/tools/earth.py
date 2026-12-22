@@ -9,11 +9,14 @@
   catalogue, or of a synthetic FIXTURE catalogue with a known b for verification. No network;
   ``earth.earthquakes`` reports the same fit for the USGS feed it reads.
 * ``earth.terrain``, ``earth.elevation``, ``earth.earthquakes``, ``earth.weather_archive``,
-  ``earth.station_daily``, ``earth.station_trend`` (R2, ``net.fetch`` scoped to the layer's
-  host): read-only public open data, cached under ``<data_dir>/earth/cache``. The web client
-  they use is the platform's SSRF-hardened client, further restricted to the Earth source hosts only
-  (:data:`vector.earth.EARTH_HOSTS`, HTTPS on 443). An unreachable host is reported as such:
-  the tool fails, or serves a stale cached copy and says so; nothing is invented.
+  ``earth.station_daily``, ``earth.station_trend``, ``earth.global_temperature``,
+  ``earth.climate_hindcast``, ``earth.reanalysis_anomaly``, ``earth.regional_catalogue`` (R2,
+  ``net.fetch`` scoped to the layer's host; the ERA5 tool also reads the HadCRUT5 host for its
+  cross-check): read-only public open data, cached under ``<data_dir>/earth/cache``. The web client
+  they use is the platform's SSRF-hardened client, further restricted, for each run, to the hosts
+  of that tool's own Guardian scope (a subset of :data:`vector.earth.EARTH_HOSTS`, HTTPS on 443),
+  so neither a request nor a redirect can reach another host. An unreachable host is reported
+  as such: the tool fails, or serves a stale cached copy and says so; nothing is invented.
 
 All provider text (place names, titles) is untrusted output.
 """
@@ -27,10 +30,30 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
-from vector.earth import EARTH_HOSTS, EarthError, EarthService, Fetched, Fetcher, catalogue, ghcn
+from vector.earth import (
+    EARTH_HOSTS,
+    EarthError,
+    EarthService,
+    Fetched,
+    Fetcher,
+    catalogue,
+    ghcn,
+    scedc,
+)
 from vector.earth.openmeteo import Variable
 from vector.earth.quakes import Magnitude, Period
-from vector.earth.sources import EARTHQUAKES, STATION_TREND, STATIONS, TERRAIN, WEATHER_ARCHIVE
+from vector.earth.service import Stop
+from vector.earth.sources import (
+    CLIMATE_HINDCAST,
+    EARTHQUAKES,
+    ERA5_MONTHLY,
+    GLOBAL_TEMPERATURE,
+    REGIONAL_QUAKES,
+    STATION_TREND,
+    STATIONS,
+    TERRAIN,
+    WEATHER_ARCHIVE,
+)
 from vector.tools.base import Args, Out, Tool, ToolContext, define
 from vector.tools.models import Limits, ToolError
 from vector.tools.net import NetPolicy, WebClient
@@ -38,31 +61,49 @@ from vector.tools.net import NetPolicy, WebClient
 MODEL_CAP = "earth.model"
 EARTH_MAX_BYTES = 24 * 1_048_576
 EARTH_TIMEOUT_S = 90.0
+ERA5_DEADLINE_S = 170.0  # inside the tool's 180 s timeout
 
 Lat = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
 Lon = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
 
 
-def earth_fetcher(web: WebClient) -> Fetcher:
-    """A fetcher on a copy of ``web`` that may contact only the Earth source hosts."""
-    p = web.policy
-    only = EARTH_HOSTS if p.only_hosts is None else (p.only_hosts & EARTH_HOSTS)
-    policy: NetPolicy = replace(
-        p,
-        only_hosts=frozenset(only),
-        allowed_hosts=frozenset(),
-        max_bytes=EARTH_MAX_BYTES,
-        timeout_s=max(p.timeout_s, EARTH_TIMEOUT_S),
-    )
-    client = WebClient(policy, resolver=web.resolver, tls=web.tls, proxy=web.proxy)
+class EarthFetcher:
+    """A fetcher on a copy of ``web`` that may contact only the given Earth source hosts.
 
-    def fetch(url: str, accept: frozenset[str], max_bytes: int) -> Fetched:
-        f = client.fetch(url, accept=accept, max_bytes=max_bytes)
+    ``earth_fetcher(web)`` admits every Earth host; :meth:`only` narrows it to one tool's own
+    Guardian scope (``EarthService.scoped`` calls it per tool run), so neither a request nor a
+    redirect can reach a host that the approved scope does not name.
+    """
+
+    def __init__(self, web: WebClient, hosts: frozenset[str]) -> None:
+        p = web.policy
+        only = hosts & EARTH_HOSTS
+        if p.only_hosts is not None:
+            only &= p.only_hosts
+        self._web = web
+        self.hosts = frozenset(only)
+        policy: NetPolicy = replace(
+            p,
+            only_hosts=self.hosts,
+            allowed_hosts=frozenset(),
+            max_bytes=EARTH_MAX_BYTES,
+            timeout_s=max(p.timeout_s, EARTH_TIMEOUT_S),
+        )
+        self._client = WebClient(policy, resolver=web.resolver, tls=web.tls, proxy=web.proxy)
+
+    def only(self, hosts: frozenset[str]) -> EarthFetcher:
+        return EarthFetcher(self._web, self.hosts & frozenset(hosts))
+
+    def __call__(self, url: str, accept: frozenset[str], max_bytes: int) -> Fetched:
+        f = self._client.fetch(url, accept=accept, max_bytes=max_bytes)
         return Fetched(
             body=f.body, content_type=f.content_type, final_url=f.final_url, truncated=f.truncated
         )
 
-    return fetch
+
+def earth_fetcher(web: WebClient) -> Fetcher:
+    """A fetcher that may contact only the Earth source hosts (narrowed per tool run)."""
+    return EarthFetcher(web, EARTH_HOSTS)
 
 
 # ---- argument and output models ---------------------------------------------------------
@@ -123,6 +164,7 @@ class GutenbergArgs(Args):
     )
     synthetic: Synthetic | None = None
     completeness_magnitude: Mc = None
+    mc_rule: Literal["maxc", "mbs"] = "maxc"
     bin_width: BinWidth = 0.1
 
     @model_validator(mode="after")
@@ -201,6 +243,79 @@ class EnergyArgs(Args):
     dt_days: float = Field(default=1.0, ge=0.05, le=30, allow_inf_nan=False)
 
 
+class GlobalTempArgs(Args):
+    dataset: Literal["hadcrut5", "gistemp"] = "hadcrut5"
+    baseline_start_year: int = Field(default=1850, ge=1850, le=2025)
+    baseline_end_year: int = Field(default=1900, ge=1850, le=2025)
+    refresh: bool = False
+
+    @model_validator(mode="after")
+    def _check(self) -> GlobalTempArgs:
+        if self.baseline_end_year < self.baseline_start_year:
+            raise ValueError("baseline_end_year is before baseline_start_year")
+        if self.dataset == "gistemp" and self.baseline_start_year < 1880:
+            raise ValueError("GISTEMP starts in 1880")
+        return self
+
+
+class HindcastArgs(Args):
+    dataset: Literal["hadcrut5", "gistemp"] = "hadcrut5"
+    fit_start_year: int = Field(default=1850, ge=1850, le=2024)
+    fit_end_year: int = Field(default=1990, ge=1850, le=2024)
+    test_start_year: int = Field(default=1991, ge=1850, le=2024)
+    test_end_year: int = Field(default=2024, ge=1850, le=2024)
+    refresh: bool = False
+
+    @model_validator(mode="after")
+    def _check(self) -> HindcastArgs:
+        if not self.fit_start_year < self.fit_end_year < self.test_start_year <= self.test_end_year:
+            raise ValueError(
+                "need fit_start_year < fit_end_year < test_start_year <= test_end_year"
+            )
+        if self.fit_end_year - self.fit_start_year < 20:
+            raise ValueError("fit at least 21 years")
+        if self.dataset == "gistemp" and self.fit_start_year < 1880:
+            raise ValueError("GISTEMP starts in 1880")
+        return self
+
+
+class Era5Args(Args):
+    year: int = Field(default=2016, ge=1959, le=2022)
+    months: list[Annotated[int, Field(ge=1, le=12)]] = Field(
+        default_factory=lambda: list(range(1, 13)), min_length=1, max_length=12
+    )
+    compare_hadcrut5: bool = True
+    refresh: bool = False
+
+
+class RegionalArgs(Args):
+    year: int = Field(default=2019, ge=1932, le=2100)
+    south: Lat | None = None
+    north: Lat | None = None
+    west: Lon | None = None
+    east: Lon | None = None
+    completeness_magnitude: Mc = None
+    mc_rule: Literal["mbs", "maxc"] = "mbs"
+    aftershocks: bool = False
+    radius_km: float = Field(default=50.0, ge=1, le=500, allow_inf_nan=False)
+    omori_start_days: float = Field(default=0.1, ge=0, le=30, allow_inf_nan=False)
+    omori_min_magnitude: Mc = None
+    refresh: bool = False
+
+    @model_validator(mode="after")
+    def _check(self) -> RegionalArgs:
+        if self.year > scedc.last_year():
+            raise ValueError(f"year must be {scedc.last_year()} or earlier (no future catalogue)")
+        edges = (self.south, self.north, self.west, self.east)
+        if any(e is None for e in edges) and any(e is not None for e in edges):
+            raise ValueError("give all four box edges (south, north, west, east) or none")
+        if self.south is not None and self.north is not None and self.south >= self.north:
+            raise ValueError("south must be below north")
+        if self.west is not None and self.east is not None and self.west >= self.east:
+            raise ValueError("west must be west of east")
+        return self
+
+
 # ---- helpers ------------------------------------------------------------------------------
 
 
@@ -211,11 +326,22 @@ def _svc(ctx: ToolContext) -> EarthService:
     return svc
 
 
-async def _call(fn: Any, **kwargs: Any) -> dict[str, Any]:
+_STATUS = {"unavailable": 503, "invalid": 422, "forbidden": 403, "cancelled": 409, "timeout": 504}
+
+
+async def _call(fn: Any, *, stop: Stop | None = None, **kwargs: Any) -> dict[str, Any]:
+    """Run a blocking service call in a worker thread. With ``stop``, a cancelled or timed-out
+    tool run sets the flag, and the service stops at its next request or decode."""
+    if stop is not None:
+        kwargs["stop"] = stop
     try:
         out: dict[str, Any] = await asyncio.to_thread(fn, **kwargs)
+    except asyncio.CancelledError:
+        if stop is not None:
+            stop.set()
+        raise
     except EarthError as exc:
-        status = 503 if exc.code == "unavailable" else 422 if exc.code == "invalid" else 502
+        status = _STATUS.get(exc.code, 502)
         raise ToolError(f"earth_{exc.code}", exc.message, status=status) from exc
     return out
 
@@ -235,6 +361,25 @@ def _net_scope(host: str | None) -> Any:
         return [("net.fetch", host)]
 
     return scope
+
+
+def _era5_scope(a: Any, _ctx: ToolContext) -> list[tuple[str, str | None]]:
+    scopes: list[tuple[str, str | None]] = [("net.fetch", ERA5_MONTHLY.host)]
+    if getattr(a, "compare_hadcrut5", False):
+        scopes.append(("net.fetch", GLOBAL_TEMPERATURE.host))  # the HadCRUT5 cross-check
+    return scopes
+
+
+def _scoped(handler: Any, scope: Any) -> Any:
+    """Run ``handler`` on an Earth service view limited to the tool's own scope hosts."""
+
+    async def run(a: Any, ctx: ToolContext) -> Any:
+        if ctx.earth is not None:
+            hosts = frozenset(h for cap, h in scope(a, ctx) if cap == "net.fetch" and h)
+            ctx = replace(ctx, earth=ctx.earth.scoped(hosts))
+        return await handler(a, ctx)
+
+    return run
 
 
 def _model_scope(_a: Any, _ctx: ToolContext) -> list[tuple[str, str | None]]:
@@ -339,6 +484,7 @@ async def _gutenberg(a: GutenbergArgs, ctx: ToolContext) -> EarthOut:
         magnitudes=list(a.magnitudes) if a.magnitudes is not None else None,
         synthetic=a.synthetic.model_dump() if a.synthetic is not None else None,
         completeness_magnitude=a.completeness_magnitude,
+        mc_rule=a.mc_rule,
         bin_width=a.bin_width,
     )
     prefix = "FIXTURE synthetic catalogue (known b): " if a.synthetic is not None else ""
@@ -436,6 +582,96 @@ async def _energy(a: EnergyArgs, ctx: ToolContext) -> EarthOut:
     )
 
 
+async def _global_temp(a: GlobalTempArgs, ctx: ToolContext) -> EarthOut:
+    d = await _call(
+        _svc(ctx).global_temperature,
+        dataset=a.dataset,
+        baseline=(a.baseline_start_year, a.baseline_end_year),
+        refresh=a.refresh,
+    )
+    years, vals = d["annual"]["years"], d["annual"]["anomaly"]
+    ok = sum(1 for c in d["checks"] if c["passed"])
+    return _wrap(
+        "earth.global_temperature",
+        d,
+        f"{d['dataset_name']} global mean anomaly against {a.baseline_start_year}-"
+        f"{a.baseline_end_year}: {years[-1]} {vals[-1]:+.2f} °C (latest complete year), "
+        f"latest month {d['latest_month']}; {ok}/{len(d['checks'])} reference checks passed",
+    )
+
+
+async def _hindcast(a: HindcastArgs, ctx: ToolContext) -> EarthOut:
+    d = await _call(
+        _svc(ctx).climate_hindcast,
+        dataset=a.dataset,
+        fit_years=(a.fit_start_year, a.fit_end_year),
+        test_years=(a.test_start_year, a.test_end_year),
+        refresh=a.refresh,
+    )
+    h = d["hindcast"]
+    return _wrap(
+        "earth.climate_hindcast",
+        d,
+        f"two-layer energy-balance model forced by IGCC historical forcing, λ = "
+        f"{d['lambda_w_m2_k']} W/m²/K fitted on {a.fit_start_year}-{a.fit_end_year} "
+        f"(implied ECS {d['implied_ecs_k']} K); hindcast {h['years'][0]}-{h['years'][1]} "
+        f"against {a.dataset}: RMSE {h['rmse']} °C, bias {h['bias']:+} °C, skill "
+        f"{h['skill_vs_climatology']} vs climatology, {h['skill_vs_linear_trend']} vs a linear "
+        "trend",
+    )
+
+
+async def _era5(a: Era5Args, ctx: ToolContext) -> EarthOut:
+    d = await _call(
+        _svc(ctx).era5_anomaly,
+        stop=Stop(deadline_s=ERA5_DEADLINE_S),
+        year=a.year,
+        months=list(a.months),
+        compare=a.compare_hadcrut5,
+        refresh=a.refresh,
+    )
+    parts = [f"{f['month']} {f['global_anomaly_k']:+.2f} K" for f in d["frames"]]
+    return _wrap(
+        "earth.reanalysis_anomaly",
+        d,
+        "ERA5 reanalysis 2 m temperature global-mean anomaly against 1990-2019: "
+        + ", ".join(parts),
+    )
+
+
+async def _regional(a: RegionalArgs, ctx: ToolContext) -> EarthOut:
+    box = (
+        (a.south, a.north, a.west, a.east)
+        if a.south is not None and a.north is not None and a.west is not None and a.east is not None
+        else None
+    )
+    d = await _call(
+        _svc(ctx).regional_catalogue,
+        year=a.year,
+        box=box,
+        completeness_magnitude=a.completeness_magnitude,
+        mc_rule=a.mc_rule,
+        aftershocks=a.aftershocks,
+        radius_km=a.radius_km,
+        omori_start_days=a.omori_start_days,
+        omori_min_magnitude=a.omori_min_magnitude,
+        refresh=a.refresh,
+    )
+    text = (
+        f"SCEDC {a.year}: {d['count']} local earthquakes, largest M{d['max_magnitude']}; "
+        + _gr_text(d["gutenberg_richter"])
+    )
+    af = d.get("aftershocks") or {}
+    if "omori" in af:
+        o = af["omori"]
+        text += (
+            f"; aftershocks of M{af['mainshock']['magnitude']} ({af['mainshock']['time']}): "
+            f"Omori-Utsu p = {o['p']} ± {o['sigma']['p']}, c = {o['c_days']} d, K = {o['K']} "
+            f"from {o['n']} events at or above M{o['min_magnitude']}"
+        )
+    return _wrap("earth.regional_catalogue", d, text)
+
+
 # ---- definitions --------------------------------------------------------------------------
 
 
@@ -444,8 +680,15 @@ _NET_VERSIONS = {"earth.earthquakes": "0.2.0"}
 
 
 def _net_tool(
-    tool_id: str, name: str, desc: str, model: type[Args], handler: Any, host: str | None
+    tool_id: str,
+    name: str,
+    desc: str,
+    model: type[Args],
+    handler: Any,
+    host: str | None,
+    scope: Any = None,
 ) -> Tool:
+    scope = scope or _net_scope(host)
     return Tool(
         define(
             id=tool_id,
@@ -469,8 +712,8 @@ def _net_tool(
         ),
         model,
         EarthOut,
-        handler,
-        _net_scope(host),
+        _scoped(handler, scope),
+        scope,
         _sources,
         _net_health,
     )
@@ -533,7 +776,8 @@ def earth_tools() -> list[Tool]:
                 description="Gutenberg-Richter frequency-magnitude fit of an earthquake "
                 "catalogue: b-value by Aki (1965) maximum likelihood with Utsu's binning "
                 "correction, Shi & Bolt (1982) uncertainty, a-value, and an explicit "
-                "completeness magnitude (given, or maximum curvature + 0.2). Give magnitudes, "
+                "completeness magnitude (given, maximum curvature + 0.2, or b-value stability). "
+                "Give magnitudes, "
                 "or a synthetic FIXTURE catalogue with a known b to verify the estimator. "
                 "earth.earthquakes reports the same fit for the live USGS feed.",
                 input_model=GutenbergArgs,
@@ -543,6 +787,7 @@ def earth_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 documentation="Pure computation (vector.earth.seismic); no network.",
+                version="0.2.0",  # 0.2.0: mc_rule (b-value stability)
             ),
             GutenbergArgs,
             EarthOut,
@@ -610,5 +855,50 @@ def earth_tools() -> list[Tool]:
             TrendArgs,
             _trend,
             STATION_TREND.host,
+        ),
+        _net_tool(
+            "earth.global_temperature",
+            "Global mean temperature (HadCRUT5, GISTEMP)",
+            "Observed global mean surface temperature anomaly, monthly and annual, from "
+            "HadCRUT5 (1850-) or GISTEMP v4 (1880-), against baseline years you choose (default "
+            "1850-1900), checked against the published 2024 values and against each other.",
+            GlobalTempArgs,
+            _global_temp,
+            GLOBAL_TEMPERATURE.host,
+        ),
+        _net_tool(
+            "earth.climate_hindcast",
+            "Climate model hindcast with historical forcing",
+            "Two-layer global energy-balance model forced by the IGCC 2024 historical effective "
+            "radiative forcing (1750-2024): the feedback parameter is fitted on chosen years of "
+            "observed global temperature (HadCRUT5 or GISTEMP) and tested on later years it "
+            "never saw (RMSE, bias, skill vs climatology and vs a linear trend), with the "
+            "implied climate sensitivity.",
+            HindcastArgs,
+            _hindcast,
+            CLIMATE_HINDCAST.host,
+        ),
+        _net_tool(
+            "earth.reanalysis_anomaly",
+            "ERA5 monthly temperature anomaly maps",
+            "Global maps (64 x 32 cells, 5.625 degrees) of ERA5 reanalysis 2 m temperature: "
+            "monthly mean and anomaly against 1990-2019 for chosen months of a year 1959-2022, "
+            "with area-weighted global means checked against HadCRUT5.",
+            Era5Args,
+            _era5,
+            ERA5_MONTHLY.host,
+            _era5_scope,
+        ),
+        _net_tool(
+            "earth.regional_catalogue",
+            "Southern California earthquake catalogue (SCEDC)",
+            "One year of the SCEDC Southern California earthquake catalogue (1932-): local "
+            "events, optionally in a latitude/longitude box; Gutenberg-Richter b-value with the "
+            "completeness magnitude by b-value stability or maximum curvature; optionally the "
+            "Omori-Utsu decay (K, c, p by maximum likelihood) of the largest event's "
+            "aftershocks.",
+            RegionalArgs,
+            _regional,
+            REGIONAL_QUAKES.host,
         ),
     ]

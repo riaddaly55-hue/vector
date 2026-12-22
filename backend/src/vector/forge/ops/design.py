@@ -1,0 +1,408 @@
+"""Detailed designs and library parts in the worker (Directive #5 items B, C, D).
+
+* ``design.build``: build a detailed design (``vector.forge.designs``), write a GLB for the studio
+  viewer (one node per part, extras: material preset, link, kind), a JSON sidecar (feature list,
+  parameters, assembly tree, joints, BOM, mass, centre of mass, timing) and optionally STEP.
+* ``design.part``: one library component as GLB + sidecar.
+* ``design.render``: the same design rendered offline by Blender Cycles (still or turntable MP4).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import time
+from collections import defaultdict
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from vector.forge.catalog import JobContext, Operation, OperationError
+
+DESIGNS = ("arm6",)
+
+
+class DesignArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    design: Literal["arm6"] = "arm6"
+    params: dict[str, float] = Field(default_factory=dict, max_length=32)
+    step: bool = False
+    quality: Literal["draft", "standard", "fine"] = "standard"
+
+
+class PartArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    component: str = Field(min_length=2, max_length=40, pattern=r"^[a-z0-9_]+$")
+    overrides: dict[str, float] = Field(default_factory=dict, max_length=4)
+
+
+class RenderArgs(DesignArgs):
+    mode: Literal["still", "turntable"] = "still"
+    width: int = Field(default=1920, ge=320, le=3840)
+    height: int = Field(default=1080, ge=180, le=2160)
+    samples: int = Field(default=96, ge=4, le=1024)
+    seconds: float = Field(default=10.0, ge=1.0, le=20.0)
+    fps: int = Field(default=24, ge=8, le=30)
+    azimuth: float = Field(default=35.0, ge=-360, le=360)
+    elevation: float = Field(default=16.0, ge=-10, le=85)
+    dof: bool = True
+
+
+_TOL = {"draft": (0.12, 0.35), "standard": (0.04, 0.2), "fine": (0.02, 0.12)}
+
+
+def _module(name: str) -> Any:
+    if name == "arm6":
+        from vector.forge.designs import arm6
+
+        return arm6
+    raise OperationError("invalid_design", f"no design {name!r}")
+
+
+def _bom_and_mass(design: Any) -> dict[str, Any]:
+    from vector.forge.library import CATALOGUE
+
+    rows: dict[str, dict[str, Any]] = {}
+    total = 0.0
+    mx = my = mz = 0.0
+    seen_instances: set[str] = set()
+    for p in design.parts:
+        inst = p.name.split("/")[0]
+        bb = p.shape.Center()
+        if p.library:
+            if inst in seen_instances:
+                continue
+            seen_instances.add(inst)
+            comp = CATALOGUE[p.library]
+            if comp.mass_g is not None:
+                mass = comp.mass_g
+            else:
+                vol = sum(q.shape.Volume() for q in design.parts if q.name.split("/")[0] == inst)
+                mass = (
+                    vol / 1000 * 7.85
+                    if p.library.startswith(("screw", "nut", "washer"))
+                    else vol / 1000 * 1.2
+                )
+            row = rows.setdefault(
+                p.library,
+                {
+                    "item": comp.name,
+                    "kind": "library",
+                    "id": p.library,
+                    "family": comp.family,
+                    "qty": 0,
+                    "unit_mass_g": round(mass, 2),
+                    "source": comp.source,
+                },
+            )
+        else:
+            vol = p.shape.Volume()  # mm3
+            mass = vol / 1000 * (p.density or 1.0)
+            row = rows.setdefault(
+                p.kind,
+                {
+                    "item": p.kind.replace("_", " "),
+                    "kind": "custom",
+                    "id": p.kind,
+                    "material": p.material,
+                    "qty": 0,
+                    "unit_mass_g": round(mass, 2),
+                    "volume_mm3": round(vol, 1),
+                },
+            )
+        row["qty"] += 1
+        total += mass
+        if bb is not None:
+            mx, my, mz = mx + mass * bb.x, my + mass * bb.y, mz + mass * bb.z
+    bom = sorted(rows.values(), key=lambda r: (r["kind"] != "custom", r["id"]))
+    com = [round(v / total, 2) for v in (mx, my, mz)] if total else None
+    return {"bom": bom, "mass_g": round(total, 1), "centre_of_mass_mm": com}
+
+
+def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any]:
+    from vector.forge.library.build import face_mesh, write_glb
+
+    t0 = time.perf_counter()
+    mod = _module(args.design)
+    try:
+        design = mod.build(args.params)
+    except ValueError as exc:
+        raise OperationError("invalid_parameter", str(exc)[:300]) from exc
+    t_build = time.perf_counter() - t0
+    invalid = [p.name for p in design.parts if not p.shape.isValid()]
+    tol, ang = _TOL[args.quality]
+    nodes = []
+    for p in design.parts:
+        pos, nrm, idx = face_mesh(p.shape, tol, ang)
+        if not idx:
+            continue
+        nodes.append(
+            {
+                "name": p.name,
+                "positions": pos,
+                "normals": nrm,
+                "indices": idx,
+                "extras": {
+                    "material": p.material,
+                    "link": p.link,
+                    "kind": p.kind,
+                    "library": p.library,
+                },
+            }
+        )
+    glb = f"{stem}.glb"
+    tris = write_glb(
+        os.path.join(ctx.job_dir, glb), nodes, {"design": design.name, "units": "mm", "up": "Z"}
+    )
+    t_mesh = time.perf_counter() - t0 - t_build
+    files = {"glb": ctx.keep(glb)}
+    if args.step:
+        import cadquery as cq
+
+        asm = cq.Assembly(name=stem)
+        for p in design.parts:
+            asm.add(p.shape, name=p.name.replace("/", "__"))
+        asm.export(os.path.join(ctx.job_dir, f"{stem}.step"))
+        files["step"] = ctx.keep(f"{stem}.step")
+    mass = _bom_and_mass(design)
+    tree: dict[str, list[str]] = defaultdict(list)
+    for p in design.parts:
+        tree[p.link].append(p.name)
+    fasteners = {
+        p.name.split("/")[0]
+        for p in design.parts
+        if p.library and p.library.startswith(("screw", "nut", "washer"))
+    }
+    motors = {
+        p.name.split("/")[0]
+        for p in design.parts
+        if p.library and p.library.split("_")[0] in ("nema14", "nema17", "nema23", "servo", "bldc")
+    }
+    instances = {p.name.split("/")[0] for p in design.parts}
+    spec = mod.PARAMS
+    counts = {
+        "solids": len(design.parts),
+        "parts": len(instances),
+        "fasteners": len(fasteners),
+        "motors": len(motors),
+        "joints": len(design.joints),
+    }
+    checks = [
+        {
+            "name": "B-rep validity",
+            "status": "passed" if not invalid else "failed",
+            "detail": f"{len(design.parts) - len(invalid)}/{len(design.parts)} solids valid",
+        },
+    ]
+    for key, minimum in getattr(mod, "MINIMUMS", {}).items():
+        checks.append(
+            {
+                "name": f"{key} >= {minimum}",
+                "status": "passed" if counts[key] >= minimum else "failed",
+                "detail": f"{counts[key]} {key}",
+            }
+        )
+    sidecar = {
+        "design": args.design,
+        "name": design.name,
+        "units": "mm",
+        "parameters": [
+            {
+                "name": k,
+                "value": round(
+                    float({**{kk: v[0] for kk, v in spec.items()}, **args.params}.get(k, v[0])), 3
+                ),
+                "default": v[0],
+                "min": v[1],
+                "max": v[2],
+                "unit": v[3],
+                "label": v[4],
+            }
+            for k, v in spec.items()
+        ],
+        "features": design.features,
+        "links": design.links,
+        "tree": {k: tree[k] for k in design.links},
+        "joints": [
+            {
+                "name": j.name,
+                "parent": j.parent,
+                "child": j.child,
+                "origin": list(j.origin),
+                "axis": list(j.axis),
+                "lower_deg": j.lower,
+                "upper_deg": j.upper,
+                "kind": j.kind,
+                "driver": j.driver,
+            }
+            for j in design.joints
+        ],
+        "coupled_limits": [
+            {"joints": list(c[0]), "min_sum_deg": c[1], "why": c[2]} for c in design.coupled
+        ],
+        "counts": {**counts, "triangles": tris},
+        "checks": checks,
+        "verified": all(c["status"] == "passed" for c in checks),
+        "invalid_solids": invalid,
+        **mass,
+        "notes": design.notes,
+        "timing_s": {
+            "build": round(t_build, 2),
+            "mesh": round(t_mesh, 2),
+            "total": round(time.perf_counter() - t0, 2),
+        },
+    }
+    with open(os.path.join(ctx.job_dir, f"{stem}.json"), "w") as fh:
+        json.dump(sidecar, fh)
+    files["json"] = ctx.keep(f"{stem}.json")
+    return {
+        "files": files,
+        **{
+            k: sidecar[k]
+            for k in (
+                "counts",
+                "mass_g",
+                "centre_of_mass_mm",
+                "timing_s",
+                "invalid_solids",
+                "checks",
+                "verified",
+                "coupled_limits",
+            )
+        },
+        "bom": sidecar["bom"],
+        "joints": sidecar["joints"],
+        "parameters": sidecar["parameters"],
+    }
+
+
+def op_build(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+    spec = DesignArgs.model_validate(args)
+    return _write_design(spec, ctx, spec.design)
+
+
+def op_part(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+    from vector.forge.library import CATALOGUE
+    from vector.forge.library.build import build, face_mesh, write_glb
+
+    spec = PartArgs.model_validate(args)
+    comp = CATALOGUE.get(spec.component)
+    if comp is None:
+        raise OperationError("invalid_component", f"no library component {spec.component!r}")
+    try:
+        pieces = build(spec.component, **spec.overrides)
+    except (TypeError, ValueError) as exc:
+        raise OperationError("invalid_parameter", str(exc)[:300]) from exc
+    nodes = []
+    volume = 0.0
+    for sub, shape, mat in pieces:
+        pos, nrm, idx = face_mesh(shape, 0.03, 0.15)
+        volume += shape.Volume()
+        nodes.append(
+            {
+                "name": f"{spec.component}/{sub}",
+                "positions": pos,
+                "normals": nrm,
+                "indices": idx,
+                "extras": {"material": mat, "library": spec.component},
+            }
+        )
+    tris = write_glb(os.path.join(ctx.job_dir, f"{spec.component}.glb"), nodes)
+    info = {**comp.public(), "volume_mm3": round(volume, 1), "triangles": tris}
+    with open(os.path.join(ctx.job_dir, f"{spec.component}.json"), "w") as fh:
+        json.dump(info, fh)
+    return {
+        "files": {
+            "glb": ctx.keep(f"{spec.component}.glb"),
+            "json": ctx.keep(f"{spec.component}.json"),
+        },
+        "component": info,
+    }
+
+
+def op_render(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+    spec = RenderArgs.model_validate(args)
+    built = _write_design(spec, ctx, spec.design)
+    frames = round(spec.seconds * spec.fps) if spec.mode == "turntable" else 0
+    out_png = os.path.join(ctx.job_dir, f"{spec.design}_render.png")
+    frames_dir = os.path.join(ctx.job_dir, "frames")
+    if frames:
+        os.mkdir(frames_dir)
+    job = {
+        "glb": os.path.join(ctx.job_dir, built["files"]["glb"]),
+        "out": frames_dir if frames else out_png,
+        "width": spec.width,
+        "height": spec.height,
+        "samples": spec.samples,
+        "frames": frames,
+        "azimuth": spec.azimuth,
+        "elevation": spec.elevation,
+        "dof": spec.dof,
+    }
+    with open(os.path.join(ctx.job_dir, "render_job.json"), "w") as fh:
+        json.dump(job, fh)
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "render", "cycles_scene.py")
+    shutil.copy(script, os.path.join(ctx.job_dir, "cycles_scene.py"))
+    shutil.copy(
+        os.path.join(os.path.dirname(script), "presets.json"),
+        os.path.join(ctx.job_dir, "presets.json"),
+    )
+    t0 = time.perf_counter()
+    ctx.run_solver(
+        "blender-python", ["-I", "cycles_scene.py", "render_job.json"], ctx.solver_timeout_s
+    )
+    t_render = time.perf_counter() - t0
+    files = dict(built["files"])
+    if frames:
+        mp4 = f"{spec.design}_turntable.mp4"
+        ctx.run_solver(
+            "ffmpeg",
+            [
+                "-v",
+                "error",
+                "-y",
+                "-framerate",
+                str(spec.fps),
+                "-i",
+                "frames/frame_%04d.png",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-crf",
+                "20",
+                "-movflags",
+                "+faststart",
+                mp4,
+            ],
+            max(30.0, ctx.solver_timeout_s - t_render),
+        )
+        files["mp4"] = ctx.keep(mp4)
+        shutil.copy(os.path.join(frames_dir, "frame_0001.png"), out_png)
+    files["png"] = ctx.keep(os.path.basename(out_png))
+    return {
+        **built,
+        "files": files,
+        "render": {
+            "engine": "Blender Cycles (CPU, OpenImageDenoise)",
+            "mode": spec.mode,
+            "width": spec.width,
+            "height": spec.height,
+            "samples": spec.samples,
+            "frames": frames,
+            "seconds": round(t_render, 1),
+        },
+    }
+
+
+OPS = [
+    Operation("design.build", op_build, preload=("cadquery",), summary="build a detailed design"),
+    Operation("design.part", op_part, preload=("cadquery",), summary="build a library part"),
+    Operation(
+        "design.render",
+        op_render,
+        preload=("cadquery",),
+        summary="render a design with Blender Cycles",
+    ),
+]

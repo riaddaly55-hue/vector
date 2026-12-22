@@ -49,10 +49,12 @@ CITATIONS = [
     "Tinti, S. & Mulargia, F. (1987) BSSA 77(6), 2125–2134",
     "Wiemer, S. & Wyss, M. (2000) BSSA 90(4), 859–869",
     "Woessner, J. & Wiemer, S. (2005) BSSA 95(2), 684–698",
+    "Cao, A. & Gao, S.S. (2002) GRL 29(9), doi:10.1029/2001GL013775",
 ]
 
 
 MAX_BINS = 2000
+MBS_WINDOW = 0.5  # Woessner & Wiemer (2005)
 
 
 class SeismicError(ValueError):
@@ -124,19 +126,130 @@ def b_value(binned: list[float], mc: float, dm: float) -> dict[str, Any]:
     }
 
 
+def mc_stability(
+    binned: list[float],
+    dm: float,
+    *,
+    window: float = MBS_WINDOW,
+    min_events: int = MIN_EVENTS,
+) -> dict[str, Any]:
+    """Completeness magnitude by b-value stability (Cao & Gao 2002; Woessner & Wiemer 2005).
+
+    For each trial ``Mc`` from the smallest bin upward: ``b(Mc)`` (Aki–Utsu) and its Shi & Bolt
+    ``σ``; ``b_ave`` = the mean of ``b`` over the ``w = window / Δm`` trial values
+    ``Mc, Mc + Δm, …, Mc + (w − 1)·Δm`` (the half-open window ``[Mc, Mc + window)``: 5 values for
+    the usual 0.5 and 0.1, the divisor of Woessner & Wiemer 2005, eq. 5). ``Mc`` is the first
+    trial with ``|b_ave − b(Mc)| ≤ σ(Mc)``. Every trial in a window needs ``min_events`` events
+    at or above it. ``window`` must be a whole number (at least 2) of bins.
+
+    Cost O(n + bins): one pass bins the events, suffix sums of the count, ``ΣM`` and ``ΣM²`` give
+    every trial's ``b`` and ``σ`` (the same formulas as :func:`b_value`).
+    """
+    if not binned:
+        raise SeismicError("no magnitudes")
+    ratio = window / dm
+    nwin = round(ratio)
+    if nwin < 2 or abs(ratio - nwin) > 1e-6:
+        raise SeismicError(
+            f"the stability window {window} must be a whole number (≥ 2) of bins of {dm}"
+        )
+    lo, hi = min(binned), max(binned)
+    nbins = round((hi - lo) / dm) + 1
+    if nbins > MAX_BINS:
+        raise SeismicError(f"the magnitudes span {nbins} bins (at most {MAX_BINS})")
+    count = [0] * nbins
+    for x in binned:
+        count[min(nbins - 1, max(0, round((x - lo) / dm)))] += 1
+    # suffix sums over the bins (values measured from lo, which keeps ΣM² well conditioned)
+    n_ge = [0] * (nbins + 1)
+    s1 = [0.0] * (nbins + 1)
+    s2 = [0.0] * (nbins + 1)
+    filled = [0] * (nbins + 1)  # non-empty bins at or above
+    for k in range(nbins - 1, -1, -1):
+        v = k * dm
+        n_ge[k] = n_ge[k + 1] + count[k]
+        s1[k] = s1[k + 1] + count[k] * v
+        s2[k] = s2[k + 1] + count[k] * v * v
+        filled[k] = filled[k + 1] + (count[k] > 0)
+    est: list[tuple[float, float, int]] = []
+    for k in range(nbins):
+        n = n_ge[k]
+        if n < max(min_events, 2) or filled[k] < 2:
+            break
+        mean = s1[k] / n  # relative to lo
+        spread = mean - (k * dm - dm / 2.0)
+        if spread <= 0:
+            break
+        b = LOG10_E / spread
+        var = max(0.0, s2[k] - n * mean * mean) / (n * (n - 1))
+        est.append((b, LN10 * b * b * math.sqrt(var), n))
+    table = []
+    found: float | None = None
+    for k in range(len(est) - nwin + 1):
+        b, sig, n = est[k]
+        b_ave = sum(e[0] for e in est[k : k + nwin]) / nwin
+        stable = abs(b_ave - b) <= sig
+        m = round(lo + k * dm, 6)
+        table.append(
+            {
+                "mc": m,
+                "b": round(b, 4),
+                "sigma": round(sig, 4),
+                "b_ave": round(b_ave, 4),
+                "n": n,
+                "stable": stable,
+            }
+        )
+        if stable and found is None:
+            found = m
+    return {
+        "mc": found,
+        "table": table,
+        "window": window,
+        "window_bins": nwin,
+        "convention": "b_ave over the trials Mc … Mc + window − Δm (Woessner & Wiemer 2005, "
+        "eq. 5; Cao & Gao 2002)",
+    }
+
+
 def gutenberg_richter(
     mags: list[float],
     *,
     mc: float | None = None,
     dm: float = 0.1,
     mc_correction: float = MC_CORRECTION,
+    mc_rule: str = "maxc",
 ) -> dict[str, Any]:
-    """The frequency–magnitude distribution and the b-value of a catalogue (see module doc)."""
+    """The frequency–magnitude distribution and the b-value of a catalogue (see module doc).
+
+    Without a given ``mc``, ``mc_rule`` picks the completeness magnitude: ``"maxc"`` (maximum
+    curvature + 0.2) or ``"mbs"`` (b-value stability; falls back to maximum curvature + 0.2,
+    with a warning, when no trial is stable)."""
     vals = [float(m) for m in mags if isinstance(m, (int, float)) and math.isfinite(m)]
     if len(vals) < 2:
         raise SeismicError(f"only {len(vals)} magnitudes; at least 2 are needed")
+    if mc_rule not in ("maxc", "mbs"):
+        raise SeismicError("mc_rule must be 'maxc' or 'mbs'")
     binned = bin_magnitudes(vals, dm)
-    if mc is None:
+    pre_warnings: list[str] = []
+    stability: dict[str, Any] | None = None
+    if mc is None and mc_rule == "mbs":
+        # the 0.5-magnitude window as a whole number of bins (5 at Δm 0.1)
+        window = max(2, round(MBS_WINDOW / dm)) * dm
+        stability = mc_stability(binned, dm, window=window)
+        if stability["mc"] is None:
+            pre_warnings.append(
+                "b-value stability found no stable completeness magnitude; maximum curvature "
+                "+ 0.2 is used instead"
+            )
+    if mc is None and stability is not None and stability["mc"] is not None:
+        mc_used = stability["mc"]
+        mc_method = (
+            f"b-value stability (Cao & Gao 2002; Woessner & Wiemer 2005): first Mc with "
+            f"|b_ave − b| ≤ σ, b_ave over the {stability['window_bins']} trials Mc … "
+            f"Mc + {stability['window'] - dm:g}"
+        )
+    elif mc is None:
         maxc = max_curvature(binned)
         mc_used = round(maxc + mc_correction, 6)
         mc_method = (
@@ -150,7 +263,7 @@ def gutenberg_richter(
         )
     est = b_value(binned, mc_used, dm)
     b, sig = est["b"], est["sigma_shi_bolt"]
-    warnings: list[str] = []
+    warnings: list[str] = list(pre_warnings)
     if est["n"] < MIN_EVENTS:
         warnings.append(
             f"only {est['n']} events at or above Mc: the estimate is unstable "
@@ -183,6 +296,7 @@ def gutenberg_richter(
         "method": METHOD,
         "citations": CITATIONS,
         "warnings": warnings,
+        **({"mc_stability": stability} if stability is not None else {}),
     }
 
 

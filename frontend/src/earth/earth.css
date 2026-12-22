@@ -21,6 +21,7 @@
 .vx-earth-dl dd { margin: 0; overflow-wrap: anywhere; }
 .vx-earth-dl a { color: var(--vx-accent); }
 .vx-earth-warn { grid-column: 1 / -1; color: var(--vx-warn); }
+.vx-earth-caveat { color: var(--vx-warn); }
 .vx-earth-kind { padding: 1px 7px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: 999px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
 .vx-earth-kind[data-kind="observation"] { border-color: var(--vx-accent); color: var(--vx-accent-bright); }
 .vx-earth-kind[data-kind="reanalysis"], .vx-earth-kind[data-kind="model"] { border-color: var(--vx-gold-500); color: var(--vx-gold-200); }
@@ -42,3 +43,9 @@
 .vx-earth-series .vx-earth-mc { stroke: var(--vx-warn); stroke-width: 1; stroke-dasharray: 3 2; }
 .vx-earth-series circle[data-used="0"] { fill: var(--vx-text-dim); }
 .vx-earth-kind[data-kind="fixture"] { border-color: var(--vx-warn); color: var(--vx-warn); }
+.vx-earth-series .vx-earth-zero { stroke: var(--vx-line-2); stroke-width: 0.8; }
+.vx-earth-series .vx-earth-ref { stroke: var(--vx-gold-600); stroke-width: 1; stroke-dasharray: 3 2; }
+.vx-earth-series .vx-earth-testzone { fill: color-mix(in srgb, var(--vx-accent) 10%, transparent); stroke: none; }
+.vx-earth-legend { display: grid; gap: 2px; margin: 6px 0; }
+.vx-earth-legend-bar { display: block; height: 8px; border: var(--vx-hair) solid var(--vx-line); border-radius: 2px; }
+.vx-earth-legend-ticks { display: flex; justify-content: space-between; font: 400 9px/1 var(--vx-font-mono); color: var(--vx-text-dim); }

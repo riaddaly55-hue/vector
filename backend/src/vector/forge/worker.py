@@ -36,7 +36,11 @@ from typing import Any
 MAX_REQUEST = 4_000_000
 
 # solver binaries a job may start (by basename), resolved on the OS PATH
-SOLVERS = ("ccx", "ngspice", "prusa-slicer", "CuraEngine")
+SOLVERS = ("ccx", "ngspice", "prusa-slicer", "CuraEngine", "ffmpeg")
+# Blender runs from its own Python 3.13 virtual environment (bpy is a cp313-only wheel), installed
+# by scripts/setup.sh with VECTOR_BLENDER=1. Only the venv interpreter at these fixed places runs,
+# and only with the copied cycles_scene.py script (see ops/design.py).
+BLENDER_VENVS = ("/opt/vector/blender", "~/.local/share/vector/blender")
 
 _BLOCKED_PREFIXES = (
     "socket.",
@@ -62,6 +66,7 @@ _BLOCKED_PREFIXES = (
 )
 _JOB_DIR = [""]
 _SOLVER_PATHS: dict[str, str] = {}
+_SOLVER_REAL: set[str] = set()
 
 
 class IsolationViolation(PermissionError):
@@ -97,7 +102,7 @@ def _audit(event: str, args: tuple[Any, ...]) -> None:
                 raise IsolationViolation(f"blocked by the forge worker policy: {event} outside job")
     elif event == "subprocess.Popen":
         exe = args[0] if args else None
-        if exe is None or os.path.realpath(str(exe)) not in _SOLVER_PATHS.values():
+        if exe is None or os.path.realpath(str(exe)) not in _SOLVER_REAL:
             raise IsolationViolation("blocked by the forge worker policy: only solver binaries run")
 
 
@@ -150,11 +155,29 @@ def arm(preload: tuple[str, ...], report: dict[str, str]) -> None:
         found = shutil.which(name, path=os.defpath + ":/usr/local/bin")
         if found:
             _SOLVER_PATHS[name] = os.path.realpath(found)
+            _SOLVER_REAL.add(_SOLVER_PATHS[name])
+    blender = blender_python()
+    if blender:
+        _SOLVER_PATHS["blender-python"] = blender  # the venv path: realpath would lose bpy
+        _SOLVER_REAL.add(os.path.realpath(blender))
     sys.addaudithook(_audit)
     report["audit_hook"] = (
         "installed: sockets refused, writes only inside the job directory, processes only "
         "for allowlisted solvers (a tripwire, not a security boundary)"
     )
+
+
+def blender_python() -> str | None:
+    """The Blender venv interpreter, if installed (a venv with bpy and a pyvenv.cfg)."""
+    import pwd
+
+    home = pwd.getpwuid(os.getuid()).pw_dir
+    for root in BLENDER_VENVS:
+        base = root.replace("~", home, 1) if root.startswith("~") else root
+        exe = os.path.join(base, "bin", "python")
+        if os.path.isfile(os.path.join(base, "pyvenv.cfg")) and os.access(exe, os.X_OK):
+            return exe
+    return None
 
 
 class SolverError(RuntimeError):

@@ -67,6 +67,9 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "forge.optimize",
     "forge.body",
     "forge.multibody",
+    "forge.design",
+    # R1: Guardian asks the owner before a render starts (a long CPU job)
+    "forge.render",
     "discovery.analyze_dataset",
     "web.search_scholarly",
     "home.list",
@@ -84,6 +87,10 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "earth.station_trend",
     "earth.energy_balance",
     "earth.gutenberg_richter",
+    "earth.global_temperature",
+    "earth.climate_hindcast",
+    "earth.reanalysis_anomaly",
+    "earth.regional_catalogue",
 )
 
 # tools whose results are lists of records, where presence checks are the meaningful ones
