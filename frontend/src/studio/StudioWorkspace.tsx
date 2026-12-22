@@ -416,7 +416,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       const key = `${part.id}#${Date.now().toString(36)}`;
       const box = await rr.addPart(key, glb, new THREE.Matrix4());
       const onFace = target && target.normal ? target : null;
-      const m = mateMatrix(box.min, box.max, onFace ? onFace.point : [0, 0, 0], onFace ? onFace.normal : [0, 0, 1]);
+      const m = mateMatrix(box.min, box.max, onFace ? onFace.point : rr.groundSpot(), onFace ? onFace.normal : [0, 0, 1]);
       rr.setNodeMatrix(key, m);
       const mate = onFace ? `${t("studio.mate_face")} ${onFace.node}` : t("studio.mate_ground");
       setAdded((a) => [...a, { key, component: part.id, name: part.name, mass_g: part.mass_g, matrix: m.toArray(), mate }]);

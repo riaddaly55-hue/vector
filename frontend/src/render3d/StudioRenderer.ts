@@ -36,8 +36,8 @@ export interface BrepPick {
   normal: Vec3 | null;
 }
 
-const PICK_FACE = new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, opacity: 0.55, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide });
-const PICK_EDGE = new THREE.LineBasicMaterial({ color: 0xffd27a, depthTest: false });
+const PICK_FACE = new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, opacity: 0.55, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide, toneMapped: false });
+const PICK_EDGE = new THREE.LineBasicMaterial({ color: 0xffb347, depthTest: false, toneMapped: false });
 
 export interface RenderOptions {
   ao: boolean;
@@ -602,6 +602,17 @@ export class StudioRenderer {
     this.placeNode(name);
     this.applyOptions();
     return { triangles: tris, min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] };
+  }
+
+  /** A free spot on the ground beside the model (model frame, mm): where a part without a face goes. */
+  groundSpot(): Vec3 {
+    this.root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
+    const box = new THREE.Box3();
+    for (const n of this.nodes.values()) if (!n.userData.added) box.union(new THREE.Box3().setFromObject(n));
+    if (box.isEmpty()) return [0, 0, 0];
+    const local = box.clone().applyMatrix4(inv);
+    return [local.max.x + 0.15 * (local.max.x - local.min.x) + 20, (local.min.y + local.max.y) / 2, local.min.z];
   }
 
   /** Remove a part added with addPart (engine-built nodes are never removed here). */
