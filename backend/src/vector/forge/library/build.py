@@ -8,6 +8,7 @@ modelled so a render reads as the real part, while threads are shown as plain sh
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import struct
@@ -380,6 +381,17 @@ BUILDERS = {
     "pack": pack,
     "connector": connector,
 }
+
+
+@functools.lru_cache(maxsize=256)
+def _build_cached(cid: str, overrides: tuple[tuple[str, float], ...]) -> tuple[Piece, ...]:
+    return tuple(build(cid, **dict(overrides)))
+
+
+def build_shared(cid: str, **overrides: float) -> tuple[Piece, ...]:
+    """`build`, memoised per component and overrides: callers must not modify the solids
+    (placing them with rotate/translate makes new solids)."""
+    return _build_cached(cid, tuple(sorted((k, float(v)) for k, v in overrides.items())))
 
 
 def build(cid: str, **overrides: float) -> list[Piece]:

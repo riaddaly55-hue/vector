@@ -19,10 +19,12 @@ result, with meshes, from the artifact store).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import posixpath
 import shutil
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -30,7 +32,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, StringConstraints
 
 from vector.forge import body, materials, templates
-from vector.forge.runner import ArtifactStore, ForgeRunner
+from vector.forge.runner import ArtifactStore, ForgeRunner, new_job_id
 from vector.tools.base import Args, Handler, Out, Tool, ToolContext, define
 from vector.tools.models import Limits, ToolError
 from vector.tools.workspace import Workspace
@@ -80,11 +82,54 @@ class ForgeService:
         self.artifacts = ArtifactStore(artifacts_root)
         self.cad_available = enabled and importlib.util.find_spec("cadquery") is not None
         self.runner = ForgeRunner(self.artifacts) if self.cad_available else None
+        # long forge jobs (turntable renders) started by an approved tool call; in memory only:
+        # a restart forgets a running job (its artifacts stay if it had finished)
+        self.background: dict[str, dict[str, Any]] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
         self.fea_available = (
             self.cad_available
             and importlib.util.find_spec("gmsh") is not None
             and shutil.which("ccx") is not None
         )
+
+    def start_background(self, operation: str, args: dict[str, Any], profile: Any) -> str:
+        if self.runner is None:
+            raise ToolError(
+                "dependency_unavailable", "the forge worker is not configured", status=503
+            )
+        running = [j for j, v in self.background.items() if v["status"] == "running"]
+        if len(running) >= 1:
+            raise ToolError(
+                "busy", f"a background render is already running ({running[0]})", status=429
+            )
+        job = new_job_id()
+        self.background[job] = {"status": "running", "operation": operation, "started": time.time()}
+        runner = self.runner
+
+        async def go() -> None:
+            try:
+                res = await runner.run(operation, args, profile, job=job)
+            except Exception as exc:  # recorded for the status route, never raised
+                res = {"ok": False, "error": {"code": "failed", "message": str(exc)[:500]}}
+            entry = self.background[job]
+            entry["seconds"] = round(time.time() - entry["started"], 1)
+            if res.get("ok"):
+                result = res.get("result") or {}
+                self.artifacts.put_json(
+                    job, "result.json", {**result, "engines": res.get("engines", {})}
+                )
+                entry.update(
+                    status="succeeded",
+                    result=_strip_meshes(result),
+                    artifacts=[a.get("name") for a in res.get("artifacts") or []],
+                )
+            else:
+                entry.update(status="failed", error=res.get("error"))
+
+        task = asyncio.get_running_loop().create_task(go())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return job
 
 
 # ---- arguments and output ------------------------------------------------------------------
@@ -439,6 +484,22 @@ async def _design(a: DesignArgs, ctx: ToolContext) -> Out:
 
 
 async def _render(a: RenderArgs, ctx: ToolContext) -> Out:
+    if a.mode == "turntable":
+        # minutes of CPU: runs as a background forge job; poll GET /forge/jobs/{job}
+        job = _forge(ctx).start_background("design.render", a.model_dump(), "render_long")
+        frames = round(a.seconds * a.fps)
+        return ForgeOut(
+            tool=RENDER,
+            verdict="data",
+            data={
+                "job": job,
+                "status": "running",
+                "frames": frames,
+                "poll": f"/api/v1/forge/jobs/{job}",
+            },
+            text=f"turntable render started in the background ({frames} frames at "
+            f"{a.width}x{a.height}); job {job}",
+        )
     return await _run_cad(ctx, RENDER, "design.render", a.model_dump(), "render", _design_text)
 
 

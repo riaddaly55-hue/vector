@@ -211,6 +211,9 @@ def main(job_path: str) -> None:
     scene.render.film_transparent = False
 
     if frames:
+        # keep the BVH and shaders between frames: only the turntable transform changes
+        scene.render.use_persistent_data = True
+        scene.cycles.use_adaptive_sampling = True
         scene.frame_start, scene.frame_end = 1, frames
         turn = bpy.data.objects.new("turntable", None)
         scene.collection.objects.link(turn)

@@ -1,0 +1,51 @@
+/* Engineering studio. Brand tokens only: golden/orange on black. */
+.vx-studio { grid-template-columns: 290px 1fr 330px; }
+.vx-studio-bar { display: flex; gap: 6px; margin-inline-start: auto; margin-inline-end: 10px; }
+.vx-studio-bar button, .vx-studio-tools button, .vx-studio-right button { padding: 3px 9px; font-size: 11px; }
+.vx-studio-side, .vx-studio-right { overflow: auto; font-size: 11px; }
+.vx-studio-main { display: grid; grid-template-rows: 1fr auto auto; gap: 6px; padding: 8px; min-height: 0; }
+.vx-studio-view { position: relative; min-height: 360px; border: var(--vx-hair) solid var(--vx-line); border-radius: var(--vx-radius); background: #050403; overflow: hidden; }
+.vx-studio-view canvas { display: block; }
+.vx-studio-hud { position: absolute; inset: 8px 10px auto auto; display: flex; gap: 10px; z-index: 2; font: 400 11px/1 var(--vx-font-mono); color: var(--vx-accent-bright); pointer-events: none; }
+.vx-studio-status { position: absolute; inset: auto 10px 10px 10px; margin: 0; font-size: 11px; color: var(--vx-text-2); z-index: 2; }
+.vx-studio-busy { color: var(--vx-accent-bright); }
+.vx-studio-error { color: var(--vx-danger); }
+.vx-studio-awaiting { color: var(--vx-warn); }
+.vx-studio-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11px; color: var(--vx-text-2); }
+.vx-studio-tools label { display: inline-flex; align-items: center; gap: 6px; }
+.vx-studio-tools input[type="range"] { width: 110px; accent-color: var(--vx-accent); }
+.vx-studio-tools select, .vx-studio-param input, .vx-studio-row input[type="text"] {
+  padding: 2px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius);
+  background: var(--vx-surface); color: var(--vx-text); font: inherit;
+}
+.vx-studio-tools button[aria-pressed="true"] { border-color: var(--vx-accent); color: var(--vx-accent-bright); }
+.vx-studio-check input { accent-color: var(--vx-accent); }
+.vx-studio-timeline { display: flex; gap: 8px; overflow-x: auto; white-space: nowrap; padding: 4px 0; font: 400 10px/1.4 var(--vx-font-mono); color: var(--vx-text-dim); border-top: var(--vx-hair) solid var(--vx-line); }
+.vx-studio-tick { padding: 1px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: 999px; }
+.vx-studio-tick[data-ok="true"] { border-color: var(--vx-gold-600); color: var(--vx-gold-200); }
+.vx-studio-tick[data-ok="false"] { border-color: var(--vx-danger); color: var(--vx-danger); }
+.vx-studio-features { margin: 0 0 10px; padding-inline-start: 18px; max-height: 32vh; overflow: auto; }
+.vx-studio-features li { margin: 2px 0; }
+.vx-studio-features small { display: block; color: var(--vx-text-dim); }
+.vx-studio-kind { padding: 0 5px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: 999px; font-size: 9px; text-transform: uppercase; color: var(--vx-gold-300); }
+.vx-studio-tree, .vx-studio-tree ul, .vx-studio-versions { list-style: none; margin: 0; padding: 0; }
+.vx-studio-tree ul { padding-inline-start: 16px; }
+.vx-studio-row { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+.vx-studio-row input[type="range"] { width: 64px; accent-color: var(--vx-accent); }
+.vx-studio-row[data-selected="true"] .vx-studio-name { color: var(--vx-accent-bright); }
+.vx-studio-twisty, .vx-studio-eye, .vx-studio-name { padding: 0 4px !important; font-size: 10px !important; background: none; border: none; color: var(--vx-text-2); cursor: pointer; }
+.vx-studio-name { flex: 1; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-studio-eye { margin-inline-start: auto; border: var(--vx-hair) solid var(--vx-line-2) !important; border-radius: var(--vx-radius); }
+.vx-studio-param, .vx-studio-joint { display: grid; grid-template-columns: 1fr 76px; gap: 2px 8px; align-items: center; margin: 5px 0; }
+.vx-studio-param small { grid-column: 1 / -1; color: var(--vx-text-dim); }
+.vx-studio-joint { grid-template-columns: 26px 1fr 40px; }
+.vx-studio-joint input { accent-color: var(--vx-accent); }
+.vx-studio-joint output { font-family: var(--vx-font-mono); color: var(--vx-accent-bright); text-align: end; }
+.vx-studio-versions li { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+.vx-studio-versions small { color: var(--vx-text-dim); }
+.vx-studio-versions button { margin-inline-start: auto; }
+.vx-studio-dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 6px 0; }
+.vx-studio-dl dt { color: var(--vx-text-dim); }
+.vx-studio-dl dd { margin: 0; overflow-wrap: anywhere; }
+.vx-studio-bom { width: 100%; border-collapse: collapse; font-size: 10px; }
+.vx-studio-bom td { padding: 1px 4px; border-bottom: var(--vx-hair) solid var(--vx-line); }

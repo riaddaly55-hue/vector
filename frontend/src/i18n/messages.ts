@@ -1,5 +1,6 @@
 import { chatAr, chatEn } from "./chatMessages";
 import { earthAr, earthEn } from "./earthMessages";
+import { studioAr, studioEn } from "./studioMessages";
 import { forgeAr, forgeEn } from "./forgeMessages";
 import { previewAr, previewEn } from "./previewMessages";
 import { missionAr, missionEn } from "./missionMessages";
@@ -161,6 +162,7 @@ export const messages = {
     ...previewEn,
     ...spatialEn,
     ...earthEn,
+    ...studioEn,
     ...forgeEn,
   },
   ar: {
@@ -312,6 +314,7 @@ export const messages = {
     ...previewAr,
     ...spatialAr,
     ...earthAr,
+    ...studioAr,
     ...forgeAr,
   },
 } as const;

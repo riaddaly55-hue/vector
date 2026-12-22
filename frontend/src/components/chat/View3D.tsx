@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from "react";
+import { api } from "../../api/client";
 import { useI18n } from "../../i18n/I18n";
 
 // three.js loads only when the owner opens a view (a separate chunk; the chat never downloads it otherwise)
@@ -89,6 +90,36 @@ export function ViewOpt({ executionId }: { executionId: string }) {
           <OptView executionId={executionId} />
         </Suspense>
       )}
+    </div>
+  );
+}
+
+/** Forge design runs (the detailed engineering designs): opened in the engineering studio. */
+export const STUDIO_TOOLS: ReadonlySet<string> = new Set(["forge.design"]);
+
+/** The event the shell listens for to open the studio on one forge job (chat → studio link). */
+export const STUDIO_EVENT = "vector:studio";
+
+/** "Open in studio" for one forge.design execution: the studio loads the same job and edits it. */
+export function OpenStudio({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [problem, setProblem] = useState<string | null>(null);
+  const open = async () => {
+    try {
+      const view = await api.get<{ result?: { output?: { data?: { job?: unknown } } } }>(`/tools/executions/${encodeURIComponent(executionId)}`);
+      const job = String(view.result?.output?.data?.job ?? "");
+      if (!/^fj_[0-9a-f]{16}$/.test(job)) throw new Error("no_job");
+      window.dispatchEvent(new CustomEvent(STUDIO_EVENT, { detail: { job } }));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="open-studio" onClick={() => void open()}>
+        {t("studio.title")} ↗
+      </button>
+      {problem && <p className="vx-chat-meta" role="alert">{problem}</p>}
     </div>
   );
 }

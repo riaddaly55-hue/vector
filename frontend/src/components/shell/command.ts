@@ -23,10 +23,12 @@ export type NavCommand =
   | { kind: "preview" }
   /** the Earth digital twin: globe, open data layers and Earth models */
   | { kind: "earth" }
+  /** the engineering studio: a detailed design from the CAD engine, edited directly */
+  | { kind: "studio" }
   | { kind: "close" }
   | { kind: "home" };
 
-type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth";
+type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio";
 
 // every name a workspace answers to, lower case; Arabic names with and without the article
 const TARGETS: [string[], Target][] = [
@@ -49,6 +51,7 @@ const TARGETS: [string[], Target][] = [
   [["research lab", "investigations", "investigation", "مختبر البحث", "التحقيقات"], "researchLab"],
   [["preview", "integrated preview", "capability preview", "المعاينة", "معاينة", "المعاينة المتكاملة"], "preview"],
   [["earth", "earth twin", "globe", "planet", "الأرض", "التوأم الرقمي للأرض", "الكرة الأرضية"], "earth"],
+  [["studio", "engineering studio", "design studio", "cad studio", "الاستوديو", "الاستوديو الهندسي", "استوديو التصميم"], "studio"],
   [["dashboard", "dash", "workspaces", "workspace", "اللوحة", "لوحة التحكم"], "dashboard"],
   [["home", "الرئيسية", "الشاشة الرئيسية"], "home"],
 ];
@@ -81,6 +84,7 @@ export function parseCommand(text: string): NavCommand | null {
     if (target === "researchLab") return { kind: "researchLab" };
     if (target === "preview") return { kind: "preview" };
     if (target === "earth") return { kind: "earth" };
+    if (target === "studio") return { kind: "studio" };
     return { kind: "open", ...target };
   }
   return null;

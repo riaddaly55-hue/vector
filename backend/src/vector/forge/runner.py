@@ -176,6 +176,10 @@ class ArtifactStore:
 SOLVER_OPERATIONS = frozenset({"fea", "opt", "design"})
 
 
+def new_job_id() -> str:
+    return f"fj_{uuid.uuid4().hex[:16]}"
+
+
 class ForgeRunner:
     def __init__(self, artifacts: ArtifactStore, *, python: str | None = None) -> None:
         self.artifacts = artifacts
@@ -201,12 +205,16 @@ class ForgeRunner:
         )
 
     async def run(
-        self, operation: str, args: dict[str, Any], profile: Profile = "standard"
+        self,
+        operation: str,
+        args: dict[str, Any],
+        profile: Profile = "standard",
+        job: str | None = None,
     ) -> dict[str, Any]:
         limits = ForgeLimits.for_profile(profile)
         if operation.split(".", 1)[0] in SOLVER_OPERATIONS:
             limits = limits.model_copy(update={"reserve_memory_mb": 2 * limits.memory_mb})
-        job = f"fj_{uuid.uuid4().hex[:16]}"
+        job = job if job and _JOB_RE.match(job) else new_job_id()
         meta = {
             "job": job,
             "operation": operation,

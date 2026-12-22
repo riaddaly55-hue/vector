@@ -1,3 +1,4 @@
+import { STUDIO_EVENT } from "../chat/View3D";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
 import type { ApprovalItem, CapabilitiesResponse, SystemStatus } from "../../api/types";
@@ -46,6 +47,7 @@ type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
 const ModelingWorkspace = lazy(() => import("../../reality/ModelingWorkspace"));
 const PerceptionWorkspace = lazy(() => import("../../perception/PerceptionWorkspace"));
 const EarthWorkspace = lazy(() => import("../../earth/EarthWorkspace"));
+const StudioWorkspace = lazy(() => import("../../studio/StudioWorkspace"));
 const MissionWorkspace = lazy(() => import("../../missions/MissionWorkspace"));
 const ResearchWorkspace = lazy(() => import("../../research/ResearchWorkspace"));
 const PreviewWorkspace = lazy(() => import("../../preview/PreviewWorkspace"));
@@ -123,6 +125,16 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [preview, setPreview] = useState(false);
   // the Earth digital twin (standing track, docs/earth-twin.md)
   const [earth, setEarth] = useState(false);
+  // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
+  const [studio, setStudio] = useState<{ job: string | null } | null>(null);
+  useEffect(() => {
+    const onStudio = (e: Event) => {
+      const job = (e as CustomEvent<{ job?: string }>).detail?.job ?? null;
+      setStudio({ job: typeof job === "string" ? job : null });
+    };
+    window.addEventListener(STUDIO_EVENT, onStudio);
+    return () => window.removeEventListener(STUDIO_EVENT, onStudio);
+  }, []);
   const [missions, setMissions] = useState<{ missionId: string | null; planId?: string | null } | null>(null);
   const cameraView = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [accent, setAccentState] = useState(storedAccent);
@@ -273,11 +285,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && studio === null) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, preview, earth, onHome, voice.client, browserVoice.speech]);
+  }, [drawer, screenId, modeling, spatial, missions, preview, earth, studio, onHome, voice.client, browserVoice.speech]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -309,6 +321,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setPreview(true);
         setCommandNote({ text: `${t("command.opening")} ${t("pv.title")}`, failed: false });
+      } else if (nav.kind === "studio") {
+        setDrawer(null);
+        setStudio({ job: null });
+        setCommandNote({ text: `${t("command.opening")} ${t("studio.title")}`, failed: false });
       } else if (nav.kind === "earth") {
         setDrawer(null);
         setEarth(true);
@@ -603,6 +619,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
                 setModeling({ sceneId });
               }}
             />
+          </Suspense>
+        )}
+        {studio && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("studio.loading")}</p>}>
+            <StudioWorkspace key={studio.job ?? "new"} job={studio.job} onClose={() => setStudio(null)} />
           </Suspense>
         )}
         {earth && (

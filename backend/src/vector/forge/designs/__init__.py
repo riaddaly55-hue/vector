@@ -20,6 +20,11 @@ class DesignPart:
     density: float | None = None  # g/cm3 for custom parts; None for library parts
     mass_g: float | None = None  # datasheet mass for library parts
     library: str | None = None
+    # library instances: the shape before placement and the placement (row-major 3x4), so a
+    # mesher can tessellate each distinct component once and transform the copies
+    local: Any = None
+    placement: tuple[float, ...] | None = None
+    mesh_key: str | None = None
 
 
 @dataclass

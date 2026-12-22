@@ -18,7 +18,7 @@ from typing import Any
 
 from vector.forge.designs import PARAM, Design, DesignPart, Joint, bounded
 from vector.forge.library import get as component
-from vector.forge.library.build import build as build_component
+from vector.forge.library.build import build_shared as build_component
 
 PARAMS: dict[str, PARAM] = {
     "upper_arm_length": (220.0, 160.0, 320.0, "mm", "Upper arm length (J2 to J3)"),
@@ -51,6 +51,40 @@ def _rot_to(cq: Any, shape: Any, to: tuple[float, float, float]) -> Any:
     if axis.Length < 1e-9:
         return shape if dot > 0 else shape.rotate(cq.Vector(0, 0, 0), cq.Vector(1, 0, 0), 180)
     return shape.rotate(cq.Vector(0, 0, 0), axis, math.degrees(math.acos(dot)))
+
+
+def _place_matrix(
+    to: tuple[float, float, float], at: tuple[float, float, float], spin: float = 0.0
+) -> tuple[float, ...]:
+    """The transform `_place` applies, as a row-major 3x4 matrix (spin about Z, +Z onto `to`,
+    then translate)."""
+
+    def rot(axis: tuple[float, float, float], deg: float) -> list[list[float]]:
+        x, y, z = axis
+        n = math.sqrt(x * x + y * y + z * z)
+        x, y, z = x / n, y / n, z / n
+        c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        C = 1 - c
+        return [
+            [c + x * x * C, x * y * C - z * s, x * z * C + y * s],
+            [y * x * C + z * s, c + y * y * C, y * z * C - x * s],
+            [z * x * C - y * s, z * y * C + x * s, c + z * z * C],
+        ]
+
+    def mul(a: list[list[float]], b: list[list[float]]) -> list[list[float]]:
+        return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+    m = rot((0, 0, 1), spin) if spin else [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
+    tn = math.sqrt(sum(v * v for v in to))
+    t = (to[0] / tn, to[1] / tn, to[2] / tn)
+    axis = (-t[1], t[0], 0.0)  # z x t
+    dot = max(-1.0, min(1.0, t[2]))
+    if math.hypot(axis[0], axis[1]) < 1e-9:
+        if dot < 0:
+            m = mul(rot((1, 0, 0), 180), m)
+    else:
+        m = mul(rot(axis, math.degrees(math.acos(dot))), m)
+    return tuple(v for i in range(3) for v in (*m[i], float(at[i])))
 
 
 def _place(
@@ -110,10 +144,26 @@ class _Builder:
         comp = component(cid)
         k = self.n.get(cid, 0) + 1
         self.n[cid] = k
+        matrix = _place_matrix(to, at, spin)
+        key = cid + "".join(f";{a}={over[a]:g}" for a in sorted(over))
         for sub, shape, mat in build_component(cid, **over):
             placed = _place(self.cq, shape, to, at, spin)
             name = f"{tag or cid}_{k}/{sub}"
-            self.parts.append(DesignPart(name, link, placed, mat, cid, None, comp.mass_g, cid))
+            self.parts.append(
+                DesignPart(
+                    name,
+                    link,
+                    placed,
+                    mat,
+                    cid,
+                    None,
+                    comp.mass_g,
+                    cid,
+                    local=shape,
+                    placement=matrix,
+                    mesh_key=f"{key}/{sub}",
+                )
+            )
 
     def screw(
         self,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("cadquery")
@@ -68,3 +70,68 @@ def test_full_sweep_has_no_self_collision(arm) -> None:
     result = sweep(arm, step_deg=45.0, random_poses=3, corners=True)
     assert result["self_collisions"] == 0, result["failures"]
     assert result["poses"] > 25
+
+
+def test_library_instances_mesh_once_and_match_their_placed_solids() -> None:
+    import vector.forge.catalog  # noqa: F401  (loads the op modules in the right order)
+    from vector.forge.library.build import face_mesh
+    from vector.forge.ops.design import _transform_mesh
+
+    design = arm6.build({})
+    inst = [p for p in design.parts if p.local is not None]
+    assert len(inst) >= 60
+    assert len({p.mesh_key for p in inst}) < len(inst) / 2  # copies share one tessellation
+    for p in inst:
+        pos, _, _ = _transform_mesh(face_mesh(p.local, 0.12, 0.35), p.placement)
+        bb = p.shape.BoundingBox()
+        xs, ys, zs = pos[0::3], pos[1::3], pos[2::3]
+        for lo, hi, vals in (
+            (bb.xmin, bb.xmax, xs),
+            (bb.ymin, bb.ymax, ys),
+            (bb.zmin, bb.zmax, zs),
+        ):
+            assert abs(min(vals) - lo) < 0.6, p.name
+            assert abs(max(vals) - hi) < 0.6, p.name
+
+
+def test_background_render_job_runs_once_and_reports(tmp_path: Path) -> None:
+    import asyncio
+
+    asyncio.run(_background(tmp_path))
+
+
+async def _background(tmp_path: Path) -> None:
+    import asyncio
+
+    from vector.tools.forge import ForgeService
+    from vector.tools.models import ToolError
+
+    svc = ForgeService(tmp_path)
+    if svc.runner is None:
+        pytest.skip("the forge extra is not installed")
+    gate = asyncio.Event()
+
+    class FakeRunner:
+        async def run(self, op: str, args: dict, profile: str, job: str | None = None) -> dict:
+            assert (op, profile) == ("design.render", "render_long")
+            await gate.wait()
+            return {
+                "ok": True,
+                "job": job,
+                "result": {"render": {"frames": 2}},
+                "artifacts": [{"name": "arm6_turntable.mp4"}],
+            }
+
+    svc.runner = FakeRunner()  # type: ignore[assignment]
+    job = svc.start_background("design.render", {"mode": "turntable"}, "render_long")
+    assert svc.background[job]["status"] == "running"
+    with pytest.raises(ToolError):
+        svc.start_background("design.render", {}, "render_long")
+    gate.set()
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if svc.background[job]["status"] != "running":
+            break
+    entry = svc.background[job]
+    assert entry["status"] == "succeeded"
+    assert entry["artifacts"] == ["arm6_turntable.mp4"]

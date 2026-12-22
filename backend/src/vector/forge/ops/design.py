@@ -120,6 +120,26 @@ def _bom_and_mass(design: Any) -> dict[str, Any]:
     return {"bom": bom, "mass_g": round(total, 1), "centre_of_mass_mm": com}
 
 
+def _transform_mesh(
+    mesh: tuple[list[float], list[float], list[int]], m: tuple[float, ...]
+) -> tuple[list[float], list[float], list[int]]:
+    """Apply a rigid row-major 3x4 transform to flat positions and normals."""
+    pos, nrm, idx = mesh
+    a, b, c, tx, d, e, f, ty, g, h, i, tz = m
+    out_p: list[float] = []
+    out_n: list[float] = []
+    for k in range(0, len(pos), 3):
+        x, y, z = pos[k], pos[k + 1], pos[k + 2]
+        out_p += [
+            a * x + b * y + c * z + tx,
+            d * x + e * y + f * z + ty,
+            g * x + h * y + i * z + tz,
+        ]
+        x, y, z = nrm[k], nrm[k + 1], nrm[k + 2]
+        out_n += [a * x + b * y + c * z, d * x + e * y + f * z, g * x + h * y + i * z]
+    return out_p, out_n, idx
+
+
 def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any]:
     from vector.forge.library.build import face_mesh, write_glb
 
@@ -133,8 +153,15 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
     invalid = [p.name for p in design.parts if not p.shape.isValid()]
     tol, ang = _TOL[args.quality]
     nodes = []
+    shared: dict[str, tuple[list[float], list[float], list[int]]] = {}
     for p in design.parts:
-        pos, nrm, idx = face_mesh(p.shape, tol, ang)
+        if p.local is not None and p.placement is not None and p.mesh_key:
+            # a library instance: tessellate the component once, transform each copy
+            if p.mesh_key not in shared:
+                shared[p.mesh_key] = face_mesh(p.local, tol, ang)
+            pos, nrm, idx = _transform_mesh(shared[p.mesh_key], p.placement)
+        else:
+            pos, nrm, idx = face_mesh(p.shape, tol, ang)
         if not idx:
             continue
         nodes.append(

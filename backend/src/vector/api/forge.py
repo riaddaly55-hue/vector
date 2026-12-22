@@ -107,6 +107,15 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     async def render_route(body: RenderArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, RENDER, body.model_dump())
 
+    @router.get("/jobs/{job}")
+    def background_job(job: str, c: Ctx) -> dict[str, Any]:
+        entry = forge(c).background.get(job)
+        if entry is None:
+            raise HTTPException(
+                status_code=404, detail={"code": "not_found", "message": "no such background job"}
+            )
+        return {"job": job, **entry}
+
     @router.post("/cad/part")
     async def part(body: PartArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, CAD_PART, body.model_dump(mode="json"))

@@ -369,6 +369,22 @@ export class StudioRenderer {
   // ------------------------------------------------------------------ model edits (display only)
 
   /** Move a node to a matrix in the model frame (mm, Z up), e.g. a joint motion from the engine. */
+  /** Top-level nodes of the loaded model with their glTF extras (link, kind, material, library). */
+  nodeList(): { name: string; extras: Record<string, unknown> }[] {
+    return [...this.nodes.entries()].map(([name, n]) => {
+      let extras = (n.userData ?? {}) as Record<string, unknown>;
+      if (!Object.keys(extras).length) n.traverse((x) => { if (!Object.keys(extras).length && Object.keys(x.userData ?? {}).length) extras = x.userData as Record<string, unknown>; });
+      return { name, extras };
+    });
+  }
+
+  /** Set many node matrices with one redraw (joint poses). */
+  setNodeMatrices(ms: Iterable<[string, THREE.Matrix4]>): void {
+    for (const [name, m] of ms) if (this.nodes.has(name)) this.base.set(name, m.clone());
+    for (const name of this.nodes.keys()) this.placeNode(name);
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
   setNodeMatrix(name: string, m: THREE.Matrix4 | number[]): void {
     const n = this.nodes.get(name);
     if (!n) return;
