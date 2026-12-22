@@ -41,6 +41,10 @@ export interface ExportResult {
 }
 
 type DrawFrame = (i: number, t: number) => HTMLCanvasElement | Promise<HTMLCanvasElement>;
+export type Progress = (done: number, total: number) => void;
+
+/** Give the page a turn (a macrotask) between frames so the HUD stays responsive. */
+const breathe = () => new Promise<void>((r) => setTimeout(r, 0));
 
 function scratch(width: number, height: number): CanvasRenderingContext2D {
   const c = document.createElement("canvas");
@@ -51,12 +55,14 @@ function scratch(width: number, height: number): CanvasRenderingContext2D {
   return ctx;
 }
 
-export async function exportGif(times: number[], draw: DrawFrame, src: { width: number; height: number }, fps: number, maxW = 640): Promise<ExportResult> {
+export async function exportGif(times: number[], draw: DrawFrame, src: { width: number; height: number }, fps: number, maxW = 640, progress?: Progress): Promise<ExportResult> {
   const { width, height } = fitSize(src.width, src.height, maxW);
   const ctx = scratch(width, height);
   const frames: Uint8ClampedArray[] = [];
   for (let i = 0; i < times.length; i++) {
+    await breathe();
     ctx.drawImage(await draw(i, times[i]!), 0, 0, width, height);
+    progress?.(i + 1, times.length);
     frames.push(ctx.getImageData(0, 0, width, height).data);
   }
   const bytes = encodeGif(frames, width, height, fps);
@@ -82,7 +88,7 @@ async function pickCodec(width: number, height: number, fps: number): Promise<{ 
   return null;
 }
 
-export async function exportMp4(times: number[], draw: DrawFrame, src: { width: number; height: number }, fps: number, maxW = 1280): Promise<ExportResult> {
+export async function exportMp4(times: number[], draw: DrawFrame, src: { width: number; height: number }, fps: number, maxW = 1280, progress?: Progress): Promise<ExportResult> {
   const { width, height } = fitSize(src.width, src.height, maxW);
   const picked = await pickCodec(width, height, fps);
   if (!picked) throw new Error("this browser has no WebCodecs video encoder; export a GIF instead");
@@ -93,7 +99,9 @@ export async function exportMp4(times: number[], draw: DrawFrame, src: { width: 
   const ctx = scratch(width, height);
   const us = 1e6 / fps;
   for (let i = 0; i < times.length; i++) {
+    await breathe();
     ctx.drawImage(await draw(i, times[i]!), 0, 0, width, height);
+    progress?.(i + 1, times.length);
     const frame = new VideoFrame(ctx.canvas, { timestamp: Math.round(i * us), duration: Math.round(us) });
     enc.encode(frame, { keyFrame: i % (fps * 2) === 0 });
     frame.close();

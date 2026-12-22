@@ -558,7 +558,8 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     try {
       const canvas = rr.renderer.domElement;
       const src = { width: canvas.width, height: canvas.height };
-      const out = format === "gif" ? await exportGif(times, draw, src, fps) : await exportMp4(times, draw, src, fps);
+      const progress = (done: number, total: number) => setStatus({ kind: "busy", text: `${t("studio.exporting")} ${done}/${total}` });
+      const out = format === "gif" ? await exportGif(times, draw, src, fps, 640, progress) : await exportMp4(times, draw, src, fps, 1280, progress);
       saveBlob(await out.blob.arrayBuffer(), `${design}-motion.${out.ext}`);
       const info = `${out.ext.toUpperCase()} · ${out.frames} ${t("studio.frames")} · ${out.width}×${out.height} · ${out.codec} · ${(out.blob.size / 1024).toFixed(0)} KB`;
       setExportInfo(info);
