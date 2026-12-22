@@ -55,6 +55,11 @@ async def _analyze(a: FeasibilityArgs, _ctx: ToolContext) -> FeasibilityOut:
         f"({', '.join(f'{k} {v}' for k, v in sorted(d['evidence_counts'].items()))}); "
         f"{len(d['references'])} references."
     )
+    if hints := d["model"]["suggestions"]:
+        text += (
+            " The description does not settle which principle it uses; ask the user to choose "
+            "a category: " + ", ".join(h["category"] for h in hints) + "."
+        )
     return FeasibilityOut(tool="feasibility.analyze", data=d, text=text)
 
 

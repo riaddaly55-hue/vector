@@ -115,6 +115,18 @@ function bladeGeometry(r0: number, r1: number, chord: number): THREE.BufferGeome
   return g;
 }
 
+/** An open cylinder whose colour fades to black (invisible when additive) toward the bottom. */
+function fadingTube(top: number, bottom: number, height: number): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(top, bottom, height, 64, 12, true);
+  const p = g.attributes.position as THREE.BufferAttribute, c = new Float32Array(p.count * 3), o = new THREE.Color(ORANGE);
+  for (let i = 0; i < p.count; i++) {
+    const f = Math.max(0, p.getY(i) / height + 0.5) ** 2;
+    c.set([o.r * f, o.g * f, o.b * f], 3 * i);
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(c, 3));
+  return g;
+}
+
 /** Ducted fan of diameter `d` metres; lip, stator vanes, spinner and twisted blades. */
 function ductedFan(d: number, blades: number, glowing: number): { g: THREE.Group; rotor: THREE.Group; wake: THREE.Mesh } {
   const g = new THREE.Group();
@@ -154,8 +166,9 @@ function ductedFan(d: number, blades: number, glowing: number): { g: THREE.Group
   ring.rotation.x = Math.PI / 2;
   ring.position.y = -h * 0.5;
   g.add(ring);
-  const wake = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r * 0.72, 1.1, 64, 1, true), additive(ORANGE, 0.02 + 0.06 * glowing));
-  wake.position.y = -h * 0.5 - 0.55;
+  const wake = new THREE.Mesh(fadingTube(r * 0.94, r * 0.74, Math.min(1.1, 2.2 * d)), additive(0xffffff, 0.16 + 0.2 * glowing));
+  wake.position.y = -h * 0.5 - Math.min(1.1, 2.2 * d) / 2;
+  (wake.material as THREE.MeshBasicMaterial).vertexColors = true;
   g.add(wake);
   return { g, rotor, wake };
 }
@@ -256,12 +269,14 @@ function flight(s: RenderSpec, rand: () => number): Built {
   root.add(dust);
   const light = new THREE.PointLight(ORANGE, 1.5 + 2 * power, 5, 2);
   light.position.set(0, 0.7, -0.7);
-  const front = new THREE.PointLight(LIGHT, 2.2, 5, 2);
-  front.position.set(-1.1, 1.9, -1.5);
-  root.add(light, front);
   const k = Math.max(1, (reach + 0.55) / 1.05);
+  const front = new THREE.DirectionalLight(0xffe6bf, 2.6);
+  front.position.set(-3.2, 3.4, -2.4);
+  const fill = new THREE.DirectionalLight(LIGHT, 0.9);
+  fill.position.set(2.5, 1.2, -3);
+  root.add(light, front, fill);
   return {
-    root, camera: [-1.35 * k, 1.35 + 0.75 * k, -2.0 * k], target: [0, small ? 1.18 : 1.35, 0],
+    root, camera: [-0.95 * k, 1.3 + 0.6 * k, -1.5 * k], target: [0, small ? 1.24 : 1.5, -0.05],
     animate: (t) => {
       rotors.forEach((r, i) => { r.rotation.y = (i % 2 ? -1 : 1) * t * (d > 0.8 ? 5 : 9); });
       wakes.forEach((w) => { w.scale.x = w.scale.z = 1 + 0.02 * Math.sin(t * 17); });
@@ -322,12 +337,14 @@ function protective(s: RenderSpec, rand: () => number): Built {
     root.add(tube([[x, cy - size / 2 - 0.07, bend(x)], [x, cy, bend(x)], [x, cy + size / 2 + 0.07, bend(x)]], 0.022, edge));
   }
   const front = new THREE.PointLight(ORANGE, 0.8, 2.5, 2);
-  front.position.set(0, cy, 0.6);
-  root.add(front);
-  const z = Math.max(1.9, size * 1.55);
+  front.position.set(0.2, cy, 1.4);
+  const wash = new THREE.DirectionalLight(0xffe6bf, 1.5);
+  wash.position.set(1.5, cy + 2, 3);
+  root.add(front, wash);
+  const z = Math.max(2.2, size * 1.85);
   const pace = Math.min(3, 60 / heal);
   return {
-    root, camera: [0.55 * z, cy + 0.12 * z, z], target: [0, cy, -0.1],
+    root, camera: [0.34 * z, cy + 0.1 * z, z], target: [0, cy, -0.15],
     animate: (t) => {
       const p = (t * 0.35 * Math.max(0.3, pace)) % 1;
       veins.forEach((v, i) => {
@@ -342,7 +359,7 @@ function protective(s: RenderSpec, rand: () => number): Built {
 function adhesiveFibre(s: RenderSpec, rand: () => number): Built {
   const dia = num(s.fibre_mm, 0.05, 20, 1.7), pad = num(s.pad_area_m2, 1e-4, 0.25, 0.01), load = num(s.load_N, 1, 1e5, 800);
   const root = new THREE.Group();
-  const side = Math.min(1.7, Math.max(0.45, Math.sqrt(pad) * 9));
+  const side = Math.min(1.5, Math.max(0.4, Math.sqrt(pad) * 7.5));
   const wallX = -0.75, gap = 0.17, y0 = 1.45;
   const wall = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.3, 2.1), new THREE.MeshStandardMaterial({ color: 0x2b241a, metalness: 0.2, roughness: 0.22 }));
   wall.position.set(wallX - 0.06, 1.35, 0);
@@ -397,10 +414,12 @@ function adhesiveFibre(s: RenderSpec, rand: () => number): Built {
   const l1 = new THREE.PointLight(LIGHT, 1.6, 3.5, 2);
   l1.position.set(-0.1, 2.0, 1.1);
   const l2 = new THREE.PointLight(ORANGE, 0.7, 1.6, 2);
-  l2.position.set(wallX + 0.1, y0, side / 2 + 0.2);
-  root.add(l1, l2);
+  l2.position.set(wallX + 0.55, y0 - side / 2 - 0.3, side / 2 + 0.6);
+  const l3 = new THREE.DirectionalLight(0xffe6bf, 1.1);
+  l3.position.set(1.5, 2.5, 3);
+  root.add(l1, l2, l3);
   return {
-    root, camera: [0.95, 1.75, 2.5], target: [-0.12, 1.02, 0],
+    root, camera: [0.75, 1.62, 3.0], target: [-0.08, 1.08, 0],
     animate: (t) => {
       (tip.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.0 + 0.5 * Math.sin(t * 2);
       mass.rotation.y = 0.05 * Math.sin(t * 0.9);
@@ -526,10 +545,10 @@ export function startConceptScene(canvas: HTMLCanvasElement, spec: RenderSpec, c
   const camera = new THREE.PerspectiveCamera(36, w / h, 0.05, 60);
   const target = new THREE.Vector3(...built.target);
   const base = new THREE.Vector3(...built.camera);
-  const composer = new EffectComposer(renderer);
+  const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 }));
   composer.setSize(w, h);
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.55, 0.45, 0.85));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.5, 0.4, 0.88));
   composer.addPass(new OutputPass());
   let raf = 0;
   const t0 = performance.now();

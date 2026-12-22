@@ -60,8 +60,8 @@ function Render({ a }: { a: Analysis }) {
   return (
     <div className="vx-fz-stage" data-testid="fz-render" role="img" aria-label={`${a.concept}: concept render, not an engineering model`}>
       {webgl
-        ? <canvas key={a.concept + a.category} ref={ref} width={960} height={540} className="vx-fz-render" />
-        : <canvas ref={flat} width={960} height={540} className="vx-fz-render" />}
+        ? <canvas key={a.concept + a.category} ref={ref} width={1280} height={720} className="vx-fz-render" />
+        : <canvas ref={flat} width={1280} height={720} className="vx-fz-render" />}
       {webgl && <div className="vx-fz-watermark">{WATERMARK}</div>}
       {webgl && <div className="vx-fz-stage-label">{a.category_label} · {a.classification.label}</div>}
     </div>
