@@ -477,3 +477,24 @@ def test_tools_are_r0_bounded_and_run_through_guardian(tmp_path: Path) -> None:
         asyncio.run(go())
     finally:
         db.close()
+
+
+@pytest.mark.parametrize(("mass_kg", "controller"), [(1.5, "pid"), (1.5, "lqr"), (200, "pid")])
+def test_steps_do_not_overshoot_or_ring(mass_kg: float, controller: Any) -> None:
+    v = scaled_vehicle(mass_kg, 4)
+    k = 1.0 if mass_kg < 10 else 2.5
+    way = [(0.0, 0.0, 0.0, 3.0), (6 * k, 4 * k, 0.0, 3.0)]
+    r = simulate(
+        v, Scenario(duration_s=16 * k, waypoints=way, controller=controller, dt=0.002 * min(k, 2))
+    )
+    x, ref = np.array(r["log"]["pos"])[:, 0], np.array(r["log"]["ref"])[:, 0]
+    assert ref.max() <= 4 * k + 1e-3  # the reference itself never passes the target
+    assert x.max() < 4 * k * 1.06 and abs(x[-1] - 4 * k) < 0.4
+
+
+def test_disturbance_window_ends_at_the_next_manoeuvre() -> None:
+    way = [(0.0, 0.0, 0.0, 2.0), (12.0, 6.0, 0.0, 2.0)]
+    sc = Scenario(duration_s=20, waypoints=way, fail_time=8)
+    m = simulate(Vehicle(rotors=6, inertia=(0.04, 0.04, 0.07)), sc)["summary"]
+    assert m["motor_failure_response"]["window_s"] < 4.01
+    assert m["motor_failure_response"]["peak_deviation_m"] < 0.5

@@ -174,22 +174,21 @@ def holds_hover(mix: Arr, alive: Arr, f_max: float, weight: float, heading: bool
 
 
 class _Reference:
-    """Waypoint smoothing: speed- and acceleration-limited motion toward the target."""
+    """Waypoint smoothing: a point moves to the target at limited speed and a third-order filter
+    with three equal real poles follows it, so position, speed and acceleration are continuous
+    and the reference itself never overshoots."""
 
     def __init__(self, p: Arr, s: float) -> None:
-        self.p, self.v, self.a = p.copy(), np.zeros(3), np.zeros(3)
-        self.w = 1.6 / s
+        self.p, self.v, self.a, self.jerk = p.copy(), np.zeros(3), np.zeros(3), np.zeros(3)
+        self.point = p.copy()
+        self.w = 2.2 / s
         self.v_max = np.array([min(3 * s, 8.0)] * 2 + [min(2 * s, 4.0)])
-        self.a_max = np.array([3.0, 3.0, 2.0])
-        self.lag = 0.25 * s
 
     def step(self, target: Arr, dt: float) -> None:
-        err = target - self.p
-        # braking-aware speed command, so that a long step does not overshoot
-        go = np.minimum(np.sqrt(1.4 * self.a_max * np.abs(err)), self.w * np.abs(err))
-        v_cmd = np.sign(err) * np.minimum(go, self.v_max)
-        a_cmd = np.clip(3 * self.w * (v_cmd - self.v), -self.a_max, self.a_max)
-        self.a = self.a + (a_cmd - self.a) * min(1.0, dt / self.lag)
+        self.point = self.point + np.clip(target - self.point, -self.v_max * dt, self.v_max * dt)
+        w = self.w
+        self.jerk = w**3 * (self.point - self.p) - 3 * w * w * self.v - 3 * w * self.a
+        self.a = self.a + self.jerk * dt
         self.v = self.v + self.a * dt
         self.p = self.p + self.v * dt
 
@@ -270,6 +269,8 @@ def simulate(
     tilt0 = rng.normal(0, np.radians([2.0, 2.0, 4.0]))
     ekf = Eskf(pos + rng.normal(0, 0.3, 3), rotvec_quat(tilt0), sc.sensors)
     ref = _Reference(pos, s)
+    slow = float(kl[4] / kl[3] if sc.controller == "lqr" else k_w[0] / k_r[0])
+    lead = np.array([slow + v.motor_tau_s, slow + v.motor_tau_s, v.motor_tau_s])
     air = _Turbulence(sc.turbulence_ms, np.array(sc.wind_ms), rng)
     integ = np.zeros(3)
     alive = np.ones(n, dtype=bool)
@@ -330,6 +331,7 @@ def simulate(
             yaw = math.atan2(r_c[1, 0], r_c[0, 0])
         # ---- control → u = [T, τx, τy, τz]
         ref.step(target, dt)
+        a_ref = ref.a + lead * ref.jerk  # ahead by the attitude and motor lag
         e, ev = ref.p - p_c, ref.v - v_c
         if airborne:
             integ = np.clip(integ + e * dt, -2 * s**3, 2 * s**3)
@@ -338,7 +340,7 @@ def simulate(
             # attitude command that makes the state feedback vanish, limited in tilt
             c, sn = math.cos(yaw), math.sin(yaw)
             tilt = (kl[0] * integ[:2] + kl[1] * e[:2] + kl[2] * ev[:2]) / kl[3]
-            a_cmd = np.array([*(G0 * tilt + ref.a[:2]), G0 + ref.a[2]])
+            a_cmd = np.array([*(G0 * tilt + a_ref[:2]), G0 + a_ref[2]])
             a_cmd[2] += kz[0] * integ[2] + kz[1] * e[2] + kz[2] * ev[2]
             a_cmd = _limit_tilt(a_cmd)
             zb = a_cmd / float(np.linalg.norm(a_cmd))
@@ -357,7 +359,7 @@ def simulate(
             cmd = (roll_c, pitch_c, yaw_cmd)
         else:
             v_des = np.clip(1.2 / s * e + ref.v, -3 * s, 3 * s)
-            a_cmd = 3.0 / s * (v_des - v_c) + 0.4 / s**3 * integ + ref.a
+            a_cmd = 3.0 / s * (v_des - v_c) + 0.4 / s**3 * integ + a_ref
             a_cmd[2] += G0
             a_cmd = _limit_tilt(a_cmd)
             zb = a_cmd / float(np.linalg.norm(a_cmd))
@@ -530,16 +532,24 @@ def _summary(
     for name, start, length in events:
         if start is None or not (t > start).any():
             continue
-        after = t >= start
+        # measured until the next waypoint or the other event, so that a later manoeuvre is not
+        # counted as an effect of this one
+        later = [w[0] for w in sc.waypoints] + [x for _n, x, _l in events if x is not None]
+        end = min((x for x in later if x > start), default=math.inf)
+        after = (t >= start) & (t < end)
+        if not after.any():
+            continue
         peak = float(dev[after].max())
         limit = 0.3 * max(1.0, math.sqrt(v.arm_m / 0.25))  # recovered: back inside this distance
         late = np.flatnonzero(after & (dev > limit))
         back = 0.0 if not len(late) else float(t[late[-1]]) - start - length
-        done = crashed_at is None and (not len(late) or late[-1] < len(t) - 1)
+        final = int(np.flatnonzero(after)[-1])
+        done = crashed_at is None and (not len(late) or late[-1] < final)
         out[f"{name}_response"] = {
             "peak_deviation_m": peak,
             "recovery_s": max(0.0, back) if done else None,
             "band_m": limit,
+            "window_s": float(t[final] - start),
         }
     return out
 

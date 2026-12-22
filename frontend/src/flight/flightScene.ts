@@ -142,7 +142,7 @@ export function createFlightScene(canvas: HTMLCanvasElement, log: FlightLog, veh
   const size = Math.max(vehicle.arm_m * 2 + vehicle.rotor_diameter_m, vehicle.wing_span_m ?? 0);
   box.expandByScalar(size * 0.6);
   const centre = box.getCenter(new THREE.Vector3()), span = Math.max(2.2, box.getSize(new THREE.Vector3()).length());
-  scene.fog = new THREE.Fog(BLACK, span * 1.6, span * 4 + 40);
+  scene.fog = new THREE.Fog(BLACK, span * 1.4, span * 3.5 + 40);
 
   const lit = Math.min(span * 0.75, 40), sun = new THREE.DirectionalLight(LIGHT, 2.4), toSun = new THREE.Vector3(0.6, 1.5, 0.45).multiplyScalar(lit * 1.4);
   sun.castShadow = true;
@@ -156,7 +156,7 @@ export function createFlightScene(canvas: HTMLCanvasElement, log: FlightLog, veh
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   const cell = span > 60 ? 10 : 1, half = Math.min(60, Math.ceil((span * 1.6) / cell));
-  const grid = new THREE.GridHelper(2 * half * cell, 2 * half, 0x3a2a14, 0x3a2a14);
+  const grid = new THREE.GridHelper(2 * half * cell, 2 * half, 0x6b4c1e, 0x4a3518);
   scene.add(ground, grid);
   const pad = new THREE.Mesh(new THREE.RingGeometry(size * 0.62, size * 0.66, 72), new THREE.MeshBasicMaterial({ color: EMBER }));
   pad.rotation.x = -Math.PI / 2;

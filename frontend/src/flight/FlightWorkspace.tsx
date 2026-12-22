@@ -29,7 +29,12 @@ const FIELDS: Record<Exclude<Mode, "simulate">, [key: string, label: MessageKey,
   turbojet: [["pressure_ratio", "fl.pr", "4"], ["turbine_inlet_k", "fl.tit", "1100"], ["flight_mach", "fl.mach", "0"], ["thrust_n", "fl.thrust", "400"]],
   brayton: [["pressure_ratio", "fl.pr", "8"], ["inlet_k", "fl.inlet", "300"], ["turbine_inlet_k", "fl.tit", "1300"], ["eta_compressor", "fl.eta_c", "0.85"], ["eta_turbine", "fl.eta_t", "0.9"], ["regenerator", "fl.regen", "0"], ["power_w", "fl.shaft", "100000"]],
 };
-const num = (v: unknown) => (typeof v === "number" ? (Math.abs(v) >= 1e5 ? v.toExponential(3) : String(Number(v.toPrecision(4)))) : String(v));
+// gas-turbine cycle quantities whose names carry no unit
+const CYCLE_UNITS: Record<string, [string, string]> = {
+  t1: ["T1 compressor inlet", "K"], t2: ["T2 compressor outlet", "K"], t3: ["T3 turbine inlet", "K"], t4: ["T4 turbine outlet", "K"],
+  compressor_work: ["compressor work", "J/kg"], turbine_work: ["turbine work", "J/kg"], heat_added: ["heat added", "J/kg"], net_work: ["net work", "J/kg"], air_mass_flow_kg_s: ["air mass flow", "kg/s"],
+};
+const num = (v: unknown) => (typeof v === "number" ? (Math.abs(v) >= 1e6 ? v.toExponential(3) : String(Number(v.toPrecision(4)))) : String(v));
 
 export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
   const { t, lang } = useI18n();
@@ -37,7 +42,7 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [sim, setSim] = useState({ rotors: 4, layout: "alternating", mass: "1.5", controller: "pid", duration: "", way: "", fail: false, motor: "1", at: "10", wind: "0", turb: "0", gust: "0", gustAt: "16", est: true });
   const [family, setFamily] = useState("thin_electric");
-  const [frame, setFrame] = useState({ rotors: 8, layout: "alternating", arm_material: "al6061_t6" });
+  const [frame, setFrame] = useState({ rotors: 8, vtol: 4, layout: "alternating", arm_material: "al6061_t6" });
   // a sized design handed to the simulator: its inputs and its take-off mass
   const [craft, setCraft] = useState<{ body: Record<string, unknown>; rotors: number; kg: number } | null>(null);
   const [res, setRes] = useState<Result | null>(null);
@@ -71,8 +76,8 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
     } else {
       body = Object.fromEntries(FIELDS[mode].map(([k, , init]) => [k, values[`${mode}.${k}`] ?? init]).filter(([, v]) => v !== "").map(([k, v]) => [k, Number(v)]));
       if (mode === "propeller") body.family = family;
-      if (mode === "vtol") body.rotors = frame.rotors === 6 || frame.rotors === 8 || frame.rotors === 12 ? frame.rotors : 4;
-      if (mode === "design") Object.assign(body, frame, { layout: frame.rotors === 6 ? frame.layout : "alternating" });
+      if (mode === "vtol") body.rotors = frame.vtol;
+      if (mode === "design") Object.assign(body, { rotors: frame.rotors, arm_material: frame.arm_material, layout: frame.rotors === 6 ? frame.layout : "alternating" });
     }
     setBusy(true);
     try {
@@ -96,7 +101,7 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
   );
   const flyDesign = (d: DesignData, body: Record<string, unknown>) => {
     setCraft({ body, rotors: Number(body.rotors), kg: d.mass.takeoff_kg });
-    set({ fail: true, motor: "1", at: "10", gust: "5", gustAt: "30", way: "", duration: "", wind: "0", turb: "0.5" });
+    set({ fail: true, motor: "1", at: "12", gust: "5", gustAt: "28", way: "0 0 0 5\n45 10 4 5", duration: "70", wind: "0", turb: "0.5" });
     setMode("simulate");
     setError(null);
   };
@@ -140,7 +145,7 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
               {field(t("fl.fail_time"), sim.at, (v) => set({ at: v }), "fail-at")}
             </>}
           </> : <>
-            {(mode === "design" || mode === "vtol") && <label><span>{t("fl.rotors")}</span><select value={frame.rotors} data-testid="fl-frame-rotors" onChange={(e) => setFrame({ ...frame, rotors: Number(e.target.value) })}>{(mode === "vtol" ? [4, 6, 8, 12] : ROTORS).map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
+            {(mode === "design" || mode === "vtol") && <label><span>{t("fl.rotors")}</span><select value={mode === "vtol" ? frame.vtol : frame.rotors} data-testid="fl-frame-rotors" onChange={(e) => setFrame({ ...frame, [mode === "vtol" ? "vtol" : "rotors"]: Number(e.target.value) })}>{(mode === "vtol" ? [4, 6, 8, 12] : ROTORS).map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
             {mode === "design" && frame.rotors === 6 && layoutField(frame.layout, (v) => setFrame({ ...frame, layout: v }))}
             {FIELDS[mode].map(([k, label, init]) => field(t(label), values[`${mode}.${k}`] ?? init, (v) => setValues((s) => ({ ...s, [`${mode}.${k}`]: v })), k))}
             {mode === "propeller" && <label><span>{t("fl.family")}</span><select value={family} data-testid="fl-family" onChange={(e) => setFamily(e.target.value)}><option value="thin_electric">{t("fl.family.thin_electric")}</option><option value="slow_flyer">{t("fl.family.slow_flyer")}</option></select></label>}
@@ -167,7 +172,7 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
           {shown && !prop && !design && (
             <table className="vx-fz-table" data-testid="fl-table">
               <thead><tr><th>{t("fl.quantity")}</th><th>{t("fl.value")}</th></tr></thead>
-              <tbody>{Object.entries(shown.out.data).filter(([, v]) => v !== null).map(([k, v]) => <tr key={k}><td>{k.replaceAll("_", " ")}</td><td>{num(v)}</td></tr>)}</tbody>
+              <tbody>{Object.entries(shown.out.data).filter(([, v]) => v !== null).map(([k, v]) => <tr key={k}><td>{(CYCLE_UNITS[k]?.[0] ?? k).replaceAll("_", " ")}</td><td><bdi>{num(v)}{CYCLE_UNITS[k] && ` ${CYCLE_UNITS[k][1]}`}</bdi></td></tr>)}</tbody>
             </table>
           )}
         </main>
