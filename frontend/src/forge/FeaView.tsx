@@ -31,6 +31,12 @@ export interface FeaResultView {
   peakAwayMpa: number | null;
   peakMpa: number | null;
   peakAtSupport: boolean;
+  /** where the peak away from supports is (mm, model frame) */
+  peakAwayAt: [number, number, number] | null;
+  loadCase: string | null;
+  /** each quantity on every mesh of the convergence study */
+  convergenceValues: { quantity: string; values: number[] }[];
+  convergenceNodes: number[];
   safetyFactor: number | null;
   frequencies: number[];
   reference: FeaReference | null;
@@ -57,6 +63,10 @@ export function feaFromResult(job: string, res: Raw): FeaResultView {
     peakAwayMpa: num(res.max_von_mises_away_from_supports_mpa),
     peakMpa: num(res.max_von_mises_mpa),
     peakAtSupport: res.max_von_mises_at_support === true,
+    peakAwayAt: Array.isArray(res.max_von_mises_away_at_mm) && res.max_von_mises_away_at_mm.length === 3 ? (res.max_von_mises_away_at_mm as number[]).map(Number) as [number, number, number] : null,
+    loadCase: typeof res.load_case === "string" ? res.load_case : null,
+    convergenceValues: rows.map((r) => ({ quantity: String(r.quantity), values: Array.isArray(r.values) ? (r.values as unknown[]).map(Number) : [] })),
+    convergenceNodes: Array.isArray(obj(res.convergence).nodes) ? (obj(res.convergence).nodes as unknown[]).map(Number) : [],
     safetyFactor: num(res.safety_factor_yield),
     frequencies: (Array.isArray(res.frequencies_hz) ? res.frequencies_hz : []).map(Number).filter(Number.isFinite),
     reference: res.reference
@@ -82,6 +92,8 @@ type Viewer = {
   setColours(v: Float32Array, lo: number, hi: number): void;
   setDeformation(f: Float32Array | null, s: number, osc?: boolean): void;
   colourByMagnitude(f: Float32Array): void;
+  setMeshLines(on: boolean): void;
+  setMarker(at: [number, number, number] | null): void;
   dispose(): void;
 };
 
@@ -95,6 +107,8 @@ export function FeaView({ job, executionId }: { job?: string; executionId?: stri
   const [field, setField] = useState<"stress" | "displacement">("stress");
   const [factor, setFactor] = useState(1); // multiple of the automatic scale
   const [mode, setMode] = useState(0);
+  const [meshLines, setMeshLines] = useState(false);
+  const [marker, setMarker] = useState(true);
 
   useEffect(() => {
     let live = true;
@@ -124,8 +138,8 @@ export function FeaView({ job, executionId }: { job?: string; executionId?: stri
     return view?.analysis === "modal" ? autoScale(decoded.positions, decoded.modes[mode] ?? null, 0.1) : autoScale(decoded.positions, decoded.displacement);
   }, [decoded, view, mode]);
 
-  const state = useRef({ field, factor, mode, auto });
-  state.current = { field, factor, mode, auto };
+  const state = useRef({ field, factor, mode, auto, meshLines, marker });
+  state.current = { field, factor, mode, auto, meshLines, marker };
 
   const paint = () => {
     const v = viewer.current;
@@ -136,11 +150,14 @@ export function FeaView({ job, executionId }: { job?: string; executionId?: stri
       if (!m) return;
       v.colourByMagnitude(m);
       v.setDeformation(m, s.auto * s.factor, true);
+      v.setMeshLines(s.meshLines);
       return;
     }
     if (s.field === "stress" && decoded.vonMises) v.setColours(decoded.vonMises, 0, view.peakAwayMpa ?? view.peakMpa ?? 1);
     else if (decoded.displacement) v.setColours(norms(decoded.displacement), 0, view.maxDisplacementMm ?? 1);
     v.setDeformation(decoded.displacement, s.auto * s.factor);
+    v.setMeshLines(s.meshLines);
+    v.setMarker(s.marker && view.analysis === "static" ? view.peakAwayAt : null);
   };
 
   useEffect(() => {
@@ -161,7 +178,7 @@ export function FeaView({ job, executionId }: { job?: string; executionId?: stri
     };
   }, [decoded]);
 
-  useEffect(paint, [field, factor, mode, auto]);
+  useEffect(paint, [field, factor, mode, auto, meshLines, marker]);
 
   if (problem) return <p className="vx-chat-meta" data-testid="fea-view-problem">{t("forge.unavailable")} ({problem})</p>;
   if (!view) return <p className="vx-chat-meta">{t("forge.loading")}</p>;
@@ -201,6 +218,14 @@ export function FeaView({ job, executionId }: { job?: string; executionId?: stri
             </span>
             <input type="range" data-testid="fea-scale-slider" min={0} max={3} step={0.05} value={factor} onChange={(e) => setFactor(Number(e.target.value))} />
           </label>
+          <label className="vx-chat-meta">
+            <input type="checkbox" data-testid="fea-mesh-lines" checked={meshLines} onChange={(e) => setMeshLines(e.target.checked)} /> {t("fea.mesh_lines")}
+          </label>
+          {view.analysis === "static" && view.peakAwayAt && (
+            <label className="vx-chat-meta">
+              <input type="checkbox" data-testid="fea-marker" checked={marker} onChange={(e) => setMarker(e.target.checked)} /> {t("fea.peak_marker")} ({view.peakAwayAt.map((x) => x.toFixed(1)).join(", ")} mm)
+            </label>
+          )}
           <div className="vx-fea-legend" aria-hidden={hi === null}>
             <span>0</span>
             <span className="vx-fea-ramp" style={{ background: RAMP_CSS }} />
@@ -223,6 +248,22 @@ export function FeaView({ job, executionId }: { job?: string; executionId?: stri
         {failed.length > 0 && ` · ${t("forge.failed")}: ${failed.map((c) => c.name).join(", ")}`}
         {view.engines && ` · ${view.engines}`}
       </figcaption>
+      {view.loadCase && <p className="vx-chat-meta" data-testid="fea-load-case">{t("fea.load_case")}: {view.loadCase}</p>}
+      {view.convergenceNodes.length > 2 && (
+        <table className="vx-forge-parts" data-testid="fea-convergence">
+          <thead>
+            <tr>
+              <th>{t("fea.convergence")}</th>
+              {view.convergenceNodes.map((n) => <th key={n}>{fmt(n, 6)} {t("fea.nodes")}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {view.convergenceValues.map((r) => (
+              <tr key={r.quantity}><td>{r.quantity}</td>{r.values.map((v, i) => <td key={i}>{fmt(v, 4)}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <table className="vx-forge-parts" data-testid="fea-checks">
         <thead>
           <tr>

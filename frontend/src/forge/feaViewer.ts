@@ -23,6 +23,8 @@ export class FeaViewer {
   private scale = 0;
   private oscillate = false;
   private undeformed: THREE.LineSegments;
+  private wire: THREE.Mesh;
+  private marker: THREE.Group;
 
   constructor(
     private host: HTMLElement,
@@ -51,6 +53,14 @@ export class FeaViewer {
     );
     ref.dispose();
     root.add(this.undeformed);
+    // mesh lines: the solved surface triangles, sharing the deformed positions
+    this.wire = new THREE.Mesh(this.geo, new THREE.MeshBasicMaterial({ color: 0x140c04, wireframe: true, transparent: true, opacity: 0.45 }));
+    this.wire.visible = false;
+    root.add(this.wire);
+    // the max-stress marker: a ring and a stem, sized to the model
+    this.marker = new THREE.Group();
+    this.marker.visible = false;
+    root.add(this.marker);
     this.scene.add(root);
     // mostly ambient light: the colours carry the data, shading only hints at the shape
     this.scene.add(new THREE.AmbientLight(0xffffff, 2.3));
@@ -79,6 +89,29 @@ export class FeaViewer {
     this.resize?.observe(host);
     this.fit();
     this.frameFor(this.camera.aspect);
+  }
+
+  /** Show or hide the mesh lines of the solved surface. */
+  setMeshLines(on: boolean): void {
+    this.wire.visible = on;
+    this.request();
+  }
+
+  /** Mark a point of the model (mm, Z up), e.g. the peak stress; null hides the marker. */
+  setMarker(at: [number, number, number] | null): void {
+    this.marker.clear();
+    this.marker.visible = at !== null;
+    if (at) {
+      this.geo.computeBoundingSphere();
+      const r = (this.geo.boundingSphere?.radius ?? 100) * 0.04;
+      const mat = new THREE.MeshBasicMaterial({ color: 0xfff1c9, depthTest: false });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, r * 0.18, 8, 32), mat);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(r * 0.35, 16, 12), mat);
+      ring.renderOrder = dot.renderOrder = 10;
+      this.marker.add(ring, dot);
+      this.marker.position.set(...at);
+    }
+    this.request();
   }
 
   /** Colour by a scalar per vertex over [lo, hi]. */

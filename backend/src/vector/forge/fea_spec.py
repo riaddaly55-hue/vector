@@ -101,10 +101,18 @@ class PlateHoleParams(_M):
         return self
 
 
+# the arm link load case (D5 item F): arm horizontal, J2 holds the link, J3 carries the distal arm
+ARM_LINK_GEOMETRY = ("upper_arm_length", "arm_width", "housing_fillet", "forearm_length")
+ARM_LINK_PARAMS: dict[str, tuple[float, float, float, str, str]] = {
+    "distal_mass_kg": (1.7, 0.2, 10.0, "kg", "Forearm + wrist + gripper + payload"),
+    "dynamic_factor": (2.0, 1.0, 5.0, "", "Acceleration / impact factor on the weight"),
+}
+
+
 class FeaSpec(_M):
     analysis: Literal["static", "modal"] = "static"
     part: PartSpec | None = None
-    template: Literal["cantilever", "plate_with_hole", "nafems_le1"] | None = None
+    template: Literal["cantilever", "plate_with_hole", "nafems_le1", "arm6_upper_arm"] | None = None
     params: dict[str, float] = Field(default_factory=dict)
     material: str | None = Field(default=None, max_length=48)
     youngs_modulus_mpa: Annotated[float, Field(gt=0, le=2e6)] | None = None
@@ -127,6 +135,12 @@ class FeaSpec(_M):
             CantileverParams.model_validate(self.params)
         elif self.template == "plate_with_hole":
             PlateHoleParams.model_validate(self.params)
+        elif self.template == "arm6_upper_arm":
+            from vector.forge.designs import arm6, bounded
+
+            bounded(self.params, ARM_LINK_PARAMS | {k: arm6.PARAMS[k] for k in ARM_LINK_GEOMETRY})
+            if self.analysis != "static":
+                raise ValueError("the arm link case is a static analysis")
         elif self.template == "nafems_le1":
             if self.params:
                 raise ValueError("the NAFEMS LE1 benchmark has fixed dimensions (no params)")

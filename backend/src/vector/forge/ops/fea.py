@@ -57,6 +57,8 @@ class Model:
     mesh_size: float
     reference: dict[str, Any] | None
     name: str
+    # detailed parts (small fillets): straight-sided quadratic tets
+    detailed: bool = False
 
 
 def _cq() -> Any:
@@ -65,8 +67,47 @@ def _cq() -> Any:
     return cq
 
 
+def _arm_link(spec: FeaSpec) -> Model:
+    """The B1 arm's upper link (fillets, bearing bores, lightening holes), J2 at the origin and J3
+    at z = L. Load case: the arm horizontal; the J2 bore is held; the J3 bore carries the distal
+    weight times a dynamic factor, plus the distal moment as an equivalent extra end force that
+    gives the same moment at J2 (so the root stress is right; the shear is conservative)."""
+    from vector.forge.designs import arm6, bounded
+    from vector.forge.fea_spec import ARM_LINK_GEOMETRY, ARM_LINK_PARAMS
+
+    cq = _cq()
+    p = bounded(spec.params, ARM_LINK_PARAMS | {k: arm6.PARAMS[k] for k in ARM_LINK_GEOMETRY})
+    L, W, F = p["upper_arm_length"], p["arm_width"], p["housing_fillet"]
+    shape = arm6.upper_arm(cq, L, W, F, W / 2).val()
+    weight = p["distal_mass_kg"] * 9.81 * p["dynamic_factor"]
+    lever = 0.6 * (p["forearm_length"] + 120.0)  # J3 to the distal centre of mass, mm
+    force = weight * (1.0 + lever / L)
+    r2, r3 = arm6.BORE_J2 + 2.0, arm6.BORE_J3 + 2.0
+    return Model(
+        shape=shape,
+        supports=[(f"box:{-r2},{-W},{-r2},{r2},{W},{r2}", "xyz")],
+        loads=[ForceLoad(faces=f"box:{-r3},{-W},{L - r3},{r3},{W},{L + r3}", vector=(force, 0, 0))],
+        refine=[],
+        mesh_size=spec.mesh_size_mm or min(W, 40.0) * 0.26,
+        reference={
+            "template": "arm6_upper_arm",
+            **p,
+            "load_case": (
+                f"arm horizontal; J2 bore held; {force:.1f} N at the J3 bore = "
+                f"{p['distal_mass_kg']} kg x 9.81 x {p['dynamic_factor']} "
+                f"x (1 + {lever:.0f} mm / {L:.0f} mm)"
+            ),
+            "end_force_n": force,
+        },
+        name="arm6_upper_arm",
+        detailed=True,
+    )
+
+
 def _template(spec: FeaSpec) -> Model:
     cq = _cq()
+    if spec.template == "arm6_upper_arm":
+        return _arm_link(spec)
     if spec.template == "cantilever":
         p = CantileverParams.model_validate(spec.params)
         shape = cq.Workplane().box(p.length, p.width, p.height, centered=(False, True, True)).val()
@@ -155,6 +196,8 @@ def _material(spec: FeaSpec) -> dict[str, Any]:
             "yield_strength_mpa": None,
             "source": "NAFEMS R0015 (1990), test LE1",
         }
+    if spec.template == "arm6_upper_arm" and mid is None and spec.youngs_modulus_mpa is None:
+        mid = "al6061-t6"  # the arm's machined housings
     if spec.template is not None and mid is None and spec.youngs_modulus_mpa is None:
         mid = "steel-1018"
     m = materials.get(mid) if mid else None
@@ -180,6 +223,23 @@ def _material(spec: FeaSpec) -> dict[str, Any]:
 
 def _faces(shape: Any, sel: str) -> list[Any]:
     cq = _cq()
+    if sel.startswith("box:"):
+        # faces whose centre lies in an axis-aligned box: "box:x0,y0,z0,x1,y1,z1" (mm)
+        try:
+            v = [float(x) for x in sel[4:].split(",")]
+            if len(v) != 6 or not all(math.isfinite(x) for x in v):
+                raise ValueError
+        except ValueError as exc:
+            raise OperationError("invalid_spec", f"bad box selector {sel[:80]!r}") from exc
+        lo, hi = v[:3], v[3:]
+        faces = [
+            f
+            for f in shape.Faces()
+            if all(lo[i] <= c <= hi[i] for i, c in enumerate(f.Center().toTuple()))
+        ]
+        if not faces:
+            raise OperationError("invalid_spec", f"face selector {sel!r} selects no face")
+        return faces
     try:
         wp = cq.Workplane().add(shape)
         for part in sel.split(" then "):  # successive filters, e.g. "%CYLINDER then <X"
@@ -266,6 +326,9 @@ def _mesh(model: Model, size: float, scale: float, job_dir: str) -> Mesh:
         gmsh.option.setNumber("Mesh.ElementOrder", 2)
         gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
         gmsh.option.setNumber("Mesh.Optimize", 1)
+        if model.detailed:
+            # straight-sided C3D10: a curved mid-side node on a 1 mm fillet inverts the element
+            gmsh.option.setNumber("Mesh.SecondOrderLinear", 1)
         if refine:
             fields = []
             for fs, s in refine:
@@ -634,7 +697,7 @@ def _reference(model: Model, mat: dict[str, Any], res: dict[str, Any], spec: Fea
     import numpy as np
 
     ref = model.reference
-    if ref is None:
+    if ref is None or ref["template"] == "arm6_upper_arm":  # no closed form for this geometry
         return None
     e, nu = mat["youngs_modulus_mpa"], mat["poisson"]
     if ref["template"] == "cantilever":
@@ -833,42 +896,71 @@ def op_solve(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         summary = {"frequencies_hz": res["frequencies_hz"]}
     convergence = None
     if spec.convergence:
-        fine = _solve(model, spec, mat, ctx, 1 / 1.5, "fea_fine")
+        # the arm link case runs three meshes (h, h/1.3, h/1.69) and needs < 5 % between the two
+        # finest; the benchmarks compare two meshes
+        three = spec.template == "arm6_upper_arm"
+        step = 1.3 if three else 1.5
+
+        def finer(scale: float, tag: str) -> dict[str, Any]:
+            run = _solve(model, spec, mat, ctx, scale, tag)
+            run.pop("_mesh", None)  # only the first mesh is displayed; free the others
+            run.pop("_index", None)
+            return run
+
+        runs = [res, finer(1 / step, "fea_fine")]
+        if three:
+            runs.append(finer(1 / step**2, "fea_finest"))
         if spec.analysis == "static":
-            pairs = [
-                ("max displacement", res["max_displacement_mm"], fine["max_displacement_mm"], 2.0),
+            quantities = [
+                ("max displacement", "max_displacement_mm", 5.0 if three else 2.0),
                 (
                     "peak von Mises away from supports",
-                    res["max_von_mises_away_from_supports_mpa"],
-                    fine["max_von_mises_away_from_supports_mpa"],
-                    10.0,
+                    "max_von_mises_away_from_supports_mpa",
+                    5.0 if three else 10.0,
                 ),
             ]
+            values = {label: [r[key] for r in runs] for label, key, _ in quantities}
         else:
-            pairs = [("first frequency", res["frequencies_hz"][0], fine["frequencies_hz"][0], 2.0)]
+            quantities = [("first frequency", "", 2.0)]
+            values = {"first frequency": [r["frequencies_hz"][0] for r in runs]}
         rows = []
-        for label, a, b, tol in pairs:
+        for label, _, tol in quantities:
+            vals = values[label]
+            a, b = vals[-2], vals[-1]
             change = 100 * abs(b - a) / max(abs(b), 1e-30)
             rows.append(
                 {
                     "quantity": label,
-                    "coarse": a,
+                    "coarse": vals[0],
                     "fine": b,
+                    "values": vals,
                     "change_pct": change,
                     "tolerance_pct": tol,
                 }
             )
         convergence = {
             "coarse_nodes": res["mesh"]["nodes"],
-            "fine_nodes": fine["mesh"]["nodes"],
+            "fine_nodes": runs[-1]["mesh"]["nodes"],
+            "nodes": [r["mesh"]["nodes"] for r in runs],
+            "sizes_mm": [r["mesh"]["size_mm"] for r in runs],
             "rows": rows,
         }
+        ys = mat["yield_strength_mpa"]
+        if three and spec.analysis == "static" and ys:
+            # the safety factor uses the highest peak of the three meshes (conservative)
+            worst = max(values["peak von Mises away from supports"])
+            summary["safety_factor_yield"] = ys / worst if worst > 0 else None
+            summary["safety_factor_basis"] = (
+                f"yield {ys} MPa / highest peak of the {len(runs)} meshes {worst:.4g} MPa"
+            )
         checks.append(
             _check(
                 "mesh_convergence",
                 all(r["change_pct"] <= r["tolerance_pct"] for r in rows),
-                "; ".join(
-                    f"{r['quantity']}: {r['change_pct']:.2f} % (≤ {r['tolerance_pct']:g} %)"
+                f"{len(runs)} meshes ({', '.join(str(n) for n in convergence['nodes'])} nodes); "
+                + "; ".join(
+                    f"{r['quantity']}: {r['change_pct']:.2f} % between the two finest "
+                    f"(≤ {r['tolerance_pct']:g} %)"
                     for r in rows
                 ),
             )
@@ -905,6 +997,7 @@ def op_solve(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         "mesh": res["mesh"],
         **summary,
         "convergence": convergence,
+        "load_case": (model.reference or {}).get("load_case"),
         "reference": reference,
         "checks": checks,
         "verified": all(c["status"] == "passed" for c in checks),

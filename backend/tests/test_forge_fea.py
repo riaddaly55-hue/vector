@@ -265,3 +265,22 @@ def test_fea_spec_validation() -> None:
         FeaSpec.model_validate(
             {"part": {"features": [{"op": "box", "x": 1, "y": 1, "z": 1}], "material": "ss304"}}
         )
+
+
+@fea
+def test_arm_link_with_fillets_and_holes_converges_on_three_meshes(runner: ForgeRunner) -> None:
+    res = solve(runner, {"template": "arm6_upper_arm"})
+    assert res["verified"], [c for c in res["checks"] if c["status"] != "passed"]
+    conv = res["convergence"]
+    assert len(conv["nodes"]) == 3 and conv["nodes"][0] < conv["nodes"][1] < conv["nodes"][2]
+    assert all(r["change_pct"] < 5.0 for r in conv["rows"])
+    assert res["material"]["id"] == "al6061-t6"
+    # independent order-of-magnitude check: an Euler-Bernoulli cantilever of the web section
+    # (63.6 mm deep, 40 mm thick, less the 26 mm lightening hole) under the same end force. The
+    # solid is stiffer at the hubs but adds shear and bore compliance, so it must land in 1-2.5x.
+    force = res["applied_force_n"][0]
+    inertia = 40.0 * (63.6**3 - 26.0**3) / 12.0
+    beam = force * 220.0**3 / (3 * 68_900.0 * inertia)
+    assert beam <= res["max_displacement_mm"] <= 2.5 * beam
+    sf = res["safety_factor_yield"]
+    assert sf == pytest.approx(276.0 / max(conv["rows"][1]["values"]), rel=1e-9)

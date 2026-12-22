@@ -40,6 +40,9 @@ Vec3 = tuple[Coord, Coord, Coord]
 Name = Annotated[str, Field(min_length=1, max_length=48, pattern=r"^[A-Za-z0-9_\-]+$")]
 
 _SELECTOR = re.compile(r"^[A-Za-z0-9<>|#+\-%\[\]\(\)., ]{1,64}$")
+# faces whose centre lies in an axis-aligned box (FEA supports and loads): six numbers, mm
+_NUM = r"-?\d{1,6}(?:\.\d{1,6})?"
+_BOX = re.compile(rf"^box:{_NUM}(?:,{_NUM}){{5}}$")
 MAX_FEATURES = 60
 MAX_POLY_POINTS = 400
 MAX_PARTS = 40
@@ -53,7 +56,7 @@ class _M(BaseModel):
 
 
 def selector(v: str | None) -> str | None:
-    if v is not None and not _SELECTOR.match(v):
+    if v is not None and not (_SELECTOR.match(v) or _BOX.match(v)):
         raise ValueError(f"invalid selector {v!r}")
     return v
 

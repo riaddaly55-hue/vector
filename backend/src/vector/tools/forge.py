@@ -43,7 +43,7 @@ CAPABILITY = "forge.compute"
 _VERSIONS = {
     "forge.cad_part": "0.2.0",
     "forge.cad_assembly": "0.2.0",
-    "forge.fea": "0.3.0",
+    "forge.fea": "0.4.0",
     "forge.body": "0.2.0",
 }
 RENDER_CAPABILITY = "forge.render"
@@ -212,7 +212,7 @@ class FeaArgs(Args):
     """A 3D FEA request; the fields are those of ``vector.forge.fea_spec.FeaSpec``."""
 
     analysis: Literal["static", "modal"] = "static"
-    template: Literal["cantilever", "plate_with_hole", "nafems_le1"] | None = None
+    template: Literal["cantilever", "plate_with_hole", "nafems_le1", "arm6_upper_arm"] | None = None
     params: dict[str, float] = Field(default_factory=dict, max_length=12)
     part: dict[str, Any] | None = None
     material: str | None = Field(default=None, max_length=48)
@@ -828,7 +828,8 @@ def forge_tools() -> list[Tool]:
          "3D finite-element analysis (gmsh second-order tetrahedra, CalculiX): linear static "
          "(displacement, von Mises stress, reactions, safety factor on yield) or modal "
          "(natural frequencies and mode shapes) of a part spec or a textbook benchmark "
-         "(cantilever, plate_with_hole, nafems_le1); supports and loads (force, pressure) on "
+         "(cantilever, plate_with_hole, nafems_le1) or the desktop arm link with fillets and "
+         "holes (arm6_upper_arm, three-mesh convergence); supports and loads (force, pressure) on "
          "faces chosen by CadQuery selectors ('A then B' filters A by B); material from the "
          "database. Checks: mesh volume, equilibrium, mesh convergence, closed-form or NAFEMS "
          "reference (benchmarks).",

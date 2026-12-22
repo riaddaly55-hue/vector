@@ -209,6 +209,35 @@ def _link_profile(cq: Any, r0: float, r1: float, length: float, y0: float, width
     return wp.union(hub0).union(hub1)
 
 
+BORE_J2, BORE_J3 = 11.0, 9.0  # bearing-seat bores in the upper arm hubs (radius, mm)
+
+
+def upper_arm(cq: Any, length: float, width: float, fillet: float, y0: float = 0.0) -> Any:
+    """The upper arm link with J2 at the origin and J3 at z = length: a two-hub profile with
+    filleted outline edges, bearing-seat bores through both hubs and two lightening holes in the
+    web, their edges broken with 1 mm fillets."""
+    arm = _fillet(_link_profile(cq, 40, 34, length, y0, width), "#Y", fillet)
+    holes = (
+        cq.Workplane("XZ", origin=(0, y0 + 1, 0))
+        .pushPoints([(0, 0)])
+        .circle(BORE_J2)
+        .pushPoints([(0, length)])
+        .circle(BORE_J3)
+        .pushPoints([(0, length * 0.38)])
+        .circle(13.0)
+        .pushPoints([(0, length * 0.66)])
+        .circle(10.0)
+        .extrude(width + 2)
+    )
+    cut = arm.cut(holes)
+    # break the new hole edges (the small circles in the two side faces)
+    edges = [e for e in cut.edges("%CIRCLE").vals() if e.radius() < 20.0]
+    try:
+        return cut.newObject(edges).fillet(1.0)
+    except Exception:  # OpenCascade refuses some fillets; keep the sharp holes
+        return cut
+
+
 def _cable(cq: Any, pts: Sequence[tuple[float, float, float]], r: float = 3.2) -> Any:
     path = cq.Workplane("XY").spline([cq.Vector(*p) for p in pts], includeCurrent=False)
     start, nxt = cq.Vector(*pts[0]), cq.Vector(*pts[1])
@@ -320,10 +349,11 @@ def build(params: dict[str, Any] | None = None) -> Design:
 
     # ---- link2: upper arm with cover, hub cap, J3 flange and motor, cable with clips ---------
     y_in, y_out = -52.0, -52.0 - W
-    arm = _link_profile(cq, 40, 34, L2, y_in, W).translate((0, 0, z2))
-    arm = _fillet(arm, "#Y", F)
+    arm = upper_arm(cq, L2, W, F, y_in).translate((0, 0, z2))
     b.add("upper_arm", "link2", arm.val(), b.housing)
     b.feature("upper_arm", "link", length=L2, width=W, hub_r0=40.0, hub_r1=34.0, fillet=F)
+    b.feature("upper_arm_bores", "hole", J2_bore=2 * BORE_J2, J3_bore=2 * BORE_J3, edge=1.0)
+    b.feature("upper_arm_pockets", "hole", count=2.0, diameter_1=26.0, diameter_2=20.0)
     cov = (
         cq.Workplane("XZ", origin=(0, y_out, 0))
         .polyline([(-24, z2 + 46), (24, z2 + 46), (20, z2 + L2 - 50), (-20, z2 + L2 - 50)])
