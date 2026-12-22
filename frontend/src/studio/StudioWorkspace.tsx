@@ -8,14 +8,15 @@
  * execution decided by Guardian: the same tool the chat planner calls, on the same model, so
  * chat and direct edits meet on one job id.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { api, getToken } from "../api/client";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
 import { clampAngles, linkMatrices, type CoupledLimit, type JointDef } from "../render3d/kinematics";
-import { StudioRenderer, type Look, type RenderOptions } from "../render3d/StudioRenderer";
+import { StudioRenderer, type BrepPick, type Look, type RenderOptions, type SelectMode } from "../render3d/StudioRenderer";
 import { History, loadVersions, saveVersion, type StudioState, type Version } from "./history";
+import { duration, explodeStudy, jointSweepStudy, sample, type Keyframe } from "./motion";
 import "../missions/missions.css";
 import "./studio.css";
 
@@ -53,6 +54,21 @@ interface ToolAnswer { execution: { id: string; status: string; error?: { messag
 interface TimelineEntry { at: string; label: string; seconds: number | null; job: string | null; ok: boolean }
 
 const JOB_RE = /^fj_[0-9a-f]{16}$/;
+const TwinPanel = lazy(() => import("../twin/TwinPanel"));
+
+/** A part of the component library (``forge.design`` action ``library``). */
+export interface LibPart { id: string; family: string; name: string; dims_mm: Record<string, number>; mass_g: number | null; material?: string }
+/** A library part placed in the studio: its own node, mated flush to a face or the ground. */
+export interface AddedPart { key: string; component: string; name: string; mass_g: number | null; matrix: number[]; mate: string }
+
+/** Placement that puts a part's bottom centre (local -Z side of its box) at ``point`` with its +Z along ``normal``. */
+export function mateMatrix(min: number[], max: number[], point: number[], normal: number[] | null): THREE.Matrix4 {
+  const n = new THREE.Vector3(...(normal ?? [0, 0, 1])).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  const foot = new THREE.Vector3((min[0]! + max[0]!) / 2, (min[1]! + max[1]!) / 2, min[2]!).applyQuaternion(q);
+  const t = new THREE.Vector3(...point).sub(foot);
+  return new THREE.Matrix4().compose(t, q, new THREE.Vector3(1, 1, 1));
+}
 
 async function artifact(job: string, name: string): Promise<ArrayBuffer> {
   const token = getToken();
@@ -120,6 +136,21 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [explode, setExplode] = useState(0);
   const [opts, setOpts] = useState<RenderOptions>({ ao: true, bloom: true, dof: false, shadows: true, edges: false, look: "studio", exposure: 1 });
   const [fps, setFps] = useState(0);
+  const [loaded, setLoaded] = useState(0);
+  const [selMode, setSelMode] = useState<SelectMode>("part");
+  const [brep, setBrep] = useState<BrepPick | null>(null);
+  const [lib, setLib] = useState<LibPart[]>([]);
+  const [libFamilies, setLibFamilies] = useState<Record<string, number>>({});
+  const [libFamily, setLibFamily] = useState("");
+  const [libQuery, setLibQuery] = useState("");
+  const [added, setAdded] = useState<AddedPart[]>([]);
+  const addedRef = useRef<AddedPart[]>([]);
+  addedRef.current = added;
+  const partGlb = useRef(new Map<string, ArrayBuffer>());
+  const [keys, setKeys] = useState<Keyframe[]>([]);
+  const [playT, setPlayT] = useState<number | null>(null);
+  const playing = useRef<{ raf: number; rec: MediaRecorder | null } | null>(null);
+  const [twin, setTwin] = useState(false);
   const [, force] = useState(0);
   const nodesOf = useRef<Map<string, string>>(new Map());
   const measureRef = useRef(measure);
@@ -137,6 +168,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     r.current = rr;
     rr.onFrame = (f) => setFps(f);
     rr.onSelect = (name) => setSelected(name);
+    rr.onPickBrep = (p) => setBrep(p);
     const el = rr.renderer.domElement;
     const onClick = (ev: MouseEvent) => {
       if (!measureRef.current) return;
@@ -154,6 +186,12 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   }, []);
 
   useEffect(() => r.current?.setOptions(opts), [opts]);
+  useEffect(() => {
+    if (!r.current) return;
+    r.current.selectMode = selMode;
+    r.current.clearOverlay();
+    setBrep(null);
+  }, [selMode]);
   useEffect(() => r.current?.setExplode(explode), [explode]);
   useEffect(() => r.current?.setSection(section, offset), [section, offset]);
 
@@ -175,8 +213,13 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     nodesOf.current = nodeLinks(rr.nodeList(), res.tree);
     for (const n of hidden) rr.setVisible(n, false);
     pose(res, a);
+    for (const p of addedRef.current) {
+      const g = partGlb.current.get(p.component);
+      if (g) await rr.addPart(p.key, g, new THREE.Matrix4().fromArray(p.matrix));
+    }
     rr.setExplode(explode);
     rr.setSection(section, offset);
+    setLoaded((n) => n + 1);
   }, [hidden, pose, explode, section, offset]);
 
   const adopt = useCallback((j: string, res: DesignResult, a?: Record<string, number>) => {
@@ -332,14 +375,142 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     for (const [n, l] of nodesOf.current) if (l === link) r.current?.setOpacity(n, o);
   };
 
+  // ---- library parts (Directive #5 item C): drag in, mate flush to a face, BOM and mass update
+  useEffect(() => {
+    let off = false;
+    const tmr = setTimeout(() => {
+      void api
+        .post<ToolAnswer>("/forge/design", { action: "library", query: libQuery, family: libFamily || null })
+        .then((ans) => {
+          const d = ans.output?.data as { parts?: LibPart[]; families?: Record<string, number> } | undefined;
+          if (off || !d) return;
+          setLib(d.parts ?? []);
+          if (d.families) setLibFamilies(d.families);
+        })
+        .catch(() => undefined);
+    }, 250);
+    return () => {
+      off = true;
+      clearTimeout(tmr);
+    };
+  }, [libQuery, libFamily]);
+
+  const fetchPart = async (component: string): Promise<ArrayBuffer> => {
+    const cached = partGlb.current.get(component);
+    if (cached) return cached;
+    const ans = await api.post<ToolAnswer>("/forge/design", { action: "part", component });
+    if (ans.execution.status === "awaiting_approval") throw new Error(t("studio.awaiting"));
+    const d = ans.output?.data as { job?: string; files?: Record<string, string>; error?: { message: string } } | undefined;
+    if (!d?.job || !JOB_RE.test(d.job) || !d.files?.glb) throw new Error(d?.error?.message ?? ans.execution.status);
+    const glb = await artifact(d.job, d.files.glb);
+    partGlb.current.set(component, glb);
+    return glb;
+  };
+
+  const addPart = async (part: LibPart, target: BrepPick | null) => {
+    const rr = r.current;
+    if (!rr) return;
+    setStatus({ kind: "busy", text: t("studio.adding") });
+    try {
+      const glb = await fetchPart(part.id);
+      const key = `${part.id}#${Date.now().toString(36)}`;
+      const box = await rr.addPart(key, glb, new THREE.Matrix4());
+      const onFace = target && target.normal ? target : null;
+      const m = mateMatrix(box.min, box.max, onFace ? onFace.point : [0, 0, 0], onFace ? onFace.normal : [0, 0, 1]);
+      rr.setNodeMatrix(key, m);
+      const mate = onFace ? `${t("studio.mate_face")} ${onFace.node}` : t("studio.mate_ground");
+      setAdded((a) => [...a, { key, component: part.id, name: part.name, mass_g: part.mass_g, matrix: m.toArray(), mate }]);
+      setStatus({ kind: "idle", text: `${part.name} — ${mate}` });
+    } catch (e) {
+      setStatus({ kind: "error", text: `${t("studio.failed")}: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  };
+
+  const removePart = (key: string) => {
+    r.current?.removePart(key);
+    setAdded((a) => a.filter((p) => p.key !== key));
+  };
+
+  const onDrop = (ev: React.DragEvent) => {
+    ev.preventDefault();
+    const id = ev.dataTransfer.getData("text/x-vector-part");
+    const part = lib.find((p) => p.id === id);
+    const rr = r.current;
+    if (!part || !rr) return;
+    const hit = rr.pick(ev.clientX, ev.clientY);
+    const face = hit ? rr.pickBrep(hit, "face") : null;
+    rr.clearOverlay();
+    void addPart(part, face);
+  };
+
+  // ---- motion studies (Directive #5 item E): keyframes, play, animated explode, video export
+  const applyFrame = (pose_: { angles: Record<string, number>; explode: number }) => {
+    if (!result) return;
+    const a = clampAngles(result.joints, result.coupled_limits, { ...angles, ...pose_.angles });
+    setAngles(a);
+    pose(result, a);
+    setExplode(pose_.explode);
+  };
+
+  const stopPlay = () => {
+    const p = playing.current;
+    if (!p) return;
+    cancelAnimationFrame(p.raf);
+    if (p.rec && p.rec.state !== "inactive") p.rec.stop();
+    playing.current = null;
+    setPlayT(null);
+  };
+
+  const play = (record: boolean) => {
+    if (!keys.length || playing.current) return;
+    const total = duration(keys);
+    let rec: MediaRecorder | null = null;
+    const canvas = r.current?.renderer.domElement;
+    if (record && canvas && typeof MediaRecorder !== "undefined" && "captureStream" in canvas) {
+      const chunks: Blob[] = [];
+      rec = new MediaRecorder((canvas as HTMLCanvasElement).captureStream(30), { mimeType: "video/webm" });
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      rec.onstop = () => {
+        void new Blob(chunks, { type: "video/webm" }).arrayBuffer().then((b) => saveBlob(b, `${design}-motion.webm`));
+        setStatus({ kind: "idle", text: t("studio.recorded") });
+      };
+      rec.start();
+    }
+    const t0 = performance.now();
+    const step = () => {
+      const el = (performance.now() - t0) / 1000;
+      applyFrame(sample(keys, Math.min(el, total)));
+      setPlayT(el);
+      if (el >= total) {
+        stopPlay();
+        return;
+      }
+      playing.current!.raf = requestAnimationFrame(step);
+    };
+    playing.current = { raf: requestAnimationFrame(step), rec };
+  };
+
+  useEffect(() => () => stopPlay(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const addedMass = added.reduce((s, p) => s + (p.mass_g ?? 0), 0);
+  const addedRows = useMemo(() => {
+    const m = new Map<string, { item: string; qty: number; mass: number | null }>();
+    for (const p of added) {
+      const row = m.get(p.component) ?? { item: p.name, qty: 0, mass: p.mass_g };
+      row.qty += 1;
+      m.set(p.component, row);
+    }
+    return [...m.values()];
+  }, [added]);
+
   const distance = points.length === 2 ? points[0]!.distanceTo(points[1]!) : null;
   const nodesByLink = useMemo(() => {
     const m = new Map<string, string[]>();
     for (const [n, l] of nodesOf.current) m.set(l, [...(m.get(l) ?? []), n]);
     return m;
-    // recomputed after every load (result changes)
+    // recomputed after every load: the node map is filled by show(), after the result is set
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result]);
+  }, [result, loaded]);
   const selInfo = useMemo(() => {
     if (!selected || !r.current) return null;
     return r.current.nodeList().find((n) => n.name === selected) ?? null;
@@ -409,10 +580,51 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
             );
           })}
         </ul>
+
+        <h3>{t("studio.lib_title")}</h3>
+        <div className="vx-studio-lib" data-testid="studio-library">
+          <div className="vx-studio-row">
+            <input type="search" placeholder={t("studio.lib_search")} value={libQuery} maxLength={60} data-testid="studio-lib-search" onChange={(e) => setLibQuery(e.target.value)} />
+            <select value={libFamily} data-testid="studio-lib-family" onChange={(e) => setLibFamily(e.target.value)}>
+              <option value="">{t("studio.lib_all")}</option>
+              {Object.entries(libFamilies).map(([f, n]) => <option key={f} value={f}>{f} ({n})</option>)}
+            </select>
+          </div>
+          <p className="vx-ms-dim">{t("studio.lib_hint")}</p>
+          <ul className="vx-studio-libparts">
+            {lib.map((p) => (
+              <li
+                key={p.id}
+                draggable
+                data-testid={`lib-${p.id}`}
+                onDragStart={(e) => { e.dataTransfer.setData("text/x-vector-part", p.id); e.dataTransfer.effectAllowed = "copy"; }}
+                title={Object.entries(p.dims_mm).map(([k, v]) => `${k} ${v}`).join(" · ")}
+              >
+                <span className="vx-studio-kind">{p.family}</span>
+                <span className="vx-studio-libname">{p.name}</span>
+                <small>{p.mass_g !== null ? `${p.mass_g} g` : ""}</small>
+                <button type="button" disabled={!result || busy} data-testid={`lib-add-${p.id}`} onClick={() => void addPart(p, brep && brep.mode === "face" ? brep : null)}>{t("studio.lib_add")}</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+        {added.length > 0 && (
+          <>
+            <h3>{t("studio.added")}</h3>
+            <ul className="vx-studio-added" data-testid="studio-added">
+              {added.map((p) => (
+                <li key={p.key} className="vx-studio-row">
+                  <span><strong>{p.name}</strong> <small>{p.mate}</small></span>
+                  <button type="button" onClick={() => removePart(p.key)}>{t("studio.remove")}</button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </aside>
 
       <main className="vx-ms-main vx-studio-main">
-        <div className="vx-studio-view" ref={host} data-testid="studio-view">
+        <div className="vx-studio-view" ref={host} data-testid="studio-view" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }} onDrop={onDrop}>
           <div className="vx-studio-hud">
             <span data-testid="studio-fps">{fps} {t("studio.fps")}</span>
             {result && <span>{result.counts.triangles?.toLocaleString()} {t("studio.triangles")}</span>}
@@ -422,6 +634,11 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           {status.text && <p className={`vx-studio-status vx-studio-${status.kind}`} role="status" data-testid="studio-status">{status.text}</p>}
         </div>
         <div className="vx-studio-tools" aria-label={t("studio.tools")}>
+          <label>{t("studio.select_mode")}
+            <select value={selMode} data-testid="studio-select-mode" onChange={(e) => setSelMode(e.target.value as SelectMode)}>
+              {(["part", "face", "edge"] as const).map((m) => <option key={m} value={m}>{t(`studio.mode.${m}` as MessageKey)}</option>)}
+            </select>
+          </label>
           <button type="button" aria-pressed={measure} data-testid="studio-measure" onClick={() => { setMeasure((m) => !m); setPoints([]); }}>{t("studio.measure")}</button>
           <label>{t("studio.section")}
             <select value={section ?? ""} data-testid="studio-section" onChange={(e) => setSection((e.target.value || null) as "x" | "y" | "z" | null)}>
@@ -515,6 +732,56 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           ))}
         </ul>
 
+        {brep && (
+          <>
+            <h3>{brep.mode === "face" ? t("studio.face") : t("studio.edge")} — {brep.node}</h3>
+            <dl className="vx-studio-dl" data-testid="studio-brep">
+              <dt>{t("studio.face")}</dt><dd>{brep.face.kind === "planar" ? t("studio.planar") : t("studio.curved")} · {brep.face.triangles} △</dd>
+              <dt>{t("studio.area")}</dt><dd data-testid="studio-brep-area">{brep.face.area_mm2.toFixed(1)} mm²</dd>
+              {brep.face.normal && (<><dt>{t("studio.normal")}</dt><dd>({brep.face.normal.map((x) => x.toFixed(2)).join(", ")})</dd></>)}
+              <dt>{t("studio.centroid")}</dt><dd>({brep.face.centroid.map((x) => x.toFixed(1)).join(", ")}) mm</dd>
+              {brep.edge && (
+                <>
+                  <dt>{t("studio.length")}</dt><dd data-testid="studio-brep-length">{brep.edge.length_mm.toFixed(2)} mm · {brep.edge.closed ? t("studio.closed_loop") : t("studio.open_chain")}</dd>
+                  {brep.edge.circle && (<><dt>{t("studio.diameter")}</dt><dd data-testid="studio-brep-diameter">Ø {brep.edge.circle.diameter_mm.toFixed(2)} mm</dd></>)}
+                </>
+              )}
+            </dl>
+          </>
+        )}
+
+        <h3>{t("studio.motion_study")}</h3>
+        <div className="vx-studio-motion" data-testid="studio-motion">
+          <div className="vx-studio-row">
+            <button type="button" disabled={!result || playT !== null} data-testid="studio-add-key" onClick={() => setKeys((k) => [...k, { t: k.length ? duration(k) + 2 : 0, angles: { ...angles }, explode }])}>{t("studio.add_key")}</button>
+            <button type="button" disabled={!result || playT !== null} data-testid="studio-study-explode" onClick={() => setKeys(explodeStudy(angles))}>{t("studio.study_explode")}</button>
+            <button type="button" disabled={!result || playT !== null} data-testid="studio-study-sweep" onClick={() => result && setKeys(jointSweepStudy(result.joints))}>{t("studio.study_sweep")}</button>
+          </div>
+          <div className="vx-studio-row">
+            {playT === null ? (
+              <>
+                <button type="button" disabled={!keys.length} data-testid="studio-play" onClick={() => play(false)}>▶ {t("studio.play")}</button>
+                <button type="button" disabled={!keys.length} data-testid="studio-record" onClick={() => play(true)}>● {t("studio.record")}</button>
+              </>
+            ) : (
+              <button type="button" data-testid="studio-stop" onClick={stopPlay}>■ {t("studio.stop")}</button>
+            )}
+            <button type="button" disabled={!keys.length || playT !== null} onClick={() => setKeys([])}>{t("studio.clear_keys")}</button>
+            <small data-testid="studio-keys">{keys.length} {t("studio.keys")} · {duration(keys).toFixed(1)} s{playT !== null ? ` · ${Math.min(playT, duration(keys)).toFixed(1)} s` : ""}</small>
+          </div>
+        </div>
+
+        <h3>{t("studio.physics")}</h3>
+        <button type="button" aria-pressed={twin} data-testid="studio-physics" onClick={() => setTwin((v) => !v)}>{t("studio.physics")}</button>
+        {twin && (
+          <div className="vx-studio-twin" data-testid="studio-twin">
+            <p className="vx-ms-dim">{t("studio.physics_note")}</p>
+            <Suspense fallback={<p className="vx-ms-dim">{t("studio.loading")}</p>}>
+              <TwinPanel />
+            </Suspense>
+          </div>
+        )}
+
         {selInfo && (
           <>
             <h3>{t("studio.selected")}</h3>
@@ -533,6 +800,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
             <dl className="vx-studio-dl" data-testid="studio-counts">
               {Object.entries(result.counts).map(([k, v]) => (<span key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v.toLocaleString()}</dd></span>))}
               <dt>{t("studio.mass")}</dt><dd>{(result.mass_g / 1000).toFixed(2)} kg</dd>
+              {added.length > 0 && (<><dt>{t("studio.added")}</dt><dd>{added.length}</dd><dt>{t("studio.mass_total")}</dt><dd data-testid="studio-mass-total">{((result.mass_g + addedMass) / 1000).toFixed(2)} kg</dd></>)}
             </dl>
             <p className="vx-ms-dim">{t("studio.mass_note")}</p>
             <h3>{t("studio.checks")} — {result.verified ? t("studio.verified") : t("studio.not_verified")}</h3>
@@ -547,6 +815,9 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
             <h3>{t("studio.bom")}</h3>
             <table className="vx-studio-bom" data-testid="studio-bom">
               <tbody>
+                {addedRows.map((b) => (
+                  <tr key={`added-${b.item}`} data-added="true"><td>{b.qty}×</td><td>{b.item}</td><td>{t("studio.added_bom")}</td><td>{b.mass !== null ? `${b.mass.toFixed(1)} g` : ""}</td></tr>
+                ))}
                 {result.bom.slice(0, 60).map((b, i) => (
                   <tr key={`${b.item}-${i}`}><td>{b.qty}×</td><td>{b.item}</td><td>{b.material ?? b.kind ?? ""}</td><td>{b.unit_mass_g !== undefined ? `${Number(b.unit_mass_g).toFixed(1)} g` : ""}</td></tr>
                 ))}

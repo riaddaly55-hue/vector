@@ -49,3 +49,21 @@
 .vx-studio-dl dd { margin: 0; overflow-wrap: anywhere; }
 .vx-studio-bom { width: 100%; border-collapse: collapse; font-size: 10px; }
 .vx-studio-bom td { padding: 1px 4px; border-bottom: var(--vx-hair) solid var(--vx-line); }
+
+/* parts library (item C): drag a part onto a face to mate it flush */
+.vx-studio-lib input[type="search"], .vx-studio-lib select { min-width: 0; flex: 1; padding: 2px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius); background: var(--vx-surface); color: var(--vx-text); font: inherit; font-size: 11px; }
+.vx-studio-libparts { list-style: none; margin: 4px 0 0; padding: 0; max-height: 220px; overflow-y: auto; }
+.vx-studio-libparts li { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 6px; padding: 3px 4px; font-size: 11px; border-bottom: var(--vx-hair) solid var(--vx-line); cursor: grab; }
+.vx-studio-libparts li:hover { background: var(--vx-surface); }
+.vx-studio-libname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vx-text); }
+.vx-studio-libparts button, .vx-studio-added button, .vx-studio-motion button, .vx-studio-right > button {
+  padding: 2px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius);
+  background: var(--vx-surface); color: var(--vx-text); font: inherit; font-size: 11px; cursor: pointer;
+}
+.vx-studio-right > button[aria-pressed="true"] { border-color: var(--vx-accent); color: var(--vx-accent-bright); }
+.vx-studio-added { list-style: none; margin: 0; padding: 0; font-size: 11px; }
+.vx-studio-added li { justify-content: space-between; padding: 2px 0; }
+.vx-studio-motion .vx-studio-row { flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.vx-studio-motion small { color: var(--vx-text-2); font: 400 11px/1.4 var(--vx-font-mono); }
+.vx-studio-twin { margin-top: 6px; border: var(--vx-hair) solid var(--vx-line); border-radius: var(--vx-radius); padding: 6px; }
+.vx-studio-bom tr[data-added="true"] td { color: var(--vx-accent-bright); }

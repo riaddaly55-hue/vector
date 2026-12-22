@@ -20,8 +20,24 @@ import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { material } from "./materials";
+import { faceInfo, faceRegion, nearestEdge, type EdgeInfo, type FaceInfo, type Vec3 } from "./brep";
 
 export type Look = "studio" | "hologram" | "clay";
+export type SelectMode = "part" | "face" | "edge";
+
+/** A B-rep face or edge picked on the model, measured in the model frame (mm, Z up). */
+export interface BrepPick {
+  mode: "face" | "edge";
+  node: string;
+  face: FaceInfo;
+  edge: EdgeInfo | null;
+  /** the face centroid and normal (planar faces) or the clicked point, in the model frame */
+  point: Vec3;
+  normal: Vec3 | null;
+}
+
+const PICK_FACE = new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, opacity: 0.55, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide });
+const PICK_EDGE = new THREE.LineBasicMaterial({ color: 0xffd27a, depthTest: false });
 
 export interface RenderOptions {
   ao: boolean;
@@ -78,6 +94,10 @@ export class StudioRenderer {
   private center = new THREE.Vector3();
   onFrame: ((fps: number) => void) | null = null;
   onSelect: ((name: string | null) => void) | null = null;
+  /** called with the measured face or edge after a click in face / edge mode */
+  onPickBrep: ((p: BrepPick | null) => void) | null = null;
+  selectMode: SelectMode = "part";
+  private overlay: THREE.Object3D | null = null;
   private turntable = 0;
 
   constructor(private host: HTMLElement, opts: Partial<RenderOptions> = {}) {
@@ -266,6 +286,7 @@ export class StudioRenderer {
       c.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     }
     this.edges.clear();
+    this.overlay = null;
     this.nodes.clear();
     this.base.clear();
     this.explodeDir.clear();
@@ -489,11 +510,111 @@ export class StudioRenderer {
       if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return; // a drag, not a click
       const hit = this.pick(e.clientX, e.clientY);
       const name = hit ? this.topName(hit.object) : null;
+      if (this.selectMode !== "part") {
+        this.onPickBrep?.(hit ? this.pickBrep(hit, this.selectMode) : null);
+        return;
+      }
       this.select(name);
       this.onSelect?.(name);
     };
     el.addEventListener("pointerup", up);
   };
+
+  /** Measure the B-rep face (or its nearest boundary edge) under a raycast hit and highlight it. */
+  pickBrep(hit: THREE.Intersection, mode: "face" | "edge"): BrepPick | null {
+    this.clearOverlay();
+    const mesh = hit.object as THREE.Mesh;
+    const g = mesh.geometry as THREE.BufferGeometry | undefined;
+    if (!mesh.isMesh || !g?.index || hit.faceIndex == null) return null;
+    const pos = g.attributes.position!.array as ArrayLike<number>;
+    const index = g.index.array as ArrayLike<number>;
+    const tris = faceRegion(index, hit.faceIndex);
+    if (!tris.length) return null;
+    const face = faceInfo(pos, index, tris);
+    // mesh frame -> model (root) frame
+    this.root.updateMatrixWorld(true);
+    const toModel = new THREE.Matrix4().copy(this.root.matrixWorld).invert().multiply(mesh.matrixWorld);
+    const normalM = new THREE.Matrix3().getNormalMatrix(toModel);
+    const local = mesh.worldToLocal(hit.point.clone());
+    let edge: EdgeInfo | null = null;
+    if (mode === "edge") edge = nearestEdge(pos, index, tris, [local.x, local.y, local.z]);
+    // highlight: a child of the mesh, so it follows joint motion and explode
+    if (mode === "face") {
+      const sub = new THREE.BufferGeometry();
+      sub.setAttribute("position", g.attributes.position!);
+      sub.setIndex(tris.flatMap((t) => [index[3 * t]!, index[3 * t + 1]!, index[3 * t + 2]!]));
+      this.overlay = new THREE.Mesh(sub, PICK_FACE);
+    } else if (edge) {
+      const lg = new THREE.BufferGeometry().setFromPoints(edge.points.map((p) => new THREE.Vector3(...p)));
+      const line = new THREE.Line(lg, PICK_EDGE);
+      line.renderOrder = 10;
+      this.overlay = line;
+    }
+    if (this.overlay) mesh.add(this.overlay);
+    this.invalidate();
+    const at = (v: Vec3): Vec3 => {
+      const p = new THREE.Vector3(...v).applyMatrix4(toModel);
+      return [p.x, p.y, p.z];
+    };
+    const n = face.normal ? new THREE.Vector3(...face.normal).applyMatrix3(normalM).normalize() : null;
+    const modelFace: FaceInfo = { ...face, centroid: at(face.centroid), normal: n ? [n.x, n.y, n.z] : null };
+    const modelEdge: EdgeInfo | null = edge
+      ? { ...edge, points: edge.points.map(at), circle: edge.circle ? { ...edge.circle, centre: at(edge.circle.centre) } : null }
+      : null;
+    const point = modelFace.normal ? modelFace.centroid : at([local.x, local.y, local.z]);
+    return { mode, node: this.topName(mesh) ?? mesh.name, face: modelFace, edge: modelEdge, point, normal: modelFace.normal };
+  }
+
+  clearOverlay(): void {
+    if (this.overlay) {
+      this.overlay.parent?.remove(this.overlay);
+      (this.overlay as THREE.Mesh).geometry?.dispose();
+      this.overlay = null;
+      this.invalidate();
+    }
+  }
+
+  /** Add a library part (GLB from forge.design action "part") as its own node, placed by a model-frame matrix. */
+  async addPart(name: string, data: ArrayBuffer, placement: THREE.Matrix4): Promise<{ triangles: number; min: Vec3; max: Vec3 }> {
+    const gltf = await new GLTFLoader().parseAsync(data, "");
+    const group = new THREE.Group();
+    group.name = name;
+    group.userData = { added: true };
+    let tris = 0;
+    gltf.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.material = material(String((mesh.userData ?? {}).material ?? "aluminum_brushed"));
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      tris += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position!.count) / 3;
+    });
+    for (const c of [...gltf.scene.children]) group.add(c);
+    const box = new THREE.Box3().setFromObject(group);
+    this.removePart(name);
+    this.root.add(group);
+    this.nodes.set(name, group);
+    this.base.set(name, placement.clone());
+    this.root.updateMatrixWorld(true);
+    const c = placement.clone().multiply(new THREE.Matrix4().makeTranslation(...box.getCenter(new THREE.Vector3()).toArray())).elements;
+    const d = new THREE.Vector3(c[12]!, c[13]!, c[14]!).applyMatrix4(this.root.matrixWorld).sub(this.center);
+    this.explodeDir.set(name, d.lengthSq() > 1e-9 ? d : new THREE.Vector3(0, 1, 0));
+    this.placeNode(name);
+    this.applyOptions();
+    return { triangles: tris, min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] };
+  }
+
+  /** Remove a part added with addPart (engine-built nodes are never removed here). */
+  removePart(name: string): void {
+    const n = this.nodes.get(name);
+    if (!n || !n.userData.added) return;
+    this.root.remove(n);
+    n.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.nodes.delete(name);
+    this.base.delete(name);
+    this.explodeDir.delete(name);
+    this.invalidate();
+  }
 
   /** Raycast from screen coordinates; returns the hit (point in the model frame, mm). */
   pick(clientX: number, clientY: number): (THREE.Intersection & { modelPoint: THREE.Vector3 }) | null {
