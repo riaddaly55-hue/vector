@@ -38,12 +38,15 @@ class Airfoil:
     cd_re_exp: float = -0.4  # cd_min ∝ Re^exp (laminar-bubble range)
     k_cd: float = 0.018  # drag rise with (cl - cl_cdmin)²
     cl_cdmin: float = 0.45
+    alpha0_re_deg: float = 0.0  # change of the zero-lift angle per e-fold of Re, from 6e4
 
     def coefficients(self, alpha: float, re: float) -> tuple[float, float]:
         re = max(re, 1e4)
         cl_max = self.cl_max_1e5 * (re / 1e5) ** 0.1
         cd_min = self.cd_min_1e5 * (re / 1e5) ** self.cd_re_exp
-        a0 = math.radians(self.alpha0_deg)
+        # lift grows with Reynolds number as the laminar separation bubble shrinks
+        re_f = math.log(min(max(re, 2e4), 3e5) / 6e4)
+        a0 = math.radians(self.alpha0_deg + self.alpha0_re_deg * re_f)
         cl_lin = self.cl_alpha * (alpha - a0)
         # flat plate beyond stall
         cl_fp = 2.0 * math.sin(alpha) * math.cos(alpha)
@@ -61,18 +64,20 @@ class Airfoil:
 
 
 AIRFOILS: dict[str, Airfoil] = {
-    # fitted on APC Thin Electric 9x6, 10x5, 11x7 and 11x10
-    "thin_electric": Airfoil(6.22, -2.5914, 1.7206, 0.0234, -0.4, 0.0507),
-    # fitted on APC Slow Flyer 9x4.7, 10x7, 11x3.8 and 11x7
-    "slow_flyer": Airfoil(6.1922, -5.5355, 2.0, 0.0222, -0.4, 0.0201),
+    # scripts/fit_propeller_sections.py on APC Thin Electric 9x6, 10x5, 11x7, 11x10 and 14x12
+    "thin_electric": Airfoil(5.9707, -2.928, 1.751, 0.0236, -0.4, 0.0815, alpha0_re_deg=-1.9189),
+    # the same on APC Slow Flyer 9x4.7, 10x7, 11x3.8 and 11x7
+    "slow_flyer": Airfoil(5.7499, -5.3102, 2.2, 0.0186, -0.4, 0.0875, alpha0_re_deg=-1.5238),
 }
 
 FAMILY_NOTE = {
     "thin_electric": "BEMT with a section fitted to UIUC data for APC Thin Electric propellers. "
-    "On five held-out 9-11 in propellers at about 5000 rpm the mean errors of thrust and power "
-    "are 2.5-6.5 %; on larger ones (14x12, 17x12 at about 3500 rpm) they reach 6-17 %",
-    "slow_flyer": "BEMT with a section fitted to UIUC data for APC Slow Flyer propellers. Mean "
-    "errors on held-out propellers are 14-19 %: use for trends, not for sizing",
+    "On six held-out propellers (9-11 in and 17x12, 2000-6900 rpm) with their measured blades "
+    "the mean errors of thrust and power are 1-10 % per propeller and 11 % in the worst run. "
+    "The 19x12 is off by about 24 %",
+    "slow_flyer": "BEMT with a section fitted to UIUC data for APC Slow Flyer propellers. On "
+    "three held-out propellers static thrust and power are within 4-8 %, but forward flight is "
+    "off by 23-32 %: use it for hover only",
 }
 
 

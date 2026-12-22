@@ -52,7 +52,8 @@ def rotor_hover(
         if duct_sigma <= 0:
             raise ValueError("duct exit-area ratio must be positive")
         p_each = t_each**1.5 / math.sqrt(4 * rho * a_each * duct_sigma)
-        vi = p_each / t_each  # mean velocity through the fan plane
+        # exit velocity is 2P/T; continuity from A_e = σA back to the fan plane
+        vi = 2 * duct_sigma * p_each / t_each
     p_ideal = p_each * rotors
     shaft = p_ideal / figure_of_merit
     return RotorHover(thrust_n, area, thrust_n / area, vi, p_ideal, shaft, thrust_n / shaft)
@@ -140,3 +141,65 @@ def hover_endurance_min(
     """Hover time of an electric multirotor from momentum theory."""
     h = rotor_hover(mass_kg * G0, diameter_m, rotors, figure_of_merit, rho)
     return battery_wh * usable / (h.shaft_power_w / drive_efficiency) * 60
+
+
+@dataclass(frozen=True)
+class Brayton:
+    """Shaft gas-turbine cycle, state temperatures in K, specific work and heat in J/kg."""
+
+    t1: float
+    t2: float
+    t3: float
+    t4: float
+    compressor_work: float
+    turbine_work: float
+    heat_added: float
+    net_work: float
+    back_work_ratio: float
+    efficiency: float
+    air_mass_flow_kg_s: float | None
+
+
+def brayton_cycle(
+    pressure_ratio: float,
+    t1: float = 300.0,
+    t3: float = 1300.0,
+    eta_c: float = 1.0,
+    eta_t: float = 1.0,
+    regenerator: float = 0.0,
+    power_w: float | None = None,
+    gamma: float = 1.4,
+    cp: float = 1005.0,
+) -> Brayton:
+    """Cold-air-standard Brayton cycle with component efficiencies and an optional regenerator
+    of effectiveness ``regenerator`` (Cengel & Boles, Thermodynamics, sections 9-8 and 9-9)."""
+    if pressure_ratio <= 1 or t3 <= t1:
+        raise ValueError("need a pressure ratio above 1 and T3 above T1")
+    if not (0 < eta_c <= 1 and 0 < eta_t <= 1 and 0 <= regenerator <= 1):
+        raise ValueError("efficiencies must be in (0, 1]")
+    k = math.pow(pressure_ratio, (gamma - 1) / gamma)
+    t2 = t1 + t1 * (k - 1) / eta_c
+    t4 = t3 - eta_t * t3 * (1 - 1 / k)
+    if t2 >= t3:
+        raise ValueError("the compressor alone already reaches the turbine inlet temperature")
+    w_c, w_t = cp * (t2 - t1), cp * (t3 - t4)
+    q = cp * (t3 - t2) - regenerator * cp * max(0.0, t4 - t2)
+    net = w_t - w_c
+    if net <= 0:
+        raise ValueError("the turbine cannot drive the compressor at these conditions")
+    flow = power_w / net if power_w else None
+    return Brayton(t1, t2, t3, t4, w_c, w_t, q, net, w_c / w_t, net / q, flow)
+
+
+def static_thrust_n(
+    shaft_power_w: float,
+    diameter_m: float,
+    figure_of_merit: float = 0.7,
+    rho: float = RHO0,
+    duct_sigma: float | None = None,
+) -> float:
+    """Static thrust of one rotor or ducted fan at a given shaft power (inverse of hover)."""
+    k = 2.0 if duct_sigma is None else 4.0 * duct_sigma
+    disk = math.pi * diameter_m**2 / 4
+    ideal = shaft_power_w * figure_of_merit
+    return float((ideal * math.sqrt(k * rho * disk)) ** (2 / 3))

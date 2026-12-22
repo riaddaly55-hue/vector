@@ -413,6 +413,80 @@ def test_plan(d: Design, mass: float, red: dict[str, Any]) -> list[dict[str, Any
     ]
 
 
+def rotor_constants(d: Design, mass: float) -> dict[str, float]:
+    """Rotor speed, thrust and torque constants from disk loading and figure of merit."""
+    hov = rotor_hover(mass * G0, d.rotor_diameter_m, d.rotors, d.figure_of_merit)
+    # tip speed that keeps the thrust coefficient at a typical value
+    vtip = max(40.0, min(200.0, 100.0 * math.sqrt(hov.disk_loading_n_m2 / 100.0)))
+    om = vtip / (d.rotor_diameter_m / 2)
+    k_t = mass * G0 / d.rotors / om**2
+    return {
+        "tip_speed_ms": vtip,
+        "omega_rad_s": om,
+        "k_t": k_t,
+        "k_q": hov.shaft_power_w / om / (mass * G0) * k_t,
+        # assumed: 30 ms for a 0.25 m rotor, growing with rotor inertia
+        "motor_tau_s": 0.03 * max(1.0, d.rotor_diameter_m / 0.25) ** 0.75,
+    }
+
+
+def vehicle_from(d: Design, mass: dict[str, Any]) -> Any:
+    """The simulator vehicle of a closed design: same mass, rotors, battery and thrust limit."""
+    from vector.flight.multirotor import Vehicle, battery_ocv  # needs numpy and scipy
+
+    m = float(mass["takeoff_kg"])
+    rc = rotor_constants(d, m)
+    arm = arm_length(d.rotors, d.rotor_diameter_m)
+    tip = (float(mass["motors_kg"]) + 0.3 * float(mass["structure_kg"])) / d.rotors
+    core = m - tip * d.rotors
+    ixx = d.rotors / 2 * tip * arm**2 + 0.4 * core * (0.3 * arm) ** 2
+    cells = min(200, max(4, 2 * round(2 * (m / 1.5) ** 0.45)))
+    ocv = battery_ocv(1.0, cells)
+    i_hover = float(mass["hover_electrical_w"]) / ocv
+    om_max = rc["omega_rad_s"] * math.sqrt(d.thrust_to_weight)
+    kv = 1.1 * om_max / (0.8 * ocv)  # speed margin on a sagging bus
+    return Vehicle(
+        mass_kg=m,
+        arm_m=arm,
+        rotors=d.rotors,
+        inertia=(ixx, ixx, 2 * d.rotors / 2 * tip * arm**2 + 0.4 * core * (0.3 * arm) ** 2),
+        k_t=rc["k_t"],
+        k_q=rc["k_q"],
+        motor_tau_s=rc["motor_tau_s"],
+        kv_rad_s_per_v=kv,
+        motor_i_max_a=om_max**2 * rc["k_q"] * kv,
+        drag_coeff=0.25 * (m / 1.5) ** (2 / 3) * 0.5,
+        cda_m2=0.5 * (m / 200) ** (2 / 3),
+        cells=cells,
+        capacity_ah=float(mass["battery_wh"]) / (3.7 * cells),
+        r_internal_ohm=0.05 * ocv / i_hover,  # assumed: 5 % sag in hover
+        esc_efficiency=d.drive_efficiency,
+        spin=d.spin,
+    )
+
+
+def control(d: Design, mass: dict[str, Any], structure: dict[str, Any]) -> dict[str, Any]:
+    """Attitude-loop margins with the simulator's gains, control authority, structural gap."""
+    m = float(mass["takeoff_kg"])
+    rc = rotor_constants(d, m)
+    s = max(1.0, rc["motor_tau_s"] / 0.03)
+    out: dict[str, Any] = attitude_margins(60 / s**2, 14 / s, rc["motor_tau_s"])
+    arm = arm_length(d.rotors, d.rotor_diameter_m)
+    tip = (float(mass["motors_kg"]) + 0.3 * float(mass["structure_kg"])) / d.rotors
+    ixx = d.rotors / 2 * tip * arm**2 + 0.4 * (m - tip * d.rotors) * (0.3 * arm) ** 2
+    # differential thrust about hover, limited by the smaller of the up and down travel
+    df = m * G0 / d.rotors * min(1.0, d.thrust_to_weight - 1)
+    step = math.pi / d.rotors
+    lever = sum(abs(math.sin(step * (2 * i + 1))) for i in range(d.rotors))
+    out["max_roll_accel_rad_s2"] = df * arm * lever / ixx
+    ratio = 2 * math.pi * float(structure["first_bending_hz"]) / float(out["crossover_rad_s"])
+    out["bending_to_crossover"] = ratio
+    out["structure_separated"] = ratio > 5
+    out["motor_tau_s"] = rc["motor_tau_s"]
+    out["note"] = "margins of the simulator's attitude loop; motor lag from rotor size is assumed"
+    return out
+
+
 def design(d: Design, k_q_over_k_t: float | None = None) -> dict[str, Any]:
     """The whole study. Raises ValueError on inputs outside the model."""
     if d.rotors < 4 or d.rotors % 2 or (d.spin and len(d.spin) != d.rotors):
@@ -423,13 +497,20 @@ def design(d: Design, k_q_over_k_t: float | None = None) -> dict[str, Any]:
     m = float(mass["takeoff_kg"])
     hov = rotor_hover(m * G0, d.rotor_diameter_m, d.rotors, d.figure_of_merit)
     arm = arm_length(d.rotors, d.rotor_diameter_m)
-    vtip = 100.0 * math.sqrt(hov.disk_loading_n_m2 / 100.0)  # keeps C_T at a typical value
-    vtip = max(40.0, min(200.0, vtip))
-    om = vtip / (d.rotor_diameter_m / 2)
-    kq_kt = k_q_over_k_t or hov.shaft_power_w / om / (m * G0)
+    rc = rotor_constants(d, m)
+    vtip = rc["tip_speed_ms"]
+    kq_kt = k_q_over_k_t or rc["k_q"] / rc["k_t"]
     red = redundancy(d, m, arm, kq_kt)
+    structure = arm_structure(d, m, arm)
     return {
         "mass": mass,
+        "control": control(d, mass, structure),
+        "energy": {
+            "battery_wh": mass["battery_wh"],
+            "hover_wh_per_min": mass["hover_electrical_w"] / 60,
+            "endurance_min": d.endurance_min,
+            "specific_hover_power_w_kg": mass["hover_electrical_w"] / m,
+        },
         "thrust": {
             "weight_n": m * G0,
             "max_thrust_n": m * G0 * d.thrust_to_weight,
@@ -444,7 +525,7 @@ def design(d: Design, k_q_over_k_t: float | None = None) -> dict[str, Any]:
             "span_m": 2 * arm + d.rotor_diameter_m,
             "rotor_diameter_m": d.rotor_diameter_m,
         },
-        "structure": arm_structure(d, m, arm),
+        "structure": structure,
         "redundancy": red,
         "fmea": fmea(d, red),
         "test_plan": test_plan(d, m, red),

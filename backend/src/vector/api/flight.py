@@ -1,7 +1,8 @@
 """Propulsion and flight REST routes (token required; the token holder is the owner).
 
-``POST /flight/{propeller|hover|turbojet|simulate}`` runs the matching ``flight.*`` tool through
-the tool service, so Guardian decides it (``flight.model``, R0). docs/flight.md.
+``POST /flight/{propeller|hover|turbojet|brayton|simulate|vtol|design}`` runs the matching
+``flight.*`` tool through the tool service, so Guardian decides it (``flight.model``, R0).
+See docs/flight.md.
 """
 
 from __future__ import annotations
@@ -12,7 +13,15 @@ from fastapi import APIRouter, HTTPException
 
 from vector.api.data import Ctx
 from vector.tools import ToolError
-from vector.tools.flight import HoverArgs, PropellerArgs, SimulateArgs, TurbojetArgs
+from vector.tools.flight import (
+    BraytonArgs,
+    DesignArgs,
+    HoverArgs,
+    PropellerArgs,
+    SimulateArgs,
+    TurbojetArgs,
+    VtolArgs,
+)
 
 ACTOR = "user:owner"
 
@@ -55,5 +64,17 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/simulate")
     async def simulate(body: SimulateArgs, c: Ctx) -> dict[str, Any]:
         return await run("flight.simulate", body.model_dump(), c)
+
+    @router.post("/brayton")
+    async def brayton(body: BraytonArgs, c: Ctx) -> dict[str, Any]:
+        return await run("flight.brayton", body.model_dump(), c)
+
+    @router.post("/vtol")
+    async def vtol(body: VtolArgs, c: Ctx) -> dict[str, Any]:
+        return await run("flight.vtol", body.model_dump(), c)
+
+    @router.post("/design")
+    async def design(body: DesignArgs, c: Ctx) -> dict[str, Any]:
+        return await run("flight.design", body.model_dump(), c)
 
     return router

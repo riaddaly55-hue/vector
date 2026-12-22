@@ -7,18 +7,20 @@ limits allow, and the rotors supply only what is missing. Attitude moments come 
 surfaces first (their authority grows with dynamic pressure) and from the rotors for the rest.
 
 Wing: lift slope from Helmbold's low-aspect-ratio formula, parabolic drag polar, flat-plate
-behaviour beyond stall. The controller flies on the true state (no sensor models here).
+behaviour beyond stall. The controller flies on the true state and
+the true airflow angle (no sensor models here).
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from vector.flight.multirotor import _euler, _quat_mul, _rot
+from vector.flight.multirotor import Stopped, _euler, _quat_mul, _rot
 from vector.flight.sizing import arm_length
 from vector.flight.thrusters import G0, RHO0, rotor_hover
 
@@ -92,7 +94,11 @@ def hover_power_w(v: Quadplane) -> float:
     return h.shaft_power_w / v.drive_efficiency
 
 
-def simulate_vtol(v: Quadplane | None = None, m: Mission | None = None) -> dict[str, Any]:
+def simulate_vtol(
+    v: Quadplane | None = None,
+    m: Mission | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
     v, m = v or Quadplane(), m or Mission()
     if v.rotors < 4 or v.rotors % 2:
         raise ValueError("an even number of lift rotors, at least 4")
@@ -137,7 +143,7 @@ def simulate_vtol(v: Quadplane | None = None, m: Mission | None = None) -> dict[
     q = np.array([1.0, 0, 0, 0])
     f, push = np.zeros(n), 0.0
     slope = lift_slope(v.aspect_ratio)
-    a_hi, a_lo = 0.85 * v.cl_max / slope, -0.07
+    a_hi, a_lo = 0.85 * v.cl_max / slope, -0.6 * v.cl_max / slope
     i_z = 0.0
     climb = min(3.0, m.height_m / 4)
     keys = (
@@ -171,6 +177,8 @@ def simulate_vtol(v: Quadplane | None = None, m: Mission | None = None) -> dict[
     decel = 0.9
     for step in range(int(m.max_time_s / m.dt)):
         t = step * m.dt
+        if should_stop is not None and step % 250 == 0 and should_stop():
+            raise Stopped("the simulation was stopped")
         rot = _rot(q)
         wind = np.zeros(3)
         if gust_at is not None and 0 <= t - gust_at <= 2.0:
@@ -199,7 +207,8 @@ def simulate_vtol(v: Quadplane | None = None, m: Mission | None = None) -> dict[
             z_t = min(m.height_m, climb * t)
         ez = z_t - pos[2]
         i_z = float(np.clip(i_z + ez * m.dt, -3, 3)) if phase != "landing" else 0.0
-        vz_t = float(np.clip(1.0 * ez / s_t**0.5, -1.2 if pos[2] < 6 else -2.5, climb))
+        sink = -1.2 if pos[2] < 6 or phase == "braking" else -2.5
+        vz_t = float(np.clip(ez / s_t**0.5, sink, climb))
         az = float(np.clip(1.8 * (vz_t - vel[2]) + 0.15 * i_z, -4, 4))
         dx = m.distance_m - pos[0]
         if phase in ("transition", "cruise"):
@@ -212,9 +221,11 @@ def simulate_vtol(v: Quadplane | None = None, m: Mission | None = None) -> dict[
         ay = float(np.clip(-0.5 * pos[1] - 1.2 * vel[1], -2, 2))
         # ---- wing first, rotors for the rest
         need = v.mass_kg * (G0 + az)
-        gamma = math.atan2(vel[2], max(vel[0], 1.0)) if vel[0] > 3 else 0.0
+        # path angle through the air, so that a vertical gust is met with pitch at once
+        gamma = math.atan2(va[2], max(va[0], 1.0)) if va[0] > 3 else 0.0
         a_cmd = float(np.clip(need / max(qbar * s_w * slope, 1e-6), a_lo, a_hi))
-        blend = float(np.clip((speed / v.stall_ms - 0.3) / 0.5, 0, 1))
+        # the wing law needs forward airflow: it fades out at low or reversed airspeed
+        blend = float(np.clip((max(vb[0], 0.0) / v.stall_ms - 0.3) / 0.5, 0, 1))
         cl, cd = lift_drag(v, alpha)
         lift, drag = qbar * s_w * cl, qbar * s_w * cd
         # airframe drag and lift act against and across the airflow in the body x-z plane
@@ -333,7 +344,7 @@ def simulate_vtol(v: Quadplane | None = None, m: Mission | None = None) -> dict[
             "wing_span_m": span,
             "final_x_error_m": float(abs(pos[0] - m.distance_m)),
             "assumptions": [
-                "controller uses the true state (no sensor noise)",
+                "controller uses the true state and airflow angle (no sensor noise)",
                 "no aerodynamic interaction between rotors, pusher and wing",
                 "stopped lift rotors add no drag beyond the zero-lift drag",
                 "battery voltage sag is not modelled in this configuration",
