@@ -45,6 +45,8 @@ MEDIA = {
     ".xml": "application/xml",
     ".kicad_sch": "text/plain",
     ".kicad_pcb": "text/plain",
+    ".glb": "model/gltf-binary",
+    ".mp4": "video/mp4",
 }
 
 
@@ -171,7 +173,7 @@ class ArtifactStore:
 
 # operation families whose worker may start a solver binary (see ``worker.SOLVERS``); "opt"
 # runs CalculiX for FEA sizing
-SOLVER_OPERATIONS = frozenset({"fea", "opt"})
+SOLVER_OPERATIONS = frozenset({"fea", "opt", "design"})
 
 
 class ForgeRunner:

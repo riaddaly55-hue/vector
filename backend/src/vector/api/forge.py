@@ -21,18 +21,22 @@ from vector.tools.forge import (
     BODY,
     CAD_ASSEMBLY,
     CAD_PART,
+    DESIGN,
     FEA,
     MATERIALS,
     OPTIMIZE,
+    RENDER,
     SAVE,
     TEMPLATES,
     AssemblyArgs,
     BodyArgs,
+    DesignArgs,
     FeaArgs,
     ForgeService,
     MaterialsArgs,
     OptimizeArgs,
     PartArgs,
+    RenderArgs,
     SaveArgs,
 )
 
@@ -94,6 +98,14 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/body")
     async def body_route(body: BodyArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, BODY, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/design")
+    async def design_route(body: DesignArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, DESIGN, body.model_dump())
+
+    @router.post("/render")
+    async def render_route(body: RenderArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, RENDER, body.model_dump())
 
     @router.post("/cad/part")
     async def part(body: PartArgs, c: Ctx) -> dict[str, Any]:

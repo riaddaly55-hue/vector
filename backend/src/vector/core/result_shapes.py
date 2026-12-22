@@ -13,6 +13,17 @@ from __future__ import annotations
 from typing import Any
 
 RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
+    "forge.design": [
+        ("data.count", "action library: number of catalogue parts"),
+        (
+            "data.parts[0].id",
+            "component id; also name, family, dims, mass_g, source. Action build instead "
+            "returns data.counts (parts, solids, joints, motors, fasteners, triangles), "
+            "data.mass_g, data.joints[i] (lower_deg, upper_deg, axis, driver) and data.bom[i] "
+            "(item, qty, unit_mass_g, kind); forge.render adds data.render.seconds and "
+            "data.files.png / data.files.mp4",
+        ),
+    ],
     "forge.body": [
         ("data.shoulder_moment_nm", "action shoulder_load: static gravity moment, N·m"),
         ("data.parts[0].moment_nm", "per part (upper_arm, forearm, hand, payload)"),
@@ -221,6 +232,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         }
     },
     "forge.materials": {"action": "get", "material": "al6061-t6"},
+    "forge.design": {"action": "library", "query": "nema17"},
     "forge.body": {"action": "shoulder_load", "height_m": 1.75, "mass_kg": 70, "payload_kg": 5},
     "forge.cad_assembly": {"template": "two_bar_linkage", "sweep_samples": 0},
     "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},

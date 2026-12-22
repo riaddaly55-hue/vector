@@ -83,6 +83,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "in a resource-limited worker (no code, files, network or processes)",
         ),
         CapabilitySpec(
+            "forge.render",
+            Risk.R1,
+            description="Offline Blender Cycles render of a forge design in the isolated forge "
+            "worker (no network, writes only in its job directory): a long CPU job (up to 5 "
+            "minutes, every core), so it asks first",
+        ),
+        CapabilitySpec(
             "forge.compute",
             Risk.R0,
             description="Engineering computation from the forge operation catalogue (CAD, "

@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Profile = Literal["quick", "standard", "heavy"]
+Profile = Literal["quick", "standard", "heavy", "render"]
 
 
 class ForgeLimits(BaseModel):
@@ -34,5 +34,17 @@ class ForgeLimits(BaseModel):
         if profile == "heavy":
             return cls(
                 profile=profile, timeout_s=900, cpu_s=880, memory_mb=6144, solver_timeout_s=850
+            )
+        if profile == "render":
+            # offline Blender Cycles inside the 300 s tool limit; all cores, so the CPU seconds
+            # (summed over threads) may exceed the wall clock
+            return cls(
+                profile=profile,
+                timeout_s=290,
+                cpu_s=1100,
+                memory_mb=3584,
+                solver_timeout_s=270,
+                max_artifact_mb=400,
+                max_file_mb=512,
             )
         return cls()

@@ -66,6 +66,9 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "forge.fea",
     "forge.optimize",
     "forge.body",
+    "forge.design",
+    # R1: Guardian asks the owner before a render starts (a long CPU job)
+    "forge.render",
     "discovery.analyze_dataset",
     "web.search_scholarly",
     "home.list",
