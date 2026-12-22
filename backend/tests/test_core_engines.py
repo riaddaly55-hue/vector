@@ -480,3 +480,59 @@ def test_flight_requests_reach_the_planner_with_the_flight_tools(text: str) -> N
 
     assert wants_tools(text)
     assert {"flight.design", "flight.simulate", "flight.vtol", "flight.hover"} <= set(PLANNER_TOOLS)
+
+
+@pytest.mark.parametrize(
+    ("text", "tool", "args"),
+    [
+        (
+            "Size a multirotor for a 100 kg payload with 8 rotors of 1.6 m diameter and 10 minutes "
+            "of hover.",
+            "flight.design",
+            {"payload_kg": 100, "rotors": 8, "rotor_diameter_m": 1.6, "endurance_min": 10},
+        ),
+        (
+            "احسب تصميم طائرة متعددة المراوح لحمولة 20 كغ مع 6 مراوح لمدة 12 دقيقة",
+            "flight.design",
+            {"payload_kg": 20, "rotors": 6, "endurance_min": 12},
+        ),
+        (
+            "Simulate a hexacopter with motor 3 failing at 8 s",
+            "flight.simulate",
+            {"rotors": 6, "fail_motor": 2, "fail_time_s": 8},
+        ),
+        ("simulate a 2 kg quadrotor with LQR", "flight.simulate", {"mass_kg": 2, "rotors": 4}),
+        (
+            "Simulate a 12 kg lift-plus-cruise VTOL flying 500 m at 20 m/s with a 5 m/s vertical "
+            "gust.",
+            "flight.vtol",
+            {"mass_kg": 12, "distance_m": 500, "cruise_ms": 20, "gust_ms": 5},
+        ),
+    ],
+)
+def test_one_step_flight_requests_run_without_a_model(text: str, tool: str, args: dict) -> None:
+    from vector.tools import builtin_tools
+
+    intent = E.read_intent(text)
+    assert intent is not None and intent.tool_id == tool
+    assert {k: intent.arguments.get(k) for k in args} == args
+    model = next(t for t in builtin_tools() if t.definition.id == tool)
+    assert model.input_model(**intent.arguments)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Size a multirotor for a 100 kg payload with 8 rotors, then fly it with motor 1 failing",
+        "Simulate a quadrotor with a 6 m/s gust at 10 s",  # a gust is not a motor failure
+        "Simulate a quadrotor with a motor failure",  # when?
+        "Simulate a quadrotor carrying 3 boxes",
+        "design a drone",  # no payload
+        "How does a quadrotor fly?",
+        "Simulate a drone with 5 rotors",
+        "Simulate a quadrotor with motor 6 failing at 5 s",
+    ],
+)
+def test_flight_requests_it_cannot_fully_read_go_to_the_planner(text: str) -> None:
+    intent = E.read_intent(text)
+    assert intent is None or not intent.tool_id.startswith("flight.")

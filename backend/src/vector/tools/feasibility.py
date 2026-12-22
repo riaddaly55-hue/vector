@@ -45,7 +45,7 @@ async def _analyze(a: FeasibilityArgs, _ctx: ToolContext) -> FeasibilityOut:
     rank = {"inconsistent": 0, "breakthrough": 1, "unknown": 2, "difficult": 3, "established": 4}
     worst = sorted(d["requirements"], key=lambda r: (rank[r["class"]], -(r["ratio"] or 0)))[:3]
     gaps = "; ".join(
-        f"{r['name']} {str(r['ratio']) + '×' if r['ratio'] is not None else 'n/a'} ({r['class']})"
+        f"{r['name']} {format(r['ratio'], ',.3g' if r['ratio'] < 1000 else ',.0f') + '×' if r['ratio'] is not None else 'n/a'} ({r['class']})"
         for r in worst
     )
     text = (

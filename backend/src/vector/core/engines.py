@@ -986,6 +986,8 @@ def resolve_device(
     )  # fmt: skip
 
 
+_SEQUENCE_WORD = re.compile(r"\b(?:then|after\s+that|compare)\b|\bثم\b", re.I)
+
 # "is a personal flight pack feasible?" / "feasibility of …" / "جدوى …" → the principle models.
 _FEASIBLE = [
     re.compile(
@@ -1003,7 +1005,7 @@ _FEASIBLE = [
 # "feasibility of this" names no concept, and a plan or a schedule is not a device
 _NO_CONCEPT = re.compile(
     r"^(?:(?:this|that|it|my|our|the)\s+)?(?:it|this|that|these|those|idea|plan|schedule|"
-    r"project|solution|approach|above)\b|^(?:هذا|هذه|ذلك|الفكرة|المشروع|الخطة)\b",
+    r"project|solution|approach|above)\b|^(?:هذا|هذه|ذلك|الفكرة|المشروع|الخطة)\b|^(?:we|you|they|i)$",
     re.I,
 )
 
@@ -1031,7 +1033,107 @@ def _feasibility(text: str) -> EngineIntent | None:
     return None
 
 
-_SEQUENCE_WORD = re.compile(r"\b(?:then|after\s+that|compare)\b|\bثم\b", re.I)
+# One-step flight requests with every number accounted for; anything else (a second step, an
+# unknown quantity) goes to the planner. Values the text does not give keep the tool's defaults.
+_N = r"(\d+(?:\.\d+)?)"
+_ROTOR_WORDS = {"quad": 4, "hex": 6, "octo": 8, "رباعية": 4, "سداسية": 6, "ثمانية": 8}
+_MULTIROTOR = re.compile(
+    r"\b(?:multi-?rotors?|multi-?copters?|drones?|quad-?(?:rotor|copter)s?|hexa?-?(?:rotor|copter)s?|"
+    r"octo-?(?:rotor|copter)s?)\b|(?:متعددة|رباعية|سداسية|ثمانية)\s+(?:ال)?مراوح",
+    re.I,
+)
+_VTOL = re.compile(r"\bvtol\b|\blift[- ]plus[- ]cruise\b|\bquad-?planes?\b", re.I)
+_FLY_VERB = re.compile(r"\b(?:simulat\w*|fly)\b|حاك|محاكاة", re.I)
+_SIZE_VERB = re.compile(r"\b(?:size|design|dimension)\b|صمم|صمّم|تصميم", re.I)
+
+
+def _take(text: str, pattern: str, lo: float, hi: float) -> tuple[str, float | None, bool]:
+    """Remove the first match of ``pattern``; (rest, value, in range or absent)."""
+    m = re.search(pattern, text, re.I)
+    if m is None:
+        return text, None, True
+    v = float(next(g for g in m.groups() if g is not None))
+    return text[: m.start()] + " " + text[m.end() :], v, lo <= v <= hi
+
+
+def _flight(text: str) -> EngineIntent | None:
+    """ "size a drone for a 100 kg payload with 8 rotors" → flight.design; "simulate a quadrotor
+    with motor 1 failing at 10 s" → flight.simulate; "simulate a 12 kg VTOL" → flight.vtol."""
+    t = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    if _SEQUENCE_WORD.search(t) or _FEA_EXPLAIN.search(t) or _MB_EXPLAIN.search(t):
+        return None
+    craft = _MULTIROTOR.search(t)
+    args: dict[str, Any] = {}
+    fields: list[tuple[str, str, float, float]]
+    if _VTOL.search(t) and _FLY_VERB.search(t):
+        tool, name_en, name_ar = "flight.vtol", "VTOL mission", "مهمة إقلاع عمودي"
+        fields = [
+            ("gust_ms", rf"{_N}\s*m/s\s+(?:vertical\s+)?gusts?", 0, 10),
+            ("cruise_ms", rf"(?:cruis\w*\s+)?at\s+{_N}\s*m/s", 8, 100),
+            ("height_m", rf"{_N}\s*m\s+(?:height|altitude|high)", 10, 200),
+            ("distance_m", rf"{_N}\s*m\b(?!/)", 100, 5000),
+            ("mass_kg", rf"{_N}\s*kg", 1, 2000),
+        ]
+    elif craft and _SIZE_VERB.search(t):
+        tool, name_en, name_ar = "flight.design", "Multirotor design", "تصميم طائرة متعددة المراوح"
+        fields = [
+            ("payload_kg", rf"{_N}\s*(?:kg|كغم?|كجم|كيلو(?:غرام|جرام)?)", 0.01, 2000),
+            ("endurance_min", rf"{_N}\s*(?:min(?:ute)?s?\b|دقيقة|دقائق)", 0.1, 240),
+            ("rotors", rf"{_N}\s*(?:rotors?\b|مراوح|مروحة)", 4, 16),
+            ("rotor_diameter_m", rf"{_N}\s*(?:m\b(?!/)|م(?!\w)|متر)", 0.05, 10),
+        ]
+    elif craft and _FLY_VERB.search(t):
+        tool, name_en, name_ar = "flight.simulate", "Multirotor simulation", "محاكاة طائرة"
+        fields = [
+            (
+                "fail_time_s",
+                rf"(?:at|after|عند|بعد)\s+{_N}\s*(?:s\b|sec\w*|ث(?!\w)|ثاني?ة|ثوان)",
+                0,
+                119,
+            ),
+            ("fail_motor", rf"(?:motor|المحرك)\s+{_N}", 1, 16),
+            ("mass_kg", rf"{_N}\s*(?:kg|كغم?|كجم)", 0.3, 2000),
+            ("rotors", rf"{_N}\s*(?:rotors?\b|مراوح|مروحة)", 4, 16),
+        ]
+        if re.search(r"\blqr\b", t, re.I):
+            args["controller"] = "lqr"
+    else:
+        return None
+    for key, pattern, lo, hi in fields:
+        t, v, ok = _take(t, pattern, lo, hi)
+        if not ok:
+            return None
+        if v is not None:
+            args[key] = v
+    if re.search(r"\d", t) or (tool == "flight.design" and "payload_kg" not in args):
+        return None
+    if craft and "rotors" not in args:
+        named = next(
+            (n for w, n in _ROTOR_WORDS.items() if craft.group(0).lower().startswith(w)), 0
+        )
+        if named:
+            args["rotors"] = named
+    if "rotors" in args:
+        args["rotors"] = int(args["rotors"])
+        if args["rotors"] not in (4, 6, 8, 10, 12, 16):
+            return None
+    if tool == "flight.simulate":
+        failing = re.search(r"\bfail\w*|\bmotor[- ]out\b|\bout\b|تعطل|عطل|يتوقف", t, re.I)
+        motor = args.pop("fail_motor", None)
+        if failing and "fail_time_s" in args:
+            args["fail_motor"] = int(motor or 1) - 1  # the tool counts motors from 0
+            if args["fail_motor"] >= args.get("rotors", 4):
+                return None
+        elif failing or motor is not None or "fail_time_s" in args:
+            return None  # a failure without its time, or a time for something else
+        if re.search(
+            r"\b(?:wind|gusts?|waypoints?|turbulen\w*|payload)\b|رياح|هبّ?ة|حمولة", t, re.I
+        ):
+            return None
+    return EngineIntent(
+        tool, args, "flight models", {"en": f"{name_en} (model, not a flight test)", "ar": name_ar}
+    )
+
 
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
@@ -1039,6 +1141,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _forge,
     _dataset,
     _feasibility,
+    _flight,
     _home,
 ]
 
