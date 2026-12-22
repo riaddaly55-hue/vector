@@ -952,7 +952,7 @@ export function BodyFigure({ joints, com, reach, label }: { joints?: Record<stri
   const j = joints ?? {};
   const bones: [string, string][] = [["heel", "toe"], ["ankle", "knee"], ["knee", "hip"], ["hip", "shoulder"], ["shoulder", "vertex"], ["shoulder", "elbow"], ["elbow", "wrist"], ["wrist", "fingertip"], ["heel", "ankle"]];
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="vx-body-figure" data-testid="body-figure" role="img" aria-label={label} style={{ maxHeight: 300 }}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="vx-body-figure" data-testid="body-figure" role="img" aria-label={label} style={{ maxHeight: 250 }}>
       {reach?.map((p, i) => <circle key={`r${i}`} cx={sx(p[0])} cy={sz(p[1])} r={1.6} className="vx-body-reach" />)}
       {reach && <circle cx={sx(0)} cy={sz(0)} r={4} className="vx-body-com" data-testid="body-shoulder" />}
       {bones.map(([a, b]) => j[a] && j[b] && <line key={`${a}-${b}`} x1={sx(j[a]![0])} y1={sz(j[a]![1])} x2={sx(j[b]![0])} y2={sz(j[b]![1])} className="vx-body-bone" />)}
