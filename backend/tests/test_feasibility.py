@@ -22,7 +22,7 @@ BENCHMARKS = {
     "Palm-sized fusion power source": ("power_source", "breakthrough"),
     "Personal flight pack": ("flight", "difficult"),
     "Self-healing armour": ("protective", "breakthrough"),
-    "Smart adhesive fibre": ("adhesive_fibre", "breakthrough"),
+    "Smart adhesive fibre": ("adhesive_fibre", "established"),
     "Gesture-controlled holographic display": ("display", "inconsistent"),
 }
 
@@ -82,36 +82,43 @@ def test_fusion_numbers_match_hand_calculation() -> None:
     assert _value(a, "Li-ion mass") == pytest.approx(3.6e9 / (250 * 3600), rel=1e-3)
 
 
-def test_flight_momentum_theory_and_options() -> None:
+def test_flight_closes_the_mass_loop_and_treats_energy_stores_as_alternatives() -> None:
     a = analyze("personal jetpack")
-    w = 120 * 9.80665
+    m_dry = 80 + 25
     area = 2 * math.pi * 0.3**2 / 4
-    p = w * math.sqrt(w / (2 * 1.225 * area))
-    assert _value(a, "Ideal hover power") == pytest.approx(p, rel=1e-3)  # Leishman eq. 2.15
-    batt = p / 0.7 / 0.85 * 600 / (250 * 0.7 * 3600)
-    assert _value(a, "Battery mass") == pytest.approx(batt, rel=1e-3)
-    assert _value(a, "Turbojet fuel mass") == pytest.approx(1.2 * w * 0.13 / 6, rel=1e-3)
+    # electric with small fans: m_b = c (m_dry + m_b)^1.5 has no solution
+    c = 600 * 9.80665**1.5 / (math.sqrt(2 * 1.225 * area) * 0.7 * 0.85 * 250 * 0.7 * 3600)
+    assert c == pytest.approx(0.0835, rel=1e-2)
+    assert 1.5 * c * (m_dry) ** 0.5 > 1  # f(m) = c(m_dry+m)^1.5 - m rises from f(0) > 0
+    batt = _req(a, "Battery mass")
+    assert batt["need"] is None and batt["reason"] == "mass does not close"
+    # turbojet: m_f = k (m_dry + m_f), k = g · TSFC · t
+    k = 9.80665 * 0.13 / 6
+    assert _value(a, "Turbojet fuel mass") == pytest.approx(k * m_dry / (1 - k), rel=1e-3)
+    assert _req(a, "Turbojet fuel mass")["ratio"] == pytest.approx(28.33 / 15, rel=1e-2)
+    # the verdict takes the better of the two energy stores, not the worse
+    assert a["classification"]["class"] == "difficult"
     assert a["best_path"]["option"] == "Small turbojets"
-    # bigger rotors are a better electric option than the small fans described
     opts = {o["name"]: o["class"] for o in a["options"]}
-    rank = CLASSES.index
-    assert rank(opts["Electric, two 1.5 m rotors"]) <= rank(opts["Electric, as described"])
+    assert opts["Electric, two 1.5 m rotors"] == "difficult"  # 24.7 kg of battery closes
 
 
 def test_inputs_override_assumptions_and_are_labelled() -> None:
-    a = analyze("flight pack", params={"pack_kg": 150.0, "rotor_m": 1.0})
+    a = analyze("flight pack", params={"energy_budget_kg": 60.0, "rotor_m": 1.0})
     assert a["classification"]["class"] == "established"
-    vals = [v for s in a["steps"] for v in s["values"] if v["note"] == "parameter pack_kg"]
-    assert vals and vals[0]["evidence"] == "input" and vals[0]["value"] == 150.0
+    vals = [v for s in a["steps"] for v in s["values"] if v["note"] == "parameter energy_budget_kg"]
+    assert vals and vals[0]["evidence"] == "input" and vals[0]["value"] == 60.0
     assert analyze("flight pack", params={"warp": 1.0})["ignored_params"] == ["warp"]
 
 
 def test_display_free_space_is_inconsistent_unless_a_medium_is_used() -> None:
     a = analyze("floating hologram display")
-    assert _req(a, "Visible image in empty air")["class"] == "inconsistent"
+    assert _req(a, "Image visible from all directions")["class"] == "inconsistent"
     pitch = 532e-9 / (2 * math.sin(math.radians(45))) * 1e9
     assert _value(a, "Pixel pitch") == pytest.approx(pitch, rel=1e-3)
-    assert {o["name"] for o in a["options"]} >= {"Photophoretic-trap volumetric display"}
+    names = {o["name"] for o in a["options"]}
+    assert "Photophoretic-trap volumetric display" in names
+    assert any(n.startswith("Aerial real-image display") for n in names)
     b = analyze("floating hologram display", params={"free_space": 0.0})
     assert b["classification"]["class"] == "breakthrough"
 
@@ -122,11 +129,18 @@ def test_adhesive_fibre_stays_inside_the_safety_boundary() -> None:
     assert "outside VECTOR's safety boundary" in text
     d = 2 * math.sqrt(800 * 3 / 1.1e9 / math.pi) * 1000
     assert _value(a, "Single-fibre diameter") == pytest.approx(d, rel=1e-3)
+    # adhesion rows are alternatives: Bartlett 2012 synthetic adhesive (3e5 Pa) closes the pad
+    assert _req(a, "Contact area at synthetic adhesion")["ratio"] == pytest.approx(0.8, rel=1e-3)
+    assert _req(a, "Contact area at gecko adhesion")["class"] == "difficult"
+    assert a["classification"]["class"] == "established"
 
 
 def test_unknown_concept_is_unknown_and_arabic_is_detected() -> None:
     a = analyze("a time machine")
     assert a["category"] is None and a["classification"]["class"] == "unknown"
+    assert a["model"]["name"] == "no principle model"
+    assert _req(a, "Principle model")["reason"] == "not modelled"
+    assert all(s["values"] or s["notes"] for s in a["steps"])  # 13 non-empty steps here too
     assert detect_category("مفاعل اندماج بحجم الكف") == "power_source"
     assert detect_category("حقيبة طيران شخصية") == "flight"
 
@@ -197,3 +211,44 @@ def test_output_is_strict_json_without_nan_or_infinity(concept: str) -> None:
     json.dumps(a, allow_nan=False)
     for r in a["requirements"]:
         assert (r["ratio"] is None) == (r["reason"] is not None)
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "Perpetual motion generator",
+        "Free energy magnet motor",
+        "Reactionless EmDrive thruster",
+        "Antigravity levitation belt",
+        "Warp drive starship",
+        "جهاز حركة دائمة",
+    ],
+)
+def test_physics_violations_are_screened_before_any_model(concept: str) -> None:
+    a = analyze(concept)
+    assert a["classification"]["class"] == "inconsistent"
+    assert a["model"]["routing"] == "physics screen" and a["category"] is None
+    assert a["references"] and all(s["values"] or s["notes"] for s in a["steps"])
+    assert a["options"]  # nearest real alternatives
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "Solar battery charger",
+        "Carbon fibre bicycle frame",
+        "Fiber optic display cable",
+        "Diesel generator",
+        "Self-healing concrete",
+    ],
+)
+def test_unrelated_concepts_are_not_forced_into_a_benchmark_model(concept: str) -> None:
+    a = analyze(concept)
+    assert a["category"] is None and a["classification"]["class"] == "unknown"
+
+
+def test_generic_energy_budget_from_given_numbers() -> None:
+    a = analyze("a cordless tool", params={"power_w": 500.0, "duration_s": 3600.0, "mass_kg": 2.0})
+    need = 500 * 3600 / 0.8 / 2.0 / 3600
+    assert _value(a, "Specific energy needed") == pytest.approx(need, rel=1e-3)
+    assert a["classification"]["class"] == "established"  # fuel alternative closes

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
-import { drawConcept, type RenderSpec } from "./conceptRender";
+import { drawConcept, WATERMARK, type RenderSpec } from "./conceptRender";
+import { startConceptScene } from "./conceptScene";
 import "../missions/missions.css";
 
 /** Fiction-to-feasibility analyzer (Directive #6 M9): 13 steps, five classes, labelled evidence. */
@@ -26,6 +27,7 @@ export interface Analysis {
   evidence_counts: Record<string, number>;
   ignored_params: string[];
   render: RenderSpec;
+  model?: { name: string; routing: string; matched: string[] };
   disclaimer: string;
 }
 interface Answer { execution: { status: string; error: unknown }; output: { data: Analysis; text: string } | null }
@@ -44,11 +46,26 @@ export function assumptionsOf(a: Analysis): { key: string; label: string; value:
 
 function Render({ a }: { a: Analysis }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const flat = useRef<HTMLCanvasElement>(null);
+  const [webgl, setWebgl] = useState(true);
   useEffect(() => {
-    const c = ref.current, ctx = c?.getContext?.("2d");
-    if (c && ctx) drawConcept(ctx, c.width, c.height, a.render, a.concept, `${a.category_label} · ${a.classification.label}`);
+    const c = ref.current;
+    const scene = c ? startConceptScene(c, a.render, a.concept) : null;
+    if (scene) return () => scene.dispose();
+    setWebgl(false);
+    const f = flat.current, ctx = f?.getContext?.("2d");
+    if (f && ctx) drawConcept(ctx, f.width, f.height, a.render, a.concept, `${a.category_label} · ${a.classification.label}`);
+    return undefined;
   }, [a]);
-  return <canvas ref={ref} width={960} height={540} className="vx-fz-render" data-testid="fz-render" role="img" aria-label={`${a.concept}: concept render, not an engineering model`} />;
+  return (
+    <div className="vx-fz-stage" data-testid="fz-render" role="img" aria-label={`${a.concept}: concept render, not an engineering model`}>
+      {webgl
+        ? <canvas key={a.concept + a.category} ref={ref} width={960} height={540} className="vx-fz-render" />
+        : <canvas ref={flat} width={960} height={540} className="vx-fz-render" />}
+      {webgl && <div className="vx-fz-watermark">{WATERMARK}</div>}
+      {webgl && <div className="vx-fz-stage-label">{a.category_label} · {a.classification.label}</div>}
+    </div>
+  );
 }
 
 export default function FeasibilityWorkspace({ onClose }: { onClose: () => void }) {
@@ -148,6 +165,7 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
             <div className="vx-fz-verdict" data-testid="fz-verdict">
               <div><small>{t("fz.verdict")}</small> {chip(a.classification.class, a.classification.label)}</div>
               <div><small>{t("fz.best")}</small> {chip(a.best_path.class, a.best_path.label)} {a.best_path.option && <span>— {a.best_path.option}</span>}</div>
+              {a.model && <div data-testid="fz-model"><small>{t("fz.model")}</small> <strong>{a.model.name}</strong>{a.model.matched.length > 0 && <small className="vx-ms-dim"> ({a.model.matched.join(", ")})</small>}</div>}
               <small className="vx-ms-dim">{a.category_label} · {Object.entries(a.evidence_counts).map(([k, v]) => `${v} ${t(`fz.ev.${k}` as MessageKey)}`).join(" · ")}</small>
             </div>
             <figure className="vx-fz-figure">
