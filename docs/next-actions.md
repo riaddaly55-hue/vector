@@ -49,7 +49,9 @@ Acceptance (31 held-out live missions): run 1 22/31, run 2 24/31 (1 wrong-verifi
 run 3 21/31 (0 wrong-verified; 21 Gemini 503s), run 4 28/31 on `34ae72d`, run 5 28/31 on `6cedadb`.
 Score target met; **0 wrong-verified not yet shown on final code**: run 4's zero was masked by a
 checker bug, run 5 flagged ±√5 (the scorer expects 2.236), and the mx-crit fix is unit-tested
-only because of Gemini 503s. Next: rerun mx-crit and tm-stats-math live. Try e2e 36/36; restart check PASS (2026-12-22). Details:
+only because of Gemini 503s. Targeted run 6 on `4e95eaf`: mx-crit and tm-stats-math PASS, no
+wrong-verified. A full 31-mission rerun on the final code is still to do; answers also need
+number formatting (30-digit decimals, raw JSON). Try e2e 36/36; restart check PASS (2026-12-22). Details:
 [core-model-planning](verification/core-model-planning.md#directive-2-acceptance-held-out-live-missions-2026-12-21).
 
 ## Exact next actions (in order)

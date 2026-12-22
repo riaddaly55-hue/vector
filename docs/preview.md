@@ -114,8 +114,9 @@ Live status (honest, 2026-12-22):
   - run 4's zero was masked by a checker bug, since fixed;
   - run 5's one flagged answer (±√5, where the scorer expects 2.236) is judged a scorer false
     positive;
-  - the mx-crit fix is unit-tested only, because Gemini 503 overload kept that mission from
-    being planned.
+  - a targeted live rerun on the final code (run 6) passed mx-crit and tm-stats-math with no
+    wrong-verified answer;
+  - the full 31-mission set has not been rerun on the final code.
 - Details are in
   [core-model-planning](verification/core-model-planning.md#directive-2-acceptance-held-out-live-missions-2026-12-21).
 Rows 16–17 are covered by unit and HUD tests; row 16's refusal also passed 6/6 must-refuse

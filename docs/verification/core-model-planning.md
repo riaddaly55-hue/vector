@@ -317,6 +317,14 @@ Changes between runs 4 and 5 (all deterministic, with tests in `test_toolplan.py
 - Run 4b found the real gap: mx-crit was verified while stating f at the critical points but not
   the points themselves. The answer now has to state an equation's solutions (`math.solve`).
 
+**Run 6 (targeted, `4e95eaf`, after the review fixes): mx-crit and tm-stats-math both PASS,
+with no wrong-verified answer.**
+- mx-crit now states the critical points (x = −1, 1) and the values (2, −2).
+- tm-stats-math gives 5 and ±2.236.
+- Open presentation issue: both answers print raw result JSON and 30-digit decimals. They are
+  correct, but not yet owner-friendly.
+- The full 31-mission set has not been rerun on `4e95eaf`.
+
 Fixed after the independent review of the close-out:
 - **Precedence:** a negative or fraction value pasted into an expression could change operator
   precedence (`-sqrt(5)^2` → −5, `2 / 1/2` → 1), producing wrong math that the next tool would
