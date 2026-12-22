@@ -531,3 +531,18 @@ button:disabled { cursor: not-allowed; }
 .vx-chat-local { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--vx-text-2); cursor: pointer; }
 .vx-chat-local input { accent-color: var(--vx-gold-400); }
 .vx-chat-composer[data-local-only] textarea { border-color: var(--vx-gold-400); }
+/* multibody motion and digital twin (Directive #4 capability 6): gold and orange on black */
+.vx-mb-stage { display: block; width: 100%; max-width: 640px; background: var(--vx-bg); border: 1px solid var(--vx-line-2); }
+.vx-mb-axis { stroke: var(--vx-grey-700); stroke-width: 1; }
+.vx-mb-link { stroke: var(--vx-gold-400); stroke-linecap: round; opacity: 0.92; }
+.vx-mb-bob { fill: var(--vx-orange); stroke: var(--vx-gold-200); stroke-width: 1; }
+.vx-mb-box { fill: color-mix(in srgb, var(--vx-gold-500) 55%, transparent); stroke: var(--vx-gold-300); stroke-width: 1; }
+.vx-mb-chart svg { display: block; width: 100%; max-width: 420px; height: 90px; background: var(--vx-bg); }
+.vx-mb-trace { stroke: var(--vx-gold-300); stroke-width: 1.5; }
+.vx-mb-cursor { stroke: var(--vx-orange); stroke-width: 1; }
+.vx-mb-controls input[type="range"] { flex: 1; min-width: 140px; accent-color: var(--vx-gold-400); }
+.vx-twin { border-top: 1px solid var(--vx-line-2); margin-top: 8px; padding-top: 8px; }
+.vx-twin input[type="range"] { accent-color: var(--vx-gold-400); width: 140px; }
+.vx-twin-plot { display: block; width: 100%; max-width: 640px; border: 1px solid var(--vx-line-2); }
+.vx-twin-gains { display: inline-flex; gap: 4px; align-items: center; }
+.vx-twin-error { color: var(--vx-orange); }

@@ -12,6 +12,8 @@ import { SimulationVisual } from "../sim/SimulationVisual";
 const AssemblyView = lazy(() => import("../forge/AssemblyView"));
 const FeaView = lazy(() => import("../forge/FeaView"));
 const OptView = lazy(() => import("../forge/OptView"));
+const MultibodyView = lazy(() => import("../forge/MultibodyView"));
+const TwinPanel = lazy(() => import("../twin/TwinPanel"));
 
 export type PreviewLink = "chat" | "missions" | "research" | "modeling" | "spatial" | "approvals";
 export type OpenFn = (to: PreviewLink, arg?: string) => void;
@@ -928,6 +930,81 @@ export function ForgeOptTry({ onOpen }: TryProps) {
       {job && (
         <Suspense fallback={<p className="vx-ms-dim">{t("pv.running")}</p>}>
           <OptView key={job} job={job} />
+        </Suspense>
+      )}
+    </Panel>
+  );
+}
+
+/** Multibody motion (MuJoCo): benchmarks with independent references, the robot arm, and the live twin. */
+export function MultibodyTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const r = useRun();
+  const [job, setJob] = useState<string | null>(null);
+  const [twin, setTwin] = useState(false);
+  const go = (body: Json) =>
+    r.run(
+      () => previewApi.forgeMultibody(body),
+      (d) => {
+        const data = (d.output?.data ?? {}) as Json;
+        const id = typeof data.job === "string" ? data.job : "";
+        setJob(id || null);
+        const ref = (data.reference ?? null) as Json | null;
+        return {
+          raw: d,
+          execution: d.execution,
+          rows: [
+            ["status", d.execution.status],
+            ["verdict", d.output?.verdict],
+            [t("pv.t.opt_reference"), ref ? `${String(ref.quantity)}: ${fmt(ref.computed)} vs ${fmt(ref.expected)}` : "—"],
+          ],
+          list: d.output?.text ? [d.output.text] : undefined,
+        };
+      },
+    );
+  const arm = { template: "robot_arm" };
+  return (
+    <Panel r={r} onOpen={onOpen}>
+      <p className="vx-ms-dim">{t("pv.t.mb_note")}</p>
+      <div className="vx-pv-actions">
+        <Button id="pv-mb-pendulum" busy={r.busy} onClick={() => void go({ kind: "benchmark", benchmark: { name: "pendulum" } })} label={t("pv.t.mb_pendulum")} />
+        <Button id="pv-mb-double" busy={r.busy} onClick={() => void go({ kind: "benchmark", benchmark: { name: "double_pendulum" } })} label={t("pv.t.mb_double")} />
+        <Button id="pv-mb-slider" busy={r.busy} onClick={() => void go({ kind: "benchmark", benchmark: { name: "slider_crank" } })} label={t("pv.t.mb_slider")} />
+        <Button id="pv-mb-arm-statics" busy={r.busy} onClick={() => void go({ kind: "benchmark", benchmark: { name: "arm_statics" } })} label={t("pv.t.mb_arm_statics")} />
+        <Button
+          id="pv-mb-arm-sim"
+          busy={r.busy}
+          onClick={() =>
+            void go({
+              kind: "assembly",
+              analysis: "simulate",
+              assembly: arm,
+              simulation: {
+                duration_s: 4,
+                controls: [
+                  { t: 0, values: { servo_turret: 0, servo_upper_arm: 30, servo_forearm: 60 } },
+                  { t: 1.5, values: { servo_turret: 60, servo_upper_arm: 70, servo_forearm: 20 } },
+                  { t: 3, values: { servo_turret: -30, servo_upper_arm: 10, servo_forearm: 90 } },
+                ],
+              },
+            })
+          }
+          label={t("pv.t.mb_arm_sim")}
+        />
+      </div>
+      {job && (
+        <Suspense fallback={<p className="vx-ms-dim">{t("pv.running")}</p>}>
+          <MultibodyView key={job} job={job} />
+        </Suspense>
+      )}
+      <div className="vx-pv-actions">
+        <button type="button" className="vx-btn" id="pv-mb-twin" data-testid="pv-mb-twin" aria-expanded={twin} onClick={() => setTwin((x) => !x)}>
+          {twin ? t("pv.t.mb_twin_hide") : t("pv.t.mb_twin")}
+        </button>
+      </div>
+      {twin && (
+        <Suspense fallback={<p className="vx-ms-dim">{t("pv.running")}</p>}>
+          <TwinPanel />
         </Suspense>
       )}
     </Panel>
