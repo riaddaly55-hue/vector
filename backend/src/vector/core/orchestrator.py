@@ -970,6 +970,8 @@ class CoreEngine:
                 "stop_reason": result.stop_reason,
                 "usage": result.usage.model_dump(mode="json"),
                 "generated_by": "model",
+                # where the answer was produced: the HUD labels hosted (leaves this device) answers
+                **h.egress,
             }
             message = self._store_message(h, "assistant", text, metadata)
         checks.append(self._readback(h, message, text))

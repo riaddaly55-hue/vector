@@ -390,6 +390,9 @@ def test_english_request_end_to_end(rig: Rig) -> None:
         msgs[1].metadata["status"] == "completed"
         and msgs[1].metadata["routing_decision_id"] == complete["decision_id"]
     )
+    # the stored answer says where it was produced (the HUD labels hosted answers), like the
+    # analysis path; this rig's provider is local, so it did not leave the device
+    assert msgs[1].metadata["leaves_device"] is False
     with rig.db.read() as uow:
         usage = list(uow.usage.by_decision(complete["decision_id"]))
         decision = uow.routing.get(complete["decision_id"])
