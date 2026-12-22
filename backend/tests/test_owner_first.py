@@ -24,7 +24,9 @@ from vector.kernel import persona
 from vector.persistence.models import Message
 
 API = "/api/v1"
-PROMPTS = json.loads((Path(__file__).parent / "prompt_sets" / "owner_prompts.json").read_text("utf-8"))
+PROMPTS = json.loads(
+    (Path(__file__).parent / "prompt_sets" / "owner_prompts.json").read_text("utf-8")
+)
 SRC = Path(__file__).parents[1] / "src" / "vector"
 
 

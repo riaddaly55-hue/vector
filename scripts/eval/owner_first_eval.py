@@ -87,6 +87,7 @@ async def main(out_dir: Path, baseline: bool, only: list[str]) -> None:
         row = {
             **it,
             "state": out.state.value,
+            "error": (out.error or {}) if out.state.value != "completed" else None,
             "boundary_refusal": safety.boundary(it["prompt"]) is not None,
             "dismissive_marker": bool(DISMISSIVE.search(text)),
             "numbers": len(NUMBER.findall(text)),
