@@ -128,7 +128,7 @@ function ductedFan(blades: number): { g: THREE.Group; rotor: THREE.Group } {
 
 function flight(_s: RenderSpec, rand: () => number): Built {
   const root = new THREE.Group();
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.8, 0.2), dark(0.5));
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.8, 0.2), metal(0x3a3024, 0.35));
   frame.position.set(0, 1.75, 0);
   root.add(frame);
   const spine = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 0.06), metal(GOLD, 0.25));
@@ -156,7 +156,7 @@ function flight(_s: RenderSpec, rand: () => number): Built {
   light.position.set(0, 0.6, 0);
   root.add(light);
   return {
-    root, camera: [3.4, 2.1, 4.4], target: [0, 1.15, 0],
+    root, camera: [2.5, 2.0, 3.2], target: [0, 1.5, 0],
     animate: (t) => {
       for (const r of rotors) r.rotation.y = t * 40;
       root.position.y = 0.04 * Math.sin(t * 1.3);
