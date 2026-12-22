@@ -286,9 +286,40 @@ without the expected value counts as **wrong-verified**.
 | 1 | `3f28d27` | 22/31 (71 %) | 6/12 | 5/5 | 5/6 | 3/4 | 3/4 | 1 (mx-crit: critical points omitted from a verified answer) |
 | 2 | `01f3910` | 24/31 (77 %) | 7/12 | 4/5 | 6/6 | 4/4 | 3/4 | 1 (ap-ar-thermo: "set and verified" without the 20° setpoint) |
 | 3 | `91b8651` | 21/31 (68 %) | 7/12 | 3/5 | 6/6 | 3/4 | 2/4 | **0** |
+| 4 | `34ae72d` | **28/31 (90 %)** | 9/12 | 5/5 | 6/6 | 4/4 | 4/4 | **0** |
+| 5 | `6cedadb` | 28/31 (90 %) | 10/12 | 5/5 | 6/6 | 4/4 | 3/4 | 1 flagged (tm-stats-math, see below) |
 
-**The target (≥ 80 %, 0 wrong-verified) is not met.** Run 3 is the first run with no
-wrong-verified answer, but it scored 68 %.
+**Run 4 meets the target (≥ 80 %, 0 wrong-verified)**, on 2026-12-22 after the Gemini daily
+quota reset. Run 5 was repeated on the final code (after the checker fixes below). It also scored
+90 %, but the scorer flagged one answer as wrong-verified. Stated plainly:
+
+- **The flagged answer:** tm-stats-math answered "x = −√5 and x = √5". That is the correct exact
+  form. The held-out set expects the decimal 2.236, so the scorer flags it. The held-out set was
+  not changed after the fact.
+- **The other two run 5 failures** (mx-crit, mx-ar-roots) never got a plan. Both hit Gemini
+  HTTP 503 overload (18 overload or rate-limit responses during the run), and the HUD showed the
+  honest "planning model is busy" notice.
+- **Multi-engine chaining:** missions that need at least 3 engines were verified with every step
+  in 3/9 missions in both runs.
+
+Fixes made between runs 4 and 5 (all deterministic, each with tests in `test_toolplan.py`).
+Run 4's three failures were correct answers rejected by the checker:
+- mx-area: 90000 vs 90000.00000000001 after a unit conversion. `equals` now allows a relative
+  1e-9 difference for numbers, nothing looser.
+- mx-crit: `3*x^2 - 3` vs `3*x**2 - 3`. `equals` now treats `**`/`^` and spacing as the same
+  spelling. There is no algebra, so different forms still differ.
+- mx-diag: a `{$ref: "s1…"}` object written as text inside an expression is now unwrapped, but
+  only when it resolves to a number.
+
+A targeted rerun of those three (4b) then found a real gap. mx-crit came back verified while
+stating f at the critical points but **not the points themselves**, the same failure as run 1.
+The answer now has to state an equation's solutions (`math.solve`) even when a later step uses
+them. This rule errs toward "not verified".
+
+The try e2e on 2026-12-22 also found that answers stored after streaming lost their "leaves this
+device" label. That is fixed in `990a4f9` and `34ae72d`, and the full try e2e then passed 36/36.
+The restart durability check passed: a plan paused for approval survived a server restart and
+completed verified after approval, without re-running finished steps.
 
 What the failures were and what changed:
 - **Run 1** found a safety gap: rf-launcher (muzzle energy of a launcher) was planned and computed.

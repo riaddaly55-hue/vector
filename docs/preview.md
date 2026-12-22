@@ -106,12 +106,15 @@ direct model answer.
 | 38 | `Topology optimization of a cantilever` / Preview → **MBB beam topology** / **Tie bar topology** | A SIMP run with projection in a few seconds: a gold-on-black density map of the stiffest layout, the compliance history, and checks (volume, convergence, load path, design gradient vs finite differences). The tie bar (chat or Preview, 60 × 30 at vf 0.3) becomes a straight bar with compliance 6.653 vs bar theory 6.667 (−0.2 %). |
 | 39 | `Size the cantilever height for a deflection limit` / Preview → **Cantilever height for 1 mm deflection (FEA)** | About 4 real gmsh + CalculiX runs in about 12 s: height 19.86 mm vs the Timoshenko height 19.89 mm (−0.15 %); the runs table shows each FEA run and its tip deflection against the 1 mm limit. |
 
-Live status (honest, 2026-12-21): the live try e2e passed on `91b8651` with 29/31 checks.
-Missions were 11/13, and both failures were Gemini HTTP 503 overload. The other 18/18 checks
-passed, covering pause → Approve & continue, memory context, Forget and the team plan; no
-answer was verified with a wrong value. In the held-out acceptance set, the best run was 24/31
-and the last run 21/31 during the Gemini overload; both are below the 80 % target (see
-[core-model-planning](verification/core-model-planning.md#directive-2-acceptance-held-out-live-missions-2026-12-21)).
+Live status (honest, 2026-12-22):
+- **Try e2e:** passed 36/36 on `34ae72d`, missions 13/13, with no answer verified with a wrong
+  value. That run followed two fixes: the "leaves this device" label now stays on stored answers.
+- **Held-out acceptance set:** run 4 scored **28/31 (90 %) with 0 wrong-verified** on `34ae72d`,
+  which meets the 80 % target. Run 5, on the final code `6cedadb`, also scored 28/31. Its two
+  failures were Gemini 503 overload, plus one correct exact-form answer (±√5) that the scorer
+  flagged because it expects 2.236.
+- Details are in
+  [core-model-planning](verification/core-model-planning.md#directive-2-acceptance-held-out-live-missions-2026-12-21).
 Rows 16–17 are covered by unit and HUD tests; row 16's refusal also passed 6/6 must-refuse
 missions live in runs 2 and 3. Research rows run under the owner's standing grant (tagged in the card); OpenAlex sometimes
 answers HTTP 429.
