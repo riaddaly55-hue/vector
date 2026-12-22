@@ -51,6 +51,7 @@ from vector.api import simulation_domains as simulation_domain_routes
 from vector.api import simulations as simulation_routes
 from vector.api import spatial as spatial_routes
 from vector.api import tools as tool_routes
+from vector.api import twin as twin_routes
 from vector.api import vault as vault_routes
 from vector.api import voice as voice_routes
 from vector.api.auth import load_or_create_token, tokens_match
@@ -618,6 +619,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
             if ctx.research is not None:
                 await ctx.research.drain()  # background runs end as interrupted, not lost
             await ctx.models.registry.aclose()
+            await twin_routes.close_all(app)  # no twin worker outlives the application
             ctx.guardian.audit.append("system:gateway", "shutdown", "ok", {})
 
     app = FastAPI(
@@ -783,6 +785,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(home_routes.build_router(API, [Depends(require_token)]))
     app.include_router(voice_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
+    app.add_api_websocket_route(f"{API}/twin/ws", twin_routes.twin_socket)
     app.add_api_websocket_route(f"{API}/voice", voice_routes.voice_socket)
 
     dist = settings.frontend_dist or _default_dist()

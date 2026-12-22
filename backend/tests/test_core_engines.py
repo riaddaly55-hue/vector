@@ -359,6 +359,69 @@ def test_machines_and_unrelated_text_do_not_use_the_body_model(text: str) -> Non
     assert intent is None or intent.tool_id != "forge.body", text
 
 
+@pytest.mark.parametrize(
+    ("text", "args"),
+    [
+        ("simulate a double pendulum", {"kind": "benchmark"}),
+        ("حاكِ بندولاً مزدوجاً", None),
+        ("محاكاة بندول مزدوج", {"benchmark": {"name": "double_pendulum"}}),
+        ("simulate a simple pendulum", {"benchmark": {"name": "pendulum"}}),
+        (
+            "period of a 2 m pendulum at 60 degrees",
+            {"benchmark": {"name": "pendulum", "length_m": 2.0, "amplitudes_deg": [60.0]}},
+        ),
+        ("زمن دورة البندول", {"benchmark": {"name": "pendulum"}}),
+        ("slider-crank kinematics", {"benchmark": {"name": "slider_crank"}}),
+        (
+            "simulate a slider crank at 300 rpm",
+            {"benchmark": {"name": "slider_crank", "rpm": 300.0}},
+        ),
+        ("holding torques of the robot arm", {"benchmark": {"name": "arm_statics"}}),
+        ("عزم المفاصل لذراع الروبوت", {"benchmark": {"name": "arm_statics"}}),
+        ("simulate the robot arm motion in MuJoCo", {"kind": "assembly", "analysis": "simulate"}),
+        ("محاكاة ذراع الروبوت", {"kind": "assembly"}),
+    ],
+)
+def test_multibody_requests_route_to_mujoco(text: str, args: dict[str, Any] | None) -> None:
+    intent = E.read_intent(text)
+    if args is None:  # an Arabic inflection the rules do not cover goes to the planner
+        assert intent is None or intent.tool_id == "forge.multibody", text
+        return
+    assert intent is not None and intent.tool_id == "forge.multibody", text
+    assert args.items() <= intent.arguments.items()
+    assert intent.summary["en"] and intent.summary["ar"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # body-model wording stays with the body model
+        "range of motion of the knee",
+        "ما مدى حركة الركبة؟",
+        "shoulder moment holding 5 kg at 90° for a 80 kg person 1.75 m tall",
+        "centre of mass of a standing person",
+        "joint torques of a person lifting a box",
+        # FEA wording stays with FEA
+        "FEA of a steel cantilever",
+        "stress in the robot arm link",
+        "deflection of the robot arm under load",
+        # CAD assembly wording stays with CAD
+        "design a robot arm assembly and export STEP",
+        # questions and unrelated text go to the model
+        "explain the double pendulum",
+        "what is a slider-crank?",
+        "who invented the pendulum",
+        "the pendulum of my clock is broken",
+        "centre of mass of each body of the double pendulum",
+        "torque of the robot arm motor",
+        "how does a slider crank work",
+    ],
+)
+def test_multibody_does_not_take_other_requests(text: str) -> None:
+    intent = E.read_intent(text)
+    assert intent is None or intent.tool_id != "forge.multibody", text
+
+
 def test_the_squat_preset_is_balanced_and_inside_the_typical_ranges() -> None:
     from vector.forge import body as B
 

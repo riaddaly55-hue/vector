@@ -7,6 +7,8 @@
 * ``forge.cad_assembly`` - build an assembly (an explicit spec, or a generic template such as a
   two-bar linkage or a three-joint robot arm); joints, interference at sampled poses, assembly
   STEP.
+* ``forge.multibody`` - multibody dynamics with MuJoCo (benchmarks with independent references,
+  custom model specs, CAD assemblies exported with their masses; simulate, statics, export).
 * ``forge.save_artifact`` - copy an artifact into the workspace (``fs.write`` on the target,
   new file only).
 
@@ -54,6 +56,7 @@ MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
 FEA = "forge.fea"
 OPTIMIZE = "forge.optimize"
 BODY = "forge.body"
+MULTIBODY = "forge.multibody"
 TEMPLATES: dict[str, Callable[..., dict[str, Any]]] = {
     "two_bar_linkage": templates.two_bar_linkage,
     "robot_arm": templates.robot_arm,
@@ -154,6 +157,19 @@ class OptimizeArgs(Args):
     truss: dict[str, Any] | None = None
     topology: dict[str, Any] | None = None
     sizing: dict[str, Any] | None = None
+    profile: Profile = "standard"
+
+
+class MultibodyArgs(Args):
+    """Multibody dynamics (MuJoCo); the fields are those of
+    ``vector.forge.multibody.MultibodySpec``."""
+
+    kind: Literal["benchmark", "model", "assembly"] = "benchmark"
+    analysis: Literal["simulate", "statics", "export"] = "simulate"
+    benchmark: dict[str, Any] | None = None
+    model: dict[str, Any] | None = None
+    assembly: dict[str, Any] | None = None
+    simulation: dict[str, Any] | None = None
     profile: Profile = "standard"
 
 
@@ -521,6 +537,71 @@ async def _optimize(a: OptimizeArgs, ctx: ToolContext) -> Out:
     return await _run_cad(ctx, OPTIMIZE, "opt.solve", {"opt": spec}, a.profile, _opt_text)
 
 
+def _multibody_text(r: dict[str, Any]) -> str:
+    parts = [str(r.get("title") or "multibody")]
+    bench = r.get("benchmark")
+    if bench == "pendulum":
+        for run in r.get("runs") or []:
+            parts.append(
+                f"{run['amplitude_deg']:g}°: period {run['period_s']:.6f} s vs exact "
+                f"{run['exact_period_s']:.6f} s (small-angle 2π√(L/g) "
+                f"{run['small_angle_period_s']:.6f} s)"
+            )
+    elif bench == "double_pendulum":
+        sens = r.get("sensitivity") or {}
+        drift = r.get("energy_drift_rel") or {}
+        parts.append(f"energy drift {drift.get('mujoco', 0):.2e} (relative)")
+        parts.append(f"max deviation from SciPy {r.get('short_horizon_max_dev_rad', 0):.2e} rad")
+        lyap = sens.get("lyapunov_estimate_per_s")
+        parts.append(
+            f"{sens.get('regime')}"
+            + (f", Lyapunov estimate {lyap:.3g} /s" if isinstance(lyap, float) else "")
+        )
+    elif bench == "slider_crank":
+        parts.append(
+            f"max piston position error {r.get('max_position_error_m', 0) * 1e3:.3g} mm over "
+            f"{r.get('revolutions', 0):.2f} revolutions"
+        )
+    elif bench == "arm_statics" or r.get("holding_torques"):
+        ref = r.get("reference") or {}
+        if ref:
+            parts.append(
+                f"{ref.get('quantity')}: MuJoCo {ref.get('computed', 0):.6g} vs hand "
+                f"{ref.get('expected', 0):.6g}"
+            )
+        for k, v in (r.get("holding_torques") or {}).items():
+            parts.append(f"{k} {v:.4g}")
+    elif r.get("analysis") == "export":
+        parts.append(
+            f"{r.get('dof')} DOF, {r.get('bodies')} bodies, {r.get('actuators')} actuators, "
+            f"{r.get('mass_kg', 0):.4g} kg"
+        )
+    else:
+        fq = r.get("final_q") or {}
+        parts.append(
+            f"{r.get('samples')} samples over {r.get('duration_s', 0):.3g} s; final "
+            + ", ".join(f"{k} {v:.4g}" for k, v in fq.items())
+        )
+        if r.get("evidence"):
+            parts.append(str(r["evidence"]))
+    return "; ".join(parts)
+
+
+async def _multibody(a: MultibodyArgs, ctx: ToolContext) -> Out:
+    from vector.forge.multibody import MultibodySpec
+
+    spec = a.model_dump(exclude={"profile"}, exclude_none=True)
+    try:
+        MultibodySpec.model_validate(spec)
+    except ValueError as exc:
+        raise ToolError(
+            "invalid_input", f"multibody specification: {exc}"[:1500], status=422
+        ) from exc
+    return await _run_cad(
+        ctx, MULTIBODY, "multibody.run", {"multibody": spec}, a.profile, _multibody_text
+    )
+
+
 async def _save(a: SaveArgs, ctx: ToolContext) -> Out:
     svc = _forge(ctx)
     src = svc.artifacts.path(a.job, a.name)
@@ -594,6 +675,15 @@ def _opt_health(ctx: ToolContext) -> tuple[str, list[str]]:
     return "available", []
 
 
+def _multibody_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    svc = ctx.forge
+    if svc is None or svc.runner is None:
+        return "unavailable", ["the forge worker is not configured"]
+    if importlib.util.find_spec("mujoco") is None:
+        return "unavailable", ["MuJoCo not installed (backend 'forge' extra)"]
+    return "available", []
+
+
 def _save_health(ctx: ToolContext) -> tuple[str, list[str]]:
     if ctx.forge is None or ctx.workspace is None:
         return "unavailable", ["the forge or the workspace is not configured"]
@@ -625,6 +715,16 @@ _OPT_DOC = (
     "convergence and a finite-difference check of the sensitivities; for FEA sizing the "
     "limit, the FEA run's own checks and, for the cantilever deflection, the Timoshenko "
     "closed form. Benchmarks are compared with published or closed-form optima."
+)
+
+
+_MB_DOC = (
+    " Runs in the isolated forge worker; the model is always built from the validated spec "
+    "(never MJCF from a request). 'verified' means every check passed: benchmarks are compared "
+    "with independent references (closed-form periods, a SciPy integration of the Lagrangian "
+    "equations, closed-form slider-crank kinematics, hand statics); a custom model has "
+    "numerical evidence only (finite results; energy conservation when it is conservative) "
+    "and the result says so. Hinge angles are in degrees, everything else SI."
 )
 
 
@@ -680,6 +780,17 @@ def forge_tools() -> list[Tool]:
          "so a 3D FEA result meets a limit (gmsh + CalculiX runs).",
          OptimizeArgs, _optimize, _compute_scope(OPTIMIZE), (CAPABILITY,), 0, "compute",
          _opt_health, 150.0),
+        (MULTIBODY, "Forge Multibody Dynamics",
+         "Multibody dynamics with MuJoCo: textbook benchmarks with independent references "
+         "(pendulum period vs 2π√(L/g) and the elliptic-integral period; double pendulum energy "
+         "conservation and short-horizon match, chaotic; slider-crank vs closed-form "
+         "kinematics; robot-arm holding torques vs hand statics), a custom model spec (bodies, "
+         "hinge/slide joints with limits, geoms, inertia, motors and position/velocity servos, "
+         "loop closures; keyframed controls) or a CAD assembly (robot_arm, two_bar_linkage or a "
+         "spec) exported with its CAD masses; simulate, gravity statics or export (MJCF and "
+         "the model spec the digital twin loads).",
+         MultibodyArgs, _multibody, _compute_scope(MULTIBODY), (CAPABILITY,), 0, "compute",
+         _multibody_health, 150.0),
         (SAVE, "Forge Save Artifact",
          "Copy a forge artifact (STEP, STL, 3MF, JSON, CSV, report) into the workspace as a new "
          "file (fs.write on the target; never overwrites).",
@@ -703,7 +814,13 @@ def forge_tools() -> list[Tool]:
             limits=limits,
             idempotent=side != "local_write",
             documentation=desc
-            + {CAD_PART: _DOC, CAD_ASSEMBLY: _DOC, FEA: _FEA_DOC, OPTIMIZE: _OPT_DOC}.get(tid, ""),
+            + {
+                CAD_PART: _DOC,
+                CAD_ASSEMBLY: _DOC,
+                FEA: _FEA_DOC,
+                OPTIMIZE: _OPT_DOC,
+                MULTIBODY: _MB_DOC,
+            }.get(tid, ""),
             # 0.2.0: the heavy profile was removed from the CAD tools (stored definitions differ)
             version=_VERSIONS.get(tid, "0.1.0"),
         )

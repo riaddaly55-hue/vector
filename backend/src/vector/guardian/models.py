@@ -93,6 +93,16 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "run in process with bounded inputs and outputs and no files, network or processes",
         ),
         CapabilitySpec(
+            "forge.twin",
+            Risk.R1,
+            description="Digital-twin session: a validated multibody model (never MJCF or code "
+            "from a client) stepped by MuJoCo in a long-lived isolated worker (no network, no "
+            "processes, writes only in its temporary directory, memory/CPU/lifetime/idle "
+            "limits), driven by validated, rate-limited commands; simulation only, no device "
+            "I/O. R1, not R0: a session holds a process and CPU for minutes and changes state "
+            "on a stream of commands, unlike a bounded one-shot computation",
+        ),
+        CapabilitySpec(
             "engineering.analysis",
             Risk.R0,
             description="Structured engineering analysis of a validated problem specification "

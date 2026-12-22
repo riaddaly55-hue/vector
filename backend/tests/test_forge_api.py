@@ -25,6 +25,7 @@ def test_forge_tools_are_registered_with_a_guardian_risk_class() -> None:
         "forge.cad_assembly",
         "forge.fea",
         "forge.optimize",
+        "forge.multibody",
         "forge.save_artifact",
     ):
         assert tid in tools
@@ -34,6 +35,7 @@ def test_forge_tools_are_registered_with_a_guardian_risk_class() -> None:
     assert tools["forge.cad_assembly"].risk == 0
     assert tools["forge.fea"].risk == 0
     assert tools["forge.optimize"].risk == 0
+    assert tools["forge.multibody"].risk == 0
     assert CAPABILITIES["forge.compute"].min_risk == Risk.R0
 
 
@@ -315,3 +317,32 @@ def test_fea_route_runs_the_cantilever_benchmark(client: Any, auth: dict[str, st
         "/api/v1/forge/fea", headers=auth, json={"template": "cantilever", "modes": 0}
     )
     assert bad.status_code == 422
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("mujoco") is None, reason="forge extra (MuJoCo) not installed"
+)
+def test_multibody_route_runs_a_benchmark(client: Any, auth: dict[str, str]) -> None:
+    st = client.get("/api/v1/forge/status", headers=auth).json()
+    assert st["multibody_available"] is (st["opt_available"])
+    if not st["multibody_available"]:
+        pytest.skip("the forge worker needs CadQuery in this build")
+    r = client.post(
+        "/api/v1/forge/multibody",
+        headers=auth,
+        json={"kind": "benchmark", "benchmark": {"name": "slider_crank"}},
+    )
+    assert r.status_code == 200, r.text
+    out = r.json()["output"]
+    assert out["verdict"] == "verified"
+    assert "display" not in out["data"]  # the trajectory stays in result.json
+    assert "max piston position error" in out["text"]
+    job = out["data"]["job"]
+    full = client.get(f"/api/v1/forge/artifacts/{job}/result.json", headers=auth).json()
+    assert full["display"]["frames"] and full["engines"]["mujoco"]
+    bad = client.post(
+        "/api/v1/forge/multibody",
+        headers=auth,
+        json={"kind": "model", "model": {"bodies": [{"name": "x<y"}]}},
+    )
+    assert bad.status_code == 200 and bad.json()["execution"]["status"] == "failed"
