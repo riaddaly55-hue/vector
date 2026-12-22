@@ -176,7 +176,10 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     r.current = rr;
     setReady(rr);
     rr.onFrame = (f) => setFps(f);
-    rr.onSelect = (name) => setSelected(name);
+    rr.onSelect = (name) => {
+      if (measureRef.current) rr.select(null);
+      else setSelected(name);
+    };
     rr.onPickBrep = (p) => setBrep(p);
     const el = rr.renderer.domElement;
     const onClick = (ev: MouseEvent) => {

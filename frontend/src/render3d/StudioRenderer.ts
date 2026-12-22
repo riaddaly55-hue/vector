@@ -232,7 +232,7 @@ export class StudioRenderer {
         const mesh = x as THREE.Mesh;
         if (!mesh.isMesh) return;
         const m = mesh.material as THREE.MeshPhysicalMaterial;
-        const glows = mesh.userData.overlay || this.opts.look === "hologram" || (m.emissive && m.emissiveIntensity > 0 && m.emissive.getHex() !== 0);
+        const glows = mesh.userData.overlay || this.opts.look === "hologram" || (m.emissive && !m.userData.tint && m.emissiveIntensity > 0 && m.emissive.getHex() !== 0);
         if (!glows) {
           this.saved.set(mesh, mesh.material);
           mesh.material = BLACK;
@@ -321,7 +321,7 @@ export class StudioRenderer {
     this.invalidate();
   }
 
-  /** Fit camera, lights, ground and shadow frustum to the model; ``keepView`` leaves the camera alone. */
+  /** Fit camera, lights, ground and shadow frustum to the model; ``keepView`` keeps the direction and zoom. */
   frame(keepView = false): void {
     this.root.position.y = 0;
     this.root.updateMatrixWorld(true);
@@ -350,7 +350,7 @@ export class StudioRenderer {
       const d = c.sub(this.center);
       this.explodeDir.set(name, d.lengthSq() > 1e-9 ? d : new THREE.Vector3(0, 1, 0));
     }
-    if (this.explode > 0) this.settle();
+    this.settle();
     this.buildEdges();
     this.invalidate();
   }
@@ -459,6 +459,7 @@ export class StudioRenderer {
         if (tint) {
           own.emissive = new THREE.Color("#ff9a1f");
           own.emissiveIntensity = 0.35;
+          own.userData.tint = true;
         }
         m = own;
       }
