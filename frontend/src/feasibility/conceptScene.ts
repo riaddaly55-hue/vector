@@ -60,11 +60,11 @@ function powerSource(s: RenderSpec, rand: () => number): Built {
     coils.add(c);
   }
   root.add(coils);
-  const plasma = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 24, 128), glow(ORANGE, 4 * k));
+  const plasma = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 24, 128), glow(ORANGE, 2.5 * k));
   plasma.rotation.x = Math.PI / 2;
   plasma.position.y = 0.42;
   root.add(plasma);
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.12, 48, 32), glow(LIGHT, 5 * k));
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.12, 48, 32), glow(LIGHT, 2.5 * k));
   core.position.y = 0.42;
   root.add(core);
   const halo = new THREE.Mesh(new THREE.SphereGeometry(0.3, 32, 24), additive(ORANGE, 0.08));
@@ -79,15 +79,15 @@ function powerSource(s: RenderSpec, rand: () => number): Built {
   const p = sparks(400, rand, [1.6, 1.0, 1.6], LIGHT, 0.012);
   p.position.y = 0.05;
   root.add(p);
-  const light = new THREE.PointLight(ORANGE, 6 * k, 4, 2);
+  const light = new THREE.PointLight(ORANGE, 2.5 * k, 4, 2);
   light.position.y = 0.42;
   root.add(light);
   return {
-    root, camera: [1.55, 1.05, 1.75], target: [0, 0.38, 0],
+    root, camera: [1.9, 1.15, 2.2], target: [0, 0.32, 0],
     animate: (t) => {
       plasma.rotation.z = t * 0.9;
       coils.rotation.y = t * 0.05;
-      (core.material as THREE.MeshStandardMaterial).emissiveIntensity = 5 * k * (0.85 + 0.15 * Math.sin(t * 6));
+      (core.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.5 * k * (0.85 + 0.15 * Math.sin(t * 6));
       p.rotation.y = t * 0.2;
     },
   };
@@ -116,7 +116,7 @@ function ductedFan(blades: number): { g: THREE.Group; rotor: THREE.Group } {
   }
   rotor.position.y = 0.05;
   g.add(rotor);
-  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.5, 1.6, 48, 1, true), additive(ORANGE, 0.12));
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.5, 1.6, 48, 1, true), additive(ORANGE, 0.07));
   exhaust.position.y = -1.0;
   g.add(exhaust);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.255, 0.012, 12, 64), glow(ORANGE, 3));
@@ -156,7 +156,7 @@ function flight(_s: RenderSpec, rand: () => number): Built {
   light.position.set(0, 0.6, 0);
   root.add(light);
   return {
-    root, camera: [2.4, 1.6, 3.0], target: [0, 1.25, 0],
+    root, camera: [3.4, 2.1, 4.4], target: [0, 1.15, 0],
     animate: (t) => {
       for (const r of rotors) r.rotation.y = t * 40;
       root.position.y = 0.04 * Math.sin(t * 1.3);
@@ -197,7 +197,7 @@ function protective(_s: RenderSpec, rand: () => number): Built {
   light.position.set(0, 1.0, 0.5);
   root.add(light);
   return {
-    root, camera: [1.3, 1.25, 2.4], target: [0, 1.0, 0],
+    root, camera: [1.6, 1.3, 3.1], target: [0, 1.0, 0],
     animate: (t) => {
       (healing.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.5 + 1.2 * (0.5 + 0.5 * Math.sin(t * 2));
       capsules.rotation.z = Math.sin(t * 0.3) * 0.05;
@@ -207,7 +207,7 @@ function protective(_s: RenderSpec, rand: () => number): Built {
 
 function adhesiveFibre(_s: RenderSpec, rand: () => number): Built {
   const root = new THREE.Group();
-  const wall = new THREE.Mesh(new THREE.BoxGeometry(0.1, 3, 3), new THREE.MeshStandardMaterial({ color: 0x24201a, metalness: 0.1, roughness: 0.85 }));
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.4, 1.6), new THREE.MeshStandardMaterial({ color: 0x17140f, metalness: 0.1, roughness: 0.85 }));
   wall.position.set(-1.2, 1.5, 0);
   root.add(wall);
   const pad = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 0.5), metal(GOLD, 0.3));
@@ -251,7 +251,7 @@ function adhesiveFibre(_s: RenderSpec, rand: () => number): Built {
   light.position.set(-0.8, 1.8, 0.4);
   root.add(light);
   return {
-    root, camera: [1.2, 1.5, 2.6], target: [-0.25, 1.1, 0],
+    root, camera: [2.2, 1.7, 3.6], target: [-0.2, 1.0, 0],
     animate: (t) => {
       (strain.material as THREE.MeshBasicMaterial).opacity = 0.08 + 0.06 * (0.5 + 0.5 * Math.sin(t * 2.4));
       (pillars.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.2 + 0.6 * Math.sin(t * 3);
@@ -271,7 +271,7 @@ function display(_s: RenderSpec, rand: () => number): Built {
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.13;
   root.add(rim);
-  const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.9, 64, 1, true), additive(ORANGE, 0.06));
+  const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.9, 64, 1, true), additive(ORANGE, 0.025));
   cone.position.y = 0.58;
   root.add(cone);
   // the floating image: a point-cloud object with a wire shell
@@ -285,18 +285,18 @@ function display(_s: RenderSpec, rand: () => number): Built {
   // gesture markers: rings where tracked fingertips meet the image
   const rings: THREE.Mesh[] = [];
   for (let i = 0; i < 3; i++) {
-    const r = new THREE.Mesh(new THREE.TorusGeometry(0.05 + i * 0.012, 0.004, 8, 48), glow(LIGHT, 3));
+    const r = new THREE.Mesh(new THREE.TorusGeometry(0.05 + i * 0.012, 0.004, 8, 48), glow(LIGHT, 1.5));
     r.position.set(0.42, 1.0 + i * 0.07, 0.15);
     r.rotation.y = 1.2;
     root.add(r);
     rings.push(r);
   }
   root.add(sparks(300, rand, [2, 1.6, 2], EMBER, 0.012));
-  const light = new THREE.PointLight(ORANGE, 3, 3, 2);
+  const light = new THREE.PointLight(ORANGE, 1.2, 3, 2);
   light.position.set(0, 0.95, 0);
   root.add(light);
   return {
-    root, camera: [1.5, 1.25, 1.9], target: [0, 0.75, 0],
+    root, camera: [2.0, 1.35, 2.5], target: [0, 0.7, 0],
     animate: (t) => {
       cloud.rotation.y = t * 0.4;
       wire.rotation.y = -t * 0.25;
@@ -367,7 +367,7 @@ export function startConceptScene(canvas: HTMLCanvasElement, spec: RenderSpec, c
   const composer = new EffectComposer(renderer);
   composer.setSize(w, h);
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.85, 0.5, 0.75));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.55, 0.45, 0.85));
   composer.addPass(new OutputPass());
   let raf = 0;
   const t0 = performance.now();
