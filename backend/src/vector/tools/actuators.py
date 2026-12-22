@@ -729,11 +729,13 @@ def _element(a: ElementArgs) -> tuple[dict[str, Any], str]:
         )
     elif isinstance(e, CouplingSpec):
         d = mech.coupling(**e.model_dump(exclude={"kind"}))
-        ok = d["torque_ok"] and d["misalignment_ok"]
+        ok, used = d["torque_ok"] and d["misalignment_ok"] is not False, d["misalignment_used"]
+        part = "misalignment not checked (no limit given)"
+        if used is not None:
+            part = f"misalignment {used:.0%} used"
         text = (
             f"Design torque {d['design_torque_nm']:.4g} N·m = {d['utilisation']:.0%} of the "
-            f"rating, misalignment {d['misalignment_used']:.0%} used: "
-            f"{'suitable' if ok else 'not suitable'}."
+            f"rating, {part}: {'suitable' if ok else 'not suitable'}."
         )
     elif isinstance(e, JointSpec):
         d = mech.universal_joint(e.angle_deg, e.rpm)

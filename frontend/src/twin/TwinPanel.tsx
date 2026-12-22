@@ -10,6 +10,8 @@ const TRACE = ["#dca43c", "#ef792f", "#af5500", "#ffd27a", "#b6b6b6", "#c48a2c"]
 const WINDOW_S = 10;
 /** A side view with the vertical up (every preset moves in, or shows best in, the x–z plane). */
 const STAGE: Plane = "xz";
+/** Sensor-style reading: fixed decimals, so that a joint at rest reads 0 and not 1.9e-4. */
+const reading = (n: number | null | undefined, digits: number) => (n === null || n === undefined || !Number.isFinite(n) ? "—" : (Math.round(n * 10 ** digits) / 10 ** digits + 0).toFixed(digits));
 const fmt = (n: number | null | undefined, p = 4) => (n === null || n === undefined || !Number.isFinite(n) ? "—" : String(Number(n.toPrecision(p))));
 
 /** Live plot of every joint position over the last ten seconds of simulated time. */
@@ -319,8 +321,8 @@ export function TwinPanel({ design, auto = false, onPose }: {
                           <span className="vx-chat-meta">{t("twin.passive")}</span>
                         )}
                       </td>
-                      <td title={`q̇ ${fmt(tel?.qd[k])} ${j.unit}/s`}>{fmt(tel?.q[k], 3)} {j.unit}</td>
-                      <td>{fmt(tel?.tau[k], 3)}</td>
+                      <td title={`q̇ ${fmt(tel?.qd[k])} ${j.unit}/s`}>{reading(tel?.q[k], j.unit === "deg" ? 1 : 3)} {j.unit === "deg" ? "°" : j.unit}</td>
+                      <td>{reading(tel?.tau[k], 2)}</td>
                       {design && preset === DESIGN && (
                         <td data-testid={`twin-limit-${j.name}`}>
                           {fmt(limits[j.name] ?? null, 3)}

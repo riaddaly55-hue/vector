@@ -236,17 +236,16 @@ def coupling(
     parallel_mm: float = 0.0, allowed_parallel_mm: float | None = None,
     angular_deg: float = 0.0, allowed_angular_deg: float | None = None,
 ) -> dict[str, Any]:  # fmt: skip
-    """Selection check. Misalignment uses the makers' rule: the used shares must add up to 1."""
-    used = sum(
-        x / lim
-        for x, lim in ((parallel_mm, allowed_parallel_mm), (angular_deg, allowed_angular_deg))
-        if lim
-    )
+    """Selection check. Misalignment uses the makers' rule: the used shares must add up to 1.
+    An offset without a stated limit is not checked (None)."""
+    pairs = ((parallel_mm, allowed_parallel_mm), (angular_deg, allowed_angular_deg))
+    known = all(lim for x, lim in pairs if x)
+    used = sum(x / lim for x, lim in pairs if lim) if known else None
     out: dict[str, Any] = {
         "design_torque_nm": torque_nm * service_factor,
         "utilisation": torque_nm * service_factor / rated_nm,
         "torque_ok": torque_nm * service_factor <= rated_nm,
-        "misalignment_used": used, "misalignment_ok": used <= 1,
+        "misalignment_used": used, "misalignment_ok": None if used is None else used <= 1,
     }  # fmt: skip
     if stiffness_nm_rad:
         out["windup_deg"] = math.degrees(torque_nm / stiffness_nm_rad)

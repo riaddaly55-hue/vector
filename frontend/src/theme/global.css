@@ -544,9 +544,10 @@ button:disabled { cursor: not-allowed; }
 .vx-twin { border-top: 1px solid var(--vx-line-2); margin-top: 8px; padding-top: 8px; }
 .vx-twin input[type="range"] { accent-color: var(--vx-gold-400); width: 140px; }
 .vx-twin { overflow-x: auto; }
-.vx-studio-twin .vx-twin input[type="range"] { width: 58px; }
+.vx-studio-twin .vx-twin input[type="range"] { width: 44px; }
+.vx-studio-twin :is(input:not([type="range"]):not([type="checkbox"]), select) { max-width: 100%; padding: 4px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius); background: var(--vx-surface-raised); color: var(--vx-text); font: inherit; }
 .vx-studio-twin .vx-twin-joints { width: 100%; font-size: 10px; }
-.vx-studio-twin .vx-twin-joints :is(td, th) { padding: 2px 3px; white-space: nowrap; }
+.vx-studio-twin .vx-twin-joints :is(td, th) { padding: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .vx-twin-scroll { overflow-x: auto; }
 .vx-twin-peak { margin: 6px 0; color: var(--vx-accent-bright); font-size: 0.92em; }
 .vx-twin-tune .vx-twin-gains { display: flex; margin: 3px 0; }

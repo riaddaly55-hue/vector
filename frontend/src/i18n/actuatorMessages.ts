@@ -207,6 +207,17 @@ export const actuatorEn = {
   "ac.c.moment": "Bending moment",
   "ac.c.defl": "Deflection",
   "ac.c.cont": "Continuous",
+  "ac.yes": "Yes",
+  "ac.no": "No",
+  "ac.cable_scene": "Colour: cable tension, falling along the wrap.",
+  "ac.scale_scene": "Slow motion. Drawn to the calculated sizes.",
+  "ac.h.used": "Rating used",
+  "ac.h.torque_ok": "Torque",
+  "ac.h.align_ok": "Alignment",
+  "ac.h.speed_ok": "Critical speed",
+  "ac.h.load_ok": "Buckling",
+  "ac.f.allowed_parallel_mm": "Allowed offset (mm)",
+  "ac.f.allowed_angular_deg": "Allowed angle (°)",
 };
 
 export const actuatorAr: Record<keyof typeof actuatorEn, string> = {
@@ -417,4 +428,15 @@ export const actuatorAr: Record<keyof typeof actuatorEn, string> = {
   "ac.c.moment": "عزم الانحناء",
   "ac.c.defl": "الانحراف",
   "ac.c.cont": "مستمر",
+  "ac.yes": "نعم",
+  "ac.no": "لا",
+  "ac.cable_scene": "اللون: شد الكابل، يتناقص على طول الالتفاف.",
+  "ac.scale_scene": "حركة بطيئة، مرسومة بالأبعاد المحسوبة.",
+  "ac.h.used": "المستخدم من التقنين",
+  "ac.h.torque_ok": "العزم",
+  "ac.h.align_ok": "المحاذاة",
+  "ac.h.speed_ok": "السرعة الحرجة",
+  "ac.h.load_ok": "الانبعاج",
+  "ac.f.allowed_parallel_mm": "الإزاحة المسموحة (mm)",
+  "ac.f.allowed_angular_deg": "الانحراف المسموح (°)",
 };

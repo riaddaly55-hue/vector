@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { beltPath, cardan, cycloidPose, flexPoint, lookup, meshAngle, planetaryPose, type Member } from "./motion";
 
 const GOLD = 0xdca43c, ORANGE = 0xef792f, EMBER = 0xaf5500, LIGHT = 0xffd27a, BLACK = 0x060504, STEEL = 0x9a8f7c, DARK = 0x3a3226;
@@ -63,7 +64,7 @@ function arrow(p: THREE.Object3D, x: number, y: number, dx: number, dy: number, 
   return g;
 }
 /** Deep-groove style bearing about x: inner and outer ring with rolling elements. */
-function rollingBearing(p: THREE.Object3D, bore: number, x: number, roller = false, width = bore * 0.55) {
+function rollingBearing(p: THREE.Object3D, bore: number, x: number, roller = false, width = bore * 0.55, open = 1) {
   const g = group(p), ri = bore / 2, ball = bore * 0.17, mid = ri + ball * 1.55, ro = mid + ball * 1.55;
   g.position.x = x;
   g.rotation.y = Math.PI / 2;
@@ -72,7 +73,7 @@ function rollingBearing(p: THREE.Object3D, bore: number, x: number, roller = fal
     const arc: Pt[] = roller ? [] : Array.from({ length: 13 }, (_, i) => { const t = -0.95 + (1.9 * i) / 12; return [mid - groove * k * Math.cos(t), k * Math.sin(t)] as Pt; });
     if (at === b) pts.push(...arc, [b, width / 2], [a, width / 2]); else pts.push([b, width / 2], [a, width / 2], ...arc.reverse());
     pts.push(pts[0] ?? [a, -width / 2]);
-    return new THREE.LatheGeometry(pts.map((q) => new THREE.Vector2(q[0], q[1])), 96).rotateX(Math.PI / 2);
+    return toCreasedNormals(new THREE.LatheGeometry(pts.map((q) => new THREE.Vector2(q[0], q[1])), 96, 0, groove > 0 ? TAU : TAU * open), 0.5).rotateX(Math.PI / 2);
   };
   const inner = group(g), cage = group(g);
   add(inner, ring(ri, mid - ball * 0.55, 1), metal(GOLD));
@@ -229,8 +230,8 @@ function screw(w: THREE.Object3D, d: Data, body: Data, ball: boolean): Built {
   // the nut is cut open so that the thread and the balls are visible
   const len = Math.max(ball ? 3.4 * lead : 1.4 * D, D * 1.2), ro = D * 0.95, open = 1.75 * Math.PI, start = 0.55 * Math.PI;
   const shell = (r1: number, r2: number, l: number, x: number, m: THREE.Material) => {
-    const g = new THREE.LatheGeometry([[r1, -l / 2], [r2, -l / 2], [r2, l / 2], [r1, l / 2], [r1, -l / 2]].map((q) => new THREE.Vector2(q[0], q[1])), 80, start, open * 0.8).rotateZ(-Math.PI / 2);
-    add(nut, g, m, x);
+    const g = new THREE.LatheGeometry([[r1, -l / 2], [r2, -l / 2], [r2, l / 2], [r1, l / 2], [r1, -l / 2]].map((q) => new THREE.Vector2(q[0], q[1])), 80, start, open * 0.8);
+    add(nut, toCreasedNormals(g, 0.5).rotateZ(-Math.PI / 2), m, x);
   };
   shell(D / 2 + (ball ? rb * 0.35 : 0.02 * D), ro, len, 0, metal(ORANGE, 0.36));
   shell(D / 2 + (ball ? rb * 0.35 : 0.02 * D), ro * 1.55, D * 0.28, -len / 2, metal(ORANGE, 0.36));
@@ -335,7 +336,8 @@ function shaft(w: THREE.Object3D, d: Data): Built {
   let x = 0;
   for (const [l, dia] of seg) { const c = Math.min(dia, l) * 0.02; prof.push([Math.max(0, dia / 2 - c), x], [dia / 2, x + c], [dia / 2, x + l - c], [Math.max(0, dia / 2 - c), x + l]); x += l; }
   prof.push([0, x]);
-  const g = new THREE.LatheGeometry(prof.map((q) => new THREE.Vector2(q[0], q[1])), 96).rotateZ(-Math.PI / 2);
+  const lathe = new THREE.LatheGeometry(prof.map((q) => new THREE.Vector2(q[0], q[1])), 96).rotateZ(-Math.PI / 2);
+  const g = toCreasedNormals(lathe, 0.5);
   const p = d.plot as { x_mm: number[]; moment_nm: number[]; deflection_mm: number[]; diameter_mm: number[] };
   // colour: bending stress M/d³ relative to its largest value
   const s = p.moment_nm.map((m, i) => Math.abs(m) / Math.max(1e-9, (p.diameter_mm[i] ?? 1) ** 3)), top = Math.max(...s, 1e-30);
@@ -457,7 +459,7 @@ function element(w: THREE.Object3D, d: Data, body: Data): Built {
   if (d.kind === "cable") {
     const wrap = Math.min((n(e.wrap_deg) * Math.PI) / 180, 1.9 * Math.PI), dia = n(e.diameter_mm), R = Math.min(n(e.pulley_mm) / 2 || dia * 9, dia * 14), g = group(w), loss = n(d.efficiency, 1);
     const rim = [[R * 0.25, -dia], [R + dia * 0.6, -dia], [R - dia * 0.45, -dia * 0.35], [R - dia * 0.45, dia * 0.35], [R + dia * 0.6, dia], [R * 0.25, dia], [R * 0.25, -dia]] as Pt[];
-    add(g, new THREE.LatheGeometry(rim.map((q) => new THREE.Vector2(q[0], q[1])), 110).rotateX(Math.PI / 2), metal(GOLD));
+    add(g, toCreasedNormals(new THREE.LatheGeometry(rim.map((q) => new THREE.Vector2(q[0], q[1])), 110), 0.5).rotateX(Math.PI / 2), metal(GOLD));
     add(g, bar(R * 0.25, dia * 5), metal(STEEL, 0.2));
     mark(g, R * 0.6, dia, R * 0.05);
     const pr = R + dia * 0.05, pts: THREE.Vector3[] = [], tail = R * 1.6, a0 = Math.PI / 2 + wrap / 2, a1 = Math.PI / 2 - wrap / 2;
@@ -467,7 +469,7 @@ function element(w: THREE.Object3D, d: Data, body: Data): Built {
     for (let i = 1; i <= 12; i++) pts.push(on(a1).add(new THREE.Vector3(Math.sin(a1), -Math.cos(a1), 0).multiplyScalar((tail * i) / 12)));
     const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 400, dia / 2, 14), at = geo.getAttribute("position"), col = new Float32Array(at.count * 3), lo = new THREE.Color(0x5b4a30), hi = new THREE.Color(ORANGE), c = new THREE.Color();
     // colour: remaining tension, falling along the wrap as e^(−µθ)
-    for (let i = 0; i < at.count; i++) { const f = Math.floor(i / 15) / 400; c.copy(lo).lerp(hi, 1 - (1 - loss) * Math.min(1, Math.max(0, (f - 0.12) / 0.76))).toArray(col, i * 3); }
+    for (let i = 0; i < at.count; i++) { const f = Math.floor(i / 15) / 400; c.copy(lo).lerp(hi, loss ** Math.min(1, Math.max(0, (f - 0.12) / 0.76)) * (1 + loss) - loss).toArray(col, i * 3); }
     geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
     const m = metal(0xffffff, 0.4);
     m.vertexColors = true;
@@ -491,7 +493,7 @@ function element(w: THREE.Object3D, d: Data, body: Data): Built {
 }
 
 function bearingModel(w: THREE.Object3D, body: Data): Built {
-  const b = rollingBearing(w, 40, 0, body.kind === "roller", 20), g = group(w);
+  const b = rollingBearing(w, 40, 0, body.kind === "roller", 20, 0.72), g = group(w);
   const load = Math.hypot(n(body.radial_n), n(body.axial_n)) || 1;
   add(g, new THREE.CylinderGeometry(19.8, 19.8, 70, 72).rotateZ(Math.PI / 2), metal(DARK, 0.35));
   if (n(body.radial_n)) arrow(w, 0, b.ro * 1.05, 0, -1, 12 + 16 * (n(body.radial_n) / load), ORANGE);
@@ -573,8 +575,10 @@ export function createActuatorScene(canvas: HTMLCanvasElement, mode: string, dat
     camera.updateProjectionMatrix();
     if (!placed) {
       placed = true;
-      const tan = Math.tan((camera.fov * Math.PI) / 360), need = Math.max((half.y + half.z * 0.35) / tan, (half.x + half.z * 0.45) / tan / camera.aspect) * 1.12 + half.z;
-      camera.position.copy(view).normalize().multiplyScalar(need);
+      // nearest distance at which every corner of the drawing's box stays inside the view, centred
+      const tan = Math.tan((camera.fov * Math.PI) / 360), z = view.clone().normalize(), x = new THREE.Vector3(0, 1, 0).cross(z).normalize(), y = z.clone().cross(x);
+      const corners = Array.from({ length: 8 }, (_, i) => new THREE.Vector3(i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z)).map((c) => [c.dot(x), c.dot(y), c.dot(z)] as const);
+      camera.position.copy(z).multiplyScalar(1.1 * Math.max(...corners.map(([u, v, d]) => d + Math.max(Math.abs(u) / tan / camera.aspect, Math.abs(v) / tan))));
       controls.update();
     }
     draw();

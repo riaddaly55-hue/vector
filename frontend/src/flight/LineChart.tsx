@@ -5,7 +5,7 @@ import { ticks } from "./playback";
 export interface Series { name: string; x: number[]; y: number[]; dashed?: boolean }
 export interface Mark { x: number; label: string }
 const W = 330, H = 128, L = 40, R = 8, T = 8, B = 20;
-const short = (v: number) => (Math.abs(v) >= 1000 ? v.toFixed(0) : String(Number(v.toPrecision(3))));
+const short = (v: number) => (Math.abs(v) < 1e-12 ? "0" : Math.abs(v) >= 1000 ? v.toFixed(0) : String(Number(v.toPrecision(3))));
 
 export function LineChart({ title, xLabel, series, cursor, marks, testId }: { title: string; xLabel: string; series: Series[]; cursor?: number; marks?: Mark[]; testId?: string }) {
   const [hover, setHover] = useState<number | null>(null);

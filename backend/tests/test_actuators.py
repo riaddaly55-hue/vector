@@ -320,6 +320,9 @@ def test_small_elements_against_closed_forms() -> None:
         for t in (x * math.pi / 2000 for x in range(999))
     )
     assert u["max_angle_error_deg"] == pytest.approx(math.degrees(lead), abs=1e-3)
+    assert X.coupling(20, 50, 1.5, parallel_mm=0.1)["misalignment_ok"] is None
+    j = X.coupling(20, 50, 1.5, 0, None, None, 0.1, 0.2, 0.6, 1.0)
+    assert j["misalignment_used"] == pytest.approx(1.1) and not j["misalignment_ok"]
     c = X.cable_drive(2, 100, 1000, 180, 0.15)
     assert c["efficiency"] == pytest.approx(math.exp(-0.15 * math.pi))
     b = X.bellows(40, 70, 120, 1.0, 70)

@@ -41,7 +41,7 @@ function Stage({ r }: { r: Result }) {
     if (!playing) return;
     let raf = 0, last = performance.now();
     const speed = rate * TAU * (end ? 1 / end : TURNS_PER_S);
-    const step = (now: number) => { const dt = Math.min(0.1, (now - last) / 1000); last = now; setTurn((v) => v + dt * speed); raf = requestAnimationFrame(step); };
+    const step = (now: number) => { const dt = Math.min(0.1, Math.max(0, now - last) / 1000); last = now; setTurn((v) => v + dt * speed); raf = requestAnimationFrame(step); };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [playing, rate, end]);
@@ -49,7 +49,7 @@ function Stage({ r }: { r: Result }) {
   const tool = toolOf(r.mode);
   const note = tool === "servo" ? t("ac.servo_scene") : tool === "shaft" ? t("ac.shaft_scene") : tool.endsWith("_screw") ? t("ac.screw_scene")
     : tool === "series_elastic" ? t("ac.spring_scene").replace("{n}", short(Math.min(0.35, Math.max((twist * Math.PI) / 180, 0.16)) / ((twist * Math.PI) / 180 || 1)))
-      : tool === "motor" || tool === "bearing" || r.mode === "coupling" ? t("ac.generic") : t("ac.slow");
+      : tool === "motor" || tool === "bearing" || r.mode === "coupling" || r.mode === "universal_joint" ? t("ac.generic") : r.mode === "cable" ? t("ac.cable_scene") : tool === "element" ? t("ac.scale_scene") : t("ac.slow");
   return (
     <>
       <div className="vx-fl-stage">
@@ -168,8 +168,8 @@ export default function ActuatorWorkspace({ onClose }: { onClose: () => void }) 
             {HEADS[mode].map(([path, label, unit, limit]) => {
               const v = pick(shown.out.data, path);
               if (v === undefined || v === null) return null;
-              const bad = v === false || (limit !== undefined && typeof v === "number" && v < limit);
-              return <div key={path} data-bad={bad || undefined}><dt>{t(label)}</dt><dd><bdi>{typeof v === "boolean" ? t(v ? "ac.ok" : "ac.bad") : unit === "%" ? `${(Number(v) * 100).toFixed(1)} %` : `${short(v)}${unit && ` ${unit}`}`}</bdi></dd></div>;
+              const bad = (v === false && unit !== "?") || (limit !== undefined && typeof v === "number" && v < limit);
+              return <div key={path} data-bad={bad || undefined}><dt>{t(label)}</dt><dd><bdi>{typeof v === "boolean" ? t(unit === "?" ? (v ? "ac.yes" : "ac.no") : v ? "ac.ok" : "ac.bad") : unit === "%" ? `${(Number(v) * 100).toFixed(1)} %` : `${short(v)}${unit && ` ${unit}`}`}</bdi></dd></div>;
             })}
           </dl>
           <p className="vx-fl-text" role="status" data-testid="ac-text" dir="ltr">{shown.out.text}</p>
