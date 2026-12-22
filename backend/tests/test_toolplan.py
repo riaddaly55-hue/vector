@@ -1128,6 +1128,14 @@ def test_an_answer_that_states_no_computed_result_is_not_verified() -> None:
     ]
     assert TP.uncovered(tp("f'(2) = {s2.result.result.numeric}", chain)) == []
     assert [c.step for c in TP.uncovered(tp("f' = {s1.result.derivative}", chain))] == ["s2"]
+    # ...except an equation's solutions, which are an answer even when a later step uses them
+    # (live, D2 acceptance run 4b: f evaluated at the critical points, the points never stated)
+    crit = [
+        step("s1", "math.solve", {"equations": ["3*x^2 - 3 = 0"]}),
+        step("s2", "math.substitute", {"values": {"x": {"$ref": "s1.r"}}}, ["s1"]),
+    ]
+    assert [c.step for c in TP.uncovered(tp("f at the points: {s2.result.exact}", crit))] == ["s1"]
+    assert TP.uncovered(tp("x = {s1.result.solutions}; f = {s2.result.exact}", crit)) == []
     # device and lookup steps are exempt (their verification / records are the result)
     home = [step("s1", "home.list", {}), step("s2", "home.command", {"device_id": THERMO})]
     assert TP.uncovered(tp("Setpoint: {s2.verification}.", home)) == []

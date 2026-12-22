@@ -1139,6 +1139,12 @@ def unstated_settings(plan: ToolPlan, answer: str | None = None) -> list[CheckRe
     return out
 
 
+# steps whose result is itself an answer even when a later step uses it: the solutions of an
+# equation (observed live, D2 acceptance runs 1 and 4b: "evaluating f at the critical points
+# gives 2 and -2" was verified without stating the critical points x = ±1)
+ALWAYS_STATED = frozenset({"math.solve"})
+
+
 def uncovered(plan: ToolPlan) -> list[CheckResult]:
     """Final compute steps whose result the answer never states, as failed checks (observed
     live: "the real roots are found with count 3" was reported verified). A final step is a
@@ -1158,7 +1164,9 @@ def uncovered(plan: ToolPlan) -> list[CheckResult]:
             used.update(r.partition(".")[0] for r in refs(s.arguments))
     out: list[CheckResult] = []
     for s in plan.steps:
-        if s.role != "compute" or s.id in used or s.tool_id in LOOKUP_TOOLS:
+        if s.role != "compute" or s.tool_id in LOOKUP_TOOLS:
+            continue
+        if s.id in used and s.tool_id not in ALWAYS_STATED:
             continue
         if s.tool_id.startswith("home."):
             continue
