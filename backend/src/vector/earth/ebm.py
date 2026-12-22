@@ -180,3 +180,213 @@ def run(
         ],
         "method": "closed-form equilibria; RK4 time integration",
     }
+
+
+# ---- two-layer model forced by historical forcing (hindcast) --------------------------------
+#
+# Held et al. (2010) J. Climate 23, 2418; Geoffroy et al. (2013) J. Climate 26, 1841:
+#   C   dT/dt   = F − λ T − γ (T − T_d)
+#   C_d dT_d/dt = γ (T − T_d)
+# T: surface (mixed layer + atmosphere) anomaly, T_d: deep-ocean anomaly; C, C_d in W yr m⁻² K⁻¹.
+# Default C, C_d, γ are the CMIP5 multi-model means of Geoffroy et al. (2013, table 3):
+# C = 7.3, C_d = 106, γ = 0.73; their mean λ = 1.13 W m⁻² K⁻¹ is the uncalibrated reference.
+
+GEOFFROY_C = 7.3
+GEOFFROY_CD = 106.0
+GEOFFROY_GAMMA = 0.73
+GEOFFROY_LAMBDA = 1.13
+F2X_AR6 = 3.93  # W/m², ERF of doubled CO2, IPCC AR6 WG1 ch. 7 (Forster et al. 2021)
+ECS_AR6_VERY_LIKELY = (2.0, 5.0)
+LAMBDA_BOUNDS = (0.3, 4.0)
+SUBSTEPS = 12
+
+
+def two_layer(
+    forcing: list[float],
+    *,
+    lam: float,
+    c: float = GEOFFROY_C,
+    cd: float = GEOFFROY_CD,
+    gamma: float = GEOFFROY_GAMMA,
+    substeps: int = SUBSTEPS,
+) -> tuple[list[float], list[float]]:
+    """Annual means and end-of-year values of T for annual forcing held constant within each
+    year (RK4, ``substeps`` per year), starting from rest (T = T_d = 0)."""
+    t, td = 0.0, 0.0
+    h = 1.0 / substeps
+    means: list[float] = []
+    ends: list[float] = []
+
+    def rhs(f: float, a: float, b: float) -> tuple[float, float]:
+        return (f - lam * a - gamma * (a - b)) / c, gamma * (a - b) / cd
+
+    for f in forcing:
+        acc = 0.0
+        for _ in range(substeps):
+            k1 = rhs(f, t, td)
+            k2 = rhs(f, t + 0.5 * h * k1[0], td + 0.5 * h * k1[1])
+            k3 = rhs(f, t + 0.5 * h * k2[0], td + 0.5 * h * k2[1])
+            k4 = rhs(f, t + h * k3[0], td + h * k3[1])
+            t_new = t + h * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]) / 6.0
+            td += h * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]) / 6.0
+            acc += 0.5 * (t + t_new) * h  # trapezoidal annual mean
+            t = t_new
+        means.append(acc)
+        ends.append(t)
+    return means, ends
+
+
+def two_layer_step_response(
+    f: float,
+    years: float,
+    *,
+    lam: float,
+    c: float = GEOFFROY_C,
+    cd: float = GEOFFROY_CD,
+    gamma: float = GEOFFROY_GAMMA,
+) -> dict[str, float]:
+    """Closed-form response to a step forcing (Geoffroy et al. 2013, part I, eqs. 9-12)."""
+    b = (lam + gamma) / c + gamma / cd
+    bs = (lam + gamma) / c - gamma / cd
+    delta = b * b - 4.0 * lam * gamma / (c * cd)
+    root = math.sqrt(delta)
+    tau_f = c * cd / (2.0 * lam * gamma) * (b - root)
+    tau_s = c * cd / (2.0 * lam * gamma) * (b + root)
+    phi_f = c / (2.0 * gamma) * (bs - root)
+    phi_s = c / (2.0 * gamma) * (bs + root)
+    a_f = phi_s * tau_f * lam / (c * (phi_s - phi_f))
+    a_s = -phi_f * tau_s * lam / (c * (phi_s - phi_f))
+    temp = f / lam * (1.0 - a_f * math.exp(-years / tau_f) - a_s * math.exp(-years / tau_s))
+    return {"T": temp, "tau_f": tau_f, "tau_s": tau_s, "a_f": a_f, "a_s": a_s}
+
+
+def _rmse(a: list[float], b: list[float]) -> float:
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b, strict=True)) / len(a))
+
+
+def _golden(fn: Any, lo: float, hi: float, tol: float = 1e-5) -> float:
+    g = (math.sqrt(5.0) - 1.0) / 2.0
+    a, b = lo, hi
+    x1, x2 = b - g * (b - a), a + g * (b - a)
+    f1, f2 = fn(x1), fn(x2)
+    while b - a > tol:
+        if f1 <= f2:
+            b, x2, f2 = x2, x1, f1
+            x1 = b - g * (b - a)
+            f1 = fn(x1)
+        else:
+            a, x1, f1 = x1, x2, f2
+            x2 = a + g * (b - a)
+            f2 = fn(x2)
+    return 0.5 * (a + b)
+
+
+def hindcast_forced(
+    forcing: dict[int, float],
+    observed: dict[int, float],
+    *,
+    fit_years: tuple[int, int],
+    test_years: tuple[int, int],
+    baseline: tuple[int, int] = (1850, 1900),
+) -> dict[str, Any]:
+    """Fit λ of the two-layer model on ``fit_years`` and test it on ``test_years``.
+
+    Both the model and the observations are expressed as anomalies against ``baseline``. The
+    model starts from rest in the first forcing year. Only λ is fitted (golden-section search on
+    the fit-period RMSE); C, C_d and γ stay at the CMIP5 means of Geoffroy et al. (2013).
+    """
+    f0, f1 = fit_years
+    t0, t1 = test_years
+    b0, b1 = baseline
+    if not f0 < f1 < t0 <= t1:
+        raise ValueError("need fit_start < fit_end < test_start <= test_end")
+    years = sorted(forcing)
+    y_first, y_last = years[0], years[-1]
+    if b0 < y_first or t1 > y_last or f0 < y_first:
+        raise ValueError(f"the forcing covers {y_first}-{y_last} only")
+    need = set(range(b0, b1 + 1)) | set(range(f0, f1 + 1)) | set(range(t0, t1 + 1))
+    missing = sorted(y for y in need if y not in observed)
+    if missing:
+        raise ValueError(f"no complete observed year for {missing[:10]}")
+    series = [forcing[y] for y in range(y_first, y_last + 1)]
+
+    def model(lam: float) -> dict[int, float]:
+        means, _ = two_layer(series, lam=lam)
+        by_year = dict(zip(range(y_first, y_last + 1), means, strict=True))
+        off = sum(by_year[y] for y in range(b0, b1 + 1)) / (b1 - b0 + 1)
+        return {y: v - off for y, v in by_year.items()}
+
+    obs_off = sum(observed[y] for y in range(b0, b1 + 1)) / (b1 - b0 + 1)
+    obs = {y: v - obs_off for y, v in observed.items()}
+    fit_y = list(range(f0, f1 + 1))
+    test_y = list(range(t0, t1 + 1))
+
+    def fit_rmse(lam: float) -> float:
+        m = model(lam)
+        return _rmse([m[y] for y in fit_y], [obs[y] for y in fit_y])
+
+    lam = _golden(fit_rmse, *LAMBDA_BOUNDS)
+    at_bound = min(lam - LAMBDA_BOUNDS[0], LAMBDA_BOUNDS[1] - lam) < 1e-3
+    best = model(lam)
+    ref = model(GEOFFROY_LAMBDA)
+
+    def score(m: dict[int, float]) -> dict[str, float]:
+        pred = [m[y] for y in test_y]
+        o = [obs[y] for y in test_y]
+        return {
+            "rmse": round(_rmse(pred, o), 4),
+            "bias": round(sum(p - q for p, q in zip(pred, o, strict=True)) / len(o), 4),
+        }
+
+    # competitors on the same test years: the fit-period climatology and its linear trend
+    clim = sum(obs[y] for y in fit_y) / len(fit_y)
+    n = len(fit_y)
+    xm = sum(fit_y) / n
+    slope = sum((x - xm) * (obs[x] - clim) for x in fit_y) / sum((x - xm) ** 2 for x in fit_y)
+    o_test = [obs[y] for y in test_y]
+    rmse_clim = _rmse([clim] * len(test_y), o_test)
+    rmse_lin = _rmse([clim + slope * (y - xm) for y in test_y], o_test)
+    s_best = score(best)
+    s_ref = score(ref)
+    ecs = F2X_AR6 / lam
+    out_years = list(range(b0, t1 + 1))
+    return {
+        "lambda_w_m2_k": round(lam, 4),
+        "lambda_at_search_bound": at_bound,
+        "implied_ecs_k": round(ecs, 3),
+        "parameters": {
+            "C_w_yr_m2_k": GEOFFROY_C,
+            "C_deep_w_yr_m2_k": GEOFFROY_CD,
+            "gamma_w_m2_k": GEOFFROY_GAMMA,
+            "fitted": "lambda only",
+            "lambda_search": list(LAMBDA_BOUNDS),
+            "start": f"from rest in {y_first} (first forcing year)",
+        },
+        "fit": {
+            "years": [f0, f1],
+            "n_years": len(fit_y),
+            "rmse": round(fit_rmse(lam), 4),
+        },
+        "hindcast": {
+            "years": [t0, t1],
+            "n_years": len(test_y),
+            **s_best,
+            "rmse_climatology": round(rmse_clim, 4),
+            "rmse_linear_trend": round(rmse_lin, 4),
+            "skill_vs_climatology": round(1.0 - (s_best["rmse"] / rmse_clim) ** 2, 4)
+            if rmse_clim > 0
+            else None,
+            "skill_vs_linear_trend": round(1.0 - (s_best["rmse"] / rmse_lin) ** 2, 4)
+            if rmse_lin > 0
+            else None,
+        },
+        "uncalibrated_cmip5_mean": {"lambda_w_m2_k": GEOFFROY_LAMBDA, **s_ref},
+        "series": {
+            "years": out_years,
+            "observed": [round(obs[y], 4) if y in obs else None for y in out_years],
+            "model": [round(best[y], 4) for y in out_years],
+            "model_cmip5_mean_lambda": [round(ref[y], 4) for y in out_years],
+            "forcing_total": [round(forcing[y], 4) for y in out_years],
+        },
+        "baseline": [b0, b1],
+    }

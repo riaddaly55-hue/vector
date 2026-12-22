@@ -152,3 +152,60 @@ export function quakesAt(events: Quake[], t: number, windowMs?: number): Quake[]
 export function quakeSize(magnitude: number): number {
   return Math.max(0.004, 0.006 * Math.pow(10, 0.25 * (magnitude - 4.5)));
 }
+
+/** A regular latitude/longitude field (e.g. an ERA5 monthly anomaly frame from `earth.reanalysis_anomaly`). */
+export interface Field {
+  width: number;
+  height: number;
+  /** centre longitude of column 0 and centre latitude of row 0 (northernmost), degrees */
+  lon0: number;
+  lat0: number;
+  /** cell size in degrees (equal in latitude and longitude) */
+  step: number;
+  values: ArrayLike<number>;
+}
+
+/** Bilinear sample between cell centres; longitude wraps, latitude clamps at the outermost rows. */
+export function sampleField(f: Field, lat: number, lon: number): number {
+  const fx = (((lon - f.lon0) / f.step) % f.width + f.width) % f.width;
+  const fy = Math.min(Math.max((f.lat0 - lat) / f.step, 0), f.height - 1);
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const x1 = (x0 + 1) % f.width;
+  const y1 = Math.min(y0 + 1, f.height - 1);
+  const at = (x: number, y: number) => Number(f.values[y * f.width + x]);
+  const top = at(x0, y0) * (1 - tx) + at(x1, y0) * tx;
+  const bottom = at(x0, y1) * (1 - tx) + at(x1, y1) * tx;
+  return top * (1 - ty) + bottom * ty;
+}
+
+/**
+ * Diverging anomaly ramp (kelvin → sRGB) in the golden-on-black identity: below normal fades to pale ash,
+ * above normal burns through amber to orange-gold, and zero is a dark neutral so both extremes stand out.
+ */
+export const ANOMALY_RAMP: [number, RGB][] = [
+  [-6, hex(0xe8dfd2)],
+  [-3, hex(0xa89c8c)],
+  [-1, hex(0x5c5248)],
+  [0, hex(0x241f1a)],
+  [1, hex(0x6b3a10)],
+  [3, hex(0xd2711c)],
+  [6, hex(0xffc46a)],
+];
+
+export function anomalyColor(k: number): RGB {
+  if (!Number.isFinite(k)) return NO_DATA;
+  const r = ANOMALY_RAMP;
+  if (k <= r[0]![0]) return r[0]![1];
+  for (let i = 1; i < r.length; i++) {
+    const [k1, c1] = r[i]!;
+    if (k <= k1) {
+      const [k0, c0] = r[i - 1]!;
+      const t = (k - k0) / (k1 - k0);
+      return [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t];
+    }
+  }
+  return r[r.length - 1]![1];
+}

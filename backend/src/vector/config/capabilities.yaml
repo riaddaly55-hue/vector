@@ -282,6 +282,17 @@ capabilities:
   name: Earth digital twin (federated, T1-T5)
   phase: 10
   maturity: M1
+  notes: Standing track (docs/earth-twin.md). Implemented and tested in CI - 13 Guardian-gated
+    earth.* tools (R0 models, R2 read-only open data on exact hosts) with provenance on every
+    result; globe with terrain, earthquakes, GHCN stations and ERA5 monthly anomaly frames on a
+    scrubber; zero-dimensional and two-layer energy-balance models; HadCRUT5/GISTEMP global
+    series and a forced two-layer hindcast (IGCC 2024 forcing, test years unseen by the fit);
+    GHCN station trend hindcast; Gutenberg-Richter b-value (Mc by maximum curvature or b-value
+    stability) and Omori-Utsu aftershock fit on the SCEDC catalogue. Verified live from the
+    development network for terrain, GHCN, global temperature, forcing, ERA5 (WeatherBench 2)
+    and SCEDC; USGS and Open-Meteo parsers tested on fixtures only (hosts refused here).
+    Deferred - regional b-value maps, hydrology, ocean and air-quality layers. Not measured on
+    the reference device.
 - id: engineering.intelligence
   name: Engineering intelligence & invention pipelines
   phase: 11

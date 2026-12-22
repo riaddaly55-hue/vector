@@ -157,6 +157,99 @@ export interface EnergyData {
   assumptions: string[];
 }
 
+export interface GlobalTempData {
+  dataset: string;
+  dataset_name: string;
+  baseline: [number, number];
+  annual: { years: number[]; anomaly: number[] };
+  monthly: { time: string[]; anomaly: number[] };
+  incomplete_years: { year: number; months: number }[];
+  latest_month: string;
+  checks: Check[];
+}
+
+export interface HindcastData {
+  dataset: string;
+  observed_label: string;
+  forcing_label: string;
+  lambda_w_m2_k: number;
+  implied_ecs_k: number;
+  fit: { years: [number, number]; n_years: number; rmse: number };
+  hindcast: {
+    years: [number, number];
+    n_years: number;
+    rmse: number;
+    bias: number;
+    rmse_climatology: number;
+    rmse_linear_trend: number;
+    skill_vs_climatology: number | null;
+    skill_vs_linear_trend: number | null;
+  };
+  uncalibrated_cmip5_mean: { lambda_w_m2_k: number; rmse: number; bias: number };
+  series: { years: number[]; observed: (number | null)[]; model: number[]; model_cmip5_mean_lambda: number[]; forcing_total: number[] };
+  baseline: [number, number];
+  checks: Check[];
+  assumptions: string[];
+}
+
+export interface Era5Frame {
+  month: string;
+  steps: number;
+  global_mean_k: number;
+  global_anomaly_k: number;
+  hadcrut5_anomaly_k?: number | null;
+  anomaly_k: number[];
+  mean_k: number[];
+  anomaly_range_k: [number, number];
+}
+
+export interface Era5Data {
+  year: number;
+  months: number[];
+  grid: { width: number; height: number; lon0: number; lat0: number; step_deg: number; layout: string };
+  climatology: string;
+  frames: Era5Frame[];
+  checks: Check[];
+  method: string;
+}
+
+export interface OmoriFit {
+  K: number;
+  c_days: number;
+  p: number;
+  sigma: { K: number | null; c: number | null; p: number | null };
+  n: number;
+  window_days: [number, number];
+  ks_distance: number;
+  ks_critical_5pct: number;
+  min_magnitude: number;
+  min_magnitude_rule: string;
+  warnings: string[];
+  method: string;
+}
+
+export interface RegionalData {
+  year: number;
+  count: number;
+  returned: number;
+  max_magnitude: number;
+  skipped: Record<string, number>;
+  magnitude_types: Record<string, number>;
+  gutenberg_richter: GutenbergData;
+  aftershocks?: {
+    mainshock: { id: string; time: string; magnitude: number; magnitude_type: string; latitude: number; longitude: number };
+    radius_km: number;
+    count: number;
+    error?: string;
+    aftershock_b?: { b: number; b_sigma: number; completeness_magnitude: number; n_used: number };
+    omori?: OmoriFit;
+    observed_rate?: { t_days: number; rate_per_day: number; count: number }[];
+    fitted_rate?: { t_days: number; rate_per_day: number }[];
+  };
+  events: Quake[];
+  checks: Check[];
+}
+
 export const earthApi = {
   layers: () => api.get<LayersResponse>("/earth/layers"),
   terrain: (zoom = 2, width = 360) => api.post<ToolAnswer<TerrainData>>("/earth/terrain", { zoom, width }),
@@ -178,4 +271,15 @@ export const earthApi = {
     api.post<ToolAnswer<GutenbergData>>("/earth/gutenberg-richter", { synthetic: { b, n, mc, seed } }),
   energy: (args: { co2_ratio?: number; forcing_w_m2?: number; years?: number }) =>
     api.post<ToolAnswer<EnergyData>>("/earth/energy-balance", args),
+  globalTemperature: (dataset = "hadcrut5") => api.post<ToolAnswer<GlobalTempData>>("/earth/global-temperature", { dataset }),
+  hindcast: (fit_end_year = 1990) =>
+    api.post<ToolAnswer<HindcastData>>("/earth/climate-hindcast", {
+      fit_start_year: 1850,
+      fit_end_year,
+      test_start_year: fit_end_year + 1,
+      test_end_year: 2024,
+    }),
+  era5: (year: number) => api.post<ToolAnswer<Era5Data>>("/earth/era5-anomaly", { year }),
+  regional: (year: number, aftershocks: boolean) =>
+    api.post<ToolAnswer<RegionalData>>("/earth/regional-catalogue", { year, aftershocks }),
 };

@@ -20,8 +20,12 @@ from vector.tools import ToolError
 from vector.tools.earth import (
     ElevationArgs,
     EnergyArgs,
+    Era5Args,
+    GlobalTempArgs,
     GutenbergArgs,
+    HindcastArgs,
     QuakeArgs,
+    RegionalArgs,
     StationArgs,
     TerrainArgs,
     TrendArgs,
@@ -106,5 +110,21 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/energy-balance")
     async def energy(c: Ctx, b: EnergyArgs) -> dict[str, Any]:
         return await run(c, "earth.energy_balance", dump(b))
+
+    @router.post("/global-temperature")
+    async def global_temperature(c: Ctx, b: GlobalTempArgs) -> dict[str, Any]:
+        return await run(c, "earth.global_temperature", dump(b))
+
+    @router.post("/climate-hindcast")
+    async def climate_hindcast(c: Ctx, b: HindcastArgs) -> dict[str, Any]:
+        return await run(c, "earth.climate_hindcast", dump(b))
+
+    @router.post("/era5-anomaly")
+    async def era5_anomaly(c: Ctx, b: Era5Args) -> dict[str, Any]:
+        return await run(c, "earth.reanalysis_anomaly", dump(b))
+
+    @router.post("/regional-catalogue")
+    async def regional_catalogue(c: Ctx, b: RegionalArgs) -> dict[str, Any]:
+        return await run(c, "earth.regional_catalogue", dump(b))
 
     return router
