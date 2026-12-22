@@ -458,6 +458,10 @@ def test_feasibility_questions_run_the_principle_models(text: str, concept: str 
         "is it possible to integrate x^2?",
         "Assess the feasibility of a drone, then simulate it",
         "are we feasible",
+        "is a marathon in three hours feasible?",
+        "is a two-state solution feasible",
+        "Is a merger with our competitor feasible?",
+        "جدوى فتح مطعم في عمان",
     ],
 )
 def test_vague_or_multi_step_feasibility_stays_with_the_core(text: str) -> None:
@@ -531,8 +535,41 @@ def test_one_step_flight_requests_run_without_a_model(text: str, tool: str, args
         "How does a quadrotor fly?",
         "Simulate a drone with 5 rotors",
         "Simulate a quadrotor with motor 6 failing at 5 s",
+        "is it legal to fly a quadcopter over people?",
+        "Can I fly with my drone on Emirates?",
+        "write a story about a boy who learns to fly a drone",
+        "write a python script to simulate a quadrotor",
+        "summarize this paper: drones fly over the fields and simulate birds",
+        "do not simulate a quadrotor",
+        "Don't simulate a quadrotor",
+        "fly my drone to the garden",
+        "turn on the drone and fly it",
+        "design a landing page for a drone with a 5 kg payload",
+        "design a drone frame in CAD for a 2 kg payload",
+        "simulate a quadrotor in strong wind",
+        "simulate a quadrotor with a gust",
+        "simulate a quadrotor with a payload",
     ],
 )
 def test_flight_requests_it_cannot_fully_read_go_to_the_planner(text: str) -> None:
     intent = E.read_intent(text)
     assert intent is None or not intent.tool_id.startswith("flight.")
+
+
+def test_recognisers_stay_fast_on_hostile_text() -> None:
+    """Audit of 2026-12-22: 1000 spaces or 16000 digits stalled the event loop for over 15 s."""
+    import time
+
+    for text in (
+        "is" + " " * 5000 + "x",
+        "is" + " " * 590 + "x",
+        "is " + "a " * 290 + "x",
+        "simulate quadrotor " + "1" * 16000,
+        "simulate quadrotor " + "1" * 570,
+        "size a drone " + "1 " * 290,
+        "feasibility of " + " a" * 280,
+        "is" + " " * 100_000 + "1" * 100_000,
+    ):
+        t0 = time.process_time()
+        E.read_intent(text)
+        assert time.process_time() - t0 < 0.5, text[:30]

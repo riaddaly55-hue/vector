@@ -81,14 +81,14 @@ class HoverArgs(Args):
     figure_of_merit: Num = Field(default=0.65, gt=0.1, le=1)
     drive_efficiency: Num = Field(default=0.8, gt=0.1, le=1)
     duct_sigma: Num | None = Field(default=None, ge=0.5, le=2)
-    battery_wh: Num | None = Field(default=None, gt=0, le=1e6)
+    battery_wh: Num | None = Field(default=None, ge=0.01, le=1e6)
 
 
 class TurbojetArgs(Args):
     pressure_ratio: Num = Field(default=4, gt=1, le=60)
     turbine_inlet_k: Num = Field(default=1100, gt=400, le=2300)
     flight_mach: Num = Field(default=0, ge=0, le=2.5)
-    thrust_n: Num | None = Field(default=None, gt=0, le=1e6)
+    thrust_n: Num | None = Field(default=None, ge=0.01, le=1e6)
     eta_compressor: Num = Field(default=0.85, gt=0.4, le=1)
     eta_turbine: Num = Field(default=0.9, gt=0.4, le=1)
 
@@ -100,7 +100,7 @@ class BraytonArgs(Args):
     eta_compressor: Num = Field(default=0.85, gt=0.4, le=1)
     eta_turbine: Num = Field(default=0.9, gt=0.4, le=1)
     regenerator: Num = Field(default=0, ge=0, le=1)
-    power_w: Num | None = Field(default=None, gt=0, le=1e9)
+    power_w: Num | None = Field(default=None, ge=0.01, le=1e9)
 
 
 Layout = Literal["alternating", "ppnnpn"]
@@ -109,11 +109,11 @@ Layout = Literal["alternating", "ppnnpn"]
 class DesignArgs(Args):
     """Conceptual design inputs; every assumption can be replaced by a measured value."""
 
-    payload_kg: Num = Field(gt=0, le=2000)
+    payload_kg: Num = Field(ge=0.01, le=2000)
     rotors: Literal[4, 6, 8, 10, 12, 16] = 8
     layout: Layout = "alternating"
     rotor_diameter_m: Num = Field(default=1.6, ge=0.05, le=10)
-    endurance_min: Num = Field(default=10, gt=0, le=240)
+    endurance_min: Num = Field(default=10, ge=0.1, le=240)
     thrust_to_weight: Num = Field(default=2.0, ge=1.2, le=6)
     battery_wh_kg: Num = Field(default=180, ge=50, le=1000)
     figure_of_merit: Num = Field(default=0.65, ge=0.2, le=0.9)
@@ -484,6 +484,10 @@ async def _simulate(a: SimulateArgs, _ctx: ToolContext) -> FlightOut:
     length = a.duration_s or min(120.0, lasts + 8 * pace)
     if a.fail_time_s is not None and a.fail_time_s >= length:
         raise ToolError("invalid_params", "the motor failure is later than the end of the run")
+    if any(a.gust_ms) and a.gust_time_s >= length:
+        raise ToolError("invalid_params", "the gust is later than the end of the run")
+    if a.waypoints and way[-1][0] >= length:
+        raise ToolError("invalid_params", "the last waypoint is later than the end of the run")
     sc = Scenario(
         duration_s=length,
         waypoints=way,
@@ -507,8 +511,14 @@ async def _simulate(a: SimulateArgs, _ctx: ToolContext) -> FlightOut:
         fate = f"stayed in control, final position error {m['final_error_m']:.2f} m"
     elif m["crashed_at_s"] is not None:
         fate = f"lost control and hit the ground at {m['crashed_at_s']:.1f} s"
+    elif m["lost_control_at_s"] is not None:
+        fate = f"lost control at {m['lost_control_at_s']:.1f} s"
+    elif not m["hover_possible"]:
+        fate = "not in control: it can no longer hold its weight, and the run ends before the fall"
     else:
-        fate = f"lost control at {m['lost_control_at_s'] or r['log']['t'][-1]:.1f} s"
+        fate = "control not shown: the run ends while it is falling or strongly tilted"
+    if m["battery_empty_at_s"] is not None:
+        fate = f"battery empty at {m['battery_empty_at_s']:.1f} s, {fate}"
     event = f", motor {a.fail_motor + 1} failed at {a.fail_time_s:g} s" if m["motor_failed"] else ""
     text = (
         f"{v.rotors}-rotor, {v.mass_kg:.3g} kg, {a.controller.upper()}{event}: {fate}. Maximum "
@@ -683,6 +693,7 @@ def flight_tools() -> list[Tool]:
             "or ducted fans from momentum theory.",
             HoverArgs,
             _hover,
+            version="0.2.0",
         ),
         _tool(
             "flight.turbojet",
@@ -691,6 +702,7 @@ def flight_tools() -> list[Tool]:
             "the ideal Brayton efficiency.",
             TurbojetArgs,
             _turbojet,
+            version="0.2.0",
         ),
         _tool(
             "flight.brayton",
@@ -699,6 +711,7 @@ def flight_tools() -> list[Tool]:
             "and air flow, with compressor and turbine efficiencies and a regenerator.",
             BraytonArgs,
             _brayton,
+            version="0.2.0",
         ),
         _tool(
             "flight.design",
@@ -709,6 +722,7 @@ def flight_tools() -> list[Tool]:
             DesignArgs,
             _design,
             timeout_s=60.0,
+            version="0.2.0",
         ),
         _tool(
             "flight.vtol",
@@ -728,6 +742,6 @@ def flight_tools() -> list[Tool]:
             SimulateArgs,
             _simulate,
             timeout_s=120.0,
-            version="0.3.0",
+            version="0.4.0",
         ),
     ]

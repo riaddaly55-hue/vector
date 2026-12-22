@@ -500,3 +500,18 @@ def test_disturbance_window_ends_at_the_next_manoeuvre() -> None:
     m = simulate(Vehicle(rotors=6, inertia=(0.04, 0.04, 0.07)), sc)["summary"]
     assert m["motor_failure_response"]["window_s"] < 4.01
     assert m["motor_failure_response"]["peak_deviation_m"] < 0.5
+
+
+def test_an_empty_battery_ends_the_flight() -> None:
+    d = Design(payload_kg=5, endurance_min=0.05)
+    r = simulate(vehicle_from(d, close_mass(d)), Scenario(duration_s=20, waypoints=HOLD))
+    s = r["summary"]
+    assert s["battery_empty_at_s"] is not None and not s["in_control"]
+    assert r["log"]["soc"][-1] > -0.05
+
+
+@pytest.mark.parametrize("duration", [4.0, 5.0, 6.0, 7.0])
+def test_a_run_cut_off_before_the_fall_is_not_in_control(duration: float) -> None:
+    sc = Scenario(duration_s=duration, waypoints=HOLD, controller="lqr", fail_time=2)
+    s = simulate(Vehicle(), sc)["summary"]
+    assert not s["hover_possible"] and not s["in_control"]

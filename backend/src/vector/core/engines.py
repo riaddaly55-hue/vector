@@ -17,6 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from vector.feasibility.routing import law_screen, route
+
 
 @dataclass(frozen=True)
 class EngineIntent:
@@ -1010,8 +1012,19 @@ _NO_CONCEPT = re.compile(
 )
 
 
+def _one_line(text: str) -> str | None:
+    """Whitespace collapsed, or None for a long message: the patterns below are for one short
+    request, and a bounded input bounds their backtracking (security audit, 2026-12-22)."""
+    return " ".join(text.split()) if len(text) <= 600 else None
+
+
 def _feasibility(text: str) -> EngineIntent | None:
-    t = text.strip().rstrip(".?!؟").strip()
+    """Only concepts a principle model or the physics screen knows: "is a merger feasible?" and
+    unknown devices stay with the Core."""
+    line = _one_line(text)
+    if line is None:
+        return None
+    t = line.rstrip(".?!؟").strip()
     for pattern in _FEASIBLE:
         m = pattern.match(t)
         if not m:
@@ -1020,6 +1033,8 @@ def _feasibility(text: str) -> EngineIntent | None:
         if _NO_CONCEPT.match(concept) or _SEQUENCE_WORD.search(concept):
             return None
         if not 2 <= len(concept) <= 400:
+            return None
+        if route(concept)[0] is None and law_screen(concept) is None:
             return None
         return EngineIntent(
             "feasibility.analyze",
@@ -1035,7 +1050,7 @@ def _feasibility(text: str) -> EngineIntent | None:
 
 # One-step flight requests with every number accounted for; anything else (a second step, an
 # unknown quantity) goes to the planner. Values the text does not give keep the tool's defaults.
-_N = r"(\d+(?:\.\d+)?)"
+_N = r"(?<![\d.])(\d{1,7}(?:\.\d{1,6})?)"
 _ROTOR_WORDS = {"quad": 4, "hex": 6, "octo": 8, "رباعية": 4, "سداسية": 6, "ثمانية": 8}
 _MULTIROTOR = re.compile(
     r"\b(?:multi-?rotors?|multi-?copters?|drones?|quad-?(?:rotor|copter)s?|hexa?-?(?:rotor|copter)s?|"
@@ -1043,8 +1058,21 @@ _MULTIROTOR = re.compile(
     re.I,
 )
 _VTOL = re.compile(r"\bvtol\b|\blift[- ]plus[- ]cruise\b|\bquad-?planes?\b", re.I)
-_FLY_VERB = re.compile(r"\b(?:simulat\w*|fly)\b|حاك|محاكاة", re.I)
+_FLY_VERB = re.compile(r"\bsimulate\b|حاك|محاكاة", re.I)
 _SIZE_VERB = re.compile(r"\b(?:size|design|dimension)\b|صمم|صمّم|تصميم", re.I)
+
+
+# Every word left after the numbers must be one of these, so a question, a negation, a story, a
+# drawing of a part or a device command is never read as a simulation request.
+_FLIGHT_WORDS = frozenset(
+    """a an the of with and for to at after in on using please me can you could
+    size design dimension simulate calculate compute simulation flight flying mission
+    payload mass rotors rotor propellers diameter each hover hovering endurance minutes minute time
+    electric carry carries carrying lift lifts lifting that motor failing fails failure failed out
+    pid lqr controller control cruise cruising vertical gust distance vtol quadplane plus
+    احسب صمم صمّم تصميم حاك محاكاة لحمولة حمولة بحمولة مع في من لمدة مدة و ذات بقطر قطر
+    تحويم المحرك محرك تعطل عطل يتوقف عند بعد كهربائية طائرة لطائرة مسيرة مسيّرة""".split()  # noqa: SIM905
+)
 
 
 def _take(text: str, pattern: str, lo: float, hi: float) -> tuple[str, float | None, bool]:
@@ -1059,7 +1087,10 @@ def _take(text: str, pattern: str, lo: float, hi: float) -> tuple[str, float | N
 def _flight(text: str) -> EngineIntent | None:
     """ "size a drone for a 100 kg payload with 8 rotors" → flight.design; "simulate a quadrotor
     with motor 1 failing at 10 s" → flight.simulate; "simulate a 12 kg VTOL" → flight.vtol."""
-    t = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    line = _one_line(text)
+    if line is None:
+        return None
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
     if _SEQUENCE_WORD.search(t) or _FEA_EXPLAIN.search(t) or _MB_EXPLAIN.search(t):
         return None
     craft = _MULTIROTOR.search(t)
@@ -1107,6 +1138,10 @@ def _flight(text: str) -> EngineIntent | None:
             args[key] = v
     if re.search(r"\d", t) or (tool == "flight.design" and "payload_kg" not in args):
         return None
+    if tool == "flight.simulate" and re.search(r"\b(?:gust|payload|distance)\b|حمولة", t, re.I):
+        return None  # asked for, but not readable here: never answered without it
+    if set(re.findall(r"[^\W\d_]+", _MULTIROTOR.sub(" ", t).lower())) - _FLIGHT_WORDS:
+        return None
     if craft and "rotors" not in args:
         named = next(
             (n for w, n in _ROTOR_WORDS.items() if craft.group(0).lower().startswith(w)), 0
@@ -1126,10 +1161,6 @@ def _flight(text: str) -> EngineIntent | None:
                 return None
         elif failing or motor is not None or "fail_time_s" in args:
             return None  # a failure without its time, or a time for something else
-        if re.search(
-            r"\b(?:wind|gusts?|waypoints?|turbulen\w*|payload)\b|رياح|هبّ?ة|حمولة", t, re.I
-        ):
-            return None
     return EngineIntent(
         tool, args, "flight models", {"en": f"{name_en} (model, not a flight test)", "ar": name_ar}
     )

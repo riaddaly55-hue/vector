@@ -8,7 +8,7 @@ import { sampleAt, type FlightLog, type FlightVehicle } from "./playback";
 
 export interface SimData {
   vehicle: FlightVehicle; log: FlightLog;
-  summary: { crashed_at_s: number | null; assumptions: string[]; in_control?: boolean; lost_control_at_s?: number | null; completed?: boolean; last_phase?: string };
+  summary: { crashed_at_s: number | null; assumptions: string[]; in_control?: boolean; lost_control_at_s?: number | null; battery_empty_at_s?: number | null; completed?: boolean; last_phase?: string };
 }
 export interface Events { fail: { motor: number; at: number } | null; gustAt: number | null }
 const RATES = [0.25, 0.5, 1, 2, 4];
@@ -18,10 +18,12 @@ const PHASES = ["climb", "transition", "cruise", "braking", "landing"];
 
 /** What the run proved, never more: "in control" needs the simulator's positive evidence. */
 export function outcome(s: SimData["summary"]): { key: MessageKey; at: number | null; bad: boolean } {
+  if (typeof s.battery_empty_at_s === "number") return { key: "fl.empty_battery", at: s.battery_empty_at_s, bad: true };
   if (s.crashed_at_s !== null) return { key: "fl.crashed", at: s.crashed_at_s, bad: true };
   if (s.completed !== undefined) return s.completed ? { key: "fl.completed", at: null, bad: false } : { key: "fl.unfinished", at: null, bad: true };
   if (s.in_control) return { key: "fl.controlled", at: null, bad: false };
-  return { key: "fl.lost", at: s.lost_control_at_s ?? null, bad: true };
+  if (typeof s.lost_control_at_s === "number") return { key: "fl.lost", at: s.lost_control_at_s, bad: true };
+  return { key: "fl.unproven", at: null, bad: true };
 }
 
 export function Playback({ d, events }: { d: SimData; events: Events }) {

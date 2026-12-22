@@ -44,7 +44,8 @@ describe("flight playback", () => {
     const base = { crashed_at_s: null, assumptions: [] };
     expect(outcome({ ...base, in_control: true })).toEqual({ key: "fl.controlled", at: null, bad: false });
     expect(outcome({ ...base, in_control: false, lost_control_at_s: 5 })).toEqual({ key: "fl.lost", at: 5, bad: true });
-    expect(outcome({ ...base }).bad).toBe(true);
+    expect(outcome({ ...base })).toEqual({ key: "fl.unproven", at: null, bad: true });
+    expect(outcome({ ...base, crashed_at_s: 9, battery_empty_at_s: 4 }).key).toBe("fl.empty_battery");
     expect(outcome({ ...base, crashed_at_s: 12, in_control: true }).key).toBe("fl.crashed");
     expect(outcome({ ...base, completed: false }).key).toBe("fl.unfinished");
   });

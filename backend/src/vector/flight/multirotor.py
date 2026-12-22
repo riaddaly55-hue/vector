@@ -275,6 +275,7 @@ def simulate(
     integ = np.zeros(3)
     alive = np.ones(n, dtype=bool)
     heading_ok = tilt_ok = True
+    empty_at: float | None = None
     names = (
         "t pos vel euler euler_cmd target ref est est_euler thrust omega voltage current soc "
         "power wind"
@@ -394,6 +395,10 @@ def simulate(
             f_cmd = f_opt
         else:
             f_opt = None
+        if empty_at is None and soc <= 0:
+            empty_at = t
+        if empty_at is not None:
+            f_cmd = np.zeros(v.rotors)  # no energy left: the rotors run down and it falls
         # ---- dynamics (semi-implicit Euler; motor lag exact)
         om_cmd = np.sqrt(np.clip(f_cmd, 0, f_max) / v.k_t)
         omega = om_cmd + (omega - om_cmd) * decay
@@ -475,9 +480,19 @@ def simulate(
         lost_at = crashed_at
     out = _summary(v, sc, log, att_err, crashed_at, energy_j, saturated)
     out["lost_control_at_s"] = lost_at
-    # positive evidence only: the whole flight was simulated, finite, without tumbling or impact
+    out["battery_empty_at_s"] = empty_at
+    out["hover_possible"] = bool(tilt_ok and empty_at is None)
+    # positive evidence only: the whole flight was simulated, finite, without tumbling or impact,
+    # the remaining rotors can hold the weight, and the run did not end in the middle of a fall
     ran = log["t"][-1] >= sc.duration_s - 2 / sc.log_hz
-    out["in_control"] = bool(lost_at is None and ran and math.isfinite(out["final_error_m"]))
+    upright = max(abs(x) for x in log["euler"][-1][:2]) < 45 and log["vel"][-1][2] > -5
+    out["in_control"] = bool(
+        lost_at is None
+        and ran
+        and upright
+        and out["hover_possible"]
+        and math.isfinite(out["final_error_m"])
+    )
     return {"log": log, "summary": out}
 
 
