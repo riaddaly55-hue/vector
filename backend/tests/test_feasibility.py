@@ -158,3 +158,42 @@ def test_tool_is_r0_and_runs_through_guardian(tmp_path: Path) -> None:
         assert bad.status != "completed"
     finally:
         db.close()
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("efficiency", 0.0),
+        ("efficiency", 2.0),
+        ("volume_l", 0.0),
+        ("rotor_m", -1.0),
+        ("view_angle_deg", 180.0),
+        ("heal_time_s", 0.0),
+        ("pad_area_m2", 0.0),
+        ("beta", 0.0),
+    ],
+)
+def test_out_of_range_parameters_are_rejected_with_a_reason(key: str, value: float) -> None:
+    from vector.feasibility.analyze import ParameterError
+
+    concept = {
+        "efficiency": "fusion reactor",
+        "volume_l": "fusion reactor",
+        "beta": "fusion reactor",
+        "rotor_m": "jetpack",
+        "view_angle_deg": "hologram",
+        "heal_time_s": "self-healing armour",
+        "pad_area_m2": "adhesive fibre",
+    }[key]
+    with pytest.raises(ParameterError, match=key):
+        analyze(concept, params={key: value})
+
+
+@pytest.mark.parametrize("concept", [*BENCHMARKS, "a time machine"])
+def test_output_is_strict_json_without_nan_or_infinity(concept: str) -> None:
+    import json
+
+    a = analyze(concept)
+    json.dumps(a, allow_nan=False)
+    for r in a["requirements"]:
+        assert (r["ratio"] is None) == (r["reason"] is not None)

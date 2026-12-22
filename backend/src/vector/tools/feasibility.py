@@ -14,7 +14,9 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from vector.feasibility import analyze
+from vector.feasibility.analyze import ParameterError
 from vector.tools.base import Args, Out, Tool, ToolContext, define
+from vector.tools.models import ToolError
 
 MODEL_CAP = "feasibility.model"
 Category = Literal["power_source", "flight", "protective", "adhesive_fibre", "display"]
@@ -35,10 +37,17 @@ class FeasibilityOut(Out):
 
 
 async def _analyze(a: FeasibilityArgs, _ctx: ToolContext) -> FeasibilityOut:
-    d = analyze(a.concept, a.category, dict(a.params))
+    try:
+        d = analyze(a.concept, a.category, dict(a.params))
+    except ParameterError as exc:
+        raise ToolError("invalid_params", str(exc)) from exc
     c, best = d["classification"], d["best_path"]
-    worst = sorted(d["requirements"], key=lambda r: -(r["ratio"] or 0))[:3]
-    gaps = "; ".join(f"{r['name']} {r['ratio']}× ({r['class']})" for r in worst)
+    rank = {"inconsistent": 0, "breakthrough": 1, "unknown": 2, "difficult": 3, "established": 4}
+    worst = sorted(d["requirements"], key=lambda r: (rank[r["class"]], -(r["ratio"] or 0)))[:3]
+    gaps = "; ".join(
+        f"{r['name']} {str(r['ratio']) + '×' if r['ratio'] is not None else 'n/a'} ({r['class']})"
+        for r in worst
+    )
     text = (
         f"{a.concept}: {c['label']} as described ({d['category_label']}). Best known path: "
         f"{best['label']}" + (f" — {best['option']}" if best["option"] else "") + f". Largest "

@@ -101,6 +101,10 @@ export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
       setPresets(e.presets);
       setNetwork(String(e.isolation?.network ?? ""));
     } else if (e.type === "loaded") {
+      // a new model ends any study drive that was streaming targets to the old one
+      if (drive.current !== null) clearInterval(drive.current);
+      drive.current = null;
+      setDriving(false);
       setModel(e);
       setBusy(false);
       setHistory([]);

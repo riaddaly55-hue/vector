@@ -185,6 +185,26 @@ AMU = 1.66053906660e-27
 MU0 = 1.25663706212e-6
 
 
+# physical bounds per parameter: (lowest allowed, highest allowed, lowest is exclusive)
+_BOUNDS: dict[str, tuple[float, float, bool]] = {
+    "efficiency": (0, 1, True),
+    "figure_of_merit": (0, 1, True),
+    "drive_efficiency": (0, 1, True),
+    "beta": (0, 1, True),
+    "heal_efficiency": (0, 1, True),
+    "free_space": (0, 1, False),
+    "view_angle_deg": (0, 179, True),
+    "wavelength_nm": (100, 20000, False),
+    "plasma_keV": (0.1, 1000, False),
+    "surface_K": (100, 5000, False),
+}
+_POSITIVE = (0.0, 1e12, True)
+
+
+class ParameterError(ValueError):
+    """A parameter outside its physical range."""
+
+
 def _sig(x: float, n: int = 4) -> float:
     if x == 0 or not math.isfinite(x):
         return x
@@ -218,6 +238,9 @@ class _B:
         self.used.add(key)
         given = key in self.params
         v = float(self.params[key]) if given else default
+        lo, hi, open_lo = _BOUNDS.get(key, _POSITIVE)
+        if not math.isfinite(v) or v > hi or v < lo or (open_lo and v == lo):
+            raise ParameterError(f"{key} must be in {'(' if open_lo else '['}{lo:g}, {hi:g}]")
         self.v(step, label, v, unit, "input" if given else "assumed", note=f"parameter {key}")
         return v
 
@@ -262,17 +285,20 @@ class _B:
         ref: str | None = None,
         cls: str | None = None,
     ) -> None:
-        ratio = need / available if available > 0 else math.inf
+        ratio = need / available if available > 0 and math.isfinite(need) else math.nan
         if ref:
             self.cite(ref)
         self.requirements.append(
             {
                 "name": name,
-                "need": _sig(need),
+                "need": _sig(need) if math.isfinite(need) else None,
                 "available": _sig(available),
                 "unit": unit,
-                "ratio": _sig(ratio, 3),
+                "ratio": _sig(ratio, 3) if math.isfinite(ratio) else None,
                 "class": cls or classify_ratio(ratio),
+                "reason": None
+                if math.isfinite(ratio)
+                else ("not modelled" if not math.isfinite(need) else "no available technology"),
                 "basis": basis,
                 "ref": ref,
             }

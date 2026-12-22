@@ -9,7 +9,7 @@ import { drawConcept, type RenderSpec } from "./conceptRender";
 type Evidence = "computed" | "reference" | "assumed" | "input";
 interface Value { name: string; value: number; unit: string; evidence: Evidence; ref: string | null; note: string }
 interface Step { n: number; title: string; values: Value[]; notes: string[] }
-interface Requirement { name: string; need: number; available: number; unit: string; ratio: number; class: string; basis: string }
+interface Requirement { name: string; need: number | null; available: number; unit: string; ratio: number | null; class: string; basis: string; reason: string | null }
 interface Option { name: string; class: string; label: string; summary: string }
 interface Reference { key: string; citation: string; doi: string | null }
 export interface Analysis {
@@ -30,7 +30,7 @@ export interface Analysis {
 interface Answer { execution: { status: string; error: unknown }; output: { data: Analysis; text: string } | null }
 
 const CATS = ["power_source", "flight", "protective", "adhesive_fibre", "display"] as const;
-const fmt = (n: number) => (!Number.isFinite(n) ? "—" : Math.abs(n) >= 1e5 || (Math.abs(n) < 1e-3 && n !== 0) ? n.toExponential(3) : String(Number(n.toPrecision(4))));
+const fmt = (n: number | null) => (n === null || !Number.isFinite(n) ? "—" : Math.abs(n) >= 1e5 || (Math.abs(n) < 1e-3 && n !== 0) ? n.toExponential(3) : String(Number(n.toPrecision(4))));
 const paramKey = (v: Value) => (v.note.startsWith("parameter ") ? v.note.slice(10) : null);
 
 /** The editable assumptions and inputs of an analysis, keyed by parameter name. */
@@ -162,7 +162,7 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
                     <td>{r.name}</td>
                     <td>{fmt(r.need)} {r.unit}</td>
                     <td>{fmt(r.available)}</td>
-                    <td>{fmt(r.ratio)}×</td>
+                    <td>{r.ratio === null ? (r.reason ?? "—") : `${fmt(r.ratio)}×`}</td>
                     <td>{chip(r.class, r.class)}</td>
                   </tr>
                 ))}
