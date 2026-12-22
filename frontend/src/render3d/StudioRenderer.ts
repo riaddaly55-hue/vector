@@ -561,7 +561,8 @@ export class StudioRenderer {
     const modelEdge: EdgeInfo | null = edge
       ? { ...edge, points: edge.points.map(at), circle: edge.circle ? { ...edge.circle, centre: at(edge.circle.centre) } : null }
       : null;
-    const point = modelFace.normal ? modelFace.centroid : at([local.x, local.y, local.z]);
+    // the clicked spot (on the face, so a part mated there sits flush); the centroid stays in face info
+    const point = at([local.x, local.y, local.z]);
     return { mode, node: this.topName(mesh) ?? mesh.name, face: modelFace, edge: modelEdge, point, normal: modelFace.normal };
   }
 
