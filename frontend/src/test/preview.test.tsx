@@ -50,6 +50,7 @@ const api = vi.hoisted(() => ({
   forgeFea: vi.fn(),
   forgeMaterials: vi.fn(),
   forgeBody: vi.fn(),
+  forgeMultibody: vi.fn(),
   analyzeDataset: vi.fn(),
   spatialCapabilities: vi.fn(),
 }));
@@ -119,7 +120,7 @@ const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
 describe("integrated preview", () => {
   it("shows every approved domain with registry maturity, live status and honest probes", async () => {
     ui();
-    expect(DOMAINS).toHaveLength(27);
+    expect(DOMAINS).toHaveLength(28);
     for (const d of DOMAINS) expect(screen.getByTestId(`pv-card-${d.id}`)).toBeTruthy();
     const sci = screen.getByTestId("pv-card-science");
     await waitFor(() => expect(within(sci).getByText(/M2 · Started/)).toBeTruthy());
@@ -356,5 +357,23 @@ describe("integrated preview", () => {
     expect(within(card).getByText(/-0\.78 % \(≤ 2 %\)/)).toBeTruthy();
     fireEvent.click(screen.getByTestId("pv-fea-modal-run"));
     await waitFor(() => expect(api.forgeFea).toHaveBeenCalledWith("cantilever", "modal"));
+  });
+  it("runs a multibody benchmark and opens the twin panel from the card", async () => {
+    api.forgeMultibody.mockResolvedValue({
+      execution: { id: "exe-m", status: "completed", approval_id: null },
+      output: {
+        verdict: "verified",
+        text: "slider-crank: max piston error 0.00026 mm vs the closed form",
+        data: { job: "fj_0123456789abcdef", reference: { quantity: "max piston position error (mm)", computed: 0.00026, expected: 0 } },
+        artifacts: [],
+      },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-mb-slider-run"));
+    await waitFor(() => expect(api.forgeMultibody).toHaveBeenCalledWith({ kind: "benchmark", benchmark: { name: "slider_crank" } }));
+    const card = screen.getByTestId("pv-card-multibody");
+    await waitFor(() => expect(within(card).getAllByText(/max piston/).length).toBeGreaterThan(0));
+    fireEvent.click(within(card).getByTestId("pv-mb-twin"));
+    expect(await within(card).findByTestId("twin-panel")).toBeTruthy();
   });
 });

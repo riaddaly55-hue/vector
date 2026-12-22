@@ -123,3 +123,26 @@ export function OpenStudio({ executionId }: { executionId: string }) {
     </div>
   );
 }
+
+const MultibodyView = lazy(() => import("../../forge/MultibodyView"));
+
+/** Forge multibody runs: the trajectory, series and checks are kept in the artifact store. */
+export const MB_TOOLS: ReadonlySet<string> = new Set(["forge.multibody"]);
+
+/** "View motion" for one forge multibody execution: the animated trajectory, series, checks, reference. */
+export function ViewMultibody({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="view-mb" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? t("mb.hide") : t("mb.show")}
+      </button>
+      {open && (
+        <Suspense fallback={<p className="vx-chat-meta">{t("forge.loading")}</p>}>
+          <MultibodyView executionId={executionId} />
+        </Suspense>
+      )}
+    </div>
+  );
+}

@@ -987,6 +987,34 @@ capabilities:
     load. Checked for consistency with Winter composite segments, against the Rajagopal 2016
     OpenSim model (masses, ranges, inertia) and against a hand calculation. Deferred - 3D posture, sex- and age-specific tables (ANSUR II), dynamics, muscle
     forces, hand and spine detail; primary-source recheck of the transcribed tables.'
+- id: forge.multibody
+  name: Multibody dynamics and the digital-twin physics backend (MuJoCo forge)
+  phase: 12
+  maturity: M2
+  depends_on:
+  - forge.cad
+  - guardian.policy
+  - tools.registry
+  feasibility: high
+  complexity: high
+  priority: P1
+  hardware: CPU only; the 'forge' extra (MuJoCo; CadQuery for CAD assemblies).
+  security: 'forge.compute R0: a validated ModelSpec (never MJCF from a request) runs in the isolated
+    forge worker. Digital-twin sessions are forge.twin R1: a long-lived isolated MuJoCo worker per
+    session (no network, no processes, temp-directory writes only, memory/CPU/lifetime/idle limits,
+    at most 2 sessions), token-authenticated WebSocket, validated and rate-limited commands, no
+    device I/O.'
+  notes: 'Directive #4 capability 6 (docs/verification/d4-multibody.md) and the Directive #5 item E
+    physics backend (docs/twin-api.md). Bodies in a tree, hinge and slide joints with limits, geoms,
+    explicit inertia, motors and position/velocity servos, connect loop closures, keyframed
+    controls; simulate, gravity statics, MJCF export; CAD assemblies exported with their
+    OpenCascade masses and inertia. Benchmarks against independent references - pendulum period
+    (small-angle and elliptic-integral), double pendulum (energy drift, SciPy Lagrangian
+    integration over a short horizon, chaotic sensitivity), slider-crank (closed-form
+    kinematics), robot-arm holding torques (hand statics). Twin WebSocket with telemetry at 50 Hz
+    and measured round-trip latency; HUD trajectory view and twin control panel. Deferred -
+    contacts and friction validation, tendon and gear actuators, model import from URDF/MJCF
+    files, studio integration (D5). Not measured on the reference device.'
 - id: forge.materials
   name: Engineering materials database with Ashby selection
   phase: 12

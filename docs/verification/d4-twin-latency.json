@@ -1,0 +1,127 @@
+{
+  "robot_arm": {
+    "preset": "robot_arm",
+    "commands": 300,
+    "acknowledged": 300,
+    "interval_ms": 20.0,
+    "latency_ms": {
+      "p50": 1.825,
+      "p95": 2.369,
+      "p99": 2.679,
+      "max": 2.851,
+      "mean": 1.867
+    },
+    "telemetry": {
+      "frames": 619,
+      "seconds": 6.331,
+      "rate_hz_all": 97.62,
+      "rate_hz_periodic": 50.0,
+      "periodic_gap_p50_ms": 19.991,
+      "periodic_gap_p95_ms": 20.56,
+      "periodic_gap_max_ms": 21.507,
+      "any_frame_gap_max_ms": 21.473,
+      "lag_frames": 0
+    },
+    "session_ready_s": 0.826,
+    "load_s": 4.106,
+    "host": {
+      "python": "3.12.3",
+      "machine": "x86_64",
+      "cpus": 4
+    }
+  },
+  "double_pendulum": {
+    "preset": "double_pendulum",
+    "commands": 300,
+    "acknowledged": 300,
+    "interval_ms": 20.0,
+    "latency_ms": {
+      "p50": 1.523,
+      "p95": 3.847,
+      "p99": 5.79,
+      "max": 10.173,
+      "mean": 1.767
+    },
+    "telemetry": {
+      "frames": 618,
+      "seconds": 6.331,
+      "rate_hz_all": 97.45,
+      "rate_hz_periodic": 50.03,
+      "periodic_gap_p50_ms": 19.969,
+      "periodic_gap_p95_ms": 22.493,
+      "periodic_gap_max_ms": 34.607,
+      "any_frame_gap_max_ms": 22.757,
+      "lag_frames": 0
+    },
+    "session_ready_s": 0.795,
+    "load_s": 0.139,
+    "host": {
+      "python": "3.12.3",
+      "machine": "x86_64",
+      "cpus": 4
+    }
+  },
+  "slider_crank": {
+    "preset": "slider_crank",
+    "commands": 300,
+    "acknowledged": 300,
+    "interval_ms": 20.0,
+    "latency_ms": {
+      "p50": 2.059,
+      "p95": 2.829,
+      "p99": 3.568,
+      "max": 6.369,
+      "mean": 2.127
+    },
+    "telemetry": {
+      "frames": 620,
+      "seconds": 6.344,
+      "rate_hz_all": 97.57,
+      "rate_hz_periodic": 50.04,
+      "periodic_gap_p50_ms": 19.959,
+      "periodic_gap_p95_ms": 20.993,
+      "periodic_gap_max_ms": 24.595,
+      "any_frame_gap_max_ms": 24.571,
+      "lag_frames": 0
+    },
+    "session_ready_s": 0.867,
+    "load_s": 0.191,
+    "host": {
+      "python": "3.12.3",
+      "machine": "x86_64",
+      "cpus": 4
+    }
+  },
+  "_measured": "2026-12-22, scripts/eval/twin_latency.py, real uvicorn on 127.0.0.1:8791, websockets client, 300 set_target (or get_state) commands every 20 ms while running at 50 Hz",
+  "pendulum": {
+    "preset": "pendulum",
+    "commands": 300,
+    "acknowledged": 300,
+    "interval_ms": 20.0,
+    "latency_ms": {
+      "p50": 1.638,
+      "p95": 2.409,
+      "p99": 5.324,
+      "max": 9.899,
+      "mean": 1.747
+    },
+    "telemetry": {
+      "frames": 619,
+      "seconds": 6.336,
+      "rate_hz_all": 97.54,
+      "rate_hz_periodic": 50.05,
+      "periodic_gap_p50_ms": 19.98,
+      "periodic_gap_p95_ms": 20.9,
+      "periodic_gap_max_ms": 25.254,
+      "any_frame_gap_max_ms": 25.236,
+      "lag_frames": 0
+    },
+    "session_ready_s": 0.776,
+    "load_s": 0.206,
+    "host": {
+      "python": "3.12.3",
+      "machine": "x86_64",
+      "cpus": 4
+    }
+  }
+}

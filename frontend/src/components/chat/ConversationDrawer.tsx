@@ -9,7 +9,7 @@ import { IconSend } from "../icons";
 import { Drawer } from "../panels/Drawer";
 import { planFromStored } from "../../chat/plan";
 import { PlanCard } from "./PlanCard";
-import { FEA_TOOLS, FORGE_TOOLS, OPT_TOOLS, OpenStudio, PART_TOOLS, STUDIO_TOOLS, View3D, ViewFea, ViewForge, ViewOpt } from "./View3D";
+import { FEA_TOOLS, FORGE_TOOLS, MB_TOOLS, OPT_TOOLS, OpenStudio, PART_TOOLS, STUDIO_TOOLS, View3D, ViewFea, ViewForge, ViewMultibody, ViewOpt } from "./View3D";
 
 const has = (key: string): key is MessageKey => key in table.en;
 
@@ -134,6 +134,9 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
       )}
       {meta.kind === "engine.result" && status === "completed" && OPT_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
         <ViewOpt executionId={meta.execution_id} />
+      )}
+      {meta.kind === "engine.result" && status === "completed" && MB_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
+        <ViewMultibody executionId={meta.execution_id} />
       )}
       {plan && <PlanCard plan={plan} onChanged={reload} />}
       {status !== "completed" && task && <Cause error={task.error} />}

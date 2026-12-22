@@ -8,6 +8,7 @@ there, addressed by a job id and a validated file name.
 
 from __future__ import annotations
 
+import importlib.util
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -24,6 +25,7 @@ from vector.tools.forge import (
     DESIGN,
     FEA,
     MATERIALS,
+    MULTIBODY,
     OPTIMIZE,
     RENDER,
     SAVE,
@@ -34,6 +36,7 @@ from vector.tools.forge import (
     FeaArgs,
     ForgeService,
     MaterialsArgs,
+    MultibodyArgs,
     OptimizeArgs,
     PartArgs,
     RenderArgs,
@@ -85,6 +88,8 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             "cad_available": svc.cad_available,
             "fea_available": svc.fea_available,
             "opt_available": svc.runner is not None,
+            "multibody_available": svc.runner is not None
+            and importlib.util.find_spec("mujoco") is not None,
             "templates": sorted(TEMPLATES),
             "materials": len(materials.all_materials()),
             "indices": {k: v[4] for k, v in materials.INDICES.items()},
@@ -131,6 +136,10 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/optimize")
     async def optimize(body: OptimizeArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, OPTIMIZE, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/multibody")
+    async def multibody(body: MultibodyArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, MULTIBODY, body.model_dump(mode="json", exclude_none=True))
 
     @router.post("/artifacts/save")
     async def save(body: SaveArgs, c: Ctx) -> dict[str, Any]:

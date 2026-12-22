@@ -14,6 +14,7 @@ import {
   ForgeCadTry,
   ForgeFeaTry,
   ForgeOptTry,
+  MultibodyTry,
   BodyTry,
   MaterialsTry,
   CoreTry,
@@ -223,6 +224,17 @@ export const DOMAINS: Domain[] = [
       return { level: f.opt_available ? "ok" : "off", facts: [["pv.f.forge_opt", Boolean(f.opt_available)]] };
     },
     Try: ForgeOptTry,
+  },
+  {
+    id: "multibody",
+    title: "pv.d.multibody",
+    available: "pv.a.multibody",
+    caps: ["forge.multibody"],
+    status: async () => {
+      const f = await previewApi.forgeStatus();
+      return { level: f.multibody_available ? "ok" : "off", facts: [["pv.f.multibody", Boolean(f.multibody_available)]] };
+    },
+    Try: MultibodyTry,
   },
   {
     id: "body",

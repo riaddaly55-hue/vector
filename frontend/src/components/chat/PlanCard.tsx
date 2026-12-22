@@ -4,7 +4,7 @@ import { useI18n } from "../../i18n/I18n";
 import { decidePlanStep, forgetMemory, resumePlan } from "../../chat/planActions";
 import { messages as table, type MessageKey } from "../../i18n/messages";
 import { planHeadline, type PlanView } from "../../chat/plan";
-import { FEA_TOOLS, FORGE_TOOLS, OPT_TOOLS, OpenStudio, PART_TOOLS, STUDIO_TOOLS, View3D, ViewFea, ViewForge, ViewOpt } from "./View3D";
+import { FEA_TOOLS, FORGE_TOOLS, MB_TOOLS, OPT_TOOLS, OpenStudio, PART_TOOLS, STUDIO_TOOLS, View3D, ViewFea, ViewForge, ViewMultibody, ViewOpt } from "./View3D";
 import { SIM_TOOLS, ViewSimulation } from "./ViewSimulation";
 
 const has = (key: string): key is MessageKey => key in table.en;
@@ -114,6 +114,7 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
               {s.state === "completed" && s.executionId && FEA_TOOLS.has(s.toolId) && <ViewFea executionId={s.executionId} />}
               {s.state === "completed" && s.executionId && OPT_TOOLS.has(s.toolId) && <ViewOpt executionId={s.executionId} />}
               {s.state === "completed" && s.executionId && SIM_TOOLS.has(s.toolId) && <ViewSimulation executionId={s.executionId} />}
+              {s.state === "completed" && s.executionId && MB_TOOLS.has(s.toolId) && <ViewMultibody executionId={s.executionId} />}
               {s.grant === "standing" && (
                 <span className="vx-tag" data-testid="plan-step-grant">{t("plan.grant.standing")}</span>
               )}

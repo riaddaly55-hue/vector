@@ -69,6 +69,20 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.areas", "truss: optimal member areas, in member order"),
         ("data.reference.difference_pct", "difference from the published optimum, % (or null)"),
     ],
+    "forge.multibody": [
+        ("verdict", "'verified' when every check passed (incl. the independent reference)"),
+        (
+            "data.max_position_error_m",
+            "slider_crank: max piston error vs the closed form, m. Other results: pendulum → "
+            "data.runs[i].period_s and exact_period_s; double_pendulum → "
+            "data.energy_drift_rel.mujoco and data.sensitivity.lyapunov_estimate_per_s; "
+            "arm_statics → data.torques[i].mujoco_nm and hand_nm; simulate → data.final_q "
+            "{joint: deg or m} and data.max_abs_tau; statics → data.holding_torques {joint: "
+            "N·m}; export → data.model (the spec the digital twin loads) and data.mjcf",
+        ),
+        ("data.reference.computed", "the compared value (data.reference.expected: reference)"),
+        ("data.checks[0].status", "one entry per check"),
+    ],
     "math.solve": [
         ("result.solutions[0].x.exact", "one dict per solution, keyed by variable name"),
         ("result.solutions[0].x.numeric", "decimal value (may be null)"),
@@ -237,6 +251,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "forge.cad_assembly": {"template": "two_bar_linkage", "sweep_samples": 0},
     "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},
     "forge.optimize": {"kind": "truss", "truss": {"benchmark": "three_bar"}},
+    "forge.multibody": {"kind": "benchmark", "benchmark": {"name": "slider_crank"}},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},
         "unit": "mm",

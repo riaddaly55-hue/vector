@@ -619,6 +619,159 @@ def _optimize(text: str) -> EngineIntent | None:
     return None
 
 
+# Multibody dynamics (capability 6, MuJoCo): textbook mechanisms and the generic robot arm.
+# Only machines: a pendulum, a slider-crank, a robot arm or an explicit multibody/MuJoCo request.
+# People (body model), stresses (FEA) and explanations stay with their own paths.
+_MB_DOUBLE = re.compile(r"\bdouble\s+pendul(?:um|a)\b|بندول\s+مزدوج|نواس\s+مزدوج", re.I)
+_MB_PENDULUM = re.compile(r"\bpendul(?:um|a)\b|(?<![\w])(?:ال)?(?:بندول|نواس)(?![\w])", re.I)
+_MB_SLIDER = re.compile(
+    r"\bslider[- ]crank\b|\bcrank[- ]slider\b|\bcrank\s+and\s+slider\b|"
+    r"\bpiston[- ]crank\b|منزلق\s+و\s*(?:ال)?كرنك|(?:ال)?كرنك\s+و\s*(?:ال)?منزلق|"
+    r"آلية\s+(?:ال)?كرنك",
+    re.I,
+)
+_MB_ARM = re.compile(r"\brobot(?:ic)?\s+arm\b|ذراع\s+(?:ال)?روبوت", re.I)
+_MB_TORQUE = re.compile(
+    r"\b(?:holding|joint|static|gravity|motor|servo)\s+torques?\b|\btorques?\s+(?:at|on|of)\s+"
+    r"(?:the\s+|each\s+|every\s+)?joints?\b|عزم(?:\s+(?:ال)?(?:مفاصل|تثبيت|الجاذبية))?",
+    re.I,
+)
+_MB_MOTION = re.compile(
+    r"\b(?:simulat\w*|dynamics|motion|physics|mujoco|multibody|multi-body|animate|trajectory|"
+    r"period|swing\w*|oscillat\w*|kinematics|chao(?:s|tic)|energy)\b|"
+    r"محاكاة|حاك|حركة|ديناميك|زمن\s+(?:ال)?دورة|فترة|اهتزاز|فوضو|طاقة",
+    re.I,
+)
+# stresses and strength are FEA; a person is the body model; a question is for the model
+_MB_NOT = re.compile(
+    r"\b(?:stress\w*|fea|finite[- ]element|deflection|strain|buckling|person|human|people|"
+    r"adult|man|woman|patient|wearer)\b|إجهاد|انحراف|شخص|إنسان|انسان",
+    re.I,
+)
+_MB_EXPLAIN = re.compile(
+    r"\b(?:explain|define|definition|history|invent\w*|how\s+(?:does|do|is|are)|why|"
+    r"tell\s+me\s+about|what\s+(?:is|are)\s+(?:an?\s+|the\s+)?(?:double\s+|simple\s+)?"
+    r"(?:pendul|slider|crank|multibody|mujoco))\b|اشرح|عرّف|ما\s+(?:هو|هي)|كيف\s+(?:يعمل|تعمل)",
+    re.I,
+)
+_MB_LENGTH = re.compile(r"(\d+(?:\.\d+)?)\s*(m|cm|mm)\b(?!\w)", re.I)
+_MB_ANGLE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:°|deg(?:rees?)?\b|درجة)", re.I)
+_MB_RPM = re.compile(r"(\d+(?:\.\d+)?)\s*(?:rpm|r/min|دورة\s+(?:في|/)\s*(?:ال)?دقيقة)", re.I)
+# a short demonstration motion of the robot-arm template (servo targets in degrees)
+ARM_MOTION = [
+    {"t": 0.0, "values": {"servo_turret": 0, "servo_upper_arm": 30, "servo_forearm": 60}},
+    {"t": 1.5, "values": {"servo_turret": 60, "servo_upper_arm": 70, "servo_forearm": 20}},
+    {"t": 3.0, "values": {"servo_turret": -30, "servo_upper_arm": 10, "servo_forearm": 90}},
+]
+
+
+def _multibody(text: str) -> EngineIntent | None:
+    """ "simulate a double pendulum" → chaotic benchmark; "period of a 2 m pendulum at 60°" →
+    pendulum; "slider-crank kinematics" → slider-crank; "holding torques of the robot arm" →
+    arm statics; "simulate the robot arm motion" → the robot-arm template in MuJoCo."""
+    if _MB_EXPLAIN.search(text) or _FEA_EXPLAIN.search(text) or _MB_NOT.search(text):
+        return None
+    tool, engine = "forge.multibody", "multibody dynamics (MuJoCo)"
+    rest = text
+    if _MB_SLIDER.search(text) and (
+        _MB_MOTION.search(text) or re.search(r"\bpiston\b|مكبس", text, re.I)
+    ):
+        bench: dict[str, Any] = {"name": "slider_crank"}
+        if m := _MB_RPM.search(text):
+            rpm = float(m.group(1))
+            if not 1 <= rpm <= 1200:
+                return None
+            bench["rpm"] = rpm
+            rest = rest.replace(m.group(0), " ")
+        if re.search(r"\d|[٠-٩]", rest):
+            return None  # own dimensions: the planner fills the benchmark fields
+        return EngineIntent(
+            tool,
+            {"kind": "benchmark", "benchmark": bench},
+            engine,
+            {
+                "en": "Simulating a slider-crank and checking the piston against the closed-form "
+                "kinematics",
+                "ar": "محاكاة آلية منزلق وكرنك ومقارنة المكبس بالحل المغلق للحركة",
+            },
+        )
+    if _MB_DOUBLE.search(text) and _MB_MOTION.search(text):
+        if re.search(r"\d|[٠-٩]", text):
+            return None
+        return EngineIntent(
+            tool,
+            {"kind": "benchmark", "benchmark": {"name": "double_pendulum"}},
+            engine,
+            {
+                "en": "Simulating a double pendulum (chaotic): energy conservation and a check "
+                "against an independent integration",
+                "ar": "محاكاة بندول مزدوج (فوضوي): حفظ الطاقة ومقارنة بتكامل مستقل",
+            },
+        )
+    if _MB_PENDULUM.search(text) and _MB_MOTION.search(text):
+        bench = {"name": "pendulum"}
+        if m := _MB_LENGTH.search(text):
+            factor = {"m": 1.0, "cm": 0.01, "mm": 0.001}[m.group(2).lower()]
+            length = float(m.group(1)) * factor
+            if not 0.05 <= length <= 10:
+                return None
+            bench["length_m"] = length
+            rest = rest.replace(m.group(0), " ")
+        if m := _MB_ANGLE.search(rest):
+            amp = float(m.group(1))
+            if not 0.1 <= amp <= 179:
+                return None
+            bench["amplitudes_deg"] = [amp]
+            rest = rest.replace(m.group(0), " ")
+        if re.search(r"\d|[٠-٩]", rest):
+            return None
+        return EngineIntent(
+            tool,
+            {"kind": "benchmark", "benchmark": bench},
+            engine,
+            {
+                "en": "Simulating a simple pendulum and checking its period against the "
+                "small-angle and exact (elliptic-integral) periods",
+                "ar": "محاكاة بندول بسيط ومقارنة زمن دورته بالصيغة للزوايا الصغيرة والصيغة الدقيقة",
+            },
+        )
+    if _MB_ARM.search(text) and not re.search(r"\d|[٠-٩]", text):
+        if _MB_TORQUE.search(text):
+            return EngineIntent(
+                tool,
+                {"kind": "benchmark", "benchmark": {"name": "arm_statics"}},
+                engine,
+                {
+                    "en": "Computing the robot arm's gravity holding torques (MuJoCo) and checking "
+                    "them against hand statics",
+                    "ar": "حساب عزوم التثبيت ضد الجاذبية لذراع الروبوت ومقارنتها بالحساب اليدوي",
+                },
+            )
+        if re.search(
+            r"\b(?:simulat\w*|dynamics|mujoco|multibody|multi-body|physics|motion\s+study|"
+            r"animate)\b|محاكاة|ديناميك",
+            text,
+            re.I,
+        ):
+            return EngineIntent(
+                tool,
+                {
+                    "kind": "assembly",
+                    "analysis": "simulate",
+                    "assembly": {"template": "robot_arm"},
+                    "simulation": {"duration_s": 4.0, "controls": ARM_MOTION},
+                },
+                engine,
+                {
+                    "en": "Simulating the three-joint robot arm in MuJoCo (CAD masses, position "
+                    "servos following a short motion)",
+                    "ar": "محاكاة ذراع الروبوت ذي المفاصل الثلاثة في MuJoCo (كتل من CAD ومحركات "
+                    "مؤازرة تتبع حركة قصيرة)",
+                },
+            )
+    return None
+
+
 _MATERIAL = re.compile(
     r"^\s*(?:what\s+are\s+the\s+|show\s+(?:me\s+)?(?:the\s+)?|give\s+me\s+the\s+)?"
     r"material\s+(?:properties|data)\s+(?:of|for)\s+"
@@ -639,6 +792,9 @@ def _forge(text: str) -> EngineIntent | None:
     fea = _fea(text)
     if fea is not None:
         return fea
+    mb = _multibody(text)
+    if mb is not None:
+        return mb
     m = _MATERIAL.match(text)
     if m:
         name = m.group(1).strip()
