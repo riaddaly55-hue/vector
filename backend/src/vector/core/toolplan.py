@@ -921,8 +921,36 @@ def resolve(value: Any, outputs: Mapping[str, Any]) -> Any:
         whole = _INLINE.fullmatch(value.strip())
         if whole:
             return lookup(outputs, whole.group(1))
-        return _INLINE.sub(lambda m: _text(lookup(outputs, m.group(1))), value)
+        return _INLINE.sub(lambda m: _grouped(_text(lookup(outputs, m.group(1)))), value)
     return value
+
+
+_COMPOUND = re.compile(r"^-|[-+*/^\s]")
+
+
+def _grouped(t: str) -> str:
+    """Parenthesise a substituted value that is not a single unsigned token.
+
+    Pasted bare into an expression, "-sqrt(5)" before "^2" or "1/2" after "2 /" would change
+    the operator precedence and give wrong math that the next tool then reports as computed.
+    """
+    t = t.strip()
+    if t and _COMPOUND.search(t) and not _one_group(t):
+        return f"({t})"
+    return t
+
+
+def _one_group(t: str) -> bool:
+    """True when the whole text is a single parenthesised group, e.g. "(1/2)" but not "(a)+(b)"."""
+    if not (t.startswith("(") and t.endswith(")")):
+        return False
+    depth = 0
+    for i, c in enumerate(t):
+        depth += c == "("
+        depth -= c == ")"
+        if depth == 0 and i < len(t) - 1:
+            return False
+    return depth == 0
 
 
 def _text(v: Any) -> str:
@@ -956,7 +984,9 @@ def _same_text(a: Any, b: Any) -> bool:
         return False
 
     def norm(t: str) -> str:
-        return re.sub(r"\s+", "", t.replace("**", "^"))
+        # spaces only next to an operator: "x y" (a product) and "1 2" (a list) stay distinct
+        t = re.sub(r"\s*([-+*/^=(),])\s*", r"\1", t.replace("**", "^"))
+        return re.sub(r"\s+", " ", t.strip())
 
     return norm(a) == norm(b)
 
@@ -1148,8 +1178,10 @@ ALWAYS_STATED = frozenset({"math.solve"})
 def uncovered(plan: ToolPlan) -> list[CheckResult]:
     """Final compute steps whose result the answer never states, as failed checks (observed
     live: "the real roots are found with count 3" was reported verified). A final step is a
-    compute step no other compute step uses; lookups and device steps are exempt (their
-    records or verification are the result). Placeholders on meta fields do not count."""
+    compute step no other compute step uses, or any compute step of a tool in ALWAYS_STATED
+    (an equation's solutions are the answer even when a later step uses them); lookups,
+    device steps and verify-role steps are exempt (their records or verification are the
+    result). Placeholders on meta fields do not count."""
     # an empty template states nothing: every final compute step is then uncovered (a plan of
     # device commands or lookups only may have none; their records are the result)
     placed: dict[str, list[str]] = {}

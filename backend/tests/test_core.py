@@ -938,3 +938,44 @@ def test_an_answer_keeps_the_level_it_was_produced_at(tmp_path: Path) -> None:
     assert [m.content for m in g.history] == ["hello Victor"]
     assert g.context_privacy == "personal"
     rig.db.close()
+
+
+def test_the_egress_label_stays_hosted_after_a_fallback_to_local(rig: Rig) -> None:
+    """Review: a hosted attempt sends the prompt before it fails, so a local fallback answer
+    must still be labelled as having left the device (and a hosted answer as hosted)."""
+    from vector.core import orchestrator as O
+    from vector.router.service import RouteAttempt
+
+    eng = rig.core
+    eng._save = lambda *a, **k: None  # type: ignore[method-assign]
+
+    async def no_event(*a: Any, **k: Any) -> None:
+        return None
+
+    eng._event = no_event  # type: ignore[method-assign]
+    eng._send = no_event  # type: ignore[method-assign]
+
+    def attempt(n: int, local: bool) -> RouteAttempt:
+        return RouteAttempt(
+            decision_id="d",
+            attempt=n,
+            provider="local" if local else "gemini",
+            model="m",
+            reason="r",
+            fallback=n > 1,
+            local=local,
+            cost_eligibility="" if local else "free",
+        )
+
+    async def run(*locals_: bool) -> dict[str, Any]:
+        h = O._Handle.__new__(O._Handle)
+        h.egress = {}
+        for i, loc in enumerate(locals_, 1):
+            await eng._on_attempt(h, attempt(i, loc))
+        return h.egress
+
+    assert asyncio.run(run(True))["leaves_device"] is False
+    hosted = asyncio.run(run(False))
+    assert hosted["leaves_device"] is True and hosted["cost_status"] == "free"
+    fell_back = asyncio.run(run(False, True))
+    assert fell_back["leaves_device"] is True and fell_back["fallback_local"] is True

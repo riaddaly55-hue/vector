@@ -841,7 +841,12 @@ class CoreEngine:
 
     async def _on_attempt(self, h: _Handle, ev: RouteAttempt) -> None:
         self._save(h, routing_decision_id=ev.decision_id, provider=ev.provider, model=ev.model)
-        h.egress = {"leaves_device": not ev.local, "cost_status": ev.cost_eligibility or None}
+        # sticky for the task: once a prompt went to a hosted provider it has left the device,
+        # even when that attempt failed and a local model answered (review fix)
+        if h.egress.get("leaves_device") and ev.local:
+            h.egress = {**h.egress, "fallback_local": True}
+        else:
+            h.egress = {"leaves_device": not ev.local, "cost_status": ev.cost_eligibility or None}
         await self._event(
             h,
             {

@@ -1315,6 +1315,26 @@ def test_equals_ignores_float_rounding_and_power_spelling_only() -> None:
     assert chk(path="result.d", op="equals", value="3*x**2 - 3").passed
     assert chk(path="result.d", op="equals", value="3 * x ** 2 - 3").passed
     assert not chk(path="result.d", op="equals", value="3*(x^2 - 1)").passed  # no algebra
+    two = {"s1": {"a": "x y", "b": "1 2"}}
+    assert not TP.run_check(TP.PlanCheck(step="s1", path="a", op="equals", value="xy"), two).passed
+    assert not TP.run_check(TP.PlanCheck(step="s1", path="b", op="equals", value=12), two).passed
+
+
+def test_a_substituted_compound_value_keeps_its_precedence() -> None:
+    """Review: pasted bare, -sqrt(5) before ^2 gave -5 and 1/2 after 2 / gave 1 (wrong math
+    that the next tool would report as computed). Compound values are parenthesised."""
+    outs = {"s1": {"solutions": ["-sqrt(5)", "sqrt(5)"], "neg": -2.0, "half": "1/2", "n": 3}}
+    assert TP.resolve("{{s1.solutions[0]}}^2", outs) == "(-sqrt(5))^2"
+    assert TP.resolve("{{s1.neg}}**2", outs) == "(-2)**2"
+    assert TP.resolve("2 / {{s1.half}}", outs) == "2 / (1/2)"
+    assert TP.resolve("x^{{s1.n}} + {{s1.solutions[1]}}", outs) == "x^3 + sqrt(5)"
+    assert TP._grouped("(1/2)") == "(1/2)"
+    assert TP._grouped("(a)+(b)") == "((a)+(b))"
+    # the text-written form goes through the same path
+    args, _ = TP.inline_bare_refs({"expr": '{$ref: "s1.neg"}^2'}, outs)
+    assert TP.resolve(args["expr"], outs) == "(-2)^2"
+    args, _ = TP.inline_bare_refs({"expr": "s1.neg**2"}, outs)
+    assert TP.resolve(args["expr"], outs) == "(-2)**2"
 
 
 def test_a_check_path_missing_only_a_unit_suffix_is_repointed() -> None:

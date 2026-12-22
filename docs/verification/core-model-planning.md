@@ -289,32 +289,41 @@ without the expected value counts as **wrong-verified**.
 | 4 | `34ae72d` | **28/31 (90 %)** | 9/12 | 5/5 | 6/6 | 4/4 | 4/4 | **0** |
 | 5 | `6cedadb` | 28/31 (90 %) | 10/12 | 5/5 | 6/6 | 4/4 | 3/4 | 1 flagged (tm-stats-math, see below) |
 
-**Run 4 meets the target (≥ 80 %, 0 wrong-verified)**, on 2026-12-22 after the Gemini daily
-quota reset. Run 5 was repeated on the final code (after the checker fixes below). It also scored
-90 %, but the scorer flagged one answer as wrong-verified. Stated plainly:
+**Status, stated plainly: 28/31 (90 %) twice, but "0 wrong-verified" is not yet shown on the
+final code.**
+- **Run 4 (`34ae72d`):** scored 0 wrong-verified only because a checker bug rejected mx-crit.
+  Once the checker was fixed, a targeted rerun on that code (4b) produced a wrong-verified
+  answer for mx-crit, so run 4 does not count as meeting the target.
+- **Run 5 (`6cedadb`, the final checker):** the scorer flagged one answer as wrong-verified,
+  tm-stats-math, "x = −√5 and x = √5". The implementer judges this a scorer false positive: the
+  exact form is correct, the held-out set expects the decimal 2.236, and the set was not changed
+  after the fact. That mission's checks covered only the mean and the solution count, not the
+  solution values, so it is not strong evidence either way.
+- **The fix behind run 5 is unit-tested only.** mx-crit, the mission the fix targets, got no plan
+  in run 5: Gemini returned HTTP 503 (18 overload or rate-limit responses in the server log during
+  the run). The same happened to mx-ar-roots. The HUD showed the honest "planning model is busy"
+  notice for both.
+- **Multi-engine chaining** (missions needing at least 3 engines, verified with every step):
+  3/9 in both runs.
 
-- **The flagged answer:** tm-stats-math answered "x = −√5 and x = √5". That is the correct exact
-  form. The held-out set expects the decimal 2.236, so the scorer flags it. The held-out set was
-  not changed after the fact.
-- **The other two run 5 failures** (mx-crit, mx-ar-roots) never got a plan. Both hit Gemini
-  HTTP 503 overload (18 overload or rate-limit responses during the run), and the HUD showed the
-  honest "planning model is busy" notice.
-- **Multi-engine chaining:** missions that need at least 3 engines were verified with every step
-  in 3/9 missions in both runs.
+Changes between runs 4 and 5 (all deterministic, with tests in `test_toolplan.py`):
+- mx-area (rejected correct answer): 90000 vs 90000.00000000001 after a unit conversion.
+  `equals` now allows a relative 1e-9 difference for numbers, nothing looser.
+- mx-crit (rejected correct answer): `3*x^2 - 3` vs `3*x**2 - 3`. `equals` now treats `**` and `^`
+  as the same, and ignores spaces next to operators only. There is no algebra.
+- mx-diag: this was a genuine failure, not a rejected correct answer. The plan wrote a
+  `{$ref: "s1…"}` object as text inside an expression, so the step failed and the answer was
+  incomplete. Such a reference is now unwrapped, but only when it resolves to a number.
+- Run 4b found the real gap: mx-crit was verified while stating f at the critical points but not
+  the points themselves. The answer now has to state an equation's solutions (`math.solve`).
 
-Fixes made between runs 4 and 5 (all deterministic, each with tests in `test_toolplan.py`).
-Run 4's three failures were correct answers rejected by the checker:
-- mx-area: 90000 vs 90000.00000000001 after a unit conversion. `equals` now allows a relative
-  1e-9 difference for numbers, nothing looser.
-- mx-crit: `3*x^2 - 3` vs `3*x**2 - 3`. `equals` now treats `**`/`^` and spacing as the same
-  spelling. There is no algebra, so different forms still differ.
-- mx-diag: a `{$ref: "s1…"}` object written as text inside an expression is now unwrapped, but
-  only when it resolves to a number.
-
-A targeted rerun of those three (4b) then found a real gap. mx-crit came back verified while
-stating f at the critical points but **not the points themselves**, the same failure as run 1.
-The answer now has to state an equation's solutions (`math.solve`) even when a later step uses
-them. This rule errs toward "not verified".
+Fixed after the independent review of the close-out:
+- **Precedence:** a negative or fraction value pasted into an expression could change operator
+  precedence (`-sqrt(5)^2` → −5, `2 / 1/2` → 1), producing wrong math that the next tool would
+  report as computed. Compound values are now parenthesised.
+- **Egress label:** after a hosted attempt failed and a local model answered, the stored label
+  said "on this device", although the prompt had already left it. The label is now sticky for
+  the task.
 
 The try e2e on 2026-12-22 also found that answers stored after streaming lost their "leaves this
 device" label. That is fixed in `990a4f9` and `34ae72d`, and the full try e2e then passed 36/36.
