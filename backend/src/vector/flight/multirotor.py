@@ -44,7 +44,7 @@ from vector.flight.estimator import Eskf, Imu, SensorSpec, euler, quat_mul, rot,
 G0 = 9.80665
 RHO0 = 1.225
 MAX_TILT = math.radians(35)
-Arr = NDArray[np.float64]
+type Arr = NDArray[np.float64]
 
 
 @dataclass(frozen=True)

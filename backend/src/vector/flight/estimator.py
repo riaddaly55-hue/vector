@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-Arr = NDArray[np.float64]
+type Arr = NDArray[np.float64]
 G0 = 9.80665
 # unit field vector, x = magnetic north, z up; 60° inclination (mid-latitude, declination known)
 MAG_WORLD: Arr = np.array([math.cos(math.radians(60)), 0.0, -math.sin(math.radians(60))])
