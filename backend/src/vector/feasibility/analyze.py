@@ -1136,7 +1136,9 @@ def analyze(
     return {
         "concept": concept,
         "category": cat,
-        "category_label": LABELS.get(cat or "", "General first-principles screen"),
+        "category_label": LABELS[cat]
+        if cat
+        else ("Physics screen" if how == "physics screen" else "General first-principles screen"),
         "model": {
             "name": LABELS[cat]
             if cat

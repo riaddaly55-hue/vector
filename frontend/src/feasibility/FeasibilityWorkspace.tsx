@@ -71,6 +71,36 @@ function Render({ a }: { a: Analysis }) {
   );
 }
 
+/** How far each requirement is from the state of the art, on a log scale: shown for concepts that
+ * have no illustration of their own. */
+export function gapRange(ratios: number[]): { lo: number; hi: number } {
+  const e = ratios.map((x) => Math.log10(Math.max(x, 1e-12)));
+  return { lo: Math.min(-1, Math.floor(Math.min(...e))), hi: Math.max(1, Math.ceil(Math.max(...e))) };
+}
+
+function Gaps({ a }: { a: Analysis }) {
+  const { t } = useI18n();
+  const rows = a.requirements.filter((q) => q.ratio !== null);
+  if (rows.length === 0) return null;
+  const { lo, hi } = gapRange(rows.map((q) => q.ratio!));
+  const at = (x: number) => (100 * (Math.log10(Math.max(x, 1e-12)) - lo)) / (hi - lo);
+  const step = Math.max(1, Math.ceil((hi - lo) / 6));
+  const marks = Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).filter((e) => e % step === 0);
+  return (
+    <figure className="vx-fz-gaps" data-testid="fz-gaps" dir="ltr">
+      <figcaption>{t("fz.gaps")}</figcaption>
+      {rows.map((q) => (
+        <div key={q.name} className="vx-fz-gap" data-class={q.class} title={q.basis}>
+          <span><bdi>{q.name}</bdi></span>
+          <div><i style={{ left: `${Math.min(at(1), at(q.ratio!))}%`, width: `${Math.max(0.6, Math.abs(at(q.ratio!) - at(1)))}%` }} /><em style={{ left: `${at(1)}%` }} /></div>
+          <b>{fmt(q.ratio)}×</b>
+        </div>
+      ))}
+      <div className="vx-fz-gap vx-fz-gap-axis"><span /><div>{marks.map((e) => <small key={e} style={{ left: `${at(10 ** e)}%` }}>{e === 0 ? "1×" : `10${[...String(e)].map((c) => "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"["-0123456789".indexOf(c)]).join("")}`}</small>)}</div><b /></div>
+    </figure>
+  );
+}
+
 export default function FeasibilityWorkspace({ onClose }: { onClose: () => void }) {
   const { t, lang } = useI18n();
   const [concept, setConcept] = useState("");
@@ -184,10 +214,12 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
               )}
               <small className="vx-ms-dim">{a.category_label} · {Object.entries(a.evidence_counts).map(([k, v]) => `${v} ${t(`fz.ev.${k}` as MessageKey)}`).join(" · ")}</small>
             </div>
-            <figure className="vx-fz-figure">
-              <Render a={a} />
-              <figcaption className="vx-ms-dim">{t("fz.render")}: {t("fz.render_note")}</figcaption>
-            </figure>
+            {(CATS as readonly string[]).includes(a.category ?? "") ? (
+              <figure className="vx-fz-figure">
+                <Render a={a} />
+                <figcaption className="vx-ms-dim">{t("fz.render")}: {t("fz.render_note")}</figcaption>
+              </figure>
+            ) : <Gaps a={a} />}
             <h3>{t("fz.requirements")}</h3>
             <table className="vx-fz-table" data-testid="fz-requirements">
               <thead><tr><th /><th>{t("fz.need")}</th><th>{t("fz.available")}</th><th>{t("fz.ratio")}</th><th>{t("fz.class")}</th></tr></thead>

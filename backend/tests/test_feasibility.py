@@ -317,8 +317,8 @@ def test_library_concepts_get_their_own_physics(
 def test_every_library_model_is_covered_and_offered_by_the_tool() -> None:
     from typing import get_args
 
-    from vector.feasibility.concepts import MODELS
     from vector.feasibility.analyze import CATEGORIES
+    from vector.feasibility.concepts import MODELS
     from vector.tools.feasibility import Category
 
     assert {row[1] for row in LIBRARY} == set(MODELS)
