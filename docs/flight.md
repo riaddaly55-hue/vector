@@ -5,9 +5,14 @@ Calculators and a flight simulator. These are models, not flight tests.
 - Package: `backend/src/vector/flight/` (pure; import-linter contract). Needs the backend
   `numerical` extra (NumPy, SciPy); without it the propeller and simulation tools report
   "unavailable" and the rest of VECTOR still starts.
-- Tools: `flight.propeller`, `flight.hover`, `flight.turbojet`, `flight.simulate`; Guardian
-  capability `flight.model` (R0, bounded numeric input).
-- API: `POST /api/v1/flight/{propeller|hover|turbojet|simulate}` (token required).
+- Tools: `flight.propeller`, `flight.hover`, `flight.turbojet`, `flight.brayton`, `flight.design`,
+  `flight.simulate`, `flight.vtol`; Guardian capability `flight.model` (R0, bounded finite input,
+  100 s limit on simulations, a non-finite result is an error).
+- API: `POST /api/v1/flight/{propeller|hover|turbojet|brayton|design|simulate|vtol}` (token
+  required).
+- Chat: one-step requests whose numbers are all understood run without a model ("size a
+  multirotor for a 100 kg payload with 8 rotors", "simulate a hexacopter with motor 3 failing at
+  8 s"); anything else goes to the planner, which may use all seven tools.
 - HUD: type "open flight" (Arabic: "افتح الطيران").
 
 ## Propeller: blade-element momentum theory
@@ -16,50 +21,83 @@ One residual in the inflow angle per blade element (after Ning 2013, doi 10.1002
 propeller convention) with Prandtl tip and hub loss. The section is an *effective* airfoil fitted
 per propeller family to UIUC wind-tunnel data (Brandt, Selig et al., UIUC Propeller Data Site).
 
-Mean absolute error of thrust (CT) and power (CP) coefficients, static points near the test rpm
-plus the advance-ratio sweep where CT > 0.02. None of these propellers was used in the fit.
+The fit (`scripts/fit_propeller_sections.py`) uses APC Thin Electric 9×6, 10×5, 11×7, 11×10 and
+14×12, and APC Slow Flyer 9×4.7, 10×7, 11×3.8 and 11×7. The table shows propellers the fit never
+saw, with their *measured* blades and **every** UIUC run of each: mean absolute error over the
+runs, and the worst single run. Points with CT ≤ 0.02 are left out, because a relative error means
+nothing where the thrust crosses zero.
 
-| Held-out propeller | rpm | CT | CP | within 10 % |
+| Held-out propeller | runs (one static), rpm | forward flight CT / CP | static CT / CP | worst run CT / CP |
 |---|---|---|---|---|
-| APC Thin Electric 9×4.5 | 5008 | 3.6 % | 3.8 % | yes |
-| APC Thin Electric 10×7 | 5001 | 2.9 % | 2.5 % | yes |
-| APC Thin Electric 11×5.5 | 4999 | 4.2 % | 3.6 % | yes |
-| APC Thin Electric 11×8 | 4999 | 5.0 % | 4.0 % | yes |
-| APC Thin Electric 11×8.5 | 5000 | 6.5 % | 4.8 % | yes |
-| APC Thin Electric 14×12 | 3507 | 5.8 % | 11.8 % | **no** |
-| APC Thin Electric 17×12 | 3407 | 15.5 % | 17.3 % | **no** |
-| APC Slow Flyer 10×4.7 | see fixture | 13.7 % | 15.4 % | **no** |
-| APC Slow Flyer 11×4.7 | see UIUC file | 18.5 % | 19.3 % | **no** |
+| APC Thin Electric 9×4.5 | 5, 5000-6900 | 3.6 / 3.5 % | 1.2 / 3.8 % | 4.3 / 3.8 % |
+| APC Thin Electric 10×7 | 8, 4000-6500 | 6.9 / 5.3 % | 1.8 / 5.5 % | 8.2 / 7.4 % |
+| APC Thin Electric 11×5.5 | 6, 4000-6000 | 5.8 / 4.7 % | 4.2 / 4.1 % | 7.0 / 6.6 % |
+| APC Thin Electric 11×8 | 5, 3000-6000 | 7.3 / 5.5 % | 2.5 / 4.4 % | 8.8 / 5.8 % |
+| APC Thin Electric 11×8.5 | 7, 4000-6000 | 4.9 / 5.2 % | 7.9 / 3.9 % | 7.9 / 5.9 % |
+| APC Thin Electric 17×12 | 6, 2000-3400 | 8.4 / 6.5 % | 8.3 / 9.7 % | **10.8** / 9.7 % |
+| APC Thin Electric 19×12 | 6, 1500-3000 | **25.4 / 23.3 %** | 10.1 / 11.1 % | 32.0 / 29.7 % |
+| APC Slow Flyer 9×6 | 2 | **32.2 / 25.3 %** | 3.7 / 5.1 % | 32.2 / 25.3 % |
+| APC Slow Flyer 10×4.7 | 2 | **31.5 / 25.9 %** | 7.2 / 7.8 % | 31.5 / 25.9 % |
+| APC Slow Flyer 11×4.7 | 2 | **25.2 / 23.0 %** | 8.2 / 7.9 % | 25.2 / 23.0 % |
 
-So the 10 % target holds for two-blade thin-electric propellers of 9–11 in at about 5000 rpm, and
-not beyond. The tool marks other cases "outside the validated range". These errors use the
-*measured* blade geometry. From diameter and pitch alone the tool assumes a constant-pitch twist
-and a typical chord distribution, which changes the errors on the five in-range propellers to 3.6/3.3 % (11×5.5),
-5.2/5.2 % (10×7), 5.8/3.4 % (11×8), 7.2/3.2 % (11×8.5) and 13.8/14.4 % (9×4.5; above the target).
-The HUD always uses the assumed shape and shows "3-15 %"; measured stations can be sent through
-the API or by the planner. The model is incompressible; tip speeds above 250 m/s are
-refused.
+- The 10 % target is met, as the mean per propeller, on six of the seven held-out thin-electric
+  propellers (9-17 in). Two of the 37 runs of those six, both on the 17×12, are slightly above it.
+- It is **not** met on the 19×12, nor for slow-flyer propellers in forward flight. Their static
+  thrust and power are within 10 %.
+- From diameter and pitch alone the tool assumes a constant-pitch twist and a typical chord. The
+  runs of the tested thin-electric propellers (9-17 in) are then off by 2-30 %, so the HUD, which has no
+  field for blade stations, says "5-30 %". Measured stations go in through the API or the planner.
+- Outside two blades, 9-17 in, pitch/diameter 0.45-0.8 and 2000-7000 rpm the tool answers
+  "outside the validated range". The model is incompressible; tip speeds above 250 m/s are refused.
 
-## Hover and turbojet
+## Hover, ducted fan, turbojet, gas turbine
 
 - Hover: momentum theory, `P = T^1.5 / sqrt(2 ρ A)` divided by a figure of merit; ducted fans use
-  the expansion ratio σ, `P = T^1.5 / sqrt(4 σ ρ A)`. Battery endurance uses 80 % of the energy.
+  the expansion ratio σ, `P = T^1.5 / sqrt(4 σ ρ A)`. Checked by hand (100 N on 1 m: 720.9 W), by
+  mass-flow and energy balance, and against the equal-power ratio (2σ)^(1/3) in Pereira (2008).
 - Turbojet: single spool, constant gas properties, fully expanded nozzle. With ideal components
-  and negligible fuel mass its efficiency equals the Brayton value 1 − PR^(−(γ−1)/γ) (tested).
+  and negligible fuel mass its efficiency equals 1 − PR^(−(γ−1)/γ).
+- Shaft gas turbine: cold-air Brayton cycle with component efficiencies and a regenerator. The
+  Çengel & Boles case (PR 8, 300/1300 K) gives 44.8 %; the book's variable-specific-heat tables
+  give 42.6 %. With 80 % and 85 % component efficiencies it matches the hand calculation.
 
 ## Multirotor simulation
 
-Six degrees of freedom, quaternion attitude, first-order motors limited by the sagging battery
-voltage, linear drag, PID or LQR position control, and an EKF on noisy IMU, GPS and barometer.
-Assumptions are returned with every run and shown in the HUD.
+Six degrees of freedom, quaternion attitude, 4 to 16 rotors, 0.3 to 2000 kg.
 
+- **Actuators**: first-order motors with a current limit; the battery sags, and its power limit
+  slows the rotors instead of giving free power.
+- **Estimation**: a 15-state error-state Kalman filter (position, velocity, attitude, gyro and
+  accelerometer bias) on noisy IMU, GNSS, barometer and magnetometer. Both controllers fly on it.
+- **Control**: cascaded PID with a geometric attitude loop, or LQR with integral action. Tilt is
+  limited to 35°. The reference is a critically damped filter, so it never overshoots; the
+  vehicle passes the target by at most 6 % in the tests. Gains scale with motor lag, so the
+  same design flies at 1.5 kg and at 200 kg.
+- **Disturbances**: steady wind, Gauss-Markov turbulence, a 1-cosine gust. Deviation and recovery
+  are measured only until the next waypoint or event.
 - **Motor failure**: the controller is told of the failure at once (perfect detection), then
-  re-allocates by bounded least squares. A hexarotor holds position with any one motor out; with
-  the PPNNPN layout it also holds heading for motors 1–4, and turns slowly for 5–6. That is
-  consistent with the controllability analysis of Du et al. (2015, doi 10.2514/1.G000731). A
-  quadrotor spins up and crashes: reduced-attitude recovery, known from the literature, is not
-  implemented.
-- A run ends at ground contact; impact is not modelled.
-- Not modelled: ground effect, rotor–rotor interaction, blade flapping, vortex-ring state.
+  re-allocates by bounded least squares. A hexarotor keeps position with any one motor out; with
+  the PPNNPN layout it also keeps heading for motors 1-4. That agrees with Du et al. (2015, doi
+  10.2514/1.G000731). A quadrotor crashes: reduced-attitude recovery is not implemented.
+- "In control" is reported only when the run ends upright, near its target and never tumbled.
+- Not modelled: ground effect, rotor-rotor interaction, blade flapping, vortex-ring state. A run
+  ends at ground contact.
+
+## Lift-plus-cruise VTOL
+
+Lift rotors, a pusher and a wing (finite-wing lift slope, stall blending to a flat plate) in one
+6-DoF simulation: climb, transition, cruise, braking, landing. The controller uses the true state.
+Cruise power agrees with the closed form within 3 % (12 kg: 410 against 400 W).
+
+## Conceptual design, including human-carrying sizes
+
+`flight.design` closes the mass loop for any payload up to 2000 kg and returns the mass budget,
+hover power and battery, downwash and tip speed, arm stress, deflection and first bending mode,
+attitude phase and delay margins, how many single and double motor failures keep hover, an FMEA
+and a nine-step test plan (bench, proof load, tethered, ballast, then a person). The HUD button
+"Fly this design" sends the sized craft to the simulator.
+
+This is a conceptual study. Material strengths, mass fractions and failure rates are assumed and
+labelled; it is not an approval to fly.
 
 Evidence: `docs/verification/d6/m1/`; tests: `backend/tests/test_flight.py`.
