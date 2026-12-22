@@ -543,6 +543,8 @@ button:disabled { cursor: not-allowed; }
 .vx-mb-controls input[type="range"] { flex: 1; min-width: 140px; accent-color: var(--vx-gold-400); }
 .vx-twin { border-top: 1px solid var(--vx-line-2); margin-top: 8px; padding-top: 8px; }
 .vx-twin input[type="range"] { accent-color: var(--vx-gold-400); width: 140px; }
+.vx-twin { overflow-x: auto; }
+.vx-studio-twin .vx-twin input[type="range"] { width: 84px; }
 .vx-twin-plot { display: block; width: 100%; max-width: 640px; border: 1px solid var(--vx-line-2); }
 .vx-twin-gains { display: inline-flex; gap: 4px; align-items: center; }
 .vx-twin-error { color: var(--vx-orange); }

@@ -18,7 +18,17 @@ Rebuild timing (edit → "Rebuilt" status, wall clock in the browser, edits 10 s
 3.75, 3.48, 3.65, 4.26 s. Before the duplicate-build fix the same run gave 4.30, 7.75, 4.55,
 4.49 s (the blur after Enter started a second identical build that held the worker).
 
-Honest limits: video export is WebM, not MP4/GIF; the twin is the generic robot-arm model, not
-generated from the studio design; servo-driven studies use the kinematic joints (no torque
-limits); a planar face mate places the part's box bottom centre at the click with +Z along the
+## Second capture, same day: mates, export and the design twin
+
+| File | What it shows |
+|---|---|
+| `mate_1_added.jpg`, `mate_2_joint_moved.jpg`, `mate_3_rebuilt.jpg` | a library part mated to a face, then following its joint, then after a rebuild |
+| `motion_export_small.mp4` | the exported motion study, downscaled for the repository. The original is 892×682 H.264, 121 frames, 2,117,903 bytes; the export took 164.6 s with software GL. The GIF export was 7.2 MB (not committed) |
+| `twin_bare_motors.jpg` | MuJoCo twin of this design (9.047 kg, 7 links), drawn motors without a gearbox: J1, J2 and J5 at their torque limit at t = 12.06 s |
+| `twin_geared.jpg` | the same with an assumed 50:1 gearbox: no joint saturated at t = 12.10 s, telemetry 113 Hz |
+
+The saturated set is a reading at one moment and varies: an earlier run also showed J4. The twin
+screenshots carry an outdated note ("not done yet"), corrected after the capture.
+
+Honest limits: the 50:1 gearbox is an assumption, not part of the drawn design; a planar face mate places the part's box bottom centre at the click with +Z along the
 normal (no rotation about the normal, no edge or axis mates yet).
