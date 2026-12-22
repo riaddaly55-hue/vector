@@ -941,13 +941,18 @@ export function BodyFigure({ joints, com, reach, label }: { joints?: Record<stri
   const pts: Pt[] = [...Object.values(joints ?? {}), ...(reach ?? []), ...(reach ? [[0, 0] as Pt] : []), ...(com ? [com] : [])];
   if (!pts.length) return null;
   const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
-  const pad = 0.08, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, z0 = Math.min(...zs) - pad, z1 = Math.max(...zs) + pad;
-  const W = 220, H = Math.max(120, Math.round((W * (z1 - z0)) / Math.max(0.01, x1 - x0)));
+  const pad = 0.08;
+  let x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, z0 = Math.min(...zs) - pad, z1 = Math.max(...zs) + pad;
+  // same scale on both axes, with the narrow axis widened (centred) so a standing figure is not a thin line
+  const wide = Math.max(x1 - x0, 0.6 * (z1 - z0)), tall = Math.max(z1 - z0, 0.5 * (x1 - x0));
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  [x0, x1, z0, z1] = [cx - wide / 2, cx + wide / 2, cz - tall / 2, cz + tall / 2];
+  const W = 220, H = Math.round((W * tall) / wide);
   const sx = (x: number) => ((x - x0) / (x1 - x0)) * W, sz = (z: number) => H - ((z - z0) / (z1 - z0)) * H;
   const j = joints ?? {};
   const bones: [string, string][] = [["heel", "toe"], ["ankle", "knee"], ["knee", "hip"], ["hip", "shoulder"], ["shoulder", "vertex"], ["shoulder", "elbow"], ["elbow", "wrist"], ["wrist", "fingertip"], ["heel", "ankle"]];
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="vx-body-figure" data-testid="body-figure" role="img" aria-label={label} style={{ maxHeight: 320 }}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="vx-body-figure" data-testid="body-figure" role="img" aria-label={label} style={{ maxHeight: 300 }}>
       {reach?.map((p, i) => <circle key={`r${i}`} cx={sx(p[0])} cy={sz(p[1])} r={1.6} className="vx-body-reach" />)}
       {reach && <circle cx={sx(0)} cy={sz(0)} r={4} className="vx-body-com" data-testid="body-shoulder" />}
       {bones.map(([a, b]) => j[a] && j[b] && <line key={`${a}-${b}`} x1={sx(j[a]![0])} y1={sz(j[a]![1])} x2={sx(j[b]![0])} y2={sz(j[b]![1])} className="vx-body-bone" />)}
