@@ -14,7 +14,7 @@ type Mode = "simulate" | "propeller" | "hover" | "turbojet";
 const MODES: Mode[] = ["simulate", "propeller", "hover", "turbojet"];
 interface Point { J: number; CT: number; CP: number; efficiency: number }
 interface SimData { vehicle: { rotors: number; arm_m: number }; log: FlightLog; summary: { crashed_at_s: number | null; assumptions: string[] } }
-interface PropData { sweep: Point[]; validated_range: boolean; basis: string }
+interface PropData { sweep: Point[]; checked: boolean; accuracy: string; basis: string }
 interface Output { data: Record<string, unknown>; text: string }
 interface Answer { execution: { status: string; error: { message?: string } | null }; output: Output | null }
 interface Result { mode: Mode; out: Output; fail: { motor: number; at: number } | null }
@@ -186,7 +186,7 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
         <main className="vx-ms-main">
           {!shown && <p className="vx-ms-dim">{t("fl.empty")}</p>}
           {prop && <>
-            <p><span className="vx-fl-badge" data-bad={!prop.validated_range || undefined} data-testid="fl-validated">{t(prop.validated_range ? "fl.validated" : "fl.unvalidated")}</span></p>
+            <p><span className="vx-fl-badge" data-bad={!prop.checked || undefined} data-testid="fl-validated">{prop.checked ? <>{t("fl.accuracy")}: <bdi>{prop.accuracy}</bdi></> : t("fl.unvalidated")}</span></p>
             <p className="vx-ms-dim">{prop.basis}</p>
             <div className="vx-fl-row">
               {([["fl.ct", "CT"], ["fl.cp", "CP"], ["fl.eta", "efficiency"]] as const).map(([k, f]) => <LineChart key={f} title={t(k)} xLabel="J" testId={`fl-chart-${f}`} series={[{ name: f, x: J, y: prop.sweep.map((p) => p[f]) }]} />)}

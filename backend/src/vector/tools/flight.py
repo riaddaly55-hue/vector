@@ -170,11 +170,26 @@ async def _propeller(a: PropellerArgs, _ctx: ToolContext) -> FlightOut:
         f"{static.CP:.4f}); best efficiency {best.eta:.2f} at J = {best.J:.2f} "
         f"({best.v_ms:.1f} m/s). BEMT; geometry {geometry}."
     )
-    validated = a.family == "thin_electric" and 9 <= a.diameter_in <= 11 and a.blades == 2
-    if not validated:
+    # what was actually checked against UIUC data (docs/flight.md)
+    near = (
+        a.family == "thin_electric"
+        and a.blades == 2
+        and 9 <= a.diameter_in <= 11
+        and 0.45 <= a.pitch_in / a.diameter_in <= 0.8
+        and 4000 <= a.rpm <= 6000
+    )
+    validated = near and bool(a.stations)
+    if near and not validated:
+        accuracy = "3-15 % mean error on five tested propellers with this assumed blade shape"
+        text += f" Accuracy: {accuracy}."
+    elif validated:
+        accuracy = "2.5-6.5 % mean error on five held-out propellers with measured blades"
+        text += f" Accuracy: {accuracy}."
+    else:
+        accuracy = "outside the validated range"
         text += (
-            " Outside the validated range (two-blade thin-electric, 9-11 in): expect errors "
-            "above 10 %."
+            " Outside the validated range (two-blade thin-electric, 9-11 in, 4000-6000 rpm): "
+            "expect errors above 10 %."
         )
     data = {
         "geometry": geometry,
@@ -187,6 +202,8 @@ async def _propeller(a: PropellerArgs, _ctx: ToolContext) -> FlightOut:
         "best": _point(best),
         "tip_speed_ms": round(tip, 2),
         "validated_range": validated,
+        "checked": near,
+        "accuracy": accuracy,
         "basis": FAMILY_NOTE[a.family],
     }
     return FlightOut(tool="flight.propeller", data=data, text=text)

@@ -34,8 +34,10 @@ plus the advance-ratio sweep where CT > 0.02. None of these propellers was used 
 So the 10 % target holds for two-blade thin-electric propellers of 9–11 in at about 5000 rpm, and
 not beyond. The tool marks other cases "outside the validated range". These errors use the
 *measured* blade geometry. From diameter and pitch alone the tool assumes a constant-pitch twist
-and a typical chord distribution, which adds an error that has been checked on one propeller only
-(static CT of the 10×7 within 25 %). The model is incompressible; tip speeds above 250 m/s are
+and a typical chord distribution, which changes the errors on the five in-range propellers to 3.6/3.3 % (11×5.5),
+5.2/5.2 % (10×7), 5.8/3.4 % (11×8), 7.2/3.2 % (11×8.5) and 13.8/14.4 % (9×4.5; above the target).
+The HUD always uses the assumed shape and shows "3-15 %"; measured stations can be sent through
+the API or by the planner. The model is incompressible; tip speeds above 250 m/s are
 refused.
 
 ## Hover and turbojet

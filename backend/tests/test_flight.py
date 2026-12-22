@@ -30,13 +30,15 @@ def _table(path: Path) -> list[list[float]]:
     return [[float(x) for x in ln.split()] for ln in lines if re.match(r"^\s*[\d.]+\s", ln)]
 
 
-def _errors(name: str, family: str) -> tuple[float, float]:
+def _errors(name: str, family: str, pitch_in: float | None = None) -> tuple[float, float]:
     """Mean |error| of CT and CP over the static points near the test rpm and the J sweep."""
     m = re.search(r"_(\d+(?:\.\d+)?)x", name)
     assert m
     d = float(m.group(1)) * 0.0254
     geom = _table(UIUC / f"{name}_geom.txt")
     prop = Propeller(d, 2, *[[r[i] for r in geom] for i in range(3)], airfoil=AIRFOILS[family])
+    if pitch_in is not None:  # diameter and pitch only: the assumed blade shape
+        prop = generic_propeller(d, pitch_in * 0.0254, 2, family)
     files = [p for p in UIUC.glob(f"{name}_*.txt") if not re.search("geom|static", p.name)]
     assert len(files) == 1
     rpm = float(files[0].stem.rsplit("_", 1)[1])
@@ -68,10 +70,19 @@ def test_known_bemt_limits_are_real(name: str, family: str) -> None:
     assert 0.10 < max(ct, cp) < 0.25
 
 
-def test_generic_geometry_is_close_to_the_measured_blade() -> None:
-    measured = _table(UIUC / "apce_10x7_static_pg0811.txt")[-1]
-    a = analyze(generic_propeller(0.254, 7 * 0.0254), measured[0])
-    assert measured[1] == pytest.approx(a.CT, rel=0.25)
+@pytest.mark.parametrize(
+    ("name", "pitch_in"),
+    [
+        ("apce_9x4.5", 4.5),
+        ("apce_10x7", 7),
+        ("apce_11x5.5", 5.5),
+        ("apce_11x8", 8),
+        ("apce_11x8.5", 8.5),
+    ],
+)
+def test_assumed_blade_shape_stays_within_the_stated_15_percent(name: str, pitch_in: float) -> None:
+    ct, cp = _errors(name, "thin_electric", pitch_in)
+    assert ct < 0.15 and cp < 0.15
 
 
 def test_rotor_momentum_theory_and_ducted_fan() -> None:
@@ -163,7 +174,15 @@ def test_tools_are_r0_bounded_and_run_through_guardian(tmp_path: Path) -> None:
         async def go() -> None:
             ok = await run("flight.propeller", {"diameter_in": 10, "pitch_in": 7})
             assert ok.status == "completed"
-            assert ok.result["output"]["data"]["validated_range"] is True
+            data = ok.result["output"]["data"]
+            # an assumed blade shape must not claim the measured-blade accuracy
+            assert data["validated_range"] is False and data["accuracy"].startswith("3-15 %")
+            rows = _table(UIUC / "apce_10x7_geom.txt")
+            real = await run(
+                "flight.propeller",
+                {"diameter_in": 10, "pitch_in": 7, "stations": [r[:3] for r in rows]},
+            )
+            assert real.result["output"]["data"]["validated_range"] is True
             big = await run("flight.propeller", {"diameter_in": 17, "pitch_in": 12, "rpm": 3400})
             assert "Outside the validated range" in big.result["output"]["text"]
             fast = await run("flight.propeller", {"diameter_in": 20, "pitch_in": 8, "rpm": 30000})
