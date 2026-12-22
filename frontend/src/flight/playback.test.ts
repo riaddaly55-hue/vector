@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseWaypoints, sampleAt, ticks, toThree } from "./playback";
+import { outcome } from "./Playback";
+import { between, parseWaypoints, rotorCentre, sampleAt, shownAngles, ticks, toThree, turning } from "./playback";
 
 describe("flight playback", () => {
   it("finds the last sample at or before a time, clamped to the log", () => {
@@ -16,10 +17,35 @@ describe("flight playback", () => {
     expect(parseWaypoints("0 0 0 2\n4, 2, 0, 2\n")).toEqual([[0, 0, 0, 2], [4, 2, 0, 2]]);
     expect(parseWaypoints("0 0 2")).toBeNull();
     expect(parseWaypoints("0 0 x 2")).toBeNull();
-    expect(parseWaypoints("  ")).toBeNull();
+    expect(parseWaypoints("  ")).toEqual([]); // the simulator flies its own tour
   });
   it("picks round ticks inside the range", () => {
     expect(ticks(0, 20)).toEqual([0, 5, 10, 15, 20]);
     expect(ticks(14.7, 16.8).every((v) => v >= 14.7 && v <= 16.8)).toBe(true);
+  });
+  it("interpolates between samples and stops at the end", () => {
+    const b = between([0, 1, 2], 1.25);
+    expect([b.k, b.next]).toEqual([1, 2]);
+    expect(b.f).toBeCloseTo(0.25);
+    expect(between([0, 1, 2], 9)).toEqual({ k: 2, next: 2, f: 0 });
+  });
+  it("turns each rotor against its reaction torque and places it as the simulator does", () => {
+    expect([1, 1, -1, -1, 1, -1].map(turning)).toEqual([-1, -1, 1, 1, -1, 1]);
+    const [x, y] = rotorCentre(0, 4, 1); // front left first
+    expect(x).toBeCloseTo(Math.SQRT1_2);
+    expect(y).toBeCloseTo(Math.SQRT1_2);
+  });
+  it("integrates rotor angles, so a speed change never makes the blades jump or run backwards", () => {
+    const a = shownAngles([0, 1, 2, 3], [[100], [100], [10], [0]], 1).map((r) => r[0] ?? NaN);
+    expect(a[1]).toBeCloseTo(2 * Math.PI);
+    a.slice(1).forEach((q, i) => expect(q).toBeGreaterThan(a[i] ?? NaN));
+  });
+  it("reports control only on the simulator's positive evidence", () => {
+    const base = { crashed_at_s: null, assumptions: [] };
+    expect(outcome({ ...base, in_control: true })).toEqual({ key: "fl.controlled", at: null, bad: false });
+    expect(outcome({ ...base, in_control: false, lost_control_at_s: 5 })).toEqual({ key: "fl.lost", at: 5, bad: true });
+    expect(outcome({ ...base }).bad).toBe(true);
+    expect(outcome({ ...base, crashed_at_s: 12, in_control: true }).key).toBe("fl.crashed");
+    expect(outcome({ ...base, completed: false }).key).toBe("fl.unfinished");
   });
 });
