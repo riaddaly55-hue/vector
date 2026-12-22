@@ -56,7 +56,8 @@ Standing: Earth twin agent continues; at most 2–3 parallel agents.
 | Item | Status |
 |---|---|
 | #7 owner-first | built (d67dc36): persona clause in Core/planner/agent/missions prompts, owner settings panel (Settings > General), 42-prompt set, 50 unit tests; live run: 0 boundary refusals, 0 dismissive markers, 39/42 with numbers, 22/42 completed before retry (free-tier errors logged in `docs/verification/d6/owner-first/`); reviewer tone score pending |
-| D5 finish (phase 2) | in progress |
-| M1–M9 | planned |
+| D5 finish (phase 2) | C/E built (65e1367, b6b4a01): mates follow joints and rebuilds, GIF and MP4 export (both browser-verified), physics twin of the design from CAD mass properties with saturation shown; reviewer pass pending |
+| M9 fiction-to-feasibility | built (35c5a52, 2f9d693, 9e8cb97): `vector.feasibility` (pure), tool `feasibility.analyze` (R0), API, HUD workspace with watermarked concept renders; 13 steps, five classes, the five benchmarks with hand-computed references in tests (`docs/feasibility.md`, evidence `docs/verification/d6/m9/`); security audit PASS WITH FIXES (fixed); reviewer pass pending |
+| M1–M8 | planned (M1 next) |
 | #8 | planned |
 | Owner acceptance | none yet |
