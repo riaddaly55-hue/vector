@@ -71,6 +71,7 @@
  "flight.propeller@0.1.0": "f826dc3b297e3e70d62dc6d78113b30ca357eed876669aade7a3ecfddd97ddbc",
  "flight.simulate@0.1.0": "25571aa3c4206c9bfe08fe6ffbfe2a0778da29a01a88301dfef7d0452e3b4035",
  "flight.simulate@0.2.0": "81108a0740e3ebea7bd1f7ad29d3122e53e7f3cd1c6e3b6cf45f8cc0c0a08d25",
+ "flight.simulate@0.3.0": "c84e816627209e6c892d64a9dc532e25ee9c44738c98e4de9beb5b4bd6cdbc99",
  "flight.turbojet@0.1.0": "e403671f30575f7b2661ce7180d7d070a3005c1ff013b8fd98dee6d58cdd5bcd",
  "flight.vtol@0.1.0": "d0a23cccad17b604b7e1cc7af84ffb091e7611bffd86f01796df6e6ddd9a2cf3",
  "forge.body@0.1.0": "9258a975160b57f95143d5bfcc438b2c91a61b8463c59fd6b1e71ddb6ca1e61a",

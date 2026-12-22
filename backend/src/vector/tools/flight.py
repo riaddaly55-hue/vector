@@ -145,9 +145,13 @@ class SimulateArgs(Args):
     duration_s: Num | None = Field(default=None, ge=2, le=120)
     # (time s, x, y, z): the target changes at each time; empty = a short tour at the
     # vehicle's own pace
-    waypoints: list[Waypoint] = Field(default=[], max_length=20)
+    waypoints: list[Waypoint] = Field(
+        default=[], max_length=20, description="rows [t_s, x_m, y_m, z_m]; omit for a short tour"
+    )
     fail_time_s: Num | None = Field(default=None, ge=0, le=120)
-    fail_motor: int = Field(default=0, ge=0, le=15)
+    fail_motor: int = Field(
+        default=0, ge=0, le=15, description="counted from 0: motor 1 is 0; needs fail_time_s"
+    )
     use_estimate: bool = True
     wind_ms: tuple[Num, Num, Num] = (0, 0, 0)
     turbulence_ms: Num = Field(default=0, ge=0, le=5)
@@ -516,9 +520,12 @@ async def _simulate(a: SimulateArgs, _ctx: ToolContext) -> FlightOut:
         if key in m and m["in_control"]:
             x = m[key]
             back = (
-                "not recovered within the run"
+                f"not back within {x['band_m']:.1f} m in the {x['window_s']:.0f} s before the "
+                "next event"
                 if x["recovery_s"] is None
                 else f"back within {x['band_m']:.1f} m after {x['recovery_s']:.1f} s"
+                if x["peak_deviation_m"] > x["band_m"]
+                else f"never beyond the {x['band_m']:.1f} m band"
             )
             text += f" After the {label}: {x['peak_deviation_m']:.2f} m deviation, {back}."
     text += " Simulation, not a flight test."
@@ -721,6 +728,6 @@ def flight_tools() -> list[Tool]:
             SimulateArgs,
             _simulate,
             timeout_s=120.0,
-            version="0.2.0",
+            version="0.3.0",
         ),
     ]

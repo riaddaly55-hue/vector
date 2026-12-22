@@ -986,11 +986,59 @@ def resolve_device(
     )  # fmt: skip
 
 
+# "is a personal flight pack feasible?" / "feasibility of …" / "جدوى …" → the principle models.
+_FEASIBLE = [
+    re.compile(
+        r"^(?:please\s+|can\s+you\s+)?(?:(?:analy[sz]e|assess|evaluate|check|study|estimate)\s+)?"
+        r"(?:the\s+)?feasibility\s+(?:analysis\s+)?(?:of|for)\s+(.+)$",
+        re.I | re.S,
+    ),
+    re.compile(
+        r"^(?:is|are|would)\s+(.+?)\s+(?:be\s+)?(?:physically\s+|technically\s+|really\s+)?"
+        r"(?:feasible|possible\s+to\s+build)\s*(?:today|now|yet)?$",
+        re.I | re.S,
+    ),
+    re.compile(r"^(?:من فضلك\s+)?(?:حلّ?ل|قيّ?م|ادرس|احسب)?\s*(?:ال)?جدوى\s+(.+)$", re.S),
+]
+# "feasibility of this" names no concept, and a plan or a schedule is not a device
+_NO_CONCEPT = re.compile(
+    r"^(?:(?:this|that|it|my|our|the)\s+)?(?:it|this|that|these|those|idea|plan|schedule|"
+    r"project|solution|approach|above)\b|^(?:هذا|هذه|ذلك|الفكرة|المشروع|الخطة)\b",
+    re.I,
+)
+
+
+def _feasibility(text: str) -> EngineIntent | None:
+    t = text.strip().rstrip(".?!؟").strip()
+    for pattern in _FEASIBLE:
+        m = pattern.match(t)
+        if not m:
+            continue
+        concept = re.sub(r"^(?:an?|the)\s+", "", m.group(1).strip(), flags=re.I)
+        if _NO_CONCEPT.match(concept) or _SEQUENCE_WORD.search(concept):
+            return None
+        if not 2 <= len(concept) <= 400:
+            return None
+        return EngineIntent(
+            "feasibility.analyze",
+            {"concept": concept},
+            "feasibility analysis",
+            {
+                "en": f"Feasibility of: {concept}",
+                "ar": f"تحليل جدوى: {concept}",
+            },
+        )
+    return None
+
+
+_SEQUENCE_WORD = re.compile(r"\b(?:then|after\s+that|compare)\b|\bثم\b", re.I)
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
     _forge,
     _dataset,
+    _feasibility,
     _home,
 ]
 

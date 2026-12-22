@@ -429,3 +429,54 @@ def test_the_squat_preset_is_balanced_and_inside_the_typical_ranges() -> None:
     assert intent is not None and intent.arguments["action"] == "pose"
     p = B.pose(1.75, 70, intent.arguments["angles"])
     assert p["com_over_foot"] and not p["warnings"]
+
+
+@pytest.mark.parametrize(
+    ("text", "concept"),
+    [
+        (
+            "Analyse the feasibility of a palm-sized fusion power source.",
+            "palm-sized fusion power source",
+        ),
+        ("feasibility of a personal flight pack", "personal flight pack"),
+        ("Is a gesture-controlled holographic display feasible?", None),
+        ("حلل جدوى جهاز طيران شخصي", "جهاز طيران شخصي"),
+    ],
+)
+def test_feasibility_questions_run_the_principle_models(text: str, concept: str | None) -> None:
+    intent = E.read_intent(text)
+    assert intent is not None and intent.tool_id == "feasibility.analyze"
+    assert intent.arguments["concept"] == (concept or "gesture-controlled holographic display")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "what is the feasibility of this plan?",
+        "feasibility of the project",
+        "is it feasible?",
+        "is it possible to integrate x^2?",
+        "Assess the feasibility of a drone, then simulate it",
+        "are we feasible",
+    ],
+)
+def test_vague_or_multi_step_feasibility_stays_with_the_core(text: str) -> None:
+    intent = E.read_intent(text)
+    assert intent is None or intent.tool_id != "feasibility.analyze"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Size a multirotor for a 100 kg payload with 8 rotors and fly it with motor 1 failing",
+        "Simulate a 12 kg lift-plus-cruise VTOL flying 500 m",
+        "Hover endurance of a 2 kg quadcopter on 80 Wh",
+        "احسب تصميم طائرة متعددة المراوح لحمولة 20 كغ",
+    ],
+)
+def test_flight_requests_reach_the_planner_with_the_flight_tools(text: str) -> None:
+    from vector.core.orchestrator import wants_tools
+    from vector.core.toolplan import PLANNER_TOOLS
+
+    assert wants_tools(text)
+    assert {"flight.design", "flight.simulate", "flight.vtol", "flight.hover"} <= set(PLANNER_TOOLS)

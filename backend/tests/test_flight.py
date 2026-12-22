@@ -9,8 +9,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy", reason="numerical extra not installed")
+pytest.importorskip("scipy", reason="numerical extra not installed")
 
 from vector.flight.estimator import Eskf, Imu, SensorSpec, quat_mul, rot, rotvec_quat
 from vector.flight.multirotor import (

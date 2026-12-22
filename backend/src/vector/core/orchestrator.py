@@ -3186,8 +3186,11 @@ _TOOL_WORDS = re.compile(
     r"frame|deflection|stress|load|heat|thermal|temperature|conduction|plate|holes?|cad|"
     r"dataset|data|csv|correlat\w*|statistic\w*|mean|median|regression|outliers?|papers?|"
     r"literature|research|studies|publications?|convert|units?|ode|oscillat\w*|decay|"
+    r"propellers?|rotors?|multirotors?|quadrotors?|quadcopters?|hexa?copters?|octocopters?|drones?|"
+    r"vtol|hover\w*|turbojets?|turbines?|brayton|thrust|payload|feasib\w*|"
     r"verify|check|multipl\w*|divid\w*|roots?|evaluat\w*)\b|"
     r"احسب|حل|معادل|تكامل|اشتق|مشتق|بسط|مصفوف|محاكا|عارض|انحراف|إجهاد|اجهاد|حمل|حرار|توصيل|"
+    r"مروح|مراوح|طائرة|تحويم|نفاث|توربين|الدفع|حمولة|جدوى|"
     r"صفيح|ثقوب|ثقب|بيانات|إحصا|احصا|متوسط|انحدار|ارتباط|أبحاث|ابحاث|بحث|أوراق|اوراق|دراسات|"
     r"حوّل|حول|وحد|تحقق|اضرب|اقسم|جذر",
     re.I,

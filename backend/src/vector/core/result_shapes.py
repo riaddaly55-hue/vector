@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+_TEXT = ("text", "the result in one paragraph with its key numbers: put {sN.text} in the answer")
+
 RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
     "forge.design": [
         ("data.count", "action library: number of catalogue parts"),
@@ -82,6 +84,43 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ),
         ("data.reference.computed", "the compared value (data.reference.expected: reference)"),
         ("data.checks[0].status", "one entry per check"),
+    ],
+    "flight.propeller": [
+        _TEXT,
+        ("data.static.thrust_n", "static thrust, N"),
+        ("data.static.power_w", "static shaft power, W"),
+    ],
+    "flight.hover": [
+        _TEXT,
+        ("data.electrical_power_w", "electrical hover power, W"),
+    ],
+    "flight.turbojet": [_TEXT],
+    "flight.brayton": [
+        _TEXT,
+        ("data.efficiency", "thermal efficiency, 0-1"),
+    ],
+    "flight.design": [
+        _TEXT,
+        ("data.mass.takeoff_kg", "take-off mass, kg (data.mass.closed is false if it diverges)"),
+        ("data.mass.hover_electrical_w", "hover power, W"),
+        ("data.mass.battery_kg", "battery mass, kg"),
+        ("data.redundancy.cases[0].hover_heading_free", "single motor failures that keep hover"),
+    ],
+    "flight.simulate": [
+        _TEXT,
+        ("data.summary.in_control", "true only when the vehicle stayed in control"),
+        ("data.summary.final_error_m", "final position error, m"),
+        ("data.vehicle.mass_kg", "simulated mass; pass design = the flight.design arguments"),
+    ],
+    "flight.vtol": [
+        _TEXT,
+        ("data.summary.completed", "true when the mission was completed"),
+        ("data.summary.max_height_error_m", "largest height error in forward flight, m"),
+        ("data.summary.energy_wh", "energy used, Wh"),
+    ],
+    "feasibility.analyze": [
+        _TEXT,
+        ("data.classification.class", "feasibility class of the concept as described"),
     ],
     "math.solve": [
         ("result.solutions[0].x.exact", "one dict per solution, keyed by variable name"),
@@ -252,6 +291,14 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},
     "forge.optimize": {"kind": "truss", "truss": {"benchmark": "three_bar"}},
     "forge.multibody": {"kind": "benchmark", "benchmark": {"name": "slider_crank"}},
+    "flight.propeller": {"diameter_in": 10, "pitch_in": 7},
+    "flight.hover": {"mass_kg": 1.5, "diameter_m": 0.25},
+    "flight.turbojet": {},
+    "flight.brayton": {},
+    "flight.design": {"payload_kg": 100},
+    "flight.simulate": {"duration_s": 3, "waypoints": [[0, 0, 0, 2]]},
+    "flight.vtol": {"distance_m": 200},
+    "feasibility.analyze": {"concept": "personal flight pack"},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},
         "unit": "mm",
