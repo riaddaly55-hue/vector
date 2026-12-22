@@ -11,7 +11,13 @@ from typing import Any
 import pytest
 
 from vector.feasibility import CLASSES, analyze, classify_ratio
-from vector.feasibility.analyze import REFERENCES, STEPS, detect_category
+from vector.feasibility.analyze import (
+    REFERENCES,
+    STEPS,
+    detect_category,
+    dt_reactivity,
+    lawson_triple,
+)
 from vector.guardian import AuditLog, Guardian
 from vector.guardian.models import CAPABILITIES, Risk
 from vector.kernel.events import EventBus
@@ -73,7 +79,7 @@ def test_fusion_numbers_match_hand_calculation() -> None:
     assert _value(a, "D-T fuel burned") == pytest.approx(fuel_mg, rel=1e-3)
     assert fuel_mg == pytest.approx(35.5, abs=0.1)
     dens = 1e6 / 0.3 / 5e-4
-    n = math.sqrt(4 * dens / (2.65e-22 * 17.6 * 1.602176634e-13))
+    n = math.sqrt(4 * dens / (dt_reactivity(15) * 17.6 * 1.602176634e-13))
     assert _value(a, "Required ion density") == pytest.approx(n, rel=1e-3)
     b = math.sqrt(2 * 1.25663706212e-6 * 2 * n * 15 * 1.602176634e-16 / 0.05)
     assert _value(a, "Confining magnetic field") == pytest.approx(b, rel=1e-3)
@@ -195,7 +201,7 @@ def test_out_of_range_parameters_are_rejected_with_a_reason(key: str, value: flo
         "volume_l": "fusion reactor",
         "beta": "fusion reactor",
         "rotor_m": "jetpack",
-        "view_angle_deg": "hologram",
+        "view_angle_deg": "holographic display",
         "heal_time_s": "self-healing armour",
         "pad_area_m2": "adhesive fibre",
     }[key]
@@ -252,3 +258,82 @@ def test_generic_energy_budget_from_given_numbers() -> None:
     need = 500 * 3600 / 0.8 / 2.0 / 3600
     assert _value(a, "Specific energy needed") == pytest.approx(need, rel=1e-3)
     assert a["classification"]["class"] == "established"  # fuel alternative closes
+
+
+def test_dt_reactivity_matches_the_published_table() -> None:
+    # Bosch & Hale 1992, table VIII: 1.136e-16 and 4.330e-16 cm3/s at 10 and 20 keV
+    assert dt_reactivity(10) == pytest.approx(1.136e-22, rel=0.005)
+    assert dt_reactivity(20) == pytest.approx(4.330e-22, rel=0.005)
+    # the ignition triple product has its well-known minimum of about 3e21 near 14 keV
+    best = min(range(5, 41), key=lawson_triple)
+    assert 12 <= best <= 16 and lawson_triple(best) == pytest.approx(3e21, rel=0.1)
+    cold = analyze("fusion reactor", params={"plasma_keV": 5.0})
+    assert _value(cold, "Required ion density") > _value(
+        analyze("fusion reactor"), "Required ion density"
+    )
+
+
+# From the independent review of 2026-12-22: every one of these got a wrong verdict.
+NOT_CLAIMS = """A robot hand that moves softly|Drone that lands swiftly|Conveyor system drive
+Gibbs free energy calculator|Free energy perturbation software for drug binding
+Propellantless solar sail|Holographic security sticker|Holographic data storage
+Holographic microscope|Fusion 360 plugin for parametric parts|Fusion cuisine cooking robot
+Chemical batch reactor for biodiesel|Bioreactor for algae|Hydrogen fuel cell power source
+Portable power source for camping|Low-power core memory|Gecko terrarium heater|Armoured cable
+Not a fusion device, just a battery charger|مفاعل كيميائي|Butterfly-shaped hover toy
+Endless energy drink|Antigravity yoga hammock|Warp drive board game|FTL flash memory controller
+Fusion splicer power supply|Personal flight insurance|Head-up holographic display for a car
+Free energy from my solar panels at noon|A lift that is not reactionless
+Gecko-print phone case|Fibre optic lamp|Hovercraft ferry|Web server"""
+
+
+@pytest.mark.parametrize("concept", NOT_CLAIMS.replace("\n", "|").split("|"))
+def test_ordinary_things_get_no_forced_verdict(concept: str) -> None:
+    a = analyze(concept)
+    assert a["category"] is None and a["classification"]["class"] == "unknown", a["model"]
+
+
+@pytest.mark.parametrize(
+    ("concept", "category"),
+    [
+        ("A pocket reactor powered by nuclear fusion", "power_source"),
+        ("Jet-pack for commuters", "flight"),
+        ("A backpack that lets a person fly", "flight"),
+        ("Armour that heals itself after an impact", "protective"),
+        ("Gecko-inspired thread for climbing", "adhesive_fibre"),
+        ("Holographic interface controlled by hand", "display"),
+        ("A hologram floating above my desk", "display"),
+        ("درع ذاتي الإصلاح", "protective"),
+        ("شاشة هولوغرافية", "display"),
+    ],
+)
+def test_clear_descriptions_are_routed(concept: str, category: str) -> None:
+    a = analyze(concept)
+    assert a["category"] == category and a["model"]["matched"]
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "Machine that creates energy from nothing",
+        "Engine that needs no fuel and runs forever",
+        "A motor that delivers more power than it consumes",
+        "Propellantless thruster for satellites",
+        "Boots that switch off gravity",
+        "Radio that sends messages faster than light",
+    ],
+)
+def test_claims_against_a_law_are_caught_in_other_words(concept: str) -> None:
+    a = analyze(concept)
+    assert a["classification"]["class"] == "inconsistent" and a["model"]["matched"]
+
+
+def test_thin_or_mixed_evidence_only_suggests_models() -> None:
+    a = analyze("Plasma lamp")
+    assert a["category"] is None
+    assert [s["category"] for s in a["model"]["suggestions"]] == ["power_source"]
+    both = analyze("Fusion-powered jetpack")
+    assert both["category"] is None
+    assert {"power_source", "flight"} <= {s["category"] for s in both["model"]["suggestions"]}
+    chosen = analyze("Plasma lamp", category="power_source")
+    assert chosen["model"]["routing"] == "chosen" and chosen["category"] == "power_source"

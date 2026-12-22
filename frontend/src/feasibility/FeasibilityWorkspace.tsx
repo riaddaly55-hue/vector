@@ -27,7 +27,7 @@ export interface Analysis {
   evidence_counts: Record<string, number>;
   ignored_params: string[];
   render: RenderSpec;
-  model?: { name: string; routing: string; matched: string[] };
+  model?: { name: string; routing: string; matched: string[]; suggestions?: { category: string; label: string }[] };
   disclaimer: string;
 }
 interface Answer { execution: { status: string; error: unknown }; output: { data: Analysis; text: string } | null }
@@ -88,7 +88,7 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const run = async (withParams: boolean) => {
+  const run = async (withParams: boolean, category = cat) => {
     if (concept.trim().length < 2 || busy) return;
     setBusy(true);
     setError(null);
@@ -100,7 +100,7 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
           if (Number.isFinite(v) && (p.key in edits || p.evidence === "input")) params[p.key] = v;
         }
       }
-      const ans = await api.post<Answer>("/feasibility/analyze", { concept: concept.trim(), category: cat || null, params });
+      const ans = await api.post<Answer>("/feasibility/analyze", { concept: concept.trim(), category: category || null, params });
       if (!ans.output) throw new Error(String(ans.execution.error ?? ans.execution.status));
       setA(ans.output.data);
       if (!withParams) setEdits({});
@@ -166,6 +166,16 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
               <div><small>{t("fz.verdict")}</small> {chip(a.classification.class, a.classification.label)}</div>
               <div><small>{t("fz.best")}</small> {chip(a.best_path.class, a.best_path.label)} {a.best_path.option && <span>— {a.best_path.option}</span>}</div>
               {a.model && <div data-testid="fz-model"><small>{t("fz.model")}</small> <strong>{a.model.name}</strong>{a.model.matched.length > 0 && <small className="vx-ms-dim"> ({a.model.matched.join(", ")})</small>}</div>}
+              {(a.model?.suggestions?.length ?? 0) > 0 && (
+                <div className="vx-fz-suggest" data-testid="fz-suggest">
+                  <span>{t("fz.suggest")}</span>
+                  {a.model!.suggestions!.map((s) => (
+                    <button key={s.category} type="button" className="vx-btn" disabled={busy} onClick={() => { setCat(s.category); void run(false, s.category); }}>
+                      {t(`fz.cat.${s.category}` as MessageKey)}
+                    </button>
+                  ))}
+                </div>
+              )}
               <small className="vx-ms-dim">{a.category_label} · {Object.entries(a.evidence_counts).map(([k, v]) => `${v} ${t(`fz.ev.${k}` as MessageKey)}`).join(" · ")}</small>
             </div>
             <figure className="vx-fz-figure">

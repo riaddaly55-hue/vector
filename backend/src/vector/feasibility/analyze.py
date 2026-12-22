@@ -7,6 +7,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from vector.feasibility.routing import law_screen, route
+
 Evidence = Literal["computed", "reference", "assumed", "input"]
 
 CLASSES = ("established", "difficult", "breakthrough", "unknown", "inconsistent")
@@ -44,82 +46,9 @@ CATEGORIES = {
     "display": "Mid-air (holographic) display",
 }
 
-# Routing: a concept goes to a model only on a confident match (score >= 2). Strong words
-# score 2, weak words 1; anything else is "not modelled" rather than a forced benchmark model.
-_KEYWORDS: dict[str, dict[str, tuple[str, ...]]] = {
-    "power_source": {
-        "strong": (
-            "fusion",
-            "reactor",
-            "power source",
-            "power core",
-            "energy core",
-            "اندماج",
-            "مفاعل",
-            "مصدر طاقة",
-        ),
-        "weak": ("palm-sized power", "compact power"),
-    },
-    "flight": {
-        "strong": (
-            "flight pack",
-            "jetpack",
-            "jet pack",
-            "jet suit",
-            "flying suit",
-            "personal flight",
-            "hover pack",
-            "طيران شخصي",
-            "حقيبة طيران",
-            "حزمة نفاثة",
-        ),
-        "weak": ("flight", "fly", "flying", "hover", "thruster", "طيران", "يطير", "تحليق"),
-    },
-    "protective": {
-        "strong": ("armour", "armor", "درع"),
-        "weak": ("self-healing", "self healing", "protective", "ذاتي الإصلاح", "واقي"),
-    },
-    "adhesive_fibre": {
-        "strong": (
-            "adhesive fibre",
-            "adhesive fiber",
-            "sticky fibre",
-            "sticky fiber",
-            "gecko",
-            "dry adhesive",
-            "ألياف لاصقة",
-        ),
-        "weak": ("adhesive", "sticky", "fibre", "fiber", "silk", "لاصق", "ألياف", "حرير"),
-    },
-    "display": {
-        "strong": (
-            "hologram",
-            "holographic",
-            "floating image",
-            "mid-air display",
-            "aerial display",
-            "volumetric display",
-            "هولوغرام",
-            "هولوغرافي",
-        ),
-        "weak": ("display", "projection", "شاشة"),
-    },
-}
-
 # Concepts that contradict an established law: screened before any model runs.
-_VIOLATIONS: tuple[tuple[tuple[str, ...], str, str, str, tuple[tuple[str, str, str], ...]], ...] = (
-    (
-        (
-            "perpetual motion",
-            "over-unity",
-            "overunity",
-            "free energy",
-            "infinite energy",
-            "endless energy",
-            "حركة دائمة",
-            "طاقة مجانية",
-            "طاقة لا نهائية",
-        ),
+_VIOLATIONS: dict[str, tuple[str, str, str, tuple[tuple[str, str, str], ...]]] = {
+    "energy": (
         "Energy conservation and the second law of thermodynamics",
         "A device that delivers more energy than it takes in (or runs forever with no "
         "source) contradicts the first law; one that turns heat from a single reservoir "
@@ -138,16 +67,7 @@ _VIOLATIONS: tuple[tuple[tuple[str, ...], str, str, str, tuple[tuple[str, str, s
             ),
         ),
     ),
-    (
-        (
-            "reactionless",
-            "propellantless",
-            "emdrive",
-            "em drive",
-            "inertial drive",
-            "بدون وقود دافع",
-            "محرك بلا رد فعل",
-        ),
+    "momentum": (
         "Conservation of momentum (Newton's third law)",
         "Thrust without expelling mass or pushing on something external would change the "
         "total momentum of a closed system.",
@@ -161,17 +81,7 @@ _VIOLATIONS: tuple[tuple[tuple[str, ...], str, str, str, tuple[tuple[str, str, s
             ("Solar or laser sail", "difficult", "Pushes on photons from an external source."),
         ),
     ),
-    (
-        (
-            "antigravity",
-            "anti-gravity",
-            "anti gravity",
-            "gravity shield",
-            "negative mass",
-            "مضاد للجاذبية",
-            "مضاد الجاذبية",
-            "عازل الجاذبية",
-        ),
+    "gravity": (
         "Universality of free fall (equivalence principle)",
         "Every tested form of matter, including antimatter, falls the same way; no material "
         "screens or reverses gravity.",
@@ -189,16 +99,7 @@ _VIOLATIONS: tuple[tuple[tuple[str, ...], str, str, str, tuple[tuple[str, str, s
             ),
         ),
     ),
-    (
-        (
-            "faster than light",
-            "faster-than-light",
-            "ftl",
-            "warp drive",
-            "hyperdrive",
-            "أسرع من الضوء",
-            "محرك الالتواء",
-        ),
+    "light_speed": (
         "Special relativity: no signal or massive body reaches the speed of light",
         "Accelerating mass to c needs unbounded energy; superluminal signalling breaks "
         "causality in special relativity.",
@@ -211,7 +112,7 @@ _VIOLATIONS: tuple[tuple[tuple[str, ...], str, str, str, tuple[tuple[str, str, s
             ),
         ),
     ),
-)
+}
 
 REFERENCES: dict[str, tuple[str, str | None]] = {
     "lawson1957": (
@@ -335,7 +236,7 @@ _BOUNDS: dict[str, tuple[float, float, bool]] = {
     "free_space": (0, 1, False),
     "view_angle_deg": (0, 179, True),
     "wavelength_nm": (100, 20000, False),
-    "plasma_keV": (0.1, 1000, False),
+    "plasma_keV": (0.2, 100, False),
     "surface_K": (100, 5000, False),
 }
 _POSITIVE = (0.0, 1e12, True)
@@ -464,6 +365,21 @@ class _B:
 # ---- principle models ---------------------------------------------------------------------
 
 
+def dt_reactivity(t_kev: float) -> float:
+    """D-T thermal reactivity, m³/s (Bosch & Hale 1992, table VII; 0.2-100 keV)."""
+    c1, c2, c3 = 1.17302e-9, 1.51361e-2, 7.51886e-2
+    c4, c5, c6, c7 = 4.60643e-3, 1.35e-2, -1.0675e-4, 1.366e-5
+    t = t_kev
+    theta = t / (1 - t * (c2 + t * (c4 + t * c6)) / (1 + t * (c3 + t * (c5 + t * c7))))
+    xi = (34.3827**2 / (4 * theta)) ** (1 / 3)
+    return 1e-6 * c1 * theta * math.sqrt(xi / (1124656 * t**3)) * math.exp(-3 * xi)
+
+
+def lawson_triple(t_kev: float) -> float:
+    """Ignition triple product nTτ (m⁻³·keV·s) = 12 T² / (⟨σv⟩ E_α), without radiation losses."""
+    return 12 * t_kev**2 / (dt_reactivity(t_kev) * 3520)
+
+
 def _power_source(b: _B) -> dict[str, float]:
     p_e = b.p(4, "power_w", 1.0e6, "W", "Electrical output")
     vol_l = b.p(5, "volume_l", 0.5, "L", "Device volume (palm-sized)")
@@ -495,9 +411,8 @@ def _power_source(b: _B) -> dict[str, float]:
         "Li-ion cell specific energy",
         250.0,
         "Wh/kg",
-        "reference",
-        "tarascon2001",
-        "order of magnitude for current cells",
+        "assumed",
+        note="order of magnitude for current cells; replace with a datasheet value",
     )
     li_mass = b.v(5, "Li-ion mass for the same energy", e / (li * 3600), "kg", "computed")
     p_f = b.v(4, "Fusion power", p_e / eff, "W", "computed")
@@ -511,7 +426,15 @@ def _power_source(b: _B) -> dict[str, float]:
         "reference",
         "iter2007",
     )
-    sv = b.v(4, "D-T reactivity ⟨σv⟩ at 15 keV", 2.65e-22, "m³/s", "reference", "boschhale1992")
+    sv = b.v(
+        4,
+        f"D-T reactivity ⟨σv⟩ at {t_kev:g} keV",
+        dt_reactivity(t_kev),
+        "m³/s",
+        "computed",
+        "boschhale1992",
+        "Bosch-Hale fit, valid 0.2-100 keV",
+    )
     n = b.v(
         4,
         "Required ion density",
@@ -525,7 +448,7 @@ def _power_source(b: _B) -> dict[str, float]:
     tau = b.v(
         4,
         "Required energy confinement time",
-        3e21 / (n * t_kev),
+        lawson_triple(t_kev) / (n * t_kev),
         "s",
         "computed",
         note="ignition triple product ≈ 3×10²¹ keV·s/m³",
@@ -620,7 +543,12 @@ def _power_source(b: _B) -> dict[str, float]:
         "loads; aneutronic fuels (p-B11 needs a much higher triple product); "
         "heat rejection at > 50 MW/m².",
     )
-    return {"intensity": min(dens / iter_dens / 1e4, 1.0), "field_T": bfield}
+    return {
+        "intensity": min(dens / iter_dens / 1e4, 1.0),
+        "field_T": bfield,
+        "volume_l": vol_l,
+        "surface_K": t_surf,
+    }
 
 
 def _closing_battery(c: float, m_dry: float) -> float:
@@ -761,7 +689,14 @@ def _flight(b: _B) -> dict[str, float]:
         "motor-out; flight controls certified for a person.",
     )
     vi = math.sqrt(w0 / (2 * RHO_AIR * a))
-    return {"intensity": min(vi / 100, 1.0), "thrust_N": 1.2 * w0}
+    return {
+        "intensity": min(vi / 100, 1.0),
+        "thrust_N": 1.2 * w0,
+        "rotor_m": d,
+        "rotors": k,
+        "downwash_m_s": vi,
+        "energy_kg": m_e,
+    }
 
 
 def _protective(b: _B) -> dict[str, float]:
@@ -813,7 +748,11 @@ def _protective(b: _B) -> dict[str, float]:
         "per hour",
         "vs room-temperature systems",
     )
-    b.opt("Replaceable modular panels", "established", "Swap the damaged panel; no healing.")
+    b.opt(
+        "Replaceable modular panels (changes the concept: nothing heals)",
+        "established",
+        "Swap the damaged panel; keeps the protection, drops the self-healing.",
+    )
     b.opt(
         "Microvascular self-healing laminate",
         classify_ratio(cyc / ref_cyc),
@@ -829,7 +768,13 @@ def _protective(b: _B) -> dict[str, float]:
         "Healing in seconds; full recovery of impact performance; healing many times at "
         "the same site; agent shelf life.",
     )
-    return {"intensity": min(e / 1000, 1.0)}
+    return {
+        "intensity": min(e / 1000, 1.0),
+        "impact_J": e,
+        "area_m2": area,
+        "areal_density": ad,
+        "heal_time_s": t_need,
+    }
 
 
 def _adhesive_fibre(b: _B) -> dict[str, float]:
@@ -923,7 +868,12 @@ def _adhesive_fibre(b: _B) -> dict[str, float]:
         "Adhesion on rough, dusty or wet surfaces (the reference values are on smooth glass); "
         "durability over many cycles; controlled release.",
     )
-    return {"intensity": min(need_s / pad / 30, 1.0), "fibre_mm": dia}
+    return {
+        "intensity": min(need_s / pad / 30, 1.0),
+        "fibre_mm": dia,
+        "pad_area_m2": pad,
+        "load_N": load,
+    }
 
 
 def _display(b: _B) -> dict[str, float]:
@@ -1013,7 +963,13 @@ def _display(b: _B) -> dict[str, float]:
         "Sub-micron pitch modulators with ~10¹¹ pixels; fast large-volume trapped-particle "
         "displays.",
     )
-    return {"intensity": 0.6, "pitch_nm": pitch}
+    return {
+        "intensity": 0.6,
+        "pitch_nm": pitch,
+        "width_m": w,
+        "view_angle_deg": fov,
+        "free_space": free,
+    }
 
 
 _MODELS: dict[str, Callable[[_B], dict[str, float]]] = {
@@ -1025,33 +981,12 @@ _MODELS: dict[str, Callable[[_B], dict[str, float]]] = {
 }
 
 
-def route(concept: str) -> tuple[str | None, list[str]]:
-    """The model for a concept on a confident keyword match, and the words that matched."""
-    text = concept.lower()
-    best, best_score, best_hits = None, 0, []
-    for cat, words in _KEYWORDS.items():
-        hits = [w for w in words["strong"] if w in text]
-        weak = [w for w in words["weak"] if w in text and not any(w in h for h in hits)]
-        score = 2 * len(hits) + len(weak)
-        if score > best_score:
-            best, best_score, best_hits = cat, score, hits + weak
-    return (best, best_hits) if best_score >= 2 else (None, best_hits)
-
-
 def detect_category(concept: str) -> str | None:
     return route(concept)[0]
 
 
-def screen_violation(concept: str) -> int | None:
-    text = concept.lower()
-    for i, (words, *_rest) in enumerate(_VIOLATIONS):
-        if any(w in text for w in words):
-            return i
-    return None
-
-
-def _violation(b: _B, i: int) -> None:
-    _words, law, why, ref, options = _VIOLATIONS[i]
+def _violation(b: _B, key: str) -> None:
+    law, why, ref, options = _VIOLATIONS[key]
     b.cite(ref)
     b.n(1, f"{law}: {why}")
     b.n(
@@ -1170,24 +1105,31 @@ def analyze(
 ) -> dict[str, Any]:
     """Run the 13 steps on a concept; ``category`` overrides keyword detection."""
     params = dict(params or {})
-    violation = screen_violation(concept)
+    violation = law_screen(concept)
     cat: str | None
     matched: list[str]
+    suggest: list[str]
     if category:
-        cat, matched, how = category, [], "chosen"
+        cat, matched, suggest, how = category, [], [], "chosen"
     else:
-        cat, matched = route(concept)
+        cat, matched, suggest = route(concept)
         how = "keywords" if cat else "none"
     b = _B(params)
     render: dict[str, float] = {}
     if violation is not None and not category:
-        cat, how = None, "physics screen"
-        _violation(b, violation)
+        cat, how, matched, suggest = None, "physics screen", [violation[1]], []
+        _violation(b, violation[0])
     elif cat in _MODELS:
         render = _MODELS[cat](b)
     else:
         cat = None
         _generic(b)
+        if suggest:
+            b.n(
+                1,
+                "The description does not say clearly which principle it relies on. Possible "
+                "models: " + ", ".join(CATEGORIES[c] for c in suggest) + ". Choose one to run it.",
+            )
     as_described, worst = _verdict(b.requirements)
     best = min([as_described] + [o["class"] for o in b.options], key=lambda c: _RANK[c])
     best_opt = next((o for o in b.options if o["class"] == best), None)
@@ -1230,6 +1172,7 @@ def analyze(
             else ("physics screen" if how == "physics screen" else "no principle model"),
             "routing": how,
             "matched": matched,
+            "suggestions": [{"category": c, "label": CATEGORIES[c]} for c in suggest],
         },
         "steps": steps,
         "requirements": b.requirements,
