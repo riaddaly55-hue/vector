@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
 import { drawConcept, type RenderSpec } from "./conceptRender";
+import "../missions/missions.css";
 
 /** Fiction-to-feasibility analyzer (Directive #6 M9): 13 steps, five classes, labelled evidence. */
 
