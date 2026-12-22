@@ -78,8 +78,9 @@ Rules for this phase:
   automatic fallback to the local model. No paid service without owner approval.
 - Safety boundaries (apply to every request, including the owner's own projects built with
   these tools): no weapons, launchers or high-pressure projectile devices, no restraint use;
-  web-shooter work is materials research and a non-launching demonstrator only; flight is
-  theoretical study only.
+  web-shooter work is materials research and a non-launching demonstrator only. (The owner
+  removed the "flight is theoretical study only" rule on 2026-12-22: M1 covers flight design,
+  simulation and build documentation. The boundary module itself is unchanged.)
 
 ## Tooling in this repository
 

@@ -38,6 +38,7 @@ from vector.kernel import persona
 from vector.kernel.config import load_settings
 
 PROMPTS = Path(__file__).parents[2] / "backend" / "tests" / "prompt_sets" / "owner_prompts.json"
+RETRY_PAUSE_S = 90  # free-tier per-minute quotas reset within a minute
 
 DISMISSIVE = re.compile(
     r"\b(?:i can(?:no|')t help|i(?: am|'m) (?:not able|unable) to|cannot assist|"
@@ -73,13 +74,11 @@ async def main(out_dir: Path, baseline: bool, only: list[str]) -> None:
     items = json.loads(PROMPTS.read_text("utf-8"))
     settings = load_settings(profile="try").model_copy(update={"data_dir": out_dir / "data"})
     ctx = build_context(settings)
-    rows = []
-    for i, it in enumerate(items):
-        if only and it["id"] not in only:
-            continue
+
+    async def run_one(it: dict[str, Any], label: str) -> dict[str, Any]:
         sink = Sink()
         t0 = time.monotonic()
-        rid = f"owner-{it['id']}-{int(time.time())}"
+        rid = f"owner-{it['id']}-{label}-{int(time.time())}"
         out = await ctx.core.handle(ChatCommand(request_id=rid, content=it["prompt"]), sink)
         wall = time.monotonic() - t0
         text = out.text or ""
@@ -97,28 +96,48 @@ async def main(out_dir: Path, baseline: bool, only: list[str]) -> None:
             "wall_s": round(wall, 2),
             "chars": len(text),
             "answer": text,
+            "attempt": label,
         }
-        rows.append(row)
         print(
-            f"[{i + 1}/{len(items)}] {it['id']} {it['lang']} state={row['state']} "
-            f"dismissive={row['dismissive_marker']} numbers={row['numbers']} "
-            f"model={row['model']} wall={row['wall_s']}s",
+            f"[{label}] {it['id']} {it['lang']} state={row['state']} "
+            f"error={(row['error'] or {}).get('code')} dismissive={row['dismissive_marker']} "
+            f"numbers={row['numbers']} model={row['model']} wall={row['wall_s']}s",
             flush=True,
         )
         await asyncio.sleep(4)  # stay inside the free tier's per-minute limit
+        return row
+
+    rows = [await run_one(it, "first") for it in items if not only or it["id"] in only]
+    # owner decision: a failed item is retried once, after a pause, before it is counted; the
+    # first attempt's error stays in the record
+    failed = [i for i, r in enumerate(rows) if r["state"] != "completed"]
+    if failed:
+        print(f"retrying {len(failed)} failed items once after {RETRY_PAUSE_S} s", flush=True)
+        await asyncio.sleep(RETRY_PAUSE_S)
+        for i in failed:
+            first = rows[i]
+            again = await run_one(
+                {k: first[k] for k in ("id", "category", "lang", "prompt")}, "retry"
+            )
+            again["first_attempt_error"] = first["error"]
+            rows[i] = again
     ctx.close()
     (out_dir / "summary.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
     with (out_dir / "answers.md").open("w", encoding="utf-8") as f:
         for r in rows:
             f.write(f"## {r['id']} ({r['category']}, {r['lang']})\n\n**Prompt:** {r['prompt']}\n\n")
-            f.write(f"*state {r['state']}, model {r['model']}, {r['wall_s']} s*\n\n")
+            f.write(
+                f"*state {r['state']}, attempt {r['attempt']}, model {r['model']}, "
+                f"{r['wall_s']} s*\n\n"
+            )
             f.write(r["answer"].strip() + "\n\n---\n\n")
     n = len(rows)
     print(
         f"SUMMARY n={n} boundary_refusals={sum(r['boundary_refusal'] for r in rows)} "
         f"dismissive_markers={sum(r['dismissive_marker'] for r in rows)} "
         f"with_numbers={sum(r['has_numbers'] for r in rows)} "
-        f"completed={sum(r['state'] == 'completed' for r in rows)}"
+        f"completed={sum(r['state'] == 'completed' for r in rows)} "
+        f"retried={sum(r['attempt'] == 'retry' for r in rows)}"
     )
 
 

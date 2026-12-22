@@ -127,7 +127,8 @@ def test_mjcf_is_built_from_the_spec_with_unit_conversion() -> None:
 
 
 def test_closed_forms_against_scipy_and_limits() -> None:
-    from scipy.special import ellipk as sp_ellipk  # parameter m = k²
+    special = pytest.importorskip("scipy.special")  # forge extra; not in the base CI job
+    sp_ellipk = special.ellipk  # parameter m = k²
 
     for k in (0.0, 0.1, 0.5, 0.9, 0.99):
         assert ellipk(k) == pytest.approx(float(sp_ellipk(k * k)), rel=1e-13)

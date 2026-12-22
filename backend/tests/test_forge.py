@@ -333,7 +333,7 @@ def test_frontend_fixtures_match_the_engine() -> None:
     """The HUD fixtures hold the engine's transforms; regenerate: python tests/forge_fixtures.py"""
     import json
 
-    import numpy as np
+    np = pytest.importorskip("numpy")  # forge extra; the base CI job does not install it
 
     from tests.forge_fixtures import FRONTEND, fixtures
 

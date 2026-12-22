@@ -20,9 +20,12 @@ safety-boundary module and do not alter it silently), with the project's non-neg
   dimensions and manufacturing steps for weapons are not.
 - Items from the reference clips that are weapons or close to them (a wrist-worn flame
   projector, a handheld high-power laser) are not built or modelled as devices.
-- "Flight is theoretical study only" stays the owner's own rule: M1 delivers analysis and
-  simulation; the tethered-to-free-flight test plan is written as a study document, and
-  any change to this rule is the owner's explicit decision, recorded in a decision record.
+- Flight (owner decision 2026-12-22): the "flight is theoretical study only" rule is removed.
+  M1 runs at full scope: design, simulation and build documentation, including
+  human-carrying flight. The safety-boundary module (`core/safety.py`) is kept exactly as it
+  is (owner decision the same day); its planner clause still says "flight is theoretical
+  study only". Open point for the owner: that sentence can make the planner decline flight
+  build steps; it is left unchanged until the owner decides.
 - Owner-first behaviour (#7) changes tone, not the boundary: no dismissal and no lecturing.
   When a request touches the boundary, VECTOR says so in one line and offers the nearest
   in-scope research or simulation path.
@@ -52,7 +55,8 @@ Standing: Earth twin agent continues; at most 2–3 parallel agents.
 
 | Item | Status |
 |---|---|
-| #7 owner-first | planned (phase 1, next) |
+| #7 owner-first | built (d67dc36): persona clause in Core/planner/agent/missions prompts, owner settings panel (Settings > General), 42-prompt set, 50 unit tests; live run: 0 boundary refusals, 0 dismissive markers, 39/42 with numbers, 22/42 completed before retry (free-tier errors logged in `docs/verification/d6/owner-first/`); reviewer tone score pending |
+| D5 finish (phase 2) | in progress |
 | M1–M9 | planned |
 | #8 | planned |
 | Owner acceptance | none yet |

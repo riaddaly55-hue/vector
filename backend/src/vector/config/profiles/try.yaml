@@ -26,3 +26,6 @@ router_personal_providers: [gemini]
 scholarly_providers: [openalex, arxiv]
 ollama_enabled: false
 local_model_max_params_b: 0
+# Gemini 3 spends part of the output budget on hidden reasoning: 1024 cut engineering answers
+# off mid-sentence in the Directive #7 live evaluation
+core_max_output_tokens: 4096
