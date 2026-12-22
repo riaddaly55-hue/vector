@@ -547,3 +547,18 @@ button:disabled { cursor: not-allowed; }
 .vx-twin-gains { display: inline-flex; gap: 4px; align-items: center; }
 .vx-twin-error { color: var(--vx-orange); }
 .vx-twin-sat { color: var(--vx-orange); }
+/* fiction-to-feasibility workspace (Directive #6 M9) */
+.vx-fz-main { overflow-y: auto; }
+.vx-fz-render { width: 100%; max-width: 960px; height: auto; border: 1px solid var(--vx-line, #3a2a10); background: #000; }
+.vx-fz-verdict { display: grid; gap: 6px; margin-bottom: 10px; }
+.vx-fz-class { display: inline-block; padding: 1px 8px; border: 1px solid currentColor; border-radius: 3px; font-size: 12px; color: var(--vx-gold); }
+.vx-fz-class[data-class="difficult"] { color: var(--vx-orange); }
+.vx-fz-class[data-class="breakthrough"], .vx-fz-class[data-class="inconsistent"] { color: var(--vx-orange); font-weight: 600; }
+.vx-fz-class[data-class="unknown"] { color: #b6b6b6; }
+.vx-fz-table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.vx-fz-table td, .vx-fz-table th { padding: 2px 6px; border-bottom: 1px solid rgba(220, 164, 60, 0.15); text-align: start; }
+.vx-fz-ev { font-size: 11px; opacity: 0.85; }
+.vx-fz-ev[data-ev="assumed"] { color: var(--vx-orange); }
+.vx-fz-steps details summary { cursor: pointer; color: var(--vx-gold); }
+.vx-fz-refs { font-size: 12px; }
+.vx-fz textarea { width: 100%; }

@@ -221,6 +221,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Read the Earth source registry and run pure Earth-system models "
             "(energy balance) on validated numbers; no code, files, network or processes",
         ),
+        # Fiction-to-feasibility analyzer (Directive #6 M9): pure first-principles models
+        CapabilitySpec(
+            "feasibility.model",
+            Risk.R0,
+            description="Run the fiction-to-feasibility models on validated numbers and cited "
+            "reference data; no code, files, network or processes",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

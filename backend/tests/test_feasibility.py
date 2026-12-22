@@ -1,0 +1,160 @@
+"""Fiction-to-feasibility analyzer (Directive #6 M9): the 13 steps, five classes, the five
+benchmark concepts against hand-computed references, and the Guardian-gated tool."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vector.feasibility import CLASSES, analyze, classify_ratio
+from vector.feasibility.analyze import REFERENCES, STEPS, detect_category
+from vector.guardian import AuditLog, Guardian
+from vector.guardian.models import CAPABILITIES, Risk
+from vector.kernel.events import EventBus
+from vector.persistence import Database
+from vector.tools import ToolRegistry, ToolService, builtin_tools
+
+BENCHMARKS = {
+    "Palm-sized fusion power source": ("power_source", "breakthrough"),
+    "Personal flight pack": ("flight", "difficult"),
+    "Self-healing armour": ("protective", "breakthrough"),
+    "Smart adhesive fibre": ("adhesive_fibre", "breakthrough"),
+    "Gesture-controlled holographic display": ("display", "inconsistent"),
+}
+
+
+def _value(a: dict[str, Any], name: str) -> float:
+    for s in a["steps"]:
+        for v in s["values"]:
+            if v["name"].startswith(name):
+                return float(v["value"])
+    raise KeyError(name)
+
+
+def _req(a: dict[str, Any], name: str) -> dict[str, Any]:
+    return next(r for r in a["requirements"] if r["name"].startswith(name))
+
+
+def test_ratio_classes_and_ordering() -> None:
+    assert CLASSES == ("established", "difficult", "breakthrough", "unknown", "inconsistent")
+    assert classify_ratio(0.5) == "established" and classify_ratio(1.0) == "established"
+    assert classify_ratio(2.9) == "difficult" and classify_ratio(3.1) == "breakthrough"
+    assert classify_ratio(math.nan) == "unknown" and classify_ratio(-1) == "unknown"
+
+
+@pytest.mark.parametrize(("concept", "expected"), list(BENCHMARKS.items()))
+def test_benchmarks_have_13_steps_labelled_values_and_real_references(
+    concept: str, expected: tuple[str, str]
+) -> None:
+    a = analyze(concept)
+    assert (a["category"], a["classification"]["class"]) == expected
+    assert [s["title"] for s in a["steps"]] == list(STEPS) and len(a["steps"]) == 13
+    assert all(s["values"] or s["notes"] for s in a["steps"])  # no empty step
+    for s in a["steps"]:
+        for v in s["values"]:
+            assert v["evidence"] in ("computed", "reference", "assumed", "input")
+            assert math.isfinite(v["value"])
+            if v["evidence"] == "reference":
+                assert v["ref"] in REFERENCES  # reference data always cites its source
+    assert a["references"] and all(r["key"] in REFERENCES for r in a["references"])
+    assert a["evidence_counts"]["computed"] >= 3
+    assert a["options"] and a["best_path"]["class"] in CLASSES
+    assert "not validated engineering models" in a["disclaimer"]
+
+
+def test_fusion_numbers_match_hand_calculation() -> None:
+    a = analyze("palm-sized fusion reactor")
+    # 1 MW for 1 h at 30 % conversion: 1.2e10 J of fusion / 17.6 MeV × 5.03 u of D+T
+    fuel_mg = 3.6e9 / 0.3 / (17.6 * 1.602176634e-13) * 5.03 * 1.66053906660e-27 * 1e6
+    assert _value(a, "D-T fuel burned") == pytest.approx(fuel_mg, rel=1e-3)
+    assert fuel_mg == pytest.approx(35.5, abs=0.1)
+    dens = 1e6 / 0.3 / 5e-4
+    n = math.sqrt(4 * dens / (2.65e-22 * 17.6 * 1.602176634e-13))
+    assert _value(a, "Required ion density") == pytest.approx(n, rel=1e-3)
+    b = math.sqrt(2 * 1.25663706212e-6 * 2 * n * 15 * 1.602176634e-16 / 0.05)
+    assert _value(a, "Confining magnetic field") == pytest.approx(b, rel=1e-3)
+    assert _req(a, "Fuel mass")["class"] == "established"  # fuel itself is no problem
+    assert _req(a, "Neutron wall load")["ratio"] > 100
+    assert _value(a, "Li-ion mass") == pytest.approx(3.6e9 / (250 * 3600), rel=1e-3)
+
+
+def test_flight_momentum_theory_and_options() -> None:
+    a = analyze("personal jetpack")
+    w = 120 * 9.80665
+    area = 2 * math.pi * 0.3**2 / 4
+    p = w * math.sqrt(w / (2 * 1.225 * area))
+    assert _value(a, "Ideal hover power") == pytest.approx(p, rel=1e-3)  # Leishman eq. 2.15
+    batt = p / 0.7 / 0.85 * 600 / (250 * 0.7 * 3600)
+    assert _value(a, "Battery mass") == pytest.approx(batt, rel=1e-3)
+    assert _value(a, "Turbojet fuel mass") == pytest.approx(1.2 * w * 0.13 / 6, rel=1e-3)
+    assert a["best_path"]["option"] == "Small turbojets"
+    # bigger rotors are a better electric option than the small fans described
+    opts = {o["name"]: o["class"] for o in a["options"]}
+    rank = CLASSES.index
+    assert rank(opts["Electric, two 1.5 m rotors"]) <= rank(opts["Electric, as described"])
+
+
+def test_inputs_override_assumptions_and_are_labelled() -> None:
+    a = analyze("flight pack", params={"pack_kg": 150.0, "rotor_m": 1.0})
+    assert a["classification"]["class"] == "established"
+    vals = [v for s in a["steps"] for v in s["values"] if v["note"] == "parameter pack_kg"]
+    assert vals and vals[0]["evidence"] == "input" and vals[0]["value"] == 150.0
+    assert analyze("flight pack", params={"warp": 1.0})["ignored_params"] == ["warp"]
+
+
+def test_display_free_space_is_inconsistent_unless_a_medium_is_used() -> None:
+    a = analyze("floating hologram display")
+    assert _req(a, "Visible image in empty air")["class"] == "inconsistent"
+    pitch = 532e-9 / (2 * math.sin(math.radians(45))) * 1e9
+    assert _value(a, "Pixel pitch") == pytest.approx(pitch, rel=1e-3)
+    assert {o["name"] for o in a["options"]} >= {"Photophoretic-trap volumetric display"}
+    b = analyze("floating hologram display", params={"free_space": 0.0})
+    assert b["classification"]["class"] == "breakthrough"
+
+
+def test_adhesive_fibre_stays_inside_the_safety_boundary() -> None:
+    a = analyze("smart adhesive fibre")
+    text = " ".join(n for s in a["steps"] for n in s["notes"])
+    assert "outside VECTOR's safety boundary" in text
+    d = 2 * math.sqrt(800 * 3 / 1.1e9 / math.pi) * 1000
+    assert _value(a, "Single-fibre diameter") == pytest.approx(d, rel=1e-3)
+
+
+def test_unknown_concept_is_unknown_and_arabic_is_detected() -> None:
+    a = analyze("a time machine")
+    assert a["category"] is None and a["classification"]["class"] == "unknown"
+    assert detect_category("مفاعل اندماج بحجم الكف") == "power_source"
+    assert detect_category("حقيبة طيران شخصية") == "flight"
+
+
+def test_tool_is_r0_and_runs_through_guardian(tmp_path: Path) -> None:
+    assert CAPABILITIES["feasibility.model"].min_risk == Risk.R0
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    db = Database.open(tmp_path / "tools.db")
+    try:
+        reg = ToolRegistry(db)
+        for t in builtin_tools():
+            reg.register(t)
+        d = next(t.definition for t in builtin_tools() if t.definition.id == "feasibility.analyze")
+        assert d.risk == 0 and d.required_capabilities == ("feasibility.model",)
+        svc = ToolService(db, reg, Guardian(AuditLog(tmp_path / "audit.db"), EventBus(), [ws]))
+        rec = asyncio.run(
+            svc.submit(
+                "feasibility.analyze", {"concept": "Personal flight pack"}, actor="user:owner"
+            )
+        )
+        assert rec.status == "completed", rec.error
+        out = rec.result["output"]
+        assert out["data"]["classification"]["class"] == "difficult"
+        assert "Difficult but feasible" in out["text"] and "Small turbojets" in out["text"]
+        bad = asyncio.run(
+            svc.submit("feasibility.analyze", {"concept": "x" * 500}, actor="user:owner")
+        )
+        assert bad.status != "completed"
+    finally:
+        db.close()

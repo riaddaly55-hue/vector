@@ -9,6 +9,7 @@ from vector.tools.discovery import DiscoveryService, discovery_tools
 from vector.tools.documents import document_tools
 from vector.tools.earth import earth_tools
 from vector.tools.engineering import EngineeringService, engineering_tools
+from vector.tools.feasibility import feasibility_tools
 from vector.tools.files import file_tools
 from vector.tools.forge import ForgeService, forge_tools
 from vector.tools.geometry import GeometryService, geometry_tools
@@ -44,6 +45,7 @@ def builtin_tools() -> list[Tool]:
         *reality_tools(),
         *perception_tools(),
         *earth_tools(),
+        *feasibility_tools(),
         *forge_tools(),
     ]
 
@@ -80,6 +82,7 @@ __all__ = [
     "document_tools",
     "earth_tools",
     "engineering_tools",
+    "feasibility_tools",
     "file_tools",
     "forge_tools",
     "geometry_tools",

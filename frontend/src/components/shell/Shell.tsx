@@ -47,6 +47,7 @@ type Icon = ComponentType<{ size?: number; strokeWidth?: number }>;
 const ModelingWorkspace = lazy(() => import("../../reality/ModelingWorkspace"));
 const PerceptionWorkspace = lazy(() => import("../../perception/PerceptionWorkspace"));
 const EarthWorkspace = lazy(() => import("../../earth/EarthWorkspace"));
+const FeasibilityWorkspace = lazy(() => import("../../feasibility/FeasibilityWorkspace"));
 const StudioWorkspace = lazy(() => import("../../studio/StudioWorkspace"));
 const MissionWorkspace = lazy(() => import("../../missions/MissionWorkspace"));
 const ResearchWorkspace = lazy(() => import("../../research/ResearchWorkspace"));
@@ -125,6 +126,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [preview, setPreview] = useState(false);
   // the Earth digital twin (standing track, docs/earth-twin.md)
   const [earth, setEarth] = useState(false);
+  // the fiction-to-feasibility analyzer (Directive #6 M9)
+  const [feasibility, setFeasibility] = useState(false);
   // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
   const [studio, setStudio] = useState<{ job: string | null } | null>(null);
   useEffect(() => {
@@ -285,11 +288,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && studio === null) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && studio === null) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, preview, earth, studio, onHome, voice.client, browserVoice.speech]);
+  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, studio, onHome, voice.client, browserVoice.speech]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -325,6 +328,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setStudio({ job: null });
         setCommandNote({ text: `${t("command.opening")} ${t("studio.title")}`, failed: false });
+      } else if (nav.kind === "feasibility") {
+        setDrawer(null);
+        setFeasibility(true);
+        setCommandNote({ text: `${t("command.opening")} ${t("fz.title")}`, failed: false });
       } else if (nav.kind === "earth") {
         setDrawer(null);
         setEarth(true);
@@ -624,6 +631,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         {studio && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("studio.loading")}</p>}>
             <StudioWorkspace key={studio.job ?? "new"} job={studio.job} onClose={() => setStudio(null)} />
+          </Suspense>
+        )}
+        {feasibility && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("fz.loading")}</p>}>
+            <FeasibilityWorkspace onClose={() => setFeasibility(false)} />
           </Suspense>
         )}
         {earth && (

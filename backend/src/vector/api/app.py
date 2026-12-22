@@ -31,6 +31,7 @@ from vector.api import discovery as discovery_routes
 from vector.api import earth as earth_routes
 from vector.api import engineering as engineering_routes
 from vector.api import engines as engine_routes
+from vector.api import feasibility as feasibility_routes
 from vector.api import forge as forge_routes
 from vector.api import geometry as geometry_routes
 from vector.api import home as home_routes
@@ -792,6 +793,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(geometry_routes.build_router(API, [Depends(require_token)]))
     app.include_router(earth_routes.build_router(API, [Depends(require_token)]))
     app.include_router(forge_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(feasibility_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))
     app.include_router(perception_routes.build_router(API, [Depends(require_token)]))
