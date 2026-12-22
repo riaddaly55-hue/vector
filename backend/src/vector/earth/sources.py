@@ -167,6 +167,91 @@ SEISMIC_B = Layer(
     "verification, never observed data",
 )
 
+GLOBAL_TEMPERATURE = Layer(
+    id="global_temperature",
+    title="Global mean surface temperature anomaly (HadCRUT5 and GISTEMP v4)",
+    kind="observation",
+    provider="Met Office Hadley Centre / CRU HadCRUT5 analysis and NASA GISS GISTEMP v4, as "
+    "mirrored monthly by the open 'datasets/global-temp' data package on GitHub",
+    host="raw.githubusercontent.com",
+    licence="CC BY 4.0 (data package); HadCRUT5 Open Government Licence; GISTEMP public domain",
+    licence_url="https://github.com/datasets/global-temp",
+    citation="Morice, C.P. et al. (2021) HadCRUT5, JGR Atmospheres 126, e2019JD032361, "
+    "doi:10.1029/2019JD032361; GISTEMP Team (2025) GISTEMP v4, NASA GISS; Lenssen, N. et al. "
+    "(2019) JGR 124, doi:10.1029/2018JD029522; mirror: github.com/datasets/global-temp",
+    time_coverage="HadCRUT5 1850 to the latest month; GISTEMP 1880 to the latest month",
+    resolution="global mean, monthly; an annual value only for years with all 12 months",
+    refresh_s=7 * 86400,
+    tool="earth.global_temperature",
+    notes="station and sea-surface observations combined by statistical analysis (HadCRUT5 "
+    "and GISTEMP are observational products, not model output); read from a third-party "
+    "mirror, so values are cross-checked against each other and against published numbers",
+)
+
+CLIMATE_HINDCAST = Layer(
+    id="climate_hindcast",
+    title="Two-layer energy-balance model forced by observed historical forcing (hindcast)",
+    kind="model",
+    provider="computed here (vector.earth.ebm) from IGCC 2024 effective radiative forcing and "
+    "HadCRUT5",
+    host="raw.githubusercontent.com",
+    licence="forcing: MIT (ClimateIndicator/forcing-timeseries); temperature: see "
+    "global_temperature; output computed here",
+    licence_url="https://github.com/ClimateIndicator/forcing-timeseries",
+    citation="Forster, P.M. et al. (2025) Indicators of Global Climate Change 2024, ESSD 17, "
+    "doi:10.5194/essd-17-2641-2025 (forcing, best estimate 1750-2024; Smith, C. et al., "
+    "doi:10.5281/zenodo.10706344); Held, I.M. et al. (2010) J. Climate 23, 2418; Geoffroy, O. "
+    "et al. (2013) J. Climate 26, 1841 (two-layer model and CMIP5-mean parameters)",
+    time_coverage="1750-2024 forcing; fit and test periods you choose inside 1850-2024",
+    resolution="global mean, annual",
+    refresh_s=30 * 86400,
+    tool="earth.climate_hindcast",
+    notes="one parameter (the feedback λ) is fitted on the fit years only; the test years are "
+    "never seen by the fit. A model checked against observation, not a projection",
+)
+
+ERA5_MONTHLY = Layer(
+    id="era5_monthly",
+    title="ERA5 monthly 2 m temperature anomaly (WeatherBench 2 copy on Google Cloud)",
+    kind="reanalysis",
+    provider="ECMWF ERA5 from the Copernicus Climate Change Service, regridded by Google "
+    "Research WeatherBench 2 (public bucket gs://weatherbench2)",
+    host="storage.googleapis.com",
+    licence="ERA5: Copernicus licence (free, attribution: contains modified Copernicus Climate "
+    "Change Service information); WeatherBench 2 copy CC BY 4.0",
+    licence_url="https://weatherbench2.readthedocs.io/en/latest/data-guide.html",
+    citation="Hersbach, H. et al. (2020) The ERA5 global reanalysis, QJRMS 146, 1999-2049, "
+    "doi:10.1002/qj.3803; Rasp, S. et al. (2024) WeatherBench 2, JAMES 16, "
+    "doi:10.1029/2023MS004019",
+    time_coverage="January 1959 to December 2022 (the copy ends 2023-01-10); climatology 1990-2019",
+    resolution="64 × 32 cells (5.625°, conservative regridding of ERA5's 0.25°), 6-hourly "
+    "values averaged here to monthly means",
+    refresh_s=90 * 86400,
+    tool="earth.reanalysis_anomaly",
+    notes="reanalysis is model output constrained by observations, not a measurement; the "
+    "anomaly is against WeatherBench 2's 1990-2019 6-hourly climatology",
+)
+
+REGIONAL_QUAKES = Layer(
+    id="regional_catalogue",
+    title="Southern California earthquake catalogue (SCEDC on AWS)",
+    kind="observation",
+    provider="Southern California Earthquake Data Center (Caltech / USGS, Southern California "
+    "Seismic Network) on the AWS Open Data Registry (scedc-pds)",
+    host="scedc-pds.s3.amazonaws.com",
+    licence="Open data; cite SCEDC (2013) and the Southern California Seismic Network",
+    licence_url="https://registry.opendata.aws/southern-california-earthquakes/",
+    citation="SCEDC (2013) Southern California Earthquake Data Center, Caltech, "
+    "doi:10.7909/C3WD3XH1; Hutton, K., Woessner, J. & Hauksson, E. (2010) BSSA 100(2), 423-446",
+    time_coverage="1932 to the present, one file per year",
+    resolution="individual local events (event type eq, geographic type l) between 32-37° N "
+    "and 122-114° W, as reported; magnitude types mixed (mostly ML, Mw for large events)",
+    refresh_s=86400,
+    tool="earth.regional_catalogue",
+    notes="the b-value, completeness magnitude and Omori-Utsu fit are model results computed "
+    "here from the observed events",
+)
+
 LAYERS: dict[str, Layer] = {
     layer.id: layer
     for layer in (
@@ -177,6 +262,10 @@ LAYERS: dict[str, Layer] = {
         ENERGY_BALANCE,
         STATION_TREND,
         SEISMIC_B,
+        GLOBAL_TEMPERATURE,
+        CLIMATE_HINDCAST,
+        ERA5_MONTHLY,
+        REGIONAL_QUAKES,
     )
 }
 EARTH_HOSTS: frozenset[str] = frozenset(

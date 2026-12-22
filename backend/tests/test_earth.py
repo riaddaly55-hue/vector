@@ -406,13 +406,17 @@ def test_source_registry_labels() -> None:
     for layer in LAYERS.values():
         assert layer.kind in {"observation", "reanalysis", "reference", "model", "scenario"}
         assert layer.citation and layer.resolution and layer.time_coverage
-        assert (layer.host is None) == (layer.kind == "model")
+        if layer.host is None:  # computed here; a model may still read its inputs from a host
+            assert layer.kind == "model"
     assert LAYERS["weather_archive"].kind == "reanalysis"  # never presented as a measurement
     assert {
         "s3.amazonaws.com",
         "earthquake.usgs.gov",
         "archive-api.open-meteo.com",
         "noaa-ghcn-pds.s3.amazonaws.com",
+        "raw.githubusercontent.com",
+        "storage.googleapis.com",
+        "scedc-pds.s3.amazonaws.com",
     } == EARTH_HOSTS
 
 
@@ -553,7 +557,7 @@ def test_earth_tools_risk_classes_and_execution(earth_env: EarthEnv) -> None:
     defs = {
         t.definition.id: t.definition for t in builtin_tools() if t.definition.category == "earth"
     }
-    assert len(defs) == 9
+    assert len(defs) == 13
     for tid, d in defs.items():
         net = tid not in ("earth.layers", "earth.energy_balance", "earth.gutenberg_richter")
         assert d.risk == (2 if net else 0)
