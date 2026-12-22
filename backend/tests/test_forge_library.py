@@ -80,7 +80,9 @@ def test_every_entry_names_a_source_and_has_mates() -> None:
         row = c.public()
         assert row["source"]
         assert row["mates"], c.id
-        assert row["mass_basis"] in ("datasheet", "computed from volume")
+        assert row["mass_basis"] in ("datasheet", "computed from volume") or row[
+            "mass_basis"
+        ].startswith("steel at 7.85")
 
 
 def test_search_filters_by_text_and_family() -> None:

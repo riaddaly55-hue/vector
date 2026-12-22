@@ -41,6 +41,12 @@ Category = Literal[
     "cryosleep",
     "hoverboard",
     "humanoid",
+    "star_collector",
+    "terraforming",
+    "antimatter",
+    "wormhole",
+    "mind_upload",
+    "tube_train",
 ]
 ParamName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 ParamValue = Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
@@ -124,7 +130,7 @@ def feasibility_tools() -> list[Tool]:
                 capabilities=(MODEL_CAP,),
                 risk=0,
                 side_effect="none",
-                version="0.2.0",
+                version="0.3.0",
                 status="implemented",
                 documentation="Pure computation with cited reference data; docs/feasibility.md.",
             ),

@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from vector.feasibility import grand
 from vector.feasibility.routing import named
 
 G0 = 9.80665
@@ -132,6 +133,16 @@ REFERENCES: dict[str, tuple[str, str | None]] = {
         "road loads)",
         None,
     ),
+    "ma2012": (
+        "X.-S. Ma et al., Quantum teleportation over 143 kilometres using active feed-forward, "
+        "Nature 489, 269 (2012)",
+        "10.1038/nature11472",
+    ),
+    "riebe2004": (
+        "M. Riebe et al., Deterministic quantum teleportation with atoms, Nature 429, 734 (2004)",
+        "10.1038/nature02570",
+    ),
+    **grand.REFERENCES,
 }
 
 
@@ -169,8 +180,8 @@ def _cloak(b: Any) -> None:
         100.0,
         "",
         "vs about 100 (assumed, optimistic for compact optical delay)",
-        "schurig2006",
     )
+    b.cite("schurig2006")
     b.opt(
         "Camouflage from one viewpoint: camera and display",
         "established",
@@ -203,8 +214,10 @@ def _teleport(b: Any) -> None:
         "orders of magnitude more.",
     )
     b.n(8, "Feedstock of the same elements at the receiver.")
-    b.n(9, "Quantum states of single photons and atoms have been teleported since 1997.")
-    b.req("Transfer time for one object", t, 86400.0, "s", "vs one day", "bouwmeester1997")
+    b.n(9, "Quantum states of photons have been teleported since 1997 and of atoms since 2004.")
+    b.cite("bouwmeester1997")
+    b.cite("riebe2004")
+    b.req("Transfer time for one object", t, 86400.0, "s", "vs one day (chosen target)")
     b.opt(
         "Send the design, make the object there",
         "established",
@@ -337,9 +350,8 @@ def _tractor(b: Any) -> None:
         "Optical tweezers hold particles of micrometres; acoustic arrays move beads of "
         "millimetres.",
     )
-    b.req(
-        "Light power", p, 1e5, "W", "vs a 100 kW continuous industrial laser (assumed)", "marzo2015"
-    )
+    b.req("Light power", p, 1e5, "W", "vs a 100 kW continuous industrial laser (assumed)")
+    b.cite("marzo2015")
     b.opt("Acoustic holding of small beads", "established", "Millimetre objects at centimetres.")
     b.opt("Magnetic gripping or a tether", "established", "For metal parts, or with contact.")
     b.n(11, "Range and mass scaling of acoustic traps; no pull is known that scales to kilograms.")
@@ -465,9 +477,9 @@ def _nanobot(b: Any) -> None:
         p * 3600 / 1e9,
         0.3 * vol,
         "m³",
-        "energy for 1 h at 1 GJ/m³ vs 30 % of the robot",
-        "nelson2010",
+        "energy for 1 h at 1 GJ/m³ (assumed cell) vs 30 % of the robot",
     )
+    b.cite("nelson2010")
     bits = 1e4 * (50e-9) ** 3
     b.req(
         "Room for a 10 000-element controller",
@@ -506,7 +518,7 @@ def _time(b: Any) -> None:
     )
     b.cite("einstein1905")
     b.cite("hawking1992")
-    b.v(1, "Speed needed", math.sqrt(1 - 1 / gamma**2) if gamma > 1 else 0.0, "of c", "computed")
+    beta = b.v(1, "Speed needed", math.sqrt(1 - 1 / gamma**2), "of c", "computed")
     e = b.v(3, "Kinetic energy", max(0.0, gamma - 1) * m * C0 * C0, "J", "computed")
     b.v(4, "Power to reach it in one year", e / 3.156e7, "W", "computed")
     b.v(
@@ -529,15 +541,17 @@ def _time(b: Any) -> None:
         "",
         "no accepted theory decides it",
         cls="unknown",
+        group="direction",
         reason="open question",
     )
+    b.v(3, "The same in years of world energy use (600 EJ)", e / 6e20, "", "computed")
     b.req(
-        "Energy for travel to the future",
-        e,
-        6e20,
-        "J",
-        "vs one year of world primary energy, about 600 EJ (assumed)",
-        cls=None,
+        "Speed for travel to the future",
+        beta,
+        6.4e-4,
+        "of c",
+        "vs the fastest spacecraft so far, about 192 km/s near the Sun",
+        group="direction",
     )
     b.opt("Fast particles as clocks", "established", "Muon lifetimes stretch as predicted.")
     b.n(11, "Quantum gravity: whether closed time-like curves can form at all.")
@@ -563,37 +577,87 @@ def _spin_gravity(b: Any) -> None:
     b.n(7, "Only the drives and life support release heat; rotation itself needs no power.")
     b.n(2, "Rotating ring or tethered modules, spin-up thrusters, balancing, docking hub.")
     b.n(9, "Short-radius centrifuges and crewed stations without rotation.")
-    b.req("Structure diameter in orbit", 2 * r, 109.0, "m", "vs the longest crewed station, 109 m")
+    b.req(
+        "Structure diameter in orbit",
+        2 * r,
+        109.0,
+        "m",
+        "vs the longest crewed station, 109 m; up to ten times that is taken as a matter of "
+        "assembly, not of new physics (judgement)",
+        cls="difficult" if 3 * 109 < 2 * r <= 10 * 109 else None,
+    )
     b.opt("Two modules on a tether", "difficult", "Gives the radius at a small mass.")
     b.n(11, "Human adaptation to rotation; spin-up and docking with a large rotating structure.")
 
 
 def _wireless_power(b: Any) -> None:
-    d = b.p(1, "distance_m", 5.0, "m", "Distance")
-    a = b.p(5, "aperture_m", 0.3, "m", "Diameter of each antenna or coil")
-    pw = b.p(4, "power_w", 60.0, "W", "Power delivered")
-    f = b.p(1, "frequency_hz", 5.8e9, "Hz", "Beam frequency")
+    text = b.text.lower()
+    # (distance, coil size, power, frequency) of the everyday kinds, when the words name one
+    if re.search(r"\b(?:cars?|evs?|vehicles?|bus(?:es)?|trucks?)\b", text):
+        kind = (0.15, 0.5, 7000.0, 85e3)
+    elif re.search(r"brush|phones?|\bpads?\b|watch|earbuds?|implants?|\bcontact\b", text):
+        kind = (0.005, 0.05, 10.0, 130e3)
+    else:
+        kind = (5.0, 0.3, 60.0, 5.8e9)
+    d = b.p(1, "distance_m", kind[0], "m", "Distance")
+    a = b.p(5, "aperture_m", kind[1], "m", "Diameter of each antenna or coil")
+    pw = b.p(4, "power_w", kind[2], "W", "Power delivered")
+    f = b.p(1, "frequency_hz", kind[3], "Hz", "Frequency")
+    lam = C0 / f
+    near = d < lam / (2 * math.pi)
     b.n(
         1,
-        "Coils couple only over about their own size. Beyond that power must be beamed, and "
-        "diffraction sets the share caught: 1 − exp(−τ²), τ = π D²/(4 λ d).",
+        "Closer than λ/2π two coils share a magnetic field: tuned coils of high quality factor "
+        "still pass power over several coil radii. Farther away the power must be beamed, and "
+        "diffraction sets the share caught.",
     )
+    b.cite("kurs2007")
     b.cite("brown1984")
-    lam = C0 / f
-    tau = math.pi * a * a / (4 * lam * d)
-    eta = b.v(1, "Beam efficiency by diffraction", 1 - math.exp(-tau * tau), "", "computed")
+    b.v(1, "Edge of the near field, λ/2π", lam / (2 * math.pi), "m", "computed")
+    if near:
+        q = b.p(1, "coil_q", 950.0, "", "Quality factor of the coils (2007 experiment)")
+        r = a / 2
+        k = b.v(
+            1,
+            "Coupling of the coils",
+            0.7 * (r * r / (r * r + d * d)) ** 1.5,
+            "",
+            "computed",
+            note="dipole law for facing coils; 0.7 assumed for coils in contact",
+        )
+        u2 = (k * q) ** 2
+        eta = b.v(
+            1,
+            "Best link efficiency, U²/(1+√(1+U²))², U = kQ",
+            _link(u2),
+            "",
+            "computed",
+            "kurs2007",
+        )
+        electronics = 0.85
+    else:
+        tau = math.pi * a * a / (4 * lam * d)
+        eta = b.v(
+            1,
+            "Beam efficiency by diffraction",
+            -math.expm1(-tau * tau),
+            "",
+            "computed",
+            note="1 − exp(−τ²), τ = πD²/(4λd)",
+        )
+        electronics = 0.5
     src = b.v(
         4,
         "Transmitted power",
-        pw / max(eta, 1e-12) / 0.5,
+        pw / max(eta, 1e-12) / electronics,
         "W",
         "computed",
-        note="50 % electronics at both ends together",
+        note=f"{electronics:.0%} electronics at both ends together (assumed)",
     )
     b.v(3, "Energy sent per hour", src * 3600, "J", "computed")
     b.v(7, "Power not delivered", src - pw, "W", "computed")
-    dens = b.v(4, "Beam intensity at the receiver", pw / (math.pi * a * a / 4), "W/m²", "computed")
-    b.v(5, "Antenna mass at 5 kg/m²", 2 * 5 * math.pi * a * a / 4, "kg", "assumed")
+    face = math.pi * a * a / 4
+    b.v(5, "Antenna or coil mass at 5 kg/m²", 2 * 5 * face, "kg", "assumed")
     b.n(2, "Transmitter, antenna or coil, rectifier, tracking, safety shut-off.")
     b.n(6, "Thrust: none.")
     b.n(8, "Copper litz coils and ferrites; phased arrays; rectifying diodes.")
@@ -603,21 +667,33 @@ def _wireless_power(b: Any) -> None:
         src / pw,
         3.3,
         "",
-        "vs an end-to-end efficiency of 30 % (assumed target)",
-        "kurs2007",
+        "vs an end-to-end efficiency of 30 % (chosen target)",
     )
-    b.req(
-        "Intensity in a space with people",
-        dens,
-        10.0,
-        "W/m²",
-        "vs the usual public exposure limit of 10 W/m² at microwave frequencies",
-    )
+    if near:
+        b.caveats.append(
+            "Magnetic exposure limits near the coils and the heating of metal objects between "
+            "them are not modelled."
+        )
+    else:
+        dens = b.v(4, "Beam intensity at the receiver", pw / face, "W/m²", "computed")
+        b.req(
+            "Intensity in a space with people",
+            dens,
+            10.0,
+            "W/m²",
+            "vs the usual public exposure limit of 10 W/m² at microwave frequencies",
+        )
     b.opt("Charging pad", "established", "Millimetres of distance, above 80 % efficiency.")
+    b.opt("Resonant coils", "difficult", "A few coil radii of distance at reduced efficiency.")
     b.opt(
         "Laser to a photovoltaic cell, with interlock", "difficult", "Narrow beam, line of sight."
     )
     b.n(11, "Exposure limits against useful power; tracking; efficiency at range.")
+
+
+def _link(u2: float) -> float:
+    """Best efficiency of two tuned coils for the squared figure of merit U²."""
+    return u2 / (1 + math.sqrt(1 + u2)) ** 2
 
 
 def _weather(b: Any) -> None:
@@ -642,8 +718,8 @@ def _weather(b: Any) -> None:
         2.25e10,
         "W",
         "vs the largest power station, about 22.5 GW",
-        "bruintjes1999",
     )
+    b.cite("bruintjes1999")
     b.opt("Cloud seeding", "difficult", "Needs suitable clouds; the effect is hard to prove.")
     b.opt("Desalination and storage", "established", "Water without weather, about 3 kWh/m³.")
     b.n(11, "Statistical proof of seeding; prediction limits of chaotic flow; effects downwind.")
@@ -680,7 +756,8 @@ def _assembler(b: Any) -> None:
         "Scanning tunnelling microscopes place single atoms; ribosomes and 3D printers build "
         "larger things.",
     )
-    b.req("Assembly time", t, 86400.0, "s", "vs one day", "eigler1990")
+    b.cite("eigler1990")
+    b.req("Assembly time", t, 86400.0, "s", "vs one day (chosen target)")
     b.opt("3D printing with several materials", "established", "Shapes, not arbitrary matter.")
     b.opt(
         "Programmable chemistry and biosynthesis", "difficult", "Molecules, one family at a time."
@@ -877,7 +954,7 @@ MODELS: dict[str, Concept] = {
     ),
     "brain_interface": Concept(
         "Brain-computer interface",
-        r"brain[- ](?:computer|machine) (?:interface|link|implant)s?|neural (?:link|interface|implant)s?|mind[- ]reading (?:device|machine|helmet|headset)s?|واجهة\s+(?:ال)?دماغ",
+        r"brain[- ](?:computer|machine) (?:interface|link|implant)s?|neural (?:link|interface|implant)s?|mind[- ]reading (?:device|machine|helmet|headset)s?|(?:cochlear|retinal) implants?|deep brain stimulat\w+|(?:ال)?قراءة\s+(?:ال)?(?:أفكار|افكار)|واجهة\s+(?:ال)?دماغ",
         _bci,
     ),
     "nanobots": Concept(
@@ -925,31 +1002,131 @@ MODELS: dict[str, Concept] = {
         r"humanoids?(?: robots?)?|androids? (?:robot|servant|helper|worker)s?|robot butlers?|روبوت\s+(?:ال)?بشري",
         _humanoid,
     ),
+    "star_collector": Concept(
+        "Star-scale energy collector",
+        r"dyson (?:sphere|swarm|shell|ring|bubble)s?|(?:كرة|غلاف)\s+دايسون",
+        grand.dyson,
+    ),
+    "terraforming": Concept(
+        "Terraforming Mars",
+        r"terraform\w*|(?:ال)?استصلاح\s+(?:ال)?مريخ",
+        grand.terraform,
+    ),
+    "antimatter": Concept(
+        "Antimatter propulsion",
+        r"anti-?matter (?:\w+ )?(?:rocket|engine|drive|propulsion|thruster|reactor|ship|starship|fuel|battery|power)\w*|(?:صاروخ|محرك|وقود)\s+(?:ال)?(?:مادة\s+(?:ال)?مضادة|مادة\s+مضادة)",
+        grand.antimatter,
+    ),
+    "wormhole": Concept(
+        "Wormhole passage",
+        r"worm-? ?holes?|star-? ?gates?|einstein[- ]rosen bridges?|(?:ال)?ثقب\s+(?:ال)?دودي",
+        grand.wormhole,
+    ),
+    "mind_upload": Concept(
+        "Copying a mind to a computer",
+        r"(?:mind|brain|consciousness) (?:upload|transfer|emulation|cop(?:y|ying))\w*|upload\w* (?:\w+ )?(?:\w+ )?(?:minds?|consciousness|brains?)|(?:نقل|رفع|تحميل)\s+(?:ال)?(?:وعي|عقل)",
+        grand.mind_upload,
+    ),
+    "tube_train": Concept(
+        "Vacuum-tube train",
+        r"hyper-?loops?|vac(?:uum)?[- ]?(?:tube )?trains?|vactrains?|(?:ال)?هايبرلوب",
+        grand.tube_train,
+    ),
 }
 _RX = {
     k: re.compile(rf"(?<!\w)(?:[وفبلك]?ال|[وفبلك])?(?:{m.pattern})(?!\w)", re.IGNORECASE)
     for k, m in MODELS.items()
 }
-# phrases that contain a concept's words but mean something ordinary
-_ORDINARY = re.compile(
-    r"\b(?:molecular|amber|charmm|chargers?|wheels?|paint|insurance)\b",
-    re.IGNORECASE,
-)
+# words that give a concept's phrase an ordinary meaning, for that concept alone
+_ORDINARY: dict[str, str] = {
+    "force_field": r"molecular|amber|charmm|proteins?|fenc(?:e|es|ing)",
+    "hoverboard": r"chargers?|wheels?|insurance",
+    "cloak": r"paint|insurance",
+    "humanoid": r"phones?",
+    "wormhole": r"compost\w*|soil|gardens?",
+    "tube_train": r"kids|toys?|cleaner",
+    "antimatter": r"hospital|scanner|tomography",
+}
+# descriptions that name a version which exists: (words, class, what exists, reference)
+_VARIANTS: dict[str, tuple[str, str, str, str | None]] = {
+    "teleport": (
+        r"quantum (?:states?|information|bits?|teleport\w*)|qubits?|photons?",
+        "established",
+        "Quantum states of photons were teleported over 143 km in 2012",
+        "ma2012",
+    ),
+    "weather": (
+        r"cloud[- ]seeding|seeding clouds?",
+        "difficult",
+        "Cloud seeding is practised; its gain is small and hard to prove",
+        "bruintjes1999",
+    ),
+    "cryosleep": (
+        r"embryos?|sperm|oocytes?|eggs?|(?:blood|stem) cells?|cell lines?|tissue samples?",
+        "established",
+        "Cells and embryos are stored in liquid nitrogen routinely",
+        None,
+    ),
+    "brain_interface": (
+        r"cochlear|deep brain stimulat\w*",
+        "established",
+        "Approved implants of this kind are in clinical use; they send signals in, and the word "
+        "rate modelled here does not apply",
+        None,
+    ),
+    "tractor_beam": (
+        r"beads?|cells?|particles?|droplets?|microscop\w+",
+        "established",
+        "Optical tweezers and acoustic traps move small objects",
+        "ashkin1986",
+    ),
+    "artificial_gravity": (
+        r"centrifuges?",
+        "established",
+        "Short-arm human centrifuges are in use on the ground",
+        None,
+    ),
+}
+
+
+def variant(key: str, concept: str) -> tuple[str, str, str | None] | None:
+    """(class, what exists, reference) when the text names a version that exists today."""
+    if key == "teleport" and re.search(
+        r"\b(?:people|persons?|humans?|bod(?:y|ies)|matter|objects?|cargo)\b",
+        concept,
+        re.IGNORECASE,
+    ):
+        return None
+    row = _VARIANTS.get(key)
+    if row and re.search(rf"\b(?:{row[0]})\b", concept, re.IGNORECASE):
+        return row[1:]
+    return None
 
 
 def find(concept: str) -> list[tuple[str, str]]:
     """(key, matched words) of every library concept named in the text."""
-    if _ORDINARY.search(concept):
-        return []
-    return [(k, hit) for k, rx in _RX.items() if (hit := named(rx, concept))]
+    out = []
+    for k, rx in _RX.items():
+        if k in _ORDINARY and re.search(rf"\b(?:{_ORDINARY[k]})\b", concept, re.IGNORECASE):
+            continue
+        if hit := named(rx, concept):
+            out.append((k, hit))
+    return out
 
 
 # ---- the general screen
 
 SIZES: list[tuple[str, float, str]] = [
+    (
+        r"contact lens(?:es)?|pills?|capsules?|chips?|tattoos?|patch(?:es)?|عدسة|حبة|كبسولة",
+        0.01,
+        "tiny",
+    ),
     (r"palm|pocket|finger|ring|wrist|watch|pen|coin|كف|جيب|إصبع", 0.2, "hand-held"),
     (r"glove|helmet|glasses|shoe|boot|belt|wearable|headset|قفاز|خوذة|نظارة|حذاء", 1.0, "worn"),
-    (r"suit|backpack|jacket|portable|بدلة|حقيبة|سترة|محمول", 10.0, "carried"),
+    (r"drones?|(?:quad|multi)-?(?:copters?|rotors?)|ornithopters?|درون", 2.0, "small aircraft"),
+    (r"helicopters?|gliders?|طائرة\s+مروحية", 1000.0, "light aircraft"),
+    (r"suit|exo-?skeletons?|backpack|jacket|portable|بدلة|حقيبة|سترة|محمول", 10.0, "carried"),
     (
         r"cars?|vehicles?|motorcycles?|boats?|submarines?|robots?|سيارة|مركبة|غواصة|روبوت",
         500.0,
@@ -967,14 +1144,14 @@ SIZES: list[tuple[str, float, str]] = [
 class Function:
     name: str
     words: str
-    power: Callable[[float], float]  # W from the mass in kg
+    power: Callable[[float], float] | None  # W from the mass in kg; None: no honest estimate
     principle: str
     parts: str
     materials: str
     nearest: str
     gap: str
     other: str
-    ref: str
+    ref: str | None
 
 
 def _ground(m: float) -> float:  # rolling at 1.4 m/s (small) to 15 m/s (vehicle), Crr 0.015
@@ -984,8 +1161,32 @@ def _ground(m: float) -> float:  # rolling at 1.4 m/s (small) to 15 m/s (vehicle
 
 FUNCTIONS: list[Function] = [
     Function(
+        "travels in space",
+        r"rockets?|space-?(?:ships?|crafts?)|starships?|interstellar|satellites?|orbit\w*|صاروخ|(?:ال)?سفينة\s+(?:ال)?فضا\w+|قمر\s+صناعي",
+        None,
+        "Rocket equation: Δv = vₑ·ln(m₀/m₁); the propellant share grows exponentially with Δv",
+        "engine, propellant, guidance, thermal protection",
+        "aluminium-lithium or steel tanks, ceramic heat shields",
+        "launch vehicles and ion-propelled probes",
+        "the Δv wanted against the exhaust speed available",
+        "a smaller payload or a longer trip",
+        "goldstein",
+    ),
+    Function(
+        "supplies energy",
+        r"generat\w*|power (?:plants?|stations?|source|core)|turbines?|reactors?|harvest\w*|energy source|يولد|مولد|محطة\s+طاقة|توليد",
+        None,
+        "A generator converts a source; it never creates energy, so the source sets the limit",
+        "source, converter, storage, control",
+        "copper, steel and semiconductors",
+        "generators, solar panels and batteries",
+        "the size of the source: name it to get a number",
+        "a proven source with storage",
+        "callen1985",
+    ),
+    Function(
         "flies or hovers",
-        r"fl(?:y|ies|ying|oats?|oating)|hover\w*|levitat\w*|airborne|يطير|طائر\w*|يحلق|تحليق",
+        r"fl(?:y|ies|ying|oats?|oating)|hover\w*|levitat\w*|airborne|drones?|helicopters?|(?:quad|multi)-?(?:copters?|rotors?)|ornithopters?|aircraft|يطير|طائر\w*|يحلق|تحليق",
         lambda m: (m * G0) ** 1.5 / math.sqrt(2 * 1.225 * max(0.02, m / 20)) / 0.6,
         "Flight: air is pushed down; hover power is T^1.5/√(2ρA) over the figure of merit",
         "rotors or wing, drives, flight control",
@@ -1041,7 +1242,7 @@ FUNCTIONS: list[Function] = [
         "LED lighting and displays",
         "brightness against daylight",
         "reflective displays, which need little power",
-        "griffiths",
+        None,
     ),
     Function(
         "senses or recognises",
@@ -1089,13 +1290,21 @@ FUNCTIONS: list[Function] = [
         "approved medical devices of the same kind",
         "clinical evidence",
         "established treatment with better monitoring",
-        "incropera",
+        None,
     ),
 ]
 
 
+# "lifts a car", "carries people": the object is not the device
+_OBJECT = re.compile(
+    r"\b((?:lift|carr|pull|push|mov|tow|throw|grab|hold)\w*)\s+(?:an? |the |up |whole )*\w+",
+    re.IGNORECASE,
+)
+
+
 def functions_of(text: str) -> list[Function]:
     """Functions named in the text; Arabic verbs match with either third-person prefix."""
+    text = _OBJECT.sub(r"\1", text)
     out = []
     for f in FUNCTIONS:
         words = f.words.replace("|ي", "|[يت]")
@@ -1105,30 +1314,24 @@ def functions_of(text: str) -> list[Function]:
 
 
 def general(b: Any, concept: str) -> None:
-    """Functional decomposition with textbook relations; the claim itself stays unmodelled."""
-    size, label = next(
-        (
-            (m, n)
-            for rx, m, n in SIZES
-            if re.search(rf"(?<!\w)(?:ال)?(?:{rx})(?!\w)", concept, re.I)
-        ),
-        (5.0, "size not stated"),
-    )
+    """Functional decomposition with textbook relations; the claim itself stays unmodelled.
+    A number appears only for a function named in the text or from a value the user gave."""
     found = functions_of(concept)
-    m = b.p(5, "mass_kg", size, "kg", f"Device mass ({label})")
-    if "duration_s" in b.params:
-        secs = b.p(3, "duration_s", 3600.0, "s", "Run time")
-    else:
-        secs = 3600 * b.p(3, "runtime_h", 1.0, "h", "Run time")
-    share = b.p(5, "battery_share", 0.3, "", "Battery share of the mass")
-    eff = b.p(7, "efficiency", 0.8, "", "Efficiency from store to function")
+    own = _OBJECT.sub(r"\1", concept)
+    sized = next(
+        ((m, n) for rx, m, n in SIZES if re.search(rf"(?<!\w)(?:ال)?(?:{rx})(?!\w)", own, re.I)),
+        None,
+    )
+    # the estimates scale with mass, so without a size in the text there is nothing to scale
+    timed = [(f, f.power) for f in found if f.power and (sized or "mass_kg" in b.params)]
+    powered = "power_w" in b.params or bool(timed)
     b.n(
         1,
         "Read from the description: "
         + (
             "it " + "; ".join(f.name for f in found) + "."
             if found
-            else "no function VECTOR recognises, so only general limits are applied."
+            else "no function VECTOR recognises, so only general limits are stated."
         ),
     )
     b.n(
@@ -1139,19 +1342,102 @@ def general(b: Any, concept: str) -> None:
     b.cite("callen1985")
     for f in found:
         b.n(1, f.principle + ".")
-        b.cite(f.ref)
+        if f.ref:
+            b.cite(f.ref)
+    m = None
+    if timed or "mass_kg" in b.params:
+        size, label = sized or (5.0, "size not stated")
+        m = b.p(5, "mass_kg", size, "kg", f"Device mass ({label})")
+    if powered:
+        _budget(b, timed, m, found)
+    else:
+        b.asks = [
+            ("mass_kg", "Device mass", "kg"),
+            ("power_w", "Average useful power", "W"),
+            ("runtime_h", "Run time", "h"),
+        ]
+        why = (
+            "the description gives no size or power to scale from"
+            if found
+            else "the description names no function VECTOR recognises"
+        )
+        b.n(3, f"Not estimated: {why}. Give power_w and runtime_h, and it is power × time.")
+        b.n(4, "Not estimated: give power_w, or say what the device does and how much of it.")
+        if m is None:
+            b.n(5, "Not estimated: give mass_kg.")
+        b.n(6, "Thrust matters only if it must fly or accelerate: then at least its weight.")
+        b.n(7, "Every watt drawn ends as heat; without a power figure the heat is open too.")
+    parts = [f.parts for f in found] or ["the part that does the claimed job (not identified)"]
+    b.n(2, "Energy store and power conversion; " + "; ".join(parts) + "; structure; safety.")
+    if found:
+        b.n(8, "; ".join(dict.fromkeys(f.materials for f in found)) + ".")
+        b.n(9, "Nearest by function: " + "; ".join(f.nearest for f in found) + ".")
+    else:
+        b.n(8, "Open: materials follow from what the device must do.")
+        b.n(9, "None could be named from the description.")
+    b.req(
+        "The claimed effect itself",
+        math.nan,
+        1.0,
+        "",
+        "whether the claimed combination works is not modelled",
+        None,
+        "unknown",
+        reason="not modelled",
+    )
+    b.caveats.append(
+        "No specific model exists for this concept. "
+        + (
+            "The numbers are order-of-magnitude estimates from its functions and mass; give "
+            "power_w, mass_kg and runtime_h to sharpen them."
+            if powered
+            else "No numbers are shown, because nothing in the description supports one; say what "
+            "it does, or give mass_kg, power_w and runtime_h."
+        )
+    )
+    for f in found:
+        b.n(11, f"To close: {f.gap} ({f.name}).")
+        b.n(12, f"Consider {f.other}.")
+    if not found:
+        b.n(11, "Say what it does (moves, lifts, heats, senses, shows, makes) and how much of it.")
+        b.n(12, "Split it into parts with one function each and analyse them separately.")
+    b.n(12, "Build the smallest demonstrator of the least certain function first.")
+
+
+def _budget(b: Any, timed: list[Any], m: float | None, found: list[Function]) -> None:
+    """Energy, battery, fuel and heat for the power given or estimated from the functions."""
+    if "duration_s" in b.params:
+        secs = b.p(3, "duration_s", 3600.0, "s", "Run time")
+    else:
+        secs = 3600 * b.p(3, "runtime_h", 1.0, "h", "Run time")
+    eff = b.p(7, "efficiency", 0.8, "", "Efficiency from store to function")
     if "power_w" in b.params:
         total = b.p(4, "power_w", 1.0, "W", "Average useful power")
     else:
-        parts_w: list[tuple[str, float, str | None]] = [
-            (f"Power: {f.name}", f.power(m), f.ref) for f in found
-        ] or [("Power at 10 W per kg (no function recognised)", 10 * m, None)]
-        for name, watts, ref in parts_w:
-            b.v(4, name, watts, "W", "assumed", ref, "order-of-magnitude estimate from the mass")
-        total = b.v(4, "Total useful power", sum(x[1] for x in parts_w), "W", "computed")
+        assert m is not None
+        watts = [(f, power(m)) for f, power in timed]
+        for f, w in watts:
+            b.v(
+                4,
+                f"Power: {f.name}",
+                w,
+                "W",
+                "assumed",
+                None,
+                "order-of-magnitude estimate from the mass",
+            )
+        total = b.v(4, "Total useful power", sum(w for _, w in watts), "W", "computed")
+    skipped = [f.name for f in found if f.power is None]
+    if skipped and "power_w" not in b.params:
+        b.n(4, "Not included, no honest estimate: " + "; ".join(skipped) + ".")
     draw = b.v(4, "Power drawn from the store", total / eff, "W", "computed")
     e = b.v(3, "Energy for the run time", draw * secs, "J", "computed")
     pack = b.v(5, "Battery at 175 Wh/kg", e / 3600 / PACK_WH_KG, "kg", "computed")
+    b.v(7, "Heat to reject (losses)", draw - total, "W", "computed")
+    if m is None:
+        b.n(6, "Give mass_kg to size the thrust and to check the battery against the mass.")
+        return
+    share = b.p(5, "battery_share", 0.3, "", "Battery share of the mass")
     store = share * m
     b.v(
         3,
@@ -1161,12 +1447,10 @@ def general(b: Any, concept: str) -> None:
         "computed",
         note="for the store's share of the mass",
     )
-    b.v(7, "Heat to reject (losses)", draw - total, "W", "computed")
-    surface = 0.06 * m ** (2 / 3)
     b.v(
         7,
         "Surface temperature rise at 10 W/(m²·K)",
-        (draw - total) / (10 * surface),
+        (draw - total) / (10 * 0.06 * m ** (2 / 3)),
         "K",
         "computed",
         "incropera",
@@ -1176,57 +1460,8 @@ def general(b: Any, concept: str) -> None:
         b.v(6, "Thrust to hover", m * G0, "N", "computed")
     else:
         b.v(6, "Support force", m * G0, "N", "computed", note="nothing in the text needs thrust")
-    parts = [f.parts for f in found] or ["the part that does the claimed job (not identified)"]
-    b.n(2, "Energy store and power conversion; " + "; ".join(parts) + "; structure; safety.")
-    b.n(
-        8,
-        "Lithium-ion cells; "
-        + "; ".join(dict.fromkeys([f.materials for f in found] or ["aluminium or polymer housing"]))
-        + ".",
-    )
-    b.n(
-        9,
-        "Nearest by function: "
-        + "; ".join([f.nearest for f in found] or ["none could be named from the description"])
-        + ".",
-    )
-    b.req(
-        "Battery for the run time",
-        pack,
-        store,
-        "kg",
-        "vs the store's share of the mass",
-        group="energy store",
-    )
-    b.req(
-        "Fuel at 30 % conversion for the run time",
-        e / (43e6 * 0.3),
-        store,
-        "kg",
-        "vs the store's share of the mass",
-        group="energy store",
-    )
-    b.req(
-        "The claimed effect itself",
-        math.nan,
-        1.0,
-        "",
-        "its functions are estimated; whether the claimed combination works is not modelled",
-        None,
-        "unknown",
-        reason="not modelled",
-    )
-    b.caveats.append(
-        "No specific model exists for this concept. The numbers are order-of-magnitude estimates "
-        "from its functions and mass; give power_w, mass_kg and runtime_h to sharpen them."
-    )
-    for f in found:
-        b.n(11, f"To close: {f.gap} ({f.name}).")
-        b.n(12, f"Consider {f.other}.")
-    if not found:
-        b.n(
-            11,
-            "Say what it does (moves, lifts, heats, senses, shows, makes) for a sharper estimate.",
-        )
-        b.n(12, "Split it into parts with one function each and analyse them separately.")
-    b.n(12, "Build the smallest demonstrator of the least certain function first.")
+    for name, need in (
+        ("Battery for the run time", pack),
+        ("Fuel at 30 % conversion for the run time", e / (43e6 * 0.3)),
+    ):
+        b.req(name, need, store, "kg", "vs the store's share of the mass", group="energy store")

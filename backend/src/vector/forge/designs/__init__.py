@@ -25,6 +25,7 @@ class DesignPart:
     local: Any = None
     placement: tuple[float, ...] | None = None
     mesh_key: str | None = None
+    props: Any = None  # volume, centre and inertia, filled once by ``part_props``
 
 
 @dataclass
@@ -53,6 +54,9 @@ class Design:
     # (joint names, minimum of the sum of their angles in degrees, reason): limits that depend on
     # two joints together, e.g. a folded shoulder plus elbow that would hit the base
     coupled: list[tuple[tuple[str, str], float, str]] = field(default_factory=list)
+    # driving dimensions a viewer can draw and edit: parameter, link, two points (mm, home pose),
+    # the direction the dimension line is pulled out, and "linear", "diameter" or "radius"
+    dimensions: list[dict[str, Any]] = field(default_factory=list)
 
     def allowed(self, angles: dict[str, float]) -> bool:
         for j in self.joints:
@@ -81,6 +85,7 @@ def warm_all(tol: float = 0.12, ang: float = 0.35) -> None:
     tolerance), so a warm worker's first job reuses the memoized parts and their meshes."""
     from vector.forge.designs import arm6
     from vector.forge.library.build import face_mesh
+    from vector.forge.ops.design import part_props
 
     design = arm6.build({})
     seen: set[str] = set()
@@ -88,3 +93,4 @@ def warm_all(tol: float = 0.12, ang: float = 0.35) -> None:
         if p.local is not None and p.mesh_key and p.mesh_key not in seen:
             seen.add(p.mesh_key)
             face_mesh(p.local, tol, ang)
+            part_props(p)

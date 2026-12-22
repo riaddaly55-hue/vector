@@ -37,6 +37,27 @@ scene is drawn by a software renderer without a GPU, which takes most of the res
 | Smart adhesive fibre | Smart adhesive fibre (material and attachment only) | Established | Established: mechanical anchors | 3 / 4 | 10 s |
 | Gesture-controlled holographic display | Mid-air display | Inconsistent with established physical laws | Established: head-mounted AR or aerial real-image display | 3 / 4 | 10 s |
 
+## Changes after the third independent review (3/5)
+
+1. **No invented numbers.** A concept that nothing in the description sizes gets no numeric value at
+   all, only the laws, the parts and a request for mass, power and run time. Before, "Dyson sphere"
+   and random letters got the same table.
+2. **Six more models**: star-scale collector, terraforming, antimatter, wormhole, mind copying and
+   vacuum-tube train.
+3. **Time travel to the future** compares the speed needed with the fastest spacecraft (about
+   192 km/s). It was shown as "Established".
+4. **Wireless power** uses the near-field coil formula inside λ/2π. It reproduces the 2007
+   experiment (about 40 % over 2 m) within 5 points, and a car charging pad is now "Established".
+5. **Fewer false verdicts**: heat pumps, mills, solar lamps and a "reactionless valve" are no longer
+   "Inconsistent"; versions that exist (quantum-state teleportation, cloud seeding, embryo storage,
+   cochlear implants) carry their real status.
+6. **Eleven more phrasings of impossible claims** are caught, four of them Arabic.
+7. **References** are cited only beside the principle or device they support, not beside assumed
+   limits. The basis of every requirement is now visible text instead of a tooltip.
+
+All 45 DOIs in the reference tables were looked up in OpenAlex on 2026-12-22 (`doi_check.md`); each
+one resolves to the cited work.
+
 ## Changes after the second independent review (3/5, two blockers)
 
 1. **Concepts outside the five categories get a real analysis.** Before, they got placeholder text.

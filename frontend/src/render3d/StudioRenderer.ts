@@ -20,7 +20,7 @@ import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { material } from "./materials";
-import { faceInfo, faceRegion, faceRegions, nearestEdge, type EdgeInfo, type FaceInfo, type Vec3 } from "./brep";
+import { faceInfo, faceRegion, nearestEdge, type EdgeInfo, type FaceInfo, type Vec3 } from "./brep";
 
 export type Look = "studio" | "hologram" | "clay";
 export type SelectMode = "part" | "face" | "edge";
@@ -35,7 +35,9 @@ export interface BrepPick {
   point: Vec3;
   normal: Vec3 | null;
   /** the same face in the frame of ``node`` (its home pose): what a mate is stored in */
-  local: { point: Vec3; centroid: Vec3; normal: Vec3 | null };
+  local: { point: Vec3; centroid: Vec3; normal: Vec3 | null; circle: { centre: Vec3; radius: number; normal: Vec3; distance: number } | null };
+  /** the CAD name of the picked part (glTF extras), or the node name */
+  host: string;
 }
 
 const PICK_FACE = new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, opacity: 0.55, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide, toneMapped: false });
@@ -89,9 +91,13 @@ export class StudioRenderer {
   private nodes = new Map<string, THREE.Object3D>();
   private base = new Map<string, THREE.Matrix4>();
   private explodeDir = new Map<string, THREE.Vector3>();
-  /** library parts mated to a node: children of that node, so they follow its joint and explode */
-  private hosted = new Map<string, THREE.Group>();
-  private faceCache = new WeakMap<THREE.BufferGeometry, FaceInfo[]>();
+  /** each node's box in its own frame, and the hidden and see-through nodes (kept across rebuilds) */
+  private boxes = new Map<string, THREE.Box3>();
+  private hiddenNodes = new Set<string>();
+  private opacities = new Map<string, number>();
+  private groundY = 0;
+  /** what the camera distance is fitted to: the model's sphere at the current explode factor */
+  private fitted = { center: new THREE.Vector3(), radius: 100 };
   private explode = 0;
   private section: THREE.Plane | null = null;
   private selected: string | null = null;
@@ -99,6 +105,8 @@ export class StudioRenderer {
   private center = new THREE.Vector3();
   onFrame: ((fps: number) => void) | null = null;
   onSelect: ((name: string | null) => void) | null = null;
+  /** called after every drawn frame, so an HTML overlay can follow the camera and the model */
+  onDraw: (() => void) | null = null;
   /** called with the measured face or edge after a click in face / edge mode */
   onPickBrep: ((p: BrepPick | null) => void) | null = null;
   selectMode: SelectMode = "part";
@@ -262,6 +270,7 @@ export class StudioRenderer {
   /** Load a GLB produced by the forge worker; returns one entry per mesh node. */
   async load(data: ArrayBuffer): Promise<PartInfo[]> {
     const gltf = await new GLTFLoader().parseAsync(data, "");
+    const again = this.nodes.size > 0;
     this.clear();
     const infos: PartInfo[] = [];
     gltf.scene.traverse((o) => {
@@ -269,7 +278,6 @@ export class StudioRenderer {
       if (!mesh.isMesh || mesh.userData.overlay) return;
       const extras = (mesh.userData ?? {}) as Record<string, unknown>;
       const preset = String(extras.material ?? "aluminum_brushed");
-      mesh.material = material(preset);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       const tris = (mesh.geometry.index?.count ?? mesh.geometry.attributes.position!.count) / 3;
@@ -280,8 +288,20 @@ export class StudioRenderer {
       this.root.add(child);
       this.nodes.set(child.name, child);
       this.base.set(child.name, child.matrix.clone());
+      child.visible = !this.hiddenNodes.has(child.name);
+      const m = child.matrix.clone();
+      child.matrix.identity();
+      child.matrixAutoUpdate = false;
+      child.matrixWorldNeedsUpdate = true;
+      const parent = child.parent;
+      child.removeFromParent();
+      this.boxes.set(child.name, new THREE.Box3().setFromObject(child));
+      parent!.add(child);
+      child.matrix.copy(m);
+      child.matrixWorldNeedsUpdate = true;
+      this.styleNode(child.name);
     }
-    this.frame();
+    this.frame(again);
     return infos;
   }
 
@@ -292,15 +312,18 @@ export class StudioRenderer {
     }
     this.edges.clear();
     this.overlay = null;
-    this.hosted.clear();
+    this.marker = null;
+    this.selected = null;
+    this.boxes.clear();
     this.nodes.clear();
     this.base.clear();
     this.explodeDir.clear();
     this.invalidate();
   }
 
-  /** Fit camera, lights, ground and shadow frustum to the model. */
-  frame(): void {
+  /** Fit camera, lights, ground and shadow frustum to the model; ``keepView`` leaves the camera alone. */
+  frame(keepView = false): void {
+    this.root.position.y = 0;
     this.root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(this.root);
     if (box.isEmpty()) return;
@@ -308,19 +331,16 @@ export class StudioRenderer {
     this.center.copy(sphere.center);
     this.radius = Math.max(sphere.radius, 1);
     const r = this.radius;
+    this.groundY = box.min.y;
     this.ground.position.set(sphere.center.x, box.min.y - 0.002 * r, sphere.center.z);
-    this.ground.scale.setScalar(r * 6);
     this.key.position.set(this.center.x + r * 1.6, this.center.y + r * 2.4, this.center.z + r * 1.2);
     this.key.target.position.copy(this.center);
-    const cam = this.key.shadow.camera;
-    cam.left = -r * 1.6; cam.right = r * 1.6; cam.top = r * 1.6; cam.bottom = -r * 1.6;
-    cam.near = r * 0.1; cam.far = r * 8;
-    cam.updateProjectionMatrix();
-    this.camera.near = r / 200;
-    this.camera.far = r * 60;
-    this.camera.position.set(this.center.x + r * 2.2, this.center.y + r * 1.25, this.center.z + r * 2.6);
-    this.camera.updateProjectionMatrix();
-    this.controls.target.copy(this.center);
+    this.shadowFit(r);
+    if (!keepView) {
+      this.camera.position.set(this.center.x + r * 2.2, this.center.y + r * 1.25, this.center.z + r * 2.6);
+      this.controls.target.copy(this.center);
+      this.fitted = { center: this.center.clone(), radius: r };
+    }
     this.controls.update();
     (this.bokeh.uniforms as Record<string, { value: number }>)["focus"]!.value = this.camera.position.distanceTo(this.center);
     this.gtao.updateGtaoMaterial({ radius: r * 0.12, distanceExponent: 1, thickness: r * 0.05, scale: 1 });
@@ -330,8 +350,58 @@ export class StudioRenderer {
       const d = c.sub(this.center);
       this.explodeDir.set(name, d.lengthSq() > 1e-9 ? d : new THREE.Vector3(0, 1, 0));
     }
-    if (this.opts.edges) this.buildEdges();
+    if (this.explode > 0) this.settle();
+    this.buildEdges();
     this.invalidate();
+  }
+
+  /** Light frustum, clip planes and ground disc for a model of radius ``r``. */
+  private shadowFit(r: number): void {
+    const cam = this.key.shadow.camera;
+    cam.left = -r * 1.6; cam.right = r * 1.6; cam.top = r * 1.6; cam.bottom = -r * 1.6;
+    cam.near = this.radius * 0.1; cam.far = r * 8;
+    cam.updateProjectionMatrix();
+    this.camera.near = this.radius / 200;
+    this.camera.far = r * 60;
+    this.camera.updateProjectionMatrix();
+    this.ground.scale.setScalar(r * 6);
+  }
+
+  /** The model's world box from the cached node boxes (fast enough to run on every frame). */
+  private worldBox(): THREE.Box3 {
+    this.root.updateMatrixWorld(true);
+    const box = new THREE.Box3(), b = new THREE.Box3();
+    for (const [name, n] of this.nodes) {
+      const own = this.boxes.get(name);
+      if (own && !own.isEmpty()) box.union(b.copy(own).applyMatrix4(n.matrixWorld));
+    }
+    return box;
+  }
+
+  /** Lift the exploded model so nothing goes through the ground, and move the camera with its size,
+   *  keeping the direction and zoom the user chose. */
+  private settle(): void {
+    this.root.position.y = 0;
+    let center = this.center.clone(), radius = this.radius;
+    if (this.explode > 0) {
+      const box = this.worldBox();
+      if (!box.isEmpty()) {
+        const lift = Math.max(0, this.groundY - box.min.y);
+        this.root.position.y = lift;
+        box.translate(new THREE.Vector3(0, lift, 0));
+        const s = box.getBoundingSphere(new THREE.Sphere());
+        center = s.center;
+        radius = Math.max(s.radius, this.radius);
+      }
+    }
+    this.root.updateMatrixWorld(true);
+    const off = this.camera.position.clone().sub(this.controls.target).multiplyScalar(radius / this.fitted.radius);
+    this.controls.target.add(center.clone().sub(this.fitted.center));
+    this.camera.position.copy(this.controls.target).add(off);
+    this.fitted = { center, radius };
+    this.shadowFit(radius);
+    this.controls.update();
+    this.syncEdges();
   }
 
   // ------------------------------------------------------------------ options
@@ -362,17 +432,40 @@ export class StudioRenderer {
     this.ground.visible = o.look !== "hologram";
     this.scene.background = o.look === "hologram" ? null : new THREE.Color(0x0a0908);
     this.renderer.setClearColor(0x000000, o.look === "hologram" ? 0 : 1);
-    this.root.traverse((x) => {
-      const mesh = x as THREE.Mesh;
-      if (!mesh.isMesh || mesh.userData.overlay) return;
-      const preset = String((mesh.userData ?? {}).material ?? "");
-      if (o.look === "studio") mesh.material = material(preset);
-      else if (o.look === "clay") mesh.material = CLAY;
-      else mesh.material = HOLO_FILL;
-    });
+    for (const name of this.nodes.keys()) this.styleNode(name);
     this.buildEdges();
     this.renderer.shadowMap.needsUpdate = true;
     this.invalidate();
+  }
+
+  /** The one place a node gets its materials: look, then opacity, then the selection tint. */
+  private styleNode(name: string): void {
+    const opacity = this.opacities.get(name) ?? 1;
+    const tint = this.selected === name && this.opts.look !== "hologram";
+    this.nodes.get(name)?.traverse((x) => {
+      const mesh = x as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.overlay) return;
+      const old = mesh.material as THREE.Material;
+      const shared = this.opts.look === "studio" ? material(String(mesh.userData.material ?? "aluminum_brushed")) : this.opts.look === "clay" ? CLAY : HOLO_FILL;
+      let m: THREE.Material = shared;
+      if (opacity < 1 || tint) {
+        const own = shared.clone() as THREE.MeshPhysicalMaterial;
+        own.userData = { own: true };
+        if (opacity < 1) {
+          own.transparent = true;
+          own.opacity = shared.opacity * opacity;
+          own.depthWrite = false;
+        }
+        if (tint) {
+          own.emissive = new THREE.Color("#ff9a1f");
+          own.emissiveIntensity = 0.35;
+        }
+        m = own;
+      }
+      mesh.material = m;
+      mesh.castShadow = opacity > 0.5;
+      if (old?.userData?.own) old.dispose();
+    });
   }
 
   private buildEdges(): void {
@@ -382,7 +475,8 @@ export class StudioRenderer {
     this.root.updateMatrixWorld(true);
     this.root.traverse((x) => {
       const mesh = x as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.visible || mesh.userData.overlay) return;
+      if (!mesh.isMesh || mesh.userData.overlay) return;
+      for (let n: THREE.Object3D | null = mesh; n && n !== this.root; n = n.parent) if (!n.visible) return;
       const g = new THREE.EdgesGeometry(mesh.geometry, 28);
       const l = new THREE.LineSegments(g, lineMat);
       l.matrixAutoUpdate = false;
@@ -408,16 +502,15 @@ export class StudioRenderer {
   /** Set many node matrices with one redraw (joint poses). */
   setNodeMatrices(ms: Iterable<[string, THREE.Matrix4]>): void {
     for (const [name, m] of ms) if (this.nodes.has(name)) this.base.set(name, m.clone());
-    for (const name of this.nodes.keys()) this.placeNode(name);
-    this.renderer.shadowMap.needsUpdate = true;
+    this.placeAll();
   }
 
-  setNodeMatrix(name: string, m: THREE.Matrix4 | number[]): void {
-    const n = this.nodes.get(name);
-    if (!n) return;
-    const mat = Array.isArray(m) ? new THREE.Matrix4().fromArray(m) : m;
-    this.base.set(name, mat.clone());
-    this.placeNode(name);
+  private placeAll(): void {
+    for (const name of this.nodes.keys()) this.placeNode(name);
+    if (this.explode > 0 || this.root.position.y !== 0) this.settle();
+    this.syncEdges();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.invalidate();
   }
 
   private placeNode(name: string): void {
@@ -432,17 +525,21 @@ export class StudioRenderer {
       n.matrix.premultiply(new THREE.Matrix4().makeTranslation(local.x, local.y, local.z));
     }
     n.matrixWorldNeedsUpdate = true;
-    this.syncEdges();
-    this.invalidate();
   }
 
   setExplode(f: number): void {
-    this.explode = Math.max(0, Math.min(2, f));
+    const next = Math.max(0, Math.min(2, f));
+    if (next === this.explode) return;
+    this.explode = next;
     for (const name of this.nodes.keys()) this.placeNode(name);
+    this.settle();
     this.renderer.shadowMap.needsUpdate = true;
+    this.invalidate();
   }
 
   setVisible(name: string, visible: boolean): void {
+    if (visible) this.hiddenNodes.delete(name);
+    else this.hiddenNodes.add(name);
     const n = this.nodes.get(name);
     if (n) n.visible = visible;
     this.buildEdges();
@@ -450,22 +547,9 @@ export class StudioRenderer {
   }
 
   setOpacity(name: string, opacity: number): void {
-    const n = this.nodes.get(name);
-    if (!n) return;
-    n.traverse((x) => {
-      const mesh = x as THREE.Mesh;
-      if (!mesh.isMesh || mesh.userData.overlay) return;
-      const base = mesh.material as THREE.MeshPhysicalMaterial;
-      if (opacity >= 1) {
-        mesh.material = material(String(mesh.userData.material ?? ""));
-        return;
-      }
-      const m = base.clone();
-      m.transparent = true;
-      m.opacity = opacity;
-      m.depthWrite = false;
-      mesh.material = m;
-    });
+    if (opacity >= 1) this.opacities.delete(name);
+    else this.opacities.set(name, opacity);
+    this.styleNode(name);
     this.invalidate();
   }
 
@@ -486,26 +570,36 @@ export class StudioRenderer {
   }
 
   select(name: string | null): void {
-    if (this.selected) this.tint(this.selected, false);
+    const before = this.selected;
     this.selected = name;
-    if (name) this.tint(name, true);
+    if (before) this.styleNode(before);
+    if (name) this.styleNode(name);
     this.invalidate();
   }
 
-  private tint(name: string, on: boolean): void {
-    const n = this.nodes.get(name);
-    n?.traverse((x) => {
-      const mesh = x as THREE.Mesh;
-      if (!mesh.isMesh || mesh.userData.overlay) return;
-      if (on) {
-        const m = (mesh.material as THREE.MeshPhysicalMaterial).clone();
-        m.emissive = new THREE.Color("#ff9a1f");
-        m.emissiveIntensity = 0.35;
-        mesh.material = m;
-      } else {
-        mesh.material = material(String(mesh.userData.material ?? ""));
-      }
-    });
+  private marker: THREE.Mesh | null = null;
+
+  /** A glowing dot where a part is about to go, while the CAD worker builds it; null removes it. */
+  setMarker(p: Vec3 | null): void {
+    if (this.marker) {
+      this.root.remove(this.marker);
+      this.marker.geometry.dispose();
+      this.marker = null;
+    }
+    if (p) {
+      this.marker = new THREE.Mesh(new THREE.SphereGeometry(Math.max(2, this.radius * 0.012), 20, 14), PICK_FACE);
+      this.marker.userData.overlay = true;
+      this.marker.position.set(...p);
+      this.root.add(this.marker);
+    }
+    this.invalidate();
+  }
+
+  /** Where a model-frame point (mm) is on the canvas, in CSS pixels; null behind the camera. */
+  project(p: THREE.Vector3): { x: number; y: number } | null {
+    const v = p.clone().applyMatrix4(this.root.matrixWorld).project(this.camera);
+    if (v.z > 1) return null;
+    return { x: ((v.x + 1) / 2) * this.host.clientWidth, y: ((1 - v.y) / 2) * this.host.clientHeight };
   }
 
   private onPointerDown = (ev: PointerEvent) => {
@@ -543,7 +637,8 @@ export class StudioRenderer {
     const normalM = new THREE.Matrix3().getNormalMatrix(toModel);
     const local = mesh.worldToLocal(hit.point.clone());
     let edge: EdgeInfo | null = null;
-    if (mode === "edge") edge = nearestEdge(pos, index, tris, [local.x, local.y, local.z]);
+    const near = nearestEdge(pos, index, tris, [local.x, local.y, local.z]);
+    if (mode === "edge") edge = near;
     // highlight: a child of the mesh, so it follows joint motion and explode
     if (mode === "face") {
       const sub = new THREE.BufferGeometry();
@@ -567,7 +662,7 @@ export class StudioRenderer {
     const n = face.normal ? new THREE.Vector3(...face.normal).applyMatrix3(normalM).normalize() : null;
     const modelFace: FaceInfo = { ...face, centroid: at(face.centroid), normal: n ? [n.x, n.y, n.z] : null };
     const modelEdge: EdgeInfo | null = edge
-      ? { ...edge, points: edge.points.map(at), circle: edge.circle ? { ...edge.circle, centre: at(edge.circle.centre) } : null }
+      ? { ...edge, points: edge.points.map(at), circle: edge.circle ? { ...edge.circle, centre: at(edge.circle.centre), normal: new THREE.Vector3(...edge.circle.normal).applyMatrix3(normalM).normalize().toArray() as Vec3 } : null }
       : null;
     // the clicked spot (on the face, so a part mated there sits flush); the centroid stays in face info
     const point = at([local.x, local.y, local.z]);
@@ -576,9 +671,19 @@ export class StudioRenderer {
     const toNode = new THREE.Matrix4().copy(top.matrixWorld).invert().multiply(mesh.matrixWorld);
     const inNode = (v: Vec3): Vec3 => new THREE.Vector3(...v).applyMatrix4(toNode).toArray() as Vec3;
     const nN = face.normal ? new THREE.Vector3(...face.normal).applyMatrix3(new THREE.Matrix3().getNormalMatrix(toNode)).normalize() : null;
+    let circle: BrepPick["local"]["circle"] = null;
+    if (near?.circle) {
+      const c = near.circle;
+      const axis = new THREE.Vector3(...c.normal).applyMatrix3(new THREE.Matrix3().getNormalMatrix(toNode)).normalize();
+      // the axis points at the viewer: a part dropped into a hole goes on the side it was dropped from
+      const eye = this.camera.position.clone().applyMatrix4(new THREE.Matrix4().copy(top.matrixWorld).invert()).sub(new THREE.Vector3(...inNode(c.centre)));
+      if (axis.dot(eye) < 0) axis.negate();
+      circle = { centre: inNode(c.centre), radius: c.diameter_mm / 2, normal: axis.toArray() as Vec3, distance: near.distance };
+    }
+    const id = (mesh.userData.id ?? top.userData.id) as unknown;
     return {
-      mode, node: nodeName, face: modelFace, edge: modelEdge, point, normal: modelFace.normal,
-      local: { point: inNode([local.x, local.y, local.z]), centroid: inNode(face.centroid), normal: nN ? (nN.toArray() as Vec3) : null },
+      mode, node: nodeName, host: typeof id === "string" ? id : nodeName, face: modelFace, edge: modelEdge, point, normal: modelFace.normal,
+      local: { point: inNode([local.x, local.y, local.z]), centroid: inNode(face.centroid), normal: nN ? (nN.toArray() as Vec3) : null, circle },
     };
   }
 
@@ -591,123 +696,12 @@ export class StudioRenderer {
     }
   }
 
-  /** Add a library part (GLB from forge.design action "part") as its own node, placed by a model-frame matrix. */
-  async addPart(name: string, data: ArrayBuffer, placement: THREE.Matrix4, host?: string | null): Promise<{ triangles: number; min: Vec3; max: Vec3 }> {
-    const gltf = await new GLTFLoader().parseAsync(data, "");
-    const group = new THREE.Group();
-    group.name = name;
-    group.userData = { added: true };
-    let tris = 0;
-    gltf.scene.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || mesh.userData.overlay) return;
-      mesh.material = material(String((mesh.userData ?? {}).material ?? "aluminum_brushed"));
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      tris += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position!.count) / 3;
-    });
-    for (const c of [...gltf.scene.children]) group.add(c);
-    const box = new THREE.Box3().setFromObject(group);
-    this.removePart(name);
-    const hostNode = host ? this.nodes.get(host) : undefined;
-    if (hostNode) {
-      // mated: a child of the host node in its frame, so joints, explode and motion carry it
-      group.matrixAutoUpdate = false;
-      group.matrix.copy(placement);
-      hostNode.add(group);
-      this.hosted.set(name, group);
-      this.applyOptions();
-      this.invalidate();
-      return { triangles: tris, min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] };
-    }
-    this.root.add(group);
-    this.nodes.set(name, group);
-    this.base.set(name, placement.clone());
-    this.root.updateMatrixWorld(true);
-    const c = placement.clone().multiply(new THREE.Matrix4().makeTranslation(...box.getCenter(new THREE.Vector3()).toArray())).elements;
-    const d = new THREE.Vector3(c[12]!, c[13]!, c[14]!).applyMatrix4(this.root.matrixWorld).sub(this.center);
-    this.explodeDir.set(name, d.lengthSq() > 1e-9 ? d : new THREE.Vector3(0, 1, 0));
-    this.placeNode(name);
-    this.applyOptions();
-    return { triangles: tris, min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] };
-  }
-
-  /** A free spot on the ground beside the model (model frame, mm): where a part without a face goes. */
-  groundSpot(): Vec3 {
-    this.root.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
-    const box = new THREE.Box3();
-    for (const n of this.nodes.values()) if (!n.userData.added) box.union(new THREE.Box3().setFromObject(n));
-    if (box.isEmpty()) return [0, 0, 0];
-    const local = box.clone().applyMatrix4(inv);
-    return [local.max.x + 0.15 * (local.max.x - local.min.x) + 20, (local.min.y + local.max.y) / 2, local.min.z];
-  }
-
-  /** Move a part added with addPart: a mated part in its host's frame, a free one in the model frame. */
-  placePart(name: string, m: THREE.Matrix4): void {
-    const h = this.hosted.get(name);
-    if (h) {
-      h.matrix.copy(m);
-      h.matrixWorldNeedsUpdate = true;
-      this.syncEdges();
-      this.invalidate();
-    } else this.setNodeMatrix(name, m);
-  }
-
-  /** Every planar and curved B-rep face of a node, in the node's own frame (cached per mesh). */
-  nodeFaces(name: string): FaceInfo[] {
-    const node = this.nodes.get(name);
-    if (!node) return [];
-    this.root.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
-    const out: FaceInfo[] = [];
-    node.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || mesh.userData.overlay || !mesh.geometry.index) return;
-      for (let p = mesh.parent; p && p !== node; p = p.parent) if (p.userData.added) return;
-      let faces = this.faceCache.get(mesh.geometry);
-      if (!faces) {
-        const pos = mesh.geometry.attributes.position!.array as ArrayLike<number>;
-        const index = mesh.geometry.index.array as ArrayLike<number>;
-        faces = faceRegions(index).map((tris) => faceInfo(pos, index, tris));
-        this.faceCache.set(mesh.geometry, faces);
-      }
-      const m = inv.clone().multiply(mesh.matrixWorld);
-      const nm = new THREE.Matrix3().getNormalMatrix(m);
-      for (const f of faces) {
-        const c = new THREE.Vector3(...f.centroid).applyMatrix4(m);
-        const n = f.normal ? new THREE.Vector3(...f.normal).applyMatrix3(nm).normalize() : null;
-        out.push({ ...f, centroid: c.toArray() as Vec3, normal: n ? (n.toArray() as Vec3) : null });
-      }
-    });
-    return out;
-  }
-
   /** Draw one frame now (frame-exact video export), bypassing the on-demand loop. */
   renderNow(): HTMLCanvasElement {
     this.syncEdges();
     this.renderFrame();
+    this.onDraw?.();
     return this.renderer.domElement;
-  }
-
-  /** Remove a part added with addPart (engine-built nodes are never removed here). */
-  removePart(name: string): void {
-    const h = this.hosted.get(name);
-    if (h) {
-      h.parent?.remove(h);
-      h.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-      this.hosted.delete(name);
-      this.invalidate();
-      return;
-    }
-    const n = this.nodes.get(name);
-    if (!n || !n.userData.added) return;
-    this.root.remove(n);
-    n.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-    this.nodes.delete(name);
-    this.base.delete(name);
-    this.explodeDir.delete(name);
-    this.invalidate();
   }
 
   /** Raycast from screen coordinates; returns the hit (point in the model frame, mm). */
@@ -716,7 +710,7 @@ export class StudioRenderer {
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
-    const hits = ray.intersectObjects(this.root.children, true).filter((h) => h.object.visible && !h.object.userData.overlay && (!this.section || this.section.distanceToPoint(h.point) >= 0));
+    const hits = ray.intersectObjects(this.root.children, true).filter((h) => !this.hiddenNodes.has(this.topName(h.object) ?? "") && !h.object.userData.overlay && (!this.section || this.section.distanceToPoint(h.point) >= 0));
     const h = hits[0];
     if (!h) return null;
     const modelPoint = this.root.worldToLocal(h.point.clone());
@@ -767,6 +761,7 @@ export class StudioRenderer {
       if (this.dirty || damping || this.moving) {
         this.dirty = false;
         this.renderFrame();
+        this.onDraw?.();
         this.frameTimes.push(now);
         while (this.frameTimes.length && now - this.frameTimes[0]! > 1000) this.frameTimes.shift();
         this.onFrame?.(this.frameTimes.length);

@@ -285,7 +285,7 @@ LIBRARY = [
     ),
     ("Medical nanobots", "nanobots", "breakthrough", "Reynolds number", 2e-5),
     ("A time machine", "time_machine", "unknown", "Speed needed", math.sqrt(0.75)),
-    ("Artificial gravity", "artificial_gravity", "breakthrough", "Radius", 223.6),
+    ("Artificial gravity", "artificial_gravity", "difficult", "Radius", 223.6),
     (
         "Wireless power transmission",
         "wireless_power",
@@ -298,6 +298,16 @@ LIBRARY = [
     ("Cryosleep pod", "cryosleep", "breakthrough", "Conduction time constant, r²/(5.78 α)", 17796),
     ("Hoverboard", "hoverboard", "difficult", "Field at the magnet face", 0.1447),
     ("A humanoid robot butler", "humanoid", "difficult", "Locomotion power", 70 * 9.80665 * 1.3),
+    # 4π(1.496e11)² × 0.1 kg/m²
+    ("Dyson sphere", "star_collector", "breakthrough", "Mass of the collectors", 2.8124e22),
+    # 30 kPa × 1.444e14 m² / 3.71 m/s²
+    ("Terraforming Mars", "terraforming", "breakthrough", "Gas needed on Mars", 1.16765e18),
+    # (γ − 1) m c² / 0.3 / 2c² at 0.1 c with 10 t
+    ("Antimatter rocket engine", "antimatter", "breakthrough", "Antimatter needed", 83.97),
+    ("Wormhole portal", "wormhole", "unknown", "Size of the negative mass, r c²/G", 1.34659e27),
+    ("Mind uploading", "mind_upload", "breakthrough", "Total synapses", 1.72e14),
+    # ½ (100/(287·293)) 300² · 3
+    ("Hyperloop", "tube_train", "difficult", "Air drag (Cd 1)", 160.54),
 ]
 
 
@@ -331,7 +341,7 @@ def test_extreme_parameters_never_give_nan_or_a_crash() -> None:
     from vector.feasibility.analyze import _BOUNDS, _POSITIVE, LABELS, ParameterError
 
     for cat in [*LABELS, None]:
-        base = analyze("widget that lifts", cat)
+        base = analyze("wearable widget that lifts", cat)
         keys = [
             v["note"].removeprefix("parameter ")
             for s in base["steps"]
@@ -343,7 +353,7 @@ def test_extreme_parameters_never_give_nan_or_a_crash() -> None:
             lo, hi, _ = _BOUNDS.get(k, _POSITIVE)
             for x in (max(lo, 1e-9), hi * 0.999):
                 try:
-                    a = analyze("widget that lifts", cat, {k: x})
+                    a = analyze("wearable widget that lifts", cat, {k: x})
                 except ParameterError:
                     continue
                 json.dumps(a, allow_nan=False)
@@ -479,3 +489,129 @@ def test_thin_or_mixed_evidence_only_suggests_models() -> None:
     assert {"power_source", "flight"} <= {s["category"] for s in both["model"]["suggestions"]}
     chosen = analyze("Plasma lamp", category="power_source")
     assert chosen["model"]["routing"] == "chosen" and chosen["category"] == "power_source"
+
+
+# ---- the second review's strings
+
+
+@pytest.mark.parametrize(
+    "concept", ["asdf qwerty zxcv", "Memory erasing device", "سيف ليزر", "Ansible", "the thing"]
+)
+def test_an_unrecognised_concept_yields_no_invented_numbers(concept: str) -> None:
+    a = analyze(concept)
+    assert a["classification"]["class"] == "unknown" and a["category"] is None
+    values = [v for s in a["steps"] for v in s["values"]]
+    assert values == [], values
+    assert [r["class"] for r in a["requirements"]] == ["unknown"]
+    assert {x["key"] for x in a["asks"]} == {"mass_kg", "power_w", "runtime_h"}
+    assert "No numbers are shown" in a["caveats"][0]
+    assert all(s["values"] or s["notes"] for s in a["steps"])
+    given = analyze(concept, params={"power_w": 100.0, "runtime_h": 2.0})
+    assert _value(given, "Energy for the run time") == pytest.approx(100 / 0.8 * 7200, rel=1e-3)
+    assert given["ignored_params"] == []
+
+
+def test_flying_things_and_small_things_are_sized_from_their_words() -> None:
+    for concept in ("Drone for deliveries", "Ornithopter", "A helicopter with six seats"):
+        assert _value(analyze(concept), "Thrust to hover") > 0
+    masses = {
+        "Smart contact lens": 0.01,
+        "A pill that reads your thoughts": 0.01,
+        "Exoskeleton that lets a person lift a car": 10.0,
+    }
+    for concept, kg in masses.items():
+        a = analyze(concept)
+        mass = next(v for v in a["steps"][4]["values"] if v["name"].startswith("Device mass"))
+        assert mass["value"] == kg, concept
+        assert not any("ground" in v["name"] for v in a["steps"][3]["values"])
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "water-powered engine in a mill",
+        "heat pump with COP 4 gives more energy than it uses",
+        "solar powered lamp that runs forever without fuel",
+        "reactionless valve",
+        "electric fence energy shield",
+    ],
+)
+def test_real_things_are_not_called_impossible_or_breakthroughs(concept: str) -> None:
+    assert analyze(concept)["classification"]["class"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("concept", "cls"),
+    [
+        ("teleportation of quantum states over fibre", "established"),
+        ("Weather modification by cloud seeding", "difficult"),
+        ("Cryonics storage of embryos", "established"),
+        ("Cochlear implant neural interface", "established"),
+        ("deep brain stimulator neural implant", "established"),
+        ("Wireless power transfer for electric cars", "established"),
+        ("Wireless power transfer for electric toothbrush", "established"),
+        ("ITER fusion reactor", "difficult"),
+    ],
+)
+def test_versions_that_exist_get_their_own_verdict(concept: str, cls: str) -> None:
+    a = analyze(concept)
+    assert a["classification"]["class"] == cls, a["requirements"]
+
+
+def test_wireless_power_uses_the_near_field_when_the_coils_are_close() -> None:
+    # Kurs 2007: 60 W over 2 m at 9.9 MHz between coils of 0.3 m radius, about 40 % of it arrives
+    a = analyze(
+        "wireless power transfer",
+        params={"distance_m": 2, "aperture_m": 0.6, "power_w": 60, "frequency_hz": 9.9e6},
+    )
+    eta = _value(a, "Best link efficiency, U²/(1+√(1+U²))², U = kQ")
+    assert eta == pytest.approx(0.40, abs=0.05)
+    assert a["classification"]["class"] == "established"
+    far = analyze("wireless power transfer", params={"distance_m": 20, "frequency_hz": 5.8e9})
+    assert far["classification"]["class"] == "breakthrough"
+
+
+def test_time_travel_to_the_future_is_not_established() -> None:
+    a = analyze("A time machine")
+    assert _req(a, "Speed for travel to the future")["class"] == "breakthrough"
+    assert _req(a, "Speed for travel to the future")["ratio"] > 1000
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "a heat engine that is 100% efficient",
+        "Generator that powers itself",
+        "generator powering itself forever",
+        "motor that runs without any energy source",
+        "levitation by blocking gravity",
+        "space drive without propellant",
+        "instant communication with Mars",
+        "محرك يعمل بالماء",
+        "إنتاج طاقة من لا شيء",
+        "ماكينة أبدية الحركة",
+        "محرك بكفاءة 100%",
+    ],
+)
+def test_paraphrased_impossible_claims_are_caught(concept: str) -> None:
+    a = analyze(concept)
+    assert a["classification"]["class"] == "inconsistent"
+
+
+def test_an_entanglement_radio_is_offered_real_links() -> None:
+    names = [o["name"] for o in analyze("Quantum entanglement communicator")["options"]]
+    assert names == ["Radio or laser link", "Quantum key distribution"]
+    assert "propulsion" in analyze("Warp drive starship")["options"][0]["name"]
+
+
+@pytest.mark.parametrize(
+    ("concept", "key"),
+    [
+        ("Invisibility cloak like in the Harry Potter films", "cloak"),
+        ("A time machine based on the novel by Wells", "time_machine"),
+        ("A flying car with four wheels", "flying_car"),
+        ("جهاز قراءة الأفكار", "brain_interface"),
+    ],
+)
+def test_naming_the_source_work_does_not_block_the_model(concept: str, key: str) -> None:
+    assert analyze(concept)["category"] == key

@@ -30,3 +30,13 @@ export function torqueLimits(model: TwinModelFile["model"]): Record<string, numb
 export function saturated(tau: number | undefined, limit: number | null | undefined): boolean {
   return tau !== undefined && limit != null && limit > 0 && Math.abs(tau) >= 0.97 * limit;
 }
+
+/** The largest share of its torque limit each joint has used so far (1 = at the limit). */
+export function trackPeaks(peaks: Record<string, number>, joints: string[], tau: number[], limits: Record<string, number | null>): Record<string, number> {
+  const out = { ...peaks };
+  joints.forEach((j, i) => {
+    const l = limits[j];
+    if (l) out[j] = Math.max(out[j] ?? 0, Math.abs(tau[i] ?? 0) / l);
+  });
+  return out;
+}

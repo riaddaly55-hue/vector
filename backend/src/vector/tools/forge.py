@@ -34,6 +34,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, StringConstraints, model_validator
 
 from vector.forge import body, materials, templates
+from vector.forge.added import MAX_ADDED, AddedSpec, unique_keys
 from vector.forge.runner import ArtifactStore, ForgeRunner, new_job_id
 from vector.tools.base import Args, Handler, Out, Tool, ToolContext, define
 from vector.tools.models import Limits, ToolError
@@ -47,6 +48,7 @@ _VERSIONS = {
     "forge.cad_assembly": "0.2.0",
     "forge.fea": "0.5.0",
     "forge.body": "0.2.0",
+    "forge.design": "0.2.0",
 }
 RENDER_CAPABILITY = "forge.render"
 
@@ -184,9 +186,15 @@ class DesignArgs(Args):
     )
     step: bool = False
     quality: Literal["draft", "standard", "fine"] = "standard"
+    added: list[AddedSpec] = Field(default_factory=list, max_length=MAX_ADDED)
     component: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9_]+$")
     query: str = Field(default="", max_length=60)
     family: str | None = Field(default=None, max_length=24)
+
+    @model_validator(mode="after")
+    def _added_keys(self) -> DesignArgs:
+        unique_keys(self.added)
+        return self
 
 
 class RenderArgs(Args):
@@ -490,7 +498,7 @@ async def _design(a: DesignArgs, ctx: ToolContext) -> Out:
     from vector.forge import library
 
     if a.action == "library":
-        rows = library.search(a.query, family=a.family)[:40]
+        rows = library.search(a.query, family=a.family)
         per = {f: sum(c.family == f for c in library.CATALOGUE.values()) for f in library.FAMILIES}
         fams = ", ".join(f"{k} {v}" for k, v in per.items())
         return ForgeOut(
@@ -514,7 +522,13 @@ async def _design(a: DesignArgs, ctx: ToolContext) -> Out:
         ctx,
         DESIGN,
         "design.build",
-        {"design": a.design, "params": a.params, "step": a.step, "quality": a.quality},
+        {
+            "design": a.design,
+            "params": a.params,
+            "step": a.step,
+            "quality": a.quality,
+            "added": [x.model_dump() for x in a.added],
+        },
         "standard",
         _design_text,
     )
@@ -981,9 +995,11 @@ def forge_tools() -> list[Tool]:
          "library actuators, ISO fasteners, bearings, routed cables and a suction gripper; "
          "parameters (link lengths, base diameter, arm width, fillet, plate size, finish) "
          "rebuild it; returns joints with collision-free limits, assembly tree, BOM, mass and "
-         "a GLB for the studio viewer (STEP on request). library: search the 74 parametric "
-         "parts (servos, NEMA steppers, BLDC, bearings, ISO M2-M8 screws/nuts/washers, boards, "
-         "displays, cells, packs, connectors) with datasheet dimensions. part: one component.",
+         "a GLB for the studio viewer (STEP on request); added: library parts mated to a face or a "
+         "circular edge, built as real solids and found again on every rebuild. library: "
+         "search the 74 parametric parts (servos, NEMA steppers, BLDC, bearings, ISO M2-M8 "
+         "screws/nuts/washers, boards, displays, cells, packs, connectors) with datasheet "
+         "dimensions. part: one component.",
          DesignArgs, _design, _compute_scope(DESIGN), (CAPABILITY,), 0, "compute", _cad_health,
          150.0),
         (RENDER, "Forge Photoreal Render",

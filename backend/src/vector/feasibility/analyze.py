@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -260,6 +261,7 @@ _BOUNDS: dict[str, tuple[float, float, bool]] = {
     "gravity_g": (0, 100, True),
     "rpm": (0.01, 1e4, False),
     "safety": (1, 100, False),
+    "speed_c": (1e-6, 0.999999, False),
 }
 _POSITIVE = (0.0, 1e12, True)
 
@@ -296,6 +298,8 @@ class _B:
     refs: list[str] = field(default_factory=list)
     used: set[str] = field(default_factory=set)
     caveats: list[str] = field(default_factory=list)
+    text: str = ""  # the description
+    asks: list[tuple[str, str, str]] = field(default_factory=list)  # parameters worth asking for
 
     def p(self, step: int, key: str, default: float, unit: str, label: str) -> float:
         """A parameter: the caller's value (input) or the stated default (assumed)."""
@@ -403,10 +407,29 @@ def lawson_triple(t_kev: float) -> float:
     return 12 * t_kev**2 / (dt_reactivity(t_kev) * 3520)
 
 
+_PLANT = re.compile(r"\b(?:iter|tokamaks?|stellarators?|plants?|power stations?|grid)\b", re.I)
+_HAND = re.compile(
+    r"\b(?:palm|pocket|hand|portable|wearable|suit|chest|car|home|small|compact|mini\w*)\b", re.I
+)
+
+
 def _power_source(b: _B) -> dict[str, float]:
-    p_e = b.p(4, "power_w", 1.0e6, "W", "Electrical output")
-    vol_l = b.p(5, "volume_l", 0.5, "L", "Device volume (palm-sized)")
-    budget = b.p(5, "mass_kg", 1.0, "kg", "Hand-held mass budget")
+    plant = _PLANT.search(b.text) is not None and _HAND.search(b.text) is None
+    p_e = b.p(4, "power_w", 2.0e8 if plant else 1.0e6, "W", "Electrical output")
+    vol_l = b.p(
+        5,
+        "volume_l",
+        8.3e5 if plant else 0.5,
+        "L",
+        "Plasma volume (ITER size)" if plant else "Device volume (palm-sized)",
+    )
+    budget = b.p(
+        5,
+        "mass_kg",
+        2.3e7 if plant else 1.0,
+        "kg",
+        "Plant mass (ITER tokamak)" if plant else "Hand-held mass budget",
+    )
     hours = b.p(3, "runtime_h", 1.0, "h", "Runtime")
     eff = b.p(4, "efficiency", 0.3, "", "Fusion-to-electric conversion efficiency")
     t_kev = b.p(4, "plasma_keV", 15.0, "keV", "Plasma temperature")
@@ -1017,8 +1040,25 @@ def detect_category(concept: str) -> str | None:
     return route(concept)[0]
 
 
-def _violation(b: _B, key: str) -> None:
+_LINKS = (
+    (
+        "Radio or laser link",
+        "established",
+        "Carries any message at the speed of light; the delay follows from the distance.",
+    ),
+    (
+        "Quantum key distribution",
+        "established",
+        "What shared entanglement is good for: secret keys, sent along with an ordinary signal.",
+    ),
+)
+_MESSAGE = re.compile(r"entangle|communicat|messag|signal|radio|phone|telegraph", re.I)
+
+
+def _violation(b: _B, key: str, phrase: str = "") -> None:
     law, why, ref, options = _VIOLATIONS[key]
+    if key == "light_speed" and _MESSAGE.search(phrase + " " + b.text):
+        options = _LINKS
     b.cite(ref)
     b.n(1, f"{law}: {why}")
     b.n(
@@ -1075,11 +1115,11 @@ def analyze(
     else:
         cat, matched, suggest = route(concept)
         how = "keywords" if cat else "none"
-    b = _B(params)
+    b = _B(params, text=concept)
     render: dict[str, float] = {}
     if violation is not None and not category:
         cat, how, matched, suggest = None, "physics screen", [violation[1]], []
-        _violation(b, violation[0])
+        _violation(b, violation[0], violation[1])
     elif cat in _MODELS:
         render = _MODELS[cat](b)
     elif cat is None and named:
@@ -1096,6 +1136,25 @@ def analyze(
                 "The description does not say clearly which principle it relies on. Possible "
                 "models: " + ", ".join(CATEGORIES[c] for c in suggest) + ". Choose one to run it.",
             )
+    exists = concepts.variant(cat, concept) if cat in concepts.MODELS else None
+    if exists:
+        # the text names a version that is in use: that decides, not the science-fiction one
+        assert cat is not None
+        b.requirements.clear()
+        b.req(
+            "The version described",
+            math.nan,
+            1.0,
+            "",
+            exists[1],
+            exists[2],
+            exists[0],
+            reason="in use" if exists[0] == "established" else "judgement",
+        )
+        b.caveats.append(
+            f"{exists[1]}. The numbers in the steps belong to the general concept "
+            f"({LABELS[cat].lower()})."
+        )
     others = [concepts.MODELS[k].label for k, _ in named if k != cat]
     if others and (violation is None or category):
         b.caveats.append("Also named, not included here: " + ", ".join(others) + ".")
@@ -1156,6 +1215,7 @@ def analyze(
             "option": best_opt["name"] if best_opt else None,
         },
         "caveats": b.caveats,
+        "asks": [{"key": k, "label": label, "unit": u} for k, label, u in b.asks],
         "options": b.options,
         "references": refs,
         "evidence_counts": counts,

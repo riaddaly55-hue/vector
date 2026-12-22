@@ -67,8 +67,10 @@ class Component:
             "family": self.family,
             "name": self.name,
             "dims_mm": self.dims,
-            "mass_g": self.mass_g,
-            "mass_basis": "datasheet" if self.mass_g is not None else "computed from volume",
+            "mass_g": self.mass_g if self.mass_g is not None else _STEEL_MASS_G.get(self.id),
+            "mass_basis": "datasheet"
+            if self.mass_g is not None
+            else "steel at 7.85 g/cm³ times the solid's volume, at the listed length",
             "material": self.material,
             "source": SOURCES[self.source],
             "specs": self.specs,
@@ -191,6 +193,32 @@ def _bearing(code: str, d: float, D: float, B: float, mass: float) -> Component:
         {"series": code},
     )
 
+
+# Fastener masses (g) from the CAD solid's volume at 7.85 g/cm³, screws at their default length:
+# the server lists them without a CAD engine; a test compares them with the solids.
+_STEEL_MASS_G: dict[str, float] = {
+    "screw_m2": 0.355,
+    "nut_m2": 0.133,
+    "washer_m2": 0.0373,
+    "screw_m2_5": 0.653,
+    "nut_m2_5": 0.26,
+    "washer_m2_5": 0.0885,
+    "screw_m3": 1.14,
+    "nut_m3": 0.356,
+    "washer_m3": 0.119,
+    "screw_m4": 2.62,
+    "nut_m4": 0.742,
+    "washer_m4": 0.308,
+    "screw_m5": 4.95,
+    "nut_m5": 1.31,
+    "washer_m5": 0.443,
+    "screw_m6": 8.36,
+    "nut_m6": 2.36,
+    "washer_m6": 1.02,
+    "screw_m8": 19.7,
+    "nut_m8": 5.08,
+    "washer_m8": 1.83,
+}
 
 _SCREW = {  # M: (head d, head k, socket s, pitch)
     "M2": (3.8, 2.0, 1.5, 0.4),

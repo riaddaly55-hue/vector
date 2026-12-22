@@ -544,7 +544,12 @@ button:disabled { cursor: not-allowed; }
 .vx-twin { border-top: 1px solid var(--vx-line-2); margin-top: 8px; padding-top: 8px; }
 .vx-twin input[type="range"] { accent-color: var(--vx-gold-400); width: 140px; }
 .vx-twin { overflow-x: auto; }
-.vx-studio-twin .vx-twin input[type="range"] { width: 84px; }
+.vx-studio-twin .vx-twin input[type="range"] { width: 58px; }
+.vx-studio-twin .vx-twin-joints { width: 100%; font-size: 10px; }
+.vx-studio-twin .vx-twin-joints :is(td, th) { padding: 2px 3px; white-space: nowrap; }
+.vx-twin-scroll { overflow-x: auto; }
+.vx-twin-peak { margin: 6px 0; color: var(--vx-accent-bright); font-size: 0.92em; }
+.vx-twin-tune .vx-twin-gains { display: flex; margin: 3px 0; }
 .vx-twin-plot { display: block; width: 100%; max-width: 640px; border: 1px solid var(--vx-line-2); }
 .vx-twin-gains { display: inline-flex; gap: 4px; align-items: center; }
 .vx-twin-error { color: var(--vx-orange); }
@@ -571,6 +576,7 @@ button:disabled { cursor: not-allowed; }
 .vx-fz :is(textarea, input, select) { padding: 4px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius); background: var(--vx-surface-raised); color: var(--vx-text); font: inherit; }
 
 .vx-fz-suggest { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.vx-fz-basis { display: block; opacity: 0.68; font-size: 0.86em; max-width: 52ch; }
 .vx-fz-gaps { margin: 14px 0 18px; max-width: 960px; display: grid; gap: 8px; }
 .vx-fz-gaps figcaption { font-size: 0.84em; opacity: 0.75; }
 .vx-fz-gap { display: grid; grid-template-columns: minmax(150px, 260px) 1fr 84px; gap: 12px; align-items: center; font-size: 0.9em; }

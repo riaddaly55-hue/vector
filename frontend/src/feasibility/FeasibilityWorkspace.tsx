@@ -19,6 +19,8 @@ export interface Analysis {
   category: string | null;
   category_label: string;
   caveats?: string[];
+  /** values worth giving when nothing in the description supports a number */
+  asks?: { key: string; label: string; unit: string }[];
   steps: Step[];
   requirements: Requirement[];
   classification: { class: string; label: string };
@@ -35,7 +37,7 @@ interface Answer { execution: { status: string; error: unknown }; output: { data
 
 const CATS = ["power_source", "flight", "protective", "adhesive_fibre", "display"] as const;
 /** Well-known concepts with their own short model. */
-const LIBRARY = ["cloak", "teleport", "space_elevator", "force_field", "tractor_beam", "flying_car", "brain_interface", "nanobots", "time_machine", "artificial_gravity", "wireless_power", "weather", "assembler", "cryosleep", "hoverboard", "humanoid"] as const;
+const LIBRARY = ["cloak", "teleport", "space_elevator", "force_field", "tractor_beam", "flying_car", "brain_interface", "nanobots", "time_machine", "artificial_gravity", "wireless_power", "weather", "assembler", "cryosleep", "hoverboard", "humanoid", "star_collector", "terraforming", "antimatter", "wormhole", "mind_upload", "tube_train"] as const;
 const fmt = (n: number | null) => (n === null || !Number.isFinite(n) ? "—" : Math.abs(n) >= 1e5 || (Math.abs(n) < 1e-3 && n !== 0) ? n.toExponential(3) : String(Number(n.toPrecision(4))));
 const paramKey = (v: Value) => (v.note.startsWith("parameter ") ? v.note.slice(10) : null);
 
@@ -132,6 +134,10 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
           const v = Number(edits[p.key] ?? p.value);
           if (Number.isFinite(v) && (p.key in edits || p.evidence === "input")) params[p.key] = v;
         }
+        for (const p of a.asks ?? []) {
+          const v = Number(edits[p.key]);
+          if (edits[p.key]?.trim() && Number.isFinite(v)) params[p.key] = v;
+        }
       }
       const ans = await api.post<Answer>("/feasibility/analyze", { concept: concept.trim(), category: category || null, params });
       if (!ans.output) throw new Error(String(ans.execution.error ?? ans.execution.status));
@@ -185,6 +191,14 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
                     <td><span className="vx-fz-ev" data-ev={p.evidence}>{t(`fz.ev.${p.evidence}` as MessageKey)}</span></td>
                   </tr>
                 ))}
+                {(a.asks ?? []).filter((p) => !assumptionsOf(a).some((x) => x.key === p.key)).map((p) => (
+                  <tr key={p.key}>
+                    <td>{p.label}</td>
+                    <td><input inputMode="decimal" size={8} value={edits[p.key] ?? ""} placeholder="?" aria-label={p.label} data-testid={`fz-ask-${p.key}`} onChange={(e) => setEdits((s) => ({ ...s, [p.key]: e.target.value }))} /></td>
+                    <td>{p.unit}</td>
+                    <td><span className="vx-fz-ev" data-ev="open">{t("fz.ev.open")}</span></td>
+                  </tr>
+                ))}
               </tbody>
             </table>
             <button type="button" className="vx-btn" disabled={busy} onClick={() => void run(true)} data-testid="fz-rerun">{t("fz.rerun")}</button>
@@ -226,7 +240,7 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
               <tbody>
                 {a.requirements.map((r) => (
                   <tr key={r.name} title={r.basis}>
-                    <td>{r.name}</td>
+                    <td>{r.name}<small className="vx-fz-basis"><bdi>{r.basis}</bdi></small></td>
                     <td>{fmt(r.need)} {r.unit}</td>
                     <td>{fmt(r.available)}</td>
                     <td>{r.ratio === null ? (r.reason ?? "—") : `${fmt(r.ratio)}×`}</td>

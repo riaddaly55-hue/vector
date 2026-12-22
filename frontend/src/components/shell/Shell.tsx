@@ -637,7 +637,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         )}
         {studio && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("studio.loading")}</p>}>
-            <StudioWorkspace key={studio.job ?? "new"} job={studio.job} onClose={() => setStudio(null)} />
+            <StudioWorkspace job={studio.job} onClose={() => setStudio(null)} />
           </Suspense>
         )}
         {feasibility && (

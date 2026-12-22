@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18n";
 import { MultibodyStage } from "../forge/MultibodyStage";
 import { boundsOf, type Box2, type Plane } from "../forge/multibodyMath";
-import { saturated, torqueLimits, type TwinModelFile } from "./designTwin";
+import { saturated, torqueLimits, trackPeaks, type TwinModelFile } from "./designTwin";
 import { controlRange, TwinClient, type Loaded, type Telemetry, type TwinEvent } from "./twinClient";
 
 /** Trace colours: gold, orange, ember, light gold, grey (brand palette only). */
@@ -73,7 +73,13 @@ const pickTau = (f: Telemetry) => f.tau;
 const DESIGN = "this design";
 
 /** Digital-twin control panel: a MuJoCo session in a sandboxed worker, driven over the twin WebSocket. */
-export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
+export function TwinPanel({ design, auto = false, onPose }: {
+  design?: TwinDesign;
+  /** connect, load the design and run it at once, and load it again whenever it changes */
+  auto?: boolean;
+  /** the simulated joint values of every frame while the design's twin is loaded; null when it ends */
+  onPose?: (q: Record<string, number> | null) => void;
+} = {}) {
   const { t } = useI18n();
   const client = useRef<TwinClient | null>(null);
   const [open, setOpen] = useState(false);
@@ -94,10 +100,18 @@ export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
   const bounds = useRef<Box2 | null>(null);
   const geoms = useRef<Loaded["geoms"]>([]);
   const [, force] = useState(0);
+  const [peaks, setPeaks] = useState<Record<string, number>>({});
+  const joints = useRef<string[]>([]);
+  const limitsRef = useRef(limits);
+  limitsRef.current = limits;
+  const own = useRef(false); // the loaded model is the studio's design
+  const poseRef = useRef(onPose);
+  poseRef.current = onPose;
 
   const onEvent = useCallback((e: TwinEvent) => {
     if (e.type === "ready") {
       setSession(e.session);
+      if (autoRef.current) loadRef.current();
       setPresets(e.presets);
       setNetwork(String(e.isolation?.network ?? ""));
     } else if (e.type === "loaded") {
@@ -110,6 +124,9 @@ export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
       setHistory([]);
       bounds.current = null;
       geoms.current = e.geoms;
+      setPeaks({});
+      joints.current = e.joints.map((j) => j.name);
+      if (autoRef.current && own.current) client.current?.send({ cmd: "run", rate_hz: 50 });
       setTargets(Object.fromEntries(e.joints.map((j) => [j.name, j.initial])));
       setGains(Object.fromEntries(e.actuators.map((a) => [a.joint, { kp: String(a.kp), kv: String(a.kv) }])));
       setError(null);
@@ -124,6 +141,10 @@ export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
           : { x0: b.x0 - pad, x1: b.x1 + pad, y0: b.y0 - pad, y1: b.y1 + pad };
       }
       setTel(e);
+      if (own.current) {
+        setPeaks((p) => trackPeaks(p, joints.current, e.tau, limitsRef.current));
+        poseRef.current?.(Object.fromEntries(joints.current.map((j, i) => [j, e.q[i] ?? 0])));
+      }
       setHistory((h) => {
         const out = [...h, e].filter((f) => f.t >= e.t - WINDOW_S && f.t <= e.t);
         return out.length > 1000 ? out.slice(-1000) : out;
@@ -139,30 +160,56 @@ export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
   useEffect(() => () => {
     if (drive.current !== null) clearInterval(drive.current);
     client.current?.close();
+    poseRef.current?.(null);
   }, []);
   useEffect(() => {
     const id = setInterval(() => force((x) => x + 1), 1000);  // refresh the rate and latency labels
     return () => clearInterval(id);
   }, []);
 
-  const connect = () => {
+  const autoRef = useRef(auto);
+  const loadRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (auto) connect();
+    // connects once; the design is loaded when the session is ready
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const ref = design?.model;
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (!auto || !ref) return;
+    const id = setTimeout(() => { if (own.current) loadRef.current(); }, 400);
+    return () => clearTimeout(id);
+  }, [auto, ref]);
+
+  function connect() {
     if (open) {
       client.current?.close();
       return;
     }
     const c = new TwinClient(onEvent, (o) => {
       setOpen(o);
-      if (!o) setSession(null);
+      if (!o) {
+        setSession(null);
+        if (own.current) poseRef.current?.(null);
+      }
     });
     client.current = c;
     if (!c.connect()) setError(t("twin.no_token"));
-  };
+  }
   const send = (cmd: Record<string, unknown> & { cmd: string }) => client.current?.send(cmd);
   const load = () => {
     setBusy(true);
+    if (own.current && preset !== DESIGN) poseRef.current?.(null);
+    own.current = preset === DESIGN && Boolean(design);
     if (preset === DESIGN && design) send({ cmd: "load", model: design.model });
     else send({ cmd: "load", preset });
   };
+  loadRef.current = load;
   // servo-driven study: stream the keyframed joint targets to the position servos while the
   // physics runs (20 Hz per joint, inside the session's command budget); MuJoCo decides whether
   // the servos can follow within their torque limits
@@ -176,6 +223,7 @@ export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
     if (!st || !model) return;
     stopDrive();
     send({ cmd: "run", rate_hz: 50 });
+    setPeaks({});
     const t0 = performance.now();
     setDriving(true);
     drive.current = window.setInterval(() => {
@@ -222,7 +270,7 @@ export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
             <button type="button" className="vx-btn" disabled={!open} onClick={() => send({ cmd: "step", n: Math.max(1, Math.round(0.02 / model.timestep)) })} data-testid="twin-step">
               {t("twin.step")}
             </button>
-            <button type="button" className="vx-btn" disabled={!open} onClick={() => send({ cmd: "reset" })} data-testid="twin-reset">
+            <button type="button" className="vx-btn" disabled={!open} onClick={() => { setPeaks({}); send({ cmd: "reset" }); }} data-testid="twin-reset">
               {t("twin.reset")}
             </button>
             {design?.study && preset === DESIGN && (
@@ -234,77 +282,86 @@ export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
           {tel && bounds.current && (
             <MultibodyStage geoms={model.geoms} frame={tel.pose} plane={STAGE} bounds={bounds.current} label={t("twin.view")} width={480} height={260} />
           )}
-          <table className="vx-forge-parts" data-testid="twin-joints">
-            <thead>
-              <tr>
-                <th>{t("mb.joint")}</th>
-                <th>{t("twin.target")}</th>
-                <th>q</th>
-                <th>q̇</th>
-                <th>τ</th>
-                {design && preset === DESIGN && <th>{t("twin.limit")}</th>}
-                <th>kp / kv</th>
-              </tr>
-            </thead>
-            <tbody>
-              {model.joints.map((j, k) => {
-                const a = model.actuators.find((x) => x.joint === j.name);
-                const [lo, hi] = controlRange(j, a);
-                const g = gains[j.name];
-                return (
-                  <tr key={j.name}>
-                    <td style={{ color: TRACE[k % TRACE.length] }}>
-                      {j.name} ({j.unit})
-                    </td>
-                    <td>
-                      {a ? (
-                        <input
-                          type="range"
-                          min={lo}
-                          max={hi}
-                          step={(hi - lo) / 400}
-                          value={targets[j.name] ?? 0}
-                          disabled={!open}
-                          aria-label={`${j.name} ${t("twin.target")}`}
-                          data-testid={`twin-slider-${j.name}`}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            setTargets((s) => ({ ...s, [j.name]: v }));
-                            send({ cmd: "set_target", joint: j.name, value: v });
-                          }}
-                        />
-                      ) : (
-                        <span className="vx-chat-meta">{t("twin.passive")}</span>
-                      )}{" "}
-                      {a && <span className="vx-chat-meta">{fmt(targets[j.name], 4)} ({a.kind})</span>}
-                    </td>
-                    <td>{fmt(tel?.q[k])}</td>
-                    <td>{fmt(tel?.qd[k])}</td>
-                    <td>{fmt(tel?.tau[k])}</td>
-                    {design && preset === DESIGN && (
-                      <td data-testid={`twin-limit-${j.name}`}>
-                        {fmt(limits[j.name] ?? null, 3)}
-                        {saturated(tel?.tau[k], limits[j.name]) && <strong className="vx-twin-sat" data-testid={`twin-sat-${j.name}`}> {t("twin.saturated")}</strong>}
+          {design && preset === DESIGN && Object.keys(peaks).length > 0 && (
+            <p className="vx-twin-peak" data-testid="twin-peak">
+              {(() => {
+                const [j, v] = Object.entries(peaks).sort((a, b) => b[1] - a[1])[0]!;
+                return `${t("twin.peak")}: ${j} ${Math.round(100 * v)} % ${t("twin.of_limit")} · ${v >= 0.97 ? t("twin.cannot_hold") : t("twin.holds")}`;
+              })()}
+            </p>
+          )}
+          <div className="vx-twin-scroll">
+            <table className="vx-forge-parts vx-twin-joints" data-testid="twin-joints">
+              <thead>
+                <tr>
+                  <th>{t("mb.joint")}</th>
+                  <th>{t("twin.target")}</th>
+                  <th>q</th>
+                  <th>τ (N·m)</th>
+                  {design && preset === DESIGN && <th>{t("twin.limit")}</th>}
+                  {design && preset === DESIGN && <th>{t("twin.peak")}</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {model.joints.map((j, k) => {
+                  const a = model.actuators.find((x) => x.joint === j.name);
+                  const [lo, hi] = controlRange(j, a);
+                  return (
+                    <tr key={j.name}>
+                      <td style={{ color: TRACE[k % TRACE.length] }}>{j.name}</td>
+                      <td>
+                        {a ? (
+                          <input
+                            type="range"
+                            min={lo}
+                            max={hi}
+                            step={(hi - lo) / 400}
+                            value={targets[j.name] ?? 0}
+                            disabled={!open}
+                            aria-label={`${j.name} ${t("twin.target")} (${j.unit}, ${a.kind})`}
+                            title={`${fmt(targets[j.name], 4)} ${j.unit} (${a.kind})`}
+                            data-testid={`twin-slider-${j.name}`}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              setTargets((s) => ({ ...s, [j.name]: v }));
+                              send({ cmd: "set_target", joint: j.name, value: v });
+                            }}
+                          />
+                        ) : (
+                          <span className="vx-chat-meta">{t("twin.passive")}</span>
+                        )}
                       </td>
-                    )}
-                    <td>
-                      {a && a.kind !== "motor" && g ? (
-                        <span className="vx-twin-gains">
-                          <input value={g.kp} size={5} inputMode="decimal" aria-label={`${j.name} kp`} onChange={(e) => setGains((s) => ({ ...s, [j.name]: { ...g, kp: e.target.value } }))} />
-                          <input value={g.kv} size={4} inputMode="decimal" aria-label={`${j.name} kv`} onChange={(e) => setGains((s) => ({ ...s, [j.name]: { ...g, kv: e.target.value } }))} />
-                          <button type="button" className="vx-btn" disabled={!open} onClick={() => send({ cmd: "set_gains", joint: j.name, kp: Number(g.kp) || 0, kv: Number(g.kv) || 0 })}>
-                            {t("twin.apply")}
-                          </button>
-                        </span>
-                      ) : (
-                        "—"
+                      <td title={`q̇ ${fmt(tel?.qd[k])} ${j.unit}/s`}>{fmt(tel?.q[k], 3)} {j.unit}</td>
+                      <td>{fmt(tel?.tau[k], 3)}</td>
+                      {design && preset === DESIGN && (
+                        <td data-testid={`twin-limit-${j.name}`}>
+                          {fmt(limits[j.name] ?? null, 3)}
+                          {saturated(tel?.tau[k], limits[j.name]) && <strong className="vx-twin-sat" data-testid={`twin-sat-${j.name}`}> {t("twin.saturated")}</strong>}
+                        </td>
                       )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      {design && preset === DESIGN && <td data-testid={`twin-peak-${j.name}`}>{peaks[j.name] === undefined ? "—" : `${Math.round(100 * peaks[j.name]!)} %`}</td>}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <details className="vx-twin-tune" data-testid="twin-gains">
+            <summary>{t("twin.gains")}</summary>
+            {model.actuators.filter((a) => a.kind !== "motor" && gains[a.joint]).map((a) => {
+              const g = gains[a.joint]!;
+              return (
+                <span key={a.joint} className="vx-twin-gains">
+                  <span>{a.joint}</span>
+                  <input value={g.kp} size={5} inputMode="decimal" aria-label={`${a.joint} kp`} onChange={(e) => setGains((s) => ({ ...s, [a.joint]: { ...g, kp: e.target.value } }))} />
+                  <input value={g.kv} size={4} inputMode="decimal" aria-label={`${a.joint} kv`} onChange={(e) => setGains((s) => ({ ...s, [a.joint]: { ...g, kv: e.target.value } }))} />
+                  <button type="button" className="vx-btn" disabled={!open} onClick={() => send({ cmd: "set_gains", joint: a.joint, kp: Number(g.kp) || 0, kv: Number(g.kv) || 0 })}>
+                    {t("twin.apply")}
+                  </button>
+                </span>
+              );
+            })}
+          </details>
           <TelemetryPlot history={history} label={t("twin.plot")} />
           <TelemetryPlot history={history} label={t("twin.plot_tau")} pick={pickTau} testId="twin-plot-tau" />
         </>

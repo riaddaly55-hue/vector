@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from vector.forge.added import MAX_ADDED, AddedSpec, add_parts, unique_keys
 from vector.forge.catalog import BLENDER_ARGV, JobContext, Operation, OperationError
 
 DESIGNS = ("arm6",)
@@ -31,6 +32,12 @@ class DesignArgs(BaseModel):
     params: dict[str, float] = Field(default_factory=dict, max_length=32)
     step: bool = False
     quality: Literal["draft", "standard", "fine"] = "standard"
+    added: list[AddedSpec] = Field(default_factory=list, max_length=MAX_ADDED)
+
+    @model_validator(mode="after")
+    def _keys(self) -> DesignArgs:
+        unique_keys(self.added)
+        return self
 
 
 class PartArgs(BaseModel):
@@ -73,6 +80,45 @@ def _module(name: str) -> Any:
     raise OperationError("invalid_design", f"no design {name!r}")
 
 
+Props = tuple[float, tuple[float, float, float], tuple[tuple[float, float, float], ...]]
+# mass properties of shared library solids, kept with the memoized solids of a warm worker
+_LOCAL_PROPS: dict[str, Props] = {}
+
+
+def _solid_props(shape: Any) -> Props:
+    """Volume (mm³), centre of mass and inertia about it at unit density (mm⁵)."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    gp = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape.wrapped, gp)
+    c, mi = gp.CentreOfMass(), gp.MatrixOfInertia()
+    rows = [(mi.Value(i, 1), mi.Value(i, 2), mi.Value(i, 3)) for i in (1, 2, 3)]
+    return gp.Mass(), (c.X(), c.Y(), c.Z()), tuple(rows)
+
+
+def part_props(p: Any) -> Props:
+    """``_solid_props`` of a design part, computed once: a library instance takes its component's
+    values through the placement (c' = R c + t, I' = R I Rᵀ)."""
+    if p.props is not None:
+        return p.props  # type: ignore[no-any-return]
+    if p.local is None or p.placement is None or not p.mesh_key:
+        p.props = _solid_props(p.shape)
+        return p.props  # type: ignore[no-any-return]
+    if p.mesh_key not in _LOCAL_PROPS:
+        _LOCAL_PROPS[p.mesh_key] = _solid_props(p.local)
+    vol, c, inertia = _LOCAL_PROPS[p.mesh_key]
+    m = p.placement
+    rot = (m[0:3], m[4:7], m[8:11])
+    centre = tuple(sum(rot[i][k] * c[k] for k in range(3)) + m[4 * i + 3] for i in range(3))
+    ri = [[sum(rot[i][k] * inertia[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    turned = tuple(
+        tuple(sum(ri[i][k] * rot[j][k] for k in range(3)) for j in range(3)) for i in range(3)
+    )
+    p.props = (vol, centre, turned)
+    return p.props  # type: ignore[no-any-return]
+
+
 def part_masses(design: Any) -> list[tuple[Any, float]]:
     """Each part with its mass in grams: custom solids from volume x density; a library
     instance's datasheet (or computed) mass shared over its solids by volume."""
@@ -85,17 +131,17 @@ def part_masses(design: Any) -> list[tuple[Any, float]]:
     out: list[tuple[Any, float]] = []
     for p in design.parts:
         if not p.library:
-            out.append((p, p.shape.Volume() / 1000 * (p.density or 1.0)))
+            out.append((p, part_props(p)[0] / 1000 * (p.density or 1.0)))
             continue
         inst = groups[p.name.split("/")[0]]
-        vols = [max(q.shape.Volume(), 0.0) for q in inst]
+        vols = [max(part_props(q)[0], 0.0) for q in inst]
         comp = CATALOGUE[p.library]
         if comp.mass_g is not None:
             total = comp.mass_g
         else:
             steel = p.library.startswith(("screw", "nut", "washer"))
             total = sum(vols) / 1000 * (7.85 if steel else 1.2)
-        share = max(p.shape.Volume(), 0.0) / sum(vols) if sum(vols) > 0 else 1.0 / len(inst)
+        share = max(part_props(p)[0], 0.0) / sum(vols) if sum(vols) > 0 else 1.0 / len(inst)
         out.append((p, total * share))
     return out
 
@@ -118,16 +164,29 @@ def _driver_torque_nm(library_id: str | None) -> float | None:
     return None
 
 
-def twin_model(design: Any, *, kp: float = 200.0, kv: float = 5.0) -> dict[str, Any]:
+Bounds = tuple[list[float], list[float]]
+
+
+def _bounds(p: Any) -> Bounds:
+    bb = p.shape.BoundingBox()
+    return [bb.xmin, bb.ymin, bb.zmin], [bb.xmax, bb.ymax, bb.zmax]
+
+
+def twin_model(
+    design: Any,
+    *,
+    kp: float = 200.0,
+    kv: float = 5.0,
+    bounds: dict[str, Bounds] | None = None,
+) -> dict[str, Any]:
     """A MuJoCo ``ModelSpec`` of this design for the digital twin: one body per link with the
     mass, centre of mass and full inertia tensor summed from its CAD solids (OpenCascade volume
     properties, scaled to each part's mass: material density, or the datasheet mass of library
     parts), the design's joints with their limits, and a position servo per joint saturated at
     the driving actuator's datasheet torque. Every body frame is the model frame at the home
-    pose (all joints 0), so joint origins and axes are used as the design states them."""
-    from OCP.BRepGProp import BRepGProp
-    from OCP.GProp import GProp_GProps
-
+    pose (all joints 0), so joint origins and axes are used as the design states them.
+    ``bounds``: each part's extent, when the caller already has it from the mesh (the boxes are
+    for display only, and OpenCascade's exact bounding box is slow)."""
     links: dict[str, dict[str, Any]] = {
         name: {"m": 0.0, "mc": [0.0, 0.0, 0.0], "parts": [], "lo": None, "hi": None}
         for name in design.links
@@ -136,21 +195,16 @@ def twin_model(design: Any, *, kp: float = 200.0, kv: float = 5.0) -> dict[str, 
         acc = links.get(part.link)
         if acc is None or mass_g <= 0:
             continue
-        gp = GProp_GProps()
-        BRepGProp.VolumeProperties_s(part.shape.wrapped, gp)
-        vol = gp.Mass()  # mm³ (unit density)
+        vol, com_part, unit_inertia = part_props(part)
         if vol <= 0:
             continue
         rho = mass_g / vol  # g/mm³
-        c = gp.CentreOfMass()
-        centre = [c.X(), c.Y(), c.Z()]
-        mi = gp.MatrixOfInertia()  # about the part's centre of mass, unit density, mm⁵
-        inertia = [[mi.Value(i + 1, j + 1) * rho for j in range(3)] for i in range(3)]  # g·mm²
+        centre = list(com_part)
+        inertia = [[v * rho for v in row] for row in unit_inertia]  # g·mm²
         acc["m"] += mass_g
         acc["mc"] = [acc["mc"][k] + mass_g * centre[k] for k in range(3)]
         acc["parts"].append((mass_g, centre, inertia))
-        bb = part.shape.BoundingBox()
-        lo, hi = [bb.xmin, bb.ymin, bb.zmin], [bb.xmax, bb.ymax, bb.zmax]
+        lo, hi = (bounds or {}).get(part.name) or _bounds(part)
         acc["lo"] = (
             lo if acc["lo"] is None else [min(a, b) for a, b in zip(acc["lo"], lo, strict=True)]
         )
@@ -246,37 +300,42 @@ def _bom_and_mass(design: Any) -> dict[str, Any]:
     total = 0.0
     mx = my = mz = 0.0
     seen_instances: set[str] = set()
+    instances: dict[str, list[Any]] = defaultdict(list)
+    for p in design.parts:
+        instances[p.name.split("/")[0]].append(p)
     for p in design.parts:
         inst = p.name.split("/")[0]
-        bb = p.shape.Center()
+        bb = part_props(p)[1]
         if p.library:
             if inst in seen_instances:
                 continue
             seen_instances.add(inst)
             comp = CATALOGUE[p.library]
             # the instance's centre: volume-weighted over all its solids, not the first one
-            subs = [q.shape for q in design.parts if q.name.split("/")[0] == inst]
-            vols = [max(q.Volume(), 0.0) for q in subs]
+            subs = [part_props(q) for q in instances[inst]]
+            vols = [max(q[0], 0.0) for q in subs]
             if sum(vols) > 0:
-                cs = [q.Center() for q in subs]
-                bb = type(bb)(
-                    sum(v * c.x for v, c in zip(vols, cs, strict=True)) / sum(vols),
-                    sum(v * c.y for v, c in zip(vols, cs, strict=True)) / sum(vols),
-                    sum(v * c.z for v, c in zip(vols, cs, strict=True)) / sum(vols),
+                cx, cy, cz = (
+                    sum(v * q[1][k] for v, q in zip(vols, subs, strict=True)) / sum(vols)
+                    for k in range(3)
                 )
+                bb = (cx, cy, cz)
             if comp.mass_g is not None:
                 mass = comp.mass_g
             else:
-                vol = sum(q.shape.Volume() for q in design.parts if q.name.split("/")[0] == inst)
+                vol = sum(q[0] for q in subs)
                 mass = (
                     vol / 1000 * 7.85
                     if p.library.startswith(("screw", "nut", "washer"))
                     else vol / 1000 * 1.2
                 )
+            # copies with another length are another BOM line
+            variant = (p.mesh_key or p.library).split("/")[0]
+            length = variant.partition(";length=")[2]
             row = rows.setdefault(
-                p.library,
+                variant,
                 {
-                    "item": comp.name,
+                    "item": comp.name + (f", {length} mm long" if length else ""),
                     "kind": "library",
                     "id": p.library,
                     "family": comp.family,
@@ -286,7 +345,7 @@ def _bom_and_mass(design: Any) -> dict[str, Any]:
                 },
             )
         else:
-            vol = p.shape.Volume()  # mm3
+            vol = part_props(p)[0]  # mm3
             mass = vol / 1000 * (p.density or 1.0)
             row = rows.setdefault(
                 p.kind,
@@ -302,9 +361,8 @@ def _bom_and_mass(design: Any) -> dict[str, Any]:
             )
         row["qty"] += 1
         total += mass
-        if bb is not None:
-            mx, my, mz = mx + mass * bb.x, my + mass * bb.y, mz + mass * bb.z
-    bom = sorted(rows.values(), key=lambda r: (r["kind"] != "custom", r["id"]))
+        mx, my, mz = mx + mass * bb[0], my + mass * bb[1], mz + mass * bb[2]
+    bom = sorted(rows.values(), key=lambda r: (r["kind"] != "custom", r["id"], r["item"]))
     com = [round(v / total, 2) for v in (mx, my, mz)] if total else None
     return {
         "bom": bom,
@@ -343,10 +401,15 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
         design = mod.build(args.params)
     except ValueError as exc:
         raise OperationError("invalid_parameter", str(exc)[:300]) from exc
+    try:
+        added = add_parts(design, args.added)
+    except (TypeError, ValueError) as exc:
+        raise OperationError("invalid_parameter", str(exc)[:300]) from exc
     t_build = time.perf_counter() - t0
     invalid = [p.name for p in design.parts if not p.shape.isValid()]
     tol, ang = _TOL[args.quality]
     nodes = []
+    bounds: dict[str, Bounds] = {}
     shared: dict[str, tuple[list[float], list[float], list[int]]] = {}
     for p in design.parts:
         if p.local is not None and p.placement is not None and p.mesh_key:
@@ -358,6 +421,8 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
             pos, nrm, idx = face_mesh(p.shape, tol, ang)
         if not idx:
             continue
+        xyz = (pos[0::3], pos[1::3], pos[2::3])
+        bounds[p.name] = ([min(v) for v in xyz], [max(v) for v in xyz])
         nodes.append(
             {
                 "name": p.name,
@@ -365,6 +430,7 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
                 "normals": nrm,
                 "indices": idx,
                 "extras": {
+                    "id": p.name,
                     "material": p.material,
                     "link": p.link,
                     "kind": p.kind,
@@ -424,6 +490,31 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
                 "detail": f"{counts[key]} {key}",
             }
         )
+    if added:
+        hits = [a for a in added if a["overlaps"]]
+        lost = [a for a in added if a["status"] == "lost"]
+        checks.append(
+            {
+                "name": "added parts clear of the design",
+                "status": "failed" if hits else "passed",
+                "detail": "; ".join(
+                    f"{a['name']} overlaps {o['with']}"
+                    + (f" by {o['volume_mm3']:g} mm³" if o["volume_mm3"] is not None else "")
+                    for a in hits
+                    for o in a["overlaps"][:3]
+                )[:600]
+                or f"{len(added)} added parts, no overlap at the home pose",
+            }
+        )
+        if lost:
+            checks.append(
+                {
+                    "name": "added parts keep their mates",
+                    "status": "failed",
+                    "detail": f"{len(lost)} lost the face or hole they were mated to and stand "
+                    "beside the design",
+                }
+            )
     sidecar = {
         "design": args.design,
         "name": design.name,
@@ -443,6 +534,8 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
             for k, v in spec.items()
         ],
         "features": design.features,
+        "dimensions": design.dimensions,
+        "added": added,
         "links": design.links,
         "tree": {k: tree[k] for k in design.links},
         "joints": [
@@ -480,7 +573,7 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
     if design.joints:
         # the digital twin of exactly this build (the studio's "open in MuJoCo")
         with open(os.path.join(ctx.job_dir, f"{stem}_twin.json"), "w") as fh:
-            json.dump(twin_model(design), fh)
+            json.dump(twin_model(design, bounds=bounds), fh)
         files["twin"] = ctx.keep(f"{stem}_twin.json")
     return {
         "files": files,
@@ -497,6 +590,7 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
                 "checks",
                 "verified",
                 "coupled_limits",
+                "added",
             )
         },
         "bom": sidecar["bom"],

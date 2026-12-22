@@ -27,11 +27,13 @@ value). Unknown parameters are listed as ignored, never silently used.
 2. **Principle model**: a concept is routed to one of the five categories below only on strong
    keyword evidence, or when the user picks the category. The output names the model and the words
    that matched.
-3. **Concept library** (`feasibility/concepts.py`): sixteen well-known concepts, each with a short
+3. **Concept library** (`feasibility/concepts.py`, `grand.py`): twenty-two well-known concepts, each with a short
    model of the number that decides it (table below).
 4. **General screen**: anything else. VECTOR reads what the concept must *do* (fly, move, lift,
-   heat, light, sense, compute, make, treat) from its words, applies one textbook relation per
-   function and sums power, energy, store mass and heat. These are order-of-magnitude estimates.
+   heat, light, sense, compute, make, treat) from its words and names the relation, parts,
+   materials and nearest device for each function. Numbers appear only when the description gives a
+   size (a glove, a robot) or the user gives a mass or a power; otherwise the steps say what is
+   missing, and the workspace asks for it.
    The class stays *Unknown*, because whether the claimed effect works is not modelled, and the
    result says so beside the verdict.
 
@@ -65,14 +67,24 @@ only gets the general screen is **Unknown**. The concept *as described* takes it
 | Flying car | battery mass and discharge rate | difficult |
 | Brain-computer interface | words per minute against the 2023 implant | difficult |
 | Medical nanorobot | room for a battery and a controller | breakthrough |
-| Time travel | energy to the future; the past is an open question | unknown |
-| Artificial gravity | radius for a comfortable spin | breakthrough |
-| Wireless power at a distance | diffraction loss and exposure limit | breakthrough |
+| Time travel | speed to the future against the fastest spacecraft; the past is an open question | unknown |
+| Artificial gravity | radius for a comfortable spin; a matter of size, not new physics | difficult |
+| Wireless power at a distance | coil coupling inside λ/2π; diffraction loss and exposure limit beyond it | breakthrough at 5 m; established for a car pad |
 | Weather control | latent heat of the rain against a power station | breakthrough |
 | Matter replicator | time to place the atoms | breakthrough |
 | Suspended animation | core cooling rate by conduction | breakthrough |
 | Levitating board | magnetic field; needs a track | difficult |
 | Humanoid robot | battery for the working time | difficult |
+| Star-scale energy collector | mass of the collectors against world steel output | breakthrough |
+| Terraforming Mars | pressure against the planet's accessible CO₂ | breakthrough |
+| Antimatter propulsion | antimatter needed against all made so far | breakthrough |
+| Wormhole passage | matter with negative energy density | unknown |
+| Copying a mind to a computer | brain volume mapped at synapse resolution | breakthrough |
+| Vacuum-tube train | speed against the maglev record; tube length | difficult |
+
+A description can name a version that already exists: teleporting quantum states, cloud seeding,
+frozen embryos, cochlear implants. Then that fact sets the class, and a caveat says that the
+numbers belong to the general concept.
 
 The benchmark concepts named in the directive live only in tests and evidence
 (`backend/tests/test_feasibility.py`, `docs/verification/d6/m9/`), never as product presets.

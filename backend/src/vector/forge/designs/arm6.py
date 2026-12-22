@@ -22,7 +22,7 @@ from vector.forge.library.build import build_shared as build_component
 
 PARAMS: dict[str, PARAM] = {
     "upper_arm_length": (220.0, 160.0, 320.0, "mm", "Upper arm length (J2 to J3)"),
-    "forearm_length": (200.0, 150.0, 300.0, "mm", "Forearm length (J3 to J5)"),
+    "forearm_length": (215.0, 165.0, 315.0, "mm", "Forearm length (J3 to J5)"),
     "base_diameter": (124.0, 104.0, 170.0, "mm", "Base tower diameter"),
     "arm_width": (40.0, 30.0, 56.0, "mm", "Upper arm thickness"),
     "housing_fillet": (8.0, 3.0, 14.0, "mm", "Housing edge fillet"),
@@ -132,8 +132,11 @@ class _Builder:
     ) -> None:
         self.parts.append(DesignPart(name, link, shape, material, kind or name, density))
 
-    def feature(self, name: str, kind: str, **dims: float) -> None:
-        self.features.append({"name": name, "kind": kind, "dims": dims})
+    def feature(
+        self, name: str, kind: str, drives: dict[str, str] | None = None, **dims: float
+    ) -> None:
+        """``drives``: which design parameter sets a dimension (dimension name -> parameter)."""
+        self.features.append({"name": name, "kind": kind, "dims": dims, "drives": drives or {}})
 
     def lib(
         self,
@@ -273,6 +276,31 @@ def _label(
     return _place(cq, tri.val(), normal, at)
 
 
+def _dimensions(
+    p: dict[str, float], z2: float, z3: float, y_in: float, y_out: float, yc: float
+) -> list[dict[str, Any]]:
+    """The driving dimensions, each measured between two points of the geometry it sets."""
+    r, s, x5 = p["base_diameter"] / 2, p["plate_size"] / 2, p["forearm_length"]
+
+    def dim(
+        param: str, link: str, a: Any, b: Any, out: Any, kind: str = "linear"
+    ) -> dict[str, Any]:
+        return {"param": param, "link": link, "from": a, "to": b, "out": out, "kind": kind}
+
+    zf = z2 + p["upper_arm_length"] * 0.5
+    side = 0.86 * 37.0  # the web's half width at mid length (_link_profile)
+    return [
+        dim("upper_arm_length", "link2", (0, y_out, z2), (0, y_out, z3), (-95, 0, 0)),
+        dim("forearm_length", "link3", (0, yc, z3), (x5, yc, z3), (0, 0, 75)),
+        dim("base_diameter", "base", (-r, 0, 60), (r, 0, 60), (0, -r - 45, 0), "diameter"),
+        dim("arm_width", "link2", (0, y_out, z3), (0, y_in, z3), (0, 0, 62)),
+        dim(
+            "housing_fillet", "link2", (side, y_out, zf), (side, y_out, zf), (55, -10, 0), "radius"
+        ),
+        dim("plate_size", "base", (-s, -s, 0), (s, -s, 0), (0, -35, 0)),
+    ]
+
+
 def build(params: dict[str, Any] | None = None) -> Design:
     p = bounded(params or {}, PARAMS)
     _FILLET_FAILED.clear()
@@ -292,7 +320,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
         .hole(6.6)
     )
     b.add("base_plate", "base", plate.val(), b.cover, density=AL)
-    b.feature("base_plate", "box", size=S, thickness=8.0)
+    b.feature("base_plate", "box", {"size": "plate_size"}, size=S, thickness=8.0)
     for sx in (-1, 1):
         for sy in (-1, 1):
             b.lib("washer_m6", "base", (0, 0, 1), (sx * hole, sy * hole, 8.0))
@@ -305,7 +333,14 @@ def build(params: dict[str, Any] | None = None) -> Design:
     groove = cq.Workplane("XY", origin=(0, 0, 56)).circle(R + 1).circle(R - 0.7).extrude(0.8)
     tower = flange.union(tower).cut(inner).cut(groove)
     b.add("base_tower", "base", tower.val(), b.housing)
-    b.feature("base_tower", "cylinder", diameter=2 * R, height=92.0, wall=wall)
+    b.feature(
+        "base_tower",
+        "cylinder",
+        {"diameter": "base_diameter"},
+        diameter=2 * R,
+        height=92.0,
+        wall=wall,
+    )
     for i in range(6):
         a = math.radians(30 + 60 * i)
         b.screw(
@@ -360,7 +395,16 @@ def build(params: dict[str, Any] | None = None) -> Design:
     y_in, y_out = -52.0, -52.0 - W
     arm = upper_arm(cq, L2, W, F, y_in).translate((0, 0, z2))
     b.add("upper_arm", "link2", arm.val(), b.housing)
-    b.feature("upper_arm", "link", length=L2, width=W, hub_r0=40.0, hub_r1=34.0, fillet=F)
+    b.feature(
+        "upper_arm",
+        "link",
+        {"length": "upper_arm_length", "width": "arm_width", "fillet": "housing_fillet"},
+        length=L2,
+        width=W,
+        hub_r0=40.0,
+        hub_r1=34.0,
+        fillet=F,
+    )
     b.feature("upper_arm_bores", "hole", J2_bore=2 * BORE_J2, J3_bore=2 * BORE_J3, edge=1.0)
     b.feature("upper_arm_pockets", "hole", count=2.0, diameter_1=26.0, diameter_2=20.0)
     cov = (
@@ -445,7 +489,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
     )
 
     # ---- link4: distal forearm and wrist yoke, J5 motor -----------------------------------
-    x5 = L3 + 15.0  # J5 axis x
+    x5 = L3  # J5 axis x
     tube = cq.Workplane("YZ", origin=(118, 0, 0)).center(yc, z3).circle(22).extrude(x5 - 118 - 60)
     yoke = cq.Workplane("XY")
     for y0, y1 in ((yc - 24, yc - 18), (yc + 18, yc + 24)):
@@ -457,7 +501,14 @@ def build(params: dict[str, Any] | None = None) -> Design:
     dist = tube.union(yoke).union(bridge)
     dist = _fillet(dist, "|Y", 3)
     b.add("wrist_yoke", "link4", dist.val(), b.housing)
-    b.feature("wrist_yoke", "yoke", cheek_gap=36.0, tube_r=22.0)
+    b.feature(
+        "wrist_yoke",
+        "yoke",
+        {"J3_to_J5": "forearm_length"},
+        J3_to_J5=L3,
+        cheek_gap=36.0,
+        tube_r=22.0,
+    )
     ring = cq.Workplane("YZ", origin=(118, 0, 0)).center(yc, z3).circle(24).circle(22).extrude(6)
     b.add("J4_ring", "link4", ring.val(), b.accent)
     fl5 = cq.Workplane("XZ", origin=(0, yc - 24, 0)).center(x5, z3).rect(40, 40).extrude(5)
@@ -597,6 +648,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
         coupled=[
             (("J2", "J3"), -100.0, "shoulder and elbow folded back together reach the base tower")
         ],
+        dimensions=_dimensions(p, z2, z3, y_in, y_out, yc),
         mass_basis="upper bound: the housings, turret and links are modelled as solid bodies "
         "(no internal shelling or ribs); motors, bearings and fasteners at datasheet or "
         "computed steel mass",

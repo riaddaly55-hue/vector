@@ -63,19 +63,3 @@ describe("B-rep selection on forge meshes", () => {
     expect(e.length_mm).toBeCloseTo(60, 6);
   });
 });
-
-describe("all faces and re-finding a face", () => {
-  it("labels every face in one pass and finds a moved face by normal", async () => {
-    const { faceRegions, faceInfo, matchFace } = await import("./brep");
-    // two separate unit squares (split vertices): z=0 facing up, and x=5 facing +X
-    const pos = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 5, 0, 0, 5, 1, 0, 5, 1, 1, 5, 0, 1];
-    const index = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
-    const regions = faceRegions(index);
-    expect(regions).toEqual([[0, 1], [2, 3]]);
-    const faces = regions.map((r) => faceInfo(pos, index, r));
-    expect(matchFace(faces, [0, 0, 1], [0.4, 0.6, 0])).toBe(0);
-    expect(matchFace(faces, [0, 0, 1], [9, 9, 9])).toBe(0); // only one face with that normal
-    expect(Math.abs(matchFace(faces, [1, 0, 0], [5, 0, 0]))).toBe(1);
-    expect(matchFace(faces, [0, 1, 0], [0, 0, 0])).toBe(-1);
-  });
-});

@@ -37,7 +37,7 @@ Captured at commit 1e929d4 from the try server with a headless browser.
 
 ## Reviews
 
-- Independent review at 0b24bc7: 3/5, rejected. Its blockers were fixed; the second review is pending.
+- Independent review at 0b24bc7: 3/5, rejected. Its blockers were fixed. Second review at 4f6dfa3: 4/5, passed.
 - Security audit at fa4ddc3: pass with fixes. All six findings were fixed in 1e929d4: chat patterns
   that could stall the server, unrelated questions read as flight requests, "in control" reported
   with an empty battery or in mid-fall, gusts after the end of a run, tiny inputs, fixture terms.
