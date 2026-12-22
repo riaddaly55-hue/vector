@@ -1384,6 +1384,8 @@ class CoreEngine:
                 "usage": gen.usage.model_dump(mode="json"),
                 "confidence": result.confidence.level if result.confidence else None,
                 "generated_by": "model, structured and checked by vector.reasoning rules",
+                # where the analysis was produced (hosted model or this device), as for answers
+                **h.egress,
             },
         )
         checks.append(self._readback(h, message, text))

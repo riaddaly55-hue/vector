@@ -333,6 +333,8 @@ def test_decision_analysis_end_to_end(tmp_path: Path) -> None:
     answer = msgs[-1]
     assert answer.role == "assistant" and answer.metadata["kind"] == "analysis"
     assert answer.metadata["provider"] == "local" and answer.metadata["reasoning_id"]
+    # the stored analysis says where it was produced, like a plain answer (this device here)
+    assert answer.metadata["leaves_device"] is False
     assert DECISION in answer.content and "Selected approach" in answer.content
     assert "not executed; each needs your authorization" in answer.content
 
