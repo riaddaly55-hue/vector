@@ -49,6 +49,7 @@ const api = vi.hoisted(() => ({
   forgeAssembly: vi.fn(),
   forgeFea: vi.fn(),
   forgeMaterials: vi.fn(),
+  forgeBody: vi.fn(),
   analyzeDataset: vi.fn(),
   spatialCapabilities: vi.fn(),
 }));
@@ -118,7 +119,7 @@ const ui = (lang: Lang = "en", onOpen = vi.fn()) => {
 describe("integrated preview", () => {
   it("shows every approved domain with registry maturity, live status and honest probes", async () => {
     ui();
-    expect(DOMAINS).toHaveLength(26);
+    expect(DOMAINS).toHaveLength(27);
     for (const d of DOMAINS) expect(screen.getByTestId(`pv-card-${d.id}`)).toBeTruthy();
     const sci = screen.getByTestId("pv-card-science");
     await waitFor(() => expect(within(sci).getByText(/M2 · Started/)).toBeTruthy());
@@ -289,6 +290,30 @@ describe("integrated preview", () => {
     await waitFor(() => expect(api.forgeMaterials).toHaveBeenCalledWith({ action: "select", index: "stiff_light_beam", limit: 8 }));
     const card = screen.getByTestId("pv-card-materials");
     await waitFor(() => expect(within(card).getByText(/1\. CFRP \(UD\)/)).toBeTruthy());
+  });
+
+  it("draws the generic body model's posture with its centre of mass", async () => {
+    api.forgeBody.mockResolvedValue({
+      execution: { id: "exe-b", status: "completed", approval_id: null },
+      output: {
+        verdict: "data",
+        text: "centre of mass 1.006 m high (0.575 of stature), over the feet - generic adult model",
+        data: {
+          com_m: [0.002, 1.006],
+          com_height_fraction: 0.5746,
+          joints: { heel: [-0.07, 0], toe: [0.2, 0], ankle: [0, 0.07], knee: [0, 0.5], hip: [0, 0.93], shoulder: [0, 1.43], vertex: [0, 1.75], elbow: [0, 1.1], wrist: [0, 0.85], fingertip: [0, 0.66] },
+          warnings: [],
+          sources: ["D. A. Winter, Biomechanics and Motor Control of Human Movement, 4th ed."],
+        },
+      },
+    });
+    ui();
+    fireEvent.click(await screen.findByTestId("pv-body-stand-run"));
+    await waitFor(() => expect(api.forgeBody).toHaveBeenCalledWith({ height_m: 1.75, mass_kg: 70, action: "pose" }));
+    const card = screen.getByTestId("pv-card-body");
+    await waitFor(() => expect(within(card).getByTestId("body-figure")).toBeTruthy());
+    expect(within(card).getByTestId("body-com")).toBeTruthy();
+    expect(within(card).getAllByText(/0\.575 of stature/).length).toBeGreaterThan(0);
   });
 
   it("builds a generic robot arm and reports the engine's verdict", async () => {

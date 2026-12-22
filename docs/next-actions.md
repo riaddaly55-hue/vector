@@ -46,25 +46,17 @@ All D2 steps are implemented and visible in the HUD (preview rows 11–17). Push
 | (this commit) | supervisor unblock: Research agent standing grant (owner decision 3a) with the HUD tag; 30/60 s busy backoff; smoke e2e per push; acceptance scoring 3b ("multi-engine chaining" metric). Security-auditor pass (RISK HIGH) fixed: boundary normalisation and new rules, all free-text entry points and resumes guarded, grant matched to the real tool request id and pinned to api.openalex.org, plan and mission steps proposed `derived_from` their inputs (taint), busy retry on provider codes only | unit + integration tests; full gates (see the report) |
 
 Acceptance (31 held-out live missions): run 1 22/31, run 2 24/31 (1 wrong-verified, since fixed),
-run 3 21/31 (0 wrong-verified; 21 Gemini 503s), run 4 28/31 on `34ae72d`, run 5 28/31 on `6cedadb`.
-Score target met; **0 wrong-verified not yet shown on final code**: run 4's zero was masked by a
-checker bug, run 5 flagged ±√5 (the scorer expects 2.236), and the mx-crit fix is unit-tested
-only because of Gemini 503s. Targeted run 6 on `4e95eaf`: mx-crit and tm-stats-math PASS, no
-wrong-verified. A full 31-mission rerun on the final code is still to do; answers also need
-number formatting (30-digit decimals, raw JSON). Try e2e 36/36; restart check PASS (2026-12-22). Details:
+run 3 21/31 (0 wrong-verified; 21 Gemini 503s), run 4 28/31, run 5 28/31, **run 7 29/31 (94 %, 0 wrong-verified) on the final code
+`4e95eaf`: target met.** Try e2e 36/36; restart check PASS (2026-12-22). Details:
 [core-model-planning](verification/core-model-planning.md#directive-2-acceptance-held-out-live-missions-2026-12-21).
 
 ## Exact next actions (in order)
 
-1. Directive #2 completion:
-   - acceptance run 4 on a day when Gemini is not overloaded, after the 08:00 UTC quota reset
-     (about 110 calls), with the same 31 missions; the dataset is kept outside the repository;
-   - scoring decided (owner 3b): a correct, verified answer passes with fewer steps; the
-     separate "multi-engine chaining" metric covers missions needing 3+ engines;
-   - live restart durability check (paused run → restart with `keepdata` → Approve & continue);
-     covered by unit tests only so far;
-   - safety boundary: security-auditor pass done (findings fixed, regression tests added); a
-     second red-team round after the fixes is still open.
+1. Directive #2: **closed on 2026-12-22.** Acceptance run 7 scored 29/31 with 0 wrong-verified,
+   try e2e passed 36/36, and the restart check passed. Two items remain open:
+   - a second red-team round on the safety boundary (security-auditor);
+   - number formatting in plan answers (30-digit decimals, raw solution JSON).
+   Directive #4 continues: capability 5 (body model) is in progress.
 2. Breadth items still missing from the Integrated Preview:
    - runtime: hybrid/cloud mode switching (only the local profile is real);
    - voice: an end-to-end spoken loop verified with real audio through the Core;

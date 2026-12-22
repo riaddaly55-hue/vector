@@ -14,6 +14,7 @@ import {
   ForgeCadTry,
   ForgeFeaTry,
   ForgeOptTry,
+  BodyTry,
   MaterialsTry,
   CoreTry,
   DiscoveryTry,
@@ -222,6 +223,14 @@ export const DOMAINS: Domain[] = [
       return { level: f.opt_available ? "ok" : "off", facts: [["pv.f.forge_opt", Boolean(f.opt_available)]] };
     },
     Try: ForgeOptTry,
+  },
+  {
+    id: "body",
+    title: "pv.d.body",
+    available: "pv.a.body",
+    caps: ["forge.body"],
+    status: async () => ({ level: "ok", facts: [["pv.f.body", true]] }),
+    Try: BodyTry,
   },
   {
     id: "materials",

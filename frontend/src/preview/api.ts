@@ -122,6 +122,7 @@ export const previewApi = {
     api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json; artifacts: Json[] } | null } & Json>("/forge/fea", { template, analysis }),
   forgeOptimize: (body: Json) =>
     api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json; artifacts: Json[] } | null } & Json>("/forge/optimize", body),
+  forgeBody: (body: Json) => api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json } | null } & Json>("/forge/body", body),
   forgeMaterials: (body: Json) => api.post<{ execution: ExecutionView; output: { verdict: string; text: string; data: Json } | null } & Json>("/forge/materials", body),
   analyzeDataset: (text: string) => api.post<{ execution: ExecutionView; output: Json | null } & Json>("/discovery/datasets/analyze", { text, format: "csv" }),
   spatialCapabilities: () => api.get<{ tools: string[]; tracking: string; face_recognition: boolean } & Json>("/spatial/capabilities"),

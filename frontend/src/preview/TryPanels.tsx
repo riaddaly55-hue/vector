@@ -934,6 +934,90 @@ export function ForgeOptTry({ onOpen }: TryProps) {
   );
 }
 
+type Pt = [number, number];
+
+/** Sagittal stick figure (x forward, z up) with the whole-body centre of mass, or a reach cloud. */
+export function BodyFigure({ joints, com, reach, label }: { joints?: Record<string, Pt>; com?: Pt; reach?: Pt[]; label: string }) {
+  const pts: Pt[] = [...Object.values(joints ?? {}), ...(reach ?? []), ...(com ? [com] : [])];
+  if (!pts.length) return null;
+  const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+  const pad = 0.08, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, z0 = Math.min(...zs) - pad, z1 = Math.max(...zs) + pad;
+  const W = 220, H = Math.max(120, Math.round((W * (z1 - z0)) / Math.max(0.01, x1 - x0)));
+  const sx = (x: number) => ((x - x0) / (x1 - x0)) * W, sz = (z: number) => H - ((z - z0) / (z1 - z0)) * H;
+  const j = joints ?? {};
+  const bones: [string, string][] = [["heel", "toe"], ["ankle", "knee"], ["knee", "hip"], ["hip", "shoulder"], ["shoulder", "vertex"], ["shoulder", "elbow"], ["elbow", "wrist"], ["wrist", "fingertip"], ["heel", "ankle"]];
+  return (
+    <svg viewBox={`0 0 ${W} ${Math.min(H, 520)}`} className="vx-body-figure" data-testid="body-figure" role="img" aria-label={label} style={{ maxHeight: 280 }}>
+      {reach?.map((p, i) => <circle key={`r${i}`} cx={sx(p[0])} cy={sz(p[1])} r={1.6} className="vx-body-reach" />)}
+      {bones.map(([a, b]) => j[a] && j[b] && <line key={`${a}-${b}`} x1={sx(j[a]![0])} y1={sz(j[a]![1])} x2={sx(j[b]![0])} y2={sz(j[b]![1])} className="vx-body-bone" />)}
+      {joints && <line x1={0} x2={W} y1={sz(0)} y2={sz(0)} className="vx-body-floor" />}
+      {com && (
+        <g data-testid="body-com">
+          <circle cx={sx(com[0])} cy={sz(com[1])} r={5} className="vx-body-com" />
+          <line x1={sx(com[0])} x2={sx(com[0])} y1={sz(com[1])} y2={sz(0)} className="vx-body-plumb" />
+        </g>
+      )}
+    </svg>
+  );
+}
+
+/** Generic adult body model: posture centre of mass, reach, shoulder moment, ranges of motion. */
+export function BodyTry({ onOpen }: TryProps) {
+  const { t } = usePreviewText();
+  const r = useRun();
+  const [height, setHeight] = useState("1.75");
+  const [mass, setMass] = useState("70");
+  const [fig, setFig] = useState<{ joints?: Record<string, Pt>; com?: Pt; reach?: Pt[] } | null>(null);
+  const size = () => ({ height_m: Number(height) || 1.75, mass_kg: Number(mass) || 70 });
+  const go = (body: Json) =>
+    r.run(
+      () => previewApi.forgeBody({ ...size(), ...body }),
+      (d) => {
+        const data = (d.output?.data ?? {}) as Json;
+        const ranges = (data.ranges ?? null) as Json[] | null;
+        setFig(
+          data.joints || data.points
+            ? { joints: data.joints as Record<string, Pt> | undefined, com: data.com_m as Pt | undefined, reach: data.points as Pt[] | undefined }
+            : null,
+        );
+        const warnings = (data.warnings ?? []) as string[];
+        return {
+          raw: d,
+          execution: d.execution,
+          rows: [
+            ["status", d.execution.status],
+            ["result", d.output?.text],
+            ...(data.com_height_fraction !== undefined ? ([["CoM / H", data.com_height_fraction]] as [string, unknown][]) : []),
+            ...(data.shoulder_moment_nm !== undefined ? ([["M (N·m)", data.shoulder_moment_nm]] as [string, unknown][]) : []),
+            [t("pv.t.source"), ((data.sources ?? []) as string[]).map((x) => x.split(",")[0]).join("; ")],
+          ],
+          list: ranges ? ranges.map((x) => `${String(x.joint)} ${String(x.motion).replace(/_/g, " ")}: ${fmt(x.typical_max_deg)}°`) : warnings.length ? warnings : undefined,
+        };
+      },
+    );
+  return (
+    <Panel r={r} onOpen={onOpen}>
+      <p className="vx-ms-dim">{t("pv.t.body_note")}</p>
+      <div className="vx-pv-actions">
+        <label>
+          {t("pv.t.body_height")} <input id="pv-body-h" value={height} onChange={(e) => setHeight(e.target.value)} inputMode="decimal" size={5} />
+        </label>
+        <label>
+          {t("pv.t.body_mass")} <input id="pv-body-m" value={mass} onChange={(e) => setMass(e.target.value)} inputMode="decimal" size={5} />
+        </label>
+      </div>
+      <div className="vx-pv-actions">
+        <Button id="pv-body-stand" busy={r.busy} onClick={() => void go({ action: "pose" })} label={t("pv.t.body_stand")} />
+        <Button id="pv-body-squat" busy={r.busy} onClick={() => void go({ action: "pose", angles: { knee_flexion: 90, ankle_dorsiflexion: 20, trunk_lean: 45, shoulder_flexion: 90 } })} label={t("pv.t.body_squat")} />
+        <Button id="pv-body-reach" busy={r.busy} onClick={() => void go({ action: "reach" })} label={t("pv.t.body_reach")} />
+        <Button id="pv-body-load" busy={r.busy} onClick={() => void go({ action: "shoulder_load", payload_kg: 5, shoulder_flexion_deg: 90 })} label={t("pv.t.body_load")} />
+        <Button id="pv-body-rom" busy={r.busy} onClick={() => void go({ action: "rom" })} label={t("pv.t.body_rom")} />
+      </div>
+      {fig && <BodyFigure {...fig} label={t("pv.t.body_figure")} />}
+    </Panel>
+  );
+}
+
 /** Materials database: a cited lookup, or an Ashby ranking after screening. */
 export function MaterialsTry({ onOpen }: TryProps) {
   const { t } = usePreviewText();

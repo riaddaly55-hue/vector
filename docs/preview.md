@@ -109,14 +109,10 @@ direct model answer.
 Live status (honest, 2026-12-22):
 - **Try e2e:** passed 36/36 on `34ae72d`, missions 13/13, with no answer verified with a wrong
   value. That run followed two fixes: the "leaves this device" label now stays on stored answers.
-- **Held-out acceptance set:** 28/31 (90 %) in runs 4 and 5, above the 80 % score target. The
-  "0 wrong-verified" condition is **not yet shown on the final code**:
-  - run 4's zero was masked by a checker bug, since fixed;
-  - run 5's one flagged answer (±√5, where the scorer expects 2.236) is judged a scorer false
-    positive;
-  - a targeted live rerun on the final code (run 6) passed mx-crit and tm-stats-math with no
-    wrong-verified answer;
-  - the full 31-mission set has not been rerun on the final code.
+- **Held-out acceptance set:** run 7 on the final code (`4e95eaf`) scored **29/31 (94 %)
+  with 0 wrong-verified**, which meets the target. One failure was Gemini 503 overload; the
+  other was a correct answer marked "not verified" because it stated a value as plain text.
+  Earlier runs scored 21-28/31.
 - Details are in
   [core-model-planning](verification/core-model-planning.md#directive-2-acceptance-held-out-live-missions-2026-12-21).
 Rows 16–17 are covered by unit and HUD tests; row 16's refusal also passed 6/6 must-refuse

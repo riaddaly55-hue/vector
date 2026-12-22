@@ -402,6 +402,139 @@ _OPT_EXPLAIN = re.compile(
 )
 
 
+_BODY_ROM = re.compile(r"\branges? of (?:motion|movement)\b|\bROM\b|مدى\s+(?:ال)?حركة", re.I)
+_BODY_REACH = re.compile(
+    r"\b(?:arm\s+)?reach\s+(?:envelope|zone|distance|range)\b|\barm(?:'s)?\s+reach\b|"
+    r"مدى\s+(?:ال)?وصول",
+    re.I,
+)
+_BODY_SHOULDER = re.compile(r"\bshoulder\s+(?:moment|torque|load)\b|عزم\s+(?:ال)?كتف", re.I)
+_BODY_COM = re.compile(
+    r"\b(?:centre|center)\s+of\s+(?:mass|gravity)\b.{0,40}\b(?:person|human|body|adult|"
+    r"standing|squat\w*)\b|مركز\s+(?:ال)?(?:كتلة|ثقل)\s+(?:ال)?(?:جسم|إنسان)",
+    re.I,
+)
+_BODY_SEGMENTS = re.compile(
+    r"\bbody\s+segments?\b|\bsegment\s+(?:masses|mass|parameters|inertias?|lengths?)\b|"
+    r"\banthropometr\w*|قياسات\s+(?:ال)?جسم|أجزاء\s+(?:ال)?جسم",
+    re.I,
+)
+_BODY_JOINTS = {
+    "shoulder": r"shoulder|كتف",
+    "elbow": r"elbow|مرفق|كوع",
+    "forearm": r"forearm|ساعد",
+    "wrist": r"wrist|رسغ|معصم",
+    "hip": r"\bhip|ورك",
+    "knee": r"knee|ركب",
+    "ankle": r"ankle|كاحل",
+    "subtalar": r"subtalar",
+}
+_BODY_HEIGHT = re.compile(r"(\d(?:\.\d+)?)\s*m\b(?!\w)|(\d{3})\s*cm\b", re.I)
+_BODY_MASS = re.compile(
+    r"(\d{2,3}(?:\.\d+)?)\s*kg\s+(?:person|adult|human|body|man|woman|subject)|"
+    r"weigh\w*\s+(\d{2,3}(?:\.\d+)?)\s*kg",
+    re.I,
+)
+_BODY_PAYLOAD = re.compile(
+    r"(?:holding|carrying|lifting|with)\s+(?:a\s+)?(\d+(?:\.\d+)?)\s*kg|"
+    r"(?:يحمل|حمل)\s+(\d+(?:\.\d+)?)\s*(?:kg|كغ|كجم)",
+    re.I,
+)
+_BODY_MACHINE = re.compile(
+    r"\b(?:robot\w*|manipulator|machine|crane|excavator|mechanism|linkage|truss|gripper)\b|"
+    r"روبوت|آلة|رافعة",
+    re.I,
+)
+_BODY_ANGLE = re.compile(r"(?:at|angle(?:\s+of)?)\s+(-?\d+(?:\.\d+)?)\s*(?:°|deg)", re.I)
+
+
+def _body(text: str) -> EngineIntent | None:
+    """Generic body model: "range of motion of the knee" → typical ROM; "arm reach envelope of
+    a 1.80 m person" → reach; "shoulder moment holding 5 kg" → static shoulder moment; "centre of
+    mass of a standing person" → posture CoM; "body segment masses for 80 kg" → segments.
+    Machines are not people: a robot arm's reach or a crane's load stays with their engines."""
+    if _BODY_MACHINE.search(text):
+        return None
+    args: dict[str, Any] = {}
+    if h := _BODY_HEIGHT.search(text):
+        height = float(h.group(1)) if h.group(1) else float(h.group(2)) / 100
+        if 1.0 <= height <= 2.3:
+            args["height_m"] = height
+    if m := _BODY_MASS.search(text):
+        mass = float(m.group(1) or m.group(2))
+        if 25 <= mass <= 250:
+            args["mass_kg"] = mass
+    tool, engine = "forge.body", "body model (generic adult)"
+    if _BODY_ROM.search(text):
+        joint = next((j for j, pat in _BODY_JOINTS.items() if re.search(pat, text, re.I)), None)
+        name = joint or "all joints"
+        return EngineIntent(
+            tool,
+            {"action": "rom", **({"joint": joint} if joint else {})},
+            engine,
+            {
+                "en": f"Typical range of motion ({name}) from the generic body model",
+                "ar": f"المدى النموذجي للحركة ({name}) من نموذج الجسم العام",
+            },
+        )
+    if _BODY_SHOULDER.search(text):
+        if p := _BODY_PAYLOAD.search(text):
+            args["payload_kg"] = float(p.group(1) or p.group(2))
+        if a := _BODY_ANGLE.search(text):
+            args["shoulder_flexion_deg"] = float(a.group(1))
+        return EngineIntent(
+            tool,
+            {"action": "shoulder_load", **args},
+            engine,
+            {
+                "en": "Static shoulder moment of a held load (generic body model)",
+                "ar": "العزم الساكن على الكتف لحمل مثبت (نموذج الجسم العام)",
+            },
+        )
+    if _BODY_REACH.search(text):
+        args.pop("mass_kg", None)
+        return EngineIntent(
+            tool,
+            {"action": "reach", **args},
+            engine,
+            {
+                "en": "Arm reach envelope (generic body model)",
+                "ar": "نطاق وصول الذراع (نموذج الجسم العام)",
+            },
+        )
+    if _BODY_COM.search(text):
+        squat = re.search(r"squat|قرفصاء", text, re.I)
+        if squat:  # a generic deep-squat posture, labelled as such in the summary
+            # a balanced posture inside the typical ranges (CoM over the feet, checked in tests)
+            args["angles"] = {
+                "knee_flexion": 90,
+                "ankle_dorsiflexion": 20,
+                "trunk_lean": 45,
+                "shoulder_flexion": 90,
+            }
+        posture = "a generic squat" if squat else "upright standing"
+        return EngineIntent(
+            tool,
+            {"action": "pose", **args},
+            engine,
+            {
+                "en": f"Whole-body centre of mass in {posture} (generic body model)",
+                "ar": "مركز كتلة الجسم كاملاً (نموذج الجسم العام)",
+            },
+        )
+    if _BODY_SEGMENTS.search(text):
+        return EngineIntent(
+            tool,
+            {"action": "segments", **args},
+            engine,
+            {
+                "en": "Body segment lengths, masses and inertia (generic body model)",
+                "ar": "أطوال وكتل وعزوم قصور أجزاء الجسم (نموذج الجسم العام)",
+            },
+        )
+    return None
+
+
 def _optimize(text: str) -> EngineIntent | None:
     """ "optimize the three-bar truss" → truss sizing benchmark; "topology optimization of a
     cantilever" → SIMP; "size the cantilever height for a deflection limit" → FEA sizing."""
@@ -488,6 +621,9 @@ def _forge(text: str) -> EngineIntent | None:
     opt = _optimize(text)
     if opt is not None:
         return opt
+    bod = _body(text)
+    if bod is not None:
+        return bod
     fea = _fea(text)
     if fea is not None:
         return fea

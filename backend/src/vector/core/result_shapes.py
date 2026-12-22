@@ -13,6 +13,17 @@ from __future__ import annotations
 from typing import Any
 
 RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
+    "forge.body": [
+        ("data.shoulder_moment_nm", "action shoulder_load: static gravity moment, N·m"),
+        ("data.parts[0].moment_nm", "per part (upper_arm, forearm, hand, payload)"),
+        (
+            "data.note",
+            "generic-model note. Other actions: segments → data.segments[i] with "
+            "segment, mass_kg, length_m, com_from_proximal_m, inertia_cm_kg_m2; rom → "
+            "data.ranges[i].typical_max_deg; pose → data.com_m [x, z] and "
+            "data.com_height_fraction; reach → data.max_reach_m",
+        ),
+    ],
     "forge.materials": [
         ("data.material.density_kg_m3", "action get: typical density, kg/m³"),
         ("data.material.youngs_modulus_gpa", "GPa (may be null)"),
@@ -210,6 +221,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         }
     },
     "forge.materials": {"action": "get", "material": "al6061-t6"},
+    "forge.body": {"action": "shoulder_load", "height_m": 1.75, "mass_kg": 70, "payload_kg": 5},
     "forge.cad_assembly": {"template": "two_bar_linkage", "sweep_samples": 0},
     "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},
     "forge.optimize": {"kind": "truss", "truss": {"benchmark": "three_bar"}},

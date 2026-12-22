@@ -29,7 +29,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from vector.forge import materials, templates
+from vector.forge import body, materials, templates
 from vector.forge.runner import ArtifactStore, ForgeRunner
 from vector.tools.base import Args, Handler, Out, Tool, ToolContext, define
 from vector.tools.models import Limits, ToolError
@@ -48,6 +48,7 @@ MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
 )
 FEA = "forge.fea"
 OPTIMIZE = "forge.optimize"
+BODY = "forge.body"
 TEMPLATES: dict[str, Callable[..., dict[str, Any]]] = {
     "two_bar_linkage": templates.two_bar_linkage,
     "robot_arm": templates.robot_arm,
@@ -90,6 +91,19 @@ class MaterialsArgs(Args):
     minimum: dict[str, float] | None = None
     maximum: dict[str, float] | None = None
     limit: int = Field(default=10, ge=1, le=50)
+
+
+class BodyArgs(Args):
+    """Generic adult body model: segments, ranges of motion, a sagittal pose, reach, load."""
+
+    action: Literal["segments", "rom", "pose", "reach", "shoulder_load"] = "segments"
+    height_m: float = Field(default=1.75, ge=1.0, le=2.3)
+    mass_kg: float = Field(default=70.0, ge=25.0, le=250.0)
+    joint: str | None = Field(default=None, max_length=24)
+    angles: dict[str, float] = Field(default_factory=dict, max_length=8)
+    payload_kg: float = Field(default=0.0, ge=0.0, le=100.0)
+    shoulder_flexion_deg: float = Field(default=90.0, ge=-90.0, le=200.0)
+    samples: int = Field(default=13, ge=3, le=41)
 
 
 class PartArgs(Args):
@@ -329,6 +343,34 @@ async def _materials(a: MaterialsArgs, ctx: ToolContext) -> Out:
     return ForgeOut(tool=MATERIALS, verdict="data", data=sel, text=f"{a.index}: {top}")
 
 
+async def _body(a: BodyArgs, ctx: ToolContext) -> Out:
+    try:
+        if a.action == "rom":
+            data = body.rom(a.joint)
+            text = f"{len(data['ranges'])} typical ranges of motion"
+        elif a.action == "pose":
+            data = body.pose(a.height_m, a.mass_kg, a.angles)
+            text = (
+                f"centre of mass {data['com_m'][1]:.3f} m high "
+                f"({data['com_height_fraction']:.3f} of stature), "
+                f"{'over' if data['com_over_foot'] else 'NOT over'} the feet"
+            )
+        elif a.action == "reach":
+            data = body.reach(a.height_m, a.samples)
+            text = f"maximum reach {data['max_reach_m']:.3f} m from the shoulder"
+        elif a.action == "shoulder_load":
+            data = body.shoulder_load(a.height_m, a.mass_kg, a.payload_kg, a.shoulder_flexion_deg)
+            text = f"static shoulder moment {data['shoulder_moment_nm']:.2f} N·m"
+        else:
+            data = body.segments(a.height_m, a.mass_kg)
+            text = f"{len(data['segments'])} segments for {a.height_m:g} m, {a.mass_kg:g} kg"
+    except body.BodyError as exc:
+        raise ToolError("invalid_input", str(exc), status=422) from exc
+    if data.get("warnings"):
+        text += f" ({len(data['warnings'])} angle warning(s))"
+    return ForgeOut(tool=BODY, verdict="data", data=data, text=f"{text} - generic adult model")
+
+
 async def _part(a: PartArgs, ctx: ToolContext) -> Out:
     return await _run_cad(
         ctx, CAD_PART, "cad.part", {"part": a.part, "exports": list(a.exports)}, a.profile
@@ -561,6 +603,14 @@ def forge_tools() -> list[Tool]:
          "index (stiff/strong light tie, beam, panel; strong cheap beam; spring; heat spreader).",
          MaterialsArgs, _materials, _compute_scope(MATERIALS), (CAPABILITY,), 0, "compute",
          _data_health, 10.0),
+        (BODY, "Forge Body Model",
+         "Generic adult human body model (not any person; not medical advice): segment "
+         "lengths, masses, centres of mass and inertia scaled from stature and mass "
+         "(Dempster/Winter, Drillis & Contini), typical joint ranges of motion (AAOS), a "
+         "sagittal posture with whole-body centre of mass and range warnings, the arm's reach "
+         "envelope, and the static shoulder moment of a held load.",
+         BodyArgs, _body, _compute_scope(BODY), (CAPABILITY,), 0, "compute", _data_health,
+         10.0),
         (CAD_PART, "Forge CAD Part",
          "Parametric B-rep part (CadQuery/OpenCascade): box, cylinder, sphere, extrude, revolve, "
          "loft, sweep (polyline or helix), fillet, chamfer, shell, holes (counterbore), linear "

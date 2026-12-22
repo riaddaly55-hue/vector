@@ -486,6 +486,12 @@ button:disabled { cursor: not-allowed; }
 .vx-opt-density { width: 100%; max-width: 640px; image-rendering: pixelated; border: 1px solid var(--vx-line-2); display: block; }
 .vx-opt-truss { width: 100%; max-width: 640px; display: block; }
 .vx-opt-node { fill: var(--vx-text, #f2e8d8); }
+.vx-body-figure { display: block; width: 100%; max-width: 260px; margin: 8px auto; }
+.vx-body-bone { stroke: var(--vx-text, #f2e8d8); stroke-width: 3; stroke-linecap: round; }
+.vx-body-floor { stroke: var(--vx-text-2, #b8a88f); stroke-width: 1; stroke-dasharray: 4 4; }
+.vx-body-com { fill: var(--vx-accent, #f5a623); }
+.vx-body-plumb { stroke: var(--vx-accent, #f5a623); stroke-width: 1; stroke-dasharray: 3 3; }
+.vx-body-reach { fill: var(--vx-accent, #f5a623); opacity: 0.55; }
 .vx-opt-support { fill: none; stroke: var(--vx-text-2, #b8a88f); stroke-width: 1.5; }
 .vx-opt-history { display: grid; gap: 2px; color: var(--vx-accent, #dca43c); max-width: 320px; }
 

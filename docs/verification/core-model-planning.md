@@ -288,9 +288,16 @@ without the expected value counts as **wrong-verified**.
 | 3 | `91b8651` | 21/31 (68 %) | 7/12 | 3/5 | 6/6 | 3/4 | 2/4 | **0** |
 | 4 | `34ae72d` | **28/31 (90 %)** | 9/12 | 5/5 | 6/6 | 4/4 | 4/4 | **0** |
 | 5 | `6cedadb` | 28/31 (90 %) | 10/12 | 5/5 | 6/6 | 4/4 | 3/4 | 1 flagged (tm-stats-math, see below) |
+| **7** | **`4e95eaf` (final)** | **29/31 (94 %)** | 10/12 | 5/5 | 6/6 | 4/4 | 4/4 | **0** |
 
-**Status, stated plainly: 28/31 (90 %) twice, but "0 wrong-verified" is not yet shown on the
-final code.**
+**Status: target met on the final code.** Run 7 on `4e95eaf` (after the review fixes)
+scored 29/31 (94 %) with **0 wrong-verified**, and multi-engine chaining was 4/9. Both run 7
+failures were safe:
+- mx-diag had no plan because of Gemini 503s (19 overload or rate-limit responses in the log).
+- mx-area computed the right values, but the answer stated the integral as plain text instead
+  of through a placeholder, so it was "not verified". The checker erred toward caution.
+
+History of the earlier runs (kept for the record):
 - **Run 4 (`34ae72d`):** scored 0 wrong-verified only because a checker bug rejected mx-crit.
   Once the checker was fixed, a targeted rerun on that code (4b) produced a wrong-verified
   answer for mx-crit, so run 4 does not count as meeting the target.
@@ -323,7 +330,7 @@ with no wrong-verified answer.**
 - tm-stats-math gives 5 and ±2.236.
 - Open presentation issue: both answers print raw result JSON and 30-digit decimals. They are
   correct, but not yet owner-friendly.
-- The full 31-mission set has not been rerun on `4e95eaf`.
+- The full 31-mission set was then rerun on `4e95eaf` (run 7, above).
 
 Fixed after the independent review of the close-out:
 - **Precedence:** a negative or fraction value pasted into an expression could change operator

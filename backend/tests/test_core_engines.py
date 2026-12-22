@@ -302,3 +302,50 @@ def test_core_asks_which_light_when_two_match(ctx: AppContext) -> None:
     assert out.state is TaskState.WAITING_FOR_CLARIFICATION, out.text
     assert "Living room ceiling light" in out.text and "Hallway light" in out.text
     assert not sink.of("engine.intent")
+
+
+@pytest.mark.parametrize(
+    ("text", "action", "args"),
+    [
+        ("What is the range of motion of the knee?", "rom", {"joint": "knee"}),
+        ("ما مدى حركة الركبة؟", "rom", {"joint": "knee"}),
+        ("arm reach envelope of a 1.80 m person", "reach", {"height_m": 1.8}),
+        (
+            "shoulder moment holding 5 kg at 90° for a 80 kg person 1.75 m tall",
+            "shoulder_load",
+            {"payload_kg": 5.0, "shoulder_flexion_deg": 90.0, "mass_kg": 80.0},
+        ),
+        ("centre of mass of a standing person", "pose", {}),
+        ("body segment masses for a 80 kg person", "segments", {"mass_kg": 80.0}),
+    ],
+)
+def test_body_model_requests_route_to_the_body_tool(
+    text: str, action: str, args: dict[str, Any]
+) -> None:
+    intent = E.read_intent(text)
+    assert intent is not None and intent.tool_id == "forge.body", text
+    assert intent.arguments["action"] == action
+    assert args.items() <= intent.arguments.items()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the robot arm reach envelope",
+        "what is a body of water",
+        "shoulder load on the crane boom",
+        "material properties of PLA",
+    ],
+)
+def test_machines_and_unrelated_text_do_not_use_the_body_model(text: str) -> None:
+    intent = E.read_intent(text)
+    assert intent is None or intent.tool_id != "forge.body", text
+
+
+def test_the_squat_preset_is_balanced_and_inside_the_typical_ranges() -> None:
+    from vector.forge import body as B
+
+    intent = E.read_intent("centre of mass of a person in a squat")
+    assert intent is not None and intent.arguments["action"] == "pose"
+    p = B.pose(1.75, 70, intent.arguments["angles"])
+    assert p["com_over_foot"] and not p["warnings"]

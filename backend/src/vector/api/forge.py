@@ -18,6 +18,7 @@ from vector.forge import materials
 from vector.forge.runner import MEDIA
 from vector.tools import ToolError
 from vector.tools.forge import (
+    BODY,
     CAD_ASSEMBLY,
     CAD_PART,
     FEA,
@@ -26,6 +27,7 @@ from vector.tools.forge import (
     SAVE,
     TEMPLATES,
     AssemblyArgs,
+    BodyArgs,
     FeaArgs,
     ForgeService,
     MaterialsArgs,
@@ -88,6 +90,10 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/materials")
     async def materials_route(body: MaterialsArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, MATERIALS, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/body")
+    async def body_route(body: BodyArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, BODY, body.model_dump(mode="json", exclude_none=True))
 
     @router.post("/cad/part")
     async def part(body: PartArgs, c: Ctx) -> dict[str, Any]:
