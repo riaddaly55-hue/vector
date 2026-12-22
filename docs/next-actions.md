@@ -5,7 +5,15 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
-## Checkpoint (2026-12-21, SUPERVISOR DIRECTIVE #4 — engineering capabilities)
+## Checkpoint (2026-12-22, SUPERVISOR DIRECTIVE #4 — engineering capabilities)
+
+- Cap 5 (body model, `forge.body` 0.2.0): done. Independent review REJECT, 3 blockers fixed;
+  security audit LOW, fixed. Report:
+  [verification/d4-report-cap-5.md](verification/d4-report-cap-5.md), which also closes D2 and
+  hands off D3. **Next: cap 6 multibody (MuJoCo 4.2.0 on PyPI)**, then 10 control → 8 electronics.
+- CI cannot start: GitHub billing or spending limit (owner).
+
+## Checkpoint (2026-12-21)
 
 Plan and status: [`directive-4.md`](directive-4.md). Pushed through the cap 3 review-fix commit (see `git log`).
 
@@ -56,7 +64,7 @@ run 3 21/31 (0 wrong-verified; 21 Gemini 503s), run 4 28/31, run 5 28/31, **run 
    try e2e passed 36/36, and the restart check passed. Two items remain open:
    - a second red-team round on the safety boundary (security-auditor);
    - number formatting in plan answers (30-digit decimals, raw solution JSON).
-   Directive #4 continues: capability 5 (body model) is in progress.
+   Directive #4 continues: capability 5 is done; capability 6 (multibody, MuJoCo) is next.
 2. Breadth items still missing from the Integrated Preview:
    - runtime: hybrid/cloud mode switching (only the local profile is real);
    - voice: an end-to-end spoken loop verified with real audio through the Core;

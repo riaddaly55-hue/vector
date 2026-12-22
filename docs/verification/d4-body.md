@@ -68,6 +68,14 @@ All are named in every result.
   - "the robot arm reach envelope" and "shoulder load on the crane boom" stay with their own
     engines (tests).
 
+## Live after the review fixes (2026-12-22, `01fefaf`)
+
+- **Preview:** all five buttons ran with 0 console errors. Standing CoM 1.010 m (0.577 H), with the figure, floor and plumb line all visible. Squat CoM 0.703 m, over the feet. Reach 0.770 m, with the shoulder marked. Shoulder moment 43.47 N·m. 23 ranges of motion.
+- **Chat:**
+  - the shoulder-moment question → `forge.body`, 44.95 N·m;
+  - "ما مدى حركة الكوع؟" → `forge.body`;
+  - "How much ROM does the ATmega328P have?" → the general model, not the body tool.
+
 ## Review fixes (independent review REJECT, security audit LOW)
 
 - **Head-neck and foot.** Winter's head-neck fractions refer to C7-T1 to the ear canal and the
