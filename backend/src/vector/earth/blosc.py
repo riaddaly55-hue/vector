@@ -21,6 +21,7 @@ from __future__ import annotations
 import struct
 
 MAX_OUT = 64 * 1_048_576
+MIN_BLOCK = 128  # c-blosc MIN_BUFFERSIZE: smaller blocks occur only as the whole buffer
 
 _DOSHUFFLE = 0x01
 _MEMCPYED = 0x02
@@ -125,10 +126,24 @@ def decompress(chunk: bytes, *, max_bytes: int = MAX_OUT) -> bytes:
         raise BloscError(f"blosc: codec {codec} is not supported (only LZ4)")
     if blocksize < 1:
         raise BloscError("blosc: block size 0")
+    if blocksize > nbytes:
+        raise BloscError(f"blosc: block size {blocksize} exceeds the {nbytes} bytes it holds")
+    if blocksize % typesize:
+        raise BloscError(f"blosc: block size {blocksize} is not a multiple of type size {typesize}")
+    if blocksize < MIN_BLOCK and blocksize != nbytes:
+        # c-blosc clamps blocks to at least MIN_BLOCK unless one block holds the whole buffer;
+        # tiny blocks would only multiply the per-block work an untrusted frame can demand
+        raise BloscError(f"blosc: block size {blocksize} below the c-blosc minimum {MIN_BLOCK}")
     nblocks = -(-nbytes // blocksize)
-    if 16 + 4 * nblocks > len(chunk):
+    table_end = 16 + 4 * nblocks
+    if table_end > len(chunk):
         raise BloscError("blosc: truncated block table")
     starts = struct.unpack_from(f"<{nblocks}i", chunk, 16)
+    previous = table_end - 1
+    for start in starts:
+        if start <= previous:
+            raise BloscError("blosc: block starts must lie after the table and strictly increase")
+        previous = start
     view = memoryview(chunk)
     out = bytearray()
     for k, start in enumerate(starts):

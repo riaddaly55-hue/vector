@@ -56,6 +56,8 @@ export interface Check {
   passed: boolean | null;
   source?: string;
   note?: string;
+  /** a limitation shown beside the pass mark (e.g. mixed magnitude scales) */
+  caveat?: string;
 }
 
 export interface ToolAnswer<D> {

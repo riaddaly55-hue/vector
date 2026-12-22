@@ -90,8 +90,10 @@ def check_metadata(body: bytes, which: str) -> dict[str, Any]:
 
 
 def floats(chunk: bytes, n: int, *, typecode: str = "f") -> array.array[Any]:
+    """Decode a chunk of exactly ``n`` values; the decoder refuses to produce more bytes."""
+    itemsize = array.array(typecode).itemsize
     try:
-        raw = blosc.decompress(chunk, max_bytes=64 * 1_048_576)
+        raw = blosc.decompress(chunk, max_bytes=n * itemsize)
     except blosc.BloscError as exc:
         raise Era5Error(str(exc)) from exc
     a = array.array(typecode, raw)

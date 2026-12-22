@@ -11,13 +11,17 @@ network, a fresh cache entry or a stale one (after a failed refresh), and warnin
 from __future__ import annotations
 
 import base64
+import copy
 import math
 import struct
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from vector.earth import (
     ebm,
@@ -76,6 +80,38 @@ class EarthError(Exception):
         self.message = message
 
 
+HINDCAST_FORCING_CAVEAT = (
+    "the test years are not fully independent: the IGCC/AR6 aerosol forcing is partly "
+    "constrained by the observed warming itself (AR6 WG1 ch. 7 combines process-based and "
+    "observational evidence), so the hindcast skill is somewhat optimistic"
+)
+
+
+class Stop:
+    """A shared deadline and cancel flag for a long multi-request call.
+
+    The tools layer sets it when the tool is cancelled or times out (the worker thread cannot
+    be killed); the service checks it before every request and every decode, so an abandoned
+    call stops downloading and decoding instead of running on in the background.
+    """
+
+    def __init__(self, deadline_s: float | None = None) -> None:
+        self.deadline = None if deadline_s is None else time.monotonic() + deadline_s
+        self._flag = threading.Event()
+
+    def set(self) -> None:
+        self._flag.set()
+
+    def is_set(self) -> bool:
+        return self._flag.is_set()
+
+    def check(self, before: str) -> None:
+        if self._flag.is_set():
+            raise EarthError("cancelled", f"cancelled before {before}")
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise EarthError("timeout", f"deadline passed before {before}")
+
+
 def _tile(body: bytes) -> Image:
     """Decode a terrain tile and insist on the 256 x 256 Terrarium size."""
     img = decode(body)
@@ -125,6 +161,22 @@ class EarthService:
     def __init__(self, cache_dir: Path, fetch: Fetcher | None = None) -> None:
         self.cache = EarthCache(cache_dir)
         self.fetch = fetch
+        self.hosts: frozenset[str] | None = None  # set on a per-tool view by scoped()
+
+    def scoped(self, hosts: frozenset[str]) -> EarthService:
+        """A view sharing this cache whose network reads are limited to ``hosts``.
+
+        The tools layer passes the hosts of the tool's own Guardian scope. If the fetcher can
+        narrow itself (``fetch.only(hosts)``, as the tools layer's does), its web client is
+        limited to those hosts, so a redirect cannot leave them either; every URL is also
+        checked here before the cache or the network is consulted.
+        """
+        view = copy.copy(self)
+        view.hosts = frozenset(hosts) if self.hosts is None else self.hosts & frozenset(hosts)
+        narrow = getattr(self.fetch, "only", None)
+        if callable(narrow):
+            view.fetch = narrow(view.hosts)
+        return view
 
     @property
     def online(self) -> bool:
@@ -142,6 +194,10 @@ class EarthService:
         *,
         refresh: bool = False,
     ) -> bytes:
+        if self.hosts is not None and urlsplit(url).hostname not in self.hosts:
+            raise EarthError(
+                "forbidden", f"{urlsplit(url).hostname} is outside this tool's approved hosts"
+            )
         ttl = trace.layer.refresh_s
         entry = self.cache.get(key, ttl)
         if entry is not None and entry.fresh and not refresh:
@@ -162,9 +218,14 @@ class EarthService:
                     f.body,
                     {"url": url, "final_url": f.final_url, "layer": trace.layer.id},
                 )
-                trace.retrieved.append(
-                    {"url": url, "from": "network", "fetched_at": meta["fetched_at"]}
-                )
+                got: dict[str, Any] = {
+                    "url": url,
+                    "from": "network",
+                    "fetched_at": meta["fetched_at"],
+                }
+                if f.final_url and f.final_url != url:
+                    got["final_url"] = f.final_url  # a same-host redirect
+                trace.retrieved.append(got)
                 return f.body
             except Exception as exc:  # any fetch failure: fall back to the cache, or say so
                 failure = f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"
@@ -742,6 +803,7 @@ class EarthService:
                 "reference": "> 0 (RMSE skill score)",
                 "passed": (h["skill_vs_climatology"] or 0) > 0,
                 "source": "test years never seen by the fit",
+                "caveat": HINDCAST_FORCING_CAVEAT,
             },
             {
                 "name": f"hindcast {h['years'][0]}–{h['years'][1]} beats the extrapolated "
@@ -750,6 +812,7 @@ class EarthService:
                 "reference": "> 0 (RMSE skill score)",
                 "passed": (h["skill_vs_linear_trend"] or 0) > 0,
                 "source": "test years never seen by the fit",
+                "caveat": HINDCAST_FORCING_CAVEAT,
             },
             {
                 "name": "implied equilibrium climate sensitivity F2x/λ",
@@ -773,6 +836,7 @@ class EarthService:
             "(W/m², relative to 1750; 2024 values are the assessment's own estimate)",
             **out,
             "checks": checks,
+            "caveats": [HINDCAST_FORCING_CAVEAT],
             "assumptions": [
                 "global mean, two layers (surface/mixed layer and deep ocean); no geography",
                 "C, C_d and γ fixed at the CMIP5 multi-model means of Geoffroy et al. (2013); "
@@ -796,8 +860,10 @@ class EarthService:
         months: list[int] | None = None,
         compare: bool = True,
         refresh: bool = False,
+        stop: Stop | None = None,
     ) -> dict[str, Any]:
         months = sorted(set(months or list(range(1, 13))))
+        stop = stop or Stop()
         if not months or any(not 1 <= m <= 12 for m in months):
             raise EarthError("invalid", "months must be 1–12")
         trace = _Trace(ERA5_MONTHLY)
@@ -807,9 +873,11 @@ class EarthService:
             raise EarthError("invalid", str(exc)) from exc
 
         def get(key: str, url: str, max_bytes: int) -> bytes:
+            stop.check(f"reading {key}")
             return self._get(trace, key, url, BINARY_TYPES, max_bytes, refresh=refresh)
 
         def decode(key: str, body: bytes, n: int, typecode: str = "f") -> Any:
+            stop.check(f"decoding {key}")
             try:
                 return era5.floats(body, n, typecode=typecode)
             except era5.Era5Error as exc:
@@ -843,6 +911,8 @@ class EarthService:
         time_chunks: dict[int, Any] = {}
         data_chunks: dict[int, Any] = {}
         frames = []
+        if compare:
+            stop.check("reading HadCRUT5")
         hadcrut = self._hadcrut_month_anomalies(trace, refresh) if compare else None
         for m in months:
             i0, i1 = steps[m]
@@ -1011,12 +1081,15 @@ class EarthService:
                 "passed": (0.8 <= gr["b"] <= 1.2) if enough else None,
                 "source": "Hutton, Woessner & Hauksson (2010) BSSA 100(2), 423–446: b close to "
                 "1.0 for the SCSN catalogue",
-                "note": "a single year dominated by one sequence can differ; informational "
-                "below 100 events"
+                "note": "scored only with at least 100 events at or above Mc; a year dominated "
+                "by one aftershock sequence can legitimately differ from the long-term value"
                 if enough
-                else "informational: fewer than 100 events at or above Mc",
+                else "not scored: fewer than 100 events at or above Mc",
             }
         ]
+        mixed = [w for w in gr["warnings"] if w.startswith("the catalogue mixes magnitude types")]
+        if mixed:
+            checks[0]["caveat"] = mixed[0]  # shown beside the pass mark, not only in the warnings
         result: dict[str, Any] = {
             "year": year,
             "box": list(box) if box else None,
@@ -1107,6 +1180,7 @@ class EarthService:
                 "passed": lo <= fit["p"] <= hi,
                 "source": "Utsu, Ogata & Matsu'ura (1995) J. Phys. Earth 43, 1–33 (plausibility, "
                 "not a published value for this sequence)",
+                **({"caveat": "; ".join(fit["warnings"])} if fit["warnings"] else {}),
             }
         )
         out["aftershock_b"] = {

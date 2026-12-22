@@ -179,6 +179,13 @@ def fit(times: list[float], start: float, end: float) -> dict[str, Any]:
         )
     if at_bound:
         warnings.append("a parameter sits at its search bound: the fit is not reliable")
+    ks_crit = 1.36 / math.sqrt(n)
+    if ks > ks_crit:
+        warnings.append(
+            f"the Kolmogorov–Smirnov test rejects the fitted rate at the 5 % level (D = {ks:.4f} "
+            f"> {ks_crit:.4f}): one Omori–Utsu law does not describe the whole window "
+            "(secondary sequences or early incompleteness)"
+        )
     return {
         "K": round(k, 4),
         "c_days": round(c, 5),
@@ -187,7 +194,7 @@ def fit(times: list[float], start: float, end: float) -> dict[str, Any]:
         "n": n,
         "window_days": [start, end],
         "ks_distance": round(ks, 4),
-        "ks_critical_5pct": round(1.36 / math.sqrt(n), 4),
+        "ks_critical_5pct": round(ks_crit, 4),
         "neg_log_likelihood": round(neg_log_likelihood(k, c, p, ts, start, end), 4),
         "warnings": warnings,
         "method": "Omori–Utsu n(t) = K/(t+c)^p by maximum likelihood (Ogata 1983): K in closed "

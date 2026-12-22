@@ -87,7 +87,13 @@ function Checks({ checks }: { checks: Check[] }) {
     <ul className="vx-earth-checks" aria-label={t("earth.checks")}>
       {checks.map((c) => (
         <li key={c.name} data-passed={String(c.passed)}>
-          <strong>{c.passed === null ? t("earth.info") : c.passed ? t("earth.passed") : t("earth.failed")}</strong> {c.name}:{" "}
+          <strong>{c.passed === null ? t("earth.info") : c.passed ? t("earth.passed") : t("earth.failed")}</strong>
+          {c.caveat && (
+            <span className="vx-earth-caveat" data-testid="check-caveat" title={c.caveat}>
+              {" "}⚠ {t("earth.caveat")}: {c.caveat}
+            </span>
+          )}{" "}
+          {c.name}:{" "}
           {JSON.stringify(c.value)} ({t("earth.ref")} {JSON.stringify(c.reference)}
           {c.tolerance ? `, ${c.tolerance}` : ""})
         </li>

@@ -5,17 +5,25 @@ Every provider answer here is a FIXTURE built in this file (a monthly CSV, an IG
 Blosc/Zarr chunks, an SCEDC catalogue) in the providers' documented formats, except two RECORDED
 vectors: the 169-byte latitude and 192-byte longitude coordinate chunks of the WeatherBench 2
 ERA5 Zarr store (public data, captured 2026-12-22), kept to prove the decoder reads real c-blosc
-output. The live checks at the end run only with ``EARTH_LIVE=1`` and contact the real hosts.
+output, and one RECORDED 2m_temperature chunk (``tests/fixtures/earth/``): the first 6-hourly
+step (1959-01-01T00, 64 x 32) of the store's chunk ``2m_temperature/0.0.0``, encoded by the
+reference c-blosc 1.21.7 encoder (numcodecs 0.17.1) with the store's own settings (LZ4,
+clevel 5, byte shuffle); the SHA-256 of its decoded bytes was computed by c-blosc's decoder.
+The live checks at the end run only with ``EARTH_LIVE=1`` and contact the real hosts.
 """
 
 from __future__ import annotations
 
 import array
+import asyncio
 import base64
+import hashlib
 import json
 import math
 import random
 import struct
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,6 +44,7 @@ from vector.earth import (
     seismic,
 )
 from vector.earth import globaltemp as gt
+from vector.earth.service import BINARY_TYPES, Stop
 from vector.tools import builtin_tools
 
 # ---- Blosc / LZ4 --------------------------------------------------------------------------
@@ -124,7 +133,7 @@ def test_blosc_frames_split_shuffle_leftover_and_refusals() -> None:
     # 4000 bytes in blocks of 1536: two split blocks and a short leftover block
     frame = blosc_frame(raw, 4, 1536)
     assert blosc.decompress(frame) == raw
-    assert blosc.decompress(blosc_frame(raw, 4, 4096, do_shuffle=False)) == raw
+    assert blosc.decompress(blosc_frame(raw, 4, 4000, do_shuffle=False)) == raw
     assert blosc.decompress(stored_frame(raw, 4)) == raw
     bad = bytearray(frame)
     bad[2] |= 0x04  # bit shuffle
@@ -146,6 +155,58 @@ def test_blosc_decodes_recorded_provider_chunks() -> None:
     assert len(lat) == 32 and len(lon) == 64
     assert all(abs(a - b) < 1e-9 for a, b in zip(lat, era5.latitudes(), strict=True))
     assert all(abs(a - b) < 1e-9 for a, b in zip(lon, era5.longitudes(), strict=True))
+
+
+# RECORDED (see the module docstring): c-blosc output for real ERA5 values, and its checksums
+T2M_FIXTURE = Path(__file__).parent / "fixtures" / "earth" / "era5_t2m_1959-01-01T00_64x32.blosc"
+T2M_FIXTURE_SHA256 = "76d4b710964b859b49d78c066cbad4874a3d31f29fb791fd71fd8a1f31264cb5"
+T2M_DECODED_SHA256 = "96e0378dd315dde0066a28654f2abfeba70e76085e6e1e684ac955ca8415b7f4"
+# SHA-256 of the decoded provider chunk 2m_temperature/0.0.0 (819,200 bytes), by c-blosc
+T2M_CHUNK0_DECODED_SHA256 = "cdf3d9f9b4856622a118a6b447721e4869ccaff7c7938d5958765274d32f8d51"
+
+
+def test_blosc_decodes_a_real_c_blosc_lz4_shuffle_chunk() -> None:
+    raw = T2M_FIXTURE.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == T2M_FIXTURE_SHA256
+    assert raw[2] == 0x21 and raw[3] == 4  # LZ4 codec, byte shuffle, float32
+    out = blosc.decompress(raw, max_bytes=8192)
+    assert hashlib.sha256(out).hexdigest() == T2M_DECODED_SHA256
+    t2m = era5.floats(raw, era5.NLON * era5.NLAT)
+    assert min(t2m) == pytest.approx(215.1235, abs=1e-3)
+    assert max(t2m) == pytest.approx(305.6506, abs=1e-3)
+    assert 280.0 < era5.global_mean(t2m) < 290.0
+    # the decoder never produces more than the caller's exact size
+    with pytest.raises(era5.Era5Error, match="exceeds"):
+        era5.floats(raw, era5.NLON * era5.NLAT - 1)
+
+
+def test_blosc_refuses_degenerate_block_layouts() -> None:
+    raw = array.array("f", [float(i) for i in range(1000)]).tobytes()  # 4000 bytes
+
+    def frame_with(**fields: int) -> bytes:
+        f = bytearray(blosc_frame(raw, 4, 1536))
+        if "blocksize" in fields:
+            struct.pack_into("<I", f, 8, fields["blocksize"])
+        if "start0" in fields:
+            struct.pack_into("<i", f, 16, fields["start0"])
+        if "start1" in fields:
+            struct.pack_into("<i", f, 20, fields["start1"])
+        return bytes(f)
+
+    with pytest.raises(blosc.BloscError, match="exceeds the 4000 bytes"):
+        blosc.decompress(frame_with(blocksize=8192))
+    with pytest.raises(blosc.BloscError, match="multiple of type size"):
+        blosc.decompress(frame_with(blocksize=1538))
+    with pytest.raises(blosc.BloscError, match="minimum"):
+        blosc.decompress(blosc_frame(raw, 4, 64))  # 63 tiny blocks
+    with pytest.raises(blosc.BloscError, match="strictly increase"):
+        blosc.decompress(frame_with(start0=20))  # inside the block table
+    with pytest.raises(blosc.BloscError, match="strictly increase"):
+        good = blosc_frame(raw, 4, 1536)
+        blosc.decompress(frame_with(start1=struct.unpack_from("<i", good, 16)[0]))
+    # one block holding a buffer smaller than the minimum is valid c-blosc output
+    small = array.array("f", [1.0, 2.0, 3.0]).tobytes()
+    assert blosc.decompress(blosc_frame(small, 4, 12)) == small
 
 
 # ---- ERA5 layout ---------------------------------------------------------------------------
@@ -263,6 +324,130 @@ def test_era5_anomaly_from_fixture_chunks(tmp_path: Path) -> None:
     with pytest.raises(EarthError) as exc:
         EarthService(tmp_path / "other", FakeFetcher(routes)).era5_anomaly(year=1959, months=[1])
     assert exc.value.code == "malformed"
+
+
+def test_era5_anomaly_stops_on_cancel_or_deadline(tmp_path: Path) -> None:
+    hadcrut = {(y, m): 0.0 for y in range(1990, 2020) for m in range(1, 13)}
+    fetch = FakeFetcher(era5_routes(288.0, 287.0, hadcrut))
+    stop = Stop()
+    stop.set()
+    with pytest.raises(EarthError) as exc:
+        EarthService(tmp_path, fetch).era5_anomaly(year=1959, months=[1], stop=stop)
+    assert exc.value.code == "cancelled" and fetch.calls == []
+    with pytest.raises(EarthError) as exc:
+        EarthService(tmp_path, fetch).era5_anomaly(year=1959, months=[1], stop=Stop(-1.0))
+    assert exc.value.code == "timeout" and fetch.calls == []
+
+    # cancelled part-way: the flag is checked before each request and each decode
+    class CancelAfter(FakeFetcher):
+        def __call__(self, url: str, accept: frozenset[str], max_bytes: int) -> Any:
+            if len(self.calls) == 3:
+                stop2.set()
+            return super().__call__(url, accept, max_bytes)
+
+    stop2 = Stop()
+    slow = CancelAfter(era5_routes(288.0, 287.0, hadcrut))
+    with pytest.raises(EarthError) as exc:
+        EarthService(tmp_path / "b", slow).era5_anomaly(year=1959, months=[1], stop=stop2)
+    assert exc.value.code == "cancelled" and len(slow.calls) == 4
+
+
+def test_tool_cancellation_sets_the_stop_flag() -> None:
+    from vector.tools.earth import _call
+
+    started = threading.Event()
+
+    def work(*, stop: Stop) -> dict[str, Any]:
+        started.set()
+        t0 = time.monotonic()
+        while not stop.is_set() and time.monotonic() - t0 < 5:
+            time.sleep(0.01)
+        return {"stopped": stop.is_set()}
+
+    async def main() -> Stop:
+        stop = Stop()
+        task = asyncio.ensure_future(_call(work, stop=stop))
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return stop
+
+    assert asyncio.run(main()).is_set()
+
+
+def test_service_views_are_limited_to_the_tool_scope(tmp_path: Path) -> None:
+    class Narrowing(FakeFetcher):
+        def __init__(self, routes: Any, hosts: frozenset[str] | None = None) -> None:
+            super().__init__(routes)
+            self.hosts = hosts
+
+        def only(self, hosts: frozenset[str]) -> Narrowing:
+            view = Narrowing(self.routes, frozenset(hosts))
+            view.calls = self.calls
+            return view
+
+    routes = {gt.MONTHLY_URL: (monthly_csv({"GCAG": {(2000, 1): 0.1}}), "text/plain")}
+    svc = EarthService(tmp_path, Narrowing(routes))
+    view = svc.scoped(frozenset({"storage.googleapis.com"}))
+    assert isinstance(view.fetch, Narrowing) and view.fetch.hosts == {"storage.googleapis.com"}
+    assert view.cache is svc.cache and svc.hosts is None
+    with pytest.raises(EarthError) as exc:
+        view.global_temperature()
+    assert exc.value.code == "forbidden" and view.fetch.calls == []
+    # a view can only narrow further
+    assert view.scoped(frozenset({"raw.githubusercontent.com"})).hosts == frozenset()
+
+    # a same-host redirect is recorded in the provenance
+    class Redirecting(FakeFetcher):
+        def __call__(self, url: str, accept: frozenset[str], max_bytes: int) -> Any:
+            f = super().__call__(url, accept, max_bytes)
+            return type(f)(f.body, f.content_type, url + "?moved", f.truncated)
+
+    from vector.earth.service import _Trace
+
+    trace = _Trace(LAYERS["global_temperature"])
+    EarthService(tmp_path / "r", Redirecting(routes))._get(
+        trace, "k", gt.MONTHLY_URL, frozenset({"text/plain"}), 1000
+    )
+    assert trace.retrieved[0]["final_url"] == gt.MONTHLY_URL + "?moved"
+
+
+def test_earth_fetcher_narrows_its_web_client_per_tool() -> None:
+    from vector.tools.earth import EarthFetcher, earth_fetcher
+    from vector.tools.net import NetPolicy, WebClient
+
+    base = earth_fetcher(WebClient(NetPolicy()))
+    assert isinstance(base, EarthFetcher) and base.hosts == EARTH_HOSTS
+    era = base.only(frozenset({"storage.googleapis.com", "example.org"}))
+    assert era.hosts == {"storage.googleapis.com"}
+    assert era._client.policy.only_hosts == {"storage.googleapis.com"}
+    assert not era._client.permits("https://raw.githubusercontent.com/datasets/x.csv")
+    assert era._client.permits("https://storage.googleapis.com/weatherbench2/x")
+
+
+def test_tool_runs_get_a_service_view_with_their_scope_hosts(earth_env: EarthEnv) -> None:  # noqa: F811
+    seen: list[frozenset[str] | None] = []
+    original = EarthService.scoped
+
+    def spy(self: EarthService, hosts: frozenset[str]) -> EarthService:
+        seen.append(frozenset(hosts))
+        return original(self, hosts)
+
+    EarthService.scoped = spy  # type: ignore[method-assign]
+    try:
+        earth_env.run("earth.reanalysis_anomaly", {"year": 2016, "months": [1]})
+        earth_env.run(
+            "earth.reanalysis_anomaly", {"year": 2016, "months": [1], "compare_hadcrut5": False}
+        )
+        earth_env.run("earth.regional_catalogue", {"year": 2019})
+    finally:
+        EarthService.scoped = original  # type: ignore[method-assign]
+    assert seen == [
+        {"storage.googleapis.com", "raw.githubusercontent.com"},
+        {"storage.googleapis.com"},
+        {"scedc-pds.s3.amazonaws.com"},
+    ]
 
 
 # ---- global temperature and forcing -------------------------------------------------------
@@ -424,6 +609,28 @@ def test_scedc_parser_counts_what_it_skips() -> None:
         scedc.parse(b"# only comments\n")
     with pytest.raises(scedc.CatalogueError):
         scedc.catalogue_url(1900)
+    with pytest.raises(scedc.CatalogueError):
+        scedc.catalogue_url(datetime.now(UTC).year + 1)
+    assert scedc.catalogue_url(datetime.now(UTC).year).endswith(".catalog")
+
+
+def test_scedc_parser_bounds_untrusted_codes_and_skip_keys() -> None:
+    t = datetime(2019, 7, 1, tzinfo=UTC)
+    good = scedc_line(t, 3.0, 34.0, -117.0, eid=1)
+    lines = [good.replace("3.00 l ", "3.00 <b>x</b> ")]  # an odd magnitude type: "other"
+    lines.append(good.replace("eq", "earthquake!", 1))  # an odd event type: "event type other"
+    lines.append(good.replace("30000001", "1x"))  # a non-numeric id: malformed
+    lines.append(good.replace("30000001", "1" * 13))  # an over-long id: malformed
+    lines += [scedc_line(t, 2.0, 34.0, -117.0, et=f"q{k:02d}", eid=k + 10) for k in range(30)]
+    lines.append(scedc_line(t, 2.5, 34.0, -117.0, eid=99))
+    d = scedc.parse(("\n".join(lines) + "\n").encode())
+    assert len(d["skipped"]) <= scedc.MAX_SKIP_KEYS
+    assert sum(d["skipped"].values()) == len(lines) - len(d["events"])
+    assert d["skipped"]["malformed"] == 2 and d["skipped"]["other"] >= 1
+    assert all(len(k) <= 40 for k in d["skipped"])
+    assert all(e["id"].isdigit() for e in d["events"])
+    assert d["magnitude_types"] == {"other": 1, "l": 1}
+    assert d["skipped"]["event type other"] == 1
 
 
 def test_mc_by_b_value_stability_on_an_incomplete_fixture() -> None:
@@ -436,6 +643,24 @@ def test_mc_by_b_value_stability_on_an_incomplete_fixture() -> None:
     assert abs(gr["b"] - 1.0) <= 3 * gr["b_sigma"]
     rows = gr["mc_stability"]["table"]
     assert rows[0]["mc"] == 2.5 and rows[0]["stable"] is False
+    assert gr["mc_stability"]["window_bins"] == 5
+    # the O(n + bins) suffix sums agree with b_value() at every trial, and b_ave is the mean of
+    # the 5 trials Mc … Mc + 0.4 (Woessner & Wiemer 2005, eq. 5)
+    binned = seismic.bin_magnitudes(mags, 0.1)
+    for k, row in enumerate(rows):
+        ref = seismic.b_value(binned, row["mc"], 0.1)
+        assert row["b"] == pytest.approx(round(ref["b"], 4), abs=1e-4)
+        assert row["sigma"] == pytest.approx(round(ref["sigma_shi_bolt"], 4), abs=1e-4)
+        assert row["n"] == ref["n"]
+        win = [seismic.b_value(binned, round(row["mc"] + j * 0.1, 6), 0.1)["b"] for j in range(5)]
+        assert row["b_ave"] == pytest.approx(sum(win) / 5, abs=1e-4)
+        if k > 3:
+            break
+    with pytest.raises(seismic.SeismicError, match="whole number"):
+        seismic.mc_stability(binned, 0.1, window=0.55)
+    # another bin width keeps a whole-bin window (0.5 / 0.2 -> 2 bins of 0.2)
+    wide = seismic.gutenberg_richter(mags, dm=0.2, mc_rule="mbs")
+    assert wide["mc_stability"]["window_bins"] == 2
     # a catalogue too small for any stable trial falls back to maximum curvature, with a warning
     small = seismic.gutenberg_richter(mags[:40], mc_rule="mbs")
     assert small["mc_method"].startswith("maximum curvature")
@@ -574,6 +799,18 @@ def test_live_era5_anomaly_agrees_with_hadcrut5(tmp_path: Path) -> None:
     d = live_service(tmp_path).era5_anomaly(year=2016)
     assert len(d["frames"]) == 12
     assert all(c["passed"] for c in d["checks"]), d["checks"]
+
+
+@pytest.mark.skipif(not LIVE, reason="live network check; set EARTH_LIVE=1")
+def test_live_provider_chunk_decodes_like_c_blosc(tmp_path: Path) -> None:
+    """The decoder against the real encoder on a full provider chunk (580 kB, two blocks, the
+    second a non-split leftover): same SHA-256 as c-blosc's own decoder (recorded above)."""
+    svc = live_service(tmp_path).scoped(frozenset({"storage.googleapis.com"}))
+    assert svc.fetch is not None
+    f = svc.fetch(era5.chunk_url(era5.SERIES, era5.VAR, 0, 0, 0), BINARY_TYPES, era5.MAX_CHUNK)
+    out = blosc.decompress(f.body, max_bytes=era5.TIME_CHUNK * era5.NLON * era5.NLAT * 4)
+    assert hashlib.sha256(out).hexdigest() == T2M_CHUNK0_DECODED_SHA256
+    assert out[: era5.NLON * era5.NLAT * 4] == blosc.decompress(T2M_FIXTURE.read_bytes())
 
 
 @pytest.mark.skipif(not LIVE, reason="live network check; set EARTH_LIVE=1")
