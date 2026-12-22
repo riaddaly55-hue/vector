@@ -21,19 +21,26 @@ value). Unknown parameters are listed as ignored, never silently used.
 
 ## Which model answers
 
-1. **Physics screen**: perpetual motion, reactionless thrust, antigravity and faster-than-light
-   travel are classed *Inconsistent* before any model runs, with the law and real alternatives.
-2. **Principle model**: a concept is routed to one of the categories below only on strong keyword
-   evidence, or when the user picks the category. The output names the model and matched words.
-3. **Generic energy budget**: anything else is *Unknown*; VECTOR computes only what the given
-   power, duration and mass allow.
+1. **Physics screen**: perpetual motion, engines without waste heat, reactionless thrust,
+   antigravity and faster-than-light travel or signalling are classed *Inconsistent* before any
+   model runs, with the law and real alternatives.
+2. **Principle model**: a concept is routed to one of the five categories below only on strong
+   keyword evidence, or when the user picks the category. The output names the model and the words
+   that matched.
+3. **Concept library** (`feasibility/concepts.py`): sixteen well-known concepts, each with a short
+   model of the number that decides it (table below).
+4. **General screen**: anything else. VECTOR reads what the concept must *do* (fly, move, lift,
+   heat, light, sense, compute, make, treat) from its words, applies one textbook relation per
+   function and sums power, energy, store mass and heat. These are order-of-magnitude estimates.
+   The class stays *Unknown*, because whether the claimed effect works is not modelled, and the
+   result says so beside the verdict.
 
 ## The five classes
 
 Each requirement is a ratio need ÷ state of the art (bigger is harder): ≤ 1 **Established**,
 ≤ 3 **Difficult but feasible**, > 3 **Requires a technological breakthrough**. A requirement that
-violates established physics is **Inconsistent with established physical laws**; a concept with no
-principle model is **Unknown**. The concept *as described* takes its worst requirement; the
+violates established physics is **Inconsistent with established physical laws**; a concept that
+only gets the general screen is **Unknown**. The concept *as described* takes its worst requirement; the
 *best known path* is the best class among the concept and its alternatives.
 
 ## Principle models (generic categories)
@@ -45,6 +52,27 @@ principle model is **Unknown**. The concept *as described* takes its worst requi
 | Protective self-healing material | Impact energy, panel mass, healing efficiency, repeat cycles, healing speed | White 2001; Toohey 2007 |
 | Smart adhesive fibre | Fibre cross-section from silk strength, contact area at gecko and synthetic adhesion. Material and attachment only: projecting or launching a fibre is outside VECTOR's safety boundary | Gosline 1999; Autumn 2000, 2002 |
 | Mid-air display | Hologram pixel pitch from the grating equation, pixel count, data rate; an image in empty air with no scatterer is inconsistent with optics; trapped-particle and AR alternatives | Goodman; Smalley 2018; Hirayama 2019 |
+
+## Concept library
+
+| Concept | Deciding number | Class with the defaults |
+|---|---|---|
+| Invisibility cloak | delay × bandwidth for the visible band | breakthrough |
+| Matter teleporter | time to send the atom positions | breakthrough |
+| Space elevator | tether specific strength; taper ratio | breakthrough |
+| Force-field barrier | light intensity or magnetic field for one atmosphere | breakthrough |
+| Tractor beam | light power to hold the weight | breakthrough |
+| Flying car | battery mass and discharge rate | difficult |
+| Brain-computer interface | words per minute against the 2023 implant | difficult |
+| Medical nanorobot | room for a battery and a controller | breakthrough |
+| Time travel | energy to the future; the past is an open question | unknown |
+| Artificial gravity | radius for a comfortable spin | breakthrough |
+| Wireless power at a distance | diffraction loss and exposure limit | breakthrough |
+| Weather control | latent heat of the rain against a power station | breakthrough |
+| Matter replicator | time to place the atoms | breakthrough |
+| Suspended animation | core cooling rate by conduction | breakthrough |
+| Levitating board | magnetic field; needs a track | difficult |
+| Humanoid robot | battery for the working time | difficult |
 
 The benchmark concepts named in the directive live only in tests and evidence
 (`backend/tests/test_feasibility.py`, `docs/verification/d6/m9/`), never as product presets.

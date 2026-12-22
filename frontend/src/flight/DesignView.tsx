@@ -23,9 +23,9 @@ export function DesignView({ d }: { d: DesignData }) {
   const parts: [MessageKey, number][] = [["fl.m.payload", m.payload_kg], ["fl.m.structure", m.structure_kg], ["fl.m.battery", m.battery_kg], ["fl.m.motors", m.motors_kg], ["fl.m.systems", m.systems_kg]];
   const top = Math.max(...parts.map((p) => p[1]));
   const tiles: [MessageKey, string][] = [
-    ["fl.d.takeoff", `${n(m.takeoff_kg)} kg`], ["fl.d.hover", `${n(m.hover_electrical_w / 1000)} kW`], ["fl.d.battery", `${n(e.battery_wh / 1000)} kWh`], ["fl.d.span", `${n(g.span_m)} m`],
+    ["fl.d.takeoff", `${n(m.takeoff_kg)} kg`], ["fl.d.hover", m.hover_electrical_w >= 1000 ? `${n(m.hover_electrical_w / 1000)} kW` : `${n(m.hover_electrical_w)} W`], ["fl.d.battery", e.battery_wh >= 1000 ? `${n(e.battery_wh / 1000)} kWh` : `${n(e.battery_wh)} Wh`], ["fl.d.span", `${n(g.span_m)} m`],
     ["fl.d.tw", n(h.thrust_to_weight)], ["fl.d.peak", `${n(h.max_thrust_per_rotor_n)} N`], ["fl.d.downwash", `${n(h.downwash_ms)} m/s`], ["fl.d.tip", `${n(h.hover_tip_speed_ms)} m/s`],
-    ["fl.d.pm", `${n(c.phase_margin_deg)}°`], ["fl.d.delay", `${n(c.delay_margin_ms)} ms`], ["fl.d.bending", `${n(s.first_bending_hz)} Hz · ×${n(c.bending_to_crossover)}`], ["fl.d.arm", `${n(s.outer_diameter_mm)} × ${n(s.wall_mm)} mm`],
+    ["fl.d.pm", `${n(c.phase_margin_deg)}°`], ["fl.d.delay", `${n(c.delay_margin_ms)} ms`], ["fl.d.bending", `${n(s.first_bending_hz)} Hz · ×${n(c.bending_to_crossover)}`], ["fl.d.arm", `${n(s.outer_diameter_mm)} × ${n(s.wall_mm)} mm`], ["fl.d.deflection", `${n(s.tip_deflection_mm)} mm`],
   ];
   return (
     <div className="vx-fl-design" data-testid="fl-design">

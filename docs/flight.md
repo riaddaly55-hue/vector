@@ -23,30 +23,32 @@ per propeller family to UIUC wind-tunnel data (Brandt, Selig et al., UIUC Propel
 
 The fit (`scripts/fit_propeller_sections.py`) uses APC Thin Electric 9×6, 10×5, 11×7, 11×10 and
 14×12, and APC Slow Flyer 9×4.7, 10×7, 11×3.8 and 11×7. The table shows propellers the fit never
-saw, with their *measured* blades and **every** UIUC run of each: mean absolute error over the
+saw, with their *measured* blades and **every** UIUC run of each (one file, 9×4.5 at 6017 rpm, could not be
+downloaded: the site returned an error page): mean absolute error over the
 runs, and the worst single run. Points with CT ≤ 0.02 are left out, because a relative error means
 nothing where the thrust crosses zero.
 
 | Held-out propeller | runs (one static), rpm | forward flight CT / CP | static CT / CP | worst run CT / CP |
 |---|---|---|---|---|
-| APC Thin Electric 9×4.5 | 5, 5000-6900 | 3.6 / 3.5 % | 1.2 / 3.8 % | 4.3 / 3.8 % |
-| APC Thin Electric 10×7 | 8, 4000-6500 | 6.9 / 5.3 % | 1.8 / 5.5 % | 8.2 / 7.4 % |
-| APC Thin Electric 11×5.5 | 6, 4000-6000 | 5.8 / 4.7 % | 4.2 / 4.1 % | 7.0 / 6.6 % |
-| APC Thin Electric 11×8 | 5, 3000-6000 | 7.3 / 5.5 % | 2.5 / 4.4 % | 8.8 / 5.8 % |
-| APC Thin Electric 11×8.5 | 7, 4000-6000 | 4.9 / 5.2 % | 7.9 / 3.9 % | 7.9 / 5.9 % |
-| APC Thin Electric 17×12 | 6, 2000-3400 | 8.4 / 6.5 % | 8.3 / 9.7 % | **10.8** / 9.7 % |
-| APC Thin Electric 19×12 | 6, 1500-3000 | **25.4 / 23.3 %** | 10.1 / 11.1 % | 32.0 / 29.7 % |
-| APC Slow Flyer 9×6 | 2 | **32.2 / 25.3 %** | 3.7 / 5.1 % | 32.2 / 25.3 % |
-| APC Slow Flyer 10×4.7 | 2 | **31.5 / 25.9 %** | 7.2 / 7.8 % | 31.5 / 25.9 % |
-| APC Slow Flyer 11×4.7 | 2 | **25.2 / 23.0 %** | 8.2 / 7.9 % | 25.2 / 23.0 % |
+| APC Thin Electric 9×4.5 | 6, 4000-6900 | 3.6 / 3.1 % | 1.0 / 4.0 % | 4.6 / 4.0 % |
+| APC Thin Electric 10×7 | 8, 4000-6500 | 6.6 / 5.2 % | 1.7 / 6.1 % | 8.2 / 7.3 % |
+| APC Thin Electric 11×5.5 | 7, 3000-6000 | 5.4 / 4.4 % | 4.2 / 4.4 % | 7.0 / 6.6 % |
+| APC Thin Electric 11×8 | 8, 3000-6000 | 6.2 / 4.8 % | 2.6 / 5.0 % | 8.7 / 5.8 % |
+| APC Thin Electric 11×8.5 | 8, 3000-6000 | 5.0 / 4.7 % | 7.5 / 4.7 % | 7.6 / 5.9 % |
+| APC Thin Electric 17×12 | 8, 2000-3400 | 8.2 / 6.3 % | 8.3 / 10.2 % | **10.7 / 10.2 %** |
+| APC Thin Electric 19×12 | 7, 1500-3000 | **25.9 / 23.6 %** | 10.3 / 11.4 % | 31.9 / 29.6 % |
+| APC Slow Flyer 9×6 | 8, 4000-6500 | **22.9 / 20.2 %** | 3.8 / 5.4 % | 34.1 / 28.9 % |
+| APC Slow Flyer 10×4.7 | 8, 4000-6500 | **21.5 / 19.3 %** | 7.2 / 7.8 % | 31.5 / 25.9 % |
+| APC Slow Flyer 11×4.7 | 7, 3000-6000 | **19.7 / 17.8 %** | 8.2 / 8.2 % | 25.3 / 23.0 % |
 
 - The 10 % target is met, as the mean per propeller, on six of the seven held-out thin-electric
-  propellers (9-17 in). Two of the 37 runs of those six, both on the 17×12, are slightly above it.
+  propellers (9-17 in). Three of the 45 runs of those six, all on the 17×12, are slightly above it.
 - It is **not** met on the 19×12, nor for slow-flyer propellers in forward flight. Their static
   thrust and power are within 10 %.
 - From diameter and pitch alone the tool assumes a constant-pitch twist and a typical chord. The
-  runs of the tested thin-electric propellers (9-17 in) are then off by 2-30 %, so the HUD, which has no
-  field for blade stations, says "5-30 %". Measured stations go in through the API or the planner.
+  runs of the tested thin-electric propellers (9-17 in) are then off by 2-30 %, so the HUD says
+  "5-30 %" for them. Measured stations can be pasted into the HUD (three columns, as in a UIUC
+  geometry file) or sent through the API or the planner.
 - Outside two blades, 9-17 in, pitch/diameter 0.45-0.8 and 2000-7000 rpm the tool answers
   "outside the validated range". The model is incompressible; tip speeds above 250 m/s are refused.
 

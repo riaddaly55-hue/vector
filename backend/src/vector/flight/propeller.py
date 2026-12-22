@@ -73,11 +73,11 @@ AIRFOILS: dict[str, Airfoil] = {
 FAMILY_NOTE = {
     "thin_electric": "BEMT with a section fitted to UIUC data for APC Thin Electric propellers. "
     "On six held-out propellers (9-11 in and 17x12, 2000-6900 rpm) with their measured blades "
-    "the mean errors of thrust and power are 1-10 % per propeller and 11 % in the worst run. "
-    "The 19x12 is off by about 24 %",
+    "the mean errors of thrust and power are 3-9 % per propeller and 11 % in the worst run. "
+    "The 19x12 is off by about 23 %",
     "slow_flyer": "BEMT with a section fitted to UIUC data for APC Slow Flyer propellers. On "
-    "three held-out propellers static thrust and power are within 4-8 %, but forward flight is "
-    "off by 23-32 %: use it for hover only",
+    "three held-out propellers static thrust and power are within 4-9 %, but forward flight is "
+    "off by 14-34 %: use it for hover only",
 }
 
 

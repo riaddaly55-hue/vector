@@ -125,7 +125,19 @@ HINTS: dict[str, re.Pattern[str]] = {
 
 LAWS: dict[str, re.Pattern[str]] = {
     "energy": _rx(
-        _w(r"perpetual[- ]motion"),
+        _w(r"perpetual[- ]motion|perpetu+m mobile"),
+        _w(
+            r"(?:100 ?(?:%|percent)|perfectly)[- ]efficien(?:t|cy) "
+            r"(?:heat|steam|car|thermal) engines?"
+        ),
+        _w(
+            r"(?:heat|steam|thermal) engines? (?:with|at|of) (?:an? )?(?:efficiency of )?"
+            r"100 ?(?:%|percent)"
+        ),
+        _w(
+            r"water[- ](?:fuell?ed|powered) (?:cars?|engines?)|(?:runs?|running) on "
+            r"(?:only |just |tap |plain )?water (?:alone|instead of (?:petrol|gasoline|fuel))"
+        ),
         _w(r"over-?unity"),
         _w(rf"(?:free|infinite|endless|unlimited|limitless)[- ]energy (?:\w+ )?(?:{_DEVICE})s?"),
         _w(
@@ -164,6 +176,7 @@ LAWS: dict[str, re.Pattern[str]] = {
             r"crafts?|cars?|platforms?|generators?|suits?|ships?|machines?|propulsion|fields?|"
             r"thrusters?|hoverboards?|shoes|discs?)"
         ),
+        r"^\W*(?:an? |the )?anti-? ?gravity\W*$",
         _w(r"gravity (?:shield(?:ing)?|cancell?(?:er|ing|ation)|blocker)"),
         _w(r"(?:shields?|cancels?|blocks?|reverses?|switch(?:es)? off) gravity"),
         _AR + r"مضاد(?:ة)?\s+(?:ل)?(?:ل|ال)?جاذبية",
@@ -172,6 +185,14 @@ LAWS: dict[str, re.Pattern[str]] = {
     "light_speed": _rx(
         _w(r"(?:faster|quicker)[- ]than[- ](?:the speed of )?light"),
         _w(r"ftl (?:drives?|travel|ships?|engines?|comm\w*|signals?|messag\w+|propulsion)"),
+        _w(
+            r"(?:quantum )?entanglement(?:-based)? (?:communicators?|radios?|phones?|telephones?|"
+            r"telegraphs?|messengers?|walkie-?talkies?)"
+        ),
+        _w(
+            r"instant(?:aneous)? (?:\w+ )?(?:communicat\w+|messag\w+|signal\w*) (?:across|between|"
+            r"over) (?:\w+ )?(?:stars?|planets?|galax\w+|light[- ]years?)"
+        ),
         _w(r"warp (?:drives?|engines?|ships?)"),
         _w(r"hyperdrives?"),
         _w(r"superluminal (?:travel|signals?|comm\w*|ships?|messag\w+)"),
@@ -248,3 +269,10 @@ def _law_hits(key: str, rx: re.Pattern[str], text: str) -> list[str]:
     if key in LAW_EXCEPT and LAW_EXCEPT[key].search(text):
         return []
     return _hits(rx, text)
+
+
+def named(rx: re.Pattern[str], concept: str) -> str | None:
+    """The phrase, when a device description names it without a negation."""
+    text = concept.lower()
+    hits = [] if _NOT_DEVICE.search(text) else _hits(rx, text)
+    return hits[0] if hits else None

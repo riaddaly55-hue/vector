@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { outcome } from "./Playback";
-import { between, parseWaypoints, rotorCentre, sampleAt, shownAngles, ticks, toThree, turning } from "./playback";
+import { between, parseWaypoints, rotorCentre, parseStations, sampleAt, shownAngles, ticks, toThree, turning } from "./playback";
 
 describe("flight playback", () => {
   it("finds the last sample at or before a time, clamped to the log", () => {
@@ -42,11 +42,22 @@ describe("flight playback", () => {
   });
   it("reports control only on the simulator's positive evidence", () => {
     const base = { crashed_at_s: null, assumptions: [] };
+    expect(outcome({ ...base, in_control: true, on_target: false })).toEqual({ key: "fl.off_target", at: null, bad: true });
     expect(outcome({ ...base, in_control: true })).toEqual({ key: "fl.controlled", at: null, bad: false });
     expect(outcome({ ...base, in_control: false, lost_control_at_s: 5 })).toEqual({ key: "fl.lost", at: 5, bad: true });
     expect(outcome({ ...base })).toEqual({ key: "fl.unproven", at: null, bad: true });
     expect(outcome({ ...base, crashed_at_s: 9, battery_empty_at_s: 4 }).key).toBe("fl.empty_battery");
     expect(outcome({ ...base, crashed_at_s: 12, in_control: true }).key).toBe("fl.crashed");
     expect(outcome({ ...base, completed: false }).key).toBe("fl.unfinished");
+  });
+});
+
+describe("blade stations", () => {
+  it("reads a pasted UIUC geometry table and rejects a broken one", () => {
+    const table = "r/R    c/R     beta\n0.15 0.138 37.9\n0.20 0.154 45.8\n0.25,0.175,44.2\n0.30 0.190 38.4\n";
+    expect(parseStations(table)).toEqual([[0.15, 0.138, 37.9], [0.2, 0.154, 45.8], [0.25, 0.175, 44.2], [0.3, 0.19, 38.4]]);
+    expect(parseStations("  \n")).toBeUndefined();
+    expect(parseStations("0.15 0.138\n0.2 1 1\n0.3 1 1\n0.4 1 1")).toBeNull();
+    expect(parseStations("0.15 0.138 37")).toBeNull();
   });
 });

@@ -18,6 +18,7 @@ export interface Analysis {
   concept: string;
   category: string | null;
   category_label: string;
+  caveats?: string[];
   steps: Step[];
   requirements: Requirement[];
   classification: { class: string; label: string };
@@ -33,6 +34,8 @@ export interface Analysis {
 interface Answer { execution: { status: string; error: unknown }; output: { data: Analysis; text: string } | null }
 
 const CATS = ["power_source", "flight", "protective", "adhesive_fibre", "display"] as const;
+/** Well-known concepts with their own short model. */
+const LIBRARY = ["cloak", "teleport", "space_elevator", "force_field", "tractor_beam", "flying_car", "brain_interface", "nanobots", "time_machine", "artificial_gravity", "wireless_power", "weather", "assembler", "cryosleep", "hoverboard", "humanoid"] as const;
 const fmt = (n: number | null) => (n === null || !Number.isFinite(n) ? "—" : Math.abs(n) >= 1e5 || (Math.abs(n) < 1e-3 && n !== 0) ? n.toExponential(3) : String(Number(n.toPrecision(4))));
 const paramKey = (v: Value) => (v.note.startsWith("parameter ") ? v.note.slice(10) : null);
 
@@ -128,7 +131,9 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
           {t("fz.category")}{" "}
           <select value={cat} onChange={(e) => setCat(e.target.value)} data-testid="fz-category">
             <option value="">{t("fz.auto")}</option>
-            {CATS.map((c) => <option key={c} value={c}>{t(`fz.cat.${c}` as MessageKey)}</option>)}
+            {([["fz.group.principles", CATS], ["fz.group.library", LIBRARY]] as const).map(([g, list]) => (
+              <optgroup key={g} label={t(g)}>{list.map((c) => <option key={c} value={c}>{t(`fz.cat.${c}`)}</option>)}</optgroup>
+            ))}
           </select>
         </label>
         <button type="button" className="vx-btn" disabled={busy || concept.trim().length < 2} onClick={() => void run(false)} data-testid="fz-analyze">
@@ -166,6 +171,7 @@ export default function FeasibilityWorkspace({ onClose }: { onClose: () => void 
               <div><small>{t("fz.verdict")}</small> {chip(a.classification.class, a.classification.label)}</div>
               <div><small>{t("fz.best")}</small> {chip(a.best_path.class, a.best_path.label)} {a.best_path.option && <span>— {a.best_path.option}</span>}</div>
               {a.model && <div data-testid="fz-model"><small>{t("fz.model")}</small> <strong>{a.model.name}</strong>{a.model.matched.length > 0 && <small className="vx-ms-dim"> ({a.model.matched.join(", ")})</small>}</div>}
+              {(a.caveats ?? []).map((c) => <p key={c} className="vx-fz-caveat" data-testid="fz-caveat">⚠ <bdi>{c}</bdi></p>)}
               {(a.model?.suggestions?.length ?? 0) > 0 && (
                 <div className="vx-fz-suggest" data-testid="fz-suggest">
                   <span>{t("fz.suggest")}</span>

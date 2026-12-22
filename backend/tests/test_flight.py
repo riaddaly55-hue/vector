@@ -88,7 +88,7 @@ def _errors(
 )
 def test_bemt_within_10_percent_of_uiuc_on_held_out_propellers(name: str) -> None:
     runs = _errors(name, "thin_electric")
-    assert len(runs) >= 4  # several speeds, not one chosen run
+    assert len(runs) >= 6  # every published run, not chosen ones
     for i in (0, 1):
         assert sum(r[i] for r in runs.values()) / len(runs) < 0.10
         assert max(r[i] for r in runs.values()) < 0.115, runs
@@ -100,7 +100,7 @@ def test_known_bemt_limits_are_real() -> None:
     assert max(r[0] for r in big.values()) > 0.2
     for name in ("apcsf_9x6", "apcsf_10x4.7", "apcsf_11x4.7"):
         for run, (ct, cp) in _errors(name, "slow_flyer").items():
-            assert max(ct, cp) < 0.10 if "static" in run else max(ct, cp) > 0.2
+            assert max(ct, cp) < 0.10 if "static" in run else max(ct, cp) > 0.13
 
 
 @pytest.mark.parametrize(
@@ -515,3 +515,20 @@ def test_a_run_cut_off_before_the_fall_is_not_in_control(duration: float) -> Non
     sc = Scenario(duration_s=duration, waypoints=HOLD, controller="lqr", fail_time=2)
     s = simulate(Vehicle(), sc)["summary"]
     assert not s["hover_possible"] and not s["in_control"]
+
+
+def test_stable_flight_far_from_the_target_is_not_reported_as_success() -> None:
+    from vector.flight.multirotor import Scenario, simulate
+
+    far = [(0.0, 0.0, 0.0, 2.0), (5.0, 200.0, 200.0, 50.0)]
+    s = simulate(scaled_vehicle(1.5), Scenario(duration_s=8, waypoints=far))["summary"]
+    assert s["in_control"] and not s["on_target"] and s["final_error_m"] > 100
+    s = simulate(scaled_vehicle(1.5), Scenario(duration_s=8, waypoints=HOLD))["summary"]
+    assert s["on_target"]
+
+
+def test_masses_and_powers_read_well_at_any_size() -> None:
+    from vector.tools.flight import _kg, _watts
+
+    assert [_kg(x) for x in (0.0123, 1.234, 230.4)] == ["12.3 g", "1.23 kg", "230 kg"]
+    assert [_watts(x) for x in (8.123, 45600)] == ["8.12 W", "45.6 kW"]

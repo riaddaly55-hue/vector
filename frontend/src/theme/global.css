@@ -571,4 +571,5 @@ button:disabled { cursor: not-allowed; }
 .vx-fz :is(textarea, input, select) { padding: 4px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius); background: var(--vx-surface-raised); color: var(--vx-text); font: inherit; }
 
 .vx-fz-suggest { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.vx-fz-caveat { margin: 6px 0; padding: 6px 10px; border-inline-start: 2px solid var(--vx-gold, #f5b942); font-size: 0.86em; }
 .vx-fz-stage-label, .vx-fz-watermark { background: rgba(0, 0, 0, 0.62); padding: 3px 8px; border-radius: 4px; }

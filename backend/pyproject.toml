@@ -90,6 +90,7 @@ ignore = ["S101", "RUF001", "RUF002", "RUF003"]  # asserts are fine in tests; pr
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S104", "S105", "S106", "S108", "E501"]
+"src/vector/feasibility/concepts.py" = ["E501"]  # prose and bilingual phrase tables
 "tests/test_flight.py" = ["E402"]  # skips itself when numpy is missing
 
 [tool.mypy]

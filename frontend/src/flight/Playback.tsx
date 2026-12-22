@@ -8,7 +8,7 @@ import { sampleAt, type FlightLog, type FlightVehicle } from "./playback";
 
 export interface SimData {
   vehicle: FlightVehicle; log: FlightLog;
-  summary: { crashed_at_s: number | null; assumptions: string[]; in_control?: boolean; lost_control_at_s?: number | null; battery_empty_at_s?: number | null; completed?: boolean; last_phase?: string };
+  summary: { crashed_at_s: number | null; assumptions: string[]; in_control?: boolean; on_target?: boolean; lost_control_at_s?: number | null; battery_empty_at_s?: number | null; completed?: boolean; last_phase?: string };
 }
 export interface Events { fail: { motor: number; at: number } | null; gustAt: number | null }
 const RATES = [0.25, 0.5, 1, 2, 4];
@@ -21,6 +21,7 @@ export function outcome(s: SimData["summary"]): { key: MessageKey; at: number | 
   if (typeof s.battery_empty_at_s === "number") return { key: "fl.empty_battery", at: s.battery_empty_at_s, bad: true };
   if (s.crashed_at_s !== null) return { key: "fl.crashed", at: s.crashed_at_s, bad: true };
   if (s.completed !== undefined) return s.completed ? { key: "fl.completed", at: null, bad: false } : { key: "fl.unfinished", at: null, bad: true };
+  if (s.in_control && s.on_target === false) return { key: "fl.off_target", at: null, bad: true };
   if (s.in_control) return { key: "fl.controlled", at: null, bad: false };
   if (typeof s.lost_control_at_s === "number") return { key: "fl.lost", at: s.lost_control_at_s, bad: true };
   return { key: "fl.unproven", at: null, bad: true };

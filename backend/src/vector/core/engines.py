@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from vector.feasibility.concepts import find as find_concepts
 from vector.feasibility.routing import law_screen, route
 
 
@@ -1034,7 +1035,7 @@ def _feasibility(text: str) -> EngineIntent | None:
             return None
         if not 2 <= len(concept) <= 400:
             return None
-        if route(concept)[0] is None and law_screen(concept) is None:
+        if not (route(concept)[0] or law_screen(concept) or find_concepts(concept)):
             return None
         return EngineIntent(
             "feasibility.analyze",

@@ -420,6 +420,15 @@ def _to_design(a: DesignArgs) -> Any:
     return Design(**d, spin=(1, 1, -1, -1, 1, -1) if layout == "ppnnpn" else None)
 
 
+def _kg(x: float) -> str:
+    """Three significant figures at any size: 230 kg, 1.24 kg, 85 g."""
+    return f"{x:.0f} kg" if x >= 100 else f"{x:.3g} kg" if x >= 1 else f"{x * 1000:.3g} g"
+
+
+def _watts(x: float) -> str:
+    return f"{x / 1000:.3g} kW" if x >= 1000 else f"{x:.3g} W"
+
+
 async def _design(a: DesignArgs, _ctx: ToolContext) -> FlightOut:
     _need_scipy()
     from vector.flight.sizing import design
@@ -436,14 +445,15 @@ async def _design(a: DesignArgs, _ctx: ToolContext) -> FlightOut:
     c = r["control"]
     text = (
         f"{a.payload_kg:g} kg payload on {a.rotors} × {a.rotor_diameter_m:g} m rotors, "
-        f"{a.endurance_min:g} min: take-off mass {m['takeoff_kg']:.0f} kg (battery "
-        f"{m['battery_kg']:.0f}, motors {m['motors_kg']:.0f}, structure "
-        f"{m['structure_kg']:.0f}), hover {m['hover_electrical_w'] / 1000:.1f} kW. Hover is held "
+        f"{a.endurance_min:g} min: take-off mass {_kg(m['takeoff_kg'])} (battery "
+        f"{_kg(m['battery_kg'])}, motors {_kg(m['motors_kg'])}, structure "
+        f"{_kg(m['structure_kg'])}), hover {_watts(m['hover_electrical_w'])}. Hover is held "
         f"in {one['hover_heading_free']} of {one['combinations']} single and "
         f"{two['hover_heading_free']} of {two['combinations']} double motor failures. Attitude "
         f"phase margin {c['phase_margin_deg']:.0f}°, first arm bending "
         f"{r['structure']['first_bending_hz']:.1f} Hz"
         + ("" if c["structure_separated"] else " (too close to the control bandwidth)")
+        + f"; the arm tip bends {r['structure']['tip_deflection_mm']:.3g} mm at limit load"
         + f". FMEA with {len(r['fmea'])} rows and a {len(r['test_plan'])}-step test plan; nobody "
         "on board before the same envelope is flown with ballast. Conceptual design, not an "
         "approval to fly."
@@ -507,8 +517,13 @@ async def _simulate(a: SimulateArgs, _ctx: ToolContext) -> FlightOut:
     r = await _run_bounded(lambda stop: simulate(v, sc, stop), 100.0)
     _must_be_finite(r)
     m: dict[str, Any] = r["summary"]
-    if m["in_control"]:
+    if m["on_target"]:
         fate = f"stayed in control, final position error {m['final_error_m']:.2f} m"
+    elif m["in_control"]:
+        fate = (
+            f"flew stably but did not reach its target: {m['final_error_m']:.1f} m away at the "
+            f"end (tolerance {m['target_tolerance_m']:.1f} m)"
+        )
     elif m["crashed_at_s"] is not None:
         fate = f"lost control and hit the ground at {m['crashed_at_s']:.1f} s"
     elif m["lost_control_at_s"] is not None:
@@ -722,7 +737,7 @@ def flight_tools() -> list[Tool]:
             DesignArgs,
             _design,
             timeout_s=60.0,
-            version="0.2.0",
+            version="0.3.0",
         ),
         _tool(
             "flight.vtol",
@@ -742,6 +757,6 @@ def flight_tools() -> list[Tool]:
             SimulateArgs,
             _simulate,
             timeout_s=120.0,
-            version="0.4.0",
+            version="0.5.0",
         ),
     ]

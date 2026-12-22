@@ -8,7 +8,7 @@ import type { MessageKey } from "../i18n/messages";
 import { DesignView, type DesignData } from "./DesignView";
 import { LineChart } from "./LineChart";
 import { Playback, type Events, type SimData } from "./Playback";
-import { parseWaypoints } from "./playback";
+import { parseStations, parseWaypoints } from "./playback";
 import "../missions/missions.css";
 import "./flight.css";
 
@@ -42,6 +42,7 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [sim, setSim] = useState({ rotors: 4, layout: "alternating", mass: "1.5", controller: "pid", duration: "", way: "", fail: false, motor: "1", at: "10", wind: "0", turb: "0", gust: "0", gustAt: "16", est: true });
   const [family, setFamily] = useState("thin_electric");
+  const [stations, setStations] = useState("");
   const [frame, setFrame] = useState({ rotors: 8, vtol: 4, layout: "alternating", arm_material: "al6061_t6" });
   // a sized design handed to the simulator: its inputs and its take-off mass
   const [craft, setCraft] = useState<{ body: Record<string, unknown>; rotors: number; kg: number } | null>(null);
@@ -75,7 +76,11 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
       };
     } else {
       body = Object.fromEntries(FIELDS[mode].map(([k, , init]) => [k, values[`${mode}.${k}`] ?? init]).filter(([, v]) => v !== "").map(([k, v]) => [k, Number(v)]));
-      if (mode === "propeller") body.family = family;
+      if (mode === "propeller") {
+        const rows = parseStations(stations);
+        if (rows === null) { setError(t("fl.stations_bad")); return; }
+        Object.assign(body, { family, ...(rows && { stations: rows }) });
+      }
       if (mode === "vtol") body.rotors = frame.vtol;
       if (mode === "design") Object.assign(body, { rotors: frame.rotors, arm_material: frame.arm_material, layout: frame.rotors === 6 ? frame.layout : "alternating" });
     }
@@ -90,7 +95,7 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
     } finally {
       if (live.current) setBusy(false);
     }
-  }, [busy, mode, sim, values, family, frame, craft, t]);
+  }, [busy, mode, sim, values, family, stations, frame, craft, t]);
 
   const set = (p: Partial<typeof sim>) => setSim((s) => ({ ...s, ...p }));
   const field = (label: string, value: string, on: (v: string) => void, id: string, hint?: string) => (
@@ -149,6 +154,7 @@ export default function FlightWorkspace({ onClose }: { onClose: () => void }) {
             {mode === "design" && frame.rotors === 6 && layoutField(frame.layout, (v) => setFrame({ ...frame, layout: v }))}
             {FIELDS[mode].map(([k, label, init]) => field(t(label), values[`${mode}.${k}`] ?? init, (v) => setValues((s) => ({ ...s, [`${mode}.${k}`]: v })), k))}
             {mode === "propeller" && <label><span>{t("fl.family")}</span><select value={family} data-testid="fl-family" onChange={(e) => setFamily(e.target.value)}><option value="thin_electric">{t("fl.family.thin_electric")}</option><option value="slow_flyer">{t("fl.family.slow_flyer")}</option></select></label>}
+            {mode === "propeller" && <label className="wide"><span>{t("fl.stations")}</span><textarea dir="ltr" rows={5} value={stations} placeholder={t("fl.stations_hint")} data-testid="fl-stations" onChange={(e) => setStations(e.target.value)} /></label>}
             {mode === "design" && <label><span>{t("fl.material")}</span><select value={frame.arm_material} onChange={(e) => setFrame({ ...frame, arm_material: e.target.value })}><option value="al6061_t6">Al 6061-T6</option><option value="al7075_t6">Al 7075-T6</option><option value="cfrp_qi">{t("fl.material.cfrp")}</option></select></label>}
           </>}
           <button type="submit" className="vx-btn vx-btn--primary" disabled={busy} data-testid="fl-run">{t(busy ? "fl.running" : "fl.run")}</button>

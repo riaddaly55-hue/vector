@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from vector.feasibility import concepts
 from vector.feasibility.routing import law_screen, route
 
 Evidence = Literal["computed", "reference", "assumed", "input"]
@@ -45,6 +46,8 @@ CATEGORIES = {
     "adhesive_fibre": "Smart adhesive fibre",
     "display": "Mid-air (holographic) display",
 }
+
+LABELS = CATEGORIES | {k: m.label for k, m in concepts.MODELS.items()}
 
 # Concepts that contradict an established law: screened before any model runs.
 _VIOLATIONS: dict[str, tuple[str, str, str, tuple[tuple[str, str, str], ...]]] = {
@@ -215,6 +218,18 @@ REFERENCES: dict[str, tuple[str, str | None]] = {
         "space-bandwidth product)",
         None,
     ),
+    "jetcat": (
+        "JetCat P400-PRO-LN data sheet: specific fuel consumption 0.157 kg/(N·h) at full thrust, "
+        "https://chiefaircraft.com/jc-p400-pro.html",
+        None,
+    ),
+    "jetsuit2020": (
+        "IMechE, Rocket man uses jet suit for flying paramedic trial in Lake District (2020), "
+        "https://www.imeche.org/news/news-article/"
+        "rocket-man-uses-jet-suit-for-flying-paramedic-trial-in-lake-district",
+        None,
+    ),
+    **concepts.REFERENCES,
 }
 
 G = 9.80665
@@ -238,6 +253,13 @@ _BOUNDS: dict[str, tuple[float, float, bool]] = {
     "wavelength_nm": (100, 20000, False),
     "plasma_keV": (0.2, 100, False),
     "surface_K": (100, 5000, False),
+    "flight_min": (0, 1440, True),
+    "tsfc": (0.01, 1, False),
+    "battery_share": (0, 1, True),
+    "dilation": (1, 1e6, True),
+    "gravity_g": (0, 100, True),
+    "rpm": (0.01, 1e4, False),
+    "safety": (1, 100, False),
 }
 _POSITIVE = (0.0, 1e12, True)
 
@@ -273,6 +295,7 @@ class _B:
     options: list[dict[str, Any]] = field(default_factory=list)
     refs: list[str] = field(default_factory=list)
     used: set[str] = field(default_factory=set)
+    caveats: list[str] = field(default_factory=list)
 
     def p(self, step: int, key: str, default: float, unit: str, label: str) -> float:
         """A parameter: the caller's value (input) or the stated default (assumed)."""
@@ -535,7 +558,9 @@ def _power_source(b: _B) -> dict[str, float]:
     b.opt(
         "Lower power, longer runtime from batteries",
         "established",
-        "A 1 kW, 1 h source is a 4 kg Li-ion pack today.",
+        f"A {_sig(budget, 3):g} kg lithium-ion pack (250 Wh/kg cells) holds "
+        f"{_sig(250 * budget, 3):g} Wh: {_sig(250 * budget / hours, 3):g} W for {hours:g} h. "
+        f"The full {_sig(p_e, 3):g} W would need {_sig(p_e * hours / 250, 3):g} kg.",
     )
     b.n(
         11,
@@ -578,7 +603,9 @@ def _flight(b: _B) -> dict[str, float]:
     fm = b.p(4, "figure_of_merit", 0.7, "", "Figure of merit")
     eta = b.p(4, "drive_efficiency", 0.85, "", "Motor and controller efficiency")
     cell = b.p(3, "battery_wh_kg", 250.0, "Wh/kg", "Battery cell specific energy")
-    tsfc = b.p(3, "tsfc", 0.13, "kg/(N·h)", "Small turbojet thrust-specific fuel consumption")
+    tsfc = b.p(3, "tsfc", 0.157, "kg/(N·h)", "Small turbojet thrust-specific fuel consumption")
+    b.cite("jetcat")
+    b.cite("jetsuit2020")
     b.n(
         1,
         "Momentum theory: hovering thrust T = ṁ·Δv; ideal induced power P = T^1.5 / √(2ρA) "
@@ -622,14 +649,15 @@ def _flight(b: _B) -> dict[str, float]:
             "Electric, as described: the battery mass does not close — each kilogram of "
             "battery needs more than a kilogram of extra battery to lift it for the flight.",
         )
-    # turbojet: fuel burns at tsfc·W; using the take-off weight is conservative
+    # turbojet: the burn rate follows the falling weight, dm/dt = -g·tsfc·m
     kj = G * tsfc * minutes / 60
     fuel = b.v(
         5,
-        "Turbojet fuel mass (take-off weight held)",
-        kj * m_dry / (1 - kj) if kj < 1 else math.nan,
+        "Turbojet fuel mass (weight falls as fuel burns)",
+        m_dry * math.expm1(kj),
         "kg",
         "computed",
+        "jetcat",
     )
     b.v(3, "Kerosene heating value", 43.0, "MJ/kg", "assumed", note="standard lower heating value")
     b.v(7, "Drive losses to dissipate (electric)", p_el * (1 - eta), "W", "computed")
@@ -641,8 +669,8 @@ def _flight(b: _B) -> dict[str, float]:
     b.n(8, "Carbon-fibre structure, high-energy lithium cells or kerosene, heat-resistant nozzles.")
     b.n(
         9,
-        "Turbojet jet packs have flown piloted flights of several minutes; electric "
-        "multirotors carry people with large rotors.",
+        "A turbojet suit has flown piloted trials with an air ambulance service (2020); its maker "
+        "quotes 5-10 minutes. Electric multirotors carry people with large rotors.",
     )
     if math.isfinite(batt):
         b.req(
@@ -863,6 +891,10 @@ def _adhesive_fibre(b: _B) -> dict[str, float]:
         classify_ratio(need_g / pad),
         "Requires synthetic contacts that reach biological adhesion over large areas.",
     )
+    b.caveats.append(
+        "The adhesion values are for clean, smooth glass; rough, dusty or wet surfaces hold "
+        "much less, and no general figure is available."
+    )
     b.n(
         11,
         "Adhesion on rough, dusty or wet surfaces (the reference values are on smooth glass); "
@@ -1011,78 +1043,6 @@ def _violation(b: _B, key: str) -> None:
     )
 
 
-def _generic(b: _B) -> None:
-    """A concept with no principle model: an energy budget from whatever numbers are given."""
-    b.n(
-        1,
-        "No principle model matches this concept; name the category "
-        f"({', '.join(CATEGORIES)}) or give power_w, duration_s and mass_kg for an energy "
-        "budget.",
-    )
-    b.n(
-        2,
-        "List the subsystems: source of energy, conversion, structure, control, interface, safety.",
-    )
-    given = {k for k in ("power_w", "duration_s", "mass_kg") if k in b.params}
-    if given == {"power_w", "duration_s", "mass_kg"}:
-        pw = b.p(4, "power_w", 1.0, "W", "Average power")
-        ts = b.p(3, "duration_s", 1.0, "s", "Run time")
-        m = b.p(5, "mass_kg", 1.0, "kg", "Mass allowed for the energy store")
-        eff = b.p(7, "efficiency", 0.8, "", "Conversion efficiency")
-        e = b.v(3, "Energy delivered", pw * ts, "J", "computed")
-        b.v(7, "Heat to reject", pw * (1 / eff - 1), "W", "computed")
-        need = b.v(3, "Specific energy needed", e / eff / m / 3600, "Wh/kg", "computed")
-        b.v(
-            3,
-            "Lithium-ion pack specific energy",
-            175.0,
-            "Wh/kg",
-            "assumed",
-            note="typical pack level",
-        )
-        b.v(3, "Hydrocarbon fuel (43 MJ/kg) at 30 % conversion", 3583.0, "Wh/kg", "computed")
-        b.req(
-            "Stored-energy density",
-            need,
-            175.0,
-            "Wh/kg",
-            "vs a lithium-ion pack",
-            group="energy store",
-        )
-        b.req(
-            "Stored-energy density with fuel",
-            need,
-            3583.0,
-            "Wh/kg",
-            "vs hydrocarbon fuel at 30 %",
-            group="energy store",
-        )
-    else:
-        b.n(3, "Energy: not computed — give power_w and duration_s.")
-        b.n(4, "Power: not computed — give power_w.")
-        b.n(5, "Mass: not computed — give mass_kg for the energy store.")
-        b.n(7, "Heat: (1 − efficiency) of the power becomes heat; give efficiency.")
-        b.req(
-            "Principle model",
-            math.nan,
-            1.0,
-            "",
-            "no model for this concept",
-            None,
-            "unknown",
-            reason="not modelled",
-        )
-    b.n(6, "Thrust: only if the concept moves itself; the flight model covers that.")
-    b.n(8, "Materials follow from the dominant load: thermal, structural or electrical.")
-    b.n(9, "Nearest real technology: search the research library for the closest device.")
-    b.n(12, "Split the concept into parts that each match a modelled category.")
-    b.n(
-        13,
-        "No principle model ran, so no source is cited; the research library can find "
-        "papers on the concept.",
-    )
-
-
 def _verdict(reqs: list[dict[str, Any]]) -> tuple[str, dict[str, Any] | None]:
     """Worst over joint requirements; inside an alternatives group, the best member counts."""
     chosen: list[dict[str, Any]] = []
@@ -1106,6 +1066,7 @@ def analyze(
     """Run the 13 steps on a concept; ``category`` overrides keyword detection."""
     params = dict(params or {})
     violation = law_screen(concept)
+    named = concepts.find(concept)
     cat: str | None
     matched: list[str]
     suggest: list[str]
@@ -1121,15 +1082,23 @@ def analyze(
         _violation(b, violation[0])
     elif cat in _MODELS:
         render = _MODELS[cat](b)
+    elif cat is None and named:
+        cat, matched, suggest, how = named[0][0], [named[0][1]], [], "keywords"
+        concepts.MODELS[cat].run(b)
+    elif cat in concepts.MODELS:
+        concepts.MODELS[cat].run(b)
     else:
         cat = None
-        _generic(b)
+        concepts.general(b, concept)
         if suggest:
             b.n(
                 1,
                 "The description does not say clearly which principle it relies on. Possible "
                 "models: " + ", ".join(CATEGORIES[c] for c in suggest) + ". Choose one to run it.",
             )
+    others = [concepts.MODELS[k].label for k, _ in named if k != cat]
+    if others and (violation is None or category):
+        b.caveats.append("Also named, not included here: " + ", ".join(others) + ".")
     as_described, worst = _verdict(b.requirements)
     best = min([as_described] + [o["class"] for o in b.options], key=lambda c: _RANK[c])
     best_opt = next((o for o in b.options if o["class"] == best), None)
@@ -1147,7 +1116,9 @@ def analyze(
             b.n(
                 11,
                 f"{r['name']}: need {r['need']} {r['unit']}, available {r['available']} "
-                f"({r['basis']}).",
+                f"({r['basis']})."
+                if r["need"] is not None
+                else f"{r['name']}: {r['reason'] or 'open'} ({r['basis']}).",
             )
     for o in b.options:
         b.n(12, f"{o['name']} — {o['label']}: {o['summary']}")
@@ -1165,11 +1136,11 @@ def analyze(
     return {
         "concept": concept,
         "category": cat,
-        "category_label": CATEGORIES.get(cat or "", "Unclassified"),
+        "category_label": LABELS.get(cat or "", "General first-principles screen"),
         "model": {
-            "name": CATEGORIES[cat]
+            "name": LABELS[cat]
             if cat
-            else ("physics screen" if how == "physics screen" else "no principle model"),
+            else ("physics screen" if how == "physics screen" else "general screen"),
             "routing": how,
             "matched": matched,
             "suggestions": [{"category": c, "label": CATEGORIES[c]} for c in suggest],
@@ -1182,6 +1153,7 @@ def analyze(
             "label": CLASS_LABEL[best],
             "option": best_opt["name"] if best_opt else None,
         },
+        "caveats": b.caveats,
         "options": b.options,
         "references": refs,
         "evidence_counts": counts,

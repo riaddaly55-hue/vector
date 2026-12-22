@@ -19,7 +19,29 @@ from vector.tools.base import Args, Out, Tool, ToolContext, define
 from vector.tools.models import ToolError
 
 MODEL_CAP = "feasibility.model"
-Category = Literal["power_source", "flight", "protective", "adhesive_fibre", "display"]
+Category = Literal[
+    "power_source",
+    "flight",
+    "protective",
+    "adhesive_fibre",
+    "display",
+    "cloak",
+    "teleport",
+    "space_elevator",
+    "force_field",
+    "tractor_beam",
+    "flying_car",
+    "brain_interface",
+    "nanobots",
+    "time_machine",
+    "artificial_gravity",
+    "wireless_power",
+    "weather",
+    "assembler",
+    "cryosleep",
+    "hoverboard",
+    "humanoid",
+]
 ParamName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 ParamValue = Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
 
@@ -58,6 +80,8 @@ async def _analyze(a: FeasibilityArgs, _ctx: ToolContext) -> FeasibilityOut:
         f"({', '.join(f'{k} {v}' for k, v in sorted(d['evidence_counts'].items()))}); "
         f"{len(d['references'])} references."
     )
+    if d["caveats"]:
+        text += " Caveat: " + " ".join(d["caveats"])
     if hints := d["model"]["suggestions"]:
         text += (
             " The description does not settle which principle it uses; ask the user to choose "
@@ -91,12 +115,16 @@ def feasibility_tools() -> list[Tool]:
                 "classify it: established, difficult but feasible, requires a breakthrough, "
                 "unknown, or inconsistent with physical law. Categories: compact power source, "
                 "personal flight, protective self-healing material, smart adhesive fibre, "
-                "mid-air display. Optional numeric params override the labelled assumptions.",
+                "mid-air display, plus sixteen well-known concepts (space elevator, teleporter, "
+                "force field, flying car and others); any other concept gets a general "
+                "order-of-magnitude screen from its functions. Optional numeric params "
+                "override the labelled assumptions.",
                 input_model=FeasibilityArgs,
                 output_model=FeasibilityOut,
                 capabilities=(MODEL_CAP,),
                 risk=0,
                 side_effect="none",
+                version="0.2.0",
                 status="implemented",
                 documentation="Pure computation with cited reference data; docs/feasibility.md.",
             ),

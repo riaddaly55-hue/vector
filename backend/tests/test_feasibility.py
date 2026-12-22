@@ -98,10 +98,10 @@ def test_flight_closes_the_mass_loop_and_treats_energy_stores_as_alternatives() 
     assert 1.5 * c * (m_dry) ** 0.5 > 1  # f(m) = c(m_dry+m)^1.5 - m rises from f(0) > 0
     batt = _req(a, "Battery mass")
     assert batt["need"] is None and batt["reason"] == "mass does not close"
-    # turbojet: m_f = k (m_dry + m_f), k = g · TSFC · t
-    k = 9.80665 * 0.13 / 6
-    assert _value(a, "Turbojet fuel mass") == pytest.approx(k * m_dry / (1 - k), rel=1e-3)
-    assert _req(a, "Turbojet fuel mass")["ratio"] == pytest.approx(28.33 / 15, rel=1e-2)
+    # turbojet: dm/dt = -g · TSFC · m, so m_f = m_dry (e^k - 1)
+    k = 9.80665 * 0.157 / 6
+    assert _value(a, "Turbojet fuel mass") == pytest.approx(m_dry * math.expm1(k), rel=1e-3)
+    assert _req(a, "Turbojet fuel mass")["ratio"] == pytest.approx(30.72 / 15, rel=1e-2)
     # the verdict takes the better of the two energy stores, not the worse
     assert a["classification"]["class"] == "difficult"
     assert a["best_path"]["option"] == "Small turbojets"
@@ -142,10 +142,10 @@ def test_adhesive_fibre_stays_inside_the_safety_boundary() -> None:
 
 
 def test_unknown_concept_is_unknown_and_arabic_is_detected() -> None:
-    a = analyze("a time machine")
+    a = analyze("a device that polishes moonlight")
     assert a["category"] is None and a["classification"]["class"] == "unknown"
-    assert a["model"]["name"] == "no principle model"
-    assert _req(a, "Principle model")["reason"] == "not modelled"
+    assert a["model"]["name"] == "general screen" and a["caveats"]
+    assert _req(a, "The claimed effect itself")["reason"] == "not modelled"
     assert all(s["values"] or s["notes"] for s in a["steps"])  # 13 non-empty steps here too
     assert detect_category("مفاعل اندماج بحجم الكف") == "power_source"
     assert detect_category("حقيبة طيران شخصية") == "flight"
@@ -209,7 +209,7 @@ def test_out_of_range_parameters_are_rejected_with_a_reason(key: str, value: flo
         analyze(concept, params={key: value})
 
 
-@pytest.mark.parametrize("concept", [*BENCHMARKS, "a time machine"])
+@pytest.mark.parametrize("concept", [*BENCHMARKS, "a time machine", "a lamp"])
 def test_output_is_strict_json_without_nan_or_infinity(concept: str) -> None:
     import json
 
@@ -253,11 +253,153 @@ def test_unrelated_concepts_are_not_forced_into_a_benchmark_model(concept: str) 
     assert a["category"] is None and a["classification"]["class"] == "unknown"
 
 
-def test_generic_energy_budget_from_given_numbers() -> None:
-    a = analyze("a cordless tool", params={"power_w": 500.0, "duration_s": 3600.0, "mass_kg": 2.0})
-    need = 500 * 3600 / 0.8 / 2.0 / 3600
-    assert _value(a, "Specific energy needed") == pytest.approx(need, rel=1e-3)
-    assert a["classification"]["class"] == "established"  # fuel alternative closes
+def test_general_screen_uses_the_given_numbers_and_stays_unknown() -> None:
+    p = {"power_w": 500.0, "duration_s": 3600.0, "mass_kg": 10.0}
+    a = analyze("a cordless tool", params=p)
+    # 500 W / 0.8 for an hour from 30 % of 10 kg
+    assert _value(a, "Specific energy needed") == pytest.approx(500 / 0.8 / 3.0, rel=1e-3)
+    assert _req(a, "Battery for the run time")["class"] == "difficult"
+    assert a["classification"]["class"] == "unknown"  # an energy budget does not prove the claim
+
+
+# (concept, model, class, a value it must compute, that value worked out by hand)
+LIBRARY = [
+    ("Invisibility cloak", "cloak", "breakthrough", "Extra delay to hide", 1 / 299792458),
+    ("Teleporter", "teleport", "breakthrough", "Atoms (as water)", 80 / 0.018 * 3 * 6.02214e23),
+    ("Space elevator", "space_elevator", "breakthrough", "Taper ratio, power of ten", 11.31),
+    ("Force field", "force_field", "breakthrough", "Magnetic field with the same pressure", 0.5046),
+    (
+        "Tractor beam",
+        "tractor_beam",
+        "breakthrough",
+        "Light power to hold it (perfect mirror)",
+        9.80665 * 299792458 / 2,
+    ),
+    ("Flying car", "flying_car", "difficult", "Hover thrust", 14710),
+    (
+        "Brain-computer interface",
+        "brain_interface",
+        "difficult",
+        "Information rate at 10 bit per word",
+        25,
+    ),
+    ("Medical nanobots", "nanobots", "breakthrough", "Reynolds number", 2e-5),
+    ("A time machine", "time_machine", "unknown", "Speed needed", math.sqrt(0.75)),
+    ("Artificial gravity", "artificial_gravity", "breakthrough", "Radius", 223.6),
+    (
+        "Wireless power transmission",
+        "wireless_power",
+        "breakthrough",
+        "Beam efficiency by diffraction",
+        0.07208,
+    ),
+    ("Weather control machine", "weather", "breakthrough", "Water", 1e9),
+    ("Matter replicator", "assembler", "breakthrough", "Atoms to place (as carbon)", 1.5055e25),
+    ("Cryosleep pod", "cryosleep", "breakthrough", "Conduction time constant, r²/(5.78 α)", 17796),
+    ("Hoverboard", "hoverboard", "difficult", "Field at the magnet face", 0.1447),
+    ("A humanoid robot butler", "humanoid", "difficult", "Locomotion power", 70 * 9.80665 * 1.3),
+]
+
+
+@pytest.mark.parametrize(("concept", "key", "cls", "name", "value"), LIBRARY)
+def test_library_concepts_get_their_own_physics(
+    concept: str, key: str, cls: str, name: str, value: float
+) -> None:
+    a = analyze(concept)
+    assert a["category"] == key and a["classification"]["class"] == cls, a["requirements"]
+    assert _value(a, name) == pytest.approx(value, rel=2e-3)
+    assert all(s["values"] or s["notes"] for s in a["steps"])
+    for step in (3, 4, 5, 7):  # energy, power, mass and heat are numbers or a stated reason
+        assert a["steps"][step - 1]["values"] or a["steps"][step - 1]["notes"]
+    assert a["references"] and a["options"] and a["steps"][10]["notes"]
+
+
+def test_every_library_model_is_covered_and_offered_by_the_tool() -> None:
+    from typing import get_args
+
+    from vector.feasibility.concepts import MODELS
+    from vector.feasibility.analyze import CATEGORIES
+    from vector.tools.feasibility import Category
+
+    assert {row[1] for row in LIBRARY} == set(MODELS)
+    assert set(get_args(Category)) == set(CATEGORIES) | set(MODELS)
+
+
+def test_extreme_parameters_never_give_nan_or_a_crash() -> None:
+    import json
+
+    from vector.feasibility.analyze import _BOUNDS, _POSITIVE, LABELS, ParameterError
+
+    for cat in [*LABELS, None]:
+        base = analyze("widget that lifts", cat)
+        keys = [
+            v["note"].removeprefix("parameter ")
+            for s in base["steps"]
+            for v in s["values"]
+            if v["note"].startswith("parameter ")
+        ]
+        assert keys
+        for k in keys:
+            lo, hi, _ = _BOUNDS.get(k, _POSITIVE)
+            for x in (max(lo, 1e-9), hi * 0.999):
+                try:
+                    a = analyze("widget that lifts", cat, {k: x})
+                except ParameterError:
+                    continue
+                json.dumps(a, allow_nan=False)
+
+
+@pytest.mark.parametrize("minutes", [30, 45, 47, 60, 90, 240])
+def test_long_flights_get_a_fuel_mass_and_never_a_softer_class(minutes: float) -> None:
+    a = analyze("Personal flight pack", params={"flight_min": minutes})
+    # Breguet: the fuel burn follows the falling weight
+    fuel = 105 * math.expm1(9.80665 * 0.157 * minutes / 60)
+    assert _req(a, "Turbojet fuel mass")["need"] == pytest.approx(fuel, rel=1e-3)
+    assert "nan" not in str(a).lower()
+    assert a["classification"]["class"] == "breakthrough"
+
+
+def test_fusion_battery_option_follows_the_inputs() -> None:
+    a = analyze("palm-sized fusion reactor", params={"mass_kg": 2.0, "runtime_h": 5.0})
+    text = next(o["summary"] for o in a["options"] if "batter" in o["name"])
+    assert "500 Wh" in text and "100 W for 5 h" in text
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "Anti-gravity",
+        "Perpetuum mobile",
+        "Quantum entanglement communicator",
+        "100 % efficient heat engine",
+        "A water-powered car",
+        "Instant communication across light-years",
+    ],
+)
+def test_more_wordings_of_impossible_claims_are_screened(concept: str) -> None:
+    assert analyze(concept)["classification"]["class"] == "inconsistent"
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "Quantum key distribution with entanglement",
+        "AMBER force field for proteins",
+        "Water-powered mill",
+        "Wireless power bank",
+        "Android phone app",
+        "Hoverboard charger",
+        "Time machine novel",
+        "Anti-gravity treadmill",
+    ],
+)
+def test_real_things_do_not_trigger_the_library_or_the_screen(concept: str) -> None:
+    a = analyze(concept)
+    assert a["category"] is None and a["classification"]["class"] == "unknown", a["model"]
+
+
+def test_adhesive_verdict_carries_the_smooth_glass_caveat() -> None:
+    assert "smooth glass" in " ".join(analyze("smart adhesive fibre")["caveats"])
 
 
 def test_dt_reactivity_matches_the_published_table() -> None:

@@ -109,6 +109,7 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
     "flight.simulate": [
         _TEXT,
         ("data.summary.in_control", "true only when the vehicle stayed in control"),
+        ("data.summary.on_target", "true when it also ended at its last waypoint"),
         ("data.summary.final_error_m", "final position error, m"),
         ("data.vehicle.mass_kg", "simulated mass; pass design = the flight.design arguments"),
     ],

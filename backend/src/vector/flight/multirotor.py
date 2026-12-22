@@ -493,6 +493,9 @@ def simulate(
         and out["hover_possible"]
         and math.isfinite(out["final_error_m"])
     )
+    # controlled flight is one question, being where it was sent is another
+    out["target_tolerance_m"] = max(1.0, 0.5 * v.arm_m)
+    out["on_target"] = bool(out["in_control"] and out["final_error_m"] <= out["target_tolerance_m"])
     return {"log": log, "summary": out}
 
 

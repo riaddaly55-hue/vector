@@ -35,6 +35,15 @@ export function shownAngles(t: number[], omega: number[][], rps = 1.6): number[]
   });
   return out;
 }
+/** Blade stations from pasted rows "r/R c/R twist" (UIUC geometry files paste as they are); a header
+ * line is skipped, undefined means the field is empty, null means a row is wrong. */
+export function parseStations(text: string): number[][] | undefined | null {
+  const lines = text.split(/\n/).map((l) => l.trim()).filter((l) => l !== "" && !/^r\/R/i.test(l));
+  if (lines.length === 0) return undefined;
+  const rows = lines.map((l) => l.split(/[\s,;]+/).map(Number));
+  return rows.length >= 4 && rows.every((r) => r.length === 3 && r.every(Number.isFinite)) ? rows : null;
+}
+
 /** The last sample at or before time s (binary search), clamped to the log. */
 export function sampleAt(t: number[], s: number): number {
   let lo = 0, hi = t.length - 1;
