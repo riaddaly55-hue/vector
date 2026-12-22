@@ -922,6 +922,26 @@ capabilities:
     tests). Stress peaks at supports are reported separately as singular. HUD stress viewer with
     deformation scale and mode shapes. Deferred - contact, plasticity, large deflection, thermal
     loads, shells/beams, NAFEMS LE1/LE10 decks. Not measured on the reference device.'
+- id: forge.body
+  name: General human body model (generic adult anthropometry and ranges of motion)
+  phase: 12
+  maturity: M2
+  depends_on:
+  - tools.registry
+  feasibility: high
+  complexity: low
+  priority: P1
+  hardware: None.
+  security: 'forge.compute R0: in-process pure computation on bounded inputs (stature 1.0-2.3 m,
+    mass 25-250 kg, at most 8 pose angles); no files, no network.'
+  notes: 'Directive #4 capability 5 (docs/verification/d4-body.md). Generic adult model, not any
+    person and not medical advice. Segment mass, CoM and radius of gyration (Dempster via Winter
+    2009), segment lengths as stature fractions (Drillis and Contini 1966 via Winter), typical
+    active ranges of motion (AAOS 1965 via Norkin and White); sagittal posture with whole-body
+    centre of mass and range warnings, arm reach envelope, static shoulder moment of a held
+    load. Checked against Winter composite segments, the Rajagopal 2016 OpenSim model and a hand
+    calculation. Deferred - 3D posture, sex- and age-specific tables (ANSUR II), dynamics, muscle
+    forces, hand and spine detail; primary-source recheck of the transcribed tables.'
 - id: forge.materials
   name: Engineering materials database with Ashby selection
   phase: 12
