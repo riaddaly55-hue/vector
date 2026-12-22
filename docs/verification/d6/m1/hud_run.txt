@@ -1,0 +1,15 @@
+quad PID waypoints: 4553 ms | 4-rotor, 1.5 kg, PID: stayed in control, final position error 0.18 m. Maximum tilt 40°, energy 0.71 Wh, minimum voltage 15.6 V, position-estimate error 0.16 m RMS. Simulation, not a flight test.
+playing, time 3.7 / 18.0 s
+quad motor 1 out: 3987 ms | 4-rotor, 1.5 kg, PID, motor 1 failed at 10 s: lost control and hit the ground at 14.2 s. Maximum tilt 74°, energy 0.61 Wh, minimum voltage 15.4 V, position-estimate error 0.14 m RMS. Simulation, not a flight test.
+state Hit the ground · 14.2 s
+hex PPNNPN motor 1 out: 3958 ms | 6-rotor, 1.5 kg, PID, motor 1 failed at 10 s: stayed in control, final position error 0.18 m. Maximum tilt 38°, energy 0.62 Wh, minimum voltage 15.8 V, position-estimate error 0.16 m RMS. Simulation, not a flight test.
+state In control
+hex PPNNPN LQR motor 1 out: 2992 ms | 6-rotor, 1.5 kg, LQR, motor 1 failed at 10 s: stayed in control, final position error 0.34 m. Maximum tilt 24°, energy 0.61 Wh, minimum voltage 15.2 V, position-estimate error 0.16 m RMS. Simulation, not a flight test.
+state In control
+bad waypoints -> Each waypoint line needs four numbers: t x y z
+propeller 10x7: 323 ms | 10×7 in, 2 blades at 5000 rpm: static thrust 3.97 N at 38 W (CT 0.1120, CP 0.0508); best efficiency 0.70 at J = 0.59 (12.4 m/s). BEMT; geometry generic: constant-pitch twist and a typical chord distribution (assumed). Accuracy: 3-15 % mean error on five tested propellers with this assumed blade shape.
+badge Accuracy: 3-15 % mean error on five tested propellers with this assumed blade shape
+propeller 17x7: 289 ms | 17×7 in, 2 blades at 5000 rpm: static thrust 22.13 N at 251 W (CT 0.0748, CP 0.0236); best efficiency 0.61 at J = 0.35 (12.4 m/s). BEMT; geometry generic: constant-pitch twist and a typical chord distribution (assumed). Outside the validated range (two-blade thin-electric, 9-11 in, 4000-6000 rpm): expect errors above 10 %.
+badge Outside the validated range
+hover: 369 ms | Hover at 1.5 kg on 4 × 0.25 m rotors: ideal 81 W, electrical 156 W, disk loading 75 N/m². Endurance 22.7 min on 74 Wh (80 % usable).
+turbojet: 327 ms | Turbojet, pressure ratio 4, turbine inlet 1100 K, Mach 0: specific thrust 610 N·s/kg, TSFC 0.094 kg/(N·h), thermal efficiency 0.269. 400 N needs 0.66 kg/s of air.

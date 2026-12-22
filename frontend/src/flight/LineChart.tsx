@@ -40,7 +40,7 @@ export function LineChart({ title, xLabel, series, cursor, mark, testId }: { tit
         }}
         onPointerLeave={() => setHover(null)}>
         {ticks(y0, y1, 3).map((v) => <g key={`y${v}`}><line className="grid" x1={L} x2={W - R} y1={py(v)} y2={py(v)} /><text x={L - 4} y={py(v) + 3} textAnchor="end">{short(v)}</text></g>)}
-        {ticks(x0, x1, 5).map((v) => <text key={`x${v}`} x={px(v)} y={H - 6} textAnchor="middle">{short(v)}</text>)}
+        {ticks(x0, x1, 5).filter((v) => px(v) < W - R - 16).map((v) => <text key={`x${v}`} x={px(v)} y={H - 6} textAnchor="middle">{short(v)}</text>)}
         <text className="unit" x={W - R} y={H - 6} textAnchor="end">{xLabel}</text>
         {mark && mark.x >= x0 && mark.x <= x1 && <g><line className="mark" x1={px(mark.x)} x2={px(mark.x)} y1={T} y2={H - B} /><text className="mark" x={px(mark.x) + 3} y={T + 8}>{mark.label}</text></g>}
         {series.map((s) => <polyline key={s.name} data-dashed={s.dashed || undefined} points={s.x.map((x, i) => `${px(x).toFixed(1)},${py(s.y[i] ?? 0).toFixed(1)}`).join(" ")} />)}

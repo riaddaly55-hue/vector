@@ -57,7 +57,8 @@ Standing: Earth twin agent continues; at most 2–3 parallel agents.
 |---|---|
 | #7 owner-first | built (d67dc36): persona clause in Core/planner/agent/missions prompts, owner settings panel (Settings > General), 42-prompt set, 50 unit tests; live run: 0 boundary refusals, 0 dismissive markers, 39/42 with numbers, 22/42 completed before retry (free-tier errors logged in `docs/verification/d6/owner-first/`); reviewer tone score pending |
 | D5 finish (phase 2) | C/E built (65e1367, b6b4a01): mates follow joints and rebuilds, GIF and MP4 export (both browser-verified), physics twin of the design from CAD mass properties with saturation shown; reviewer pass pending |
-| M9 fiction-to-feasibility | built (35c5a52, 2f9d693, 9e8cb97): `vector.feasibility` (pure), tool `feasibility.analyze` (R0), API, HUD workspace with watermarked concept renders; 13 steps, five classes, the five benchmarks with hand-computed references in tests (`docs/feasibility.md`, evidence `docs/verification/d6/m9/`); security audit PASS WITH FIXES (fixed); reviewer pass pending |
-| M1–M8 | planned (M1 next) |
+| M9 fiction-to-feasibility | built: `vector.feasibility` (pure), tool `feasibility.analyze` (R0), API, HUD workspace with watermarked 3D concept renders; 13 steps, five classes, physics screen, five benchmarks in tests (`docs/feasibility.md`, evidence `docs/verification/d6/m9/`); all 16 cited DOIs checked against OpenAlex; security audit PASS WITH FIXES (fixed); first reviewer pass REJECT 3/5, blockers fixed, re-review pending; no live run through the Core planner yet |
+| M1 propulsion and flight | built: `vector.flight` (pure), four `flight.*` tools (R0), API, HUD workspace with 3D playback (`docs/flight.md`, evidence `docs/verification/d6/m1/`). BEMT within 10 % of UIUC on five held-out 9-11 in thin-electric propellers; NOT within 10 % on 14x12, 17x12 and slow-flyer propellers. Open: security audit, review, live run through the Core planner, flight build documentation |
+| M2–M8 | planned (M3/M2 next) |
 | #8 | planned |
 | Owner acceptance | none yet |

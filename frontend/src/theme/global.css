@@ -565,4 +565,5 @@ button:disabled { cursor: not-allowed; }
 .vx-fz-ev[data-ev="assumed"] { color: var(--vx-orange); }
 .vx-fz-steps details summary { cursor: pointer; color: var(--vx-accent); }
 .vx-fz-refs { font-size: 12px; }
-.vx-fz textarea { width: 100%; }
+.vx-fz textarea { width: 100%; box-sizing: border-box; }
+.vx-fz :is(textarea, input, select) { padding: 4px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius); background: var(--vx-surface-raised); color: var(--vx-text); font: inherit; }
