@@ -41,3 +41,13 @@ Captured at commit 1e929d4 from the try server with a headless browser.
 - Security audit at fa4ddc3: pass with fixes. All six findings were fixed in 1e929d4: chat patterns
   that could stall the server, unrelated questions read as flight requests, "in control" reported
   with an empty battery or in mid-fall, gusts after the end of a run, tiny inputs, fixture terms.
+
+## Changes after the independent review (4/5, pass with fixes)
+
+- **Every published UIUC run.** 28 runs of the listed propellers were missing. They are added, and the table in `docs/flight.md` is recomputed: the thin-electric result holds (45 runs, three of them slightly above 10 %). One file (9×4.5 at 6017 rpm) could not be downloaded, because the site returned an error page each time.
+- **Reaching the target is now checked.** A run that stays stable but ends far from its last waypoint says so, instead of only "stayed in control". The tolerance is 1 m or half the arm length, whichever is larger.
+- **Blade stations in the HUD.** The propeller form takes pasted r/R, c/R and twist rows, so the validated mode no longer needs the API.
+- **Small designs** show grams and watts instead of "0 kg" and "0.0 kW".
+- **Arm tip deflection at limit load** is in the summary and the tiles.
+
+The screenshots above are from before these changes.

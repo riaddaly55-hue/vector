@@ -1,6 +1,7 @@
 # M9 fiction-to-feasibility analyzer: evidence
 
-These captures were made at commit 1e929d4 on branch `claude/clever-fermi-cvtjzg`:
+These captures were made at commit baee732 (the `_render` images and the grid at 1e929d4; the scenes
+did not change) on branch `claude/clever-fermi-cvtjzg`:
 - the HUD in try mode, driven by Playwright with headless Chromium at 1600×900 and software WebGL;
 - the run log is in `hud_run.log`.
 
@@ -16,9 +17,12 @@ The benchmarks are typed into the workspace; they are not product presets.
 | `renders_grid.jpg` | All five renders side by side. |
 | `flight_edited.jpg` | The flight analysis re-run with a 1.5 m rotor entered as an input. |
 | `suggest.jpg` | "Plasma lamp": no confident match, so nearby models are offered instead of one being forced. |
+| `lib_elevator.jpg`, `lib_car.jpg`, `lib_time.jpg` | Three concepts from the library, with the gap chart. |
+| `general.jpg` | "Smart glove that translates sign language": the general screen, with its caveat beside the verdict. |
+| `law.jpg` | "Quantum entanglement communicator": the physics screen. |
 | `chat_run.txt` | The fusion concept asked in the HUD chat; recognised by rules, no model used. |
 | `before.jpg` | The HUD before the workspace opens. |
-| `routing_check.txt` | 15 concepts: which model analysed each one and the verdict. |
+| `routing_check.txt` | 29 concepts outside the benchmarks: which model analysed each one, the verdict, and how many values and references it gave. |
 
 ## Benchmarks (HUD round trip through Guardian)
 
@@ -27,13 +31,28 @@ scene is drawn by a software renderer without a GPU, which takes most of the res
 
 | Concept | Model used | As described | Best known path | Requirements / refs | Time |
 |---|---|---|---|---|---|
-| Palm-sized fusion power source | Compact power source | Requires a technological breakthrough | Established: lower power, longer runtime from batteries | 7 / 5 | 4.8 s |
-| Personal flight pack | Personal flight | Difficult but feasible | Difficult: small turbojets | 2 / 1 | 9.7 s |
-| Self-healing armour | Protective self-healing material | Requires a technological breakthrough | Established: replaceable modular panels | 3 / 2 | 10.1 s |
-| Smart adhesive fibre | Smart adhesive fibre (material and attachment only) | Established | Established: mechanical anchors | 3 / 4 | 10.3 s |
-| Gesture-controlled holographic display | Mid-air display | Inconsistent with established physical laws | Established: head-mounted AR or aerial real-image display | 3 / 4 | 10.3 s |
+| Palm-sized fusion power source | Compact power source | Requires a technological breakthrough | Established: lower power, longer runtime from batteries | 7 / 5 | 3.6 s |
+| Personal flight pack | Personal flight | Difficult but feasible | Difficult: small turbojets | 2 / 3 | 6.8 s |
+| Self-healing armour | Protective self-healing material | Requires a technological breakthrough | Established: replaceable modular panels | 3 / 2 | 5.7 s |
+| Smart adhesive fibre | Smart adhesive fibre (material and attachment only) | Established | Established: mechanical anchors | 3 / 4 | 10 s |
+| Gesture-controlled holographic display | Mid-air display | Inconsistent with established physical laws | Established: head-mounted AR or aerial real-image display | 3 / 4 | 10 s |
 
-## Changes after the independent review
+## Changes after the second independent review (3/5, two blockers)
+
+1. **Concepts outside the five categories get a real analysis.** Before, they got placeholder text.
+   - Sixteen well-known concepts have their own short model (`feasibility/concepts.py`), each computing the number that decides it.
+   - Everything else gets a general screen: its functions are read from the description, and one textbook relation per function gives power, energy, store mass and heat. The class stays "Unknown", with the reason beside the verdict, because the claim itself is not modelled.
+   - The general screen gives order-of-magnitude numbers only. It cannot tell whether an ordinary product exists: "diesel generator" is also "Unknown".
+2. **No more "nan" fuel mass.** The fuel burn now follows the falling weight, m_dry·(e^(g·TSFC·t) − 1). It is finite for every flight time, and a longer flight never gets a softer class (tested at 30-240 min).
+3. **Sourced fuel consumption.** The default is now 0.157 kg/(N·h), from a small-turbojet data sheet, instead of an assumed 0.13. Fuel for 10 min is 30.7 kg against a 15 kg budget (2.05×).
+4. **More impossible claims are screened**, for example "Perpetuum mobile", "Anti-gravity", "Quantum entanglement communicator" and "100 % efficient heat engine".
+5. **The battery alternative to fusion follows the inputs** instead of a fixed sentence.
+6. **The smooth-glass limit of the adhesion data** stands beside the verdict.
+7. **Concepts without an illustration show a chart of each requirement's gap** instead of a decorative ring.
+
+A test runs every model at the extreme of every parameter and checks that the result is valid JSON without NaN.
+
+## Changes after the first independent review
 
 The first review scored M9 3/5. These changes followed it:
 
@@ -41,13 +60,12 @@ The first review scored M9 3/5. These changes followed it:
    - covers perpetual motion and over-unity claims, reactionless thrust, antigravity, and faster-than-light travel;
    - such a concept is classed "inconsistent", with the law it breaks, a citation, and the nearest real alternatives.
 2. **Confident routing only.**
-   - An unrelated concept is no longer forced into a benchmark model. Examples: "solar battery charger", "diesel generator", "carbon fibre bicycle frame", "fiber optic display cable" and "self-healing concrete" now report "no principle model".
-   - Such a concept still gets 13 filled steps, plus an optional energy budget from `power_w`, `duration_s` and `mass_kg`.
+   - An unrelated concept is no longer forced into a benchmark model. Examples: "solar battery charger", "diesel generator", "carbon fibre bicycle frame", "fiber optic display cable" and "self-healing concrete" now get only the general screen.
    - The workspace shows "Analysed with <model>" next to the verdict.
 3. **Alternatives are grouped.** Battery against turbojet, and gecko against synthetic adhesion, are alternatives. The verdict takes the best member of each group and the worst result across requirements that must all hold.
 4. **Flight closes the mass loop.** The energy store is lifted too.
    - Electric with two 0.3 m fans does not close, and the analysis says so.
-   - Turbojet fuel is 28.3 kg against a 15 kg energy budget (1.89×).
+   - Turbojet fuel was 28.3 kg against a 15 kg energy budget at that time.
    - Electric with 1.5 m rotors closes at 24.7 kg of battery.
 5. **References corrected.**
    - Synthetic adhesion now comes from Bartlett et al. 2012 (3×10⁵ Pa on glass), so the fibre moves to "Established" on smooth surfaces.
@@ -68,7 +86,10 @@ The first review scored M9 3/5. These changes followed it:
 | D-T fuel for 1 MWh(e) at 30 % | 35.5 mg | 35.54 mg |
 | Ion density for 6.67 GW/m³ at 15 keV (computed Bosch-Hale ⟨σv⟩ = 2.74×10⁻²² m³/s) | 5.88×10²¹ m⁻³ | 5.875×10²¹ m⁻³ |
 | Confining field at β = 0.05 | 37.7 T | 37.67 T |
-| Turbojet fuel, m = k·m_dry / (1 − k), k = g·TSFC·t | 28.33 kg | 28.33 kg |
+| Turbojet fuel, m = m_dry·(e^k − 1), k = g·TSFC·t | 30.72 kg | 30.72 kg |
+| Specific work from the ground to geostationary height | 48.42 MJ/kg | 48.42 MJ/kg |
+| Space-elevator taper with 5.8 GPa fibre, safety factor 2 | 10^11.31 | 10^11.31 |
+| Beam efficiency, 0.3 m antennas, 5 m, 5.8 GHz | 0.0721 | 0.0721 |
 | Battery closure coefficient c (0.3 m fans) | 0.0835: no fixed point | does not close |
 | Hologram pitch, 90° at 532 nm | 376.2 nm | 376.2 nm |
 | Silk fibre diameter, 800 N × 3 at 1.1 GPa | 1.667 mm | 1.667 mm |

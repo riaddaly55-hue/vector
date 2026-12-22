@@ -575,6 +575,7 @@ button:disabled { cursor: not-allowed; }
 .vx-fz-gaps figcaption { font-size: 0.84em; opacity: 0.75; }
 .vx-fz-gap { display: grid; grid-template-columns: minmax(150px, 260px) 1fr 84px; gap: 12px; align-items: center; font-size: 0.9em; }
 .vx-fz-gap > div { position: relative; height: 14px; }
+.vx-fz-gap:not(.vx-fz-gap-axis) > div { background: rgba(255, 190, 90, 0.07); border-radius: 3px; }
 .vx-fz-gap i { position: absolute; inset-block: 1px; border-radius: 3px; background: var(--vx-gold-300); }
 .vx-fz-gap[data-class="difficult"] i { background: #e8952c; }
 .vx-fz-gap[data-class="breakthrough"] i { background: #d9541e; }
