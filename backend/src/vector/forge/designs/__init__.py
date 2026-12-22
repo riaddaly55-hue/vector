@@ -48,6 +48,8 @@ class Design:
     links: list[str]
     features: list[dict[str, Any]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # how the mass total should be read (e.g. an upper bound when housings are solid)
+    mass_basis: str = "solid bodies at their material density; library parts at datasheet mass"
     # (joint names, minimum of the sum of their angles in degrees, reason): limits that depend on
     # two joints together, e.g. a folded shoulder plus elbow that would hit the base
     coupled: list[tuple[tuple[str, str], float, str]] = field(default_factory=list)
@@ -72,3 +74,17 @@ def bounded(params: dict[str, Any], spec: dict[str, PARAM]) -> dict[str, float]:
             raise ValueError(f"{k} must be within {lo:g}-{hi:g} {spec[k][3]}")
         out[k] = x
     return out
+
+
+def warm_all(tol: float = 0.12, ang: float = 0.35) -> None:
+    """Build each design once with its defaults and tessellate its shared library parts (draft
+    tolerance), so a warm worker's first job reuses the memoized parts and their meshes."""
+    from vector.forge.designs import arm6
+    from vector.forge.library.build import face_mesh
+
+    design = arm6.build({})
+    seen: set[str] = set()
+    for p in design.parts:
+        if p.local is not None and p.mesh_key and p.mesh_key not in seen:
+            seen.add(p.mesh_key)
+            face_mesh(p.local, tol, ang)

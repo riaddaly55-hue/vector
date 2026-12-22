@@ -270,6 +270,13 @@ async def _receive(
 async def _load_model(c: Any, session: TwinSession, cmd: LoadCmd) -> dict[str, Any]:
     from vector.forge.multibody import ModelSpec
 
+    what = cmd.preset or (cmd.model.name if cmd.model is not None else "model")
+    # Guardian decides before any work (the robot_arm preset runs a forge export)
+    refused = _decide(
+        c, "twin.load", f"session:{session.id}", f"load model {what} into a digital-twin session"
+    )
+    if refused:
+        raise TwinError(str(refused["code"]), str(refused["message"]))
     if cmd.preset == "robot_arm":
         model = await _robot_arm_model(c, dict(cmd.params))
     elif cmd.preset is not None:
@@ -277,14 +284,5 @@ async def _load_model(c: Any, session: TwinSession, cmd: LoadCmd) -> dict[str, A
     else:
         assert cmd.model is not None
         model = cmd.model.model_dump(mode="json")
-    spec = ModelSpec.model_validate(model)  # every model is validated before the worker
-    refused = _decide(
-        c,
-        "twin.load",
-        f"session:{session.id}",
-        f"load model {spec.name} ({len(spec.bodies)} bodies, {len(spec.actuators)} actuators) "
-        "into a digital-twin session",
-    )
-    if refused:
-        raise TwinError(str(refused["code"]), str(refused["message"]))
+    ModelSpec.model_validate(model)  # every model is validated before the worker
     return model

@@ -98,10 +98,14 @@ def _place(
     return _rot_to(cq, s, to).translate(cq.Vector(*at))
 
 
+_FILLET_FAILED: list[str] = []  # fillets OpenCascade refused in the current build
+
+
 def _fillet(wp: Any, sel: str, r: float) -> Any:
     try:
         return wp.edges(sel).fillet(r)
-    except Exception:  # OpenCascade refuses some fillets; keep the sharp body
+    except Exception:  # OpenCascade refuses some fillets; keep the sharp body, report it
+        _FILLET_FAILED.append(f"{sel} r{r:g}")
         return wp
 
 
@@ -267,6 +271,7 @@ def _label(
 
 def build(params: dict[str, Any] | None = None) -> Design:
     p = bounded(params or {}, PARAMS)
+    _FILLET_FAILED.clear()
     b = _Builder(p)
     cq = b.cq
     L2, L3, R = p["upper_arm_length"], p["forearm_length"], p["base_diameter"] / 2
@@ -382,11 +387,28 @@ def build(params: dict[str, Any] | None = None) -> Design:
         for dz in (-21.5, 21.5):
             b.screw("m3", 10.0, "link2", (0, -1, 0), (dx, y_out - 6, z3 + dz))
     b.lib("nema17_40", "link2", (0, 1, 0), (0, y_out - 6 - 40, z3), tag="J3_motor")
-    cab2 = [(-47, -66, z2 + 8), (-49, -66, z2 + L2 * 0.5), (-42, -66, z3 - 10)]
-    b.add("link2_cable", "link2", _cable(cq, cab2).val(), "rubber_black", density=RUBBER)
+
+    # the cable runs along the -X side of the link (the tangent line between the r40 and r34
+    # hubs), lying on it; each clip wraps the cable and is seated 1 mm into the link
+    def side_x(z: float) -> float:
+        return -0.86 * (40.0 - 6.0 * (z - z2) / L2)  # _link_profile web, k = 0.86
+
+    rc, yc2 = 3.2, y_in - W * 0.35  # cable radius and its plane
+    cab2 = [(side_x(z) - rc + 0.1, yc2, z) for z in (z2 + 40, z2 + L2 * 0.5, z3 - 40)]
+    b.add("link2_cable", "link2", _cable(cq, cab2, rc).val(), "rubber_black", density=RUBBER)
     for t in (0.3, 0.7):
-        zc = z2 + 8 + (L2 - 18) * t
-        clip = _rounded_box(cq, (-52, -38), (-70, -62), (zc - 4, zc + 4), 1.5)
+        zk = z2 + 40 + (L2 - 80) * t
+        sxk = side_x(zk)
+        clip = _rounded_box(
+            cq, (sxk - 2 * rc - 2.5, sxk + 1.0), (yc2 - rc - 2, yc2 + rc + 2), (zk - 4, zk + 4), 1.2
+        )
+        clip = clip.cut(
+            cq.Workplane("XY")
+            .center(sxk - rc + 0.1, yc2)
+            .circle(rc)
+            .extrude(12)
+            .translate((0, 0, zk - 6))
+        )
         b.add(f"cable_clip_{int(t * 10)}", "link2", clip.val(), "plastic_black", density=ABS)
 
     # ---- link3: elbow and proximal forearm, J4 motor at the back, J4 bearing ----------------
@@ -551,7 +573,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
         Joint("J5", "link4", "link5", (x5, yc, z3), (0, -1, 0), -55, 110, driver="nema14_28"),
         Joint("J6", "link5", "link6", (x5, yc, zf), (0, 0, -1), -180, 180, driver="servo_sts3215"),
     ]
-    return Design(
+    design = Design(
         "desktop 6-axis arm",
         b.parts,
         joints,
@@ -560,8 +582,10 @@ def build(params: dict[str, Any] | None = None) -> Design:
         notes=[
             "Generic desktop arm; dimensions are parameters, not a product copy.",
             "Steppers are drawn without gearboxes; torque sizing is a separate analysis.",
-            "Joint limits J2 -80..85, J3 -40..65, J5 -55..110 and J2+J3 >= -100 are the "
-            "collision-free ranges found by the interference sweep (5 degree steps).",
+            "Joint limits J2 -80..85, J3 -40..65, J5 -55..110 and J2+J3 >= -100 were chosen with "
+            "the interference sweep; recorded checks: the test grid (45 degree steps) and an "
+            "independent review run (15 degree steps, corner and 20 random poses: 150 poses, 0 "
+            "clashes). Parts of the same link are not compared with each other.",
             "J2-J4 drive shafts and belts inside the housings are not modelled.",
             "The interference sweep checks self-collision; reaching below the table top is a "
             "workspace limit the controller enforces (z >= 0), reported separately.",
@@ -569,4 +593,13 @@ def build(params: dict[str, Any] | None = None) -> Design:
         coupled=[
             (("J2", "J3"), -100.0, "shoulder and elbow folded back together reach the base tower")
         ],
+        mass_basis="upper bound: the housings, turret and links are modelled as solid bodies "
+        "(no internal shelling or ribs); motors, bearings and fasteners at datasheet or "
+        "computed steel mass",
     )
+    design.notes.append(
+        f"Fillets refused by OpenCascade (left sharp): {', '.join(_FILLET_FAILED)}."
+        if _FILLET_FAILED
+        else "Every exterior fillet was applied (none refused by OpenCascade)."
+    )
+    return design

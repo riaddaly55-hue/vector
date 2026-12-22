@@ -112,6 +112,16 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     async def render_route(body: RenderArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, RENDER, body.model_dump())
 
+    @router.post("/warm")
+    def warm_route(c: Ctx) -> dict[str, Any]:
+        """Start the spare forge worker now (the studio calls this when it opens), when the
+        ``forge_warm_worker`` setting is on. Runs no request data; isolation is unchanged."""
+        svc = forge(c)
+        if svc.runner is None or svc.runner.executor.warm_args is None:
+            return {"warm": False}
+        svc.runner.executor.warm()
+        return {"warm": True}
+
     @router.get("/jobs/{job}")
     def background_job(job: str, c: Ctx) -> dict[str, Any]:
         entry = forge(c).background.get(job)

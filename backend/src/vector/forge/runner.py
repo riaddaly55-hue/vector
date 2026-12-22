@@ -181,7 +181,11 @@ def new_job_id() -> str:
 
 
 class ForgeRunner:
-    def __init__(self, artifacts: ArtifactStore, *, python: str | None = None) -> None:
+    def __init__(
+        self, artifacts: ArtifactStore, *, python: str | None = None, warm: bool = False
+    ) -> None:
+        """``warm``: keep one spare worker started ahead of the next job (see WorkerExecutor);
+        the application turns it on with the ``forge_warm_worker`` setting."""
         self.artifacts = artifacts
         self._pending: dict[str, list[dict[str, Any]]] = {}
         self.executor = WorkerExecutor(
@@ -192,6 +196,7 @@ class ForgeRunner:
             aggregate_memory_mb=8192,
             module="vector.forge.worker",
             collect=self._collect,
+            warm_args=("--warm",) if warm else None,
         )
 
     def _collect(self, workdir: str, response: dict[str, Any]) -> None:

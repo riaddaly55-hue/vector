@@ -19,6 +19,10 @@ class OperationError(Exception):
         self.detail = detail
 
 
+# the only way the renderer (the Blender venv's Python) is started; the worker refuses others
+BLENDER_ARGV = ("-I", "cycles_scene.py", "render_job.json")
+
+
 @dataclass
 class JobContext:
     job_dir: str

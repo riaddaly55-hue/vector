@@ -12,6 +12,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.local/bin:$PATH"
 
 export VECTOR_PROFILE=try
+export VECTOR_FORGE_WARM_WORKER="${VECTOR_FORGE_WARM_WORKER:-true}"  # studio rebuilds skip the worker start-up
 export VECTOR_DATA_DIR="${VECTOR_DATA_DIR:-$HOME/.local/share/vector-try}"
 if [[ -n "${CODESPACE_NAME:-}" ]]; then
   export VECTOR_TRUST_CODESPACES_PROXY=true

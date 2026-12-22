@@ -156,6 +156,12 @@ class AppContext:
     knowledge: Any = None  # KnowledgeGraph (vector.knowledge): derived projection of records
     vault_loaded: tuple[str, ...] = ()  # names this process took from the vault
 
+    async def tools_forge_close(self) -> None:
+        """Stop forge background jobs and the spare forge worker."""
+        forge = getattr(getattr(self.tools, "base", None), "forge", None)
+        if forge is not None:
+            await forge.aclose()
+
     def close(self) -> None:
         self.voice.close()  # loads nothing; releases models a voice session loaded
         WorkerExecutor.kill_all()  # no computation worker outlives the application
@@ -328,7 +334,11 @@ def build_tools(
     design = DesignService(db)
     geometry = GeometryService(db)
     reality = RealityService(db)
-    forge = ForgeService(settings.data_dir / "artifacts" / "forge", enabled=settings.forge_enabled)
+    forge = ForgeService(
+        settings.data_dir / "artifacts" / "forge",
+        enabled=settings.forge_enabled,
+        warm=settings.forge_warm_worker,
+    )
     perception = PerceptionService(
         enabled=settings.perception_enabled, ttl_s=settings.perception_observation_ttl_s
     )
@@ -620,6 +630,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
                 await ctx.research.drain()  # background runs end as interrupted, not lost
             await ctx.models.registry.aclose()
             await twin_routes.close_all(app)  # no twin worker outlives the application
+            await ctx.tools_forge_close()
             ctx.guardian.audit.append("system:gateway", "shutdown", "ok", {})
 
     app = FastAPI(

@@ -85,9 +85,12 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
         CapabilitySpec(
             "forge.render",
             Risk.R1,
-            description="Offline Blender Cycles render of a forge design in the isolated forge "
-            "worker (no network, writes only in its job directory): a long CPU job (up to 5 "
-            "minutes, every core), so it asks first",
+            description="Offline Blender Cycles render of a forge design: the forge worker "
+            "starts the renderer (Blender's Python, fixed script and job file only) in its empty "
+            "network namespace under its rlimits, with the job directory as HOME and TMPDIR "
+            "(the renderer itself is outside the worker's audit hook); a long CPU job on every "
+            "core: a still up to 5 minutes, a turntable up to 40 minutes in the background; R1: "
+            "allowed and audited, not asked at the default autonomy",
         ),
         CapabilitySpec(
             "forge.compute",

@@ -67,6 +67,8 @@ _BLOCKED_PREFIXES = (
 _JOB_DIR = [""]
 _SOLVER_PATHS: dict[str, str] = {}
 _SOLVER_REAL: set[str] = set()
+_NET_ENFORCED = [False]  # set when the empty network namespace is in place
+_BLENDER_ARGV: list[str] = []  # catalog.BLENDER_ARGV, copied by arm() before the hook is live
 
 
 class IsolationViolation(PermissionError):
@@ -104,6 +106,14 @@ def _audit(event: str, args: tuple[Any, ...]) -> None:
         exe = args[0] if args else None
         if exe is None or os.path.realpath(str(exe)) not in _SOLVER_REAL:
             raise IsolationViolation("blocked by the forge worker policy: only solver binaries run")
+        blender = _SOLVER_PATHS.get("blender-python")
+        if blender and os.path.realpath(str(exe)) == os.path.realpath(blender):
+            # the Blender venv's interpreter is a full Python: only the fixed render script
+            argv = list(args[1]) if len(args) > 1 and args[1] is not None else []
+            if not _BLENDER_ARGV or argv != [blender, *_BLENDER_ARGV]:
+                raise IsolationViolation(
+                    "blocked by the forge worker policy: the renderer runs only its fixed script"
+                )
 
 
 def isolate(memory_mb: int, cpu_s: int, max_file_mb: int) -> dict[str, str]:
@@ -112,6 +122,7 @@ def isolate(memory_mb: int, cpu_s: int, max_file_mb: int) -> dict[str, str]:
     try:
         os.unshare(flags)
         report["network"] = "enforced: the worker runs in an empty network namespace"
+        _NET_ENFORCED[0] = True
     except (OSError, AttributeError) as exc:
         report["network"] = (
             f"not enforced by the operating system ({type(exc).__name__}); audit-hook tripwire only"
@@ -128,7 +139,13 @@ def isolate(memory_mb: int, cpu_s: int, max_file_mb: int) -> dict[str, str]:
         "core_dumps": (resource.RLIMIT_CORE, 0, "disabled"),
         "open_files": (resource.RLIMIT_NOFILE, 256, "at most 256"),
     }
+    # a warm worker already spent CPU on imports before its request: the job still gets its
+    # full CPU budget on top of that
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    spent = int(usage.ru_utime + usage.ru_stime) + 1
     for key, (which, value, text) in limits.items():
+        if which == resource.RLIMIT_CPU:
+            value += spent
         try:
             hard = value + 1 if which == resource.RLIMIT_CPU else value
             resource.setrlimit(which, (value, hard))
@@ -158,6 +175,9 @@ def arm(preload: tuple[str, ...], report: dict[str, str]) -> None:
             _SOLVER_REAL.add(_SOLVER_PATHS[name])
     blender = blender_python()
     if blender:
+        from vector.forge.catalog import BLENDER_ARGV
+
+        _BLENDER_ARGV[:] = BLENDER_ARGV
         _SOLVER_PATHS["blender-python"] = blender  # the venv path: realpath would lose bpy
         _SOLVER_REAL.add(os.path.realpath(blender))
     sys.addaudithook(_audit)
@@ -187,10 +207,20 @@ class SolverError(RuntimeError):
 
 
 def run_solver(name: str, args: list[str], timeout_s: float, stdin: str | None = None) -> str:
-    """Run an allowlisted solver binary in the job directory; return its stdout (capped)."""
+    """Run an allowlisted solver binary in the job directory; return its stdout (capped).
+
+    Solver children are outside the audit hook: they inherit the worker's empty network
+    namespace and its rlimits, and get the job directory as HOME and TMPDIR. The renderer (a
+    full Python with bpy) runs only when the network namespace is enforced."""
     path = _SOLVER_PATHS.get(name)
     if path is None:
         raise SolverError("dependency_unavailable", f"the solver {name!r} is not installed")
+    if name == "blender-python" and not _NET_ENFORCED[0]:
+        raise SolverError(
+            "isolation_unavailable",
+            "the renderer runs only inside an empty network namespace, which this system did "
+            "not allow",
+        )
     try:
         done = subprocess.run(  # noqa: S603 - fixed allowlisted binary, no shell
             [path, *args],
@@ -199,7 +229,13 @@ def run_solver(name: str, args: list[str], timeout_s: float, stdin: str | None =
             text=True,
             timeout=timeout_s,
             cwd=_JOB_DIR[0],
-            env={"PATH": os.defpath, "LANG": "C.UTF-8", "OMP_NUM_THREADS": "1"},
+            env={
+                "PATH": os.defpath,
+                "LANG": "C.UTF-8",
+                "OMP_NUM_THREADS": "1",
+                "HOME": _JOB_DIR[0],
+                "TMPDIR": _JOB_DIR[0],
+            },
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
@@ -292,7 +328,23 @@ def _probe() -> dict[str, str]:
     return tests
 
 
+def warm() -> None:
+    """Start-up work a spare worker does before its request arrives: import the engines and
+    build the designs' default parts once (memoized library parts, OpenCascade start-up).
+    It reads no request data and writes nothing; any failure only means a colder job."""
+    import contextlib
+    import io
+
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(Exception):
+        from vector.forge import catalog  # noqa: F401 - registers the operations
+        from vector.forge.designs import warm_all
+
+        warm_all()
+
+
 def main() -> None:
+    if "--warm" in sys.argv[1:]:
+        warm()
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if len(raw) > MAX_REQUEST:
         response = _error("invalid_request", "request too large")

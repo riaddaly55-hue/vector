@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -135,3 +136,50 @@ async def _background(tmp_path: Path) -> None:
     entry = svc.background[job]
     assert entry["status"] == "succeeded"
     assert entry["artifacts"] == ["arm6_turntable.mp4"]
+
+
+def test_warm_spare_worker_is_used_isolated_and_stopped(tmp_path: Path) -> None:
+    """A warm runner starts one spare after a job; the next job uses it; the spare still applies
+    the job's limits after reading the request (the probe reports them); close stops it."""
+    import vector.forge.catalog  # noqa: F401 - registers the operations before the runner
+    from vector.forge.runner import ArtifactStore, ForgeRunner
+    from vector.scientific.executor import WorkerExecutor
+
+    async def go() -> None:
+        runner = ForgeRunner(ArtifactStore(tmp_path / "a"), warm=True)
+        ex = runner.executor
+        first = await runner.run("_probe", {}, "standard")
+        assert first["ok"] and ex.spares_used == 0
+        for _ in range(100):  # the spare is started in the background after the job
+            if ex._spare is not None:
+                break
+            await asyncio.sleep(0.05)
+        assert ex._spare is not None
+        spare_pid = ex._spare[0].pid
+        second = await runner.run("_probe", {}, "standard")
+        assert second["ok"] and ex.spares_used == 1
+        assert "address space" in second["isolation"]["memory"]
+        assert "audit_hook" in second["isolation"]
+        assert spare_pid not in WorkerExecutor.live_workers()
+        for _ in range(100):
+            if ex._spare is not None:
+                break
+            await asyncio.sleep(0.05)
+        await ex.aclose()
+        assert ex._spare is None
+        assert not WorkerExecutor.live_workers()
+
+    asyncio.run(go())
+
+
+def test_cold_runner_keeps_no_spare(tmp_path: Path) -> None:
+    import vector.forge.catalog  # noqa: F401
+    from vector.forge.runner import ArtifactStore, ForgeRunner
+
+    async def go() -> None:
+        runner = ForgeRunner(ArtifactStore(tmp_path / "a"))
+        assert (await runner.run("_probe", {}, "standard"))["ok"]
+        await asyncio.sleep(0.2)
+        assert runner.executor._spare is None and runner.executor._spare_task is None
+
+    asyncio.run(go())

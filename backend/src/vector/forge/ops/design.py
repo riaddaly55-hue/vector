@@ -16,11 +16,13 @@ import time
 from collections import defaultdict
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from vector.forge.catalog import JobContext, Operation, OperationError
+from vector.forge.catalog import BLENDER_ARGV, JobContext, Operation, OperationError
 
 DESIGNS = ("arm6",)
+TURNTABLE_MAX_PIXELS = 1920 * 1080
+TURNTABLE_PIXEL_BUDGET = 1920 * 1080 * 240  # all frames together (~0.5-1 GB of PNG at most)
 
 
 class DesignArgs(BaseModel):
@@ -41,12 +43,23 @@ class RenderArgs(DesignArgs):
     mode: Literal["still", "turntable"] = "still"
     width: int = Field(default=1920, ge=320, le=3840)
     height: int = Field(default=1080, ge=180, le=2160)
-    samples: int = Field(default=96, ge=4, le=1024)
+    samples: int = Field(default=96, ge=4, le=512)
     seconds: float = Field(default=10.0, ge=1.0, le=20.0)
     fps: int = Field(default=24, ge=8, le=30)
     azimuth: float = Field(default=35.0, ge=-360, le=360)
     elevation: float = Field(default=16.0, ge=-10, le=85)
     dof: bool = True
+
+    @model_validator(mode="after")
+    def _disk_budget(self) -> RenderArgs:
+        # turntable frames are PNGs in the job directory until they are encoded: bound them
+        if self.mode == "turntable":
+            frames = round(self.seconds * self.fps)
+            if self.width * self.height > TURNTABLE_MAX_PIXELS:
+                raise ValueError("a turntable is at most 1920 x 1080 pixels")
+            if self.width * self.height * frames > TURNTABLE_PIXEL_BUDGET:
+                raise ValueError("turntable too large: lower the size, length or frame rate")
+        return self
 
 
 _TOL = {"draft": (0.12, 0.35), "standard": (0.04, 0.2), "fine": (0.02, 0.12)}
@@ -75,6 +88,16 @@ def _bom_and_mass(design: Any) -> dict[str, Any]:
                 continue
             seen_instances.add(inst)
             comp = CATALOGUE[p.library]
+            # the instance's centre: volume-weighted over all its solids, not the first one
+            subs = [q.shape for q in design.parts if q.name.split("/")[0] == inst]
+            vols = [max(q.Volume(), 0.0) for q in subs]
+            if sum(vols) > 0:
+                cs = [q.Center() for q in subs]
+                bb = type(bb)(
+                    sum(v * c.x for v, c in zip(vols, cs, strict=True)) / sum(vols),
+                    sum(v * c.y for v, c in zip(vols, cs, strict=True)) / sum(vols),
+                    sum(v * c.z for v, c in zip(vols, cs, strict=True)) / sum(vols),
+                )
             if comp.mass_g is not None:
                 mass = comp.mass_g
             else:
@@ -117,7 +140,12 @@ def _bom_and_mass(design: Any) -> dict[str, Any]:
             mx, my, mz = mx + mass * bb.x, my + mass * bb.y, mz + mass * bb.z
     bom = sorted(rows.values(), key=lambda r: (r["kind"] != "custom", r["id"]))
     com = [round(v / total, 2) for v in (mx, my, mz)] if total else None
-    return {"bom": bom, "mass_g": round(total, 1), "centre_of_mass_mm": com}
+    return {
+        "bom": bom,
+        "mass_g": round(total, 1),
+        "centre_of_mass_mm": com,
+        "mass_basis": design.mass_basis,
+    }
 
 
 def _transform_mesh(
@@ -291,6 +319,8 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
                 "counts",
                 "mass_g",
                 "centre_of_mass_mm",
+                "mass_basis",
+                "notes",
                 "timing_s",
                 "invalid_solids",
                 "checks",
@@ -376,9 +406,7 @@ def op_render(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         os.path.join(ctx.job_dir, "presets.json"),
     )
     t0 = time.perf_counter()
-    ctx.run_solver(
-        "blender-python", ["-I", "cycles_scene.py", "render_job.json"], ctx.solver_timeout_s
-    )
+    ctx.run_solver("blender-python", list(BLENDER_ARGV), ctx.solver_timeout_s)
     t_render = time.perf_counter() - t0
     files = dict(built["files"])
     if frames:
@@ -407,6 +435,7 @@ def op_render(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         )
         files["mp4"] = ctx.keep(mp4)
         shutil.copy(os.path.join(frames_dir, "frame_0001.png"), out_png)
+        shutil.rmtree(frames_dir, ignore_errors=True)  # encoded: free the disk now
     files["png"] = ctx.keep(os.path.basename(out_png))
     return {
         **built,

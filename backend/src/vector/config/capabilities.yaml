@@ -961,9 +961,12 @@ capabilities:
   complexity: medium
   priority: P1
   hardware: Optional Blender Python 3.13 environment (scripts/setup-blender.sh, about 1 GB).
-  security: 'forge.render R1 (asks first): Blender runs from its own venv as an allowlisted
-    solver inside the isolated forge worker with a fixed copied script and a job file; no
-    network; writes only in the job directory.'
+  security: 'forge.render R1 (allowed and audited; not asked at the default autonomy): Blender
+    runs from its own venv as an allowlisted solver started by the isolated forge worker, only
+    with its fixed copied script and job file; it inherits the empty network namespace (it is
+    refused when the namespace is not available) and the worker rlimits, with the job directory
+    as HOME and TMPDIR, but is outside the worker audit hook. Stills up to 5 min; turntables up
+    to 40 min in the background (at most 1920x1080 and a total pixel budget).'
   notes: 'Directive #5 item D (offline part). Studio scene (area lights, seamless backdrop, AgX),
     the same 28 material presets as the real-time viewer, depth of field, OpenImageDenoise;
     still or turntable MP4 (ffmpeg). Limited to the 300 s tool timeout.'

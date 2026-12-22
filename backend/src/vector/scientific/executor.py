@@ -93,10 +93,19 @@ class WorkerExecutor:
         aggregate_memory_mb: int | None = None,
         module: str = "vector.scientific.worker",
         collect: Callable[[str, dict[str, Any]], None] | None = None,
+        warm_args: tuple[str, ...] | None = None,
+        warm_idle_s: float = 600.0,
     ) -> None:
         """``module`` is the worker to run (``python -I -m <module>``). ``collect`` is called
         with the job directory and the parsed response after a successful job, before the
-        directory is removed, so declared output files can be kept (the forge artifacts)."""
+        directory is removed, so declared output files can be kept (the forge artifacts).
+
+        ``warm_args`` (opt-in) keeps one spare worker started ahead of time with these extra
+        arguments: it imports its engines and then waits for its request on stdin, so the next
+        job skips the start-up. Isolation is unchanged: the worker applies its limits and
+        namespaces only after it has read the request, exactly as a cold worker does. A spare
+        never takes the last free process slot, counts as a live worker (``kill_all`` ends it)
+        and is stopped after ``warm_idle_s`` without a job."""
         self.module = module
         self.collect = collect
         self.python = python or sys.executable
@@ -104,6 +113,11 @@ class WorkerExecutor:
         self.max_queue = max(0, max_queue)
         self.queue_timeout_s = queue_timeout_s
         self.aggregate_memory_mb = aggregate_memory_mb
+        self.warm_args = warm_args
+        self.warm_idle_s = warm_idle_s
+        self._spare: tuple[asyncio.subprocess.Process, str, float] | None = None
+        self._spare_task: asyncio.Task[None] | None = None
+        self.spares_used = 0
         self._active = 0
         self._memory = 0
         self._waiting = 0
@@ -227,6 +241,7 @@ class WorkerExecutor:
         finally:
             self._release(reserve)
             self.completed += 1
+            self._refill()  # after the job, so warming never competes with it for CPU
 
     async def _run(
         self,
@@ -235,29 +250,14 @@ class WorkerExecutor:
         cancel: asyncio.Event | None,
     ) -> dict[str, Any]:
         body = json.dumps(request, ensure_ascii=False).encode()
-        workdir = tempfile.mkdtemp(prefix="vector-compute-")
         t0 = time.monotonic()
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                self.python,
-                "-I",
-                "-m",
-                self.module,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=workdir,
-                env={**ENV, "HOME": workdir, "TMPDIR": workdir},
-                start_new_session=True,
-            )
-        except BaseException:
+        spare = self._take_spare()
+        if spare is not None:
+            proc, workdir = spare
             with _LOCK:
-                _STARTING[0] -= 1
-            shutil.rmtree(workdir, ignore_errors=True)
-            raise
-        with _LOCK:
-            _STARTING[0] -= 1
-            _LIVE[proc.pid] = proc.pid  # start_new_session: the pid is the group id
+                _STARTING[0] -= 1  # the slot granted for this job is the spare, already live
+        else:
+            proc, workdir = await self._spawn((), granted=True)
         cap = limits.max_output_bytes * 2 + 65_536
         assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
         stdout, stderr = proc.stdout, proc.stderr
@@ -345,6 +345,102 @@ class WorkerExecutor:
             ) from exc
         response["wall_ms"] = elapsed
         return response
+
+    async def _spawn(
+        self, extra: tuple[str, ...], *, granted: bool
+    ) -> tuple[asyncio.subprocess.Process, str]:
+        """Start a worker in a fresh job directory. ``granted``: a slot was counted in
+        ``_STARTING`` for it (released here once the process is live)."""
+        workdir = tempfile.mkdtemp(prefix="vector-compute-")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self.python,
+                "-I",
+                "-m",
+                self.module,
+                *extra,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=workdir,
+                env={**ENV, "HOME": workdir, "TMPDIR": workdir},
+                start_new_session=True,
+            )
+        except BaseException:
+            if granted:
+                with _LOCK:
+                    _STARTING[0] -= 1
+            shutil.rmtree(workdir, ignore_errors=True)
+            raise
+        with _LOCK:
+            if granted:
+                _STARTING[0] -= 1
+            _LIVE[proc.pid] = proc.pid  # start_new_session: the pid is the group id
+        return proc, workdir
+
+    def _take_spare(self) -> tuple[asyncio.subprocess.Process, str] | None:
+        spare, self._spare = self._spare, None
+        if spare is None:
+            return None
+        if self._spare_task is not None:
+            self._spare_task.cancel()  # its idle timer: the spare is taken (or discarded) now
+            self._spare_task = None
+        proc, workdir, born = spare
+        if proc.returncode is not None or time.monotonic() - born > self.warm_idle_s:
+            self._discard(proc, workdir)
+            return None
+        self.spares_used += 1
+        return proc, workdir
+
+    def _discard(self, proc: asyncio.subprocess.Process, workdir: str) -> None:
+        self._kill(proc)
+        with _LOCK:
+            _LIVE.pop(proc.pid, None)
+        shutil.rmtree(workdir, ignore_errors=True)
+
+    def _refill(self) -> None:
+        """Start a spare in the background when warm workers are on and a slot is free."""
+        if self.warm_args is None or self._spare is not None:
+            return
+        if self._spare_task is not None and not self._spare_task.done():
+            return
+        with _LOCK:
+            if len(_LIVE) + _STARTING[0] >= HARD_CAP - 1:
+                return  # a spare never takes the last free slot
+
+        async def start() -> None:
+            assert self.warm_args is not None
+            proc, workdir = await self._spawn(self.warm_args, granted=False)
+            self._spare = (proc, workdir, time.monotonic())
+            await asyncio.sleep(self.warm_idle_s)
+            if self._spare is not None and self._spare[0] is proc:
+                self._spare = None
+                self._discard(proc, workdir)
+
+        with contextlib.suppress(RuntimeError):  # no running loop: no spare
+            self._spare_task = asyncio.get_running_loop().create_task(start())
+
+    def warm(self) -> None:
+        """Start the spare now (e.g. when the studio opens), if warm workers are on."""
+        self._refill()
+
+    def close(self) -> asyncio.subprocess.Process | None:
+        """Stop the spare worker, if any (returns its process so a caller can await it)."""
+        if self._spare_task is not None:
+            self._spare_task.cancel()
+            self._spare_task = None
+        spare, self._spare = self._spare, None
+        if spare is None:
+            return None
+        self._discard(spare[0], spare[1])
+        return spare[0]
+
+    async def aclose(self) -> None:
+        """Stop the spare worker and wait for it to exit."""
+        proc = self.close()
+        if proc is not None:
+            with contextlib.suppress(ProcessLookupError, OSError):
+                await proc.wait()
 
     @staticmethod
     def _kill(proc: asyncio.subprocess.Process) -> None:

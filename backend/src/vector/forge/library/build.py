@@ -412,37 +412,55 @@ def face_mesh(
     shape: Any, tol: float = 0.05, ang: float = 0.2
 ) -> tuple[list[float], list[float], list[int]]:
     """Tessellate per B-rep face: shared vertices within a face (smooth fillets), split between
-    faces (crisp edges). Returns flat positions, normals and indices (mm)."""
-    pos: list[float] = []
-    nrm: list[float] = []
-    idx: list[int] = []
+    faces (crisp edges). Returns flat positions, normals and indices (mm).
+
+    The whole shape is meshed once (OpenCascade, in parallel; the same relative deflection and
+    angle as a per-face mesh), then each face's triangulation is read and its smooth vertex
+    normals are summed with numpy."""
+    import numpy as np
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.TopAbs import TopAbs_REVERSED
+    from OCP.TopLoc import TopLoc_Location
+
+    BRepMesh_IncrementalMesh(shape.wrapped, tol, True, ang, True)
+    pos: list[Any] = []
+    nrm: list[Any] = []
+    idx: list[Any] = []
+    base = 0
     for face in shape.Faces():
-        try:
-            verts, tris = face.tessellate(tol, ang)
-        except Exception:  # noqa: S112 - a face OpenCascade cannot mesh is skipped, counted below
-            continue
-        if not tris:
-            continue
-        base = len(pos) // 3
-        acc = [[0.0, 0.0, 0.0] for _ in verts]
-        pts = [(v.x, v.y, v.z) for v in verts]
-        for a, b, c in tris:
-            pa, pb, pc = pts[a], pts[b], pts[c]
-            ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
-            vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
-            n = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
-            for k in (a, b, c):
-                acc[k][0] += n[0]
-                acc[k][1] += n[1]
-                acc[k][2] += n[2]
-            idx += [base + a, base + b, base + c]
-        for p, nv in zip(pts, acc, strict=True):
-            ln = math.sqrt(nv[0] ** 2 + nv[1] ** 2 + nv[2] ** 2)
-            pos += [p[0], p[1], p[2]]
-            # a vertex used only by degenerate triangles has no normal; a zero normal would be
-            # normalised to NaN in the shader (and blooms the whole frame black), so use +Z
-            nrm += [nv[0] / ln, nv[1] / ln, nv[2] / ln] if ln > 1e-12 else [0.0, 0.0, 1.0]
-    return pos, nrm, idx
+        loc = TopLoc_Location()
+        poly = BRep_Tool.Triangulation_s(face.wrapped, loc)
+        if poly is None or not poly.NbTriangles():
+            continue  # a face OpenCascade cannot mesh is skipped
+        tr = loc.Transformation()
+        nv = poly.NbNodes()
+        pts = np.array([poly.Node(i).Transformed(tr).Coord() for i in range(1, nv + 1)])
+        tris = np.array([poly.Triangle(i).Get() for i in range(1, poly.NbTriangles() + 1)]) - 1
+        if face.wrapped.Orientation() == TopAbs_REVERSED:
+            tris = tris[:, [0, 2, 1]]
+        a, b, c = pts[tris[:, 0]], pts[tris[:, 1]], pts[tris[:, 2]]
+        n = np.cross(b - a, c - a)
+        acc = np.zeros_like(pts)
+        for k in range(3):
+            np.add.at(acc, tris[:, k], n)
+        ln = np.linalg.norm(acc, axis=1)
+        good = ln > 1e-12
+        acc[good] /= ln[good, None]
+        # a vertex used only by degenerate triangles has no normal; a zero normal would be
+        # normalised to NaN in the shader (and blooms the whole frame black), so use +Z
+        acc[~good] = (0.0, 0.0, 1.0)
+        pos.append(pts)
+        nrm.append(acc)
+        idx.append(tris + base)
+        base += nv
+    if not pos:
+        return [], [], []
+    return (
+        np.concatenate(pos).ravel().tolist(),
+        np.concatenate(nrm).ravel().tolist(),
+        np.concatenate(idx).ravel().astype(int).tolist(),
+    )
 
 
 def write_glb(path: str, nodes: list[dict[str, Any]], extras: dict[str, Any] | None = None) -> int:

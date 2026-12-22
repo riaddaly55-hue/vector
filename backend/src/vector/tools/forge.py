@@ -31,7 +31,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from vector.forge import body, materials, templates
 from vector.forge.runner import ArtifactStore, ForgeRunner, new_job_id
@@ -81,10 +81,10 @@ _DEFAULT_EXPORTS: tuple[Export, ...] = ("step", "stl")
 class ForgeService:
     """The forge runner and artifact store, or nothing when the ``forge`` extra is missing."""
 
-    def __init__(self, artifacts_root: Path, *, enabled: bool = True) -> None:
+    def __init__(self, artifacts_root: Path, *, enabled: bool = True, warm: bool = False) -> None:
         self.artifacts = ArtifactStore(artifacts_root)
         self.cad_available = enabled and importlib.util.find_spec("cadquery") is not None
-        self.runner = ForgeRunner(self.artifacts) if self.cad_available else None
+        self.runner = ForgeRunner(self.artifacts, warm=warm) if self.cad_available else None
         # long forge jobs (turntable renders) started by an approved tool call; in memory only:
         # a restart forgets a running job (its artifacts stay if it had finished)
         self.background: dict[str, dict[str, Any]] = {}
@@ -94,6 +94,14 @@ class ForgeService:
             and importlib.util.find_spec("gmsh") is not None
             and shutil.which("ccx") is not None
         )
+
+    async def aclose(self) -> None:
+        """Application shutdown: stop background jobs and the spare worker. (The jobs' worker
+        processes are killed with every other worker by WorkerExecutor.kill_all.)"""
+        for task in list(self._tasks):
+            task.cancel()
+        if self.runner is not None:
+            await self.runner.executor.aclose()
 
     def start_background(self, operation: str, args: dict[str, Any], profile: Any) -> str:
         if self.runner is None:
@@ -106,6 +114,8 @@ class ForgeService:
                 "busy", f"a background render is already running ({running[0]})", status=429
             )
         job = new_job_id()
+        for old in [j for j, v in self.background.items() if v["status"] != "running"][:-19]:
+            del self.background[old]  # keep the latest finished jobs only
         self.background[job] = {"status": "running", "operation": operation, "started": time.time()}
         runner = self.runner
 
@@ -195,6 +205,17 @@ class RenderArgs(Args):
     azimuth: float = Field(default=35.0, ge=-360, le=360)
     elevation: float = Field(default=16.0, ge=-10, le=85)
     dof: bool = True
+
+    @model_validator(mode="after")
+    def _turntable_budget(self) -> RenderArgs:
+        from vector.forge.ops.design import TURNTABLE_MAX_PIXELS, TURNTABLE_PIXEL_BUDGET
+
+        if self.mode == "turntable":
+            if self.width * self.height > TURNTABLE_MAX_PIXELS:
+                raise ValueError("a turntable is at most 1920 x 1080 pixels")
+            if self.width * self.height * round(self.seconds * self.fps) > TURNTABLE_PIXEL_BUDGET:
+                raise ValueError("turntable too large: lower the size, length or frame rate")
+        return self
 
 
 class PartArgs(Args):

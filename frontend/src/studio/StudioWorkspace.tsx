@@ -125,6 +125,11 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const measureRef = useRef(measure);
   measureRef.current = measure;
 
+  // a spare CAD worker starts now, so the first parameter edit skips the worker start-up
+  useEffect(() => {
+    void api.post("/forge/warm", {}).catch(() => undefined);
+  }, []);
+
   // ---- renderer lifecycle
   useEffect(() => {
     if (!host.current) return;
