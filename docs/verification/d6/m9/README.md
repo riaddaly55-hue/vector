@@ -1,61 +1,91 @@
 # M9 fiction-to-feasibility analyzer: evidence
 
-Commit 9e8cb97 (branch `claude/clever-fermi-cvtjzg`). The HUD run used try mode at da8eb85,
-which has the same analyzer except for the wording of the physics-excluded reason. Playwright
-with headless Chromium at 1600×900. The benchmarks are typed into the workspace: they are not
-product presets.
+These captures were made at commit 500cf53 on branch `claude/clever-fermi-cvtjzg`:
+- the HUD in try mode, driven by Playwright with headless Chromium at 1600×900 and software WebGL;
+- the run log is in `hud_run.log`.
 
-## Before and after
+The benchmarks are typed into the workspace; they are not product presets.
 
-- `before.jpg`: the HUD with no feasibility workspace.
-- `empty.jpg`: after "open feasibility".
-- `<benchmark>.jpg`: the workspace after each analysis.
-- `<benchmark>_render.jpg`: the watermarked concept render on its own.
+## Files
 
-## Benchmarks (HUD round trip, analysis through Guardian)
+| File | Shows |
+|---|---|
+| `empty.jpg` | The HUD after "open feasibility". |
+| `<benchmark>.jpg` | The workspace after each analysis. |
+| `<benchmark>_render.jpg` | The concept render on its own. |
+| `renders_grid.jpg` | All five renders side by side. |
+| `flight_edited.jpg` | The flight analysis re-run with a 1.5 m rotor entered as an input. |
+| `routing_check.txt` | 15 concepts: which model analysed each one and the verdict. |
 
-| Concept | Category | As described | Best known path | Requirements / references | Time |
+## Benchmarks (HUD round trip through Guardian)
+
+Times are from `hud_run.log`. They include the 2.5 s the scene is given to settle before the capture.
+
+| Concept | Model used | As described | Best known path | Requirements / refs | Time |
 |---|---|---|---|---|---|
-| Palm-sized fusion power source | compact power source | Requires a technological breakthrough | Established: lower power, longer runtime from batteries | 7 / 6 | 781 ms |
-| Personal flight pack | personal flight | Difficult but feasible | Established: small turbojets | 2 / 2 | 1077 ms |
-| Self-healing armour | protective self-healing material | Requires a technological breakthrough | Established: replaceable modular panels | 3 / 2 | 1094 ms |
-| Smart adhesive fibre | smart adhesive fibre (material and attachment only) | Requires a technological breakthrough | Established: mechanical anchors with a high-strength fibre | 3 / 3 | 983 ms |
-| Gesture-controlled holographic display | mid-air display | Inconsistent with established physical laws | Established: head-mounted AR display | 3 / 3 | 792 ms |
+| Palm-sized fusion power source | Compact power source | Requires a technological breakthrough | Established: lower power, longer runtime from batteries | 7 / 6 | 4.2 s |
+| Personal flight pack | Personal flight | Difficult but feasible | Difficult: small turbojets | 2 / 1 | 6.5 s |
+| Self-healing armour | Protective self-healing material | Requires a technological breakthrough | Established: replaceable modular panels | 3 / 2 | 4.1 s |
+| Smart adhesive fibre | Smart adhesive fibre (material and attachment only) | Established | Established: mechanical anchors | 3 / 4 | 6.0 s |
+| Gesture-controlled holographic display | Mid-air display | Inconsistent with established physical laws | Established: head-mounted AR or aerial real-image display | 3 / 4 | 5.1 s |
 
-Assumption edit (`flight_edited.jpg`): flight pack with a 1.5 m rotor (input) → Established.
+## Changes after the independent review
 
-## Reference vs result (tests/test_feasibility.py, hand-computed)
+The first review scored M9 3/5. These changes followed it:
 
-| Quantity | Reference (hand) | Analyzer | Error |
-|---|---|---|---|
-| D-T fuel for 1 MWh(e) at 30 % | 35.5 mg | 35.54 mg | < 0.1 % |
-| Ion density for 6.67 GW/m³ at 15 keV | 5.97×10²¹ m⁻³ | same formula | < 0.1 % |
-| Confining field at β = 0.05 | 38.0 T | 37.99 T | < 0.1 % |
-| Ideal hover power, 120 kg, two 0.3 m fans (Leishman) | 68.6 kW | 68.6 kW | < 0.1 % |
-| Battery mass, 10 min (FM 0.7, η 0.85, 250 Wh/kg × 0.7) | 109.8 kg | 109.8 kg | < 0.1 % |
-| Turbojet fuel, 10 min at 1.2 W, TSFC 0.13 | 30.6 kg | 30.6 kg | < 0.1 % |
-| Hologram pitch, 90° at 532 nm | 376.2 nm | 376.2 nm | < 0.1 % |
-| Silk fibre diameter, 800 N × 3 at 1.1 GPa | 1.667 mm | 1.667 mm | < 0.1 % |
+1. **Physics screen.** It runs before any model:
+   - covers perpetual motion and over-unity claims, reactionless thrust, antigravity, and faster-than-light travel;
+   - such a concept is classed "inconsistent", with the law it breaks, a citation, and the nearest real alternatives.
+2. **Confident routing only.**
+   - An unrelated concept is no longer forced into a benchmark model. Examples: "solar battery charger", "diesel generator", "carbon fibre bicycle frame", "fiber optic display cable" and "self-healing concrete" now report "no principle model".
+   - Such a concept still gets 13 filled steps, plus an optional energy budget from `power_w`, `duration_s` and `mass_kg`.
+   - The workspace shows "Analysed with <model>" next to the verdict.
+3. **Alternatives are grouped.** Battery against turbojet, and gecko against synthetic adhesion, are alternatives. The verdict takes the best member of each group and the worst result across requirements that must all hold.
+4. **Flight closes the mass loop.** The energy store is lifted too.
+   - Electric with two 0.3 m fans does not close, and the analysis says so.
+   - Turbojet fuel is 28.3 kg against a 15 kg energy budget (1.89×).
+   - Electric with 1.5 m rotors closes at 24.7 kg of battery.
+5. **References corrected.**
+   - Synthetic adhesion now comes from Bartlett et al. 2012 (3×10⁵ Pa on glass), so the fibre moves to "Established" on smooth surfaces.
+   - The ITER values are cited to the 2007 ITER Physics Basis.
+   - Aerial real-image displays (Yamamoto et al. 2014) are added as the established display alternative.
+6. **Cinematic renders.** Each category now gets a three.js PBR scene:
+   - image-based environment light, ACES tone mapping, soft shadows, fog, bloom on the glowing parts, and a slow camera move;
+   - parameters are driven by the analysis;
+   - the watermark "CONCEPT RENDER · NOT A VALIDATED ENGINEERING MODEL" sits over the canvas;
+   - the old 2D drawing is kept only as the fallback when WebGL is unavailable.
 
-Every analysis has 13 non-empty steps. Each value is labelled computed, reference data (always
-cited), assumed or input. JSON output contains no NaN or infinity. Out-of-range parameters are
-rejected with the allowed range.
+## Reference vs result (`backend/tests/test_feasibility.py`, hand-computed)
 
-## Audits
+| Quantity | Reference (hand) | Analyzer |
+|---|---|---|
+| D-T fuel for 1 MWh(e) at 30 % | 35.5 mg | 35.54 mg |
+| Ion density for 6.67 GW/m³ at 15 keV (Bosch-Hale ⟨σv⟩) | 5.97×10²¹ m⁻³ | same |
+| Confining field at β = 0.05 | 38.0 T | 37.99 T |
+| Turbojet fuel, m = k·m_dry / (1 − k), k = g·TSFC·t | 28.33 kg | 28.33 kg |
+| Battery closure coefficient c (0.3 m fans) | 0.0835: no fixed point | does not close |
+| Hologram pitch, 90° at 532 nm | 376.2 nm | 376.2 nm |
+| Silk fibre diameter, 800 N × 3 at 1.1 GPa | 1.667 mm | 1.667 mm |
+| Synthetic adhesion contact area / pad (0.0024 / 0.01 m²) | 0.80 | 0.80 |
 
-Security auditor: PASS WITH FIXES, low risk. Both fixes are applied in 2f9d693:
-- per-parameter physical bounds;
-- strict JSON, with ratio null plus a reason.
+The independent reviewer also re-derived the first three rows and the hover power by hand.
 
-The route is token-protected and goes through ToolService and Guardian (`feasibility.model`, R0).
-`core/safety.py` and `api/safety_gate.py` are unchanged.
+## Security audit (summary)
+
+The security auditor's verdict was **PASS WITH FIXES, low risk**. Both fixes were applied in 2f9d693:
+- **Per-parameter physical bounds.** Out-of-range values are rejected as `invalid_params` with the allowed range.
+- **Strict JSON output.** A ratio that cannot be computed is null and carries a reason instead.
+
+Confirmed clean:
+- the route needs the token;
+- the route checks `tools_enabled` and runs through ToolService and Guardian (`feasibility.model`, R0);
+- the package is pure (an import-linter contract checks this);
+- the frontend renders React text only, and DOI links come only from the static reference table;
+- `core/safety.py` and `api/safety_gate.py` are unchanged.
 
 ## Limits
 
-- First-order models: no plasma transport, CFD or FEA.
-- Assumed values are order-of-magnitude defaults and can be edited in the workspace: the 1 m
-  neutron shield, the room-temperature healing time, the synthetic adhesive stress and the
-  commercial modulator pitch.
-- The concept renders are procedural 2D illustrations (canvas). They are not photorealistic or
-  "cinematic" in a film sense; each one is watermarked.
-- The independent-reviewer score is pending.
+- The models are first-order. There is no plasma transport, CFD or FEA, and the armour model does not test protection against an impact standard.
+- Assumed values are labelled and can be edited.
+- The renders are real-time WebGL scenes, not offline path-traced films.
+- Chat through the Core planner has not been shown yet: the tool is registered and planner-visible, but no live chat run is recorded here.

@@ -19,6 +19,15 @@ Every number carries an evidence label: **computed** (from the model), **referen
 with a citation key), **assumed** (a stated default the user can change) or **input** (the user's
 value). Unknown parameters are listed as ignored, never silently used.
 
+## Which model answers
+
+1. **Physics screen**: perpetual motion, reactionless thrust, antigravity and faster-than-light
+   travel are classed *Inconsistent* before any model runs, with the law and real alternatives.
+2. **Principle model**: a concept is routed to one of the categories below only on strong keyword
+   evidence, or when the user picks the category. The output names the model and matched words.
+3. **Generic energy budget**: anything else is *Unknown*; VECTOR computes only what the given
+   power, duration and mass allow.
+
 ## The five classes
 
 Each requirement is a ratio need ÷ state of the art (bigger is harder): ≤ 1 **Established**,
@@ -42,13 +51,14 @@ The benchmark concepts named in the directive live only in tests and evidence
 
 ## Concept renders
 
-Each analysis draws a procedural illustration for its category from the analysis numbers
-(deterministic seed). Every render carries the watermark "CONCEPT RENDER · NOT A VALIDATED
-ENGINEERING MODEL" and the class; it is never presented as an engineering model.
+Each analysis with a principle model draws a 3D illustration for its category (three.js; a flat
+drawing where WebGL is missing). Every render carries the watermark "CONCEPT RENDER · NOT A
+VALIDATED ENGINEERING MODEL" and the class; it is never presented as an engineering model.
 
 ## Limits
 
 First-order models: no plasma transport code, no CFD, no FEA. Values labelled *assumed* are
 order-of-magnitude defaults (for example the 1 m neutron shield, the room-temperature healing
 time, the synthetic dry-adhesive stress, the commercial modulator pitch); change them in the
-workspace and re-run.
+workspace and re-run. The armour model checks impact
+energy, mass and healing, not ballistic protection.

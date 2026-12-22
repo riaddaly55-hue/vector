@@ -1,0 +1,15 @@
+Palm-sized fusion power source           | Compact power source               | Requires a technological breakthrough        | empty steps 0
+Personal flight pack                     | Personal flight                    | Difficult but feasible                       | empty steps 0
+Self-healing armour                      | Protective self-healing material   | Requires a technological breakthrough        | empty steps 0
+Smart adhesive fibre                     | Smart adhesive fibre               | Established                                  | empty steps 0
+Gesture-controlled holographic display   | Mid-air (holographic) display      | Inconsistent with established physical laws  | empty steps 0
+Perpetual motion generator               | physics screen                     | Inconsistent with established physical laws  | empty steps 0
+Reactionless EmDrive thruster            | physics screen                     | Inconsistent with established physical laws  | empty steps 0
+Antigravity levitation belt              | physics screen                     | Inconsistent with established physical laws  | empty steps 0
+Warp drive                               | physics screen                     | Inconsistent with established physical laws  | empty steps 0
+Solar battery charger                    | no principle model                 | Unknown                                      | empty steps 0
+Diesel generator                         | no principle model                 | Unknown                                      | empty steps 0
+Carbon fibre bicycle frame               | no principle model                 | Unknown                                      | empty steps 0
+Fiber optic display cable                | no principle model                 | Unknown                                      | empty steps 0
+Self-healing concrete                    | no principle model                 | Unknown                                      | empty steps 0
+A time machine                           | no principle model                 | Unknown                                      | empty steps 0
