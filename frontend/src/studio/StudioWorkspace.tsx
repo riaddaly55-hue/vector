@@ -234,7 +234,13 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     return { p, ang };
   }, []);
 
+  const inFlight = useRef<string | null>(null);
   const build = useCallback(async (p: Record<string, number>, label: string, record = true): Promise<boolean> => {
+    // one build per parameter set: the blur that follows Enter (the input is disabled while
+    // busy) used to start a second, identical build that then held the worker
+    const sig = JSON.stringify(p);
+    if (inFlight.current === sig) return false;
+    inFlight.current = sig;
     setStatus({ kind: "busy", text: t("studio.building") });
     const t0 = performance.now();
     try {
@@ -263,6 +269,8 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       setTimeline((tl) => [...tl, { at: new Date().toLocaleTimeString(), label, seconds: null, job: null, ok: false }].slice(-40));
       setStatus({ kind: "error", text: `${t("studio.failed")}: ${e instanceof Error ? e.message : String(e)}` });
       return false;
+    } finally {
+      inFlight.current = null;
     }
   }, [adopt, angles, design, show, t]);
 
