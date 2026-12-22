@@ -1,0 +1,71 @@
+# SUPERVISOR DIRECTIVE #5 — studio quality, strict (runs alongside Directive #4)
+
+The owner judged the current results "very primitive". The target is to match and exceed his
+reference videos with ORIGINAL, GENERIC designs: no copies of the videos, and no suit or helmet
+parts. WebXR and headsets are parked by owner decision. Agents: one on D4, one on D5, one on
+the Earth twin. Plan and status live here; evidence goes to `docs/verification/d5/`.
+
+## References (binding text, R1–R5)
+
+R1–R5 are the supervisor's written references. Session notes from frames of the uploaded clips
+are only an aid; the written text decides.
+
+| Ref | What it shows | Notes from the clips |
+|---|---|---|
+| R1 | Fusion 360 animatronic shell: curved filleted panels, even gaps, internal servos on brackets with linkages, a choreographed open/close sequence, motion-study playback | Grey metallic panels split by dark gap lines; blue servos visible inside once panels lift; the panels open outward in stages |
+| R2 | Quadruped CAD with every subpart → physics engine → control panel over a socket | Legs with servo bodies at the joints, a green controller board in the body case, then the same robot standing in a simulator with a side panel of buttons |
+| R3 | Blender hard-surface robot, dense detail, photoreal renders | Ribbed springs, piston rods, vents, layered plates; glossy saturated paint with gold trim and emissive strips; low-angle close-ups with depth of field |
+| R4 | Industrial 6-axis arm: housings, flanged motors, cables, suction bellows gripper, a dimension dialog (e.g. 40 mm), an FEA map with mesh, a photoreal render | Silver and black housings with yellow warning labels; a bellows suction cup; a red-to-blue stress map on an arm link |
+| R5 | Holographic gesture UI over a live camera | A glowing wireframe arm follows the hand in mid-air; a ring/target opens and rotates |
+
+## Items, minimums, status
+
+An item passes only with an independent-reviewer score of 4 or more (out of 5) against its
+reference AND every numeric minimum met. Final acceptance is the owner's, in try mode.
+
+| Item | Minimums (abridged; full text in the directive) | Owner | Status |
+|---|---|---|---|
+| D Rendering | real-time PBR, ≥10 material presets, HDRI, soft shadows, SSAO, bloom, tone mapping, DoF; ≥30 fps at 1080p for 500k triangles; Cycles 1080p still ≤10 min; 10 s turntable MP4 | D5 | in progress (Cycles probe: 64 s for a 1080p still on 4 CPUs) |
+| C Components library | ≥60 parametric parts with datasheet dimensions; drag in, mate, BOM/mass update | D5 | planned |
+| B1 6-axis desktop arm | 6 revolute joints, ≥40 parts, 6 library motors, ≥24 fasteners, filleted exterior, routed cables, gripper, base; zero interference over a sweep; STEP, BOM, mass | D5 | planned |
+| A Studio workspace | feature tree and timeline, parameters, click dimension → rebuild <5 s, selection, measure, section, exploded view, assembly tree with show/hide/transparency, undo/redo 20, named versions, chat and direct edits on one model | D5 | planned |
+| F FEA on detailed parts | B1 link with fillets and holes; 3-mesh convergence <5 %; colour map on the rendered part, mesh toggle, safety factor, max-stress marker | D5 (uses `forge.fea`) | planned |
+| E Motion and digital twin | keyframed and servo-driven motion studies, animated explode, MP4/GIF export; one click to MuJoCo; control panel with sliders, buttons and live plots; documented WebSocket API with measured latency | physics, twin API: D4 agent (capability 6); studio side: D5 | planned |
+| B2 Transforming panel enclosure | ≥20 curved panels, 1–2 mm uniform gaps and panel lines, ≥8 servos on brackets with linkages, open/close sequence, collision-free at every frame | D5 | planned |
+| B3 Hard-surface showcase machine | pistons, springs, vents, bolts, layered plates; ≥500k triangles at full LOD | D5 | planned |
+| G Holographic gestures | ≥6 gestures, ≥25 fps tracking, <100 ms gesture-to-render, false-trigger rate measured, hologram composited over the camera, camera only on owner start with an indicator, Guardian | D5 (extends `perception`) | planned |
+| H Beyond the videos | one chat request: B1 design, library parts, render, FEA, motion, physics with control panel, report; timed and recorded | D5 + D4 | planned |
+
+## Architecture decisions
+
+- **CAD engine:** CadQuery/OpenCascade in the sandboxed forge worker (as in D4). Detailed
+  generators (arm, enclosure, machine) are parametric feature lists. The worker exports
+  tessellated glTF/STL meshes with per-part materials, STEP, a BOM and mass properties. The
+  studio rebuilds by sending the changed parameter, never code.
+- **Real-time renderer:** three.js 0.170 (already a dependency) with physically based
+  materials:
+  - a PMREM environment from a generated studio HDRI (RoomEnvironment, plus an equirect HDR
+    produced by our own Blender worker; no paid or blocked assets);
+  - PCF soft shadows, an EffectComposer with SSAO, UnrealBloom for emissives, ACES tone
+    mapping and Bokeh depth of field;
+  - LOD and progressive loading for large meshes; fps measured in headless Chromium and
+    labelled as such.
+- **Offline renderer:** Blender 5.3 `bpy` from PyPI. It runs in its own Python 3.13
+  environment as a sandboxed subprocess of the forge worker, with a timeout, CPU limits and
+  no network. The scene is built only from our exported meshes and a fixed material catalogue.
+  Turntable frames go to MP4 through ffmpeg.
+- **Physics:** MuJoCo (already a dependency). The assembly is exported to MJCF with joints,
+  limits and actuators. The twin server steps the model in a worker process. The WebSocket
+  API under `/api/v1/twin/ws` is documented in `docs/twin-api.md` and Guardian-gated:
+  commands are R1 compute, no device I/O.
+- **Gestures:** MediaPipe Tasks Vision (already used by `perception`), in the browser only;
+  frames never leave the device. The camera starts only on an explicit click, with a visible
+  indicator. Guardian capability `perception.camera` covers it.
+
+## Agent ownership (avoids merge conflicts)
+
+| Agent | Files it owns | Shared files (merged by the main session) |
+|---|---|---|
+| D4 (capability 6 multibody, then 10 control) | `forge/multibody*`, `forge/twin*`, `api/twin.py`, `frontend/src/forge/Multibody*`, `frontend/src/twin/*` | tools/forge.py registration, capabilities.yaml, domains.ts, i18n |
+| D5 (main session) | `frontend/src/studio/*`, `frontend/src/render3d/*`, `forge/library/*`, `forge/designs/*`, `forge/blender*` | same |
+| Earth twin | `vector/earth/*`, `frontend/src/earth/*`, `docs/earth-twin.md` | — |

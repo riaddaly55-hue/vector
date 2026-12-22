@@ -12,7 +12,17 @@ the Model Router, every tool gated by Guardian. Tagline: THINK BEYOND THE KNOWN.
 - **Claude Code (you)** — the implementer. Follow the current directive; when it conflicts with
   older documents, the directive wins unless it would weaken safety or Guardian.
 
-## Current phase: SUPERVISOR DIRECTIVE #4 — engineering capability build
+## Current phase: SUPERVISOR DIRECTIVE #5 — studio quality (alongside #4)
+
+Owner: current results are "very primitive"; match and exceed his reference videos (R1-R5 in
+`docs/directive-5.md`) with ORIGINAL, GENERIC designs (no suit or helmet parts). Items A-H
+(studio workspace, high-detail models, 60+ part library, PBR + Blender rendering, motion and
+MuJoCo twin, FEA on detailed parts, holographic gestures, one-request end-to-end). An item
+passes only with an independent-reviewer score of 4/5 or more AND every numeric minimum met;
+evidence (screenshots, recordings) in `docs/verification/d5/`. WebXR/headsets are parked.
+Agents: one on D4, one on D5, one on the Earth twin.
+
+## Directive #4 — engineering capability build (continues)
 
 Owner order, overriding the earlier "no new engines" rule: VECTOR gets general engineering
 capabilities on the strongest open-source engines, integrated deeply. Capabilities 1–17: parametric
