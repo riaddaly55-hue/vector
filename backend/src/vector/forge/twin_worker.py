@@ -275,10 +275,10 @@ def serve(session_s: float) -> None:
             except FloatingPointError as exc:
                 _emit({"type": "error", "code": "diverged", "message": str(exc)})
         if acks:
-            # the state after the commands, at once (this is what the latency measures)
+            # the state after the commands, at once (this is what the latency measures); an extra
+            # frame: the periodic clock below keeps its own schedule
             _emit(state.telemetry(acks))
-            next_tick = time.monotonic() + 1.0 / state.rate_hz
-        elif state.running and time.monotonic() >= next_tick:
+        if state.running and time.monotonic() >= next_tick:
             _emit(state.telemetry([]))
             next_tick += 1.0 / state.rate_hz
             if next_tick < time.monotonic():

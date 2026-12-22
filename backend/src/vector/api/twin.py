@@ -169,6 +169,9 @@ async def twin_socket(ws: WebSocket) -> None:
     pump = asyncio.create_task(_pump(session, send))
     try:
         reason = await _receive(ws, c, session, send, pump)
+    except (WebSocketDisconnect, ConnectionError):
+        # the client went away while we were answering it: an ordinary close, not a server error
+        reason = "client closed"
     finally:
         # the worker must not outlive the connection, even when the handler is cancelled
         with anyio.CancelScope(shield=True):
