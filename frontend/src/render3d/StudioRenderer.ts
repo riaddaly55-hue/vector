@@ -219,7 +219,7 @@ export class StudioRenderer {
         const mesh = x as THREE.Mesh;
         if (!mesh.isMesh) return;
         const m = mesh.material as THREE.MeshPhysicalMaterial;
-        const glows = this.opts.look === "hologram" || (m.emissive && m.emissiveIntensity > 0 && m.emissive.getHex() !== 0);
+        const glows = mesh.userData.overlay || this.opts.look === "hologram" || (m.emissive && m.emissiveIntensity > 0 && m.emissive.getHex() !== 0);
         if (!glows) {
           this.saved.set(mesh, mesh.material);
           mesh.material = BLACK;
@@ -261,7 +261,7 @@ export class StudioRenderer {
     const infos: PartInfo[] = [];
     gltf.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
+      if (!mesh.isMesh || mesh.userData.overlay) return;
       const extras = (mesh.userData ?? {}) as Record<string, unknown>;
       const preset = String(extras.material ?? "aluminum_brushed");
       mesh.material = material(preset);
@@ -358,7 +358,7 @@ export class StudioRenderer {
     this.renderer.setClearColor(0x000000, o.look === "hologram" ? 0 : 1);
     this.root.traverse((x) => {
       const mesh = x as THREE.Mesh;
-      if (!mesh.isMesh) return;
+      if (!mesh.isMesh || mesh.userData.overlay) return;
       const preset = String((mesh.userData ?? {}).material ?? "");
       if (o.look === "studio") mesh.material = material(preset);
       else if (o.look === "clay") mesh.material = CLAY;
@@ -376,7 +376,7 @@ export class StudioRenderer {
     this.root.updateMatrixWorld(true);
     this.root.traverse((x) => {
       const mesh = x as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.visible) return;
+      if (!mesh.isMesh || !mesh.visible || mesh.userData.overlay) return;
       const g = new THREE.EdgesGeometry(mesh.geometry, 28);
       const l = new THREE.LineSegments(g, lineMat);
       l.matrixAutoUpdate = false;
@@ -448,7 +448,7 @@ export class StudioRenderer {
     if (!n) return;
     n.traverse((x) => {
       const mesh = x as THREE.Mesh;
-      if (!mesh.isMesh) return;
+      if (!mesh.isMesh || mesh.userData.overlay) return;
       const base = mesh.material as THREE.MeshPhysicalMaterial;
       if (opacity >= 1) {
         mesh.material = material(String(mesh.userData.material ?? ""));
@@ -490,7 +490,7 @@ export class StudioRenderer {
     const n = this.nodes.get(name);
     n?.traverse((x) => {
       const mesh = x as THREE.Mesh;
-      if (!mesh.isMesh) return;
+      if (!mesh.isMesh || mesh.userData.overlay) return;
       if (on) {
         const m = (mesh.material as THREE.MeshPhysicalMaterial).clone();
         m.emissive = new THREE.Color("#ff9a1f");
@@ -544,10 +544,12 @@ export class StudioRenderer {
       sub.setAttribute("position", g.attributes.position!);
       sub.setIndex(tris.flatMap((t) => [index[3 * t]!, index[3 * t + 1]!, index[3 * t + 2]!]));
       this.overlay = new THREE.Mesh(sub, PICK_FACE);
+      this.overlay.userData.overlay = true;
     } else if (edge) {
       const lg = new THREE.BufferGeometry().setFromPoints(edge.points.map((p) => new THREE.Vector3(...p)));
       const line = new THREE.Line(lg, PICK_EDGE);
       line.renderOrder = 10;
+      line.userData.overlay = true;
       this.overlay = line;
     }
     if (this.overlay) mesh.add(this.overlay);
@@ -584,7 +586,7 @@ export class StudioRenderer {
     let tris = 0;
     gltf.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
+      if (!mesh.isMesh || mesh.userData.overlay) return;
       mesh.material = material(String((mesh.userData ?? {}).material ?? "aluminum_brushed"));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
