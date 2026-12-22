@@ -27,6 +27,7 @@ result also gives the peak away from supports, which is what the safety factor u
 from __future__ import annotations
 
 import base64
+import gc
 import math
 from dataclasses import dataclass
 from typing import Any
@@ -69,34 +70,69 @@ def _cq() -> Any:
 
 def _arm_link(spec: FeaSpec) -> Model:
     """The B1 arm's upper link (fillets, bearing bores, lightening holes), J2 at the origin and J3
-    at z = L. Load case: the arm horizontal; the J2 bore is held; the J3 bore carries the distal
-    weight times a dynamic factor, plus the distal moment as an equivalent extra end force that
-    gives the same moment at J2 (so the root stress is right; the shear is conservative)."""
+    at z = L, loaded by the arm's own masses from the built design.
+
+    Load case (an upper bound, stated in the result): the arm stretched out horizontally, every
+    part of link2 to link6 (motors, housings, fasteners, cables, gripper) plus the payload at its
+    full distance from the J2 axis; the J2 moment of all that weight times the dynamic factor is
+    applied as an equivalent force at the J3 bore (same J2 moment: the root stress is right, the
+    shear is conservative). The J2 bore is held. The link's own body weight is in the moment."""
     from vector.forge.designs import arm6, bounded
     from vector.forge.fea_spec import ARM_LINK_GEOMETRY, ARM_LINK_PARAMS
+    from vector.forge.ops.design import part_masses
 
     cq = _cq()
     p = bounded(spec.params, ARM_LINK_PARAMS | {k: arm6.PARAMS[k] for k in ARM_LINK_GEOMETRY})
     L, W, F = p["upper_arm_length"], p["arm_width"], p["housing_fillet"]
     shape = arm6.upper_arm(cq, L, W, F, W / 2).val()
-    weight = p["distal_mass_kg"] * 9.81 * p["dynamic_factor"]
-    lever = 0.6 * (p["forearm_length"] + 120.0)  # J3 to the distal centre of mass, mm
-    force = weight * (1.0 + lever / L)
+    design = arm6.build({k: p[k] for k in ARM_LINK_GEOMETRY})
+    j2 = next(j for j in design.joints if j.name == "J2")
+    distal = {"link2", "link3", "link4", "link5", "link6"}
+    moment = 0.0  # g mm about J2 (stretched out: the distance from the J2 axis, Y)
+    mass = 0.0
+    reach = 0.0
+    for part, grams in part_masses(design):
+        if part.link not in distal:
+            continue
+        c = part.shape.Center()
+        r = math.hypot(c.x - j2.origin[0], c.z - j2.origin[2])
+        moment += grams * r
+        mass += grams
+        reach = max(reach, r)
+    del design  # only its masses are needed: free the B-reps before meshing
+    gc.collect()
+    payload = p["payload_kg"] * 1000.0
+    moment += payload * reach
+    g_moment = moment / 1000.0 * 9.81 * p["dynamic_factor"]  # N mm
+    force = g_moment / L
     r2, r3 = arm6.BORE_J2 + 2.0, arm6.BORE_J3 + 2.0
+    h = spec.mesh_size_mm or min(W, 40.0) * 0.26
+    # local refinement on the four web-to-hub junction fillets, where the peak away from the
+    # supports sits; the lightening holes are reported by the peak location if they govern
+    fine = h * 0.35
+    junctions = [e.Center() for e in arm6._link_profile(cq, 40, 34, L, W / 2, W).edges("|Y").vals()]
+    pad = arm6.JUNCTION_FILLET + 6.0
+    refine = [
+        (f"box:{c.x - pad},{-W},{c.z - pad},{c.x + pad},{W},{c.z + pad}", fine) for c in junctions
+    ]
     return Model(
         shape=shape,
         supports=[(f"box:{-r2},{-W},{-r2},{r2},{W},{r2}", "xyz")],
         loads=[ForceLoad(faces=f"box:{-r3},{-W},{L - r3},{r3},{W},{L + r3}", vector=(force, 0, 0))],
-        refine=[],
-        mesh_size=spec.mesh_size_mm or min(W, 40.0) * 0.26,
+        refine=refine,
+        mesh_size=h,
         reference={
             "template": "arm6_upper_arm",
             **p,
             "load_case": (
-                f"arm horizontal; J2 bore held; {force:.1f} N at the J3 bore = "
-                f"{p['distal_mass_kg']} kg x 9.81 x {p['dynamic_factor']} "
-                f"x (1 + {lever:.0f} mm / {L:.0f} mm)"
+                f"upper bound: arm stretched out horizontally; J2 bore held; link2-link6 parts "
+                f"({mass / 1000:.2f} kg from the built design, solid housings) plus "
+                f"{p['payload_kg']:g} kg payload at {reach:.0f} mm, each at its full distance from "
+                f"J2, x {p['dynamic_factor']:g} dynamic factor: J2 moment {g_moment / 1000:.1f} N m"
+                f" applied as {force:.1f} N at the J3 bore"
             ),
+            "distal_mass_kg": round(mass / 1000, 3),
+            "j2_moment_nm": round(g_moment / 1000, 2),
             "end_force_n": force,
         },
         name="arm6_upper_arm",
@@ -646,8 +682,10 @@ def _solve(
         sup_xyz = mesh.xyz[index[sup_nodes]]
         near = np.zeros(len(mesh.ids), dtype=bool)
         radius = 1.5 * mesh.size
-        for j in range(0, len(sup_xyz), 2000):
-            chunk = sup_xyz[j : j + 2000]
+        # chunked so the temporary nodes x chunk x 3 array stays near 120 MB on any mesh
+        step = max(1, int(5_000_000 // max(1, len(mesh.xyz))))
+        for j in range(0, len(sup_xyz), step):
+            chunk = sup_xyz[j : j + step]
             d = np.linalg.norm(mesh.xyz[:, None, :] - chunk[None, :, :], axis=2).min(axis=1)
             near |= d < radius
         away = np.where(~near)[0]
@@ -888,6 +926,11 @@ def op_solve(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             "max_von_mises_away_at_mm": res["max_von_mises_away_at_mm"],
             "support_exclusion_radius_mm": res["support_exclusion_radius_mm"],
             "safety_factor_yield": (ys / peak) if ys and peak > 0 else None,
+            # including the stress concentration where the model is held (a modelling artefact
+            # of a rigid hold, shown so the excluded region is not hidden)
+            "safety_factor_yield_incl_support": (
+                ys / res["max_von_mises_mpa"] if ys and res["max_von_mises_mpa"] > 0 else None
+            ),
             "applied_force_n": applied,
             "support_reaction_n": res["total_reaction_n"],
             "load_on_held_directions_n": res["load_on_held_directions_n"],
@@ -998,6 +1041,12 @@ def op_solve(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         **summary,
         "convergence": convergence,
         "load_case": (model.reference or {}).get("load_case"),
+        "load_basis": {
+            k: v
+            for k, v in (model.reference or {}).items()
+            if k in ("distal_mass_kg", "j2_moment_nm", "end_force_n")
+        }
+        or None,
         "reference": reference,
         "checks": checks,
         "verified": all(c["status"] == "passed" for c in checks),

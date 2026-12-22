@@ -45,7 +45,7 @@ CAPABILITY = "forge.compute"
 _VERSIONS = {
     "forge.cad_part": "0.2.0",
     "forge.cad_assembly": "0.2.0",
-    "forge.fea": "0.4.0",
+    "forge.fea": "0.5.0",
     "forge.body": "0.2.0",
 }
 RENDER_CAPABILITY = "forge.render"

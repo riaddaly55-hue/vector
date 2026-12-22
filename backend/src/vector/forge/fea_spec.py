@@ -104,7 +104,13 @@ class PlateHoleParams(_M):
 # the arm link load case (D5 item F): arm horizontal, J2 holds the link, J3 carries the distal arm
 ARM_LINK_GEOMETRY = ("upper_arm_length", "arm_width", "housing_fillet", "forearm_length")
 ARM_LINK_PARAMS: dict[str, tuple[float, float, float, str, str]] = {
-    "distal_mass_kg": (1.7, 0.2, 10.0, "kg", "Forearm + wrist + gripper + payload"),
+    "payload_kg": (
+        0.5,
+        0.0,
+        3.0,
+        "kg",
+        "Payload at the tool flange (the arm's own masses come from the built design)",
+    ),
     "dynamic_factor": (2.0, 1.0, 5.0, "", "Acceleration / impact factor on the weight"),
 }
 

@@ -73,6 +73,33 @@ def _module(name: str) -> Any:
     raise OperationError("invalid_design", f"no design {name!r}")
 
 
+def part_masses(design: Any) -> list[tuple[Any, float]]:
+    """Each part with its mass in grams: custom solids from volume x density; a library
+    instance's datasheet (or computed) mass shared over its solids by volume."""
+    from vector.forge.library import CATALOGUE
+
+    groups: dict[str, list[Any]] = defaultdict(list)
+    for p in design.parts:
+        if p.library:
+            groups[p.name.split("/")[0]].append(p)
+    out: list[tuple[Any, float]] = []
+    for p in design.parts:
+        if not p.library:
+            out.append((p, p.shape.Volume() / 1000 * (p.density or 1.0)))
+            continue
+        inst = groups[p.name.split("/")[0]]
+        vols = [max(q.shape.Volume(), 0.0) for q in inst]
+        comp = CATALOGUE[p.library]
+        if comp.mass_g is not None:
+            total = comp.mass_g
+        else:
+            steel = p.library.startswith(("screw", "nut", "washer"))
+            total = sum(vols) / 1000 * (7.85 if steel else 1.2)
+        share = max(p.shape.Volume(), 0.0) / sum(vols) if sum(vols) > 0 else 1.0 / len(inst)
+        out.append((p, total * share))
+    return out
+
+
 def _bom_and_mass(design: Any) -> dict[str, Any]:
     from vector.forge.library import CATALOGUE
 

@@ -214,13 +214,17 @@ def _link_profile(cq: Any, r0: float, r1: float, length: float, y0: float, width
 
 
 BORE_J2, BORE_J3 = 11.0, 9.0  # bearing-seat bores in the upper arm hubs (radius, mm)
+JUNCTION_FILLET = 8.0  # web-to-hub fillet of the upper arm (mm)
 
 
 def upper_arm(cq: Any, length: float, width: float, fillet: float, y0: float = 0.0) -> Any:
     """The upper arm link with J2 at the origin and J3 at z = length: a two-hub profile with
-    filleted outline edges, bearing-seat bores through both hubs and two lightening holes in the
-    web, their edges broken with 1 mm fillets."""
-    arm = _fillet(_link_profile(cq, 40, 34, length, y0, width), "#Y", fillet)
+    filleted web-to-hub junctions and outline edges, bearing-seat bores through both hubs and
+    two lightening holes in the web, their edges broken with 1 mm fillets."""
+    # the concave web-to-hub junctions get a real fillet (a sharp re-entrant corner is a stress
+    # raiser the FEA shows growing with every mesh refinement), then the outline edges
+    profile = _fillet(_link_profile(cq, 40, 34, length, y0, width), "|Y", JUNCTION_FILLET)
+    arm = _fillet(profile, "#Y", fillet)
     holes = (
         cq.Workplane("XZ", origin=(0, y0 + 1, 0))
         .pushPoints([(0, 0)])

@@ -275,6 +275,13 @@ def test_arm_link_with_fillets_and_holes_converges_on_three_meshes(runner: Forge
     assert len(conv["nodes"]) == 3 and conv["nodes"][0] < conv["nodes"][1] < conv["nodes"][2]
     assert all(r["change_pct"] < 5.0 for r in conv["rows"])
     assert res["material"]["id"] == "al6061-t6"
+    # the load comes from the built design's own masses (an upper bound, stated)
+    assert "from the built design" in res["load_case"] and "upper bound" in res["load_case"]
+    assert 2.0 < res["load_basis"]["distal_mass_kg"] < 8.0
+    # the peak away from the supports is on a web-to-hub junction fillet, not a sharp corner
+    x, _, z = res["max_von_mises_away_at_mm"]
+    assert 15.0 < z < 40.0 and 25.0 < abs(x) < 40.0
+    assert res["safety_factor_yield_incl_support"] <= res["safety_factor_yield"]
     # independent order-of-magnitude check: an Euler-Bernoulli cantilever of the web section
     # (63.6 mm deep, 40 mm thick, less the 26 mm lightening hole) under the same end force. The
     # solid is stiffer at the hubs but adds shear and bore compliance, so it must land in 1-2.5x.
