@@ -14,7 +14,7 @@ export interface Events { fail: { motor: number; at: number } | null; gustAt: nu
 const RATES = [0.25, 0.5, 1, 2, 4];
 const col = (a: number[][] | undefined, i: number) => (a ?? []).map((r) => r[i] ?? 0);
 const f1 = (v: number, d = 1) => v.toFixed(d);
-const PHASES = ["climb", "transition", "cruise", "braking", "descent", "landed"];
+const PHASES = ["climb", "transition", "cruise", "braking", "landing"];
 
 /** What the run proved, never more: "in control" needs the simulator's positive evidence. */
 export function outcome(s: SimData["summary"]): { key: MessageKey; at: number | null; bad: boolean } {

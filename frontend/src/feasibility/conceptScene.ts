@@ -16,7 +16,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { bladeGeometry, fadingTube } from "../lib/rotorGeometry";
+import { bladeGeometry, fadingTube } from "../render3d/rotorGeometry";
 import { rng, seedOf, type RenderSpec } from "./conceptRender";
 
 const GOLD = 0xdca43c;

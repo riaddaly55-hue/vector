@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { bladeGeometry, fadingTube } from "../lib/rotorGeometry";
+import { bladeGeometry, fadingTube } from "../render3d/rotorGeometry";
 import { between, rotorCentre, shownAngles, toThree, turning, type FlightLog, type FlightVehicle } from "./playback";
 
 const GOLD = 0xdca43c, ORANGE = 0xef792f, EMBER = 0xaf5500, LIGHT = 0xffd27a, BLACK = 0x060504;
