@@ -76,7 +76,7 @@ export function HindcastChart({ d }: { d: HindcastData }) {
       <text x={2} y={H - 2}>
         {x0} – {x1}
       </text>
-      <text x={Math.min(split + 3, W - 70)} y={10}>
+      <text x={W - 3} y={H - 2} textAnchor="end">
         {t("earth.hc_test")}
       </text>
     </svg>

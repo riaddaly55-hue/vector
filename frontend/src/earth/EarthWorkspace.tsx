@@ -410,6 +410,8 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
       setRegional(r);
       setSource("scedc");
       setScrub(null);
+      const m = r.data.aftershocks?.mainshock;
+      globe.current?.focus(m?.latitude ?? 34.5, m?.longitude ?? -118.0);
     });
 
   const layerInfo = (id: string) => info?.layers.find((l) => l.id === id);

@@ -3,10 +3,16 @@
 Status: **E1, E2 (first layers), E3, E4 (first hindcast) and E5 (tool path) built and verified,
 with the limits listed below. Round 2 (2026-12-21): the open review items closed and a seismic
 relation (Gutenberg–Richter b-value) added; the b-value is verified on synthetic FIXTURE
-catalogues only, because the USGS host is still refused by this network.** It runs alongside Directive #4 and never blocks the main work.
+catalogues only, because the USGS host is still refused by this network. Round 3 (2026-12-22):
+live-verified global temperature (HadCRUT5, GISTEMP), a two-layer energy-balance hindcast forced
+by the IGCC 2024 historical forcing, ERA5 monthly anomaly maps on the globe with a month
+scrubber, and the SCEDC Southern California catalogue with b-value stability and an Omori–Utsu
+aftershock fit (Ridgecrest 2019).** It runs alongside the current directive and never blocks the
+main work.
 Code: `backend/src/vector/earth/` (a pure package with no network of its own),
 `backend/src/vector/tools/earth.py`, `backend/src/vector/api/earth.py` and `frontend/src/earth/`.
-Tests: `backend/tests/test_earth.py` and `frontend/src/test/earth.test.tsx`.
+Tests: `backend/tests/test_earth.py`, `backend/tests/test_earth_round3.py` and
+`frontend/src/test/earth.test.tsx`.
 
 ## Layers
 
@@ -23,19 +29,26 @@ the fresh cache or a stale cache after a failed refresh. The HUD shows the same 
 | `earthquakes` (`earth.earthquakes`) | USGS real-time GeoJSON feeds (`earthquake.usgs.gov`) | rolling hour/day/week/month | individual events as reported, plus the b-value of the feed window (model) | observation (events); model (b-value) | **no: the proxy refuses this host here** |
 | `seismic_b` (`earth.gutenberg_richter`) | computed here | the catalogue you give | one b-value above the completeness magnitude | model; a synthetic input is labelled FIXTURE | n/a (no network) |
 | `weather_archive` (`earth.weather_archive`) | Open-Meteo archive API, ERA5 (`archive-api.open-meteo.com`) | 1940 to about 5 days ago | ≈0.25° (ERA5), daily | reanalysis (model output, not a measurement) | **no: the proxy refuses this host here** |
+| `global_temperature` (`earth.global_temperature`) | HadCRUT5 and GISTEMP v4 via the `datasets/global-temp` data package (`raw.githubusercontent.com`) | HadCRUT5 1850–, GISTEMP 1880–, to the latest month | global mean, monthly; annual only for complete years | observation | yes |
+| `climate_hindcast` (`earth.climate_hindcast`) | computed here from IGCC 2024 effective radiative forcing (`ClimateIndicator/forcing-timeseries`, `raw.githubusercontent.com`) and HadCRUT5/GISTEMP | forcing 1750–2024; fit and test years you choose | global mean, annual | model checked against observation | yes |
+| `era5_monthly` (`earth.reanalysis_anomaly`) | ERA5, WeatherBench 2 Zarr copy (`storage.googleapis.com/weatherbench2`) | 1959-01 to 2022-12; climatology 1990–2019 | 64 × 32 cells (5.625°), monthly means of 6-hourly fields | reanalysis | yes |
+| `regional_catalogue` (`earth.regional_catalogue`) | SCEDC yearly catalogues on AWS (`scedc-pds.s3.amazonaws.com`) | 1932 to the present | local events (eq, local) in 32–37° N, 122–114° W; b-value, Mc and Omori–Utsu are model results | observation (events); model (fits) | yes |
 
-The Earth tools reach only these four hosts (`EARTH_HOSTS`), over HTTPS on port 443, through the
+The Earth tools reach only these seven hosts (`EARTH_HOSTS`), over HTTPS on port 443, through the
 platform's SSRF-hardened web client. The USGS and Open-Meteo parsers are tested on fixtures in the
 providers' documented formats. They have not been checked against a live answer, because this
 development network refuses both hosts (`connect_rejected`, HTTP 403 from the agent proxy). The
 same refusal blocks `www.ncei.noaa.gov`, `gml.noaa.gov`, `data.giss.nasa.gov` and
-`*.openstreetmap.org`, so there are no global temperature or CO₂ series yet.
+`*.openstreetmap.org`. Round 3 found the global series, the forcing, ERA5 and a regional
+earthquake catalogue on hosts this network allows (see the probe below).
 
 ## Guardian
 
 - `earth.layers`, `earth.energy_balance` and `earth.gutenberg_richter` use `earth.model` (R0, pure
   computation, no network). An agent can run them without an approval.
-- The six data tools use `net.fetch` (R2) scoped to the layer's host. They are read-only and
+- The ten data tools use `net.fetch` (R2) scoped to the layer's host (`earth.reanalysis_anomaly`
+  also asks for `raw.githubusercontent.com`, for its HadCRUT5 cross-check, unless
+  `compare_hadcrut5` is false). They are read-only and
   audited, with tool status `partial`. The owner (L3) runs them directly. An agent (L1) waits for
   the owner's approval, and the HUD tells you when an approval is pending.
 - Cache: `<data_dir>/earth/cache`, entries checked with SHA-256 (a damaged entry is treated as
@@ -47,7 +60,13 @@ same refusal blocks `www.ncei.noaa.gov`, `gml.noaa.gov`, `data.giss.nasa.gov` an
   in the request URL, and they are written to the local cache index and the Guardian audit log.
   Nothing else about you is sent. Use the cached copy or a nearby point if that matters to you.
 - Host scope: the terrain host is the shared `s3.amazonaws.com` (path-style buckets); only
-  URLs the code builds from validated integer z/x/y are fetched there.
+  URLs the code builds from validated integer z/x/y are fetched there. `raw.githubusercontent.com`
+  and `storage.googleapis.com` are shared too: only fixed paths are fetched there (two CSV files,
+  and the WeatherBench 2 Zarr store's metadata and chunk keys built from validated integers).
+  Redirects are validated hop by hop against the same host list.
+- Decoding: the Zarr chunks are decoded by a pure-Python Blosc 1 / LZ4 decoder with explicit
+  bounds (declared sizes checked, at most 64 MiB out, bit shuffle and other codecs refused), and
+  the array layout and time coordinate are checked against the store's metadata on every call.
 
 ## Verification evidence (2026-12-21)
 
@@ -196,19 +215,128 @@ The earthquake layer shows the refusal for `earthquake.usgs.gov` as an error, wi
 The Berlin-Dahlem hindcast loads live from GHCN (0.3489 °C/decade, 23/24). Switching to Tokyo
 clears it.
 
+## Round 3 evidence (2026-12-22)
+
+### Reachable-source probe (one small request each, from this network)
+
+| Source | Host | Answer | Used |
+| --- | --- | --- | --- |
+| ERA5 on AWS (`era5-pds`) | `era5-pds.s3.amazonaws.com` | HTTP 403 AccessDenied **from S3** (the bucket refuses anonymous listing; not the proxy) | no |
+| NOAA GHCN-Daily | `noaa-ghcn-pds.s3.amazonaws.com` | 200 | yes (since round 1) |
+| NOAA GFS | `noaa-gfs-bdp-pds.s3.amazonaws.com` | 200 (listing) | no (forecast GRIB2; not needed yet) |
+| SCEDC catalogue | `scedc-pds.s3.amazonaws.com` | 200, yearly files 1932–2026 | **yes** |
+| NCEDC catalogue | `ncedc-pds.s3.amazonaws.com` | 200, yearly `.ehpcsv` 1966– | no (next) |
+| WeatherBench 2 ERA5 Zarr | `storage.googleapis.com` | 200 / 206 | **yes** |
+| ARCO-ERA5 (0.25°) | `storage.googleapis.com` | 206 | no (one 0.25° field per chunk; 64 × 32 is enough for the globe) |
+| HadCRUT5 + GISTEMP (`datasets/global-temp`) | `raw.githubusercontent.com` | 200 | **yes** |
+| IGCC 2024 forcing (`ClimateIndicator/forcing-timeseries`) | `raw.githubusercontent.com` | 200 (`ERF_best_aggregates_1750-2024.csv`; 2025 files 404) | **yes** |
+| AR6 forcing (`chrisroadmap/ar6`) | `raw.githubusercontent.com` | 200 (1750–2019) | no (superseded by IGCC 2024) |
+| GISTEMP gridded netCDF | `huggingface.co` | 200 (API listing) | no (HDF5; no stdlib reader) |
+| USGS real-time feeds | `earthquake.usgs.gov` | proxy 403 `connect_rejected` | still blocked |
+
+The forcing source is real data (IGCC 2024 best estimate), not an approximation. The
+`datasets/global-temp` package is a third-party mirror (its `datapackage.json` says `GCAG` is its
+legacy code for HadCRUT5, against 1961–1990, and `GISTEMP` is against 1951–1980), so the tool checks
+it against the providers' published 2024 numbers and the two analyses against each other.
+
+### Live results (product client through the agent proxy; `EARTH_LIVE=1 EARTH_LIVE_CA=<proxy CA> pytest -k live`: 7 passed, 1 skipped: USGS refused)
+
+- **Global temperature** (`earth.global_temperature`, 1 request): HadCRUT5 2024 against
+  1850–1900 = **1.5264 °C** (Met Office: 1.53, passed ±0.03). GISTEMP 2024 against 1951–1980 =
+  **1.2818 °C** (NASA: 1.28, passed). HadCRUT5 against GISTEMP, 1880–2025, both against 1951–1980:
+  RMS difference **0.0475 K**, correlation **0.9936** (passed: < 0.10 K, > 0.98). Latest month
+  2026-07; 2026 is listed as incomplete (7 months) and is not averaged.
+- **Forced two-layer hindcast** (`earth.climate_hindcast`, 2 requests). Model: Held et al.
+  (2010), Geoffroy et al. (2013) CMIP5-mean C = 7.3, C_d = 106 W yr m⁻² K⁻¹, γ = 0.73 W m⁻² K⁻¹;
+  only λ fitted. Forcing: IGCC 2024 total ERF 1750–2024 (anthropogenic 2024 = 2.974 W/m², the
+  published 2.97). Closed-form step response against RK4 at 5, 50 and 100 years: error < 1e-5 K.
+
+  | fit years | λ (W m⁻² K⁻¹) | implied ECS | test years (unseen) | RMSE | bias | RMSE climatology / linear trend | skill vs climatology / trend |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | **1850–1990 (default)** | **1.2402** | **3.17 K** | **1991–2024** | **0.193 °C** | **+0.124 °C** | 0.850 / 0.531 °C | 0.949 / 0.868 |
+  | 1850–1970 | 1.3538 | 2.90 K | 1971–2024 | 0.135 °C | +0.031 °C | 0.747 / 0.498 °C | 0.967 / 0.927 |
+  | 1850–2000 | 1.2014 | 3.27 K | 2001–2024 | 0.236 °C | +0.217 °C | 0.912 / 0.537 °C | 0.933 / 0.807 |
+
+  The uncalibrated CMIP5-mean λ = 1.13 gives RMSE 0.247 °C, bias +0.185 °C on 1991–2024. The
+  model runs warm in recent decades (bias +0.12 to +0.22 °C): with efficacy 1 for every agent and
+  fixed ocean parameters it does not capture everything; this is reported, not tuned away. The
+  implied ECS (3.2 K) is inside the AR6 very likely range 2–5 K; that line is informational.
+  FIXTURE check: "observations" made by the model itself with λ = 1.3 are fitted back to
+  λ = 1.3 ± 0.002 with RMSE < 0.001 °C.
+- **ERA5 monthly anomaly maps** (`earth.reanalysis_anomaly`, 2016, 22 requests cold, 4.0 s;
+  0.8 s from the cache). The 7.0 MB climatology chunk (12 MB raw) decodes in 0.13 s. The time
+  coordinate reads exactly 6 h × index at the start, middle and end of every month used; the
+  latitude coordinate matches the 5.625° grid to 1e-6. Area-weighted global means 286.14–289.73 K
+  (passed: 285–290.5 K). Global-mean anomaly against 1990–2019, ERA5 / HadCRUT5 (same baseline):
+
+  | 2016 | Jan | Feb | Mar | Apr | May | Jun | Jul | Aug | Sep | Oct | Nov | Dec |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | ERA5 (K) | 0.533 | 0.679 | 0.604 | 0.531 | 0.420 | 0.312 | 0.396 | 0.477 | 0.424 | 0.396 | 0.422 | 0.326 |
+  | HadCRUT5 (K) | 0.566 | 0.666 | 0.612 | 0.479 | 0.388 | 0.276 | 0.262 | 0.417 | 0.346 | 0.279 | 0.298 | 0.278 |
+
+  Largest difference 0.134 K (July), passed (< 0.15 K, chosen before the run after Simmons et al.
+  2017). 2022: January 0.261 / 0.269 K, July 0.415 / 0.278 K (0.137 K).
+- **SCEDC 2019 and the Ridgecrest aftershocks** (`earth.regional_catalogue`, 1 request, 5.5 MB):
+  65 856 local earthquakes (skipped and counted: 691 quarry blasts, 60 regional events);
+  magnitude types ML 65 354, `lr` 249, Mw 173, `h` 80 (a warning says they are not converted).
+  b-value stability gives Mc 3.4 and b = **1.163 ± 0.047** (671 events); below 3.4 the b-value
+  rises steadily with Mc (0.63 at M0.8, 0.80 at M1.8, 0.91 at M3.0), so no lower Mc is stable in
+  this year, which is dominated by one sequence with early incompleteness and mixed magnitude
+  types. Mainshock: M7.1 Mw, 2019-07-06 03:19:53 UTC, 35.770° N 117.599° W. 44 488 events within
+  50 km afterwards; their own Mc (stability) 3.4, b = 1.189 ± 0.050. Omori–Utsu (M ≥ 3.4,
+  0.1–178.9 days): **p = 1.118 ± 0.050**, c = 0.0007 ± 0.038 days (not constrained), K = 37.6,
+  245 events; KS distance 0.052 against the 5 % critical 0.087. Sensitivity: M ≥ 2.5 from 0.05 d,
+  p = 1.137 ± 0.016 (2134 events); M ≥ 3.0 from 0.1 d, p = 1.152 ± 0.033; a later start (0.5 d)
+  gives p = 1.17–1.27 with c ≈ 0.2–0.5 d. The p-value check (0.9–1.5, Utsu et al. 1995) is a
+  plausibility range, not a published value for this sequence.
+  SCEDC 2023 (no large sequence): 12 986 events, Mc 1.5 by stability, b = **0.916 ± 0.016**
+  (3090 events), close to the b ≈ 1.0 of Hutton, Woessner & Hauksson (2010).
+- **Estimators on FIXTURE data.** b-value stability on a catalogue complete above M3.0 (b = 1)
+  with a thinned tail below: Mc = 3.0, b = 1.010 ± 0.014 (maximum curvature + 0.2 gives 3.2).
+  Omori–Utsu on synthetic sequences (n = 3000, 0–100 days): p = 1.1 → 1.084 ± 0.013;
+  p = 0.9 → 0.869 ± 0.021; p = 1.3 → 1.289 ± 0.012; p = 1.0 recovered too; all within 3σ, KS
+  below its critical value.
+
+### End to end in the HUD (2026-12-22)
+
+A gateway with the built HUD (`scripts/e2e/chat_stack.py --mode none`, proxy from the
+environment) was driven in headless Chrome (SwiftShader WebGL), 12/12 checks passed. `open earth`
+opens the workspace; terrain loads live. "Observed global temperature (HadCRUT5)" shows the series
+and 4/4 passed checks; "Hindcast: fit 1850–1990, test 1991–2024" shows λ = 1.2402 with the chart
+(unseen years shaded). ERA5 2016 loads (4.7 s cold, 1.1 s cached), the month scrubber moves the
+coloured globe to 2016-07 (+0.396 K) and a surface pick reads the local anomaly. SCEDC 2019 with
+aftershocks loads in 2.2 s, the globe turns to Southern California, the time scrubber plays the
+2000 largest events and the Omori panel shows p = 1.1177 ± 0.0496 with the rate chart.
+Screenshots: `docs/verification/earth-round3/earth-r3-hindcast.png`,
+`earth-r3-era5-july-2016.png`, `earth-r3-scedc-omori.png`.
+
+### Gates (round 3)
+
+Backend: ruff and ruff format clean; lint-imports 28 kept; mypy clean for every file except five
+`import-not-found` errors for numpy/cadquery in `forge/ops` (those extras are not installed in
+this worktree's environment; no Earth file is involved). test_earth + test_earth_round3:
+45 passed, 9 skipped (the live tests and one numpy check); with the live flag 7 passed and the
+USGS one skipped. test_earth, test_earth_round3, test_tools, test_toolplan, test_result_shapes:
+136 passed, 19 skipped. Registry 134 tools (13 Earth), API list 144. Frontend: typecheck clean,
+vitest 298 passed (20 files; earth.test.tsx 21), build passed. Secret scan: 0 findings.
+Full backend suite (once, at the end): 1694 passed, 180 skipped, 2 failed. One failure was mine:
+the tool-digest snapshot lacked the four new tools and `earth.gutenberg_richter@0.2.0`; it was
+refreshed with `UPDATE_TOOL_DIGESTS=1` (additions only, no definition changed in place) and now
+passes. The other, `test_forge.py::test_frontend_fixtures_match_the_engine`, needs numpy, which is
+not installed in this worktree's environment (forge code, not touched here).
+
 ## Next
 
-1. Check the USGS and Open-Meteo layers live from a network that allows them. That includes the
-   live b-value against the global b ≈ 1 (`EARTH_LIVE=1 pytest -k live_usgs`) and the
-   matched-day anomaly. Then add the Open-Meteo forecast and air-quality layers.
-2. A global-mean observed series to hindcast the energy-balance model with historical forcing.
-   It needs a host that serves GISTEMP, NOAAGlobalTemp or HadCRUT, which are refused here. See
-   round 2 for why no GHCN-Daily composite is shown.
-3. Time-varying globe layers, such as ERA5 temperature anomaly fields, on the same scrubber.
-4. Seismic follow-ups: Mc by goodness of fit or b-value stability (Wiemer & Wyss 2000;
-   Cao & Gao 2002) next to maximum curvature; b-value maps per region; Omori–Utsu aftershock
-   decay. Hydrology relations are still open.
+1. USGS and Open-Meteo layers live (still refused here): the live b-value against the global
+   b ≈ 1 and the matched-day anomaly. Meanwhile the NCEDC catalogue (`ncedc-pds`, reachable) can
+   give Northern California the same b-value and Omori analysis.
+2. Climate: a forcing-efficacy option (volcanic, aerosol) and a deep-ocean heat-uptake check for
+   the two-layer model (its recent warm bias, +0.12 °C on 1991–2024, is open); GISTEMP-based
+   hindcast numbers recorded; the 2025 forcing when IGCC publishes it.
+3. ERA5: more variables from the same store (sea-level pressure, precipitation, sea-surface
+   temperature) and a "same month across years" scrubber; a finer grid (1.5°) if the globe needs it.
+4. Seismic: b-value maps per region, Mc by goodness of fit next to stability, ETAS-free
+   declustering before the b-value of a sequence year; hydrology relations still open.
 5. Still open (low): tool timeouts do not cancel a fetch already running in its thread; all
-   backend provenance and method text stays English in Arabic mode.
-   Closed in round 2: per-month completeness, matched-day anomaly, tile memo, the three HUD
-   strings, stale station results, "mean None °C", and a feed's `max_magnitude` now covers every event, not only the 2000 returned.
+   backend provenance and method text stays English in Arabic mode; the review nits from round 2
+   (live b outside 0.8–1.2 shown as informational; warn when Mc sits at the feed floor).

@@ -188,10 +188,10 @@ export function sampleField(f: Field, lat: number, lon: number): number {
 export const ANOMALY_RAMP: [number, RGB][] = [
   [-6, hex(0xe8dfd2)],
   [-3, hex(0xa89c8c)],
-  [-1, hex(0x5c5248)],
-  [0, hex(0x241f1a)],
-  [1, hex(0x6b3a10)],
-  [3, hex(0xd2711c)],
+  [-1, hex(0x6e6458)],
+  [0, hex(0x2e2822)],
+  [1, hex(0x8a4a12)],
+  [3, hex(0xe07a1e)],
   [6, hex(0xffc46a)],
 ];
 
