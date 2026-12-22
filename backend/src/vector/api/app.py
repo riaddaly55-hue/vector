@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
 from vector import __version__
+from vector.api import actuators as actuator_routes
 from vector.api import agents as agent_routes
 from vector.api import chat as chat_routes
 from vector.api import concepts as concept_routes
@@ -803,6 +804,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(earth_routes.build_router(API, [Depends(require_token)]))
     app.include_router(forge_routes.build_router(API, [Depends(require_token)]))
     app.include_router(feasibility_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(actuator_routes.build_router(API, [Depends(require_token)]))
     app.include_router(flight_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))

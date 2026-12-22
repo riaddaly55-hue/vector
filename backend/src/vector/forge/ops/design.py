@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import time
@@ -164,12 +165,47 @@ def _driver_torque_nm(library_id: str | None) -> float | None:
     return None
 
 
+# Rotor inertia, g·cm²: typical maker values for the frame size and length. A gearbox multiplies it
+# by the square of its ratio, which on the light wrist joints is more than the link itself.
+_ROTOR_GCM2 = {
+    "nema14_28": 11.0, "nema14_34": 14.0, "nema17_34": 38.0, "nema17_40": 57.0,
+    "nema17_48": 82.0, "nema23_56": 300.0, "nema23_76": 480.0,
+}  # fmt: skip
+_SERVO_ARMATURE = 0.01  # kg·m² at the output of a hobby servo, gears included: assumed
+
+
+def _driver_inertia(library_id: str | None) -> tuple[float, bool]:
+    """(inertia at the drive's own output in kg·m², whether the drive already has gears)."""
+    if (library_id or "").startswith("servo_"):
+        return _SERVO_ARMATURE, True
+    return _ROTOR_GCM2.get(library_id or "", 0.0) * 1e-7, False
+
+
 Bounds = tuple[list[float], list[float]]
 
 
 def _bounds(p: Any) -> Bounds:
     bb = p.shape.BoundingBox()
     return [bb.xmin, bb.ymin, bb.zmin], [bb.xmax, bb.ymax, bb.zmax]
+
+
+def _axis_inertia(design: Any, joint: Any, about: dict[str, Any]) -> float:
+    """Inertia of everything the joint carries about its axis, at the home pose (kg·m²)."""
+    carried, grew = {joint.child}, True
+    while grew:
+        more = {j.child for j in design.joints if j.parent in carried} - carried
+        grew = bool(more)
+        carried |= more
+    norm = math.sqrt(sum(c * c for c in joint.axis))
+    u = [c / norm for c in joint.axis]
+    total = 0.0
+    for link in carried & about.keys():
+        m, com, i = about[link]
+        r = [com[k] - joint.origin[k] / 1000.0 for k in range(3)]
+        along = sum(a * b for a, b in zip(r, u, strict=True))
+        total += m * (sum(c * c for c in r) - along**2)
+        total += sum(u[a] * i[a][b] * u[b] for a in range(3) for b in range(3))
+    return float(total)
 
 
 def twin_model(
@@ -212,6 +248,7 @@ def twin_model(
             hi if acc["hi"] is None else [max(a, b) for a, b in zip(acc["hi"], hi, strict=True)]
         )
     joint_of = {j.child: j for j in design.joints}
+    about: dict[str, tuple[float, list[float], list[list[float]]]] = {}
     bodies: list[dict[str, Any]] = []
     actuators: list[dict[str, Any]] = []
     summary: list[dict[str, Any]] = []
@@ -230,6 +267,7 @@ def twin_model(
                     shift = mass_g * ((dd if i == k else 0.0) - d[i] * d[k])  # parallel axis
                     tensor[i][k] += inertia[i][k] + shift
         tk = [[v * 1e-9 for v in row] for row in tensor]  # g·mm² -> kg·m²
+        about[name] = (m / 1000.0, [x / 1000.0 for x in com], tk)
         half = [max((h - lo) / 2000.0, 1e-3) for lo, h in zip(acc["lo"], acc["hi"], strict=True)]
         mid = [(h + lo) / 2000.0 for lo, h in zip(acc["lo"], acc["hi"], strict=True)]
         body: dict[str, Any] = {
@@ -275,8 +313,13 @@ def twin_model(
                 "joint": j.name if j else None,
                 "driver": j.driver if j else None,
                 "torque_limit_nm": round(torque, 3) if torque is not None else None,
+                "drive_inertia_kg_m2": _driver_inertia(j.driver)[0] if j else None,
+                "drive_has_gears": _driver_inertia(j.driver)[1] if j else None,
             }
         )
+    for row in summary:
+        j = joint_of.get(row["link"])
+        row["axis_inertia_kg_m2"] = _axis_inertia(design, j, about) if j else None
     return {
         "model": {
             "name": f"{design.name}_twin"[:48].replace(" ", "_"),
@@ -289,7 +332,8 @@ def twin_model(
         "links": summary,
         "basis": "masses, centres of mass and inertia tensors from the CAD solids (OpenCascade "
         "volume properties scaled to each part's mass); servo torque limits from the actuator "
-        "datasheets; contacts off; box geoms are for display only",
+        "datasheets; rotor inertia typical for the motor size; contacts off; "
+        "box geoms are for display only",
     }
 
 

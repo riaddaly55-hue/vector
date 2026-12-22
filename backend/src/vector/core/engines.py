@@ -1167,6 +1167,137 @@ def _flight(text: str) -> EngineIntent | None:
     )
 
 
+# One-line machine-element requests: every number must be claimed by a field with its unit and
+# every remaining word must be known, otherwise the planner reads the request.
+_PART_WORDS = frozenset(
+    """a an the of with and for to at in on is are what please me can you could find show get
+    calculate compute analyse analyze check size design estimate rate give strength safety factor
+    factors life rating load loads loaded radial axial force speed ratio efficiency torque pair gear
+    gears gearbox gearset set planetary epicyclic teeth tooth module width face input output dynamic
+    static sun planet planets ring carrier spur steel bearing bearings ball roller rolling iso
+    lead screw screws power trapezoidal acme square thread threaded single double triple start
+    starts pitch diameter raise lower lift friction coefficient self locking hours fixed its
+    احسب حساب صمم افحص علبة تروس مجموعة كوكبية كوكبي ترس شمسي كوكب كواكب الشمس الكوكب سن أسنان
+    نسبة كفاءة عمر محمل تحت حمل عند مع و في من على لولب نقل حركة خطوة قطر احتكاك""".split()  # noqa: SIM905
+)
+_KN = r"(kn|n)\b"
+_RPM = rf"{_N}\s*(?:rpm|r/min|د/د|دورة في الدقيقة)"
+
+
+def _force(text: str, before: str) -> tuple[str, float | None]:
+    """Remove "<before> <number> <kN or N>"; newtons."""
+    m = re.search(rf"{before}\s*(?:=|of|is)?\s*{_N}\s*{_KN}", text, re.I)
+    if m is None:
+        return text, None
+    v = float(m.group(1)) * (1000 if m.group(2).lower() == "kn" else 1)
+    return text[: m.start()] + " " + text[m.end() :], v
+
+
+def _actuator(text: str) -> EngineIntent | None:
+    """ "planetary gearbox with sun 30 and planet 18 teeth" → actuator.planetary; gear-pair
+    strength, bearing life and power screws likewise, when every input is stated."""
+    line = _one_line(text)
+    if line is None:
+        return None
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")).replace("·", "")
+    if _SEQUENCE_WORD.search(t) or _FEA_EXPLAIN.search(t) or _MB_EXPLAIN.search(t):
+        return None
+    args: dict[str, Any] = {}
+    fields: list[tuple[str, str, float, float]]
+    need: tuple[str, ...]
+    if re.search(r"\bplanetary\b|\bepicyclic\b|كوكبي", t, re.I):
+        tool, name_en, name_ar = "actuator.planetary", "Planetary gearbox", "علبة تروس كوكبية"
+        need = ("sun", "planet")
+        fields = [
+            ("planets", rf"{_N}\s+(?:planets|كواكب)", 2, 8),
+            ("sun", rf"(?:\bsun(?:\s+gear)?(?:\s+(?:of|with))?|الشمس|شمسي)\s+{_N}", 8, 200),
+            ("planet", rf"(?:\bplanets?(?:\s+(?:of|with))?|الكوكب|كوكب)\s+{_N}", 8, 200),
+            ("module_mm", rf"\bmodule\s+{_N}(?:\s*mm)?", 0.2, 50),
+            ("torque_nm", rf"{_N}\s*n\s*m\b", 1e-5, 1e7),
+            ("rpm", _RPM, 0.1, 100000),
+        ]
+    elif re.search(r"\bgears?\b", t, re.I) and re.search(
+        r"\b(?:strength|safety|iso\s*6336|rate)\b", t, re.I
+    ):
+        tool, name_en, name_ar = "actuator.gear_pair", "Gear strength", "متانة التروس"
+        need = ("z1", "z2", "module_mm", "face_width_mm", "torque_nm", "rpm")
+        t = re.sub(r"\biso\s*6336\b", " ", t, flags=re.I)
+        m = re.search(rf"{_N}\s*(?:/|and|:|x|×|to)\s*{_N}(?=\s*(?:teeth|tooth))", t, re.I)
+        if m is None or not all(float(g).is_integer() for g in m.groups()):
+            return None
+        args |= {"z1": int(m.group(1)), "z2": int(m.group(2))}
+        if not (8 <= args["z1"] <= 200 and 8 <= args["z2"] <= 1000):
+            return None
+        t = t[: m.start()] + " " + t[m.end() :]
+        fields = [
+            ("module_mm", rf"\bmodule\s+{_N}(?:\s*mm)?", 0.3, 50),
+            ("face_width_mm", rf"{_N}\s*mm\s+(?:face\s+)?wid(?:e|th)", 1, 1000),
+            ("face_width_mm", rf"\b(?:face\s+)?width\s+(?:of\s+)?{_N}\s*mm", 1, 1000),
+            ("torque_nm", rf"{_N}\s*n\s*m\b", 1e-4, 1e7),
+            ("rpm", _RPM, 0.1, 30000),
+        ]
+    elif re.search(r"\bbearing\b", t, re.I) and re.search(r"\blife\b", t, re.I):
+        tool, name_en, name_ar = "actuator.bearing", "Bearing life (ISO 281)", "عمر المحمل"
+        need = ("dynamic_load_n", "static_load_n", "radial_n")
+        if re.search(r"\broller\b", t, re.I):
+            args["kind"] = "roller"
+        for key, before in (
+            ("static_load_n", r"\bc0\b"),
+            ("dynamic_load_n", r"\bc\b"),
+            ("axial_n", r"\baxial(?:\s+(?:load|force))?"),
+            ("radial_n", r"\b(?:radial\s+)?(?:load|force)|\bradial"),
+        ):
+            t, v = _force(t, f"(?:{before})")
+            if v is not None:
+                args[key] = v
+        fields = [("rpm", _RPM, 0.1, 200000)]
+    elif re.search(r"\b(?:lead|power|trapezoidal|acme)[- ]?screws?\b", t, re.I):
+        tool, name_en, name_ar = "actuator.lead_screw", "Power screw", "لولب نقل الحركة"
+        need = ("major_mm", "pitch_mm", "force_n")
+        if re.search(r"\bsquare\b", t, re.I):
+            args["thread_half_angle_deg"] = 0
+        elif re.search(r"\bacme\b", t, re.I):
+            args["thread_half_angle_deg"] = 14.5
+        starts = re.search(r"\b(single|double|triple)[- ]start\b", t, re.I)
+        if starts:
+            args["starts"] = {"single": 1, "double": 2, "triple": 3}[starts.group(1).lower()]
+        elif re.search(r"\b(?:double|triple|starts)\b", t, re.I):
+            return None
+        m = re.search(rf"{_N}\s*{_KN}", t, re.I)
+        if m is None:
+            return None
+        args["force_n"] = float(m.group(1)) * (1000 if m.group(2).lower() == "kn" else 1)
+        t = t[: m.start()] + " " + t[m.end() :]
+        fields = [
+            ("pitch_mm", rf"{_N}\s*mm\s+pitch", 0.2, 100),
+            ("pitch_mm", rf"\bpitch\s+{_N}\s*mm", 0.2, 100),
+            ("friction", rf"\bfriction(?:\s+coefficient)?\s+{_N}", 0.01, 0.6),
+            ("major_mm", rf"{_N}\s*mm", 1, 300),
+        ]
+    else:
+        return None
+    for key, pattern, lo, hi in fields:
+        if key in args:
+            continue
+        t, v, ok = _take(t, pattern, lo, hi)
+        if not ok:
+            return None
+        if v is not None:
+            args[key] = v
+    if re.search(r"\d", t) or any(k not in args for k in need):
+        return None
+    if set(re.findall(r"[^\W\d_]+", t.lower())) - _PART_WORDS:
+        return None
+    for key in ("sun", "planet", "planets"):
+        if key in args:
+            if not float(args[key]).is_integer():
+                return None
+            args[key] = int(args[key])
+    return EngineIntent(
+        tool, args, "actuator models", {"en": f"{name_en} (sizing calculation)", "ar": name_ar}
+    )
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -1174,6 +1305,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _dataset,
     _feasibility,
     _flight,
+    _actuator,
     _home,
 ]
 

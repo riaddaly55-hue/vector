@@ -203,6 +203,20 @@ def test_twin_model_carries_the_design_mass_and_saturates_without_a_gearbox(arm)
     assert [a.joint for a in spec.actuators] == [j.name for j in arm.joints]
     j1 = next(a for a in spec.actuators if a.joint == "J1")
     assert j1.forcerange == pytest.approx((-0.55, 0.55))  # NEMA 17 holding torque, 55 N·cm
+    # the inertia each joint carries, against MuJoCo's own inverse dynamics (unit acceleration)
+    free = mujoco.MjModel.from_xml_string(build_mjcf(spec))
+    fd = mujoco.MjData(free)
+    mujoco.mj_forward(free, fd)
+    rows = {row["joint"]: row for row in tm["links"] if row["joint"]}
+    for k, name in enumerate(rows):
+        with_acc, still = np.zeros(free.nv), np.zeros(free.nv)
+        fd.qacc[:] = 0
+        mujoco.mj_rne(free, fd, 1, still)
+        fd.qacc[k] = 1
+        mujoco.mj_rne(free, fd, 1, with_acc)
+        carried = (with_acc - still)[k]
+        assert rows[name]["axis_inertia_kg_m2"] == pytest.approx(carried, rel=1e-3)
+    assert rows["J6"]["drive_has_gears"] and not rows["J1"]["drive_has_gears"]
     pose = {"J2": 45.0, "J3": -30.0}
     hold = statics(spec, pose)
     assert abs(hold["J2"]) > 1.0  # gravity torque well above one bare motor

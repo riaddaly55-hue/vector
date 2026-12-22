@@ -24,6 +24,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from itertools import pairwise
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
@@ -93,6 +94,25 @@ class TargetCmd(_C):
         return self
 
 
+class FollowKey(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    t: Annotated[float, Field(ge=0, le=600)]
+    targets: dict[Name, Value] = Field(max_length=40)
+
+
+class FollowCmd(_C):
+    """Joint targets over time, followed by the worker at the physics timestep. No keys: stop."""
+
+    cmd: Literal["follow"]
+    keys: list[FollowKey] = Field(max_length=200)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> FollowCmd:
+        if any(b.t <= a.t for a, b in pairwise(self.keys)):
+            raise ValueError("key times must increase")
+        return self
+
+
 class GainsCmd(_C):
     cmd: Literal["set_gains"]
     joint: Name | None = None
@@ -124,7 +144,7 @@ class SimpleCmd(_C):
 
 TwinCommand = TypeAdapter(
     Annotated[
-        LoadCmd | TargetCmd | GainsCmd | StepCmd | RunCmd | SimpleCmd,
+        LoadCmd | TargetCmd | FollowCmd | GainsCmd | StepCmd | RunCmd | SimpleCmd,
         Field(discriminator="cmd"),
     ]
 )

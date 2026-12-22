@@ -44,6 +44,9 @@ def test_commands_are_validated_before_the_worker() -> None:
         {"cmd": "run", "speed": 100},
         {"cmd": "step", "n": 10**9},
         {"cmd": "set_target", "joint": "a b", "value": 1},
+        {"cmd": "follow", "keys": [{"t": 1, "targets": {}}, {"t": 1, "targets": {}}]},
+        {"cmd": "follow", "keys": [{"t": 0, "targets": {"a": float("nan")}}]},
+        {"cmd": "follow", "keys": [{"t": i, "targets": {}} for i in range(201)]},
     ):
         with pytest.raises(ValidationError):
             TwinCommand.validate_python(bad)
@@ -51,6 +54,45 @@ def test_commands_are_validated_before_the_worker() -> None:
     assert preset_model("pendulum", {})["actuators"][0]["kind"] == "motor"
     with pytest.raises(TwinError):
         preset_model("robot_arm", {})  # built by the forge, not here
+
+
+@mujoco_only
+def test_a_followed_study_is_smooth_and_ends_on_its_last_targets() -> None:
+    import vector.forge.catalog  # noqa: F401  (registers the operations first, as the worker does)
+    from vector.forge.twin_worker import TwinState
+
+    s = TwinState()
+    # starts at rest on its first targets, so only the motion itself loads the servos
+    s.handle({"cmd": "load", "model": arm_like() | {"initial": {"shoulder": 0, "elbow": 0}}})
+    keys = [{"t": 0, "targets": {"shoulder": 0}}, {"t": 1, "targets": {"shoulder": 30}}]
+    s.handle({"cmd": "follow", "keys": keys})
+    s.handle({"cmd": "step", "n": 500})
+    half = s.telemetry([])
+    assert half["follow_s"] == pytest.approx(0.5) and half["ctrl"][0] == pytest.approx(0.2618, 0.01)
+    assert half["tau_max"][0] >= abs(half["tau"][0]) > 0
+    s.handle({"cmd": "step", "n": 1600})
+    end = s.telemetry([])
+    assert end["follow_s"] is None and end["ctrl"][0] == pytest.approx(0.5236, 1e-3)
+    # the same motion as coarse 20 Hz steps needs far more torque: why the worker follows it
+    s.handle({"cmd": "reset"})
+    worst = 0.0
+    for i in range(20):
+        s.handle({"cmd": "set_target", "joint": "shoulder", "value": 15 * (1 - np_cos(i / 20))})
+        for _ in range(50):
+            s.handle({"cmd": "step", "n": 1})
+            worst = max(worst, abs(s.telemetry([])["tau"][0]))
+    s.handle({"cmd": "reset"})
+    s.handle({"cmd": "follow", "keys": keys})
+    s.handle({"cmd": "step", "n": 1000})
+    assert s.telemetry([])["tau_max"][0] < 0.7 * worst
+    with pytest.raises(LookupError):
+        s.handle({"cmd": "follow", "keys": [{"t": 0, "targets": {"nope": 1}}]})
+
+
+def np_cos(u: float) -> float:
+    import math
+
+    return math.cos(math.pi * u)
 
 
 @mujoco_only

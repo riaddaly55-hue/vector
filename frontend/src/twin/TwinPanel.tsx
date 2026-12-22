@@ -66,7 +66,7 @@ export interface TwinDesign {
   label: string;
   model: TwinModelFile["model"];
   /** a keyframed study (joint targets in degrees at time t) the servos can be driven with */
-  study?: { duration: number; at: (t: number) => Record<string, number> };
+  study?: { keys: { t: number; angles: Record<string, number> }[]; at: (t: number) => Record<string, number> };
 }
 
 const pickTau = (f: Telemetry) => f.tau;
@@ -87,7 +87,8 @@ export function TwinPanel({ design, auto = false, onPose }: {
   const [presets, setPresets] = useState<string[]>(["robot_arm", "double_pendulum", "pendulum", "slider_crank"]);
   const [preset, setPreset] = useState(design ? DESIGN : "robot_arm");
   const [driving, setDriving] = useState(false);
-  const drive = useRef<number | null>(null);
+  const studyRef = useRef(design?.study);
+  studyRef.current = design?.study;
   const limits = design && preset === DESIGN ? torqueLimits(design.model) : {};
   const [model, setModel] = useState<Loaded | null>(null);
   const [tel, setTel] = useState<Telemetry | null>(null);
@@ -115,9 +116,6 @@ export function TwinPanel({ design, auto = false, onPose }: {
       setPresets(e.presets);
       setNetwork(String(e.isolation?.network ?? ""));
     } else if (e.type === "loaded") {
-      // a new model ends any study drive that was streaming targets to the old one
-      if (drive.current !== null) clearInterval(drive.current);
-      drive.current = null;
       setDriving(false);
       setModel(e);
       setBusy(false);
@@ -141,8 +139,14 @@ export function TwinPanel({ design, auto = false, onPose }: {
           : { x0: b.x0 - pad, x1: b.x1 + pad, y0: b.y0 - pad, y1: b.y1 + pad };
       }
       setTel(e);
+      const at = e.follow_s ?? null;
+      setDriving(at !== null);
+      if (at !== null && studyRef.current) {
+        const now = studyRef.current.at(at);
+        setTargets((s) => ({ ...s, ...now }));
+      }
       if (own.current) {
-        setPeaks((p) => trackPeaks(p, joints.current, e.tau, limitsRef.current));
+        setPeaks((p) => trackPeaks(p, joints.current, e.tau_max ?? e.tau, limitsRef.current));
         poseRef.current?.(Object.fromEntries(joints.current.map((j, i) => [j, e.q[i] ?? 0])));
       }
       setHistory((h) => {
@@ -158,7 +162,6 @@ export function TwinPanel({ design, auto = false, onPose }: {
   }, [t]);
 
   useEffect(() => () => {
-    if (drive.current !== null) clearInterval(drive.current);
     client.current?.close();
     poseRef.current?.(null);
   }, []);
@@ -210,31 +213,16 @@ export function TwinPanel({ design, auto = false, onPose }: {
     else send({ cmd: "load", preset });
   };
   loadRef.current = load;
-  // servo-driven study: stream the keyframed joint targets to the position servos while the
-  // physics runs (20 Hz per joint, inside the session's command budget); MuJoCo decides whether
-  // the servos can follow within their torque limits
-  const stopDrive = () => {
-    if (drive.current !== null) clearInterval(drive.current);
-    drive.current = null;
-    setDriving(false);
-  };
+  // servo-driven study: the worker follows the keyframed joint targets at the physics timestep;
+  // MuJoCo decides whether the servos can keep up within their torque limits
+  const stopDrive = () => send({ cmd: "follow", keys: [] });
   const startDrive = () => {
     const st = design?.study;
     if (!st || !model) return;
-    stopDrive();
+    const known = new Set(model.joints.map((j) => j.name));
     send({ cmd: "run", rate_hz: 50 });
     setPeaks({});
-    const t0 = performance.now();
-    setDriving(true);
-    drive.current = window.setInterval(() => {
-      const tt = (performance.now() - t0) / 1000;
-      const targets_ = st.at(Math.min(tt, st.duration));
-      for (const [joint, value] of Object.entries(targets_)) {
-        if (model.joints.some((j) => j.name === joint)) send({ cmd: "set_target", joint, value });
-      }
-      setTargets((s) => ({ ...s, ...targets_ }));
-      if (tt >= st.duration + 1) stopDrive();
-    }, 50);
+    send({ cmd: "follow", keys: st.keys.map((k) => ({ t: k.t, targets: Object.fromEntries(Object.entries(k.angles).filter(([j]) => known.has(j))) })) });
   };
 
   const stats = client.current?.stats;

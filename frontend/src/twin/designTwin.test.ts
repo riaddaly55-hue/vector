@@ -17,6 +17,19 @@ describe("design twin", () => {
     expect(model.actuators[0]!.forcerange![1]).toBe(0.55);
     expect(withGearbox(model, 1, 1).actuators[0]!.forcerange).toEqual([-0.55, 0.55]);
   });
+  it("reflects the rotor inertia, damps for it, and leaves a geared servo alone", () => {
+    const row = { link: "l", mass_kg: 1, driver: null, torque_limit_nm: 1 };
+    const m = { bodies: [{ joint: { name: "J1" } }, {}, { joint: { name: "J6" } }] as { joint?: { name: string; armature?: number } }[], actuators: [{ joint: "J1", kp: 200, kv: 5, forcerange: [-1, 1] as [number, number] }, { joint: "J6", kp: 200, kv: 5, forcerange: [-2, 2] as [number, number] }] };
+    const g = withGearbox(m, 50, 0.8, [
+      { ...row, joint: "J1", drive_inertia_kg_m2: 8e-6, drive_has_gears: false, axis_inertia_kg_m2: 0.03 },
+      { ...row, joint: "J6", drive_inertia_kg_m2: 0.01, drive_has_gears: true, axis_inertia_kg_m2: 0.0001 },
+    ]);
+    expect(g.bodies![0]!.joint!.armature).toBeCloseTo(0.02, 9);
+    expect(g.actuators[0]!.kv).toBeCloseTo(2 * Math.sqrt(200 * 0.05), 9);
+    expect(g.actuators[0]!.forcerange![1]).toBeCloseTo(40, 9);
+    expect(g.bodies![2]!.joint!.armature).toBeCloseTo(0.01, 9);
+    expect(g.actuators[1]!.forcerange![1]).toBe(2);
+  });
   it("reads limits and flags saturation", () => {
     const lim = torqueLimits(withGearbox(model, 10, 1));
     expect(lim.J1).toBeCloseTo(5.5, 6);

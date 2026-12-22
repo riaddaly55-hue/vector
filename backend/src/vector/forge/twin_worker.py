@@ -16,13 +16,16 @@ Commands (``id`` is echoed in ``ack``):
 * ``set_target`` {"joint" | "actuator", "value"} target of a position servo (deg or m), speed of
                                                  a velocity servo (deg/s or m/s), or the
                                                  torque / force of a motor (N·m or N)
+* ``follow``     {"keys": [{"t", "targets": {joint: value}}]}   joint targets over simulated time,
+                                                 eased between keys and applied at every physics
+                                                 step; empty keys or a ``set_target`` stop it
 * ``set_gains``  {"joint" | "actuator", "kp"?, "kv"?}
 * ``step``       {"n"}                          advance n physics steps (while paused)
 * ``run``        {"speed"?, "rate_hz"?}          real time × speed, telemetry at rate_hz
 * ``pause`` / ``reset`` / ``get_state`` / ``quit``
 
-Events: ``ready`` (isolation report), ``loaded``, ``telemetry`` (t, q, qd, tau, ctrl, pose,
-running, ack, seq, lag), ``error`` (id, code, message), ``bye``.
+Events: ``ready`` (isolation report), ``loaded``, ``telemetry`` (t, q, qd, tau, tau_max, ctrl,
+pose, running, follow_s, ack, seq, lag), ``error`` (id, code, message), ``bye``.
 """
 
 from __future__ import annotations
@@ -66,6 +69,9 @@ class TwinState:
         self.sim0 = 0.0
         self.seq = 0
         self.lag = False
+        self.keys: list[tuple[float, dict[str, float]]] = []
+        self.follow0 = 0.0
+        self.tau_max: list[float] | None = None  # largest |torque| since the last frame
 
     # ---- helpers --------------------------------------------------------------------------
     def _actuator(self, cmd: dict[str, Any]) -> Any:
@@ -85,16 +91,20 @@ class TwinState:
         sim = self.sim
         names = [j.name for j in sim.joints]
         self.seq += 1
+        tau = [round(sim.joint_force(n), 6) for n in names]
+        peak, self.tau_max = self.tau_max, None
         return {
             "type": "telemetry",
             "seq": self.seq,
             "t": round(float(sim.d.time), 6),
             "q": [round(sim.q(n), 6) for n in names],
             "qd": [round(sim.qd(n), 6) for n in names],
-            "tau": [round(sim.joint_force(n), 6) for n in names],
+            "tau": tau,
+            "tau_max": [round(x, 6) for x in peak] if peak else [abs(x) for x in tau],
             "ctrl": [round(float(c), 6) for c in sim.d.ctrl],
             "pose": sim.frame(),
             "running": self.running,
+            "follow_s": round(float(sim.d.time) - self.follow0, 4) if self.keys else None,
             "lag": self.lag,
             "ack": ack,
         }
@@ -109,6 +119,7 @@ class TwinState:
         if kind == "load":
             spec = ModelSpec.model_validate(cmd.get("model"))
             self.sim = Sim(spec)
+            self.keys, self.tau_max = [], None
             self.running = False
             self.seq = 0
             sim = self.sim
@@ -153,6 +164,20 @@ class TwinState:
             if a.ctrlrange is not None:
                 value = min(max(value, a.ctrlrange[0]), a.ctrlrange[1])
             sim.set_ctrl({a.name: value})
+            self.keys = []
+        elif kind == "follow":
+            keys = []
+            for key in cmd.get("keys") or []:
+                row = {}
+                for joint, value in key["targets"].items():
+                    a = self._actuator({"joint": joint})
+                    v = float(value)
+                    if a.ctrlrange is not None:
+                        v = min(max(v, a.ctrlrange[0]), a.ctrlrange[1])
+                    row[a.name] = v
+                keys.append((float(key["t"]), row))
+            self.keys = keys
+            self.follow0 = float(sim.d.time)
         elif kind == "set_gains":
             a = self._actuator(cmd)
             k = sim.aid[a.name]
@@ -173,7 +198,7 @@ class TwinState:
             n = int(cmd.get("n", 1))
             if not 1 <= n <= MAX_STEPS_PER_TICK:
                 raise ValueError(f"step n must be 1..{MAX_STEPS_PER_TICK}")
-            sim.mj.mj_step(sim.m, sim.d, nstep=n)
+            self._step(n)
         elif kind == "run":
             self.speed = float(cmd.get("speed", self.speed))
             self.rate_hz = float(cmd.get("rate_hz", self.rate_hz))
@@ -184,6 +209,7 @@ class TwinState:
             self.running = False
         elif kind == "reset":
             sim.reset()
+            self.keys, self.tau_max = [], None
             self.running = False
             self.lag = False
         elif kind == "get_state":
@@ -191,6 +217,33 @@ class TwinState:
         else:
             raise ValueError(f"unknown command {str(kind)[:32]!r}")
         return None
+
+    def _targets(self, t: float) -> dict[str, float]:
+        """The followed targets at time ``t``: held outside the keys, cosine ease between them."""
+        keys = self.keys
+        k = max(1, next((i for i, key in enumerate(keys) if key[0] > t), len(keys)))
+        t0, a = keys[k - 1]
+        if k == len(keys):
+            return a
+        t1, b = keys[k]
+        u = 0.5 - 0.5 * math.cos(math.pi * min(1.0, max(0.0, (t - t0) / (t1 - t0))))
+        return {n: a.get(n, b[n]) + (b[n] - a.get(n, b[n])) * u for n in b}
+
+    def _step(self, n: int) -> None:
+        sim = self.sim
+        if not self.keys:
+            sim.mj.mj_step(sim.m, sim.d, nstep=n)
+            return
+        names = [j.name for j in sim.joints]
+        top = self.tau_max or [0.0] * len(names)
+        for _ in range(n):
+            t = float(sim.d.time) - self.follow0
+            sim.set_ctrl(self._targets(t))
+            sim.mj.mj_step(sim.m, sim.d)
+            top = [max(x, abs(sim.joint_force(j))) for x, j in zip(top, names, strict=True)]
+        self.tau_max = top
+        if float(sim.d.time) - self.follow0 > self.keys[-1][0] + 1.0:
+            self.keys = []  # the last targets stay
 
     def advance(self) -> None:
         """Step the physics up to the wall clock × speed (bounded work per call)."""
@@ -205,7 +258,7 @@ class TwinState:
             self.lag = True
             self.wall0 = time.monotonic()
             self.sim0 = float(sim.d.time) + n * dt
-        sim.mj.mj_step(sim.m, sim.d, nstep=n)
+        self._step(n)
         if not math.isfinite(float(sim.d.time)) or not all(
             math.isfinite(float(x)) for x in sim.d.qpos
         ):

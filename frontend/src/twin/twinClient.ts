@@ -49,6 +49,10 @@ export interface Telemetry {
   q: number[];
   qd: number[];
   tau: number[];
+  /** largest |torque| since the previous frame */
+  tau_max?: number[];
+  /** seconds into a followed study, or null */
+  follow_s?: number | null;
   ctrl: number[];
   pose: number[];
   running: boolean;

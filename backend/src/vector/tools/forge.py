@@ -48,7 +48,7 @@ _VERSIONS = {
     "forge.cad_assembly": "0.2.0",
     "forge.fea": "0.5.0",
     "forge.body": "0.2.0",
-    "forge.design": "0.2.0",
+    "forge.design": "0.2.1",
 }
 RENDER_CAPABILITY = "forge.render"
 

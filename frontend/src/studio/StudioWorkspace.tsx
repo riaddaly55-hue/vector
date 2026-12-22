@@ -22,7 +22,7 @@ import { mateFromPick, newKey, specOf, type AddedRow, type AddedSpec, type MateS
 import { DimensionLayer, EditableValue, type Dimension, type DimensionValue } from "./DimensionLayer";
 import { withGearbox, type TwinModelFile } from "../twin/designTwin";
 import type { TwinDesign } from "../twin/TwinPanel";
-import { duration, explodeStudy, jointSweepStudy, sample, type Keyframe } from "./motion";
+import { duration, explodeStudy, jointSweepStudy, sample, sortKeys, type Keyframe } from "./motion";
 import "../missions/missions.css";
 import "./studio.css";
 
@@ -515,8 +515,8 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     if (!twinFile || !result) return undefined;
     return {
       label: `${result.name} (${t("studio.twin_this")})`,
-      model: withGearbox(twinFile.model, gearRatio, gearEff),
-      study: keys.length >= 2 ? { duration: duration(keys), at: (tt: number) => sample(keys, tt).angles } : undefined,
+      model: withGearbox(twinFile.model, gearRatio, gearEff, twinFile.links),
+      study: keys.length >= 2 ? { keys: sortKeys(keys), at: (tt: number) => sample(keys, tt).angles } : undefined,
     };
   }, [twinFile, result, gearRatio, gearEff, keys, t]);
   // the twin drives the detailed model: MuJoCo's joint angles, straight to the renderer

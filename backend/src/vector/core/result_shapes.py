@@ -119,6 +119,72 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.summary.max_height_error_m", "largest height error in forward flight, m"),
         ("data.summary.energy_wh", "energy used, Wh"),
     ],
+    "actuator.motor": [
+        _TEXT,
+        ("data.nominal.torque_nm", "continuous torque, N·m"),
+        ("data.characteristics.no_load_rpm", "no-load speed, rpm"),
+        ("data.load.speed_rpm", "speed at the given load, rpm"),
+        ("data.load.current_a", "current at the given load, A"),
+    ],
+    "actuator.servo": [
+        _TEXT,
+        ("data.size.ok", "true when voltage, heat and speed are within the motor's limits"),
+        ("data.size.peak_motor_torque_nm", "peak motor torque, N·m"),
+        ("data.size.rms_current_a", "RMS current, A"),
+    ],
+    "actuator.gear_pair": [
+        _TEXT,
+        ("data.min_safety", "smallest of the four safety factors"),
+        ("data.gears[0].SF", "root bending safety of the pinion ([1]: wheel; SH: pitting)"),
+        ("data.geometry.center_distance", "centre distance, mm"),
+    ],
+    "actuator.planetary": [
+        _TEXT,
+        ("data.ratio", "input speed / output speed"),
+        ("data.efficiency", "0-1"),
+        ("data.assembles", "true when equally spaced planets can be assembled"),
+    ],
+    "actuator.cycloidal": [
+        _TEXT,
+        ("data.ratio", "negative: the output turns backwards"),
+        ("data.pin_pressure_mpa", "largest contact pressure at a ring pin, MPa"),
+    ],
+    "actuator.harmonic": [
+        _TEXT,
+        ("data.life_h", "wave-generator bearing life, h"),
+        ("data.average_torque_nm", "cubic mean torque, N·m"),
+    ],
+    "actuator.ball_screw": [
+        _TEXT,
+        ("data.torque_nm", "drive torque, N·m"),
+        ("data.life_h", "L10 life, h"),
+        ("data.checks.critical_speed", "true when the speed is permissible"),
+    ],
+    "actuator.lead_screw": [
+        _TEXT,
+        ("data.raise_nm", "torque to raise the load, N·m"),
+        ("data.self_locking", "true when the thread holds the load"),
+    ],
+    "actuator.belt": [
+        _TEXT,
+        ("data.safety", "allowable / (effective tension × service factor)"),
+        ("data.belt_length_mm", "belt length, mm"),
+    ],
+    "actuator.series_elastic": [
+        _TEXT,
+        ("data.torque_bandwidth_hz", "torque bandwidth, Hz"),
+    ],
+    "actuator.shaft": [
+        _TEXT,
+        ("data.min_goodman", "smallest fatigue safety factor"),
+        ("data.max_deflection_mm", "largest deflection, mm"),
+    ],
+    "actuator.bearing": [
+        _TEXT,
+        ("data.L10_h", "basic life, h"),
+        ("data.life_h", "life at the given reliability and lubrication, h"),
+    ],
+    "actuator.element": [_TEXT],
     "feasibility.analyze": [
         _TEXT,
         ("data.classification.class", "feasibility class of the concept as described"),
@@ -198,6 +264,13 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.n_used", "events at or above Mc"),
         ("data.checks[0].passed", "synthetic input only: recovered the known b (true/false)"),
     ],
+}
+
+_MOTOR: dict[str, Any] = {
+    "voltage_v": 24,
+    "resistance_ohm": 0.3,
+    "kt_nm_a": 0.03,
+    "no_load_a": 0.14,
 }
 
 # One argument set per tool that produces every path above (used by the test only).
@@ -299,6 +372,65 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "flight.design": {"payload_kg": 100},
     "flight.simulate": {"duration_s": 3, "waypoints": [[0, 0, 0, 2]]},
     "flight.vtol": {"distance_m": 200},
+    "actuator.motor": _MOTOR | {"load_nm": 0.1},
+    "actuator.servo": {"motor": _MOTOR},
+    "actuator.gear_pair": {
+        "z1": 20,
+        "z2": 60,
+        "module_mm": 3,
+        "face_width_mm": 30,
+        "torque_nm": 200,
+        "rpm": 1450,
+    },
+    "actuator.planetary": {"sun": 20, "planet": 20},
+    "actuator.cycloidal": {
+        "lobes": 10,
+        "pin_circle_d_mm": 60,
+        "pin_d_mm": 6,
+        "eccentricity_mm": 1.5,
+    },
+    "actuator.harmonic": {
+        "flex_teeth": 200,
+        "rated_torque_nm": 67,
+        "segments": [[60, 15, 2], [30, 20, 4]],
+    },
+    "actuator.ball_screw": {
+        "diameter_mm": 20,
+        "lead_mm": 5,
+        "root_mm": 17,
+        "dynamic_load_n": 12000,
+        "force_n": 1000,
+        "speed_m_s": 0.1,
+        "length_mm": 600,
+    },
+    "actuator.lead_screw": {"major_mm": 20, "pitch_mm": 4, "force_n": 1000},
+    "actuator.belt": {
+        "pitch_mm": 5,
+        "z1": 20,
+        "z2": 40,
+        "center_mm": 200,
+        "torque_nm": 2,
+        "rpm": 1000,
+        "width_mm": 15,
+        "allowable_n_per_mm": 20,
+    },
+    "actuator.series_elastic": {
+        "stiffness_nm_rad": 300,
+        "motor_inertia_kg_m2": 1e-5,
+        "ratio": 50,
+        "motor_torque_nm": 1,
+        "motor_rpm": 5000,
+    },
+    "actuator.shaft": {
+        "segments": [[50, 20], [100, 30], [50, 20]],
+        "bearings": [10, 190],
+        "loads": [[100, -2000, 0]],
+        "torque_nm": 50,
+    },
+    "actuator.bearing": {"dynamic_load_n": 30000, "static_load_n": 16000, "radial_n": 3000},
+    "actuator.element": {
+        "element": {"kind": "key", "shaft_mm": 25, "torque_nm": 100, "length_mm": 30},
+    },
     "feasibility.analyze": {"concept": "personal flight pack"},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},

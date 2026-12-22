@@ -3188,8 +3188,12 @@ _TOOL_WORDS = re.compile(
     r"literature|research|studies|publications?|convert|units?|ode|oscillat\w*|decay|"
     r"propellers?|rotors?|multirotors?|quadrotors?|quadcopters?|hexa?copters?|octocopters?|drones?|"
     r"vtol|hover\w*|turbojets?|turbines?|brayton|thrust|payload|feasib\w*|"
+    r"motors?|servos?|gear\w*|planetary|cycloidal|harmonic|strain[- ]wave|bearings?|shafts?|"
+    r"(?:ball|lead|power)[- ]?screws?|screws?|belts?|pulleys?|couplings?|bellows|bowden|torque|"
+    r"actuators?|series[- ]elastic|"
     r"verify|check|multipl\w*|divid\w*|roots?|evaluat\w*)\b|"
     r"احسب|حل|معادل|تكامل|اشتق|مشتق|بسط|مصفوف|محاكا|عارض|انحراف|إجهاد|اجهاد|حمل|حرار|توصيل|"
+    r"محرك|تروس|ترس|كوكبي|محمل|عمود الدوران|سير ناقل|لولب|عزم|"
     r"مروح|مراوح|طائرة|تحويم|نفاث|توربين|الدفع|حمولة|جدوى|"
     r"صفيح|ثقوب|ثقب|بيانات|إحصا|احصا|متوسط|انحدار|ارتباط|أبحاث|ابحاث|بحث|أوراق|اوراق|دراسات|"
     r"حوّل|حول|وحد|تحقق|اضرب|اقسم|جذر",

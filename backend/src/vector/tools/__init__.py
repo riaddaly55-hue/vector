@@ -2,6 +2,7 @@
 document tools, an untrusted-content boundary and a Guardian-gated execution service.
 See docs/tools.md."""
 
+from vector.tools.actuators import actuator_tools
 from vector.tools.base import Tool, ToolContext
 from vector.tools.concepts import ConceptService, concept_tools
 from vector.tools.design import DesignService, design_tools
@@ -48,6 +49,7 @@ def builtin_tools() -> list[Tool]:
         *earth_tools(),
         *feasibility_tools(),
         *flight_tools(),
+        *actuator_tools(),
         *forge_tools(),
     ]
 
@@ -77,6 +79,7 @@ __all__ = [
     "ToolService",
     "WebClient",
     "Workspace",
+    "actuator_tools",
     "builtin_tools",
     "concept_tools",
     "design_tools",

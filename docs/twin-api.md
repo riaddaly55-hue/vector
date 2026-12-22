@@ -44,6 +44,7 @@ On accept, the server opens a session and sends:
 |---|---|---|
 | `load` | exactly one of `preset` (`robot_arm`, `double_pendulum`, `pendulum`, `slider_crank`) or `model` (a `ModelSpec`, the same schema as `forge.multibody`); `params` (≤ 16 numbers, preset options) | Builds and validates the model, asks Guardian (`twin.load`), compiles it in the worker. Replies `loaded`. `robot_arm` is exported from the generic CAD template by `forge.multibody`, with the CAD engine's masses and inertia tensors. |
 | `set_target` | `joint` or `actuator`; `value` | Position servo: target in degrees (hinge) or metres (slide). Velocity servo: deg/s or m/s. Motor: torque N·m or force N. Clamped to the actuator's `ctrlrange`. |
+| `follow` | `keys` (≤ 200): [{`t` (s, increasing, ≤ 600), `targets` {joint: value}}] | Joint targets over simulated time from now, with a cosine ease between keys, applied by the worker at every physics step (so slow frames or network jitter cannot jerk the servos). Ends one second after the last key; an empty list, `set_target`, `reset` or `load` ends it at once. |
 | `set_gains` | `joint` or `actuator`; `kp` (0–1e5), `kv` (0–1e4) | Servo gains, in SI units per radian or metre (N·m/rad, N·m·s/rad). |
 | `step` | `n` (1–20 000) | Advances `n` timesteps while paused. |
 | `run` | `speed` (0.05–4 × real time), `rate_hz` (30–100, default 50) | Runs against the wall clock and streams telemetry at `rate_hz`. |
@@ -58,7 +59,7 @@ spec by `vector.forge.multibody.build_mjcf`.
 |---|---|
 | `ready` | See above |
 | `loaded` | `id`, `model`, `joints` [{`name`, `type`, `unit` (deg or m), `range`, `initial`}], `actuators` [{`name`, `joint`, `kind`, `kp`, `kv`, `ctrlrange`}], `geoms` [{`body`, `type`, `size`}], `timestep`, `dof`, `mass_kg` |
-| `telemetry` | `seq`, `t` (simulated s), `q`, `qd`, `tau` (joint order of `loaded`, in deg, deg/s and N·m for hinges; m, m/s and N for slides), `ctrl`, `pose` (7 numbers per geom: x y z qw qx qy qz, metres), `running`, `lag`, `ack` (the command ids this frame answers) |
+| `telemetry` | `seq`, `t` (simulated s), `q`, `qd`, `tau` (joint order of `loaded`, in deg, deg/s and N·m for hinges; m, m/s and N for slides), `tau_max` (largest effort of each joint since the last frame), `follow_s` (time inside a followed study, or null), `ctrl`, `pose` (7 numbers per geom: x y z qw qx qy qz, metres), `running`, `lag`, `ack` (the command ids this frame answers) |
 | `error` | `code`, `message` or `detail`, `id` when it answers a command. Codes include `invalid_command`, `rate_limited`, `frame_too_large`, `too_many_sessions`, `approval_required`, `guardian_denied`, `export_failed`, `diverged`, `dependency_unavailable` |
 | `closed` / `bye` | `reason`: `idle timeout`, `session time limit`, `worker exited`, `client closed` |
 

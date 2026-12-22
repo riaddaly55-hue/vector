@@ -7,17 +7,34 @@
  */
 
 export interface TwinModelFile {
-  model: { actuators: { joint: string; forcerange?: [number, number] }[] } & Record<string, unknown>;
-  links: { link: string; mass_kg: number; joint: string | null; driver: string | null; torque_limit_nm: number | null }[];
+  model: { actuators: { joint: string; kp?: number; kv?: number; forcerange?: [number, number] }[]; bodies?: { joint?: { name: string; armature?: number } & Record<string, unknown> }[] } & Record<string, unknown>;
+  links: { link: string; mass_kg: number; joint: string | null; driver: string | null; torque_limit_nm: number | null; drive_inertia_kg_m2?: number | null; drive_has_gears?: boolean | null; axis_inertia_kg_m2?: number | null }[];
   basis: string;
 }
 
-/** The model with every servo's torque limit multiplied by ``ratio × efficiency`` (joint side). */
-export function withGearbox<T extends TwinModelFile["model"]>(model: T, ratio: number, efficiency: number): T {
-  const k = Math.max(ratio, 1e-6) * Math.min(Math.max(efficiency, 0.01), 1);
+/**
+ * The model with an assumed gearbox on every motor that has none: torque × ratio × efficiency and
+ * rotor inertia × ratio². A hobby servo already contains its gears and is left as it is. The
+ * servo damping is set to critical for the inertia each joint then moves.
+ */
+export function withGearbox<T extends TwinModelFile["model"]>(model: T, ratio: number, efficiency: number, links: TwinModelFile["links"] = []): T {
+  const n = Math.max(ratio, 1e-6), k = n * Math.min(Math.max(efficiency, 0.01), 1);
+  const of = (joint: string) => links.find((l) => l.joint === joint);
+  const armature = (joint: string) => {
+    const l = of(joint);
+    return (l?.drive_inertia_kg_m2 ?? 0) * (l?.drive_has_gears ? 1 : n * n);
+  };
   return {
     ...model,
-    actuators: model.actuators.map((a) => (a.forcerange ? { ...a, forcerange: [a.forcerange[0] * k, a.forcerange[1] * k] as [number, number] } : { ...a })),
+    ...(model.bodies && { bodies: model.bodies.map((b) => (b.joint ? { ...b, joint: { ...b.joint, armature: armature(b.joint.name) } } : b)) }),
+    actuators: model.actuators.map((a) => {
+      const g = of(a.joint)?.drive_has_gears ? 1 : k, load = of(a.joint)?.axis_inertia_kg_m2;
+      return {
+        ...a,
+        ...(a.forcerange && { forcerange: [a.forcerange[0] * g, a.forcerange[1] * g] as [number, number] }),
+        ...(a.kp !== undefined && load != null && { kv: 2 * Math.sqrt(a.kp * (load + armature(a.joint))) }),
+      };
+    }),
   };
 }
 
