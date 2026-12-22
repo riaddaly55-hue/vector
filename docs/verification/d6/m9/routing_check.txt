@@ -1,6 +1,6 @@
 Invisibility cloak                         | Invisibility cloak                 | Requires a technological breakthrough        | 8 values, 2 refs
-Lightsaber                                 | general screen                     | Unknown                                      | 13 values, 3 refs
-Teleporter                                 | Matter teleporter                  | Requires a technological breakthrough        | 7 values, 3 refs
+Lightsaber                                 | general screen                     | Unknown                                      | 0 values, 1 refs
+Teleporter                                 | Matter teleporter                  | Requires a technological breakthrough        | 7 values, 4 refs
 Space elevator                             | Space elevator                     | Requires a technological breakthrough        | 12 values, 2 refs
 Force field                                | Force-field barrier                | Requires a technological breakthrough        | 9 values, 1 refs
 Tractor beam                               | Tractor beam                       | Requires a technological breakthrough        | 7 values, 2 refs
@@ -8,20 +8,20 @@ Powered exoskeleton                        | general screen                     
 Flying car                                 | Flying car                         | Difficult but feasible                       | 10 values, 1 refs
 Brain-computer interface                   | Brain-computer interface           | Difficult but feasible                       | 6 values, 2 refs
 Medical nanobots                           | Medical nanorobot                  | Requires a technological breakthrough        | 9 values, 2 refs
-A time machine                             | Time travel                        | Unknown                                      | 7 values, 2 refs
+A time machine                             | Time travel                        | Unknown                                      | 8 values, 2 refs
 Matter replicator                          | Matter replicator                  | Requires a technological breakthrough        | 9 values, 1 refs
 Weather control machine                    | Weather control                    | Requires a technological breakthrough        | 6 values, 1 refs
 Humanoid robot butler                      | Humanoid robot                     | Difficult but feasible                       | 10 values, 1 refs
 Hoverboard                                 | Levitating board                   | Difficult but feasible                       | 7 values, 2 refs
 Cryosleep pod                              | Suspended animation                | Requires a technological breakthrough        | 8 values, 1 refs
-Artificial gravity                         | Artificial gravity by rotation     | Requires a technological breakthrough        | 9 values, 1 refs
-Wireless power transmission                | Wireless power at a distance       | Requires a technological breakthrough        | 10 values, 2 refs
+Artificial gravity                         | Artificial gravity by rotation     | Difficult but feasible                       | 9 values, 1 refs
+Wireless power transmission                | Wireless power at a distance       | Requires a technological breakthrough        | 11 values, 2 refs
 Smart glove that translates sign language  | general screen                     | Unknown                                      | 13 values, 3 refs
 A ring that heals wounds                   | general screen                     | Unknown                                      | 13 values, 2 refs
-Solar battery charger                      | general screen                     | Unknown                                      | 13 values, 2 refs
-Diesel generator                           | general screen                     | Unknown                                      | 13 values, 2 refs
-AMBER force field for proteins             | general screen                     | Unknown                                      | 13 values, 2 refs
-Hoverboard charger                         | general screen                     | Unknown                                      | 13 values, 3 refs
+Solar battery charger                      | general screen                     | Unknown                                      | 0 values, 1 refs
+Diesel generator                           | general screen                     | Unknown                                      | 0 values, 1 refs
+AMBER force field for proteins             | general screen                     | Unknown                                      | 0 values, 1 refs
+Hoverboard charger                         | general screen                     | Unknown                                      | 0 values, 2 refs
 Anti-gravity                               | physics screen                     | Inconsistent with established physical laws  | 0 values, 1 refs
 Perpetuum mobile                           | physics screen                     | Inconsistent with established physical laws  | 0 values, 1 refs
 Quantum entanglement communicator          | physics screen                     | Inconsistent with established physical laws  | 0 values, 1 refs

@@ -1,7 +1,6 @@
 # M9 fiction-to-feasibility analyzer: evidence
 
-These captures were made at commit baee732 (the `_render` images and the grid at 1e929d4; the scenes
-did not change) on branch `claude/clever-fermi-cvtjzg`:
+These captures were made at commit 1f0e43c on branch `claude/clever-fermi-cvtjzg`:
 - the HUD in try mode, driven by Playwright with headless Chromium at 1600×900 and software WebGL;
 - the run log is in `hud_run.log`.
 
@@ -31,11 +30,11 @@ scene is drawn by a software renderer without a GPU, which takes most of the res
 
 | Concept | Model used | As described | Best known path | Requirements / refs | Time |
 |---|---|---|---|---|---|
-| Palm-sized fusion power source | Compact power source | Requires a technological breakthrough | Established: lower power, longer runtime from batteries | 7 / 5 | 3.6 s |
-| Personal flight pack | Personal flight | Difficult but feasible | Difficult: small turbojets | 2 / 3 | 6.8 s |
-| Self-healing armour | Protective self-healing material | Requires a technological breakthrough | Established: replaceable modular panels | 3 / 2 | 5.7 s |
-| Smart adhesive fibre | Smart adhesive fibre (material and attachment only) | Established | Established: mechanical anchors | 3 / 4 | 10 s |
-| Gesture-controlled holographic display | Mid-air display | Inconsistent with established physical laws | Established: head-mounted AR or aerial real-image display | 3 / 4 | 10 s |
+| Palm-sized fusion power source | Compact power source | Requires a technological breakthrough | Established: lower power, longer runtime from batteries | 7 / 5 | 5.6 s |
+| Personal flight pack | Personal flight | Difficult but feasible | Difficult: small turbojets | 2 / 3 | 5.7 s |
+| Self-healing armour | Protective self-healing material | Requires a technological breakthrough | Established: replaceable modular panels | 3 / 2 | 8.2 s |
+| Smart adhesive fibre | Smart adhesive fibre (material and attachment only) | Established | Established: mechanical anchors | 3 / 4 | 7.7 s |
+| Gesture-controlled holographic display | Mid-air display | Inconsistent with established physical laws | Established: head-mounted AR or aerial real-image display | 3 / 4 | 9.8 s |
 
 ## Changes after the third independent review (3/5)
 
