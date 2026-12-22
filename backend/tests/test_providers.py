@@ -355,6 +355,16 @@ def test_openai_compatible_without_usage_or_key() -> None:
     assert "authorization" not in mock.requests[0].headers
 
 
+def test_openai_compatible_stream_with_finish_reason_but_no_done_is_complete() -> None:
+    """Gemini's OpenAI-compatible endpoint can close the stream after the finish_reason chunk
+    without sending [DONE]: the answer is complete, not a protocol error."""
+    no_done = sse((None, fx.openai_chunk("Hel")), (None, fx.openai_chunk("lo", finish="stop")))
+    mock = Mock({("POST", "/v1/chat/completions"): [sse_response(no_done)]})
+    events = run(collect(openai(mock).stream(req(model="m"))))
+    assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "Hello"
+    assert events[-1].result.stop_reason == "end_turn"
+
+
 def test_openai_compatible_errors() -> None:
     body = {
         "error": {

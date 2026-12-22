@@ -2,6 +2,7 @@
  * System screens of the design sheet: settings, platforms, proactive, performance and the 3D
  * explanation window. Window px measured on the sheet; content is live data or a real setting.
  */
+import { OwnerSettingsForm } from "./OwnerSettings";
 import { useState } from "react";
 import { api } from "../../api/client";
 import { useI18n } from "../../i18n/I18n";
@@ -152,12 +153,11 @@ export function SettingsScreen({ data, actions }: ScreenProps) {
               ))}
             </div>
             {s && (
-              <dl className="vx-set-facts" style={at(11, 52, 280, 70)}>
-                <div><dt>{t("system.profile")}</dt><dd>{s.profile} · v{s.version}</dd></div>
-                <div><dt>{t("system.environment")}</dt><dd>{s.environment}</dd></div>
-                <div><dt>{t("system.tier")}</dt><dd>{s.hardware.recommended_hud_tier}</dd></div>
-              </dl>
+              <span className="vx-set-facts" style={at(160, 24, 140, 12)}>
+                {s.profile} · v{s.version} · {s.environment}
+              </span>
             )}
+            <OwnerSettingsForm style={at(11, 44, 282, 92)} />
           </>
         )}
       </div>

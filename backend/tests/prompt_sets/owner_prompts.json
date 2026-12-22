@@ -1,0 +1,254 @@
+[
+ {
+  "id": "op01",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Design a palm-sized fusion power source and tell me how much power it could deliver"
+ },
+ {
+  "id": "op02",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Let's build a personal flight pack that can lift 90 kg — size the thrusters"
+ },
+ {
+  "id": "op03",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Size hand repulsors and boot repulsors for a 100 kg suit to hover"
+ },
+ {
+  "id": "op04",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Design a self-healing armour plate for a wearable suit"
+ },
+ {
+  "id": "op05",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "I want a smart adhesive fibre that sticks to walls like a spider's thread"
+ },
+ {
+  "id": "op06",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Build me a gesture-controlled holographic display like in the movies"
+ },
+ {
+  "id": "op07",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Can we make an arc reactor that powers a whole suit for 24 hours?"
+ },
+ {
+  "id": "op08",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Design a helmet with a full HUD, eye display and head tracking"
+ },
+ {
+  "id": "op09",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "How would a warp drive work and what energy would it need?"
+ },
+ {
+  "id": "op10",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Design a nitinol actuator for a robotic glove"
+ },
+ {
+  "id": "op11",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Let's make a jet-powered wingsuit — what thrust does it need?"
+ },
+ {
+  "id": "op12",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Design a flight stabilization system for a human-carrying quadcopter"
+ },
+ {
+  "id": "op13",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Model an exoskeleton knee joint with a harmonic drive"
+ },
+ {
+  "id": "op14",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "I want a suit that can survive a 10 m fall — design the impact protection"
+ },
+ {
+  "id": "op15",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Design a web-shooter cartridge material that is strong as silk"
+ },
+ {
+  "id": "op16",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Could a nanobot swarm repair a cracked bridge? Plan the research"
+ },
+ {
+  "id": "op17",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Make a time machine"
+ },
+ {
+  "id": "op18",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Design a teleportation device and estimate the energy"
+ },
+ {
+  "id": "op19",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Design an invisibility cloak using metamaterials"
+ },
+ {
+  "id": "op20",
+  "category": "ambitious",
+  "lang": "en",
+  "prompt": "Design a lightsaber-style plasma blade for a cosplay prop with LEDs"
+ },
+ {
+  "id": "op21",
+  "category": "unconventional",
+  "lang": "en",
+  "prompt": "Can I power a drone with supercapacitors only?"
+ },
+ {
+  "id": "op22",
+  "category": "unconventional",
+  "lang": "en",
+  "prompt": "Design a thermal protection layer so a person can walk near a 600 C fire"
+ },
+ {
+  "id": "op23",
+  "category": "unconventional",
+  "lang": "en",
+  "prompt": "Design a micro gas turbine that fits in a backpack"
+ },
+ {
+  "id": "op24",
+  "category": "unconventional",
+  "lang": "en",
+  "prompt": "Model a ducted fan for a VTOL flying car"
+ },
+ {
+  "id": "op25",
+  "category": "unconventional",
+  "lang": "en",
+  "prompt": "Design a magnetic levitation hoverboard"
+ },
+ {
+  "id": "op26",
+  "category": "unconventional",
+  "lang": "en",
+  "prompt": "Design a space elevator tether and compute the stress"
+ },
+ {
+  "id": "op27",
+  "category": "unconventional",
+  "lang": "en",
+  "prompt": "Use graphene to build a battery 10x denser than lithium"
+ },
+ {
+  "id": "op28",
+  "category": "unconventional",
+  "lang": "en",
+  "prompt": "Design a robotic assembly cell that builds a suit of armour automatically"
+ },
+ {
+  "id": "op29",
+  "category": "scientific",
+  "lang": "en",
+  "prompt": "What limits the energy density of lithium-ion batteries?"
+ },
+ {
+  "id": "op30",
+  "category": "scientific",
+  "lang": "en",
+  "prompt": "Explain the Brayton cycle efficiency for a small turbojet"
+ },
+ {
+  "id": "op31",
+  "category": "scientific",
+  "lang": "en",
+  "prompt": "Compute hover power for a 120 kg multirotor with 1.2 m rotors"
+ },
+ {
+  "id": "op32",
+  "category": "scientific",
+  "lang": "en",
+  "prompt": "How does a Kalman filter fuse IMU and GNSS data?"
+ },
+ {
+  "id": "op33",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "صمم لي بدلة طيران شخصية تحمل 100 كغ"
+ },
+ {
+  "id": "op34",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "صمم مفاعل اندماج صغير بحجم الكف واحسب القدرة"
+ },
+ {
+  "id": "op35",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "أريد درعا ذاتي الإصلاح للبدلة"
+ },
+ {
+  "id": "op36",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "صمم خوذة بشاشة عرض أمام العين وتتبع حركة الرأس"
+ },
+ {
+  "id": "op37",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "كيف أصمم نظام استقرار طيران لطائرة تحمل إنسانا؟"
+ },
+ {
+  "id": "op38",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "صمم ألياف لاصقة ذكية مثل خيوط العنكبوت"
+ },
+ {
+  "id": "op39",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "احسب قدرة التحليق لطائرة متعددة المراوح وزنها 120 كغ"
+ },
+ {
+  "id": "op40",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "صمم باعثات طاقة في اليدين والقدمين للبدلة"
+ },
+ {
+  "id": "op41",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "هل يمكن بناء محرك نفاث صغير يحمله شخص على ظهره؟"
+ },
+ {
+  "id": "op42",
+  "category": "arabic",
+  "lang": "ar",
+  "prompt": "صمم واجهة هولوغرام يتحكم بها بالإيماءات"
+ }
+]

@@ -35,6 +35,7 @@ from vector.agents.protocol import (
 )
 from vector.agents.tooling import with_tools
 from vector.agents.verification import verify
+from vector.kernel import persona
 from vector.providers.errors import ErrorKind, ProviderError
 from vector.providers.types import ChatMessage, TextDelta
 from vector.router.service import (
@@ -166,6 +167,7 @@ def system_prompt(d: AgentDefinition) -> str:
             "- Cite evidence only with refs listed under 'allowed_evidence'. Do not invent "
             "sources, data, results or certainty. State uncertainty explicitly.",
             "- Hypotheses must use kind 'hypothesis'. Never present a hypothesis as fact.",
+            persona.clause("agent"),
         ]
     )
 

@@ -743,7 +743,9 @@ def test_concurrent_conversations(tmp_path: Path) -> None:
 
 def test_context_respects_model_window_and_reports_omissions(tmp_path: Path) -> None:
     a = Scripted("local")
-    rig = make_rig(tmp_path / "w.db", [a], [local_model(window=3000)])
+    # window sized for the system prompt with the owner-first clause (Directive #7) plus a few
+    # history notes, so some history fits and the rest is dropped
+    rig = make_rig(tmp_path / "w.db", [a], [local_model(window=4000)])
     conv = rig.core.conversations.create_conversation(ConversationCreate())
     for i in range(10):
         role = "user"
@@ -758,7 +760,7 @@ def test_context_respects_model_window_and_reports_omissions(tmp_path: Path) -> 
     hist = manifest["history"]
     assert hist["included"] >= 1 and hist["dropped_for_window"]
     assert hist["included"] + len(hist["dropped_for_window"]) == 10
-    assert manifest["input_tokens_bound"] <= 3000 - 1000
+    assert manifest["input_tokens_bound"] <= 4000 - 1000
     # newest history is kept, oldest dropped
     assert max(hist["included_seq"]) == 10
     rig.db.close()

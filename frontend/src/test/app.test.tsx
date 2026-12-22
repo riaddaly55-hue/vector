@@ -155,6 +155,33 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "Proactive Intelligence" })).toBeNull();
   });
 
+  it("edits the owner's personality and behaviour settings from Settings > General", async () => {
+    const owner = {
+      settings: { tone: "warm", detail: "balanced", language: "auto", explanation_depth: "standard", explain_before_acting: "one_line", initiative: "high", interaction_style: "partner" },
+      options: {
+        tone: ["warm", "neutral", "formal", "energetic"], detail: ["brief", "balanced", "detailed"], language: ["auto", "en", "ar"],
+        explanation_depth: ["minimal", "standard", "deep"], explain_before_acting: ["none", "one_line", "short_plan"],
+        initiative: ["low", "medium", "high"], interaction_style: ["partner", "executor", "teacher"],
+      },
+      updated_at: null,
+    };
+    const spy = boot({ "/api/v1/owner/settings": owner });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settings = await screen.findByRole("dialog", { name: "Settings & Customization" });
+    fireEvent.click(within(settings).getByRole("button", { name: "General" }));
+    const form = await within(settings).findByTestId("owner-settings");
+    expect(within(form).getByText("Personality & behaviour")).toBeInTheDocument();
+    expect(form.querySelectorAll("select")).toHaveLength(7);
+    const tone = within(form).getByRole("combobox", { name: "Tone" });
+    expect(tone).toHaveValue("warm");
+    await act(async () => fireEvent.change(tone, { target: { value: "formal" } }));
+    await waitFor(() => {
+      const put = spy.mock.calls.find(([url, init]) => String(url).endsWith("/owner/settings") && init?.method === "PUT");
+      expect(put).toBeTruthy();
+      expect(JSON.parse(String(put?.[1]?.body))).toMatchObject({ tone: "formal", initiative: "high" });
+    });
+  });
+
   it("switches to Arabic with RTL layout from Settings > General", async () => {
     boot();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));

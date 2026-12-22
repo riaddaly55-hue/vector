@@ -38,6 +38,7 @@ from vector.api import knowledge as knowledge_routes
 from vector.api import memory as memory_routes
 from vector.api import missions as mission_routes
 from vector.api import models as model_routes
+from vector.api import owner as owner_routes
 from vector.api import perception as perception_routes
 from vector.api import planruns as planrun_routes
 from vector.api import plans as plan_routes
@@ -72,6 +73,7 @@ from vector.guardian import (
 from vector.guardian.models import CAPABILITIES, Risk
 from vector.guardian.vault import VAULT_FILENAME, SecretsVault
 from vector.jobs import JobQueue, Worker
+from vector.kernel import persona
 from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
 from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
@@ -509,6 +511,8 @@ def build_context(settings: Settings) -> AppContext:
     # a plan run still marked running was cut off by a stop or crash: it can be resumed from
     # its first step without an output (completed steps keep theirs)
     core.planruns.interrupt_running()
+    # the owner's personality and behaviour settings shape every model prompt (Directive #7)
+    persona.OwnerSettingsStore(db).load()
     if settings.core_model_planning and settings.tools_enabled:
         # engine missions no rule matched: planned by a model, executed via tools + Guardian
         core.toolplanner = ToolPlanner(
@@ -772,6 +776,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(reasoning_routes.build_router(API, [Depends(require_token)]))
     app.include_router(plan_routes.build_router(API, [Depends(require_token)]))
     app.include_router(planrun_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(owner_routes.build_router(API, [Depends(require_token)]))
     app.include_router(memory_routes.build_router(API, [Depends(require_token)]))
     app.include_router(vault_routes.build_router(API, [Depends(require_token)]))
     app.include_router(agent_routes.build_router(API, [Depends(require_token)]))

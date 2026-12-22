@@ -256,7 +256,9 @@ class Settings(BaseSettings):
     core_planning_timeout_s: float = Field(default=180.0, ge=5.0, le=900.0)
     # hidden reasoning for planning calls on models with a switch; None = the model's default
     core_planning_thinking: bool | None = None
-    core_max_output_tokens: int = Field(default=1024, ge=1, le=200_000)
+    # chat answer budget; hosted models with hidden reasoning (Gemini 3) spend part of it on
+    # thinking, so 1024 cut engineering answers off mid-sentence (Directive #7 live eval)
+    core_max_output_tokens: int = Field(default=4096, ge=1, le=200_000)
     core_stream_idle_timeout_s: float = Field(default=60.0, ge=1.0, le=900.0)
     core_task_timeout_s: float = Field(default=300.0, ge=5.0, le=3600.0)
     core_history_messages: int = Field(default=40, ge=0, le=500)

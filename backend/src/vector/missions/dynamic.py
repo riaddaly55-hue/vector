@@ -37,6 +37,7 @@ from datetime import datetime
 from typing import Any, Protocol
 from uuid import uuid4
 
+from vector.kernel import persona
 from vector.missions.binding import (
     bind_formulas,
     bind_slots,
@@ -1212,7 +1213,7 @@ class Planner:
             plan, previous = await self._ask(
                 trace,
                 "plan",
-                PLAN_SYSTEM,
+                PLAN_SYSTEM + "\n" + persona.clause("missions"),
                 plan_prompt(objective, und, cards, errors, previous),
                 plan_schema(
                     [c.id for c in cards],

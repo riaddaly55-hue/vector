@@ -211,6 +211,12 @@ button.vx-tile:hover, button.vx-tile:focus-visible {
 .vx-set-facts div { display: flex; gap: 8px; }
 .vx-set-facts dt { min-width: 84px; color: var(--vx-grey-400); }
 .vx-set-facts dd { margin: 0; }
+.vx-owner { position: absolute; margin: 0; padding: 0; border: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; align-content: start; }
+.vx-owner legend { position: static; padding: 0; margin-bottom: 3px; grid-column: 1 / -1; }
+.vx-owner-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 400 7.4px/1.2 var(--vx-font); color: var(--vx-grey-200); }
+.vx-owner-row select { width: 62px; font: 400 7.2px/1.2 var(--vx-font); color: var(--vx-grey-50); background: var(--vx-grey-900); border: 1px solid var(--vx-grey-600); border-radius: 2px; padding: 1px 2px; }
+.vx-owner-row select:focus-visible { outline: 1px solid var(--vx-accent-bright); }
+.vx-owner-note { font: 400 7px/1.2 var(--vx-font); color: var(--vx-accent-bright); align-self: center; }
 
 /* platforms */
 .vx-platforms .vx-mrow-icon { color: var(--vx-grey-200); }

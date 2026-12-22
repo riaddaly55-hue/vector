@@ -1,11 +1,12 @@
 name: CI
 
-# Actions minutes are limited (owner decision): CI runs on demand (Actions tab, "Run workflow")
-# and on pull requests into main only. Run the gates locally before every push (vector-gates).
+# The repository is public (owner decision, Directive #6-#8 answers): CI runs on every push to
+# claude/** branches, on pull requests and on demand. Still run the gates locally before a push.
 on:
   workflow_dispatch:
+  push:
+    branches: ["claude/**"]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read

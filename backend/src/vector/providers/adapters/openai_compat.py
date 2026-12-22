@@ -173,7 +173,10 @@ class OpenAICompatibleProvider(HTTPProvider):
                 if exc.partial_text is None:
                     exc.partial_text = "".join(text)
                 raise
-            if not finished:
+            # a choice that reported finish_reason is complete even when the server closes the
+            # stream without the [DONE] sentinel (Gemini's OpenAI-compatible endpoint does this);
+            # only a stream with neither is cut off
+            if not finished and raw_stop is None:
                 raise self.error(
                     ErrorKind.PROTOCOL, "stream ended before [DONE]", partial_text="".join(text)
                 )
