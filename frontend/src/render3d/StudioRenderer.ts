@@ -20,7 +20,7 @@ import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { material } from "./materials";
-import { faceInfo, faceRegion, nearestEdge, type EdgeInfo, type FaceInfo, type Vec3 } from "./brep";
+import { faceInfo, faceRegion, faceRegions, nearestEdge, type EdgeInfo, type FaceInfo, type Vec3 } from "./brep";
 
 export type Look = "studio" | "hologram" | "clay";
 export type SelectMode = "part" | "face" | "edge";
@@ -34,6 +34,8 @@ export interface BrepPick {
   /** the face centroid and normal (planar faces) or the clicked point, in the model frame */
   point: Vec3;
   normal: Vec3 | null;
+  /** the same face in the frame of ``node`` (its home pose): what a mate is stored in */
+  local: { point: Vec3; centroid: Vec3; normal: Vec3 | null };
 }
 
 const PICK_FACE = new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, opacity: 0.55, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide, toneMapped: false });
@@ -87,6 +89,9 @@ export class StudioRenderer {
   private nodes = new Map<string, THREE.Object3D>();
   private base = new Map<string, THREE.Matrix4>();
   private explodeDir = new Map<string, THREE.Vector3>();
+  /** library parts mated to a node: children of that node, so they follow its joint and explode */
+  private hosted = new Map<string, THREE.Group>();
+  private faceCache = new WeakMap<THREE.BufferGeometry, FaceInfo[]>();
   private explode = 0;
   private section: THREE.Plane | null = null;
   private selected: string | null = null;
@@ -287,6 +292,7 @@ export class StudioRenderer {
     }
     this.edges.clear();
     this.overlay = null;
+    this.hosted.clear();
     this.nodes.clear();
     this.base.clear();
     this.explodeDir.clear();
@@ -565,7 +571,15 @@ export class StudioRenderer {
       : null;
     // the clicked spot (on the face, so a part mated there sits flush); the centroid stays in face info
     const point = at([local.x, local.y, local.z]);
-    return { mode, node: this.topName(mesh) ?? mesh.name, face: modelFace, edge: modelEdge, point, normal: modelFace.normal };
+    const nodeName = this.topName(mesh) ?? mesh.name;
+    const top = this.root.children.find((c) => c.name === nodeName) ?? mesh;
+    const toNode = new THREE.Matrix4().copy(top.matrixWorld).invert().multiply(mesh.matrixWorld);
+    const inNode = (v: Vec3): Vec3 => new THREE.Vector3(...v).applyMatrix4(toNode).toArray() as Vec3;
+    const nN = face.normal ? new THREE.Vector3(...face.normal).applyMatrix3(new THREE.Matrix3().getNormalMatrix(toNode)).normalize() : null;
+    return {
+      mode, node: nodeName, face: modelFace, edge: modelEdge, point, normal: modelFace.normal,
+      local: { point: inNode([local.x, local.y, local.z]), centroid: inNode(face.centroid), normal: nN ? (nN.toArray() as Vec3) : null },
+    };
   }
 
   clearOverlay(): void {
@@ -578,7 +592,7 @@ export class StudioRenderer {
   }
 
   /** Add a library part (GLB from forge.design action "part") as its own node, placed by a model-frame matrix. */
-  async addPart(name: string, data: ArrayBuffer, placement: THREE.Matrix4): Promise<{ triangles: number; min: Vec3; max: Vec3 }> {
+  async addPart(name: string, data: ArrayBuffer, placement: THREE.Matrix4, host?: string | null): Promise<{ triangles: number; min: Vec3; max: Vec3 }> {
     const gltf = await new GLTFLoader().parseAsync(data, "");
     const group = new THREE.Group();
     group.name = name;
@@ -595,6 +609,17 @@ export class StudioRenderer {
     for (const c of [...gltf.scene.children]) group.add(c);
     const box = new THREE.Box3().setFromObject(group);
     this.removePart(name);
+    const hostNode = host ? this.nodes.get(host) : undefined;
+    if (hostNode) {
+      // mated: a child of the host node in its frame, so joints, explode and motion carry it
+      group.matrixAutoUpdate = false;
+      group.matrix.copy(placement);
+      hostNode.add(group);
+      this.hosted.set(name, group);
+      this.applyOptions();
+      this.invalidate();
+      return { triangles: tris, min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] };
+    }
     this.root.add(group);
     this.nodes.set(name, group);
     this.base.set(name, placement.clone());
@@ -618,8 +643,63 @@ export class StudioRenderer {
     return [local.max.x + 0.15 * (local.max.x - local.min.x) + 20, (local.min.y + local.max.y) / 2, local.min.z];
   }
 
+  /** Move a part added with addPart: a mated part in its host's frame, a free one in the model frame. */
+  placePart(name: string, m: THREE.Matrix4): void {
+    const h = this.hosted.get(name);
+    if (h) {
+      h.matrix.copy(m);
+      h.matrixWorldNeedsUpdate = true;
+      this.syncEdges();
+      this.invalidate();
+    } else this.setNodeMatrix(name, m);
+  }
+
+  /** Every planar and curved B-rep face of a node, in the node's own frame (cached per mesh). */
+  nodeFaces(name: string): FaceInfo[] {
+    const node = this.nodes.get(name);
+    if (!node) return [];
+    this.root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
+    const out: FaceInfo[] = [];
+    node.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.overlay || !mesh.geometry.index) return;
+      for (let p = mesh.parent; p && p !== node; p = p.parent) if (p.userData.added) return;
+      let faces = this.faceCache.get(mesh.geometry);
+      if (!faces) {
+        const pos = mesh.geometry.attributes.position!.array as ArrayLike<number>;
+        const index = mesh.geometry.index.array as ArrayLike<number>;
+        faces = faceRegions(index).map((tris) => faceInfo(pos, index, tris));
+        this.faceCache.set(mesh.geometry, faces);
+      }
+      const m = inv.clone().multiply(mesh.matrixWorld);
+      const nm = new THREE.Matrix3().getNormalMatrix(m);
+      for (const f of faces) {
+        const c = new THREE.Vector3(...f.centroid).applyMatrix4(m);
+        const n = f.normal ? new THREE.Vector3(...f.normal).applyMatrix3(nm).normalize() : null;
+        out.push({ ...f, centroid: c.toArray() as Vec3, normal: n ? (n.toArray() as Vec3) : null });
+      }
+    });
+    return out;
+  }
+
+  /** Draw one frame now (frame-exact video export), bypassing the on-demand loop. */
+  renderNow(): HTMLCanvasElement {
+    this.syncEdges();
+    this.renderFrame();
+    return this.renderer.domElement;
+  }
+
   /** Remove a part added with addPart (engine-built nodes are never removed here). */
   removePart(name: string): void {
+    const h = this.hosted.get(name);
+    if (h) {
+      h.parent?.remove(h);
+      h.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      this.hosted.delete(name);
+      this.invalidate();
+      return;
+    }
     const n = this.nodes.get(name);
     if (!n || !n.userData.added) return;
     this.root.remove(n);
@@ -636,7 +716,7 @@ export class StudioRenderer {
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
-    const hits = ray.intersectObjects(this.root.children, true).filter((h) => h.object.visible && (!this.section || this.section.distanceToPoint(h.point) >= 0));
+    const hits = ray.intersectObjects(this.root.children, true).filter((h) => h.object.visible && !h.object.userData.overlay && (!this.section || this.section.distanceToPoint(h.point) >= 0));
     const h = hits[0];
     if (!h) return null;
     const modelPoint = this.root.worldToLocal(h.point.clone());

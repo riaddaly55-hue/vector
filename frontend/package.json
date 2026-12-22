@@ -21,6 +21,8 @@
     "@mediapipe/tasks-vision": "1.4.0",
     "@tesseract.js-data/ara": "1.0.0",
     "@tesseract.js-data/eng": "1.0.0",
+    "gifenc": "1.0.3",
+    "mp4-muxer": "5.2.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tesseract.js": "7.0.0",

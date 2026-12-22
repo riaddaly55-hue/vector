@@ -546,3 +546,4 @@ button:disabled { cursor: not-allowed; }
 .vx-twin-plot { display: block; width: 100%; max-width: 640px; border: 1px solid var(--vx-line-2); }
 .vx-twin-gains { display: inline-flex; gap: 4px; align-items: center; }
 .vx-twin-error { color: var(--vx-orange); }
+.vx-twin-sat { color: var(--vx-orange); }

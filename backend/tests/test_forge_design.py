@@ -183,3 +183,51 @@ def test_cold_runner_keeps_no_spare(tmp_path: Path) -> None:
         assert runner.executor._spare is None and runner.executor._spare_task is None
 
     asyncio.run(go())
+
+
+def test_twin_model_carries_the_design_mass_and_saturates_without_a_gearbox(arm) -> None:
+    """The studio's physics twin is this build: link masses sum to the design mass, servo torque
+    limits come from the datasheets, and MuJoCo shows a bare stepper cannot hold the arm."""
+    import numpy as np
+
+    from vector.forge import catalog  # noqa: F401  (registers the operations first)
+    from vector.forge.multibody import ModelSpec, build_mjcf
+    from vector.forge.ops.design import part_masses, twin_model
+    from vector.forge.ops.multibody import statics
+
+    mujoco = pytest.importorskip("mujoco")
+    tm = twin_model(arm)
+    spec = ModelSpec.model_validate(tm["model"])
+    total = sum(m for _, m in part_masses(arm)) / 1000
+    assert sum(b.inertial.mass for b in spec.bodies if b.inertial) == pytest.approx(total, 1e-4)
+    assert [a.joint for a in spec.actuators] == [j.name for j in arm.joints]
+    j1 = next(a for a in spec.actuators if a.joint == "J1")
+    assert j1.forcerange == pytest.approx((-0.55, 0.55))  # NEMA 17 holding torque, 55 N·cm
+    pose = {"J2": 45.0, "J3": -30.0}
+    hold = statics(spec, pose)
+    assert abs(hold["J2"]) > 1.0  # gravity torque well above one bare motor
+
+    def settle(gear: float) -> tuple[float, float]:
+        m = tm["model"] | {
+            "actuators": [
+                a
+                | ({"forcerange": [x * gear for x in a["forcerange"]]} if "forcerange" in a else {})
+                for a in tm["model"]["actuators"]
+            ]
+        }
+        s = ModelSpec.model_validate(m)
+        mm = mujoco.MjModel.from_xml_string(build_mjcf(s))
+        d = mujoco.MjData(mm)
+        for i, a in enumerate(s.actuators):
+            d.ctrl[i] = np.radians(pose.get(a.joint, 0.0))
+        for j, v in pose.items():
+            d.qpos[mm.joint(j).qposadr[0]] = np.radians(v)
+        for _ in range(2000):
+            mujoco.mj_step(mm, d)
+        k = mm.joint("J2").qposadr[0]
+        return float(np.degrees(d.qpos[k]) - pose["J2"]), float(d.actuator_force[1])
+
+    sag, tau = settle(1.0)
+    assert abs(sag) > 10 and abs(tau) == pytest.approx(0.55, 1e-3)  # saturated: it falls
+    sag, tau = settle(40.0)
+    assert abs(sag) < 2 and tau == pytest.approx(hold["J2"], rel=0.05)  # held, τ = statics

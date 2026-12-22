@@ -100,6 +100,145 @@ def part_masses(design: Any) -> list[tuple[Any, float]]:
     return out
 
 
+G_PER_KGCM_NM = 0.0980665  # 1 kgf·cm in N·m
+
+
+def _driver_torque_nm(library_id: str | None) -> float | None:
+    """Rated torque of a joint's actuator from its datasheet entry (servo stall torque or
+    stepper holding torque), or None when the catalogue gives none (BLDC: no gearbox data)."""
+    from vector.forge.library import CATALOGUE
+
+    comp = CATALOGUE.get(library_id or "")
+    if comp is None:
+        return None
+    if "stall_torque_kgcm" in comp.specs:
+        return float(comp.specs["stall_torque_kgcm"]) * G_PER_KGCM_NM
+    if "holding_torque_ncm" in comp.specs:
+        return float(comp.specs["holding_torque_ncm"]) / 100.0
+    return None
+
+
+def twin_model(design: Any, *, kp: float = 200.0, kv: float = 5.0) -> dict[str, Any]:
+    """A MuJoCo ``ModelSpec`` of this design for the digital twin: one body per link with the
+    mass, centre of mass and full inertia tensor summed from its CAD solids (OpenCascade volume
+    properties, scaled to each part's mass: material density, or the datasheet mass of library
+    parts), the design's joints with their limits, and a position servo per joint saturated at
+    the driving actuator's datasheet torque. Every body frame is the model frame at the home
+    pose (all joints 0), so joint origins and axes are used as the design states them."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    links: dict[str, dict[str, Any]] = {
+        name: {"m": 0.0, "mc": [0.0, 0.0, 0.0], "parts": [], "lo": None, "hi": None}
+        for name in design.links
+    }
+    for part, mass_g in part_masses(design):
+        acc = links.get(part.link)
+        if acc is None or mass_g <= 0:
+            continue
+        gp = GProp_GProps()
+        BRepGProp.VolumeProperties_s(part.shape.wrapped, gp)
+        vol = gp.Mass()  # mm³ (unit density)
+        if vol <= 0:
+            continue
+        rho = mass_g / vol  # g/mm³
+        c = gp.CentreOfMass()
+        centre = [c.X(), c.Y(), c.Z()]
+        mi = gp.MatrixOfInertia()  # about the part's centre of mass, unit density, mm⁵
+        inertia = [[mi.Value(i + 1, j + 1) * rho for j in range(3)] for i in range(3)]  # g·mm²
+        acc["m"] += mass_g
+        acc["mc"] = [acc["mc"][k] + mass_g * centre[k] for k in range(3)]
+        acc["parts"].append((mass_g, centre, inertia))
+        bb = part.shape.BoundingBox()
+        lo, hi = [bb.xmin, bb.ymin, bb.zmin], [bb.xmax, bb.ymax, bb.zmax]
+        acc["lo"] = (
+            lo if acc["lo"] is None else [min(a, b) for a, b in zip(acc["lo"], lo, strict=True)]
+        )
+        acc["hi"] = (
+            hi if acc["hi"] is None else [max(a, b) for a, b in zip(acc["hi"], hi, strict=True)]
+        )
+    joint_of = {j.child: j for j in design.joints}
+    bodies: list[dict[str, Any]] = []
+    actuators: list[dict[str, Any]] = []
+    summary: list[dict[str, Any]] = []
+    for name in design.links:
+        acc = links[name]
+        if acc["m"] <= 0:
+            continue
+        m = acc["m"]
+        com = [x / m for x in acc["mc"]]
+        tensor = [[0.0] * 3 for _ in range(3)]
+        for mass_g, centre, inertia in acc["parts"]:
+            d = [centre[k] - com[k] for k in range(3)]
+            dd = sum(x * x for x in d)
+            for i in range(3):
+                for k in range(3):
+                    shift = mass_g * ((dd if i == k else 0.0) - d[i] * d[k])  # parallel axis
+                    tensor[i][k] += inertia[i][k] + shift
+        tk = [[v * 1e-9 for v in row] for row in tensor]  # g·mm² -> kg·m²
+        half = [max((h - lo) / 2000.0, 1e-3) for lo, h in zip(acc["lo"], acc["hi"], strict=True)]
+        mid = [(h + lo) / 2000.0 for lo, h in zip(acc["lo"], acc["hi"], strict=True)]
+        body: dict[str, Any] = {
+            "name": name,
+            "parent": None,
+            "inertial": {
+                "mass": round(m / 1000.0, 6),
+                "pos": [x / 1000.0 for x in com],
+                "inertia": [tk[0][0], tk[1][1], tk[2][2], tk[0][1], tk[0][2], tk[1][2]],
+            },
+            "geoms": [{"type": "box", "size": half, "pos": mid}],
+        }
+        j = joint_of.get(name)
+        torque = None
+        if j is not None:
+            body["parent"] = j.parent
+            body["joint"] = {
+                "name": j.name,
+                "type": "hinge",
+                "axis": list(j.axis),
+                "pos": [x / 1000.0 for x in j.origin],
+                "range": [j.lower, j.upper],
+                "damping": 0.05,
+            }
+            torque = _driver_torque_nm(j.driver)
+            act: dict[str, Any] = {
+                "name": f"servo_{j.name}",
+                "joint": j.name,
+                "kind": "position",
+                "kp": kp,
+                "kv": kv,
+                "ctrlrange": [j.lower, j.upper],
+            }
+            if torque is not None:
+                act["forcerange"] = [-torque, torque]
+            actuators.append(act)
+        bodies.append(body)
+        summary.append(
+            {
+                "link": name,
+                "mass_kg": round(m / 1000.0, 4),
+                "com_mm": [round(x, 2) for x in com],
+                "joint": j.name if j else None,
+                "driver": j.driver if j else None,
+                "torque_limit_nm": round(torque, 3) if torque is not None else None,
+            }
+        )
+    return {
+        "model": {
+            "name": f"{design.name}_twin"[:48].replace(" ", "_"),
+            "bodies": bodies,
+            "actuators": actuators,
+            "initial": {j.name: 0.0 for j in design.joints},
+            "timestep": 0.001,
+            "integrator": "implicitfast",
+        },
+        "links": summary,
+        "basis": "masses, centres of mass and inertia tensors from the CAD solids (OpenCascade "
+        "volume properties scaled to each part's mass); servo torque limits from the actuator "
+        "datasheets; contacts off; box geoms are for display only",
+    }
+
+
 def _bom_and_mass(design: Any) -> dict[str, Any]:
     from vector.forge.library import CATALOGUE
 
@@ -338,6 +477,11 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
     with open(os.path.join(ctx.job_dir, f"{stem}.json"), "w") as fh:
         json.dump(sidecar, fh)
     files["json"] = ctx.keep(f"{stem}.json")
+    if design.joints:
+        # the digital twin of exactly this build (the studio's "open in MuJoCo")
+        with open(os.path.join(ctx.job_dir, f"{stem}_twin.json"), "w") as fh:
+            json.dump(twin_model(design), fh)
+        files["twin"] = ctx.keep(f"{stem}_twin.json")
     return {
         "files": files,
         **{

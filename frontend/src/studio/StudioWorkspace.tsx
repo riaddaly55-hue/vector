@@ -16,6 +16,10 @@ import type { MessageKey } from "../i18n/messages";
 import { clampAngles, linkMatrices, type CoupledLimit, type JointDef } from "../render3d/kinematics";
 import { StudioRenderer, type BrepPick, type Look, type RenderOptions, type SelectMode } from "../render3d/StudioRenderer";
 import { History, loadVersions, saveVersion, type StudioState, type Version } from "./history";
+import { exportGif, exportMp4, frameTimes } from "./export";
+import { addedBom, partPlacement, refindMate, type AddedPart } from "./mates";
+import { withGearbox, type TwinModelFile } from "../twin/designTwin";
+import type { TwinDesign } from "../twin/TwinPanel";
 import { duration, explodeStudy, jointSweepStudy, sample, type Keyframe } from "./motion";
 import "../missions/missions.css";
 import "./studio.css";
@@ -58,17 +62,7 @@ const TwinPanel = lazy(() => import("../twin/TwinPanel"));
 
 /** A part of the component library (``forge.design`` action ``library``). */
 export interface LibPart { id: string; family: string; name: string; dims_mm: Record<string, number>; mass_g: number | null; material?: string }
-/** A library part placed in the studio: its own node, mated flush to a face or the ground. */
-export interface AddedPart { key: string; component: string; name: string; mass_g: number | null; matrix: number[]; mate: string }
-
-/** Placement that puts a part's bottom centre (local -Z side of its box) at ``point`` with its +Z along ``normal``. */
-export function mateMatrix(min: number[], max: number[], point: number[], normal: number[] | null): THREE.Matrix4 {
-  const n = new THREE.Vector3(...(normal ?? [0, 0, 1])).normalize();
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
-  const foot = new THREE.Vector3((min[0]! + max[0]!) / 2, (min[1]! + max[1]!) / 2, min[2]!).applyQuaternion(q);
-  const t = new THREE.Vector3(...point).sub(foot);
-  return new THREE.Matrix4().compose(t, q, new THREE.Vector3(1, 1, 1));
-}
+export { mateMatrix } from "./mates";
 
 async function artifact(job: string, name: string): Promise<ArrayBuffer> {
   const token = getToken();
@@ -150,8 +144,15 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [keys, setKeys] = useState<Keyframe[]>([]);
   const [playT, setPlayT] = useState<number | null>(null);
   const [scrubT, setScrubT] = useState(0);
-  const playing = useRef<{ raf: number; rec: MediaRecorder | null } | null>(null);
+  const playing = useRef<{ raf: number } | null>(null);
   const [twin, setTwin] = useState(false);
+  const [twinFile, setTwinFile] = useState<TwinModelFile | null>(null);
+  // the design draws its motors without gearboxes: the twin applies an assumed reduction
+  const [gearRatio, setGearRatio] = useState(50);
+  const [gearEff, setGearEff] = useState(0.8);
+  const [exportInfo, setExportInfo] = useState("");
+  const resultRef = useRef<DesignResult | null>(null);
+  const anglesRef = useRef<Record<string, number>>({});
   const [, force] = useState(0);
   const nodesOf = useRef<Map<string, string>>(new Map());
   const measureRef = useRef(measure);
@@ -214,14 +215,25 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     nodesOf.current = nodeLinks(rr.nodeList(), res.tree);
     for (const n of hidden) rr.setVisible(n, false);
     pose(res, a);
-    for (const p of addedRef.current) {
-      const g = partGlb.current.get(p.component);
-      if (g) await rr.addPart(p.key, g, new THREE.Matrix4().fromArray(p.matrix));
+    if (addedRef.current.length) {
+      const next: AddedPart[] = [];
+      for (const p0 of addedRef.current) {
+        const g = partGlb.current.get(p0.component);
+        if (!g) continue;
+        let p = p0;
+        if (p.mate) {
+          const m = refindMate(p.mate, rr.nodeFaces(p.mate.host));
+          p = m ? { ...p, mate: m } : { ...p, mate: null, ground: rr.groundSpot(), label: t("studio.mate_lost") };
+        }
+        await rr.addPart(p.key, g, partPlacement(p), p.mate?.host ?? null);
+        next.push(p);
+      }
+      setAdded(next);
     }
     rr.setExplode(explode);
     rr.setSection(section, offset);
     setLoaded((n) => n + 1);
-  }, [hidden, pose, explode, section, offset]);
+  }, [hidden, pose, explode, section, offset, t]);
 
   const adopt = useCallback((j: string, res: DesignResult, a?: Record<string, number>) => {
     const p = Object.fromEntries(res.parameters.map((x) => [x.name, x.value]));
@@ -234,12 +246,17 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     return { p, ang };
   }, []);
 
+  // one build at a time: a request made while one runs waits (the latest one wins); a repeat of
+  // the running parameter set (the blur that follows Enter) is dropped
   const inFlight = useRef<string | null>(null);
+  const queued = useRef<{ p: Record<string, number>; label: string; record: boolean } | null>(null);
+  const buildRef = useRef<(p: Record<string, number>, label: string, record?: boolean) => Promise<boolean>>(async () => false);
   const build = useCallback(async (p: Record<string, number>, label: string, record = true): Promise<boolean> => {
-    // one build per parameter set: the blur that follows Enter (the input is disabled while
-    // busy) used to start a second, identical build that then held the worker
     const sig = JSON.stringify(p);
-    if (inFlight.current === sig) return false;
+    if (inFlight.current !== null) {
+      if (inFlight.current !== sig) queued.current = { p, label, record };
+      return false;
+    }
     inFlight.current = sig;
     setStatus({ kind: "busy", text: t("studio.building") });
     const t0 = performance.now();
@@ -271,8 +288,14 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       return false;
     } finally {
       inFlight.current = null;
+      const q = queued.current;
+      queued.current = null;
+      if (q && JSON.stringify(q.p) !== sig) void buildRef.current(q.p, q.label, q.record);
     }
   }, [adopt, angles, design, show, t]);
+  buildRef.current = build;
+  resultRef.current = result;
+  anglesRef.current = angles;
 
   // first load: an existing job from the chat, else a fresh default build
   useEffect(() => {
@@ -423,13 +446,20 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     try {
       const glb = await fetchPart(part.id);
       const key = `${part.id}#${Date.now().toString(36)}`;
-      const box = await rr.addPart(key, glb, new THREE.Matrix4());
-      const onFace = target && target.normal ? target : null;
-      const m = mateMatrix(box.min, box.max, onFace ? onFace.point : rr.groundSpot(), onFace ? onFace.normal : [0, 0, 1]);
-      rr.setNodeMatrix(key, m);
-      const mate = onFace ? `${t("studio.mate_face")} ${onFace.node}` : t("studio.mate_ground");
-      setAdded((a) => [...a, { key, component: part.id, name: part.name, mass_g: part.mass_g, matrix: m.toArray(), mate }]);
-      setStatus({ kind: "idle", text: `${part.name} — ${mate}` });
+      const onFace = target && target.local.normal ? target : null;
+      const host = onFace ? onFace.node : null;
+      const box = await rr.addPart(key, glb, new THREE.Matrix4(), host);
+      const L = onFace?.local;
+      const label = onFace ? `${t("studio.mate_face")} ${onFace.node}` : target ? t("studio.mate_curved") : t("studio.mate_ground");
+      const p: AddedPart = {
+        key, component: part.id, name: part.name, mass_g: part.mass_g, box: { min: box.min, max: box.max },
+        mate: L && L.normal && host ? { host, normal: L.normal, centroid: L.centroid, offset: [L.point[0] - L.centroid[0], L.point[1] - L.centroid[1], L.point[2] - L.centroid[2]] } : null,
+        ground: onFace ? null : rr.groundSpot(),
+        label,
+      };
+      rr.placePart(key, partPlacement(p));
+      setAdded((a) => [...a, p]);
+      setStatus({ kind: "idle", text: `${part.name} — ${label}` });
     } catch (e) {
       setStatus({ kind: "error", text: `${t("studio.failed")}: ${e instanceof Error ? e.message : String(e)}` });
     }
@@ -452,12 +482,34 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     void addPart(part, face);
   };
 
+  // ---- the physics twin of exactly this build (forge writes <design>_twin.json per build)
+  const twinName = result?.files.twin;
+  useEffect(() => {
+    setTwinFile(null);
+    if (!twin || !job || !twinName) return;
+    let live = true;
+    void artifact(job, twinName)
+      .then((b) => { if (live) setTwinFile(JSON.parse(new TextDecoder().decode(b)) as TwinModelFile); })
+      .catch(() => { if (live) setTwinFile(null); });
+    return () => { live = false; };
+  }, [twin, job, twinName]);
+  const twinDesign = useMemo<TwinDesign | undefined>(() => {
+    if (!twinFile || !result) return undefined;
+    return {
+      label: `${result.name} (${t("studio.twin_this")})`,
+      model: withGearbox(twinFile.model, gearRatio, gearEff),
+      study: keys.length >= 2 ? { duration: duration(keys), at: (tt: number) => sample(keys, tt).angles } : undefined,
+    };
+  }, [twinFile, result, gearRatio, gearEff, keys, t]);
+
   // ---- motion studies (Directive #5 item E): keyframes, play, animated explode, video export
   const applyFrame = (pose_: { angles: Record<string, number>; explode: number }) => {
-    if (!result) return;
-    const a = clampAngles(result.joints, result.coupled_limits, { ...angles, ...pose_.angles });
+    const res = resultRef.current;
+    if (!res) return;
+    const a = clampAngles(res.joints, res.coupled_limits, { ...anglesRef.current, ...pose_.angles });
+    anglesRef.current = a;
     setAngles(a);
-    pose(result, a);
+    pose(res, a);
     setExplode(pose_.explode);
   };
 
@@ -465,26 +517,13 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     const p = playing.current;
     if (!p) return;
     cancelAnimationFrame(p.raf);
-    if (p.rec && p.rec.state !== "inactive") p.rec.stop();
     playing.current = null;
     setPlayT(null);
   };
 
-  const play = (record: boolean) => {
+  const play = () => {
     if (!keys.length || playing.current) return;
     const total = duration(keys);
-    let rec: MediaRecorder | null = null;
-    const canvas = r.current?.renderer.domElement;
-    if (record && canvas && typeof MediaRecorder !== "undefined" && "captureStream" in canvas) {
-      const chunks: Blob[] = [];
-      rec = new MediaRecorder((canvas as HTMLCanvasElement).captureStream(30), { mimeType: "video/webm" });
-      rec.ondataavailable = (e) => chunks.push(e.data);
-      rec.onstop = () => {
-        void new Blob(chunks, { type: "video/webm" }).arrayBuffer().then((b) => saveBlob(b, `${design}-motion.webm`));
-        setStatus({ kind: "idle", text: t("studio.recorded") });
-      };
-      rec.start();
-    }
     const t0 = performance.now();
     const step = () => {
       const el = (performance.now() - t0) / 1000;
@@ -496,21 +535,43 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       }
       playing.current!.raf = requestAnimationFrame(step);
     };
-    playing.current = { raf: requestAnimationFrame(step), rec };
+    playing.current = { raf: requestAnimationFrame(step) };
   };
 
   useEffect(() => () => stopPlay(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const addedMass = added.reduce((s, p) => s + (p.mass_g ?? 0), 0);
-  const addedRows = useMemo(() => {
-    const m = new Map<string, { item: string; qty: number; mass: number | null }>();
-    for (const p of added) {
-      const row = m.get(p.component) ?? { item: p.name, qty: 0, mass: p.mass_g };
-      row.qty += 1;
-      m.set(p.component, row);
+  // frame-exact export: pose and draw every frame of the study, then encode (MP4 or GIF)
+  const exportStudy = async (format: "mp4" | "gif") => {
+    const res = resultRef.current, rr = r.current;
+    if (!res || !rr || !keys.length || busy) return;
+    stopPlay();
+    const keep = { ...anglesRef.current }, keepExplode = explode;
+    const fps = format === "gif" ? 15 : 30;
+    const times = frameTimes(duration(keys), fps);
+    setStatus({ kind: "busy", text: t("studio.exporting") });
+    const draw = (_i: number, tt: number) => {
+      const f = sample(keys, tt);
+      pose(res, clampAngles(res.joints, res.coupled_limits, { ...keep, ...f.angles }));
+      rr.setExplode(f.explode);
+      return rr.renderNow();
+    };
+    try {
+      const canvas = rr.renderer.domElement;
+      const src = { width: canvas.width, height: canvas.height };
+      const out = format === "gif" ? await exportGif(times, draw, src, fps) : await exportMp4(times, draw, src, fps);
+      saveBlob(await out.blob.arrayBuffer(), `${design}-motion.${out.ext}`);
+      const info = `${out.ext.toUpperCase()} · ${out.frames} ${t("studio.frames")} · ${out.width}×${out.height} · ${out.codec} · ${(out.blob.size / 1024).toFixed(0)} KB`;
+      setExportInfo(info);
+      setStatus({ kind: "idle", text: `${t("studio.exported")}: ${info}` });
+    } catch (e) {
+      setStatus({ kind: "error", text: `${t("studio.failed")}: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      pose(res, keep);
+      rr.setExplode(keepExplode);
     }
-    return [...m.values()];
-  }, [added]);
+  };
+
+  const { rows: addedRows, mass_g: addedMass } = useMemo(() => addedBom(added), [added]);
 
   const distance = points.length === 2 ? points[0]!.distanceTo(points[1]!) : null;
   const nodesByLink = useMemo(() => {
@@ -623,7 +684,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
             <ul className="vx-studio-added" data-testid="studio-added">
               {added.map((p) => (
                 <li key={p.key} className="vx-studio-row">
-                  <span><strong>{p.name}</strong> <small>{p.mate}</small></span>
+                  <span><strong>{p.name}</strong> <small>{p.label}</small></span>
                   <button type="button" onClick={() => removePart(p.key)}>{t("studio.remove")}</button>
                 </li>
               ))}
@@ -769,8 +830,9 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           <div className="vx-studio-row">
             {playT === null ? (
               <>
-                <button type="button" disabled={!keys.length} data-testid="studio-play" onClick={() => play(false)}>▶ {t("studio.play")}</button>
-                <button type="button" disabled={!keys.length} data-testid="studio-record" onClick={() => play(true)}>● {t("studio.record")}</button>
+                <button type="button" disabled={!keys.length} data-testid="studio-play" onClick={play}>▶ {t("studio.play")}</button>
+                <button type="button" disabled={!keys.length || busy} data-testid="studio-export-mp4" onClick={() => void exportStudy("mp4")}>{t("studio.export_mp4")}</button>
+                <button type="button" disabled={!keys.length || busy} data-testid="studio-export-gif" onClick={() => void exportStudy("gif")}>{t("studio.export_gif")}</button>
               </>
             ) : (
               <button type="button" data-testid="studio-stop" onClick={stopPlay}>■ {t("studio.stop")}</button>
@@ -779,6 +841,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           </div>
           <div className="vx-studio-row">
             <input type="range" min={0} max={Math.max(duration(keys), 0.1)} step={0.05} disabled={!keys.length || playT !== null} value={playT ?? scrubT} aria-label={t("studio.scrub")} data-testid="studio-scrub" onChange={(e) => { const v = Number(e.target.value); setScrubT(v); applyFrame(sample(keys, v)); }} />
+            {exportInfo && <small data-testid="studio-export-info">{exportInfo}</small>}
             <small data-testid="studio-keys">{keys.length} {t("studio.keys")} · {duration(keys).toFixed(1)} s{playT !== null ? ` · ${Math.min(playT, duration(keys)).toFixed(1)} s` : ""}</small>
           </div>
         </div>
@@ -788,8 +851,19 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
         {twin && (
           <div className="vx-studio-twin" data-testid="studio-twin">
             <p className="vx-ms-dim">{t("studio.physics_note")}</p>
+            {twinFile && (
+              <>
+                <div className="vx-studio-row" data-testid="studio-gearbox">
+                  <label>{t("studio.gear_ratio")} <input type="number" min={1} max={500} step={1} value={gearRatio} onChange={(e) => setGearRatio(Math.min(500, Math.max(1, Number(e.target.value) || 1)))} data-testid="studio-gear-ratio" /></label>
+                  <label>{t("studio.gear_eff")} <input type="number" min={0.3} max={1} step={0.05} value={gearEff} onChange={(e) => setGearEff(Math.min(1, Math.max(0.3, Number(e.target.value) || 0.8)))} data-testid="studio-gear-eff" /></label>
+                </div>
+                <small className="vx-ms-dim" data-testid="studio-twin-basis">
+                  {twinFile.links.reduce((a, l) => a + l.mass_kg, 0).toFixed(3)} kg · {twinFile.links.length} {t("studio.links")} · {t("studio.gear_assumed")} · {twinFile.basis}
+                </small>
+              </>
+            )}
             <Suspense fallback={<p className="vx-ms-dim">{t("studio.loading")}</p>}>
-              <TwinPanel />
+              <TwinPanel key={twinDesign ? "design" : "presets"} design={twinDesign} />
             </Suspense>
           </div>
         )}

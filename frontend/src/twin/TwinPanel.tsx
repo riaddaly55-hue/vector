@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18n";
 import { MultibodyStage } from "../forge/MultibodyStage";
 import { boundsOf, type Box2, type Plane } from "../forge/multibodyMath";
+import { saturated, torqueLimits, type TwinModelFile } from "./designTwin";
 import { controlRange, TwinClient, type Loaded, type Telemetry, type TwinEvent } from "./twinClient";
 
 /** Trace colours: gold, orange, ember, light gold, grey (brand palette only). */
@@ -12,7 +13,7 @@ const STAGE: Plane = "xz";
 const fmt = (n: number | null | undefined, p = 4) => (n === null || n === undefined || !Number.isFinite(n) ? "—" : String(Number(n.toPrecision(p))));
 
 /** Live plot of every joint position over the last ten seconds of simulated time. */
-function TelemetryPlot({ history, label }: { history: Telemetry[]; label: string }) {
+function TelemetryPlot({ history, label, pick = (f) => f.q, testId = "twin-plot" }: { history: Telemetry[]; label: string; pick?: (f: Telemetry) => number[]; testId?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
@@ -23,9 +24,9 @@ function TelemetryPlot({ history, label }: { history: Telemetry[]; label: string
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, w, h);
     const t1 = history[history.length - 1]!.t, t0 = t1 - WINDOW_S;
-    const n = history[0]!.q.length;
+    const n = pick(history[0]!).length;
     let lo = Infinity, hi = -Infinity;
-    for (const f of history) for (const v of f.q) {
+    for (const f of history) for (const v of pick(f)) {
       lo = Math.min(lo, v);
       hi = Math.max(hi, v);
     }
@@ -46,7 +47,7 @@ function TelemetryPlot({ history, label }: { history: Telemetry[]; label: string
       ctx.beginPath();
       history.forEach((f, i) => {
         const x = ((f.t - t0) / WINDOW_S) * w;
-        const y = h - ((f.q[k]! - lo) / (hi - lo)) * h;
+        const y = h - (((pick(f)[k] ?? 0) - lo) / (hi - lo)) * h;
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
@@ -56,18 +57,32 @@ function TelemetryPlot({ history, label }: { history: Telemetry[]; label: string
     ctx.font = "11px sans-serif";
     ctx.fillText(`${fmt(hi, 4)}`, 4, 12);
     ctx.fillText(`${fmt(lo, 4)}`, 4, h - 4);
-  }, [history]);
-  return <canvas ref={ref} width={480} height={140} className="vx-twin-plot" data-testid="twin-plot" role="img" aria-label={label} />;
+  }, [history, pick]);
+  return <canvas ref={ref} width={480} height={140} className="vx-twin-plot" data-testid={testId} role="img" aria-label={label} />;
 }
 
+/** The studio's own design for the twin: its model spec and, optionally, its motion study. */
+export interface TwinDesign {
+  label: string;
+  model: TwinModelFile["model"];
+  /** a keyframed study (joint targets in degrees at time t) the servos can be driven with */
+  study?: { duration: number; at: (t: number) => Record<string, number> };
+}
+
+const pickTau = (f: Telemetry) => f.tau;
+const DESIGN = "this design";
+
 /** Digital-twin control panel: a MuJoCo session in a sandboxed worker, driven over the twin WebSocket. */
-export function TwinPanel() {
+export function TwinPanel({ design }: { design?: TwinDesign } = {}) {
   const { t } = useI18n();
   const client = useRef<TwinClient | null>(null);
   const [open, setOpen] = useState(false);
   const [session, setSession] = useState<string | null>(null);
   const [presets, setPresets] = useState<string[]>(["robot_arm", "double_pendulum", "pendulum", "slider_crank"]);
-  const [preset, setPreset] = useState("robot_arm");
+  const [preset, setPreset] = useState(design ? DESIGN : "robot_arm");
+  const [driving, setDriving] = useState(false);
+  const drive = useRef<number | null>(null);
+  const limits = design && preset === DESIGN ? torqueLimits(design.model) : {};
   const [model, setModel] = useState<Loaded | null>(null);
   const [tel, setTel] = useState<Telemetry | null>(null);
   const [history, setHistory] = useState<Telemetry[]>([]);
@@ -117,7 +132,10 @@ export function TwinPanel() {
     }
   }, [t]);
 
-  useEffect(() => () => client.current?.close(), []);
+  useEffect(() => () => {
+    if (drive.current !== null) clearInterval(drive.current);
+    client.current?.close();
+  }, []);
   useEffect(() => {
     const id = setInterval(() => force((x) => x + 1), 1000);  // refresh the rate and latency labels
     return () => clearInterval(id);
@@ -138,7 +156,33 @@ export function TwinPanel() {
   const send = (cmd: Record<string, unknown> & { cmd: string }) => client.current?.send(cmd);
   const load = () => {
     setBusy(true);
-    send({ cmd: "load", preset });
+    if (preset === DESIGN && design) send({ cmd: "load", model: design.model });
+    else send({ cmd: "load", preset });
+  };
+  // servo-driven study: stream the keyframed joint targets to the position servos while the
+  // physics runs (20 Hz per joint, inside the session's command budget); MuJoCo decides whether
+  // the servos can follow within their torque limits
+  const stopDrive = () => {
+    if (drive.current !== null) clearInterval(drive.current);
+    drive.current = null;
+    setDriving(false);
+  };
+  const startDrive = () => {
+    const st = design?.study;
+    if (!st || !model) return;
+    stopDrive();
+    send({ cmd: "run", rate_hz: 50 });
+    const t0 = performance.now();
+    setDriving(true);
+    drive.current = window.setInterval(() => {
+      const tt = (performance.now() - t0) / 1000;
+      const targets_ = st.at(Math.min(tt, st.duration));
+      for (const [joint, value] of Object.entries(targets_)) {
+        if (model.joints.some((j) => j.name === joint)) send({ cmd: "set_target", joint, value });
+      }
+      setTargets((s) => ({ ...s, ...targets_ }));
+      if (tt >= st.duration + 1) stopDrive();
+    }, 50);
   };
 
   const stats = client.current?.stats;
@@ -151,6 +195,7 @@ export function TwinPanel() {
           {open ? t("twin.disconnect") : t("twin.connect")}
         </button>
         <select value={preset} onChange={(e) => setPreset(e.target.value)} disabled={!open} aria-label={t("twin.preset")} data-testid="twin-preset">
+          {design && <option value={DESIGN}>{design.label}</option>}
           {presets.map((p) => (
             <option key={p} value={p}>
               {p}
@@ -176,6 +221,11 @@ export function TwinPanel() {
             <button type="button" className="vx-btn" disabled={!open} onClick={() => send({ cmd: "reset" })} data-testid="twin-reset">
               {t("twin.reset")}
             </button>
+            {design?.study && preset === DESIGN && (
+              <button type="button" className="vx-btn" disabled={!open} aria-pressed={driving} onClick={driving ? stopDrive : startDrive} data-testid="twin-drive">
+                {driving ? t("twin.drive_stop") : t("twin.drive")}
+              </button>
+            )}
           </div>
           {tel && bounds.current && (
             <MultibodyStage geoms={model.geoms} frame={tel.pose} plane={STAGE} bounds={bounds.current} label={t("twin.view")} width={480} height={260} />
@@ -188,6 +238,7 @@ export function TwinPanel() {
                 <th>q</th>
                 <th>q̇</th>
                 <th>τ</th>
+                {design && preset === DESIGN && <th>{t("twin.limit")}</th>}
                 <th>kp / kv</th>
               </tr>
             </thead>
@@ -226,6 +277,12 @@ export function TwinPanel() {
                     <td>{fmt(tel?.q[k])}</td>
                     <td>{fmt(tel?.qd[k])}</td>
                     <td>{fmt(tel?.tau[k])}</td>
+                    {design && preset === DESIGN && (
+                      <td data-testid={`twin-limit-${j.name}`}>
+                        {fmt(limits[j.name] ?? null, 3)}
+                        {saturated(tel?.tau[k], limits[j.name]) && <strong className="vx-twin-sat" data-testid={`twin-sat-${j.name}`}> {t("twin.saturated")}</strong>}
+                      </td>
+                    )}
                     <td>
                       {a && a.kind !== "motor" && g ? (
                         <span className="vx-twin-gains">
@@ -245,6 +302,7 @@ export function TwinPanel() {
             </tbody>
           </table>
           <TelemetryPlot history={history} label={t("twin.plot")} />
+          <TelemetryPlot history={history} label={t("twin.plot_tau")} pick={pickTau} testId="twin-plot-tau" />
         </>
       )}
       <p className="vx-chat-meta" data-testid="twin-status">

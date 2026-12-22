@@ -51,6 +51,59 @@ export function faceRegion(index: ArrayLike<number>, tri: number): number[] {
   return out.sort((a, b) => a - b);
 }
 
+/** Every B-rep face of a mesh in one pass: triangle lists, one per face (ordered by first triangle). */
+export function faceRegions(index: ArrayLike<number>): number[][] {
+  const nTri = Math.floor(index.length / 3);
+  // union-find over triangles that share a vertex index
+  const parent = new Int32Array(nTri);
+  for (let t = 0; t < nTri; t++) parent[t] = t;
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]!]!;
+      x = parent[x]!;
+    }
+    return x;
+  };
+  const owner = new Map<number, number>();
+  for (let t = 0; t < nTri; t++) {
+    for (let k = 0; k < 3; k++) {
+      const v = index[3 * t + k]!;
+      const o = owner.get(v);
+      if (o === undefined) owner.set(v, t);
+      else {
+        const a = find(o), b = find(t);
+        if (a !== b) parent[Math.max(a, b)] = Math.min(a, b);
+      }
+    }
+  }
+  const groups = new Map<number, number[]>();
+  for (let t = 0; t < nTri; t++) {
+    const r = find(t);
+    const g = groups.get(r);
+    if (g) g.push(t);
+    else groups.set(r, [t]);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Find a planar face again after a rebuild: the face whose normal is within ``maxDeg`` of
+ * ``normal`` and whose centroid is nearest ``centroid``. Returns its index in ``faces`` or -1.
+ */
+export function matchFace(faces: FaceInfo[], normal: Vec3, centroid: Vec3, maxDeg = 2): number {
+  const cosMax = Math.cos((maxDeg * Math.PI) / 180);
+  let best = -1, bestD = Infinity;
+  faces.forEach((f, i) => {
+    if (!f.normal || dot(f.normal, normal) < cosMax) return;
+    const d = len(sub(f.centroid, centroid));
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
 export interface FaceInfo {
   triangles: number;
   area_mm2: number;
