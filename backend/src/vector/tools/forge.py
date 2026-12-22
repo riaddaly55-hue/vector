@@ -343,32 +343,62 @@ async def _materials(a: MaterialsArgs, ctx: ToolContext) -> Out:
     return ForgeOut(tool=MATERIALS, verdict="data", data=sel, text=f"{a.index}: {top}")
 
 
+def _short_sources(srcs: list[str]) -> str:
+    return "; ".join(x.split(",")[0] for x in srcs)
+
+
 async def _body(a: BodyArgs, ctx: ToolContext) -> Out:
+    who = f"{a.height_m:g} m, {a.mass_kg:g} kg"
     try:
         if a.action == "rom":
             data = body.rom(a.joint)
-            text = f"{len(data['ranges'])} typical ranges of motion"
+            vals = [
+                f"{r['joint']} {r['motion'].replace('_', ' ')} {r['typical_max_deg']:g}°"
+                + (
+                    f" (model limit {r['rajagopal_model_limit_deg']:g}°)"
+                    if r["rajagopal_model_limit_deg"] not in (None, r["typical_max_deg"])
+                    else ""
+                )
+                for r in data["ranges"]
+            ]
+            text = "typical active range of motion: " + "; ".join(vals)
         elif a.action == "pose":
             data = body.pose(a.height_m, a.mass_kg, a.angles)
             text = (
                 f"centre of mass {data['com_m'][1]:.3f} m high "
-                f"({data['com_height_fraction']:.3f} of stature), "
-                f"{'over' if data['com_over_foot'] else 'NOT over'} the feet"
+                f"({data['com_height_fraction']:.3f} of stature) and "
+                f"{data['com_m'][0]:+.3f} m forward of the ankle, "
+                f"{'over' if data['com_over_foot'] else 'NOT over'} the feet; hip flexion "
+                f"{data['hip_flexion_deg']:.0f}° ({who})"
             )
         elif a.action == "reach":
             data = body.reach(a.height_m, a.samples)
-            text = f"maximum reach {data['max_reach_m']:.3f} m from the shoulder"
+            text = (
+                f"maximum reach {data['max_reach_m']:.3f} m from the shoulder; overhead "
+                f"fingertip height {data['overhead_fingertip_height_m']:.3f} m "
+                f"(stature {a.height_m:g} m)"
+            )
         elif a.action == "shoulder_load":
             data = body.shoulder_load(a.height_m, a.mass_kg, a.payload_kg, a.shoulder_flexion_deg)
-            text = f"static shoulder moment {data['shoulder_moment_nm']:.2f} N·m"
+            text = (
+                f"static shoulder moment {data['shoulder_moment_nm']:.2f} N·m with "
+                f"{a.payload_kg:g} kg in the hand, straight arm at {a.shoulder_flexion_deg:g}° "
+                f"flexion ({who}; gravity only, no muscle forces)"
+            )
         else:
             data = body.segments(a.height_m, a.mass_kg)
-            text = f"{len(data['segments'])} segments for {a.height_m:g} m, {a.mass_kg:g} kg"
+            vals = [
+                f"{r['segment'].replace('_', ' ')} {r['mass_kg']:.2f} kg"
+                + (f", {r['length_m']:.3f} m" if r["length_m"] is not None else "")
+                for r in data["segments"]
+            ]
+            text = f"segments for {who}: " + "; ".join(vals)
     except body.BodyError as exc:
         raise ToolError("invalid_input", str(exc), status=422) from exc
     if data.get("warnings"):
-        text += f" ({len(data['warnings'])} angle warning(s))"
-    return ForgeOut(tool=BODY, verdict="data", data=data, text=f"{text} - generic adult model")
+        text += ". Warnings: " + "; ".join(data["warnings"])
+    text += f". Generic adult model (sources: {_short_sources(data['sources'])})"
+    return ForgeOut(tool=BODY, verdict="data", data=data, text=text)
 
 
 async def _part(a: PartArgs, ctx: ToolContext) -> Out:

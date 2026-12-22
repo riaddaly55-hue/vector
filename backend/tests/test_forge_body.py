@@ -150,3 +150,19 @@ def test_every_result_names_its_sources_and_the_generic_model_note() -> None:
     assert {r["joint"] for r in B.rom("knee")["ranges"]} == {"knee"}
     with pytest.raises(B.BodyError):
         B.rom("tail")
+
+
+def test_the_tool_reply_states_values_inputs_warnings_and_sources() -> None:
+    import asyncio
+
+    from vector.tools.forge import BodyArgs, _body
+
+    def run(**kw: object) -> str:
+        return asyncio.run(_body(BodyArgs(**kw), None)).text  # type: ignore[arg-type]
+
+    assert "knee flexion 135°" in run(action="rom", joint="knee")
+    load = run(action="shoulder_load", payload_kg=5)
+    assert "43.47 N·m" in load and "5 kg" in load and "Winter" in load
+    bad = run(action="pose", angles={"knee_flexion": 170})
+    assert "Warnings:" in bad and "knee_flexion" in bad
+    assert "upper arm 1.96 kg" in run(action="segments")
