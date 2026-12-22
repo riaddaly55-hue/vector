@@ -12,7 +12,15 @@ the Model Router, every tool gated by Guardian. Tagline: THINK BEYOND THE KNOWN.
 - **Claude Code (you)** — the implementer. Follow the current directive; when it conflicts with
   older documents, the directive wins unless it would weaken safety or Guardian.
 
-## Current phase: SUPERVISOR DIRECTIVE #5 — studio quality (alongside #4)
+## Current phase: SUPERVISOR DIRECTIVES #6/#7/#8 (owner priority)
+
+Owner-first behaviour (#7), full systems mastery M1-M9 (#6), universal scientific research and
+virtual experimentation (#8). Plan, order and the boundary note: `docs/directive-6.md`;
+evidence in `docs/verification/d6/`. The safety-boundary module and the safety rules below are
+unchanged: the directive's closing sentence about weapon construction blueprints is not adopted.
+Phase 1 is #7 (prompts, owner settings panel, >=40 owner-prompt tests).
+
+## Previous phase: SUPERVISOR DIRECTIVE #5 — studio quality (alongside #4)
 
 Owner: current results are "very primitive"; match and exceed his reference videos (R1-R5 in
 `docs/directive-5.md`) with ORIGINAL, GENERIC designs (no suit or helmet parts). Items A-H

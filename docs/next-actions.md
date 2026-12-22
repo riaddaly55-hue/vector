@@ -5,6 +5,16 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-22, DIRECTIVES #6/#7/#8 received — owner priority)
+
+- Plan and boundary note: [`directive-6.md`](directive-6.md). **Next: phase 1 = #7 owner-first**
+  (Core/Planner/Chat/Agent prompts, HUD owner settings panel persisted in project memory,
+  >=40 owner-prompt tests EN+AR, reviewer tone scores). The safety module stays unchanged.
+- D5 state at the switch: F reviewer blockers fixed in `f1ab250` (design-derived load,
+  junction fillets, 3.06 % convergence on 23k/33k/52k nodes, runs on the standard profile).
+  Open D5 items: A (selection, screenshots, rebuild log), C drag-in/mate, D fps at 500k and a
+  timed 1080p still, E studio motion, B2, B3, G, H; reviewer re-score pending.
+
 ## Checkpoint (2026-12-22, SUPERVISOR DIRECTIVE #4 — engineering capabilities)
 
 - Cap 5 (body model, `forge.body` 0.2.0): done. Independent review REJECT, 3 blockers fixed;

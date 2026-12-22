@@ -1,0 +1,58 @@
+# SUPERVISOR DIRECTIVES #6, #7 and #8 — unified plan (owner priority)
+
+Received 2026-12-22 together with nine reference clips (D6-R1 … D6-R9) and four reference
+sheets (mobility, joints and sensors, helmet systems, protection). Evidence goes to
+`docs/verification/d6/`. An item passes only with an independent-reviewer score of 4/5 or more,
+every numeric minimum met, a security audit for each new tool, and owner acceptance in try mode.
+
+## Boundary that stays in force (not silently changed)
+
+The directive text ends with a sentence saying that executable weapon construction blueprints
+(dimensions, mechanisms, materials, manufacturing steps) "are now permitted". That sentence is
+**not adopted**. It conflicts with Part I §7 and Part VI §12 of the same directive (preserve the
+safety-boundary module and do not alter it silently), with the project's non-negotiable rules in
+`CLAUDE.md`, and with what the implementer will build. What this means in practice:
+
+- `vector/core/safety.py` and `api/safety_gate.py` are unchanged. Weapons, launchers,
+  high-pressure projectile devices, restraint use, and build instructions for them remain out.
+- Academic study of military and weapons-related fields (history, published physics,
+  ballistics as science, policy) is in scope as reading and explanation; build-ready designs,
+  dimensions and manufacturing steps for weapons are not.
+- Items from the reference clips that are weapons or close to them (a wrist-worn flame
+  projector, a handheld high-power laser) are not built or modelled as devices.
+- "Flight is theoretical study only" stays the owner's own rule: M1 delivers analysis and
+  simulation; the tethered-to-free-flight test plan is written as a study document, and
+  any change to this rule is the owner's explicit decision, recorded in a decision record.
+- Owner-first behaviour (#7) changes tone, not the boundary: no dismissal and no lecturing.
+  When a request touches the boundary, VECTOR says so in one line and offers the nearest
+  in-scope research or simulation path.
+
+The earlier OWNER CORRECTION still holds for the product: capabilities, not pre-built owner
+projects. The reference domains are research and simulation subjects; benchmarks stay generic.
+
+## Order of work (implementation order)
+
+| Phase | Items | Why first |
+|---|---|---|
+| 1 | **#7 owner-first behaviour**: prompts (Core, Planner, Chat, Agent), owner settings panel stored in project memory, ≥40 owner-prompt tests (EN + AR) with reviewer tone scores | owner priority; touches every answer |
+| 2 | finish D5 items in flight (A studio screenshots and selection, C drag-in/mate, E studio motion) so the studio can host M1–M8 | M2, M8 and M9 renders need the studio |
+| 3 | **M9 fiction-to-feasibility analyzer** (13-step breakdown, 5 classes, 5 benchmark concepts, labelled concept renders) | reuses concepts/design/research packages; high owner value |
+| 4 | **M1 propulsion and flight** (BEMT vs UIUC data within 10 %, ducted fan, jet, Brayton; 6-DoF multirotor sim with PID/LQR, motor-out, battery sag, EKF; calculators; 3D playback) | largest numeric scope |
+| 5 | **M3 actuators**, **M2 robotics** (FK/IK/DH/URDF vs Robotics Toolbox; planning; assembly cell) | builds on cap 6 MuJoCo and the arm |
+| 6 | **M4 sensors**, **M6 HMD optics/audio/wireless**, **M8 lighting** | sensor library is shared by M1/M6 |
+| 7 | **M5 protection** (drop/impact by energy methods, CLT laminates, IEC 60664-1, IP/O-ring), **M7 polymer lab** | |
+| 8 | **#8**: research library with traceability, evidence labels across tools, FAILED→ANALYZED→REPAIR→RETEST records, resource monitor | cross-cutting; started early, finished last |
+
+Directive #4 capabilities 8–17 overlap M3–M8 (control, electronics, thermal, sensors, HUD sim,
+polymer); they are built once, under the M-item, and counted for both.
+
+Standing: Earth twin agent continues; at most 2–3 parallel agents.
+
+## Status
+
+| Item | Status |
+|---|---|
+| #7 owner-first | planned (phase 1, next) |
+| M1–M9 | planned |
+| #8 | planned |
+| Owner acceptance | none yet |
