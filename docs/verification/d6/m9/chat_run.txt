@@ -1,0 +1,9 @@
+=== c_fusion
+---
+ENGINE RESULT · SELECTED BY RULES, NO MODEL
+
+Feasibility of: palm-sized fusion power source (engine: feasibility analysis, tool feasibility.analyze)
+
+palm-sized fusion power source: Requires a technological breakthrough as described (Compact power source). Best known path: Established — Lower power, longer runtime from batteries. Largest gaps: Fusion power density 11,100× (breakthrough); Neutron shield mass 4,840× (breakthrough); Neutron wall load 154× (breakthrough). 30 labelled values (assumed 10, computed 16, reference 4); 5 references.
+
+Integrity checks passed · Integrity only — not a check of correctness.

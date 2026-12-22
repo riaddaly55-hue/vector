@@ -1,16 +1,43 @@
 # M1 propulsion and flight: evidence
 
-Simulations and calculations, not flight tests. Methods and accuracy: `docs/flight.md`.
+Simulations and calculations, not flight tests. Methods, accuracy and limits: `docs/flight.md`.
+Captured at commit 1e929d4 from the try server with a headless browser.
 
 | File | Shows |
 |---|---|
 | `before.jpg` | the HUD before the workspace opens |
-| `quad_waypoints.jpg` | quadrotor, PID on the EKF estimate, four waypoints |
-| `quad_motor_out.jpg` | motor 1 fails at 10 s; the quadrotor hits the ground at 14.2 s |
-| `hex_motor_out.jpg` | hexarotor (PPNNPN), the same failure; it stays in control |
-| `propeller.jpg`, `hover.jpg`, `turbojet.jpg` | the calculators |
-| `hud_run.txt` | the text of every run, from a headless browser against the try server |
+| `quad_tour.jpg`, `quad_follow.jpg` | quadrotor, PID on the EKF estimate; overview and follow camera |
+| `quad_motor_out.jpg` | motor 1 fails at 10 s; the quadrotor hits the ground at 14.3 s |
+| `hex_motor_out.jpg` | hexarotor (PPNNPN), LQR, the same failure and then a gust; it stays in control |
+| `design.jpg`, `design_plan.jpg` | conceptual design for a 100 kg payload; FMEA and test plan |
+| `design_flight.jpg`, `design_follow.jpg`, `design_gust.jpg` | that 205 kg design flown with a motor out and a gust |
+| `vtol_cruise.jpg`, `vtol_climb.jpg` | 12 kg lift-plus-cruise VTOL mission |
+| `propeller.jpg`, `hover.jpg`, `turbojet.jpg`, `brayton.jpg` | the calculators |
+| `hud_run.txt` | the text of every HUD run |
+| `chat_run.txt` | the same engines reached from the HUD chat, in English and Arabic |
 
-Numbers from `hud_run.txt`: quadrotor final position error 0.18 m; hexarotor with one motor out
-0.18 m (PID) and 0.34 m (LQR); position-estimate error 0.14-0.16 m RMS against GPS noise of 0.5 m
-per axis. Each is a single run with a fixed noise seed.
+## Results (single runs, fixed noise seed)
+
+| Run | Result |
+|---|---|
+| Quadrotor tour | final error 0.08 m, maximum tilt 13° |
+| Quadrotor, one motor out | crashes, as expected without reduced-attitude control |
+| Hexarotor, one motor out, gust | 0.16 m and 0.32 m deviation |
+| 100 kg payload design | 205 kg take-off, 26.1 kW hover; 8/8 single and 20/28 double failures keep hover |
+| The design, motor out | 1.84 m deviation, back within 0.9 m after 5.0 s; gust 0.38 m |
+| VTOL 12 kg, 500 m | completed in 67 s; height error 1.2 m, 2.1 m with a 5 m/s vertical gust |
+
+## Against the directive's numeric targets
+
+| Target | Status |
+|---|---|
+| Propeller BEMT within 10 % of UIUC data | met as the mean per propeller on 6 of 7 held-out thin-electric propellers; **not met** on the 19×12 or on slow-flyer propellers in forward flight (table in `docs/flight.md`) |
+| Ducted fan and jet momentum against textbook cases | met (`test_rotor_momentum_theory_and_ducted_fan`, `test_static_thrust_of_a_duct_at_equal_power`) |
+| Brayton cycle against a reference case | met (Çengel & Boles, PR 8: 44.8 % with constant specific heats) |
+
+## Reviews
+
+- Independent review at 0b24bc7: 3/5, rejected. Its blockers were fixed; the second review is pending.
+- Security audit at fa4ddc3: pass with fixes. All six findings were fixed in 1e929d4: chat patterns
+  that could stall the server, unrelated questions read as flight requests, "in control" reported
+  with an empty battery or in mid-fall, gusts after the end of a run, tiny inputs, fixture terms.

@@ -1,15 +1,23 @@
-quad PID waypoints: 4553 ms | 4-rotor, 1.5 kg, PID: stayed in control, final position error 0.18 m. Maximum tilt 40°, energy 0.71 Wh, minimum voltage 15.6 V, position-estimate error 0.16 m RMS. Simulation, not a flight test.
-playing, time 3.7 / 18.0 s
-quad motor 1 out: 3987 ms | 4-rotor, 1.5 kg, PID, motor 1 failed at 10 s: lost control and hit the ground at 14.2 s. Maximum tilt 74°, energy 0.61 Wh, minimum voltage 15.4 V, position-estimate error 0.14 m RMS. Simulation, not a flight test.
-state Hit the ground · 14.2 s
-hex PPNNPN motor 1 out: 3958 ms | 6-rotor, 1.5 kg, PID, motor 1 failed at 10 s: stayed in control, final position error 0.18 m. Maximum tilt 38°, energy 0.62 Wh, minimum voltage 15.8 V, position-estimate error 0.16 m RMS. Simulation, not a flight test.
-state In control
-hex PPNNPN LQR motor 1 out: 2992 ms | 6-rotor, 1.5 kg, LQR, motor 1 failed at 10 s: stayed in control, final position error 0.34 m. Maximum tilt 24°, energy 0.61 Wh, minimum voltage 15.2 V, position-estimate error 0.16 m RMS. Simulation, not a flight test.
-state In control
+# HUD run at 1e929d4: headless Chromium, software WebGL, try server; three parts run side by side
+quad tour: 8954 ms | 4-rotor, 1.5 kg, PID: stayed in control, final position error 0.08 m. Maximum tilt 13°, energy 0.998 Wh, minimum voltage 16.1 V, estimate error 0.15 m and 0.6° RMS. Simulation, not a flight test.
+  state: In control
+playing, time 3.6 / 26.0 s
+quad motor 1 out: 6839 ms | 4-rotor, 1.5 kg, PID, motor 1 failed at 10 s: lost control and hit the ground at 14.3 s. Maximum tilt 69°, energy 0.624 Wh, minimum voltage 15.6 V, estimate error 0.19 m and 1.1° RMS. Simulation, not a flight test.
+  state: Lost control, hit the ground · 14.3 s
+hex PPNNPN LQR motor out + gust: 4867 ms | 6-rotor, 1.5 kg, LQR, motor 1 failed at 10 s: stayed in control, final position error 0.11 m. Maximum tilt 12°, energy 1.09 Wh, minimum voltage 16.0 V, estimate error 0.15 m and 0.6° RMS. After the motor failure: 0.16 m deviation, never beyond the 0.3 m band. After the gust: 0.32 m deviation, back within 0.3 m after 0.0 s. Simulation, not a flight test.
+  state: In control
 bad waypoints -> Each waypoint line needs four numbers: t x y z
-propeller 10x7: 323 ms | 10×7 in, 2 blades at 5000 rpm: static thrust 3.97 N at 38 W (CT 0.1120, CP 0.0508); best efficiency 0.70 at J = 0.59 (12.4 m/s). BEMT; geometry generic: constant-pitch twist and a typical chord distribution (assumed). Accuracy: 3-15 % mean error on five tested propellers with this assumed blade shape.
-badge Accuracy: 3-15 % mean error on five tested propellers with this assumed blade shape
-propeller 17x7: 289 ms | 17×7 in, 2 blades at 5000 rpm: static thrust 22.13 N at 251 W (CT 0.0748, CP 0.0236); best efficiency 0.61 at J = 0.35 (12.4 m/s). BEMT; geometry generic: constant-pitch twist and a typical chord distribution (assumed). Outside the validated range (two-blade thin-electric, 9-11 in, 4000-6000 rpm): expect errors above 10 %.
+design 100 kg: 4518 ms | 100 kg payload on 8 × 1.6 m rotors, 10 min: take-off mass 205 kg (battery 30, motors 21, structure 51), hover 26.1 kW. Hover is held in 8 of 8 single and 20 of 28 double motor failures. Attitude phase margin 50°, first arm bending 5.5 Hz. FMEA with 12 rows and a 9-step test plan; nobody on board before the same envelope is flown with ballast. Conceptual design, not an approval to fly.
+fly the design: 12138 ms | 8-rotor, 205 kg, PID, motor 1 failed at 12 s: stayed in control, final position error 0.25 m. Maximum tilt 7°, energy 552 Wh, minimum voltage 136.2 V, estimate error 0.09 m and 0.5° RMS. After the motor failure: 1.84 m deviation, back within 0.9 m after 5.0 s. After the gust: 0.38 m deviation, never beyond the 0.9 m band. Simulation, not a flight test.
+  state: In control
+vtol 12 kg: 7656 ms | Lift-plus-cruise VTOL, 12 kg, 4 lift rotors: mission completed in 67 s. Hover needs 1.51 kW, cruise at 20 m/s 0.40 kW; energy 20.2 Wh. Largest height error 1.2 m. Simulation, not a flight test.
+  state: Mission completed
+vtol gust: 7810 ms | Lift-plus-cruise VTOL, 12 kg, 4 lift rotors: mission completed in 67 s. Hover needs 1.51 kW, cruise at 20 m/s 0.40 kW; energy 20 Wh. Largest height error 2.1 m with a 5 m/s vertical gust. Simulation, not a flight test.
+  state: Mission completed
+propeller 10x7: 632 ms | 10×7 in, 2 blades at 5000 rpm: static thrust 3.90 N at 40 W (CT 0.1101, CP 0.0528); best efficiency 0.70 at J = 0.59 (12.4 m/s). BEMT; geometry generic: constant-pitch twist and a typical chord distribution (assumed). Accuracy: 5-30 % error on tested propellers with this assumed blade shape; enter measured stations for better.
+badge Accuracy: 5-30 % error on tested propellers with this assumed blade shape; enter measured stations for better
+propeller 19x7: 401 ms | 19×7 in, 2 blades at 5000 rpm: static thrust 37.43 N at 501 W (CT 0.0811, CP 0.0270); best efficiency 0.65 at J = 0.36 (14.5 m/s). BEMT; geometry generic: constant-pitch twist and a typical chord distribution (assumed). Accuracy: outside the validated range (two-blade thin-electric, 9-17 in, pitch/diameter 0.45-0.8, 2000-7000 rpm): errors of 25 % and more are possible.
 badge Outside the validated range
-hover: 369 ms | Hover at 1.5 kg on 4 × 0.25 m rotors: ideal 81 W, electrical 156 W, disk loading 75 N/m². Endurance 22.7 min on 74 Wh (80 % usable).
-turbojet: 327 ms | Turbojet, pressure ratio 4, turbine inlet 1100 K, Mach 0: specific thrust 610 N·s/kg, TSFC 0.094 kg/(N·h), thermal efficiency 0.269. 400 N needs 0.66 kg/s of air.
+hover: 324 ms | Hover at 1.5 kg on 4 × 0.25 m rotors: ideal 81 W, electrical 156 W, disk loading 75 N/m². Endurance 22.7 min on 74 Wh (80 % usable).
+turbojet: 443 ms | Turbojet, pressure ratio 4, turbine inlet 1100 K, Mach 0: specific thrust 610 N·s/kg, TSFC 0.094 kg/(N·h), thermal efficiency 0.269. 400 N needs 0.66 kg/s of air.
+brayton: 294 ms | Brayton cycle, pressure ratio 8, 300 K to 1300 K: thermal efficiency 0.333, net work 239 kJ/kg, back-work ratio 0.55. 100000 W needs 0.419 kg/s of air.

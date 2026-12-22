@@ -5,6 +5,15 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-22, evening: M9 and M1 built)
+
+- M1 and M9 are built, audited and fixed at 1e929d4 (full suite 2240 passed, 16 skipped; base
+  install 1853 passed, 202 skipped; vitest 355; CI green). Independent re-review is the open step.
+- Next: re-review M1, M9 and D5 A/C/E, fix blockers, then **M3 actuators and M2 robotics**.
+- Every new tool also needs: `PLANNER_TOOLS`/`ENGINE_OF`, `RESULT_SHAPES`/`EXAMPLES`, the word gate
+  in `core/orchestrator.py`, and preferably a strict recogniser in `core/engines.py`.
+- Open: a planner run that uses the flight tools in several steps (Gemini free quota resets 08:00 UTC).
+
 ## Checkpoint (2026-12-22, DIRECTIVES #6/#7/#8 received — owner priority)
 
 - Plan and boundary note: [`directive-6.md`](directive-6.md). **Next: phase 1 = #7 owner-first**
