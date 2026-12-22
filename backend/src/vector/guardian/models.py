@@ -228,6 +228,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Run the fiction-to-feasibility models on validated numbers and cited "
             "reference data; no code, files, network or processes",
         ),
+        # Propulsion and flight models (Directive #6 M1): pure bounded computation
+        CapabilitySpec(
+            "flight.model",
+            Risk.R0,
+            description="Run propeller, rotor, gas-turbine and multirotor flight models on "
+            "validated numbers; no code, files, network, processes or real vehicles",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

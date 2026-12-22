@@ -548,6 +548,7 @@ button:disabled { cursor: not-allowed; }
 .vx-twin-error { color: var(--vx-orange); }
 .vx-twin-sat { color: var(--vx-orange); }
 /* fiction-to-feasibility workspace (Directive #6 M9) */
+.vx-ms.vx-fz { grid-template-columns: 340px minmax(0, 1fr); }
 .vx-fz-main { overflow-y: auto; }
 .vx-fz-render { width: 100%; max-width: 960px; height: auto; border: 1px solid var(--vx-line, #3a2a10); background: #000; display: block; }
 .vx-fz-stage { position: relative; max-width: 960px; }

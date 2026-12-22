@@ -27,10 +27,12 @@ export type NavCommand =
   | { kind: "studio" }
   /** the fiction-to-feasibility analyzer */
   | { kind: "feasibility" }
+  /** the propulsion and flight workspace */
+  | { kind: "flight" }
   | { kind: "close" }
   | { kind: "home" };
 
-type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility";
+type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility" | "flight";
 
 // every name a workspace answers to, lower case; Arabic names with and without the article
 const TARGETS: [string[], Target][] = [
@@ -55,6 +57,7 @@ const TARGETS: [string[], Target][] = [
   [["earth", "earth twin", "globe", "planet", "الأرض", "التوأم الرقمي للأرض", "الكرة الأرضية"], "earth"],
   [["studio", "engineering studio", "design studio", "cad studio", "الاستوديو", "الاستوديو الهندسي", "استوديو التصميم"], "studio"],
   [["feasibility", "fiction to feasibility", "feasibility lab", "feasibility analyzer", "الجدوى", "من الخيال إلى الجدوى", "تحليل الجدوى"], "feasibility"],
+  [["flight", "flight lab", "propulsion", "propulsion and flight", "الطيران", "الدفع والطيران", "مختبر الطيران"], "flight"],
   [["dashboard", "dash", "workspaces", "workspace", "اللوحة", "لوحة التحكم"], "dashboard"],
   [["home", "الرئيسية", "الشاشة الرئيسية"], "home"],
 ];
@@ -89,6 +92,7 @@ export function parseCommand(text: string): NavCommand | null {
     if (target === "earth") return { kind: "earth" };
     if (target === "studio") return { kind: "studio" };
     if (target === "feasibility") return { kind: "feasibility" };
+    if (target === "flight") return { kind: "flight" };
     return { kind: "open", ...target };
   }
   return null;

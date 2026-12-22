@@ -1,0 +1,38 @@
+.vx-fl { grid-template-columns: 320px minmax(0, 1fr); }
+.vx-fl[data-sim] { grid-template-columns: 320px minmax(0, 1fr) 350px; }
+.vx-fl-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+.vx-fl-modes [aria-pressed="true"] { border-color: var(--vx-accent); color: var(--vx-accent-bright); }
+.vx-fl-form { display: grid; gap: 7px; font-size: 12px; }
+.vx-fl-form label { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 8px; }
+.vx-fl-form label.wide { grid-template-columns: 1fr; }
+.vx-fl-form label.check { grid-template-columns: 16px 1fr; }
+.vx-fl-form input:not([type="checkbox"]), .vx-fl-form select, .vx-fl-form textarea { width: 100%; box-sizing: border-box; padding: 4px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius); background: var(--vx-surface-raised); color: var(--vx-text); font: inherit; }
+.vx-fl-form textarea { font-family: var(--vx-font-mono); }
+.vx-fl input[type="checkbox"], .vx-fl input[type="range"] { accent-color: var(--vx-accent); }
+.vx-fl-text { font-size: 12px; line-height: 1.5; }
+.vx-fl details { font-size: 12px; color: var(--vx-text-dim); }
+.vx-fl-main { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 10px; }
+.vx-fl-stage { position: relative; min-height: 0; overflow: hidden; }
+.vx-fl-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.vx-fl-state { position: absolute; top: 10px; inset-inline-start: 12px; }
+.vx-fl-state, .vx-fl-badge { padding: 2px 9px; border: 1px solid currentColor; border-radius: 3px; background: rgba(0, 0, 0, 0.6); color: var(--vx-gold); font-size: 12px; }
+.vx-fl-state[data-bad], .vx-fl-badge[data-bad] { color: var(--vx-orange); font-weight: 600; }
+.vx-fl-transport { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+.vx-fl-transport input { flex: 1; }
+.vx-fl-transport output { min-width: 86px; text-align: end; font-variant-numeric: tabular-nums; }
+.vx-fl-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.vx-fl-chart { margin: 0 0 12px; }
+.vx-fl-chart figcaption { display: flex; gap: 12px; align-items: baseline; font-size: 12px; color: var(--vx-text-dim); }
+.vx-fl-chart figcaption strong { margin-inline-end: auto; color: var(--vx-text); font-weight: 500; }
+.vx-fl-chart figcaption b { color: var(--vx-text); font-weight: 500; font-variant-numeric: tabular-nums; }
+.vx-fl-chart i { display: inline-block; width: 14px; margin-inline-end: 4px; vertical-align: middle; border-top: 2px solid var(--vx-gold); }
+.vx-fl-chart [data-dashed] i { border-top: 2px dashed var(--vx-orange); }
+.vx-fl-chart svg { display: block; width: 100%; direction: ltr; touch-action: none; }
+.vx-fl-chart svg text { fill: var(--vx-text-dim); font-size: 9px; }
+.vx-fl-chart polyline { fill: none; stroke: var(--vx-gold); stroke-width: 1.6; stroke-linejoin: round; }
+.vx-fl-chart polyline[data-dashed] { stroke: var(--vx-orange); stroke-dasharray: 4 3; }
+.vx-fl-chart .grid { stroke: rgba(220, 164, 60, 0.12); }
+.vx-fl-chart .cursor { stroke: rgba(255, 255, 255, 0.45); }
+.vx-fl-chart line.mark { stroke: var(--vx-orange); stroke-dasharray: 2 3; }
+.vx-fl-chart svg text.mark { fill: var(--vx-orange); }
+@media (max-width: 1100px) { .vx-fl, .vx-fl[data-sim] { grid-template-columns: 1fr; } .vx-fl-stage { min-height: 320px; } }
