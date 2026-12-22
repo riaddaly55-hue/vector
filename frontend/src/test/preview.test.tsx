@@ -313,6 +313,15 @@ describe("integrated preview", () => {
     const card = screen.getByTestId("pv-card-body");
     await waitFor(() => expect(within(card).getByTestId("body-figure")).toBeTruthy());
     expect(within(card).getByTestId("body-com")).toBeTruthy();
+    // review: the standing figure was clipped below the hip; every drawn point must lie inside the viewBox
+    const svg = within(card).getByTestId("body-figure");
+    const [, , vw, vh] = (svg.getAttribute("viewBox") ?? "").split(" ").map(Number);
+    for (const el of Array.from(svg.querySelectorAll("line, circle"))) {
+      for (const [a, lim] of [["x1", vw], ["x2", vw], ["cx", vw], ["y1", vh], ["y2", vh], ["cy", vh]] as const) {
+        const v = el.getAttribute(a);
+        if (v !== null) expect(Number(v)).toBeGreaterThanOrEqual(-0.01), expect(Number(v)).toBeLessThanOrEqual(lim! + 0.01);
+      }
+    }
     expect(within(card).getAllByText(/0\.575 of stature/).length).toBeGreaterThan(0);
   });
 

@@ -335,6 +335,23 @@ def test_body_model_requests_route_to_the_body_tool(
         "what is a body of water",
         "shoulder load on the crane boom",
         "material properties of PLA",
+        # review probes: firmware ROM, multibody centres of mass, mechanical shoulders, hinges
+        "How much ROM does the ATmega328P have?",
+        "store the lookup table in ROM on the microcontroller",
+        "compute the center of mass of a rigid body",
+        "centre of mass of each body of the double pendulum",
+        "center of mass of the car body",
+        "shoulder load on the shaft",
+        "bearing shoulder load for a 20 mm shaft",
+        "range of motion of the hinge",
+        "range of motion of the servo",
+        "the SCARA arm reach envelope",
+        "keep the e-stop within arm's reach",
+        "segment lengths of the polyline",
+        "ما مدى حركة المركبة؟",
+        "مدى حركة المفصلة",
+        "range of motion of the robot shoulder joint",
+        "reach envelope of the arm",
     ],
 )
 def test_machines_and_unrelated_text_do_not_use_the_body_model(text: str) -> None:

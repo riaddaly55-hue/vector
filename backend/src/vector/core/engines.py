@@ -402,7 +402,7 @@ _OPT_EXPLAIN = re.compile(
 )
 
 
-_BODY_ROM = re.compile(r"\branges? of (?:motion|movement)\b|\bROM\b|مدى\s+(?:ال)?حركة", re.I)
+_BODY_ROM = re.compile(r"\branges?\s+of\s+(?:motion|movement)\b|مدى\s+(?:ال)?حركة", re.I)
 _BODY_REACH = re.compile(
     r"\b(?:arm\s+)?reach\s+(?:envelope|zone|distance|range)\b|\barm(?:'s)?\s+reach\b|"
     r"مدى\s+(?:ال)?وصول",
@@ -410,25 +410,31 @@ _BODY_REACH = re.compile(
 )
 _BODY_SHOULDER = re.compile(r"\bshoulder\s+(?:moment|torque|load)\b|عزم\s+(?:ال)?كتف", re.I)
 _BODY_COM = re.compile(
-    r"\b(?:centre|center)\s+of\s+(?:mass|gravity)\b.{0,40}\b(?:person|human|body|adult|"
-    r"standing|squat\w*)\b|مركز\s+(?:ال)?(?:كتلة|ثقل)\s+(?:ال)?(?:جسم|إنسان)",
-    re.I,
+    r"\b(?:centre|center)\s+of\s+(?:mass|gravity)\b|مركز\s+(?:ال)?(?:كتلة|ثقل)", re.I
 )
 _BODY_SEGMENTS = re.compile(
-    r"\bbody\s+segments?\b|\bsegment\s+(?:masses|mass|parameters|inertias?|lengths?)\b|"
-    r"\banthropometr\w*|قياسات\s+(?:ال)?جسم|أجزاء\s+(?:ال)?جسم",
+    r"\bbody\s+segments?\b|\banthropometr\w*|قياسات\s+(?:ال)?جسم|أجزاء\s+(?:ال)?جسم", re.I
+)
+# Arabic joint words must stand alone ("مركبة", a vehicle, contains "ركب")
+_AR_START, _AR_END = r"(?<![\w])(?:ال)?", r"(?![\w])"
+_BODY_JOINTS = {
+    "shoulder": rf"\bshoulders?\b|{_AR_START}كتف(?:ين)?{_AR_END}",
+    "elbow": rf"\belbows?\b|{_AR_START}(?:مرفق|كوع)(?:ين)?{_AR_END}",
+    "forearm": rf"\bforearms?\b|{_AR_START}ساعد(?:ين)?{_AR_END}",
+    "wrist": rf"\bwrists?\b|{_AR_START}(?:رسغ|معصم)(?:ين)?{_AR_END}",
+    "hip": rf"\bhips?\b|{_AR_START}ورك(?:ين)?{_AR_END}",
+    "knee": rf"\bknees?\b|{_AR_START}ركب(?:ة|تين|تان)?{_AR_END}",
+    "ankle": rf"\bankles?\b|{_AR_START}كاحل(?:ين)?{_AR_END}",
+    "subtalar": r"\bsubtalar\b",
+}
+# a person must be named (or a human joint, for ranges of motion): "body", "arm", "shoulder" and
+# "centre of mass" are everyday engineering words
+_BODY_HUMAN = re.compile(
+    r"\b(?:person|people|human|adult|man|woman|men|women|someone|subject|worker|operator|"
+    r"user|wearer|patient|anthropometr\w*|stature|body\s+segments?)\b|"
+    rf"{_AR_START}(?:شخص|إنسان|انسان|بالغ|رجل|امرأة|جسم\s+(?:ال)?إنسان){_AR_END}",
     re.I,
 )
-_BODY_JOINTS = {
-    "shoulder": r"shoulder|كتف",
-    "elbow": r"elbow|مرفق|كوع",
-    "forearm": r"forearm|ساعد",
-    "wrist": r"wrist|رسغ|معصم",
-    "hip": r"\bhip|ورك",
-    "knee": r"knee|ركب",
-    "ankle": r"ankle|كاحل",
-    "subtalar": r"subtalar",
-}
 _BODY_HEIGHT = re.compile(r"(\d(?:\.\d+)?)\s*m\b(?!\w)|(\d{3})\s*cm\b", re.I)
 _BODY_MASS = re.compile(
     r"(\d{2,3}(?:\.\d+)?)\s*kg\s+(?:person|adult|human|body|man|woman|subject)|"
@@ -441,8 +447,11 @@ _BODY_PAYLOAD = re.compile(
     re.I,
 )
 _BODY_MACHINE = re.compile(
-    r"\b(?:robot\w*|manipulator|machine|crane|excavator|mechanism|linkage|truss|gripper)\b|"
-    r"روبوت|آلة|رافعة",
+    r"\b(?:robot\w*|manipulator|machine\w*|crane|excavator|mechanism|linkage|truss|gripper|"
+    r"scara|shaft|bearing|rigid\s+body|pendulum|hinge|servo|motor|actuator|vehicle|car|"
+    r"chassis|polyline|spline|firmware|microcontroller|mcu|eeprom|flash|memory|chip|atmega\w*|"
+    r"stm32\w*|esp32|beam|bracket|gear\w*|cam|door|valve|e-?stop|panel|cabinet)\b|"
+    rf"{_AR_START}(?:روبوت|آلة|الة|رافعة|مركبة|سيارة|مفصلة|محرك|عمود|محمل|بندول){_AR_END}",
     re.I,
 )
 _BODY_ANGLE = re.compile(r"(?:at|angle(?:\s+of)?)\s+(-?\d+(?:\.\d+)?)\s*(?:°|deg)", re.I)
@@ -455,6 +464,10 @@ def _body(text: str) -> EngineIntent | None:
     Machines are not people: a robot arm's reach or a crane's load stays with their engines."""
     if _BODY_MACHINE.search(text):
         return None
+    joint = next((j for j, pat in _BODY_JOINTS.items() if re.search(pat, text, re.I)), None)
+    human = bool(_BODY_HUMAN.search(text))
+    if not human and not (joint and _BODY_ROM.search(text)):
+        return None
     args: dict[str, Any] = {}
     if h := _BODY_HEIGHT.search(text):
         height = float(h.group(1)) if h.group(1) else float(h.group(2)) / 100
@@ -466,7 +479,6 @@ def _body(text: str) -> EngineIntent | None:
             args["mass_kg"] = mass
     tool, engine = "forge.body", "body model (generic adult)"
     if _BODY_ROM.search(text):
-        joint = next((j for j, pat in _BODY_JOINTS.items() if re.search(pat, text, re.I)), None)
         name = joint or "all joints"
         return EngineIntent(
             tool,

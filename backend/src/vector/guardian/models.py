@@ -89,7 +89,8 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             "meshing, solvers) on validated JSON in an isolated worker: no network, writes only "
             "in its own job directory, child processes only for allowlisted solver binaries, "
             "each with a timeout; outputs kept in the artifact store; workspace writes are a "
-            "separate fs.write decision",
+            "separate fs.write decision; pure table or formula tools (materials, body model) "
+            "run in process with bounded inputs and outputs and no files, network or processes",
         ),
         CapabilitySpec(
             "engineering.analysis",

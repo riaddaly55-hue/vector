@@ -1,8 +1,9 @@
 """Capability 5: generic human body model, checked against independent references.
 
-* Winter's composite segments (forearm+hand, total arm, foot+leg, total leg) were measured
-  separately by Dempster; recomputing them from the single segments and the Drillis & Contini
-  lengths is an independent consistency check of both tables.
+* Winter's composite segments (forearm+hand, total arm, foot+leg, total leg) come from the same
+  Dempster data set as the single segments: recomputing them from the single segments and the
+  Drillis & Contini lengths is a consistency check of both tables (not an independent source).
+  The foot+leg and total-leg values depend on where the foot CoM is assumed (see _chain).
 * Drillis & Contini standing heights must agree with the segment lengths they imply.
 * The Rajagopal 2016 OpenSim model (a separate data set) cross-checks the mass fractions.
 * Standing centre of mass height: about 0.55-0.58 H in the biomechanics literature.
@@ -23,9 +24,11 @@ L, S, H = B.LENGTHS, B.SEGMENTS, B.HEIGHTS
 def _chain(*names: str) -> float:
     parts, start = [], 0.0
     for n in names:
-        length = L["foot_length"] * 0.26 if n == "foot" else L[n]
-        # the foot hangs below the ankle: its CoM is taken at the ankle's height fraction
-        com = H["ankle"] if n == "foot" else S[n].com_prox * L[n]
+        # the foot is always the last link: its CoM is assumed half an ankle height below the
+        # malleolus (between 0 and the full height the result moves by about 6 %, so the
+        # tolerance for the leg composites is wide and the doc says so)
+        com = 0.5 * H["ankle"] if n == "foot" else S[n].com_prox * L[n]
+        length = 0.0 if n == "foot" else L[n]
         parts.append((S[n].mass, start, com))
         start += length
     return B.composite_com(parts)
@@ -36,8 +39,8 @@ def _chain(*names: str) -> float:
     [
         ("forearm_hand", ("forearm", "hand"), L["forearm"], 0.01),
         ("total_arm", ("upper_arm", "forearm", "hand"), L["upper_arm"] + L["forearm"], 0.03),
-        ("foot_leg", ("leg", "foot"), L["leg"], 0.01),
-        ("total_leg", ("thigh", "leg", "foot"), L["thigh"] + L["leg"], 0.03),
+        ("foot_leg", ("leg", "foot"), L["leg"], 0.05),
+        ("total_leg", ("thigh", "leg", "foot"), L["thigh"] + L["leg"], 0.05),
     ],
 )
 def test_composite_segments_match_winters_separate_values(
@@ -72,8 +75,9 @@ def test_mass_fractions_sum_to_one_and_agree_with_the_rajagopal_model() -> None:
 def test_rom_agrees_with_the_independent_model_where_both_give_a_value() -> None:
     both = [m for m in B.ROM if m.rajagopal_deg is not None]
     assert len(both) >= 12
-    close = [m for m in both if abs(m.max_deg - m.rajagopal_deg) <= 15]  # type: ignore[operator]
-    assert len(close) >= len(both) - 2  # references disagree by 10-30° on a few motions
+    assert len(both) == 16
+    # all 16 within 15°, as the doc claims (references disagree by up to 10-30° in general)
+    assert all(abs(m.max_deg - m.rajagopal_deg) <= 15 for m in both)  # type: ignore[operator]
     assert {(m.joint, m.motion) for m in both if m.max_deg == m.rajagopal_deg} >= {
         ("elbow", "flexion"),
         ("hip", "flexion"),
@@ -110,6 +114,7 @@ def test_out_of_range_angles_are_flagged_not_silently_accepted() -> None:
 
 
 def test_shoulder_moment_matches_a_hand_calculation() -> None:
+    """Arithmetic and table lookup check (same constants), not an independent physics source."""
     h, m, pay = 1.75, 70.0, 5.0
     ua, fa, hd = L["upper_arm"] * h, L["forearm"] * h, L["hand"] * h
     hand_d = ua + fa + 0.506 * hd
@@ -166,3 +171,43 @@ def test_the_tool_reply_states_values_inputs_warnings_and_sources() -> None:
     bad = run(action="pose", angles={"knee_flexion": 170})
     assert "Warnings:" in bad and "knee_flexion" in bad
     assert "upper arm 1.96 kg" in run(action="segments")
+
+
+def test_segment_inertia_agrees_with_the_rajagopal_model() -> None:
+    """Independent data set: radius of gyration / segment length from Rajagopal2016.osim."""
+    for name, rg in B.RAJAGOPAL_RG.items():
+        assert abs(rg / S[name].rg_cm - 1) < 0.15, (name, rg, S[name].rg_cm)  # type: ignore[operator]
+    seg = {r["segment"]: r for r in B.segments(1.75, 70)["segments"]}
+    thigh = seg["thigh"]
+    assert thigh["inertia_cm_kg_m2"] == pytest.approx(
+        thigh["mass_kg"] * (0.323 * thigh["length_m"]) ** 2, rel=1e-3
+    )
+
+
+def test_head_and_foot_fractions_are_not_applied_to_lengths_they_do_not_describe() -> None:
+    """Review: Winter's head-neck CoM (1.000) and Rg refer to C7-T1 to the ear canal, the foot's
+    to malleolus to metatarsal II; applied to shoulder-vertex or heel-toe they put the head CoM
+    at the top of the skull and gave a head inertia larger than the thigh's."""
+    seg = {r["segment"]: r for r in B.segments(1.75, 70)["segments"]}
+    for name in ("head_neck", "foot"):
+        assert seg[name]["com_from_proximal_m"] is None
+        assert seg[name]["inertia_cm_kg_m2"] is None
+        assert "not applied" in seg[name]["length_basis"]
+    assert "knuckle" in seg["hand"]["length_basis"]
+    p = B.pose(1.75, 70)
+    # the head CoM sits below the vertex (ear canal approximated at eye height)
+    assert p["com_m"][1] < 0.58 * 1.75
+
+
+def test_pose_angles_are_bounded_and_unknown_names_are_not_echoed_in_full() -> None:
+    from pydantic import ValidationError
+
+    from vector.tools.forge import BodyArgs
+
+    with pytest.raises(ValidationError):
+        BodyArgs(action="pose", angles={"knee_flexion": 1e308})
+    with pytest.raises(ValidationError):
+        BodyArgs(action="pose", angles={"k" * 40: 1.0})
+    with pytest.raises(B.BodyError) as err:
+        B.check_pose({"x" * 100: 1.0})
+    assert "x" * 33 not in str(err.value)

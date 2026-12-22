@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from vector.forge import body, materials, templates
 from vector.forge.runner import ArtifactStore, ForgeRunner
@@ -38,7 +38,12 @@ from vector.tools.workspace import Workspace
 CAPABILITY = "forge.compute"
 # A changed definition needs a new version: the registry refuses a stored id/version whose
 # definition differs (an owner's existing data would stop the server from starting).
-_VERSIONS = {"forge.cad_part": "0.2.0", "forge.cad_assembly": "0.2.0", "forge.fea": "0.3.0"}
+_VERSIONS = {
+    "forge.cad_part": "0.2.0",
+    "forge.cad_assembly": "0.2.0",
+    "forge.fea": "0.3.0",
+    "forge.body": "0.2.0",
+}
 
 MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
     "forge.materials",
@@ -100,7 +105,9 @@ class BodyArgs(Args):
     height_m: float = Field(default=1.75, ge=1.0, le=2.3)
     mass_kg: float = Field(default=70.0, ge=25.0, le=250.0)
     joint: str | None = Field(default=None, max_length=24)
-    angles: dict[str, float] = Field(default_factory=dict, max_length=8)
+    angles: dict[
+        Annotated[str, StringConstraints(max_length=32)], Annotated[float, Field(ge=-360, le=360)]
+    ] = Field(default_factory=dict, max_length=8)
     payload_kg: float = Field(default=0.0, ge=0.0, le=100.0)
     shoulder_flexion_deg: float = Field(default=90.0, ge=-90.0, le=200.0)
     samples: int = Field(default=13, ge=3, le=41)
@@ -383,7 +390,8 @@ async def _body(a: BodyArgs, ctx: ToolContext) -> Out:
             text = (
                 f"static shoulder moment {data['shoulder_moment_nm']:.2f} N·m with "
                 f"{a.payload_kg:g} kg in the hand, straight arm at {a.shoulder_flexion_deg:g}° "
-                f"flexion ({who}; gravity only, no muscle forces)"
+                f"flexion ({who}; gravity only, no muscle forces; positive = the load "
+                "pulls the arm down, negative = an arm raised behind the body)"
             )
         else:
             data = body.segments(a.height_m, a.mass_kg)

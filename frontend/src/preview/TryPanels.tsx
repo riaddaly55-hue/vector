@@ -938,7 +938,7 @@ type Pt = [number, number];
 
 /** Sagittal stick figure (x forward, z up) with the whole-body centre of mass, or a reach cloud. */
 export function BodyFigure({ joints, com, reach, label }: { joints?: Record<string, Pt>; com?: Pt; reach?: Pt[]; label: string }) {
-  const pts: Pt[] = [...Object.values(joints ?? {}), ...(reach ?? []), ...(com ? [com] : [])];
+  const pts: Pt[] = [...Object.values(joints ?? {}), ...(reach ?? []), ...(reach ? [[0, 0] as Pt] : []), ...(com ? [com] : [])];
   if (!pts.length) return null;
   const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
   const pad = 0.08, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, z0 = Math.min(...zs) - pad, z1 = Math.max(...zs) + pad;
@@ -947,8 +947,9 @@ export function BodyFigure({ joints, com, reach, label }: { joints?: Record<stri
   const j = joints ?? {};
   const bones: [string, string][] = [["heel", "toe"], ["ankle", "knee"], ["knee", "hip"], ["hip", "shoulder"], ["shoulder", "vertex"], ["shoulder", "elbow"], ["elbow", "wrist"], ["wrist", "fingertip"], ["heel", "ankle"]];
   return (
-    <svg viewBox={`0 0 ${W} ${Math.min(H, 520)}`} className="vx-body-figure" data-testid="body-figure" role="img" aria-label={label} style={{ maxHeight: 280 }}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="vx-body-figure" data-testid="body-figure" role="img" aria-label={label} style={{ maxHeight: 320 }}>
       {reach?.map((p, i) => <circle key={`r${i}`} cx={sx(p[0])} cy={sz(p[1])} r={1.6} className="vx-body-reach" />)}
+      {reach && <circle cx={sx(0)} cy={sz(0)} r={4} className="vx-body-com" data-testid="body-shoulder" />}
       {bones.map(([a, b]) => j[a] && j[b] && <line key={`${a}-${b}`} x1={sx(j[a]![0])} y1={sz(j[a]![1])} x2={sx(j[b]![0])} y2={sz(j[b]![1])} className="vx-body-bone" />)}
       {joints && <line x1={0} x2={W} y1={sz(0)} y2={sz(0)} className="vx-body-floor" />}
       {com && (

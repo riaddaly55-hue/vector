@@ -154,6 +154,21 @@ RAJAGOPAL_MASS: dict[str, float] = {
     "foot": (0.100 + 1.250 + 0.217) / 75.337,
 }
 
+# Rajagopal2016.osim: transverse moment of inertia about the CoM (largest of Ixx, Izz), body
+# mass and segment length from the joint offsets -> radius of gyration as a fraction of length
+RAJAGOPAL_RG: dict[str, float] = {
+    "thigh": math.sqrt(0.1412 / 9.3014) / math.hypot(0.00809, 0.40796, 0.00275),
+    "leg": math.sqrt(0.0511 / 3.7075) / math.hypot(0.01, 0.4),
+    "upper_arm": math.sqrt(0.013409 / 2.0325) / math.hypot(0.013144, 0.286273, 0.009595),
+    "forearm": math.sqrt(0.003213 / 0.6075) / math.hypot(0.008797, 0.235841, 0.01361),
+}
+
+_NO_LENGTH_MATCH = {
+    "head_neck": "length shown is shoulder height to vertex; Winter's CoM and radius of gyration "
+    "refer to C7-T1 to the ear canal, so they are not applied",
+    "foot": "length shown is heel to toe; Winter's CoM and radius of gyration refer to the lateral "
+    "malleolus to metatarsal II head, so they are not applied",
+}
 _PRIMARY = ("upper_arm", "forearm", "hand", "thigh", "leg", "foot", "head_neck", "trunk")
 
 
@@ -197,8 +212,19 @@ def segments(height_m: float, mass_kg: float) -> dict[str, Any]:
             "com_from_proximal_m": None if length is None else round(s.com_prox * length, 4),
             "inertia_cm_kg_m2": None,
         }
-        if length is not None and s.rg_cm is not None:
+        if name in _NO_LENGTH_MATCH:
+            # Winter's fractions refer to a length this model does not have (head-neck: C7-T1 to
+            # the ear canal; foot: malleolus to metatarsal II head); applying them to
+            # shoulder-to-vertex or heel-to-toe would be wrong (review), so they are not given
+            row["com_from_proximal_m"] = None
+            row["length_basis"] = _NO_LENGTH_MATCH[name]
+        elif length is not None and s.rg_cm is not None:
             row["inertia_cm_kg_m2"] = round(m * (s.rg_cm * length) ** 2, 6)
+        if name == "hand":
+            row["length_basis"] = (
+                "wrist to fingertip (Drillis & Contini); Winter's hand fractions refer to wrist to "
+                "knuckle II, so the hand CoM and inertia are slightly overestimated"
+            )
         rows.append(row)
     total = sum(SEGMENTS[n].mass * (1 if n in ("head_neck", "trunk") else 2) for n in _PRIMARY)
     return {
@@ -223,7 +249,9 @@ def rom(joint: str | None = None) -> dict[str, Any]:
         if joint is None or m.joint == joint
     ]
     if not rows:
-        raise BodyError(f"unknown joint {joint!r}; known: {sorted({m.joint for m in ROM})}")
+        raise BodyError(
+            f"unknown joint {(joint or '')[:32]!r}; known: {sorted({m.joint for m in ROM})}"
+        )
     return {
         "ranges": rows,
         "sources": [SOURCES["aaos-1965"], SOURCES["rajagopal-2016"]],
@@ -253,13 +281,16 @@ def check_pose(angles: dict[str, float]) -> list[str]:
     out = []
     for k, v in angles.items():
         if k not in POSE_LIMITS:
-            raise BodyError(f"unknown pose angle {k!r}; known: {sorted(POSE_LIMITS)}")
+            raise BodyError(f"unknown pose angle {k[:32]!r}; known: {sorted(POSE_LIMITS)}")
         if not math.isfinite(v):
             raise BodyError(f"{k} must be a finite number of degrees")
         lo, hi = POSE_LIMITS[k]
         if not lo <= v <= hi:
             out.append(f"{k} = {v:g}° is outside the typical range {lo:g}° to {hi:g}°")
     return out
+
+
+_EAR_FRACTION = (HEIGHTS["eye"] - HEIGHTS["shoulder"]) / (1.0 - HEIGHTS["shoulder"])
 
 
 def _pt(x: float, z: float) -> tuple[float, float]:
@@ -320,8 +351,9 @@ def pose(height_m: float, mass_kg: float, angles: dict[str, float] | None = None
         ("leg", SEGMENTS["leg"].mass, 2, along(knee, ankle, SEGMENTS["leg"].com_prox)),
         ("thigh", SEGMENTS["thigh"].mass, 2, along(hip, knee, SEGMENTS["thigh"].com_prox)),
         ("trunk", SEGMENTS["trunk"].mass, 1, along(hip, shoulder, SEGMENTS["trunk"].com_prox)),
-        # head-neck CoM from Winter: at the ear canal end; use the head's centre as an estimate
-        ("head_neck", SEGMENTS["head_neck"].mass, 1, along(shoulder, vertex, 0.5)),
+        # Winter: head-neck CoM at the ear canal; approximated at eye height (0.936 H) along the
+        # shoulder-vertex line (documented in docs/verification/d4-body.md)
+        ("head_neck", SEGMENTS["head_neck"].mass, 1, along(shoulder, vertex, _EAR_FRACTION)),
         (
             "upper_arm",
             SEGMENTS["upper_arm"].mass,

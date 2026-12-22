@@ -939,8 +939,8 @@ capabilities:
     2009), segment lengths as stature fractions (Drillis and Contini 1966 via Winter), typical
     active ranges of motion (AAOS 1965 via Norkin and White); sagittal posture with whole-body
     centre of mass and range warnings, arm reach envelope, static shoulder moment of a held
-    load. Checked against Winter composite segments, the Rajagopal 2016 OpenSim model and a hand
-    calculation. Deferred - 3D posture, sex- and age-specific tables (ANSUR II), dynamics, muscle
+    load. Checked for consistency with Winter composite segments, against the Rajagopal 2016
+    OpenSim model (masses, ranges, inertia) and against a hand calculation. Deferred - 3D posture, sex- and age-specific tables (ANSUR II), dynamics, muscle
     forces, hand and spine detail; primary-source recheck of the transcribed tables.'
 - id: forge.materials
   name: Engineering materials database with Ashby selection

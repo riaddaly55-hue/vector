@@ -107,7 +107,7 @@ direct model answer.
 | 39 | `Size the cantilever height for a deflection limit` / Preview → **Cantilever height for 1 mm deflection (FEA)** | About 4 real gmsh + CalculiX runs in about 12 s: height 19.86 mm vs the Timoshenko height 19.89 mm (−0.15 %); the runs table shows each FEA run and its tip deflection against the 1 mm limit. |
 | 40 | `What is the range of motion of the knee?` (or `ما مدى حركة الكوع؟`) | A rule-selected **forge.body** answer (no model): "knee flexion 135° (model limit 120°)". The values come from the AAOS table, cross-checked against the Rajagopal 2016 OpenSim model. Generic adult, not medical advice. |
 | 41 | `Shoulder moment holding 5 kg at 90° for a 80 kg person 1.75 m tall` | Static shoulder moment 44.95 N·m with the inputs restated: gravity only, no muscle forces. A hand calculation for 70 kg gives 43.47 N·m. |
-| 42 | Preview → **Human body model** → **Standing centre of mass** / **Squat centre of mass** / **Arm reach envelope** | A gold-on-black stick figure with the centre of mass and its plumb line. Standing: 1.006 m, which is 0.575 of the stature for 1.75 m. A generic squat keeps the CoM over the feet. Reach draws the fingertip cloud, with 0.770 m maximum reach. |
+| 42 | Preview → **Human body model** → **Standing centre of mass** / **Squat centre of mass** / **Arm reach envelope** | A gold-on-black stick figure with the centre of mass and its plumb line. Standing: 1.010 m, which is 0.577 of the stature for 1.75 m. A generic squat keeps the CoM over the feet. Reach draws the fingertip cloud, with 0.770 m maximum reach. |
 
 Live status (honest, 2026-12-22):
 - **Try e2e:** passed 36/36 on `34ae72d`, missions 13/13, with no answer verified with a wrong
