@@ -149,6 +149,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const partGlb = useRef(new Map<string, ArrayBuffer>());
   const [keys, setKeys] = useState<Keyframe[]>([]);
   const [playT, setPlayT] = useState<number | null>(null);
+  const [scrubT, setScrubT] = useState(0);
   const playing = useRef<{ raf: number; rec: MediaRecorder | null } | null>(null);
   const [twin, setTwin] = useState(false);
   const [, force] = useState(0);
@@ -767,6 +768,9 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
               <button type="button" data-testid="studio-stop" onClick={stopPlay}>■ {t("studio.stop")}</button>
             )}
             <button type="button" disabled={!keys.length || playT !== null} onClick={() => setKeys([])}>{t("studio.clear_keys")}</button>
+          </div>
+          <div className="vx-studio-row">
+            <input type="range" min={0} max={Math.max(duration(keys), 0.1)} step={0.05} disabled={!keys.length || playT !== null} value={playT ?? scrubT} aria-label={t("studio.scrub")} data-testid="studio-scrub" onChange={(e) => { const v = Number(e.target.value); setScrubT(v); applyFrame(sample(keys, v)); }} />
             <small data-testid="studio-keys">{keys.length} {t("studio.keys")} · {duration(keys).toFixed(1)} s{playT !== null ? ` · ${Math.min(playT, duration(keys)).toFixed(1)} s` : ""}</small>
           </div>
         </div>

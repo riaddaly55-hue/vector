@@ -67,3 +67,4 @@
 .vx-studio-motion small { color: var(--vx-text-2); font: 400 11px/1.4 var(--vx-font-mono); }
 .vx-studio-twin { margin-top: 6px; border: var(--vx-hair) solid var(--vx-line); border-radius: var(--vx-radius); padding: 6px; }
 .vx-studio-bom tr[data-added="true"] td { color: var(--vx-accent-bright); }
+.vx-studio-motion input[type="range"] { flex: 1; accent-color: var(--vx-accent); }

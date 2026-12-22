@@ -104,6 +104,7 @@ export const studioEn = {
   "studio.physics": "Physics twin (MuJoCo)",
   "studio.physics_note": "MuJoCo twin of the generic robot arm (capability 6): sliders, buttons and live plots over the twin WebSocket. A twin built from the links of this design is not done yet.",
   "studio.motion_study": "Motion study",
+  "studio.scrub": "Scrub the motion study",
 } as const;
 
 export const studioAr: Record<keyof typeof studioEn, string> = {
@@ -210,4 +211,5 @@ export const studioAr: Record<keyof typeof studioEn, string> = {
   "studio.physics": "التوأم الفيزيائي (MuJoCo)",
   "studio.physics_note": "توأم MuJoCo للذراع الآلية العامة (القدرة 6): منزلقات وأزرار ورسوم حيّة عبر WebSocket التوأم. التوأم المبني من وصلات هذا التصميم نفسه لم يُنجز بعد.",
   "studio.motion_study": "دراسة الحركة",
+  "studio.scrub": "تنقّل في دراسة الحركة",
 };
