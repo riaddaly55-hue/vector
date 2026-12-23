@@ -151,23 +151,39 @@ def test_warm_spare_worker_is_used_isolated_and_stopped(tmp_path: Path) -> None:
         first = await runner.run("_probe", {}, "standard")
         assert first["ok"] and ex.spares_used == 0
         for _ in range(100):  # the spare is started in the background after the job
-            if ex._spare is not None:
+            if len(ex._spares) == ex.spare_count:
                 break
             await asyncio.sleep(0.05)
-        assert ex._spare is not None
-        spare_pid = ex._spare[0].pid
+        assert len(ex._spares) == ex.spare_count
+        spare_pid = ex._spares[0].proc.pid
         second = await runner.run("_probe", {}, "standard")
         assert second["ok"] and ex.spares_used == 1
         assert "address space" in second["isolation"]["memory"]
         assert "audit_hook" in second["isolation"]
         assert spare_pid not in WorkerExecutor.live_workers()
         for _ in range(100):
-            if ex._spare is not None:
+            if len(ex._spares) == ex.spare_count:
                 break
             await asyncio.sleep(0.05)
+        ex.warm()  # full already: nothing more is started
+        assert not ex._tasks
         await ex.aclose()
-        assert ex._spare is None
+        assert not ex._spares
         assert not WorkerExecutor.live_workers()
+
+    asyncio.run(go())
+
+
+def test_a_spare_still_starting_at_shutdown_is_stopped(tmp_path: Path) -> None:
+    import vector.forge.catalog  # noqa: F401
+    from vector.forge.runner import ArtifactStore, ForgeRunner
+    from vector.scientific.executor import WorkerExecutor
+
+    async def go() -> None:
+        ex = ForgeRunner(ArtifactStore(tmp_path / "a"), warm=True).executor
+        ex.warm()
+        await ex.aclose()
+        assert not ex._spares and ex._warming == 0 and not WorkerExecutor.live_workers()
 
     asyncio.run(go())
 
@@ -180,7 +196,7 @@ def test_cold_runner_keeps_no_spare(tmp_path: Path) -> None:
         runner = ForgeRunner(ArtifactStore(tmp_path / "a"))
         assert (await runner.run("_probe", {}, "standard"))["ok"]
         await asyncio.sleep(0.2)
-        assert runner.executor._spare is None and runner.executor._spare_task is None
+        assert not runner.executor._spares and not runner.executor._tasks
 
     asyncio.run(go())
 
