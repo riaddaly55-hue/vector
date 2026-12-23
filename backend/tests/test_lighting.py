@@ -370,3 +370,14 @@ def test_other_sentences_do_not(said: str) -> None:
 def test_coloured_leds_are_not_judged_by_colour_temperature() -> None:
     rows = leds.choose(500, 60, 4000, 80, "colour", 0.5)
     assert rows and all(r["fits"] for r in rows)
+
+
+@pytest.mark.parametrize(
+    ("size", "grid", "beam", "lux"),
+    [((30, 15), (6, 3), 24, 118.9), ((40, 30), (8, 6), 36, 115.4)],
+)
+def test_mean_light_from_narrow_spots(size: Any, grid: Any, beam: float, lux: float) -> None:
+    """Values of two separate ray traces, one made in the second review; were 5 to 6 % too high."""
+    d, _ = run("room", length_m=size[0], width_m=size[1], height_m=3, lamps_x=grid[0],
+                lamps_y=grid[1], beam_deg=beam)  # fmt: skip
+    assert d["mean"] == pytest.approx(lux, rel=0.01)

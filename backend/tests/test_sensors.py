@@ -585,3 +585,104 @@ def test_inputs_without_a_single_step_are_refused() -> None:
         run("environment", quantity="particles", counts_cm3=[], edges_um=[1.0])
     with pytest.raises(ValueError, match="time step"):
         run("fuse", sensors=[{"name": "a", "sd_m": 0.1, "rate_hz": 0.1}], seconds=1)
+
+
+# ---- second review of M4
+
+
+def _sent(client: Any, auth: Any, tool: str, body: dict[str, Any]) -> dict[str, Any]:
+    r = client.post(f"/api/v1/sensors/{tool}", json=body, headers=auth)
+    assert r.status_code == 200, r.text
+    out: dict[str, Any] = r.json()["output"]["data"]
+    return out
+
+
+def test_library_values_reach_the_models_through_the_api(client: Any, auth: Any) -> None:
+    """The route used to send every default as if the owner had typed it."""
+    d = _sent(client, auth, "range", {"method": "radar", "part": "iwr6843"})
+    assert d["resolution"]["range_m"] == pytest.approx(0.0375, rel=0.01)
+    assert "bandwidth_mhz" in d["taken_from_part"] and "antennas" in d["taken_from_part"]
+    own = _sent(client, auth, "range", {"method": "radar", "part": "iwr6843", "bandwidth_mhz": 500})
+    assert own["resolution"]["range_m"] == pytest.approx(0.3, rel=0.01)
+
+
+@pytest.mark.parametrize(
+    ("ask", "fits"),
+    [
+        ({"quantity": "temperature", "value": 1000, "error": 0.5}, []),
+        ({"quantity": "temperature", "value": 45, "least": -15, "error": 0.2}, ["tmp117"]),
+        ({"quantity": "particles", "value": 5000, "error": 10}, []),
+        ({"quantity": "particles", "value": 80, "error": 10}, ["pms5003", "sps30"]),
+        ({"quantity": "gas", "value": 2000, "error": 70}, []),
+        ({"quantity": "gas", "value": 2000, "error": 90}, ["scd30"]),
+        ({"quantity": "humidity", "value": 95}, []),
+        ({"quantity": "rotation", "value": 500, "error": 1}, []),
+    ],
+)
+def test_a_sensor_fits_only_when_everything_asked_is_known(ask: Any, fits: list[str]) -> None:
+    d, _ = run("choose", **ask)
+    assert [r["key"] for r in d["sensors"] if r["fits"]] == fits
+
+
+def test_noise_alone_is_not_called_the_error() -> None:
+    d, text = run("choose", quantity="rotation", value=500, error=1)
+    assert (d["maybe"] > 0 and "noise alone" in text) or "offset" in d["sensors"][0]["not_stated"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "cut", "hz", "order"),
+    [("highpass", 1, 5, 4), ("lowpass", 20, 20, 4), ("lowpass", 20, 5, 4), ("notch", 50, 5, 2),
+     ("bandpass", 5, 8, 2)],
+)  # fmt: skip
+def test_the_delay_of_a_sine_is_the_one_a_long_sine_shows(
+    kind: str, cut: float, hz: float, order: int
+) -> None:
+    import numpy as np
+
+    from vector.sensors import filters as fl
+
+    rate = 1000.0
+    d, text = run("filter", kind=kind, rate_hz=rate, cut_hz=cut, signal_hz=hz, order=order,
+                   **({"top_hz": 20} if kind == "bandpass" else {}))  # fmt: skip
+    sos = fl.design(kind, rate, cut, 20 if kind == "bandpass" else None, order, 30)
+    t = np.arange(20000) / rate
+    out = fl.run(sos, np.sin(2 * np.pi * hz * t), False)[10000:]
+    t = t[10000:]
+    turn = np.angle(np.sum(out * np.exp(-2j * np.pi * hz * t)) * 1j)
+    late = -turn / (2 * np.pi * hz)
+    period = 1 / hz
+    off = (d["signal_delay_ms"] / 1000 - late + period / 2) % period - period / 2
+    assert abs(off) < 2e-4
+    assert ("early" in text) == (d["signal_delay_ms"] < 0)
+
+
+def test_a_highpass_does_not_make_a_clean_signal_late() -> None:
+    d, _ = run("filter", kind="highpass", cut_hz=1, signal_hz=5)
+    assert d["signal_delay_ms"] == pytest.approx(-16.7, abs=0.3)
+    assert d["rms_error"]["after"] < 1.05 * d["rms_error"]["before"]
+
+
+def test_too_few_readings_for_both_ways_are_explained() -> None:
+    with pytest.raises(ValueError, match="at least 52 readings"):
+        run("filter", kind="bandpass", cut_hz=5, top_hz=20, order=8, both_ways=True,
+             values=[0.0, 1.0] * 20)  # fmt: skip
+
+
+def test_damage_on_a_shaft_line_is_not_cleared() -> None:
+    args = {"kind": "bearing", "balls": 8, "ball_mm": 10, "pitch_mm": 40}
+    d, text = run("diagnostics", fault="outer_race", **args)
+    assert d["found"] is None and "outer_race" in d["on_shaft_line"]
+    assert "cannot be judged" in text and "no damage pattern" not in text
+
+
+def test_a_track_seen_by_one_sensor_all_the_time_is_not_a_guess() -> None:
+    d, text = run("fuse")
+    assert d["seen_share"] == 1 and "guess" not in text
+
+
+def test_a_span_is_not_read_as_an_accuracy() -> None:
+    from vector.core.engines import read_intent
+
+    assert read_intent("Which sensor can measure 1 cm to 5 m?") is None
+    got = read_intent("ما مدى المستشعر HC-SR04؟")
+    assert got is not None and got.arguments["part"] == "hcsr04"

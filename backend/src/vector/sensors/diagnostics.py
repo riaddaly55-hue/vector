@@ -170,6 +170,11 @@ def envelope(acc: Arr, rate_hz: float, lo: float, hi: float) -> tuple[Arr, Arr]:
     return spectrum(np.abs(np.fft.ifft(s)), rate_hz)
 
 
+def on_shaft(tone: float, shaft: float, step: float) -> bool:
+    """Whether a tone falls on a multiple of the shaft's turning, within the lines left out."""
+    return abs(tone - round(tone / shaft) * shaft) <= 3 * step + 0.001 * tone
+
+
 def diagnose(
     acc: Arr, rate_hz: float, tones: dict[str, float], lo: float, hi: float
 ) -> dict[str, float | None]:

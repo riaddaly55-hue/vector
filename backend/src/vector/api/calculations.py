@@ -1,7 +1,7 @@
 """REST routes of the calculation families (token required; the token holder is the owner).
 
 ``POST /{family}/{tool}`` runs one tool through the tool service, so Guardian decides it (R0
-capabilities: actuator, robot, sensor, headset and light models, ``forge.compute``).
+capabilities: actuator, robot, sensor, headset, light and protection models, ``forge.compute``).
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from vector.api.data import Ctx
-from vector.tools import ToolError, actuators, headset, lighting, robotics, sensing
+from vector.tools import ToolError, actuators, headset, lighting, protection, robotics, sensing
 
 ACTOR = "user:owner"
 #: path: (prefix of the tool ids, argument model of each tool)
@@ -22,6 +22,7 @@ FAMILIES: dict[str, tuple[str, dict[str, Any]]] = {
     "sensors": ("sensor", dict(sensing.ARGS)),
     "headset": ("headset", dict(headset.ARGS)),
     "lighting": ("light", dict(lighting.ARGS)),
+    "protection": ("protect", dict(protection.ARGS)),
 }
 
 
@@ -43,7 +44,8 @@ def build_router(api_prefix: str, deps: list[Any], family: str) -> APIRouter:
                 detail={"code": "tools_disabled", "message": "tools are disabled in this profile"},
             )
         try:
-            args = model.model_validate(body).model_dump(exclude_none=True)
+            # only what was given, so a tool can tell its own defaults from the owner's values
+            args = model.model_validate(body).model_dump(exclude_unset=True, exclude_none=True)
         except ValidationError as exc:
             errors = exc.errors(include_url=False, include_input=False, include_context=False)
             raise HTTPException(status_code=422, detail=errors[:20]) from exc

@@ -134,6 +134,5 @@ def track(
         "taken": seen,
         "restarts": max(0, starts - 1),
         "started": starts > 0,
-        "seen_share": seen / len(times),
         "nis": float(np.mean(nis)) if nis else None,
     }

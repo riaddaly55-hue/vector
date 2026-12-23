@@ -270,6 +270,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Compute LED, driver, cooling, light guide, diffuser and room lighting "
             "models on validated numbers; no code, files, network, processes or connected lamps",
         ),
+        # Protection models (Directive #6 M5): pure computation
+        CapabilitySpec(
+            "protect.model",
+            Risk.R0,
+            description="Compute cushion, impact, laminate, insulation, spacing and seal "
+            "models on validated numbers; no code, files, network, processes or devices",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

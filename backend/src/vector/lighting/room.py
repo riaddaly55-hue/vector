@@ -91,10 +91,13 @@ def light(
         out: Arr = (candela(lumen * keep, m, down) * c / r2).sum(1)
         return out
 
-    e0 = direct(p, nr)
-    # what the coarse patches catch is scaled to the light the lamps really give
-    caught = float((e0 * area).sum())
-    e0 *= len(lamps) * lumen * keep / caught
+    if float(lamps[:, 2].min()) * _tan(m) < 1.5 * step:
+        # spots narrower than the patches: rays are counted where they land
+        e0 = _land(lamps, a, b, h, cells, m) * lumen * keep / area
+    else:
+        e0 = direct(p, nr)
+        # what the coarse patches catch is scaled to the light the lamps really give
+        e0 *= len(lamps) * lumen * keep / float((e0 * area).sum())
     f = _view(p, nr, p, nr, area)
     f /= f.sum(1, keepdims=True)  # a closed room: every direction ends on a wall
     e = e0.copy()
@@ -117,8 +120,7 @@ def light(
     own = direct(q, up)
     # a spot narrower than the points are apart: its light is laid out on the cells instead
     cell = max(a / nx, b / ny)
-    half = math.acos(0.5 ** (1 / m)) if m > 0 else math.pi / 2
-    spots = float(lamps[:, 2].min() - plane) * math.tan(half) < 1.5 * cell
+    spots = float(lamps[:, 2].min() - plane) * _tan(m) < 1.5 * cell
     if spots:
         own = _lay(lamps, plane, a, b, nx, ny, m) * lumen * keep / (a / nx * b / ny)
     # EN 12464-1 leaves out a strip along the walls: 0.5 m, at most 15 % of the shorter side
@@ -126,31 +128,73 @@ def light(
     inner = (np.abs(q[:, 0] - a / 2) <= a / 2 - strip) & (np.abs(q[:, 1] - b / 2) <= b / 2 - strip)
     total = own + g @ (rho[above] * e[above])
     task = total[inner]
+
+    def share(centre: Arr, size: float, cell: float) -> Arr:
+        """How much of each square lies inside the strip."""
+        lo, hi = np.maximum(centre - cell / 2, strip), np.minimum(centre + cell / 2, size - strip)
+        out: Arr = np.maximum(hi - lo, 0) / cell
+        return out
+
+    part = share(q[:, 0], a, a / nx) * share(q[:, 1], b, b / ny)
+    mean = float((total * part).sum() / part.sum())
     return {
-        "lux": total.reshape(ny, nx), "direct": own.reshape(ny, nx), "mean": float(task.mean()),
+        "lux": total.reshape(ny, nx), "direct": own.reshape(ny, nx), "mean": mean,
         "min": float(task.min()), "max": float(total.max()), "strip_m": strip,
         "cell_m": cell if spots else None,
-        "evenness": float(task.min() / task.mean()),
+        "evenness": float(task.min()) / mean,
         "balance": float(((1 - rho) * e * area).sum() / (len(lamps) * lumen * keep)),
         "surfaces": {k: float(e[sur == i].mean()) for i, k in enumerate(("floor", "ceiling"))}
         | {"walls": float((e * area)[sur > 1].sum() / area[sur > 1].sum())},
     }  # fmt: skip
 
 
+def _tan(m: float) -> float:
+    """Tangent of the half angle of a cos^m beam."""
+    return math.tan(math.acos(0.5 ** (1 / m))) if m > 0 else math.inf
+
+
+def _rays(m: float, n: int = 6000) -> tuple[Arr, Arr]:
+    """Slopes along x and y (per metre down) of rays that carry equal light, on a spiral."""
+    cos = (1 - (np.arange(n) + 0.5) / n) ** (1 / (m + 1))
+    turn = math.pi * (3 - math.sqrt(5)) * np.arange(n)
+    tan = np.sqrt(np.maximum(1 - cos * cos, 0)) / cos
+    return tan * np.cos(turn), tan * np.sin(turn)
+
+
+def _land(lamps: Arr, a: float, b: float, h: float, cells: tuple[int, int, int], m: float) -> Arr:
+    """Lumens per lumen of each lamp on every patch, in the order of ``_patches``."""
+    na, nb, nh = cells
+    sx, sy = _rays(m)
+    start = np.cumsum([0, na * nb, na * nb, na * nh, na * nh, nb * nh, nb * nh])
+    out = np.zeros(int(start[-1]))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for x, y, z in lamps:
+            check()
+            # metres of fall until the ray meets a wall along x, along y, and the floor
+            tx = np.where(sx > 0, (a - x) / sx, np.where(sx < 0, -x / sx, np.inf))
+            ty = np.where(sy > 0, (b - y) / sy, np.where(sy < 0, -y / sy, np.inf))
+            fall = np.minimum(np.minimum(tx, ty), z)
+            i = np.clip(((x + sx * fall) / a * na).astype(int), 0, na - 1)
+            j = np.clip(((y + sy * fall) / b * nb).astype(int), 0, nb - 1)
+            k = np.clip(((z - fall) / h * nh).astype(int), 0, nh - 1)
+            wall_y = np.where(sy > 0, start[3], start[2]) + i * nh + k
+            wall_x = np.where(sx > 0, start[5], start[4]) + j * nh + k
+            at = np.where(fall >= z, i * nb + j, np.where(ty <= tx, wall_y, wall_x))
+            out += np.bincount(at, minlength=len(out)) / len(sx)
+    return out
+
+
 def _lay(lamps: Arr, plane: float, a: float, b: float, nx: int, ny: int, m: float) -> Arr:
     """Lumens per lumen of each lamp that arrive on every cell of the plane: rays of equal light,
     evenly spread over a spiral, counted where they land."""
-    n = 6000
-    cos = (1 - (np.arange(n) + 0.5) / n) ** (1 / (m + 1))
-    turn = math.pi * (3 - math.sqrt(5)) * np.arange(n)
+    sx, sy = _rays(m)
     out = np.zeros(nx * ny)
-    tan = np.sqrt(np.maximum(1 - cos * cos, 0)) / cos
     for x, y, z in lamps:
         check()
-        gx = np.floor((x + (z - plane) * tan * np.cos(turn)) / a * nx)
-        gy = np.floor((y + (z - plane) * tan * np.sin(turn)) / b * ny)
+        gx = np.floor((x + (z - plane) * sx) / a * nx)
+        gy = np.floor((y + (z - plane) * sy) / b * ny)
         ok = (gx >= 0) & (gx < nx) & (gy >= 0) & (gy < ny)
-        out += np.bincount((gy[ok] * nx + gx[ok]).astype(int), minlength=nx * ny) / n
+        out += np.bincount((gy[ok] * nx + gx[ok]).astype(int), minlength=nx * ny) / len(sx)
     return out
 
 

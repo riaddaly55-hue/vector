@@ -618,7 +618,7 @@ def lighting_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.1.0" if key in ("driver", "diffuser", "plate") else "0.2.0",
+                version={"room": "0.3.0", "diffuser": "0.1.0", "plate": "0.1.0"}.get(key, "0.2.0"),
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/lighting.md.",
             ),

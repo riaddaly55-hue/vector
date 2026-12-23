@@ -1075,6 +1075,9 @@ def _fuse(a: FuseArgs) -> tuple[dict[str, Any], str]:
             }
         )
     share = out["refused"] / out["taken"] if out["taken"] else 0.0
+    # share of the time in which at least one sensor can reach the target
+    near = [(truth >= s.near_m) & (truth <= s.far_m) for s in a.sensors]
+    reach = float(np.mean(np.any(near, axis=0)))
     data = {
         "kind": "track",
         "t": t[::step],
@@ -1087,7 +1090,7 @@ def _fuse(a: FuseArgs) -> tuple[dict[str, Any], str]:
         "refused": out["refused"],
         "refused_share": share,
         "restarts": out["restarts"],
-        "seen_share": out["seen_share"],
+        "seen_share": reach,
         "nis": out["nis"],
     }
     if rms is None:
@@ -1106,10 +1109,10 @@ def _fuse(a: FuseArgs) -> tuple[dict[str, Any], str]:
         text += f" The track was lost and started again {out['restarts']} times."
     if share > 0.15:
         text += " So many refusals mean the track or the stated errors are wrong: do not trust it."
-    if out["seen_share"] < 0.9:
+    if reach < 0.995:
         text += (
-            f" Only {out['seen_share']:.0%} of the readings reach the target: in between the track "
-            "is a guess."
+            f" Only {reach:.0%} of the time is the target within reach of any sensor: in between "
+            "the track is a guess."
         )
     return data, text
 
@@ -1426,12 +1429,21 @@ def _diagnostics(a: DiagnosticsArgs) -> tuple[dict[str, Any], str]:
         "found": found,
         "envelope": thin(fe[1:], se[1:], min(a.rate_hz / 2, 5 * tones["inner_race"])),
     }
+    # a tone on a line of the shaft cannot be told from a loose or bent shaft
+    turn = [k for k in able if k != found and dg.on_shaft(tones[k], tones["shaft"], float(fe[1]))]
+    data["on_shaft_line"] = turn
     verdict = (
         f"damage of the {FAULTS[found]} ({tones[found]:.1f} Hz stands {able[found]:.0f} "
-        "times above the background)"
+        "times above the background; another source knocking at this rate would look the same)"
         if found
         else "no damage pattern"
     )
+    if turn:
+        verdict = (
+            f"{verdict + '; ' if found else 'no verdict: '}{', '.join(FAULTS[k] for k in turn)} "
+            "cannot be judged, the rate falls on a line of the shaft"
+            + ("" if found else "; no sign of other damage")
+        )
     if blind:
         verdict = f"no verdict, band_hz is too narrow for the rate of: {', '.join(blind)}"
     return data, (
@@ -1678,14 +1690,20 @@ def _coverage(a: CoverageArgs) -> tuple[dict[str, Any], str]:
 
 
 #: quantity: kinds of sensor, unit, names in the library of its largest and smallest value and of
-#: its error; a second error name is a share of the reading
+#: its error (over that range); a second error name is a share of the reading and adds to it
 QUANTITIES: dict[str, tuple[tuple[str, ...], str, str, str, tuple[str, ...]]] = {
     "distance": (("tof", "lidar", "ultrasonic", "radar"), "m", "max_m", "min_m", ("accuracy_m",)),
-    "temperature": (("temperature", "humidity", "pressure"), "K", "", "", ("t_accuracy_k",)),
-    "humidity": (("humidity", "pressure"), "%RH", "", "", ("rh_accuracy",)),
+    "temperature": (
+        ("temperature", "humidity", "pressure"),
+        "°C",
+        "max_c",
+        "min_c",
+        ("t_accuracy_k",),
+    ),
+    "humidity": (("humidity", "pressure"), "%RH", "max_rh", "min_rh", ("rh_accuracy",)),
     "pressure": (("pressure",), "hPa", "max_hpa", "min_hpa", ("p_accuracy_hpa",)),
     "gas": (("gas",), "ppm", "max_ppm", "min_ppm", ("ppm_accuracy", "relative_accuracy")),
-    "particles": (("particles",), "µg/m³", "", "", ("mass_accuracy",)),
+    "particles": (("particles",), "µg/m³", "max_ug", "", ("mass_accuracy",)),
     "rotation": (("imu",), "°/s", "gyro_range_dps", "", ()),
     "acceleration": (("imu", "vibration"), "g", "acc_range_g", "", ()),
     "magnetic": (("magnetometer", "imu"), "µT", "mag_range_ut", "", ()),
@@ -1700,8 +1718,10 @@ class ChooseArgs(Args):
         "distance", "temperature", "humidity", "pressure", "gas", "particles", "rotation",
         "acceleration", "magnetic", "current",
     ]  # fmt: skip
-    value: Num | None = _f(0, 1e6, None, "largest value to measure: m, hPa, ppm, °/s, g, µT, A")
-    least: Num | None = _f(0, 1e6, None, "smallest value to measure")
+    value: Num | None = _f(
+        -300, 1e6, None, "largest value to measure: m, °C, %RH, hPa, ppm, °/s, g, µT, A"
+    )
+    least: Num | None = _f(-300, 1e6, None, "smallest value to measure")
     error: Num | None = _f(1e-9, 1e6, None, "largest error allowed, same unit")
     rate_hz: Num | None = _f(1e-3, 1e6, None, "readings per second needed")
     view_deg: Num | None = _f(0.1, 360, None, "horizontal view needed")
@@ -1710,6 +1730,11 @@ class ChooseArgs(Args):
     def _some(self) -> ChooseArgs:
         if self.value is not None and self.least is not None and self.least > self.value:
             raise ValueError("least is above value")
+        ends = [x for x in (self.value, self.least) if x is not None]
+        if self.quantity != "temperature" and any(x < 0 for x in ends):
+            raise ValueError("only temperatures can be below zero here")
+        if self.quantity == "humidity" and any(x > 100 for x in ends):
+            raise ValueError("relative humidity ends at 100 %")
         return self
 
 
@@ -1720,8 +1745,9 @@ def _choose(a: ChooseArgs) -> tuple[dict[str, Any], str]:
     rows: list[dict[str, Any]] = []
     for s in SENSORS:
         v = dict(s.spec)
-        if s.kind not in kinds or (len(errors) == 1 and s.kind != kinds[0] and errors[0] not in v
-                                   and not top):  # fmt: skip
+        # a pressure sensor counts only when it also states this quantity
+        if s.kind not in kinds or (a.quantity in ("temperature", "humidity")
+                                   and errors[0] not in v):  # fmt: skip
             continue
         if top and top not in v and a.quantity in ("rotation", "acceleration", "magnetic"):
             continue
@@ -1732,7 +1758,7 @@ def _choose(a: ChooseArgs) -> tuple[dict[str, Any], str]:
             if len(errors) > 1:
                 parts.append(v[errors[1]] * (a.value or 0) if errors[1] in v else None)
             known = [x for x in parts if x is not None]
-            error = max(known) if len(known) == len(parts) and any(known) else None
+            error = sum(known) if len(known) == len(parts) and any(known) else None
             how = "stated"
         elif a.quantity in _DENSITY:
             name, k = _DENSITY[a.quantity]
@@ -1771,6 +1797,9 @@ def _choose(a: ChooseArgs) -> tuple[dict[str, Any], str]:
             has = v.get(low)
             test("least", a.least, has, has is not None and has <= (a.least or 0))
         test("error", a.error, error, error is not None and error <= (a.error or 0) * (1 + 1e-9))
+        # noise is only a part of the error: offset and scale are not in the library
+        if a.error is not None and how == "noise only" and "error" not in wrong + open_:
+            open_.append("offset")
         rate = v.get("rate_hz") or v.get("bandwidth_hz")
         if a.quantity == "distance" or "bandwidth_hz" in v:
             test("rate", a.rate_hz, rate, rate is not None and rate >= (a.rate_hz or 0))
@@ -1799,7 +1828,9 @@ def _choose(a: ChooseArgs) -> tuple[dict[str, Any], str]:
         out = [] if r["most"] is None else [f"to {r['most']:.3g} {unit}"]
         if r["error"] is not None:
             out.append(f"±{_si(r['error'], unit)}" if unit in ("m", "A") else
-                       f"±{r['error']:.2g} {unit}")  # fmt: skip
+                       f"±{r['error']:.2g} {'K' if unit == '°C' else unit}")  # fmt: skip
+            if r["error_is"] == "noise only":
+                out[-1] += " noise alone"
         return str(r["name"]) + (f" ({', '.join(out)})" if out else "")
 
     text = (
@@ -1929,7 +1960,9 @@ def _filter(a: FilterArgs) -> tuple[dict[str, Any], str]:
         raw = clean + 0.4 * np.sin(2 * math.pi * a.hum_hz * t) + rng.normal(0, 0.25, len(t))
     out = fl.run(sos, raw, a.both_ways)
     f, db, delay = fl.response(sos, a.rate_hz, a.both_ways)
-    at = fl.at(sos, a.rate_hz, a.signal_hz, a.both_ways)
+    # where the filter shifts nothing: steady signals, or the middle of the band, or the fastest
+    calm = {"highpass": a.rate_hz / 2, "bandpass": math.sqrt(a.cut_hz * (a.top_hz or a.cut_hz))}
+    at = fl.at(sos, a.rate_hz, a.signal_hz, a.both_ways, calm.get(a.kind, 0.0))
     late = np.sin(2 * math.pi * a.signal_hz * (t - at["delay"]))
     white = fl.noise_left(sos, a.both_ways)
     # what a plain RC filter in front of the converter must do: fold-over into the used band
@@ -1953,7 +1986,8 @@ def _filter(a: FilterArgs) -> tuple[dict[str, Any], str]:
     text = (
         f"{a.kind.capitalize()} of order {a.order if a.kind != 'notch' else 2} at {a.cut_hz:g} Hz"
         f"{f' to {a.top_hz:g} Hz' if a.kind == 'bandpass' else ''}: {at['gain']:.0%} of a "
-        f"{a.signal_hz:g} Hz signal is left, {1000 * at['delay']:.3g} ms late; white noise "
+        f"{a.signal_hz:g} Hz signal is left, {abs(1000 * at['delay']):.3g} ms "
+        f"{'early' if at['delay'] < 0 else 'late'}; white noise "
         f"falls to {white:.0%}."
     )
     if fold is not None:
@@ -2158,8 +2192,8 @@ def sensor_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version={"environment": "0.3.0"}.get(
-                    key, "0.1.0" if key in ("library", "choose", "budget", "filter") else "0.2.0"
+                version={"fuse": "0.3.0", "diagnostics": "0.3.0", "environment": "0.3.0"}.get(
+                    key, "0.1.0" if key in ("library", "budget") else "0.2.0"
                 ),
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/sensors.md.",

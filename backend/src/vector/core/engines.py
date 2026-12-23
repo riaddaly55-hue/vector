@@ -1439,7 +1439,8 @@ _LENGTH = {"mm": 0.001, "cm": 0.01, "m": 1.0, "مم": 0.001, "ملم": 0.001, "�
            "متر": 1.0, "أمتار": 1.0}  # fmt: skip
 _SENSOR_WORDS = frozenset(
     """which can with measure measures measuring accuracy accurate error precision within up
-    far reach range maximum max أي مستشعر يقيس قياس لقياس يمكنه مسافة حتى بدقة دقة خطأ بخطأ مدى أقصى
+    far reach range maximum max أي مستشعر المستشعر يقيس قياس لقياس يمكنه مسافة حتى
+    بدقة دقة خطأ بخطأ مدى أقصى
     a an the of for to at in and on by is are what whats show me please calculate compute find
     how many much does do give field view camera module sensor away distance m meter meters metre
     metres
@@ -1498,7 +1499,9 @@ def _sensor(text: str) -> EngineIntent | None:
         args = {"method": one[0][1], "part": one[0][0]}
         tool, en, ar = "sensor.range", "Distance sensor model", "نموذج مستشعر مسافة"
     elif re.search(r"\b(?:which|what)\s+sensors?\b|أي\s+مستشعر", t, re.I):
-        # "which sensor can measure 5 m with 1 cm accuracy"
+        # "which sensor can measure 5 m with 1 cm accuracy"; "1 cm to 5 m" is a range
+        if re.search(r"\d\s*(?:[mc]?m|\w+)\s*(?:to|up\s+to|-|إلى|حتى)\s*\d", t, re.I):
+            return None
         two = re.findall(_NUM + r"\s*(mm|cm|m|مم|ملم|سم|متر|أمتار|م)(?!\w)", t, re.I)
         if not 1 <= len(two) <= 2:
             return None
@@ -1688,6 +1691,97 @@ def _light(text: str) -> EngineIntent | None:
     return EngineIntent(f"light.{tool}", args, "lighting models", {"en": f"{en} (model)", "ar": ar})
 
 
+_PROTECT_WORDS = frozenset(
+    """a an the of for to at in and with by is are does do what whats which how me please calculate
+    compute find show need must be i we mean means meaning code rating enclosure ip protection thick
+    thickness foam cushion pad cushioning drop dropped falling falls fall from on onto kg kilogram
+    kilograms m meter meters metre metres mm g deceleration under below keep stay polystyrene
+    polypropylene polyethylene expanded eps epp pe eva sheet block mass body object box creepage
+    clearance distance distances spacing required minimum v volt volts rms mains reinforced basic
+    insulation pollution degree o ring rings oring groove squeeze bore piston rod bar pressure
+    design size
+    ما ماذا معنى يعني تعني هو هي كم احسب أوجد من في على عند و درجة الحماية حماية الرمز رمز سقوط
+    يسقط سقطت كتلة جسم رغوة الرغوة وسادة سماكة سمك كغ كيلوغرام متر م مم ملم مليمتر مسافة مسافات
+    الزحف والزحف الخلوص والخلوص الهوائي السطحية العزل عزل فولت لـ ل لجهد جهد معزز المعزز أساسي
+    حلقة الحلقة مانعة تسرب التسرب أورينغ مكبس لمكبس قطر بقطر قطره بضغط ضغط بار تباطؤ أقل
+    بوليسترين بوليبروبيلين بوليإيثيلين موسع""".split()  # noqa: SIM905
+)
+#: foams a request can name, with the usual density
+_FOAMS = [
+    (r"\beps\b|polystyrene|بوليسترين", "eps40"),
+    (r"\bepp\b|polypropylene|بوليبروبيلين", "epp60"),
+    (r"\bpe\b|polyethylene|بوليإيثيلين", "pe35"),
+    (r"\beva\b", "eva100"),
+]
+
+
+def _protect(text: str) -> EngineIntent | None:
+    """ "What does IP67 mean", "creepage and clearance for 230 V", "drop 5 kg from 1 m on 30 mm of
+    EPP foam", "O-ring for a 50 mm bore at 100 bar" and the same in Arabic."""
+    line = _one_line(text)
+    if line is None:
+        return None
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-."))
+    args: dict[str, Any]
+    used: list[re.Match[str]] = []
+
+    def number(unit: str) -> float | None:
+        m = re.search(_NUM + r"\s*(?:" + unit + r")(?!\w)", t, re.I)
+        if m is None:
+            return None
+        used.append(m)
+        return float(m[1])
+
+    code = re.search(r"\bIP\s?([0-6])([0-9])\b", t)
+    if _SEQUENCE_WORD.search(t) or (_FEA_EXPLAIN.search(t) and not code):
+        return None
+    if code:
+        used, args = [code], {"solid": code[1], "water": code[2]}
+        tool, en, ar = "enclosure", "Meaning of an IP code", "معنى رمز الحماية"
+    elif re.search(r"\bcreepage\b|\bclearance\b|الزحف|الخلوص", t, re.I):
+        volt = number("v|volts?|فولت")
+        if volt is None or not 1 <= volt <= 1000:
+            return None
+        args = {"working_v": volt}
+        degree = re.search(r"(?:pollution\s+degree|درجة\s+التلوث)\s*([1-3])(?!\d)", t, re.I)
+        if degree:
+            args["degree"] = int(degree[1])
+            used.append(degree)
+        if re.search(r"\breinforced\b|معزز", t, re.I):
+            args["reinforced"] = True
+        tool, en, ar = "spacing", "Spacing of live parts", "مسافات العزل الكهربائي"
+    elif re.search(r"\bo-?\s?rings?\b|حلقة\s+(?:مانعة|تسرب)|أورينغ", t, re.I):
+        bore, bar = number("mm|مم|ملم|مليمتر"), number("bar|بار")
+        if bore is None or not 11 <= bore <= 3000 or (bar or 0) > 1000:
+            return None
+        rod = re.search(r"\brod\b", t, re.I)
+        args = {"kind": "rod" if rod else "piston", "bore_mm": bore}
+        if bar is not None:
+            args["bar"] = bar
+        tool, en, ar = "seal", "O-ring and groove", "حلقة منع التسرب ومجراها"
+    elif re.search(r"\bfoam\b|\bcushion|رغوة|وسادة", t, re.I):
+        kg, thick, limit = number("kg|kilograms?|كغ|كيلوغرام"), number("mm|مم|ملم"), number("g")
+        height = number("m|met(?:er|re)s?|متر|م")
+        kinds = [x for x in _FOAMS if re.search(x[0], t, re.I)]
+        if kg is None or height is None or len(kinds) != 1 or (thick is None and limit is None):
+            return None
+        if not (0.001 <= kg <= 2000 and 0.001 <= height <= 60):
+            return None
+        args = {"mass_kg": kg, "drop_m": height, "foam": kinds[0][1]}
+        args |= {"thick_mm": thick} if thick is not None else {}
+        args |= {"limit_g": limit} if limit is not None else {}
+        tool, en, ar = "cushion", "Impact cushion", "وسادة الصدمات"
+    else:
+        return None
+    for m in used:
+        t = t.replace(m[0], " ", 1)
+    if re.search(r"\d", t) or set(re.findall(r"[^\W\d_]+", t.lower())) - _PROTECT_WORDS:
+        return None
+    return EngineIntent(
+        f"protect.{tool}", args, "protection models", {"en": f"{en} (model)", "ar": ar}
+    )
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -1700,6 +1794,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _sensor,
     _headset,
     _light,
+    _protect,
     _home,
 ]
 

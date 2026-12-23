@@ -27,6 +27,9 @@ def run(sos: Arr, x: Arr, both_ways: bool) -> Arr:
     from scipy import signal
 
     if both_ways:
+        least = 3 * (2 * len(sos) + 1) + 1
+        if len(x) < least:
+            raise ValueError(f"forward and backward needs at least {least} readings here")
         return np.asarray(signal.sosfiltfilt(sos, x), float)
     y, _ = signal.sosfilt(sos, x, zi=signal.sosfilt_zi(sos) * x[0])
     return np.asarray(y, float)
@@ -38,16 +41,15 @@ def _h(sos: Arr, rate: float, f: Arr) -> Arr:
     return np.asarray(signal.sosfreqz(sos, f, fs=rate)[1])
 
 
-def at(sos: Arr, rate: float, f: float, both_ways: bool) -> dict[str, float]:
-    """Gain and delay of a sine: phase over angular frequency, followed up from the lowest one."""
-    grid = np.linspace(f / 400, f, 400)
-    h = _h(sos, rate, grid)
+def at(sos: Arr, rate: float, f: float, both_ways: bool, calm: float = 0.0) -> dict[str, float]:
+    """Gain and delay of a sine: phase over angular frequency, negative when it comes out early.
+    The phase is followed from ``calm``, the frequency the filter does not shift."""
+    h = _h(sos, rate, np.linspace(calm, f, 2001))
     gain = float(np.abs(h[-1]))
     if both_ways:
         return {"gain": gain * gain, "delay": 0.0}
-    step = f / 400
-    group = -np.gradient(np.unwrap(np.angle(h)), 2 * math.pi * step)
-    return {"gain": gain, "delay": float(group[-1])}
+    turn = np.unwrap(np.angle(h))
+    return {"gain": gain, "delay": float(-turn[-1] / (2 * math.pi * f))}
 
 
 def response(sos: Arr, rate: float, both_ways: bool) -> tuple[Arr, Arr, Arr]:

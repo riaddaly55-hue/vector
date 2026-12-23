@@ -125,7 +125,10 @@ def waves(
     if not direct and c <= 0:
         raise ValueError("a boost driver needs an output capacitor")
     if not direct and 3 * dt / (slope * c) > 200:
-        raise ValueError("the output capacitor is too small to smooth anything: give 0 or more")
+        raise ValueError(
+            "the output capacitor is too small to smooth anything: give a larger one, or 0 for a "
+            "buck driver"
+        )
     # small steps when the capacitor and the LED are faster than a period
     sub = 1 if direct else max(1, math.ceil(3 * dt / (slope * c)))
 

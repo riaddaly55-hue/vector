@@ -22,6 +22,7 @@ from vector.tools.net import NetPolicy, WebClient
 from vector.tools.perception import PerceptionService, perception_tools
 from vector.tools.programming import ProgrammingService, programming_tools
 from vector.tools.programming_workflow import programming_workflow_tools
+from vector.tools.protection import protection_tools
 from vector.tools.reality import RealityService, reality_tools
 from vector.tools.registry import RegistryError, ToolRegistry
 from vector.tools.robotics import robotics_tools
@@ -58,6 +59,7 @@ def builtin_tools() -> list[Tool]:
         *sensor_tools(),
         *headset_tools(),
         *lighting_tools(),
+        *protection_tools(),
         *forge_tools(),
     ]
 
@@ -105,6 +107,7 @@ __all__ = [
     "perception_tools",
     "programming_tools",
     "programming_workflow_tools",
+    "protection_tools",
     "reality_tools",
     "robotics_tools",
     "science_tools",

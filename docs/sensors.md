@@ -19,7 +19,7 @@ it is a model and not a measurement; simulated readings are labelled. Package `v
 | `sensor.diagnostics` | current shunt, voltage divider, bearing damage, vibration | error budget; envelope spectrum; velocity RMS and ISO 20816-3 zones |
 | `sensor.choose` | which sensors of the library meet a need (range, error, rate, view), and what is not stated | comparison with the typical values; radar reach from the radar equation |
 | `sensor.budget` | 95 % error of any reading from offset, drift, noise and steps; what averaging can bring | root sum of squares (GUM), 95 % range by simulation of the real shapes |
-| `sensor.filter` | low, high, band pass, notch on measured or simulated readings: response, delay, noise left, fold-over | Butterworth and notch filters (SciPy) |
+| `sensor.filter` | low, high, band pass, notch on measured or simulated readings: response, delay, noise left, fold-over | Butterworth and notch filters (SciPy); the delay of a sine is its phase over its angular frequency, negative when it comes out early |
 | `sensor.coverage` | what a set of sensors sees around obstacles, or where to put them | fields of view and slab tests on a grid; greedy cover |
 
 Calibration and diagnostics take measured data (`views_px`, `readings`, `acceleration`); without it a
@@ -57,6 +57,12 @@ the right value, and the accelerometer calibration accepted readings from too fe
 - Thermal: the air is one transmission number; Johnson ranges are the half-chance ranges for a trained
   observer and a clear background.
 - Ranging: noise only. Multipath, crosstalk, glass, rain and laser eye safety are not modelled.
+- Choice: a sensor "fits" only when the library states everything asked for. For motion and magnetic sensors it
+  holds the noise alone, so they are only named as possible. Errors of temperature, humidity and dust hold over the
+  stated range only.
+- Bearings: another source knocking at the rate of a damage tone looks the same. Cage damage below about 300 rpm can
+  be missed.
+- The explaining sentences are English, also for Arabic questions.
 - Gas: infrared absorption only; metal-oxide sensors are listed but not modelled.
 - Bearing damage: lines of the shaft are left out, because looseness knocks at them. Damage whose rate falls on a
   shaft line, or is faster than the listening band, cannot be judged and is said so.

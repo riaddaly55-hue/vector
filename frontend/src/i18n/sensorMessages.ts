@@ -319,7 +319,7 @@ export const sensorEn = {
   "sn.o.highpass": "High pass",
   "sn.o.bandpass": "Band pass",
   "sn.o.notch": "Notch",
-  "sn.f.value": "Largest value (m, K, %, hPa, ppm, °/s, g, µT, A)",
+  "sn.f.value": "Largest value (m, °C, %, hPa, ppm, °/s, g, µT, A)",
   "sn.f.least": "Smallest value",
   "sn.f.error": "Largest error, same unit",
   "sn.f.view_deg": "View across (°)",
@@ -359,6 +359,7 @@ export const sensorEn = {
   "sn.w.least": "smallest value",
   "sn.w.error": "error",
   "sn.w.rate": "rate",
+  "sn.w.offset": "offset and scale error (shown: noise alone)",
   "sn.w.view": "view",
   "sn.w.unstated": "not stated",
 };
@@ -722,6 +723,7 @@ export const sensorAr: Record<keyof typeof sensorEn, string> = {
   "sn.w.least": "أصغر قيمة",
   "sn.w.error": "الخطأ",
   "sn.w.rate": "المعدل",
+  "sn.w.offset": "خطأ الإزاحة والمقياس (المعروض: الضجيج فقط)",
   "sn.w.view": "الرؤية",
   "sn.w.unstated": "غير مذكور",
 };
