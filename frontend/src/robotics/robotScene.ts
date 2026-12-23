@@ -84,6 +84,8 @@ function drawRobot(scene: THREE.Object3D, model: RobotModel): Drawn {
   const tool = new THREE.Group(), tip = model.joints.at(-1)!, w = Math.min(0.03, Math.max(0.012, tip.radius * 1.1));
   tool.matrixAutoUpdate = false;
   scene.add(tool);
+  // some textbook robots have their tool point inside the wrist: nothing to hold with
+  tool.visible = new THREE.Vector3().setFromMatrixPosition(start.tool).distanceTo(new THREE.Vector3().setFromMatrixPosition(start.joints.at(-1)!)) > tip.radius * 1.5;
   const palm = add(tool, new RoundedBoxGeometry(w * 3.6, w * 1.5, w * 0.9, 3, w * 0.15), dark);
   palm.position.z = -w * 2.4;
   const finger = () => { const f = add(tool, new RoundedBoxGeometry(w * 0.4, w * 0.9, w * 2.6, 2, w * 0.1), steel); f.position.z = -w * 0.9; return f; };
@@ -99,7 +101,8 @@ function setPose(r: Drawn, q: number[], grip: number) {
   return f.tool;
 }
 
-export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput): RobotScene | null {
+/** ``onMove``: a part was dragged to a new place, either its start or (once placed) its goal. */
+export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput, onMove?: (part: string, end: "start" | "goal", at: V3) => void): RobotScene | null {
   let renderer: THREE.WebGLRenderer;
   try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); } catch { return null; }
   renderer.shadowMap.enabled = true;
@@ -215,6 +218,41 @@ export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput): Robo
     });
     draw();
   };
+  // drag a part along the plane it lies on
+  let now = 0, drag: { i: number; end: "start" | "goal"; off: THREE.Vector3; plane: THREE.Plane; at: V3 } | null = null;
+  const ray = new THREE.Raycaster();
+  const aim = (e: PointerEvent) => { const b = canvas.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2), camera); };
+  const lies = (i: number): "start" | "goal" | null => { const p = d.parts![i]!, m = d.moves?.find((x) => x.part === p.name); return !m || now <= m.taken_s ? "start" : now >= m.placed_s ? "goal" : null; };
+  const down = (e: PointerEvent) => {
+    if (!onMove || e.button !== 0) return;
+    aim(e);
+    const hit = ray.intersectObjects(parts, false)[0], i = hit ? parts.indexOf(hit.object as (typeof parts)[number]) : -1, end = i < 0 ? null : lies(i);
+    if (!hit || !end) return;
+    const at = [...d.parts![i]![end]] as V3;
+    drag = { i, end, at, plane: new THREE.Plane(Z, -hit.point.z), off: new THREE.Vector3(at[0] - hit.point.x, at[1] - hit.point.y, 0) };
+    controls.enabled = false;
+    canvas.setPointerCapture(e.pointerId);
+  };
+  const move = (e: PointerEvent) => {
+    aim(e);
+    if (!drag) { if (onMove) { const hit = ray.intersectObjects(parts, false)[0]; canvas.style.cursor = hit && lies(parts.indexOf(hit.object as (typeof parts)[number])) ? "grab" : ""; } return; }
+    const p = ray.ray.intersectPlane(drag.plane, new THREE.Vector3());
+    if (!p) return;
+    const o = parts[drag.i]!, x = Math.round((p.x + drag.off.x) * 200) / 200, y = Math.round((p.y + drag.off.y) * 200) / 200;
+    o.matrix.elements[12] = x; o.matrix.elements[13] = y;
+    drag.at = [x, y, drag.at[2]];
+    draw();
+  };
+  const up = () => {
+    controls.enabled = true;
+    if (!drag) return;
+    const { i, end, at } = drag, p = d.parts![i]!;
+    drag = null;
+    if (Math.hypot(at[0] - p[end][0], at[1] - p[end][1]) > 1e-4) onMove?.(p.name, end, at);
+  };
+  canvas.addEventListener("pointerdown", down, true);
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("pointerup", up);
   let placed = false;
   const resize = () => {
     const w = canvas.clientWidth || 960, h = canvas.clientHeight || 540;
@@ -229,10 +267,11 @@ export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput): Robo
   pose(d.robots.map((r) => sample(r.q, r.ts, 0)), 0);
   return {
     resize, view,
-    seek: (time) => pose(d.robots.map((r) => sample(r.q, r.ts, time)), time),
+    seek: (time) => { now = time; if (!drag) pose(d.robots.map((r) => sample(r.q, r.ts, time)), time); },
     pose: (q) => pose([q], 0),
     dispose: () => {
       controls.dispose();
+      canvas.removeEventListener("pointerdown", down, true); canvas.removeEventListener("pointermove", move); canvas.removeEventListener("pointerup", up);
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.(); for (const x of [m.material ?? []].flat()) (x as THREE.Material).dispose(); });
       scene.environment?.dispose(); pmrem.dispose(); renderer.dispose();
     },

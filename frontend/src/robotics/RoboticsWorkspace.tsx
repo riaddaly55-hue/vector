@@ -47,15 +47,16 @@ function sceneOf(r: Result): SceneInput {
 }
 const endOf = (r: Result) => (r.mode === "cell" ? num(r.data.cycle_s) : num(r.data.duration_s));
 
-function Stage({ r, q, time, seek }: { r: Result; q: number[] | null; time: number; seek: (f: (t: number) => number) => void }) {
+function Stage({ r, q, time, onMove, seek }: { r: Result; q: number[] | null; time: number; onMove: (part: string, end: "start" | "goal", at: V3) => void; seek: (f: (t: number) => number) => void }) {
   const { t } = useI18n();
   const canvas = useRef<HTMLCanvasElement>(null), scene = useRef<RobotScene | null>(null);
   const [playing, setPlaying] = useState(true), [rate, setRate] = useState(1), [ok, setOk] = useState(true);
-  const end = endOf(r);
+  const end = endOf(r), moved = useRef(onMove);
+  useEffect(() => { moved.current = onMove; });
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
-    const s = createRobotScene(c, sceneOf(r));
+    const s = createRobotScene(c, sceneOf(r), r.mode === "cell" ? (...a) => moved.current(...a) : undefined);
     scene.current = s;
     setOk(s !== null);
     if (!s) return;
@@ -111,7 +112,7 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
   const [example, setExample] = useState<(typeof EXAMPLES)[number]>("two_arms"), [cell, setCell] = useState<CellSpec | null>(null), [part, setPart] = useState(0);
   const [model, setModel] = useState<(typeof MODELS)[number]>("six_axis"), [dh, setDh] = useState(DH), [modified, setModified] = useState(false), [urdf, setUrdf] = useState("");
   const [form, setForm] = useState({ ...START.six_axis, margin: "10", to: "", path: "joint", profile: "quintic", duration: "" });
-  const [joints, setJoints] = useState<number[] | null>(null);
+  const [joints, setJoints] = useState<number[] | null>(null), [joint, setJoint] = useState(0);
   const live = useRef(true), last = useRef(0), timer = useRef(0);
   useEffect(() => { live.current = true; return () => { live.current = false; window.clearTimeout(timer.current); }; }, []);
   useEffect(() => {
@@ -160,9 +161,9 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
     if (xyz === null || rpy === null) return null;
     return xyz ? { xyz, rpy_deg: rpy } : undefined;
   };
-  const run = async (m: Mode, more: Data = {}) => {
+  const run = async (m: Mode, more: Data = {}, changed: CellSpec | null = cell) => {
     if (m === "cell") {
-      const r = await send("cell", cell ? { ...cell } : { example });
+      const r = await send("cell", changed ? { ...changed } : { example });
       if (r) setCell(r.data.cell as CellSpec);
       return;
     }
@@ -187,7 +188,7 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
   };
   // each view opens with a worked generic example
   useEffect(() => { if (!results[mode] && !(mode !== "cell" && model === "urdf" && !urdf)) void run(mode); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
-  const choose = (m: (typeof MODELS)[number]) => { setModel(m); setJoints(null); setForm((f) => ({ ...f, ...START[m], to: "" })); setResults((s) => ({ cell: s.cell })); };
+  const choose = (m: (typeof MODELS)[number]) => { setModel(m); setJoints(null); setJoint(0); setForm((f) => ({ ...f, ...START[m], to: "" })); setResults((s) => ({ cell: s.cell })); };
   useEffect(() => { if (mode !== "cell" && model !== "urdf" && !results[mode]) void run(mode); }, [model]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = results[mode] ?? null, d = shown?.data ?? {};
@@ -204,6 +205,13 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
   const tool = rm && joints && mode === "kinematics" ? frames(rm, joints).tool.elements : null;
   const setP = (more: Partial<PartSpec>) => setCell((c) => c && { ...c, parts: c.parts.map((p, i) => (i === part ? { ...p, ...more } : p)) });
   const p = cell?.parts[Math.min(part, cell.parts.length - 1)];
+  const move = (name: string, end: "start" | "goal", at: V3) => {
+    if (!cell) return;
+    const next = { ...cell, parts: cell.parts.map((x) => (x.name === name ? { ...x, [end]: at } : x)) };
+    setCell(next);
+    setPart(Math.max(0, next.parts.findIndex((x) => x.name === name)));
+    void run("cell", {}, next);
+  };
   const field = (key: keyof typeof form, label: MessageKey, rows = 0): ReactNode => (
     <label className={rows ? "wide" : undefined}><span>{t(label)}</span>{rows ? <textarea dir="ltr" rows={rows} value={form[key]} data-testid={`rb-${key}`} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /> : <input dir="ltr" value={form[key]} data-testid={`rb-${key}`} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />}</label>
   );
@@ -220,8 +228,8 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
     const x = v.t_s as number[] | undefined;
     if (!x) return null;
     if (shown.mode === "plan") { const y = v.clearance_m as number[] | null; return y && [["clear", "rb.c.clear", [{ name: t("rb.c.clear"), x, y: y.map((g) => g * 1000) }]]] as const; }
-    return [["speed", "rb.c.speed", [{ name: t("rb.c.speed"), x, y: v.tool_speed as number[] }]], ["joints", "rb.c.joints", (v.robot as RobotModel).joints.map((j, i) => ({ name: j.name, x, y: (v.q as number[][]).map((r) => r[i] ?? 0) }))]] as const;
-  }, [shown, t]);
+    return [["speed", "rb.c.speed", [{ name: t("rb.c.speed"), x, y: v.tool_speed as number[] }]], ["joint", "rb.c.joint", [{ name: t("rb.c.joint"), x, y: (v.q as number[][]).map((r) => r[joint] ?? 0) }]], ["jointspeed", "rb.c.jointspeed", [{ name: t("rb.c.jointspeed"), x, y: (v.qd as number[][]).map((r) => r[joint] ?? 0) }]]] as const;
+  }, [shown, t, joint]);
   const save = () => { const a = document.createElement("a"), url = URL.createObjectURL(new Blob([String(d.urdf)], { type: "application/xml" })); a.href = url; a.download = "robot.urdf"; a.click(); URL.revokeObjectURL(url); };
 
   return (
@@ -277,7 +285,7 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
         {error && <p className="vx-ms-error" role="alert" data-testid="rb-error">{error}</p>}
       </aside>
       <main className="vx-ms-main vx-fl-main">
-        {shown ? <Stage key={`${mode}-${mode === "kinematics" ? rm?.name : shown.text}`} r={mode === "kinematics" ? (keep(shown)) : shown} q={mode === "kinematics" ? joints : null} time={time} seek={seek} /> : <p className="vx-ms-dim">{t(busy ? "rb.running" : "rb.empty")}</p>}
+        {shown ? <Stage key={`${mode}-${mode === "kinematics" ? rm?.name : shown.text}`} r={mode === "kinematics" ? (keep(shown)) : shown} q={mode === "kinematics" ? joints : null} time={time} onMove={move} seek={seek} /> : <p className="vx-ms-dim">{t(busy ? "rb.running" : "rb.empty")}</p>}
       </main>
       <aside className="vx-ms-verify" data-testid="rb-results">
         {shown && <>
@@ -289,6 +297,7 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
             {(d.solutions_rad as number[][]).length > 0 && <div className="vx-fl-modes" role="group" aria-label={t("rb.t.found")}>{(d.solutions_rad as number[][]).slice(0, 8).map((s, i) => <button key={i} type="button" className="vx-btn" data-testid={`rb-sol-${i}`} aria-pressed={joints === s} onClick={() => setJoints(s)}>{t("rb.posture").replace("{n}", String(i + 1))}</button>)}</div>}
             <button type="button" className="vx-btn" data-testid="rb-save-urdf" onClick={save}>{t("rb.save_urdf")}</button>
           </>}
+          {mode === "trajectory" && rm && <div className="vx-fl-modes vx-rb-pick" role="group" aria-label={t("rb.joints")}>{rm.joints.map((j, i) => <button key={j.name} type="button" className="vx-btn" aria-pressed={joint === i} data-testid={`rb-joint-${i}`} onClick={() => setJoint(i)}>{j.name}</button>)}</div>}
           {charts?.map(([id, title, series]) => <LineChart key={id} title={t(title)} xLabel="s" series={[...series]} cursor={Math.min(time, endOf(shown))} testId={`rb-chart-${id}`} />)}
           {Array.isArray(d.assumed) && <details><summary>{t("rb.assumed")}</summary><ul dir="ltr">{(d.assumed as string[]).map((a) => <li key={a}>{a}</li>)}</ul></details>}
         </>}

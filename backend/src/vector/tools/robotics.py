@@ -207,7 +207,8 @@ def _kinematics(a: KinematicsArgs) -> tuple[dict[str, Any], str]:
     typical = np.median(np.linalg.svd(arm.jacobian(rb, some)[0], compute_uv=False), 0)
     rank = int(np.sum(typical > 1e-9))
     singular = bool(s[rank - 1] < 0.02 * typical[rank - 1])
-    angles = [round(math.degrees(v), 9) + 0.0 for v in arm.to_rpy(tip[:3, :3])]
+    angles = [round(math.degrees(v), 9) for v in arm.to_rpy(tip[:3, :3])]
+    roll, pitch, yaw = (round(v, 1) + 0.0 for v in angles)
     d = {
         "robot": _describe(rb),
         "q": _show(rb, q),
@@ -227,7 +228,7 @@ def _kinematics(a: KinematicsArgs) -> tuple[dict[str, Any], str]:
     p = d["position_m"]
     text = (
         f"{rb.name}: tool at ({p[0]:.4f}, {p[1]:.4f}, {p[2]:.4f}) m, roll/pitch/yaw "
-        f"{angles[0]:.1f}/{angles[1]:.1f}/{angles[2]:.1f}°, manipulability "
+        f"{roll}/{pitch}/{yaw}°, manipulability "
         f"{d['manipulability']:.3g}."
     )
     if found:
@@ -254,7 +255,7 @@ def _workspace(a: WorkspaceArgs) -> tuple[dict[str, Any], str]:
         f"{rb.name}: the tool reaches {w['min_reach_m']:.3f} to {w['max_reach_m']:.3f} m from the "
         f"base, height {lo[2]:.2f} to {hi[2]:.2f} m, volume about {w['volume_m3']:.3g} m³ "
         f"({w['samples']} samples, {w['cell_m'] * 1000:.0f} mm cells; the true reach is slightly "
-        "larger)."
+        "larger). Joint limits only: self-contact and the floor are not considered."
     )
     return {"robot": _describe(rb), "q_rad": rb.q_home.tolist(), **w}, text
 
