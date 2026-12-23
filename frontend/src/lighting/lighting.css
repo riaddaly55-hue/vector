@@ -9,7 +9,7 @@
 .vx-li-edge { position: relative; padding-left: 9px; background: linear-gradient(90deg, #ffd27a 6px, transparent 6px); }
 .vx-li-edge[data-both] { padding-right: 9px; background: linear-gradient(90deg, #ffd27a 6px, transparent 6px calc(100% - 6px), #ffd27a calc(100% - 6px)); }
 .vx-li-edge canvas { max-height: 38vh; object-fit: fill; }
-.vx-li-stack canvas[data-testid="li-dots"] { max-height: 30vh; object-fit: fill; }
+.vx-li-stack canvas[data-testid="li-print"] { max-height: 30vh; object-fit: fill; }
 .vx-li-scale { display: flex; gap: 10px; align-items: center; font-size: 11px; color: var(--vx-text-dim); padding-bottom: 14px; }
 .vx-li-scale i { position: relative; flex: 1; height: 10px; border-radius: 2px; }
 .vx-li-scale em { position: absolute; top: -3px; height: 16px; border-left: 2px solid var(--vx-text); font-style: normal; }

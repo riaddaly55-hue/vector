@@ -1597,7 +1597,7 @@ _LIGHT_WORDS = frozenset(
     led leds light lighting lux lx level lumen lumens lm white room lamp lamps each m meter meters
     metre metres x series resistor resistance supply v volt volts ma milliamp milliamps on office
     classroom workshop corridor storage k kelvin colour color temperature warm neutral
-    ما هو هي كم احسب أوجد من في على مع عند و غرفة الغرفة إضاءة الإضاءة شدة لوكس لومن مصباح
+    ما هو هي أي كم احسب أوجد من في على مع عند و غرفة الغرفة إضاءة الإضاءة شدة لوكس لومن مصباح
     مصابيح لكل كل متر م مقاومة المقاومة توالي التوالي ليد لد ثنائي فولت ف مللي أمبير بيضاء
     أبيض أحتاج لإعطاء مكتب صف فصل ورشة ممر مخزن كلفن""".split()  # noqa: SIM905
 )

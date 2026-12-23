@@ -112,9 +112,10 @@ def choose(
         why = []
         if tj > x.max_c:
             why.append("too hot")
-        if x.cri < cri:
+        white = kind != "colour"  # a coloured LED has no colour temperature or rendering
+        if white and x.cri < cri:
             why.append("colour rendering")
-        if cct is not None and (not x.cct or abs(1e6 / x.cct - 1e6 / cct) > 25):
+        if white and cct is not None and (not x.cct or abs(1e6 / x.cct - 1e6 / cct) > 25):
             why.append("colour")
         if n > 2000:
             why.append("too many")

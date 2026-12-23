@@ -12,7 +12,7 @@ const led = () => f("led", "xpg3", { options: LEDS });
 
 export const SPEC: Record<Mode, Field[]> = {
   lamp: [led(), f("count", "6"), f("led_ma", "700"), f("beam_deg", "60"), f("distance_m", "2"), f("optics_share", "0.85"), f("driver_share", "0.9"), f("sink_k_w", "3"), f("board_k_w", "3"), f("ambient_c", "25"), f("battery_wh", "50"), f("hours_per_day", "4")],
-  led: [f("kind", "any", { options: ["any", "high_power", "mid_power", "cob", "indicator", "colour"] }), f("lumen", "1000"), f("cct", "4000"), f("cri", "80"), f("current_share", "0.5"), f("case_c", "60")],
+  led: [f("kind", "any", { options: ["any", "high_power", "mid_power", "cob", "indicator", "colour"] }), f("lumen", "1000"), ...at(["any", "high_power", "mid_power", "cob", "indicator"], f("cct", "4000"), f("cri", "80")), f("current_share", "0.5"), f("case_c", "60")],
   driver: [f("kind", "buck", { options: ["buck", "boost", "linear", "resistor"] }), led(), f("series", "4"), f("parallel", "1"), f("led_ma", "700"), f("junction_c", "70"), f("supply_v", "24"),
     ...at(["resistor"], f("supply_vary", "0.1")), ...at(["linear"], f("dropout_v", "0.5")),
     ...at(["buck", "boost"], f("khz", "300"), f("ripple", "0.3"), f("out_uf", "4.7"), f("switch_ohm", "0.1"), f("diode_v", "0.5"), f("coil_ohm", "0.1"), f("edge_ns", "20")), f("dim_hz", "")],

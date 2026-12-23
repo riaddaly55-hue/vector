@@ -23,6 +23,7 @@ function Picture({ w, h, at, test, label, over }: { w: number; h: number; at: (u
     const im = g.createImageData(w, h);
     for (let j = 0, o = 0; j < h; j++) for (let i = 0; i < w; i++, o += 4) { const [r, gr, b] = at((i + 0.5) / w, (j + 0.5) / h); im.data[o] = r; im.data[o + 1] = gr; im.data[o + 2] = b; im.data[o + 3] = 255; }
     g.putImageData(im, 0, 0);
+    g.direction = "ltr"; // numbers and units read the same in Arabic
     over?.(g);
   });
   return <canvas ref={ref} width={w} height={h} role="img" aria-label={label} data-testid={test} />;
@@ -53,7 +54,7 @@ export function PlateStage({ d, body }: { d: Data; body: Data }) {
   return (
     <div className="vx-li-stack" data-testid="li-plate">
       {figure(t("li.s.plate"), <div className="vx-li-edge" data-both={body.both_sides ? "" : undefined}><Picture w={450} h={Math.round(H / 2)} at={(u, v) => shine(sample(map, u, v) / top)} test="li-map" label={t("li.s.plate")} /></div>)}
-      {figure(t("li.s.dots"), <Picture w={900} h={Math.round(H)} at={() => [20, 16, 11]} over={over} test="li-dots" label={t("li.s.dots")} />)}
+      {figure(t("li.s.dots"), <Picture w={900} h={Math.round(H)} at={() => [20, 16, 11]} over={over} test="li-print" label={t("li.s.dots")} />)}
       <p className="vx-ms-dim">{t("li.s.plate2")}</p>
     </div>
   );

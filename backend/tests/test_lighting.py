@@ -281,6 +281,7 @@ def test_heavy_inputs_end_in_time(key: str, k: dict[str, Any]) -> None:
             {"kind": "resistor", "series": 3, "led_ma": 20, "supply_v": 12},
         ),
         ("Which LEDs give 1000 lm at 4000 K?", "led", {"lumen": 1000, "cct": 4000}),
+        ("أي ليد أحتاج لإعطاء 1000 لومن عند 4000 كلفن؟", "led", {"lumen": 1000, "cct": 4000}),
         ("إضاءة غرفة 6 × 4 م مع 8 مصابيح 3000 لومن", "room", {"lamps_x": 4, "lamp_lumen": 3000}),
     ],
 )
@@ -299,3 +300,8 @@ def test_stated_questions_reach_the_tool(said: str, tool_id: str, want: dict[str
 def test_other_sentences_do_not(said: str) -> None:
     got = read_intent(said)
     assert got is None or not got.tool_id.startswith("light.")
+
+
+def test_coloured_leds_are_not_judged_by_colour_temperature() -> None:
+    rows = leds.choose(500, 60, 4000, 80, "colour", 0.5)
+    assert rows and all(r["fits"] for r in rows)
