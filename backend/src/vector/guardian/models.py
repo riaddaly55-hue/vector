@@ -256,6 +256,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Compute sensor models, calibration, fusion and coverage on validated "
             "numbers; no code, files, network, processes, cameras or connected sensors",
         ),
+        # Head-mounted display and audio models (Directive #6 M6): pure computation
+        CapabilitySpec(
+            "headset.model",
+            Risk.R0,
+            description="Compute display, overlay, head tracking, audio, radio and fit models on "
+            "validated numbers; no code, files, network, processes, radio or connected devices",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

@@ -109,6 +109,8 @@ class PlanReport:
     # set once the model has seen tool outputs (a runtime repair): every later step is then
     # derived from that untrusted material and is proposed to Guardian as tainted
     outputs_seen: bool = False
+    # completes a plan the model wrote, also a repaired one, with what the request already fixes
+    complete: Callable[[dict[str, Any]], None] | None = None
 
     @property
     def planner(self) -> ModelCall | None:
@@ -797,6 +799,10 @@ class ToolPlanner:
         if not val.ok:
             report.validation_errors = val.errors
             return None
+        if report.complete is not None:
+            whole = fixed.model_dump(mode="json")
+            report.complete(whole)
+            fixed = TP.ToolPlan.model_validate(whole)
         return TP.assign_agents(fixed, self.agents)
 
 

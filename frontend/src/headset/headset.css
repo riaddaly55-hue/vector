@@ -1,0 +1,38 @@
+.vx-hs figure { margin: 0; min-width: 0; min-height: 0; }
+.vx-hs figcaption { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; font-size: 12px; color: var(--vx-accent); }
+.vx-hs figcaption label { color: var(--vx-text-dim); }
+.vx-hs-optics { min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-content: center; align-items: center; }
+.vx-hs-optics > p { grid-column: 1 / -1; margin: 0; font-size: 11px; }
+.vx-hs-section { display: block; width: 100%; max-height: 62vh; direction: ltr; }
+.vx-hs svg text { fill: var(--vx-text-dim); }
+.vx-hs-eyeview { display: block; width: 100%; max-height: 62vh; object-fit: contain; }
+.vx-hs-over canvas { object-fit: contain; }
+.vx-hs-sound, .vx-hs-fit { min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 20px; align-items: center; }
+.vx-hs-polar svg, .vx-hs-fit svg { display: block; width: 100%; max-height: 62vh; direction: ltr; }
+.vx-hs-polar .ring { fill: none; stroke: rgba(220, 164, 60, 0.2); }
+.vx-hs-polar svg text { font-size: 9px; }
+.vx-hs-spec { margin-bottom: 10px; }
+.vx-hs-spec canvas { width: 100%; height: 15vh; image-rendering: pixelated; border: 1px solid rgba(220, 164, 60, 0.25); }
+.vx-hs-spec b { color: var(--vx-text); font-weight: 500; }
+.vx-hs .vx-fl-transport .vx-btn { flex: none; }
+.vx-hs .vx-sn-plots .vx-hs-radio svg text { font-size: 12px; }
+.vx-hs .vx-fz-table [data-off] { opacity: 0.55; }
+.vx-hs-fit svg text { font-size: 11px; }
+.vx-hs-fit .vx-fl-chart svg text { font-size: 12px; }
+.vx-hs .vx-sn-lib td:last-child span { margin: 0; }
+.vx-hs .vx-sn-lib [data-fits] { background: rgba(220, 164, 60, 0.09); }
+.vx-hs .vx-sn-lib td[data-bad] { color: var(--vx-orange); }
+.vx-hs-levels { min-height: 0; overflow: auto; display: grid; align-content: center; gap: 22px; margin: 0; padding: 12px 8px; list-style: none; }
+.vx-hs-levels li { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 14px; align-items: baseline; }
+.vx-hs-levels b { font-size: 18px; font-weight: 500; }
+.vx-hs-levels .state { min-width: 74px; padding: 1px 8px; border: 1px solid currentColor; border-radius: 3px; text-align: center; font-size: 12px; color: var(--vx-text-dim); }
+.vx-hs-levels [data-state="caution"] .state { color: var(--vx-accent-bright); }
+.vx-hs-levels [data-state="alarm"] .state { color: var(--vx-orange); font-weight: 600; }
+.vx-hs-levels div { grid-column: 1 / -1; position: relative; height: 12px; background: rgba(220, 164, 60, 0.1); border-radius: 2px; }
+.vx-hs-levels i { position: absolute; inset: 0 auto 0 0; background: var(--vx-accent); border-radius: 2px; }
+.vx-hs-levels [data-state="alarm"] i { background: var(--vx-orange); }
+.vx-hs-levels em { position: absolute; top: -3px; height: 18px; border-left: 2px solid var(--vx-text); font-style: normal; }
+.vx-hs-levels em span { position: absolute; top: 17px; left: -10px; font-size: 10px; color: var(--vx-text-dim); }
+.vx-hs-levels small { grid-column: 1 / -1; margin-top: 12px; font-size: 11px; color: var(--vx-text-dim); }
+.vx-hs [aria-busy="true"] { opacity: 0.6; }
+@media (max-width: 1100px) { .vx-hs-optics, .vx-hs-sound, .vx-hs-fit { grid-template-columns: 1fr; } }

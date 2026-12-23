@@ -15,6 +15,7 @@ from vector.tools.files import file_tools
 from vector.tools.flight import flight_tools
 from vector.tools.forge import ForgeService, forge_tools
 from vector.tools.geometry import GeometryService, geometry_tools
+from vector.tools.headset import headset_tools
 from vector.tools.models import Provenance, ToolDefinition, ToolError
 from vector.tools.net import NetPolicy, WebClient
 from vector.tools.perception import PerceptionService, perception_tools
@@ -54,6 +55,7 @@ def builtin_tools() -> list[Tool]:
         *actuator_tools(),
         *robotics_tools(),
         *sensor_tools(),
+        *headset_tools(),
         *forge_tools(),
     ]
 
@@ -96,6 +98,7 @@ __all__ = [
     "flight_tools",
     "forge_tools",
     "geometry_tools",
+    "headset_tools",
     "perception_tools",
     "programming_tools",
     "programming_workflow_tools",

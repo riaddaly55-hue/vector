@@ -305,7 +305,8 @@ def test_a_planned_rebuild_keeps_the_added_parts() -> None:
         return {"tool_id": "forge.design", "arguments": {"action": "build", **args}}
 
     studio = {"design": "arm6", "added": [{"key": "a", "component": "nema17_40"}]}
-    plan = {"steps": [step(design="arm6"), step(design="gearbox"), step(design="arm6", added=[])]}
+    bare = {"tool_id": "forge.design", "arguments": {"params": {}}}  # the tool's defaults
+    plan = {"steps": [bare, step(design="gearbox"), step(design="arm6", added=[])]}
     keep_added_parts(plan, studio)
     got = [s["arguments"].get("added") for s in plan["steps"]]
     assert got == [studio["added"], None, []]

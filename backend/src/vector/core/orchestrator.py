@@ -200,17 +200,15 @@ class _Handle:
         return TaskState(self.record.state)
 
 
-def keep_added_parts(plan: dict[str, Any] | None, studio: dict[str, Any] | None) -> None:
+def keep_added_parts(plan: dict[str, Any], studio: dict[str, Any]) -> None:
     """A planned rebuild of the open model that says nothing about the parts the owner added
     keeps them: leaving them out must not delete them."""
-    if not studio or not studio["added"]:
-        return
-    for step in (plan or {}).get("steps") or []:
+    for step in plan["steps"]:
         args = step["arguments"]
         if (
             step["tool_id"] == "forge.design"
-            and args.get("action") == "build"
-            and args.get("design") == studio["design"]
+            and args.get("action", "build") == "build"  # the tool's defaults
+            and args.get("design", "arm6") == studio["design"]
         ):
             args.setdefault("added", studio["added"])
 
@@ -2463,7 +2461,10 @@ class CoreEngine:
                 },
             )
             return None
-        keep_added_parts(report.plan, _open_studio(cmd))
+        studio = _open_studio(cmd)
+        if studio is not None and studio["added"] and report.plan is not None:
+            report.complete = lambda plan: keep_added_parts(plan, studio)
+            report.complete(report.plan)
         run = PlanRun.new(h.record.conversation_id, h.record.id, h.record.request_id, cmd.content)
         run.data = {**report_data(report), "actor": actor, "privacy": privacy}
         self.planruns.save(run)

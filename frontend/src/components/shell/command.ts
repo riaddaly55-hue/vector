@@ -35,10 +35,12 @@ export type NavCommand =
   | { kind: "robotics" }
   /** the sensors workspace: fields of view, cameras, inertial units, calibration */
   | { kind: "sensors" }
+  /** the headset workspace: display optics, overlay, head tracking, audio, radio, fit */
+  | { kind: "headset" }
   | { kind: "close" }
   | { kind: "home" };
 
-type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility" | "flight" | "actuators" | "robotics" | "sensors";
+type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility" | "flight" | "actuators" | "robotics" | "sensors" | "headset";
 
 // every name a workspace answers to, lower case; Arabic names with and without the article
 const TARGETS: [string[], Target][] = [
@@ -67,6 +69,7 @@ const TARGETS: [string[], Target][] = [
   [["actuators", "actuator", "actuator lab", "mechanisms", "gears", "gear lab", "drives", "المشغلات", "المشغّلات", "الآليات", "التروس", "المشغّلات والآليات"], "actuators"],
   [["robotics", "robots", "robot", "robot lab", "assembly cell", "robot cell", "الروبوتات", "الروبوت", "خلية التجميع"], "robotics"],
   [["sensors", "sensor", "sensor lab", "sensing", "المستشعرات", "المستشعر", "الحساسات"], "sensors"],
+  [["headset", "headset lab", "head display", "head-mounted display", "optics lab", "audio lab", "سماعة الرأس", "شاشة الرأس", "مختبر البصريات"], "headset"],
   [["dashboard", "dash", "workspaces", "workspace", "اللوحة", "لوحة التحكم"], "dashboard"],
   [["home", "الرئيسية", "الشاشة الرئيسية"], "home"],
 ];
@@ -105,6 +108,7 @@ export function parseCommand(text: string): NavCommand | null {
     if (target === "actuators") return { kind: "actuators" };
     if (target === "robotics") return { kind: "robotics" };
     if (target === "sensors") return { kind: "sensors" };
+    if (target === "headset") return { kind: "headset" };
     return { kind: "open", ...target };
   }
   return null;

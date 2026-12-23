@@ -38,6 +38,7 @@ from vector.api import feasibility as feasibility_routes
 from vector.api import flight as flight_routes
 from vector.api import forge as forge_routes
 from vector.api import geometry as geometry_routes
+from vector.api import headset as headset_routes
 from vector.api import home as home_routes
 from vector.api import knowledge as knowledge_routes
 from vector.api import memory as memory_routes
@@ -811,6 +812,8 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(actuator_routes.build_router(API, [Depends(require_token)]))
     app.include_router(robotics_routes.build_router(API, [Depends(require_token)]))
     app.include_router(sensor_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(headset_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(headset_routes.build_router(API, [Depends(require_token)]))
     app.include_router(flight_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))

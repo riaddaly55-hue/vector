@@ -28,7 +28,8 @@ units = ["pint>=0.24,<0.27"]
 numerical = ["numpy>=2.0,<2.6", "scipy>=1.14,<1.19"]
 scientific = ["vector-platform[symbolic,units,numerical]"]
 # Engineering capability build (Directive #4, ``vector.forge``): parametric CAD on OpenCascade
-# (CadQuery), meshing (gmsh), multibody dynamics (MuJoCo), control design (python-control).
+# (CadQuery), meshing (gmsh), multibody dynamics (MuJoCo), control design (python-control),
+# optical ray tracing (Optiland).
 # These run only inside the forge worker process, never in the server. About 1.3 GB installed.
 # System solvers come from the OS: calculix-ccx, ngspice, libglu1-mesa (scripts/setup_forge.sh).
 #   uv sync --extra scientific --extra forge
@@ -38,6 +39,7 @@ forge = [
     "gmsh>=4.13,<5.1",
     "mujoco>=3.2,<4.3",
     "control>=0.10,<0.11",
+    "optiland>=0.7,<0.8",
 ]
 # Voice (Phase C Day 3) is optional too: speech recognition (faster-whisper on CTranslate2), voice
 # activity detection and the Supertonic 3 voice (both ONNX Runtime). Model weights are never installed by
@@ -104,6 +106,11 @@ plugins = ["pydantic.mypy"]
 # Untyped engine bindings used by the forge worker (OpenCascade, meshing, multibody).
 module = ["OCP", "OCP.*", "gmsh", "mujoco", "mujoco.*", "control", "control.*", "scipy", "scipy.*",
           "cadquery", "cadquery.*", "numpy", "numpy.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["optiland", "optiland.*"]
+follow_imports = "skip"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -175,6 +182,15 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "headset models are pure: no Guardian, storage, tools, web layer, HTTP or processes"
+type = "forbidden"
+source_modules = ["vector.headset"]
+forbidden_modules = [
+    "vector.guardian", "vector.persistence", "vector.tools", "vector.api", "vector.cli",
+    "vector.core", "vector.agents", "fastapi", "uvicorn", "httpx", "socket", "subprocess",
+]
+
+[[tool.importlinter.contracts]]
 name = "Layered architecture (dependencies point down only)"
 type = "layers"
 layers = [
@@ -195,6 +211,7 @@ layers = [
     "vector.flight",
     "vector.actuators",
     "vector.robotics",
+    "vector.headset",
     "vector.sensors",
     "vector.geometry",
     "vector.design",

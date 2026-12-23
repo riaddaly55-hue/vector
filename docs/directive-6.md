@@ -62,7 +62,8 @@ Standing: Earth twin agent continues; at most 2–3 parallel agents.
 | M3 actuators | built: `vector.actuators` (pure), `actuator.*` tools (R0), API, HUD workspace with 3D models, chat in EN and AR (`docs/actuators.md`, evidence `docs/verification/d6/m3/`). Security audit PASS WITH FIXES (fixed); independent review PASS 4/5 |
 | M2 robotics | built: `vector.robotics` (pure), five `robot.*` tools (R0), API, HUD workspace with 3D assembly cells, chat in EN and AR (`docs/robotics.md`, evidence `docs/verification/d6/m2/`). Kinematics equal to the Robotics Toolbox 1.4.4 within 1e-9 (Stanford arm with a₃ = 0); security audit PASS; independent review PASS 4/5 |
 | M4 sensors | built: `vector.sensors` (pure), ten `sensor.*` tools (R0), 48 library parts, API, HUD workspace with 3D views and charts, chat in EN and AR (`docs/sensors.md`, evidence `docs/verification/d6/m4/`). Security audit and independent review running |
-| M6 HMD, M8 lighting | next |
+| M6 headset | built: `vector.headset` and `headset.*` (nine tools; ray tracing with Optiland in the forge worker), API, HUD headset lab, chat rules in EN and AR (`docs/headset.md`, evidence `docs/verification/d6/m6/`). Independent review and security audit to follow |
+| M8 lighting | next |
 | M5, M7 | planned |
 | #8 | planned |
 | Owner acceptance | none yet |

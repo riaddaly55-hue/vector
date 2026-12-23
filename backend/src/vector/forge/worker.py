@@ -162,6 +162,9 @@ def arm(preload: tuple[str, ...], report: dict[str, str]) -> None:
     import importlib
     import importlib.util
 
+    # Optiland compiles its loops with numba at every start (the cache cannot be written here):
+    # 25 s for work that takes 1 s without
+    os.environ.setdefault("NUMBA_DISABLE_JIT", "1")
     for name in preload:
         try:
             if importlib.util.find_spec(name.split(".")[0]) is not None:

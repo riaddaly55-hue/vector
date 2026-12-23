@@ -1572,7 +1572,9 @@ def _coverage(a: CoverageArgs) -> tuple[dict[str, Any], str]:
 Model = Callable[[Any], tuple[dict[str, Any], str]]
 
 
-def _handler(tid: str, fn: Model, seconds: float) -> Callable[[Any, ToolContext], Awaitable[Any]]:
+def handler(
+    tid: str, fn: Model, seconds: float, note: str = NOTE
+) -> Callable[[Any, ToolContext], Awaitable[Any]]:
     def work(a: Any, stopped: Callable[[], bool]) -> tuple[dict[str, Any], str]:
         from vector.kernel import budget
 
@@ -1580,7 +1582,7 @@ def _handler(tid: str, fn: Model, seconds: float) -> Callable[[Any, ToolContext]
             data, text = fn(a)
             return _clean(data), text
         if not _BUSY.acquire(timeout=5):
-            raise ToolError("busy", "two sensor calculations are already running; try again")
+            raise ToolError("busy", "two calculations are already running; try again")
         try:
             with budget.limit(seconds - 7, stopped):
                 data, text = fn(a)
@@ -1592,12 +1594,12 @@ def _handler(tid: str, fn: Model, seconds: float) -> Callable[[Any, ToolContext]
         try:
             data, text = await asyncio.to_thread(work, a, ctx.cancel.is_set)
         except ImportError as exc:
-            raise ToolError("unavailable", "sensor models need the scientific packages") from exc
+            raise ToolError("unavailable", "these models need the scientific packages") from exc
         except MemoryError as exc:
             raise ToolError("invalid_params", "this needs too much memory") from exc
         except (ValueError, OverflowError, ZeroDivisionError, ArithmeticError, IndexError) as exc:
             raise ToolError("invalid_params", str(exc) or "outside the model") from exc
-        return SensorOut(tool=tid, data=data, text=f"{text} {NOTE}")
+        return SensorOut(tool=tid, data=data, text=f"{text} {note}")
 
     return handle
 
@@ -1738,7 +1740,7 @@ def sensor_tools() -> list[Tool]:
             ),
             args,
             SensorOut,
-            _handler(f"sensor.{key}", fn, limit),
+            handler(f"sensor.{key}", fn, limit),
             _scope,
             _sources,
             _health,

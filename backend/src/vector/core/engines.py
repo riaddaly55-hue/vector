@@ -1509,6 +1509,87 @@ def _sensor(text: str) -> EngineIntent | None:
     return EngineIntent(tool, args, "sensor models", {"en": f"{en} (model)", "ar": ar})
 
 
+# ---- headset (vector.headset): fully stated radio, heat, display and neck questions
+
+_HEADSET_WORDS = frozenset(
+    """a an the of for to at in and on by is are what whats which show me please calculate compute
+    find how much many far does do give with link budget range reach signal strength through
+    ble bluetooth low energy le wifi wi fi lora m meter meters metre metres away distance
+    outdoors outdoor outside office free space building open room
+    heat index humidity relative temperature air rh percent c celsius deg degrees
+    microdisplay microdisplays micro display displays screen screens panel field view fov wide
+    pixels pixel per degree sharp gives fits fit choose best need headset hmd
+    neck load torque device head worn mounted g gram grams mm ahead forward front ear wearing
+    ما هو هي كم احسب أوجد مدى وصلة ميزانية الوصلة إشارة بلوتوث واي فاي لورا على بعد مسافة في من عند
+    و متر م مكتب المكتب الخارج مبنى فضاء حر مؤشر الحرارة حرارة رطوبة ورطوبة درجة مئوية بالمئة
+    بالمائة العزم عزم الرقبة رقبة على لجهاز جهاز كتلته كتلة غ غرام مم أمام الأذن شاشة شاشات أي مجال
+    رؤية الرؤية بكسل لكل تناسب""".split()  # noqa: SIM905
+)
+_LINKS = [
+    ("ble", re.compile(r"\bble\b|\bbluetooth(?:\s+(?:le|low\s+energy))?\b|بلوتوث", re.I)),
+    ("wifi", re.compile(r"\bwi-?\s?fi\b|واي\s*فاي", re.I)),
+    ("lora", re.compile(r"\blora\b|لورا", re.I)),
+]
+_PLACES = [
+    ("office", re.compile(r"\boffice\b|مكتب", re.I)),
+    ("outdoor", re.compile(r"\boutdoors?\b|\boutside\b|الخارج", re.I)),
+    ("free", re.compile(r"\bfree\s+space\b|فضاء\s+حر", re.I)),
+    ("indoor_open", re.compile(r"\bopen\s+room\b", re.I)),
+    ("building", re.compile(r"\bbuilding\b|مبنى", re.I)),
+]
+
+
+def _headset(text: str) -> EngineIntent | None:
+    """ "BLE link budget at 30 m in an office", "heat index at 35 °C and 60 % humidity", "neck
+    torque of a 350 g headset 60 mm ahead", "which micro display for a 40° field of view at 30
+    pixels per degree" and the same in Arabic."""
+    line = _one_line(text)
+    if line is None:
+        return None
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-."))
+    if _SEQUENCE_WORD.search(t) or _FEA_EXPLAIN.search(t):
+        return None
+    temp = re.search(_NUM + r"\s*(?:°\s*c?\b|deg\w*\s*c?\b|c\b|درجة|°)", t, re.I)
+    args: dict[str, Any]
+    if re.search(r"\bheat\s+index\b|مؤشر\s+الحرارة", t, re.I):
+        h = re.search(_NUM + r"\s*(?:%|٪|percent|بالمئة|بالمائة)", t, re.I)
+        if not temp or not h:
+            return None
+        args = {"temperature_c": float(temp[1]), "humidity": float(h[1])}
+        used, tool, en, ar = [temp, h], "surroundings", "Heat index", "مؤشر الحرارة"
+    elif re.search(r"\bneck\b|الرقبة", t, re.I):
+        g = re.search(_NUM + r"\s*(?:g|grams?|غ|غرام)(?!\w)", t, re.I)
+        d = re.search(_NUM + r"\s*(?:mm|مم)(?!\w)", t, re.I)
+        if not g or not d:
+            return None
+        args = {"mass_g": float(g[1]), "forward_mm": float(d[1])}
+        used, tool, en, ar = [g, d], "fit", "Load on the neck", "الحمل على الرقبة"
+    elif re.search(r"\bdisplays?\b|\bmicrodisplays?\b|شاش", t, re.I):
+        p = re.search(_NUM + r"\s*(?:pixels?\s+per\s+degree|بكسل\s+لكل\s+درجة)", t, re.I)
+        if not temp or not p:
+            return None
+        args = {"fov_deg": float(temp[1]), "pixels_per_degree": float(p[1])}
+        used, tool, en, ar = [temp, p], "display", "Choice of display", "اختيار الشاشة"
+    else:
+        links = [k for k, q in _LINKS if q.search(t)]
+        d = re.search(_NUM + r"\s*(?:m|met(?:er|re)s?|متر|م)(?!\w)", t, re.I)
+        asks = r"\blink\s+budget\b|\brange\b|\breach\b|\bsignal\b|\bhow\s+far\b|مدى|وصلة|إشارة"
+        places = [k for k, q in _PLACES if q.search(t)]
+        if len(links) != 1 or len(places) > 1 or not re.search(asks, t, re.I):
+            return None
+        args = {"link": links[0], **({"distance_m": float(d[1])} if d else {})}
+        if places:
+            args["place"] = places[0]
+        used, tool, en, ar = [d] if d else [], "radio", "Radio link budget", "ميزانية الوصلة"
+    for m in used:
+        t = t.replace(m[0], " ", 1)
+    if re.search(r"\d", t) or set(re.findall(r"[^\W\d_]+", t.lower())) - _HEADSET_WORDS:
+        return None
+    return EngineIntent(
+        f"headset.{tool}", args, "headset models", {"en": f"{en} (model)", "ar": ar}
+    )
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -1519,6 +1600,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _actuator,
     _robot,
     _sensor,
+    _headset,
     _home,
 ]
 
