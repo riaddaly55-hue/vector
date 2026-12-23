@@ -1,4 +1,5 @@
 import { STUDIO_EVENT, STUDIO_TOOLS } from "../chat/View3D";
+import type { Lamp } from "../../render3d/lamps";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
 import type { ApprovalItem, CapabilitiesResponse, SystemStatus } from "../../api/types";
@@ -51,6 +52,7 @@ const ActuatorWorkspace = lazy(() => import("../../actuators/ActuatorWorkspace")
 const RoboticsWorkspace = lazy(() => import("../../robotics/RoboticsWorkspace"));
 const SensorWorkspace = lazy(() => import("../../sensors/SensorWorkspace"));
 const HeadsetWorkspace = lazy(() => import("../../headset/HeadsetWorkspace"));
+const LightWorkspace = lazy(() => import("../../lighting/LightWorkspace"));
 const FlightWorkspace = lazy(() => import("../../flight/FlightWorkspace"));
 const FeasibilityWorkspace = lazy(() => import("../../feasibility/FeasibilityWorkspace"));
 const StudioWorkspace = lazy(() => import("../../studio/StudioWorkspace"));
@@ -141,8 +143,9 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [robotics, setRobotics] = useState(false);
   const [sensors, setSensors] = useState(false);
   const [headset, setHeadset] = useState(false);
+  const [lighting, setLighting] = useState(false);
   // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
-  const [studio, setStudio] = useState<{ job: string | null; asked?: string } | null>(null);
+  const [studio, setStudio] = useState<{ job: string | null; asked?: string; lamp?: Partial<Lamp> } | null>(null);
   useEffect(() => {
     const onStudio = (e: Event) => {
       const job = (e as CustomEvent<{ job?: string }>).detail?.job ?? null;
@@ -151,6 +154,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     window.addEventListener(STUDIO_EVENT, onStudio);
     return () => window.removeEventListener(STUDIO_EVENT, onStudio);
   }, []);
+  // a lamp from the light lab, lighting the open or default model
+  const showLamp = useCallback((lamp: Partial<Lamp>) => { setLighting(false); setStudio((s) => ({ job: null, ...s, lamp })); }, []);
   // an engine request that built a design: show it in the studio (open or not)
   const engineResult = useSyncExternalStore(chat.subscribe, () => chat.getState().engineResult ?? null);
   useEffect(() => {
@@ -308,11 +313,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && !flight && !actuators && !robotics && !sensors && !headset && studio === null) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && !flight && !actuators && !robotics && !sensors && !headset && !lighting && studio === null) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, flight, actuators, robotics, sensors, headset, studio, onHome, voice.client, browserVoice.speech]);
+  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, flight, actuators, robotics, sensors, headset, lighting, studio, onHome, voice.client, browserVoice.speech]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -372,6 +377,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setHeadset(true);
         setCommandNote({ text: `${t("command.opening")} ${t("hs.title")}`, failed: false });
+      } else if (nav.kind === "lighting") {
+        setDrawer(null);
+        setLighting(true);
+        setCommandNote({ text: `${t("command.opening")} ${t("li.title")}`, failed: false });
       } else if (nav.kind === "earth") {
         setDrawer(null);
         setEarth(true);
@@ -670,7 +679,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         )}
         {studio && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("studio.loading")}</p>}>
-            <StudioWorkspace job={studio.job} asked={studio.asked} chat={chat} onClose={() => setStudio(null)} />
+            <StudioWorkspace job={studio.job} asked={studio.asked} lamp={studio.lamp} chat={chat} onClose={() => setStudio(null)} />
           </Suspense>
         )}
         {feasibility && (
@@ -701,6 +710,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         {headset && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("hs.loading")}</p>}>
             <HeadsetWorkspace onClose={() => setHeadset(false)} />
+          </Suspense>
+        )}
+        {lighting && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("li.loading")}</p>}>
+            <LightWorkspace onClose={() => setLighting(false)} onStudio={showLamp} />
           </Suspense>
         )}
         {earth && (

@@ -53,7 +53,7 @@ landed on the display, with the traced blur, colour error and light loss.
 - Loudspeaker: small-signal closed box; an ear cup or an ear canal changes the response.
 - Radio: typical loss exponents. Indoors they were measured to about 100 m, so no longer reach is given.
   Outdoors: flat ground, free line of sight, antenna heights as given (two-ray model); no hills, trees or buildings. Radiated power is
-  compared with usual European limits; that is not a compliance check.
+  compared with usual European limits (915 MHz: US); that is not a compliance check.
 - Fit: head circumference and eye distance only; no comfort, pressure points or glasses.
 - Surroundings: not a certified safety device.
 - Time: the slowest accepted inputs took 6.2 s (microphones), 3.7 s (tracking) and about 9 s in the HUD

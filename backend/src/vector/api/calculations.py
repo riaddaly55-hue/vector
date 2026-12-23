@@ -1,7 +1,7 @@
-"""Headset model REST routes (token required; the token holder is the owner).
+"""REST routes of the calculation families (token required; the token holder is the owner).
 
-``POST /headset/{tool}`` runs ``headset.{tool}`` through the tool service, so Guardian decides
-it (``headset.model`` or ``forge.compute``, R0). See docs/headset.md.
+``POST /{family}/{tool}`` runs one tool through the tool service, so Guardian decides it (R0
+capabilities: actuator, robot, sensor, headset and light models, ``forge.compute``).
 """
 
 from __future__ import annotations
@@ -12,22 +12,30 @@ from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from vector.api.data import Ctx
-from vector.tools import ToolError
-from vector.tools.headset import ARGS
+from vector.tools import ToolError, actuators, headset, lighting, robotics, sensing
 
 ACTOR = "user:owner"
+#: path: (prefix of the tool ids, argument model of each tool)
+FAMILIES: dict[str, tuple[str, dict[str, Any]]] = {
+    "actuators": ("actuator", dict(actuators.ARGS)),
+    "robotics": ("robot", dict(robotics.ARGS)),
+    "sensors": ("sensor", dict(sensing.ARGS)),
+    "headset": ("headset", dict(headset.ARGS)),
+    "lighting": ("light", dict(lighting.ARGS)),
+}
 
 
-def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
-    router = APIRouter(prefix=f"{api_prefix}/headset", dependencies=deps)
+def build_router(api_prefix: str, deps: list[Any], family: str) -> APIRouter:
+    router = APIRouter(prefix=f"{api_prefix}/{family}", dependencies=deps)
+    prefix, models = FAMILIES[family]
 
     @router.post("/{tool}")
     async def run(tool: str, body: dict[str, Any], c: Ctx) -> dict[str, Any]:
-        model = ARGS.get(tool)
+        model = models.get(tool)
         if model is None:
             raise HTTPException(
                 status_code=404,
-                detail={"code": "not_found", "message": "no such headset calculation"},
+                detail={"code": "not_found", "message": "no such calculation"},
             )
         if not c.settings.tools_enabled:
             raise HTTPException(
@@ -41,7 +49,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             raise HTTPException(status_code=422, detail=errors[:20]) from exc
         try:
             rec = await c.tools.submit(
-                f"headset.{tool}", args, actor=ACTOR, origin={"api": "headset"}
+                f"{prefix}.{tool}", args, actor=ACTOR, origin={"api": family}
             )
         except ToolError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.to_dict()) from exc

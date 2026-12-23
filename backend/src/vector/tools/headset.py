@@ -55,6 +55,8 @@ def _optics_text(r: dict[str, Any]) -> str:
     )
     if d["corner_percent"] is not None:
         text += f"; distortion {d['largest_radial_percent']:+.1f} % at most"
+        if abs(d["stretch_percent"]) > 1:
+            text += f", the picture is {d['stretch_percent']:+.1f} % higher than wide"
         text += f", {d['after_correction_px']:.2f} pixels after software correction"
     if li["contrast_ratio"] is not None and li["outside_share"] > 0:
         text += f"; {li['contrast_ratio']:.1f}:1 against the scene behind"

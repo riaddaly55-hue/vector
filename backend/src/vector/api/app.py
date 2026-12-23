@@ -24,11 +24,10 @@ from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
 from vector import __version__
-from vector.api import actuators as actuator_routes
 from vector.api import agents as agent_routes
+from vector.api import calculations, data
 from vector.api import chat as chat_routes
 from vector.api import concepts as concept_routes
-from vector.api import data
 from vector.api import design as design_routes
 from vector.api import discovery as discovery_routes
 from vector.api import earth as earth_routes
@@ -38,7 +37,6 @@ from vector.api import feasibility as feasibility_routes
 from vector.api import flight as flight_routes
 from vector.api import forge as forge_routes
 from vector.api import geometry as geometry_routes
-from vector.api import headset as headset_routes
 from vector.api import home as home_routes
 from vector.api import knowledge as knowledge_routes
 from vector.api import memory as memory_routes
@@ -52,10 +50,8 @@ from vector.api import programming as programming_routes
 from vector.api import reality as reality_routes
 from vector.api import reasoning as reasoning_routes
 from vector.api import research as research_routes
-from vector.api import robotics as robotics_routes
 from vector.api import routing as routing_routes
 from vector.api import science as science_routes
-from vector.api import sensors as sensor_routes
 from vector.api import simulation_domains as simulation_domain_routes
 from vector.api import simulations as simulation_routes
 from vector.api import spatial as spatial_routes
@@ -809,10 +805,8 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(earth_routes.build_router(API, [Depends(require_token)]))
     app.include_router(forge_routes.build_router(API, [Depends(require_token)]))
     app.include_router(feasibility_routes.build_router(API, [Depends(require_token)]))
-    app.include_router(actuator_routes.build_router(API, [Depends(require_token)]))
-    app.include_router(robotics_routes.build_router(API, [Depends(require_token)]))
-    app.include_router(sensor_routes.build_router(API, [Depends(require_token)]))
-    app.include_router(headset_routes.build_router(API, [Depends(require_token)]))
+    for family in calculations.FAMILIES:
+        app.include_router(calculations.build_router(API, [Depends(require_token)], family))
     app.include_router(flight_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))

@@ -48,7 +48,7 @@ PANELS = [
     Panel("ls029_pair", "2.9 inch fast LCD", "Sharp", "lcd", 1440, 1440, 36.0, 300, 900, 120, 900,
           "class of panels used in PC headsets, MIPI DSI"),
     Panel("phone_55_fhd", "5.5 inch phone panel, one half", "generic", "lcd", 960, 1080, 63.4,
-          450, 1200, 60, 1200, "one 1920 × 1080 panel serves both eyes; values for one half"),
+          450, 1200, 60, 600, "one 1920 × 1080 panel serves both eyes; values for one half"),
     Panel("ecx331", "0.23 inch micro-OLED (ECX331 class)", "Sony", "oled", 640, 400, 7.8, 800,
           10000, 60, 120),
     Panel("ecx334", "0.39 inch micro-OLED (ECX334 class)", "Sony", "oled", 1024, 768, 7.8, 1000,

@@ -323,6 +323,17 @@ def analyse(s: OpticsSpec) -> dict[str, Any]:
     want = f - f * f / (1000 * s.image_m) * (1 - s.eye_relief_mm / f)
     if s.kind == "birdbath":
         want = f - f * f / (1000 * s.image_m) * (1 - (s.eye_relief_mm + 0.81 * s.lens_mm + 1) / f)
+    wants = (want, want)
+    if (
+        s.kind == "combiner"
+    ):  # a tilted sphere has two focal lengths; the display stands at one place
+        c = math.cos(math.radians(s.tilt_deg))
+        ball, away = 4 * f / (c + 1 / c), f - f * f / (1000 * s.image_m)
+        gap = s.eye_relief_mm
+        wants = (
+            gap + away - gap * away * 2 * c / ball,
+            gap + away - gap * away * 2 / (ball * c),
+        )
     ends = {
         "right": _edge(sy, True, math.copysign(s.display_w_mm / 2, sx)),
         "left": _edge(sy, True, -math.copysign(s.display_w_mm / 2, sx)),
@@ -436,7 +447,7 @@ def analyse(s: OpticsSpec) -> dict[str, Any]:
         "distortion": {
             "corner_percent": 100 * corner if corner else None,
             "largest_radial_percent": 100 * worst,
-            "stretch_percent": 100 * (abs(sv / sx) - 1),
+            "stretch_percent": 100 * (abs(sx / sv) - 1),
             "after_correction_px": after,
             "grid_mm": np.stack([lu, lv], -1),
             "ideal_mm": np.stack([want_u, want_v], -1),
@@ -477,14 +488,14 @@ def analyse(s: OpticsSpec) -> dict[str, Any]:
         }
     half = s.display_h_mm / 2 * abs(float(sy.uy[2]))
     screen_z = float(sy.origin[2]) - half
-    slack = 0.15 if s.kind == "combiner" else 0.02
     out["checks"] = [
         {
             "name": "focal length of rays near the axis",
             "status": "passed"
-            if max(abs(abs(x) / want - 1) for x in (sx, sv)) < slack
+            if max(abs(abs(x) / w - 1) for x, w in zip((sx, sv), wants, strict=True)) < 0.02
             else "failed",
-            "detail": f"{abs(sx):.3f} and {abs(sv):.3f} mm traced, {want:.3f} mm expected",
+            "detail": f"{abs(sx):.3f} and {abs(sv):.3f} mm traced, "
+            f"{wants[0]:.3f} and {wants[1]:.3f} mm expected",
         },
         {
             "name": "light from the middle reaches the eye",

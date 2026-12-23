@@ -9,6 +9,8 @@
  * execution decided by Guardian: the same tool the chat planner calls, on the same model, so
  * chat and direct edits meet on one job id.
  */
+import { newLamp, type Lamp } from "../render3d/lamps";
+import { LightPanel, NO_LAMPS, referenceLux, type LightState } from "./LightPanel";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { api, getToken } from "../api/client";
@@ -35,6 +37,8 @@ export interface StudioWorkspaceProps {
   design?: string;
   /** the words that made this job, for the timeline */
   asked?: string;
+  /** a lamp calculated in the light lab: it lights the model */
+  lamp?: Partial<Lamp>;
   /** the conversation: words typed here change the open model */
   chat?: ChatStore;
 }
@@ -116,7 +120,7 @@ export function nodeLinks(nodes: { name: string; extras: Record<string, unknown>
   return out;
 }
 
-export default function StudioWorkspace({ onClose, job: initialJob = null, design = "arm6", chat, asked }: StudioWorkspaceProps) {
+export default function StudioWorkspace({ onClose, job: initialJob = null, design = "arm6", chat, asked, lamp }: StudioWorkspaceProps) {
   const { t, lang } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const r = useRef<StudioRenderer | null>(null);
@@ -140,6 +144,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [offset, setOffset] = useState(0);
   const [explode, setExplode] = useState(0);
   const [opts, setOpts] = useState<RenderOptions>({ ao: true, bloom: true, dof: false, shadows: true, edges: false, look: "studio", exposure: 1 });
+  const [light, setLight] = useState<LightState>(NO_LAMPS);
   const [fps, setFps] = useState(0);
   const [loaded, setLoaded] = useState(0);
   const [selMode, setSelMode] = useState<SelectMode>("part");
@@ -208,6 +213,8 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   }, []);
 
   useEffect(() => r.current?.setOptions(opts), [opts]);
+  useEffect(() => { if (lamp && loaded) setLight((s) => ({ ...s, lamps: [newLamp(r.current?.modelRadius ?? 200, lamp)] })); }, [lamp, loaded > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => r.current?.setLamps({ ...light, reference: referenceLux(light, r.current.modelRadius) }), [light, ready, loaded]);
   useEffect(() => {
     if (!r.current) return;
     r.current.selectMode = selMode;
@@ -864,6 +871,9 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
             <button type="button" onClick={() => { const a = Object.fromEntries(result.joints.map((j) => [j.name, 0])); anglesRef.current = a; setAngles(a); pose(result, a); commitJoints(); }}>{t("studio.home_pose")}</button>
           )}
         </div>
+
+        <h3>{t("studio.light.title")}</h3>
+        <LightPanel s={light} set={setLight} radius={ready?.modelRadius ?? 200} selected={selected} />
 
         <h3>{t("studio.versions")}</h3>
         <div className="vx-studio-row">

@@ -1,13 +1,12 @@
 /** Inputs, headline values and charts of each view of the headset workspace. */
-import type { Mark, Series } from "../flight/LineChart";
+import type { Series } from "../flight/LineChart";
 import type { MessageKey } from "../i18n/messages";
 import { list, pick, type Data } from "../sensors/spec";
+import { at, f, fill, type Field, type Head, type Plot } from "../lab/form";
 
 export const MODES = ["optics", "display", "overlay", "track", "microphones", "speaker", "radio", "fit", "surroundings"] as const;
 export type Mode = (typeof MODES)[number];
-export interface Field { key: string; init: string; options?: string[]; check?: boolean; list?: boolean; rows?: number; when?: string[] }
-const f = (key: string, init: string, more: Partial<Field> = {}): Field => ({ key, init, ...more });
-const at = (when: string[], ...fields: Field[]) => fields.map((x) => ({ ...x, when }));
+export type { Field } from "../lab/form";
 
 export const SPEC: Record<Mode, Field[]> = {
   optics: [f("kind", "aspheric", { options: ["singlet", "aspheric", "eyepiece", "birdbath", "combiner"] }), f("focal_mm", "50"), f("lens_mm", "45"),
@@ -32,24 +31,8 @@ const NUMERIC = new Set(["bandwidth_mhz", "lora_mhz", "lora_khz"]);
 export const plain = (x: Field) => NUMERIC.has(x.key) || x.key === "band_ghz" || x.key === "glass";
 export const visible = (m: Mode, first: string) => SPEC[m].filter((x) => !x.when || x.when.includes(first));
 
-/** What a form sends, or the field that does not fit. */
-export function bodyOf(m: Mode, value: (f: Field) => string): { body: Data } | { wrong: Field } {
-  const body: Data = {}, first = value(SPEC[m][0]!);
-  for (const x of visible(m, first)) {
-    const raw = value(x).trim();
-    if (x.check) { body[x.key] = raw === "1"; continue; }
-    if (raw === "") continue;
-    if (x.rows || x.list) {
-      const rows = raw.split("\n").filter((l) => l.trim()).map((l) => l.trim().split(/[\s,;]+/).map(Number));
-      if (rows.some((r) => r.length !== (x.rows ?? 2) || r.some((n) => !Number.isFinite(n)))) return { wrong: x };
-      body[x.key] = x.rows ? rows : rows[0];
-    } else if (x.options && !NUMERIC.has(x.key)) body[x.key] = raw;
-    else { const n = Number(raw); if (!Number.isFinite(n)) return { wrong: x }; body[x.key] = n; }
-  }
-  return { body };
-}
+export const bodyOf = (m: Mode, value: (f: Field) => string) => fill(SPEC[m], value, NUMERIC);
 
-type Head = [path: string, unit: string, bad?: (v: number) => boolean];
 export const HEADS: Record<Mode, Head[]> = {
   optics: [["fov_deg.horizontal", "°"], ["fov_deg.vertical", "°"], ["pixels_per_degree", "px/°", (v) => v < 15], ["eyebox.wide_mm", "mm", (v) => v < 4], ["eyebox.high_mm", "mm", (v) => v < 4], ["light.to_eye_nits", "cd/m²"], ["light.contrast_ratio", ": 1", (v) => v < 1.5], ["distortion.largest_radial_percent", "%"], ["distortion.stretch_percent", "%", (v) => Math.abs(v) > 5], ["distortion.after_correction_px", "px", (v) => v > 1], ["eye_clearance_mm", "mm", (v) => v < 12], ["lens.mass_g", "g"]],
   display: [["wanted_pixels", "px"], ["fitting", ""]],
@@ -63,7 +46,6 @@ export const HEADS: Record<Mode, Head[]> = {
 };
 export const headKey = (path: string) => `hs.h.${path}` as MessageKey;
 
-export interface Plot { id: string; title: MessageKey; unit: string; x: string; series: Series[]; marks?: Mark[] }
 const log = (v: number[]) => v.map((x) => Math.log10(Math.max(x, 1e-9)));
 export function plots(m: Mode, d: Data, name: (k: MessageKey) => string): Plot[] {
   const one = (label: MessageKey, x: number[], y: number[], dashed = false): Series => ({ name: name(label), x, y, dashed });

@@ -263,6 +263,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Compute display, overlay, head tracking, audio, radio and fit models on "
             "validated numbers; no code, files, network, processes, radio or connected devices",
         ),
+        # Lighting models (Directive #6 M8): pure computation
+        CapabilitySpec(
+            "light.model",
+            Risk.R0,
+            description="Compute LED, driver, cooling, light guide, diffuser and room lighting "
+            "models on validated numbers; no code, files, network, processes or connected lamps",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

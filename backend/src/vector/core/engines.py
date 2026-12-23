@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from math import log
 from typing import Any, Protocol
 
 from vector.feasibility.concepts import find as find_concepts
@@ -1590,6 +1591,73 @@ def _headset(text: str) -> EngineIntent | None:
     )
 
 
+_LIGHT_WORDS = frozenset(
+    """a an the of for to at in and with by is are what whats which show me please calculate compute
+    find how much many do does need i we use choose best from give gives long bright brightness
+    led leds light lighting lux lx level lumen lumens lm white room lamp lamps each m meter meters
+    metre metres x series resistor resistance supply v volt volts ma milliamp milliamps on office
+    classroom workshop corridor storage k kelvin colour color temperature warm neutral
+    ما هو هي كم احسب أوجد من في على مع عند و غرفة الغرفة إضاءة الإضاءة شدة لوكس لومن مصباح
+    مصابيح لكل كل متر م مقاومة المقاومة توالي التوالي ليد لد ثنائي فولت ف مللي أمبير بيضاء
+    أبيض أحتاج لإعطاء مكتب صف فصل ورشة ممر مخزن كلفن""".split()  # noqa: SIM905
+)
+_ROOMS = [
+    ("office", r"\boffice\b|مكتب"), ("classroom", r"\bclassroom\b|فصل|صف"),
+    ("workshop", r"\bworkshop\b|ورشة"), ("corridor", r"\bcorridor\b|ممر"),
+    ("storage", r"\bstorage\b|مخزن"),
+]  # fmt: skip
+
+
+def _light(text: str) -> EngineIntent | None:
+    """ "Light level in a 6 x 4 m office with 8 lamps of 3000 lm", "series resistor for 3 white
+    LEDs at 20 mA on 12 V", "which LEDs give 1000 lm at 4000 K" and the same in Arabic."""
+    line = _one_line(text)
+    if line is None:
+        return None
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-."))
+    if _SEQUENCE_WORD.search(t) or _FEA_EXPLAIN.search(t):
+        return None
+    lm = re.search(_NUM + r"\s*(?:lm|lumens?|لومن)(?!\w)", t, re.I)
+    args: dict[str, Any]
+    size = re.search(
+        _NUM + r"\s*(?:m\s*)?(?:x|×|by|في)\s*" + _NUM + r"\s*(?:m|met\w+|متر|م)(?!\w)", t
+    )
+    lamps = re.search(r"(?<![\d.])(\d{1,3})\s*(?:lamps?|مصابيح|مصباح)", t, re.I)
+    if size and lamps and lm:
+        n = int(lamps[1])
+        a, b = float(size[1]), float(size[2])
+        pairs = [(n // k, k) for k in range(1, 21) if n % k == 0 and n // k <= 20]
+        if not pairs or not a or not b:
+            return None
+        # the grid whose squares are nearest to square
+        nx, ny = min(pairs, key=lambda q: abs(log((a / q[0]) / (b / q[1]))))
+        args = {"length_m": a, "width_m": b, "lamps_x": nx, "lamps_y": ny,
+                "lamp_lumen": float(lm[1])}  # fmt: skip
+        args |= next(({"use": k} for k, q in _ROOMS if re.search(q, t, re.I)), {})
+        used, tool, en, ar = [size, lamps, lm], "room", "Room lighting", "إضاءة الغرفة"
+    elif re.search(r"\bresist(?:or|ance)\b|مقاومة", t, re.I):
+        count = re.search(r"(?<![\d.])(\d{1,2})\s*(?:white\s+)?(?:leds?|ليد|لد)", t, re.I)
+        ma = re.search(_NUM + r"\s*(?:ma|milliamps?|مللي\s+أمبير)(?!\w)", t, re.I)
+        volt = re.search(_NUM + r"\s*(?:v|volts?|فولت)(?!\w)", t, re.I)
+        if not count or not ma or not volt:
+            return None
+        args = {"kind": "resistor", "led": "white5mm" if float(ma[1]) <= 30 else "xpg3",
+                "series": int(count[1]), "led_ma": float(ma[1]),
+                "supply_v": float(volt[1])}  # fmt: skip
+        used, tool, en, ar = [count, ma, volt], "driver", "LED driver", "مغذي الليد"
+    elif lm and re.search(r"\bleds?\b|ليد|لد", t, re.I):
+        k = re.search(_NUM + r"\s*(?:k|kelvin|كلفن)(?!\w)", t, re.I)
+        args = {"lumen": float(lm[1]), **({"cct": float(k[1])} if k else {})}
+        used, tool, en, ar = [lm, *([k] if k else [])], "led", "Choice of LEDs", "اختيار الليد"
+    else:
+        return None
+    for m in used:
+        t = t.replace(m[0], " ", 1)
+    if re.search(r"\d", t) or set(re.findall(r"[^\W\d_]+", t.lower())) - _LIGHT_WORDS:
+        return None
+    return EngineIntent(f"light.{tool}", args, "lighting models", {"en": f"{en} (model)", "ar": ar})
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -1601,6 +1669,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _robot,
     _sensor,
     _headset,
+    _light,
     _home,
 ]
 

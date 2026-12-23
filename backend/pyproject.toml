@@ -191,6 +191,15 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "lighting models are pure: no Guardian, storage, tools, web layer, HTTP or processes"
+type = "forbidden"
+source_modules = ["vector.lighting"]
+forbidden_modules = [
+    "vector.guardian", "vector.persistence", "vector.tools", "vector.api", "vector.cli",
+    "vector.core", "vector.agents", "fastapi", "uvicorn", "httpx", "socket", "subprocess",
+]
+
+[[tool.importlinter.contracts]]
 name = "Layered architecture (dependencies point down only)"
 type = "layers"
 layers = [
@@ -212,6 +221,7 @@ layers = [
     "vector.actuators",
     "vector.robotics",
     "vector.headset",
+    "vector.lighting",
     "vector.sensors",
     "vector.geometry",
     "vector.design",

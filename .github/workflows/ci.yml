@@ -71,8 +71,8 @@ jobs:
           tests/test_forge.py tests/test_forge_api.py tests/test_forge_fea.py -v
       - name: Propulsion and flight tests (UIUC data, simulations)
         run: uv run pytest -q tests/test_flight.py
-      - name: Headset tests (ray tracing in the isolated worker, audio, radio)
-        run: uv run pytest -q tests/test_headset.py
+      - name: Headset and lighting tests (ray tracing, audio, radio, LEDs)
+        run: uv run pytest -q tests/test_headset.py tests/test_lighting.py
       - name: "Coverage A: operation logic, measured in process"
         run: >-
           uv run pytest -q tests/test_scientific_ops.py tests/test_simulation.py -k "in_process or handle_ or interpret"

@@ -8,6 +8,7 @@
  * Nothing here invents geometry: every mesh comes from the engine's tessellation. Display aids (feature
  * edges, section plane, explode offsets, hologram look) only change how that geometry is drawn.
  */
+import { buildLamps, disposeLamps, glowNits, seen, type Glow, type Lamp } from "./lamps";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -19,6 +20,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 import { material } from "./materials";
 import { faceInfo, faceRegion, nearestEdge, type EdgeInfo, type FaceInfo, type Vec3 } from "./brep";
 
@@ -40,8 +42,24 @@ export interface BrepPick {
   host: string;
 }
 
+RectAreaLightUniformsLib.init();
+
 const PICK_FACE = new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, opacity: 0.55, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide, toneMapped: false });
 const PICK_EDGE = new THREE.LineBasicMaterial({ color: 0xffb347, depthTest: false, toneMapped: false });
+
+export interface LampSetup {
+  lamps: Lamp[];
+  /** share of the studio's own light that stays on, 0 to 1 */
+  level: number;
+  /** illuminance that looks white, lux (the camera's exposure) */
+  reference: number;
+  /** brightness of emissive materials of the model, cd/m² */
+  nits: number;
+  /** colour temperature that looks white, kelvin */
+  white: number;
+  /** parts that give light, by node name */
+  glows: Record<string, Glow>;
+}
 
 export interface RenderOptions {
   ao: boolean;
@@ -101,6 +119,12 @@ export class StudioRenderer {
   private bloom!: UnrealBloomPass;
   private bokeh!: BokehPass;
   private key = new THREE.DirectionalLight(0xfff6ea, 2.6);
+  private rim = new THREE.DirectionalLight(0xffe2c0, 0.9);
+  private fill = new THREE.HemisphereLight(0xfff1e0, 0x1a1410, 0.25);
+  /** lamps in real units (see lamps.ts): what they are, and the lights built from them */
+  private lamps: LampSetup | null = null;
+  private lampNodes: THREE.Group | null = null;
+  private areas = new Map<string, number>();
   private ground: THREE.Mesh;
   private edges = new THREE.Group();
   private resize: ResizeObserver | null = null;
@@ -164,10 +188,8 @@ export class StudioRenderer {
     this.key.shadow.bias = -0.0004;
     this.key.shadow.normalBias = 0.02;
     this.scene.add(this.key, this.key.target);
-    const rim = new THREE.DirectionalLight(0xffe2c0, 0.9);
-    rim.position.set(-1, 0.6, -1.2);
-    const fill = new THREE.HemisphereLight(0xfff1e0, 0x1a1410, 0.25);
-    this.scene.add(rim, fill);
+    this.rim.position.set(-1, 0.6, -1.2);
+    this.scene.add(this.rim, this.fill);
 
     this.ground = new THREE.Mesh(
       new THREE.CircleGeometry(1, 96),
@@ -251,16 +273,18 @@ export class StudioRenderer {
       this.scene.background = null;
       this.ground.visible = false;
       this.edges.visible = this.opts.look === "hologram";
-      this.root.traverse((x) => {
+      const dark = (x: THREE.Object3D) => {
         const mesh = x as THREE.Mesh;
         if (!mesh.isMesh) return;
         const m = mesh.material as THREE.MeshPhysicalMaterial;
-        const glows = mesh.userData.overlay || this.opts.look === "hologram" || (m.emissive && !m.userData.tint && m.emissiveIntensity > 0 && m.emissive.getHex() !== 0);
+        const glows = m.type === "MeshBasicMaterial" || mesh.userData.overlay || this.opts.look === "hologram" || (m.emissive && !m.userData.tint && m.emissiveIntensity > 0 && m.emissive.getHex() !== 0);
         if (!glows) {
           this.saved.set(mesh, mesh.material);
           mesh.material = BLACK;
         }
-      });
+      };
+      this.root.traverse(dark);
+      this.lampNodes?.traverse(dark);
       this.bloomComposer.render();
       for (const [mesh, m] of this.saved) mesh.material = m;
       this.saved.clear();
@@ -338,6 +362,7 @@ export class StudioRenderer {
     this.marker = null;
     this.selected = null;
     this.boxes.clear();
+    this.areas.clear();
     this.nodes.clear();
     this.base.clear();
     this.explodeDir.clear();
@@ -375,6 +400,7 @@ export class StudioRenderer {
     }
     this.settle();
     this.buildEdges();
+    this.placeLamps();
     this.invalidate();
   }
 
@@ -436,6 +462,66 @@ export class StudioRenderer {
     if (this.opts.edges !== edgesBefore) this.buildEdges();
   }
 
+  /** Radius of the loaded model, mm. */
+  get modelRadius(): number { return this.radius; }
+
+  /** Light the model with lamps in real units; null brings the studio light back. */
+  setLamps(s: LampSetup | null): void {
+    this.lamps = s && (s.lamps.length || Object.keys(s.glows).length) ? s : null;
+    for (const name of this.nodes.keys()) this.styleNode(name);
+    this.placeLamps();
+    this.invalidate();
+  }
+
+  /** Area of the surfaces of a part, mm². */
+  private areaOf(name: string): number {
+    const known = this.areas.get(name);
+    if (known) return known;
+    let sum = 0;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    this.nodes.get(name)?.traverse((x) => {
+      const mesh = x as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.overlay) return;
+      const p = mesh.geometry.getAttribute("position"), ix = mesh.geometry.getIndex(), n = ix ? ix.count : p.count, at = (i: number) => (ix ? ix.getX(i) : i);
+      for (let i = 0; i + 2 < n; i += 3) {
+        a.fromBufferAttribute(p, at(i)); b.fromBufferAttribute(p, at(i + 1)).sub(a); c.fromBufferAttribute(p, at(i + 2)).sub(a);
+        sum += b.cross(c).length() / 2;
+      }
+    });
+    this.areas.set(name, sum);
+    return sum;
+  }
+
+  private placeLamps(): void {
+    if (this.lampNodes) { this.scene.remove(this.lampNodes); disposeLamps(this.lampNodes); this.lampNodes = null; }
+    const s = this.lamps, level = s ? s.level : 1;
+    this.key.intensity = 2.6 * level;
+    this.rim.intensity = 0.9 * level;
+    this.fill.intensity = 0.25 * level;
+    this.scene.environmentIntensity = 0.55 * level;
+    // the studio's floor is nearly black; under lamps it is a grey floor that shows their light
+    (this.ground.material as THREE.MeshStandardMaterial).color.set(s ? 0x5c564f : 0x0b0908);
+    if (s) {
+      this.lampNodes = buildLamps(s.lamps, this.center, s.reference, this.opts.shadows, s.white);
+      // what a glowing part sends to its surroundings, as from a point in its middle (no shadows)
+      for (const [name, g] of Object.entries(s.glows)) {
+        const node = this.nodes.get(name);
+        if (!node) continue;
+        const p = new THREE.PointLight(seen(g.cct, s.white), (g.lumen / (4 * Math.PI)) * 1e6 * (Math.PI / s.reference), 0, 2);
+        new THREE.Box3().setFromObject(node).getCenter(p.position);
+        this.lampNodes.add(p);
+      }
+      this.scene.add(this.lampNodes);
+    }
+    // glowing parts of the model in cd/m² on the same scale
+    this.root.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshPhysicalMaterial | undefined;
+      if (!m || Array.isArray(m) || !m.emissive || m.userData.tint || m.userData.shines || m.emissive.getHex() === 0) return;
+      m.userData.glow ??= m.emissiveIntensity;
+      m.emissiveIntensity = s ? Math.min(40, (s.nits * Math.PI) / s.reference) : (m.userData.glow as number);
+    });
+  }
+
   get options(): RenderOptions {
     return { ...this.opts };
   }
@@ -456,6 +542,7 @@ export class StudioRenderer {
     this.scene.background = o.look === "hologram" ? null : new THREE.Color(0x0a0908);
     this.renderer.setClearColor(0x000000, o.look === "hologram" ? 0 : 1);
     for (const name of this.nodes.keys()) this.styleNode(name);
+    this.placeLamps();
     this.buildEdges();
     this.renderer.shadowMap.needsUpdate = true;
     this.invalidate();
@@ -464,20 +551,26 @@ export class StudioRenderer {
   /** The one place a node gets its materials: look, then opacity, then the selection tint. */
   private styleNode(name: string): void {
     const opacity = this.opacities.get(name) ?? 1;
-    const tint = this.selected === name && this.opts.look !== "hologram";
+    const glow = this.opts.look === "hologram" ? undefined : this.lamps?.glows[name];
+    const tint = this.selected === name && this.opts.look !== "hologram" && !glow;
     this.nodes.get(name)?.traverse((x) => {
       const mesh = x as THREE.Mesh;
       if (!mesh.isMesh || mesh.userData.overlay) return;
       const old = mesh.material as THREE.Material;
       const shared = this.opts.look === "studio" ? material(String(mesh.userData.material ?? "aluminum_brushed")) : this.opts.look === "clay" ? CLAY : HOLO_FILL;
       let m: THREE.Material = shared;
-      if (opacity < 1 || tint) {
+      if (opacity < 1 || tint || glow) {
         const own = shared.clone() as THREE.MeshPhysicalMaterial;
         own.userData = { own: true };
         if (opacity < 1) {
           own.transparent = true;
           own.opacity = shared.opacity * opacity;
           own.depthWrite = false;
+        }
+        if (glow && this.lamps && own.emissive) {
+          own.emissive = seen(glow.cct, this.lamps.white);
+          own.emissiveIntensity = Math.min(40, (glowNits(glow, this.areaOf(name)) * Math.PI) / this.lamps.reference);
+          own.userData.shines = true;
         }
         if (tint) {
           own.emissive = new THREE.Color("#ff9a1f");
@@ -845,7 +938,8 @@ export class StudioRenderer {
   }
 
   dispose(): void {
-    this.setSection(null); // the materials are shared: leave them as they were
+    this.setLamps(null); // the materials are shared: leave them as they were
+    this.setSection(null);
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.resize?.disconnect();
