@@ -285,6 +285,39 @@ _TOO_OFTEN = (f"something switches more than {MOST_JUMPS} times by the clock: ta
               "or the mean of the fast switching")  # fmt: skip
 
 
+def _short(t: Arr, x: Arr) -> list[tuple[float, float]]:
+    """Where a value does something short, at every width: neighbours at growing distance. A large
+    event must not hide a smaller one, so what is found is left out and the rest looked at again."""
+    marks: list[tuple[float, float]] = []
+    if not np.isfinite(x).all():
+        return marks
+    least = 1e-6 * np.ptp(x) + 1e-12 * np.abs(x).max()
+    left = np.ones(len(t), bool)
+    for _ in range(6):
+        span = np.ptp(x[left]) if left.any() else 0.0
+        if span <= least:
+            break
+        before = len(marks)
+        for m in (1, 6, 36, 216):
+            if len(t) < 8 * m:
+                break
+            q, y, new = t[::m], x[::m], left[::m]
+            w = (q[1:-1] - q[:-2]) / (q[2:] - q[:-2])
+            off = np.abs(y[1:-1] - (y[:-2] + w * (y[2:] - y[:-2]))) > 0.002 * span
+            # only where nothing was found yet, also not beside it
+            off &= new[1:-1] & new[:-2] & new[2:]
+            if not off.any() or off.mean() > 0.5:
+                continue  # slow everywhere, or lively everywhere: the solver sees it
+            at = np.flatnonzero(off) + 1
+            for g in np.split(at, np.flatnonzero(np.diff(at) > 6) + 1):
+                marks.append((q[max(0, g[0] - 3)], q[min(len(q) - 1, g[-1] + 3)]))
+        if len(marks) == before or len(marks) > 3000:
+            break
+        for a, b in marks[before:]:
+            left[np.searchsorted(t, a) : np.searchsorted(t, b, "right")] = False
+    return marks
+
+
 def quick_places(s: System, breaks: list[float], end: float) -> tuple[list[float], list[float]]:
     """Short smooth events (a narrow bell curve): borders around them, and the longest step
     allowed in each piece."""
@@ -299,22 +332,7 @@ def quick_places(s: System, breaks: list[float], end: float) -> tuple[list[float
             v = _look(s, t)
             for f in s.forced:
                 x = np.broadcast_to(np.asarray(f(v), float), t.shape)
-                span = np.ptp(x)
-                if not np.isfinite(span) or span <= 1e-12 * np.abs(x).max():
-                    continue
-                # short events of every width: neighbours at growing distance
-                for m in (1, 6, 36, 216):
-                    if len(t) < 8 * m:
-                        break
-                    q, y = t[::m], x[::m]
-                    w = (q[1:-1] - q[:-2]) / (q[2:] - q[:-2])
-                    off = np.abs(y[1:-1] - (y[:-2] + w * (y[2:] - y[:-2]))) > 0.002 * span
-                    if not off.any() or off.mean() > 0.2:
-                        continue  # slow everywhere, or lively everywhere: the solver sees it
-                    at = np.flatnonzero(off) + 1
-                    for g in np.split(at, np.flatnonzero(np.diff(at) > 6) + 1):
-                        marks.append((q[max(0, g[0] - 3)], q[min(len(q) - 1, g[-1] + 3)]))
-                    break
+                marks += _short(t, x)
     if len(marks) > 3000:
         marks = []
     cuts = _merge([*breaks[1:-1], *(x for m in marks for x in m)], end)

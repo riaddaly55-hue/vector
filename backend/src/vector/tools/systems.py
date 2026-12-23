@@ -193,7 +193,7 @@ class FeedbackArgs(Args):
 def _matrix(text: str, what: str) -> Any:
     import numpy as np
 
-    rows = [_numbers(r, what, 12) for r in text.split(";") if r.strip()]
+    rows = [_numbers(r, what, 12) for r in re.split(r"[;\n]", text) if r.strip()]
     if not rows or len(rows) > 12 or len({len(r) for r in rows}) != 1:
         raise ValueError(f"{what}: every row needs the same count of numbers, at most 12 rows")
     return np.array(rows)

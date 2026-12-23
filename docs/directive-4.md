@@ -88,18 +88,18 @@ polymer/rheology/adhesion materials → experiments → long projects → deep r
 | 3 | Structural optimization | done; tool forge.optimize (R0), chat recogniser + planner, REST, HUD view; three-bar (0.000 %), ten-bar with/without displacement limits (5060.85 / 1593.2 lb, published), tie-bar topology (−0.2 % vs bar theory, chat and Preview at 60 × 30 vf 0.3), load-path check against degenerate designs, FEA cantilever sizing (−0.15 % vs Timoshenko) (docs/verification/d4-opt.md); security audit LOW and independent review (REJECT, 5 blockers) done, all fixed |
 | 5 | Human body model (general) | done (independent review REJECT → fixed; security audit LOW → fixed); tool forge.body (R0), chat recogniser (EN/AR), REST, HUD card with stick figure; Winter composites within 0.8–3.2 % (consistency), Rajagopal 2016 mass, ROM and inertia cross-check, standing CoM 0.577 H, shoulder moment = hand calculation (docs/verification/d4-body.md) |
 | 6 | Multibody motion | built, not yet reviewed: tool forge.multibody (R0) on MuJoCo 4.2.0, chat recogniser (EN/AR) + planner, REST, HUD motion view and Preview card; pendulum (+5e-8 % vs elliptic period), double pendulum (energy drift 5.5e-10, 5.8e-8 rad vs SciPy, chaotic), slider-crank (0.26 µm), robot-arm holding torques vs hand statics (2.4e-13) (docs/verification/d4-multibody.md); digital twin WebSocket forge.twin (R1), command→telemetry p50 1.5–2.1 ms / p95 2.4–3.8 ms, 50 Hz (docs/twin-api.md) |
-| 10 | Control systems | planned |
-| 8 | Electronics, power, PCB, firmware | planned |
-| 11 | System thermal | planned |
-| 12 | Safety and reliability | planned |
-| 9 | Sensors, fusion, telemetry | planned |
-| 13 | Wearable-device HUD simulation (generic) | planned |
-| 4 | Manufacturing | planned |
-| 14 | Polymer, rheology and adhesion materials science | planned |
-| 17 | Experiment design and test data | planned |
+| 10 | Control systems | built, not yet reviewed: `system.control`, `system.feedback`, `actuator.servo`, machine lab in the HUD (docs/machine.md) |
+| 8 | Electronics, power, PCB, firmware | partly: battery, wire and fuse sizing (`system.power`); circuits, boards and firmware missing |
+| 11 | System thermal | built, not yet reviewed: `system.heat`, machine lab |
+| 12 | Safety and reliability | built, not yet reviewed: `system.failures`, `faults`, `reliability`, `stop`, machine lab |
+| 9 | Sensors, fusion, telemetry | sensor models, fusion and placement done with M4 of directive 6; telemetry link missing |
+| 13 | Wearable-device HUD simulation (generic) | partly: optics, audio and wireless done with M6 of directive 6 |
+| 4 | Manufacturing | partly: drawings, hole tables, milling checks, time and cost (`forge.drawing`, `forge.make`), parts list with the arm; slicing and tool paths missing |
+| 14 | Polymer, rheology and adhesion materials science | done with M7 of directive 6 (materials test lab) |
+| 17 | Experiment design and test data | partly: `testlab.plan`, `lab.study`; test data import in the test lab |
 | 15 | Long projects (empty system + generic demo project) | planned |
 | 16 | Deep research | planned |
-| — | Final integration test (generic small robotic arm) | planned |
+| — | Final integration test (generic small robotic arm) | built, not yet reviewed: `machine.arm`, one sentence runs 12 steps in about a minute with 18 checks, HUD window, drawings, parts list and report (docs/machine.md) |
 
 Each capability is done when:
 - its results are verified against independent references;

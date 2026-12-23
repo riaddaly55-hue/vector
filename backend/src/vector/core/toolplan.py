@@ -159,6 +159,8 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "testlab.plan",
     "testlab.compare",
     "testlab.effects",
+    # a whole robot arm in one go (docs/machine.md)
+    "machine.arm",
     # systems of a machine (R0: pure models)
     "system.control",
     "system.feedback",
@@ -228,6 +230,7 @@ ENGINE_OF = {
     "protect": "protection",
     "testlab": "materials test lab",
     "system": "machine systems",
+    "machine": "machine design",
     "lab": "virtual laboratory",
     "feasibility": "feasibility",
     "discovery": "discovery",

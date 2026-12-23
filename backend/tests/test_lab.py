@@ -627,3 +627,12 @@ def test_inputs_in_disguise_are_no_results(lab, model, output, value):
     ref = dict(output=output, value=value, title="book", ref="p. 1")
     got = lab("investigate", question="How much is it?", model=model, reference=ref)
     assert "Not checked" in out(got)["text"]
+
+
+def test_a_state_that_moves_late_was_calculated():
+    from vector.tools.lab import _made_of
+
+    text = "P=3; dW/dt=P if t>5 else 0; dx/dt=0; W(0)=0; x(0)=5"
+    ends = {"W": 15.0, "W.most": 15.0, "W.least": 0.0, "x": 5.0, "x.most": 5.0, "x.least": 5.0}
+    given, _ = _made_of(text, ends, {"W": 0.0, "x": 5.0})
+    assert "W" not in given and {"P", "x"} <= set(given)

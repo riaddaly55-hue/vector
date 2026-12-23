@@ -50,6 +50,28 @@ export function ViewForge({ executionId }: { executionId: string }) {
   );
 }
 
+const ArmView = lazy(() => import("../../machine/ArmView"));
+
+/** Runs that design a whole machine: model, strength, motion, drawings, checks, parts and report. */
+export const MACHINE_TOOLS: ReadonlySet<string> = new Set(["machine.arm"]);
+
+export function ViewMachine({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(true);
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="view-machine" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? t("mc.hide") : t("mc.show")}
+      </button>
+      {open && (
+        <Suspense fallback={<p className="vx-chat-meta">{t("mc.loading")}</p>}>
+          <ArmView executionId={executionId} />
+        </Suspense>
+      )}
+    </div>
+  );
+}
+
 /** Forge FEA runs: the solved mesh, stresses and mode shapes are kept in the artifact store. */
 export const FEA_TOOLS: ReadonlySet<string> = new Set(["forge.fea"]);
 

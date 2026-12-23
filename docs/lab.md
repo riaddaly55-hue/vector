@@ -25,7 +25,8 @@ model are recorded and that run passes the same check: the same result, the same
 crashes hands the unmet check on to the next failure, and a run of another model repairs nothing. Until then
 the investigation reads "Failed, not repaired yet". An agreement reached that way is marked: the model was changed to meet this
 value, so it is no validation; that needs a check of another result. The mark follows the value under another name, in another
-unit (`dm = d/1000`) or against a slightly shifted reference; it does not follow a longer calculation from it (`d^2`). A number
+unit (`dm = d/1000`) or against a slightly shifted reference. It does not follow a longer calculation from it (`d^2`), nor a value
+that is renamed or given another unit in a new run whose settings changed too: who does that on purpose is not stopped. A number
 that was put into the model (a given value, a start value) cannot be checked, also not under another name
 or in another common unit; a value that never can move counts as given. A formula that hides a given value in another way
 (`(F + F)/2`) is not recognised: the record shows the equations, so a reader can.
@@ -42,7 +43,8 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 
 - **Equations** are parsed into a small set of operations and functions; nothing is run as Python code. Rates are solved by
   LSODA (relative tolerance 1e-9; 1e-8 in studies, 1e-6 for shares and scatter), each quantity on its own scale, set anew
-  after every jump. Jumps by the clock (pulses, doses, pulse width control) are found beforehand and the solver stops at each;
+  after every jump. Jumps by the clock (pulses, doses, pulse width control) are found beforehand and the solver stops at each,
+  short smooth ones at every width, also several of different width in one expression;
   jumps that depend on the course (contact, `sign(x)`) are located while it runs. Then the course is looked at again at 20,000
   points or more. Where a rate bends sharply inside a step, the rates are added up along that step; when the sum differs anywhere
   from the course (also in the middle, for an event that pushes and pulls alike), the step passed over an event, is thrown away and taken again in small steps. Exactly on a

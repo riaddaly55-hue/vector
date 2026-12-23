@@ -210,6 +210,7 @@
  "light.room@0.1.0": "521e9183b19e3b3349e7737bdb7545ee0b89baf8fe1f6b9e691f859552700f42",
  "light.room@0.2.0": "f2ce1e13ad676f0c20e7ca6f3b51e9a0f9c24d1e6e0e747c2017c89faf84057f",
  "light.room@0.3.0": "1d257c1ee9baf3422a749d76fa0c92b1b492d2f29dfeb2790f14cac4f40e7d3b",
+ "machine.arm@0.1.0": "e75797adcfb48ec4c4811d7607ea47abd740d66b3af3dce6cbbf0766ef2418cb",
  "math.differentiate@0.1.0": "ada713f9d6a30bd6de6fbc4d88a6559ed879ffb1a6bccaed4d19f08fd89d298b",
  "math.equivalent@0.1.0": "d8eb22bd43052995f32470bba832288c1cf6c1a36ce8a81505841051c800aded",
  "math.integrate@0.1.0": "8af5ed56f1a2f9f42e792585cd02aac05af613074e9b6cf7f426f905daedafac",

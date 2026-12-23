@@ -283,7 +283,9 @@ class Model:
         for k in self.order:
             used = _names(self.values[k]) - set(self.constants)
             made = used - set(given) or used
-            if len(made) != 1 or "t" in used or k in given:
+            # times a constant of nature (a weight, m*g0) is a calculation, not a unit
+            nature = _names(self.values[k]) & set(self.constants) - {"pi"}
+            if len(made) != 1 or "t" in used or k in given or nature:
                 continue
             (of,) = made
             fn, held = _built(self.values[k]), {**CONSTANTS, **given}

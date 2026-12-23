@@ -66,6 +66,14 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.holes[0].diameter", "first hole, mm"),
         ("artifacts[0].name", "file name of the drawing"),
     ],
+    "machine.arm": [
+        ("text", "size, mass, cost and how many checks are met, in words"),
+        ("data.ok", "true when every check is met"),
+        ("data.mass_kg", "whole arm with battery, kg"),
+        ("data.cost_usd", "rough cost of the parts, USD"),
+        ("data.design.height_mm", "height of the link bars, mm"),
+        ("data.design.thick_mm", "thickness of the link bars, mm"),
+    ],
     "forge.make": [
         ("text", "problems, time and cost in words"),
         ("data.can_be_made", "true when no problem was found"),
@@ -730,6 +738,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "forge.body": {"action": "shoulder_load", "height_m": 1.75, "mass_kg": 70, "payload_kg": 5},
     "forge.cad_assembly": {"template": "two_bar_linkage", "sweep_samples": 0},
     "forge.drawing": {"part": _PLATE},
+    "machine.arm": {},
     "forge.make": {"part": _PLATE},
     "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},
     "forge.optimize": {"kind": "truss", "truss": {"benchmark": "three_bar"}},

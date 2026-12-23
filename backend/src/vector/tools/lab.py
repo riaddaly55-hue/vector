@@ -902,15 +902,23 @@ def _full(ctx: ToolContext, rec: Any) -> dict[str, Any]:
         return dict(rec.arguments)
 
 
-def _made_of(text: str) -> tuple[list[str], dict[str, tuple[str, float]]]:
-    """Given names of a model, and values that are only multiples of another."""
+def _made_of(
+    text: str, outputs: dict[str, float], starts: dict[str, float]
+) -> tuple[list[str], dict[str, tuple[str, float]]]:
+    """Given names of a model, and values that are only multiples of another. A state that can
+    never move counts as given, but not one that moved in this run, however late."""
     if not text.strip():
         return [], {}
     from vector.inquiry.formula import Model
 
     try:
         m = Model(text)
-        return [*m.given(), *m.still()], m.roots()
+        moved = {
+            k for k in m.rates
+            if outputs.get(f"{k}.most") != outputs.get(f"{k}.least")
+            or outputs.get(k, starts.get(k)) != starts.get(k)
+        }  # fmt: skip
+        return [*m.given(), *(k for k in m.still() if k not in moved)], m.roots()
     except ValueError:
         return [], {}
 
@@ -933,12 +941,13 @@ def _kept(rec: Any, full: dict[str, Any] | None = None) -> dict[str, Any]:
             outputs = {k: outputs[k] for k in body.get("names", []) if k in outputs} | outputs
     ok = rec.status == "completed"
     text = str(args.get("model") or "")
-    given, roots = _made_of(text) if ok else ([], {})
+    starts = flat(body.get("starts", {}))
+    given, roots = _made_of(text, outputs, starts) if ok else ([], {})
     return {
         "tool": rec.tool_id, "version": rec.tool_version, "execution": rec.id, "ok": ok,
         "error": "" if ok else str((rec.error or {}).get("message") or rec.status)[:500],
         "settings": settings, "given": given, "roots": roots, "defaults": flat(full or {}),
-        "starts": flat(body.get("starts", {})), "equations": text[:4000], "outputs": outputs,
+        "starts": starts, "equations": text[:4000], "outputs": outputs,
         "text": str(out.get("text", ""))[:2000],
     }  # fmt: skip
 

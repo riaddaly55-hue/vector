@@ -9,13 +9,13 @@ type Raw = Record<string, unknown>;
 const fmt = (n: number | null, p = 6) => (n === null || !Number.isFinite(n) ? "—" : String(Number(n.toPrecision(p))));
 
 /** A forge multibody result: the trajectory animated from MuJoCo's own frames, series, checks, reference. */
-export function MultibodyView({ job, executionId }: { job?: string; executionId?: string }) {
+export function MultibodyView({ job, executionId, start }: { job?: string; executionId?: string; start?: Plane }) {
   const { t } = useI18n();
   const [view, setView] = useState<MbView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const [plane, setPlane] = useState<Plane | null>(null);
+  const [plane, setPlane] = useState<Plane | null>(start ?? null);
   const [seriesKey, setSeriesKey] = useState<string | null>(null);
   const raf = useRef<number | null>(null);
 

@@ -18,6 +18,7 @@ from vector.tools.geometry import GeometryService, geometry_tools
 from vector.tools.headset import headset_tools
 from vector.tools.lab import lab_tools
 from vector.tools.lighting import lighting_tools
+from vector.tools.machine import machine_tools
 from vector.tools.models import Provenance, ToolDefinition, ToolError
 from vector.tools.net import NetPolicy, WebClient
 from vector.tools.perception import PerceptionService, perception_tools
@@ -64,6 +65,7 @@ def builtin_tools() -> list[Tool]:
         *lighting_tools(),
         *protection_tools(),
         *system_tools(),
+        *machine_tools(),
         *testlab_tools(),
         *lab_tools(),
         *forge_tools(),
@@ -111,6 +113,7 @@ __all__ = [
     "headset_tools",
     "lab_tools",
     "lighting_tools",
+    "machine_tools",
     "perception_tools",
     "programming_tools",
     "programming_workflow_tools",

@@ -3,7 +3,7 @@ import type { Mark, Series } from "../flight/LineChart";
 import type { MessageKey } from "../i18n/messages";
 import type { Data } from "../sensors/spec";
 
-export interface Field { key: string; init: string; options?: string[]; check?: boolean; list?: boolean; /** a list of any length, not a pair */ many?: boolean; rows?: number; /** any text over several lines, sent as it is */ text?: boolean; when?: string[] }
+export interface Field { key: string; init: string; options?: string[]; check?: boolean; list?: boolean; /** a list of any length, not a pair */ many?: boolean; rows?: number; /** any text over several lines, sent as it is */ text?: boolean; /** typed text of so many lines, no file */ short?: number; when?: string[] }
 export const f = (key: string, init: string, more: Partial<Field> = {}): Field => ({ key, init, ...more });
 export const at = (when: string[], ...fields: Field[]) => fields.map((x) => ({ ...x, when }));
 export type Head = [path: string, unit: string, bad?: (v: number) => boolean];

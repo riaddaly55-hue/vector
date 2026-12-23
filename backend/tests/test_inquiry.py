@@ -424,3 +424,26 @@ def test_a_value_beyond_all_numbers_says_what_to_do():
     m = formula.Model("dx/dt=1; y=exp(x); dz/dt=y; x(0)=0; z(0)=0")
     with pytest.raises(formula.FormulaError, match="limit it"):
         m.run({}, 1000)
+
+
+@pytest.mark.parametrize("rtol", [1e-9, 1e-6])
+@pytest.mark.parametrize(
+    "pulses",
+    [
+        [(1, 20, 0.02), (1, 80, 2)],
+        [(100, 20, 0.02), (1, 80, 0.5)],
+        [(1, 20, 0.02), (1, 50, 0.2), (1, 80, 2)],
+        [(0.012, 52.5, 0.042), (0.064, 37.2, 0.053), (2.998, 19.7, 7.172), (0.118, 59.5, 0.87)],
+    ],
+)
+def test_pulses_of_different_width_all_count(pulses, rtol):
+    terms = "+".join(f"{h}*exp(-((t-{c})/{w})^2)" for h, c, w in pulses)
+    got = formula.Model(f"P={terms}; dQ/dt=P; Q(0)=0").run({}, 100, 20, rtol)["final"]["Q"]
+    right = sum(h * w * math.sqrt(math.pi) / 2 * (math.erf((100 - c) / w) + math.erf(c / w))
+                for h, c, w in pulses)  # fmt: skip
+    assert got == pytest.approx(right, rel=1e-4)
+
+
+def test_a_weight_is_a_calculation_and_a_change_of_unit_is_not():
+    roots = formula.Model("m=80; W=m*g0; g=m*1000").roots()
+    assert "W" not in roots and roots["g"] == ("m", 1000)

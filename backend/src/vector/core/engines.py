@@ -1890,6 +1890,105 @@ def _testlab(text: str) -> EngineIntent | None:
     return EngineIntent(f"testlab.{tool}", args, "test lab models", {"en": en, "ar": ar})
 
 
+_BATTERY_WORDS = """a an the for of and with at on in what which size sized battery do i need needed
+    is pack choose pick design that runs run running supply supplying load drive motor machine
+    to me give ما حجم البطارية بطارية المطلوبة مطلوبة أحتاج احتاج لحمل حمل على عند لمدة مع
+    جهد بجهد قدرة بقدرة صمم اختر تشغل لتشغيل محرك و"""
+_ARM_WORDS = """a an the and with for of on in to at that which can its it please me my small simple
+    desktop robot robotic arm manipulator design make build create plan develop complete full whole
+    new
+    reach reaches reaching long length payload load loads carry carries lift lifts lifting hold
+    holds weight capacity up max maximum least battery batteries run runs running time hours hour
+    three axis axes joint joints degrees freedom everything including include drawings parts list
+    report bom table bench mounted quarter turn per second seconds move moves mm cm m kg s h g
+    صم صمم صمّم أريد اريد تصميم ذراع روبوت الروبوت روبوتية آلية صغيرة صغير بسيطة كاملة مدى بمدى
+    المدى مداها مداه حمولة بحمولة وحمولة الحمولة حمل تحمل ترفع يرفع وزن بوزن كغ كغم كيلوغرام جرام
+    غرام مم ملم سم متر ثلاثة محاور مع بطارية تعمل لمدة ساعة ساعات ساعتين
+    و من في على إلى لي"""
+
+
+def _machine(text: str) -> EngineIntent | None:
+    """ "Design a small robot arm with 450 mm reach for 1 kg"; "battery for 60 W at 24 V for 3
+    hours"; "stopping distance from 1.5 m/s with 4 m/s²"; "FMEA of a motor, gearbox and brake"."""
+    line = _one_line(text)
+    if line is None or _SEQUENCE_WORD.search(line):
+        return None
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-.")).lower()
+    t = re.sub("[\u064b-\u0652]", "", t)  # Arabic vowel marks
+    used: list[str] = []
+
+    def number(unit: str, times: float = 1.0) -> float | None:
+        m = re.search(_NUM + r"[\s-]*(?:" + unit + r")(?!\w|/|²|\s*/)", t)
+        if m is None:
+            return None
+        used.append(m[0])
+        return float(m[1]) * times
+
+    def rest() -> str:
+        out = t
+        for x in used:
+            out = out.replace(x, " ", 1)
+        return out
+
+    args: dict[str, Any] = {}
+    if re.search(r"\b(?:design|make|build|create|plan|develop)\b|صمم|تصميم", t) and re.search(
+        r"\brobot(?:ic)?\s+arm\b|\bmanipulator\b|ذراع\s+(?:ال)?(?:روبوت|آلية)", t
+    ):
+        kg = number("kg|kilograms?|كغ|كغم|كيلوغرام") or number("g|grams?|غرام|جرام", 1e-3)
+        reach = (number("mm|مم|ملم") or number("cm|سم", 10)
+                 or number("m|metres?|meters?|متر", 1000))  # fmt: skip
+        if kg is None or not 0.1 <= kg <= 5 or (reach is not None and not 300 <= reach <= 900):
+            return None  # other sizes and kinds: the Core answers, or plans with the other tools
+        args = {"payload_kg": kg}
+        if reach is not None:
+            args["reach_mm"] = reach
+        hours = number("h|hours?|ساعات|ساعة")
+        if hours is not None:
+            if not 0.1 <= hours <= 24:
+                return None
+            args["hours"] = hours
+        left = rest()
+        if re.search(r"\d", left) or set(re.findall(r"[^\W\d_]+", left)) - set(_ARM_WORDS.split()):
+            return None
+        return EngineIntent(
+            "machine.arm", args, "robot arm design (CAD, finite elements, MuJoCo, system models)",
+            {"en": "Designing a robot arm in one go: material, drives, strength, motion, "
+             "controller, battery, heat, failures, drawings, parts and report (about a minute)",
+             "ar": "تصميم ذراع روبوت كاملة: المادة والمحركات والمتانة والحركة والمتحكم والبطارية "
+             "والحرارة والأعطال والرسومات والقطع والتقرير (نحو دقيقة)"},
+        )  # fmt: skip
+    if re.search(r"\bfmea\b|\bfailure\s+modes?\b|أنماط\s+(?:العطل|الفشل|الأعطال)", t):
+        kinds = [(r"motors?|محرك", "motor"), (r"gearbox(?:es)?|gears?|علبة\s+تروس|تروس", "gearbox"),
+                 (r"brakes?|مكبح|فرامل", "brake"), (r"bearings?|محمل", "bearing"),
+                 (r"battery|batteries|بطارية", "battery"), (r"wiring|cables?|أسلاك", "wiring"),
+                 (r"controllers?|متحكم", "controller"),
+                 (r"sensors?|encoders?|حساس|مستشعر", "sensor"),
+                 (r"grippers?|قابض", "gripper"), (r"software|برمجيات", "software"),
+                 (r"frame|structure|هيكل", "structure")]  # fmt: skip
+        found = [k for p, k in kinds if re.search(r"(?<!\w)[ولب]?(?:ال)?(?:" + p + r")(?!\w)", t)]
+        if not found or re.search(r"\d", t):
+            return None
+        return EngineIntent(
+            "system.failures", {"parts": "; ".join(f"{k}, {k}" for k in found)},
+            "machine system models",
+            {"en": "Failure modes and effects", "ar": "أنماط العطل وآثارها"},
+        )  # fmt: skip
+    if re.search(r"\bbattery\b|بطارية", t):
+        watt, volt = number("w|watts?|واط"), number("v|volts?|فولت")
+        hours = number("h|hours?|ساعات|ساعة") or number("min|minutes?|دقيقة|دقائق", 1 / 60)
+        words = set(re.findall(r"[^\W\d_]+", rest())) - set(_BATTERY_WORDS.split())
+        if watt is None or volt is None or hours is None or words or re.search(r"\d", rest()):
+            return None
+        if not (0 < watt <= 1e5 and 1 <= volt <= 1000 and 0.01 <= hours <= 2000):
+            return None
+        return EngineIntent(
+            "system.power", {"loads": f"load, {watt:g}", "volts": volt, "hours": hours},
+            "machine system models",
+            {"en": "Battery, wire and fuse", "ar": "البطارية والسلك والمصهر"},
+        )  # fmt: skip
+    return None
+
+
 _AR_NUM = str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-.")
 _ASK_BENCH = re.compile(
     r"\b(?:run|show|start)\b.{0,20}\bbenchmarks?\b|"
@@ -1979,6 +2078,7 @@ def _lab(text: str) -> EngineIntent | None:
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
+    _machine,
     _forge,
     _dataset,
     _feasibility,

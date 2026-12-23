@@ -75,7 +75,13 @@ def test_problems_of_milling_are_found(run: Any) -> None:
     many = run("cad.make", "make", part=PLATE, quantity=100)
     assert many["cost_usd"] < ok["cost_usd"] / 3  # the preparation is shared
     box = {"op": "box", "x": 40, "y": 40, "z": 20}
-    pocket = {"op": "boolean", "kind": "cut", "tool": [{"op": "box", "x": 39.4, "y": 30, "z": 30}]}
+    pocket = {
+        "op": "extrude",
+        "profile": {"kind": "rect", "width": 39.4, "height": 30},
+        "distance": 30,
+        "both": True,
+        "mode": "cut",
+    }
     bad = run("cad.make", "make", part={**PLATE, "features": [box, pocket]})
     rules = {f["rule"]: f["ok"] for f in bad["findings"]}
     assert not bad["can_be_made"] and not rules["walls"] and not rules["sharp inner corners"]

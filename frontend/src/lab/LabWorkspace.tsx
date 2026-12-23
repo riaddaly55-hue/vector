@@ -23,6 +23,11 @@ export interface Lab<M extends string> {
   id: string;
   /** REST path and class of the window */
   route: string;
+  /** another REST path for some views */
+  path?: (m: M) => string;
+  /** views that take a minute: they wait for the button, and show this meanwhile */
+  slow?: readonly M[];
+  waiting?: ReactNode;
   name: string;
   modes: readonly M[];
   spec: Record<M, Field[]>;
@@ -60,7 +65,7 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
     setError(null);
     setBusy(m);
     try {
-      const a = await api.post<Answer>(`/${lab.route}/${m}`, made.body);
+      const a = await api.post<Answer>(`/${lab.path?.(m) ?? lab.route}/${m}`, made.body);
       if (!live.current || id !== last.current) return;
       if (!a.output) throw new Error(a.execution.error?.message ?? a.execution.status);
       const failed = pick(a.output.data, "error.message");
@@ -73,7 +78,7 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
     }
   }, [t, lab, P]);
   // each view opens with a worked generic example
-  useEffect(() => { if (!res[mode]) void run(mode, values); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!res[mode] && !lab.slow?.includes(mode)) void run(mode, values); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const first = values[`${mode}.${SPEC[mode][0]!.key}`] ?? SPEC[mode][0]!.init, r = res[mode], d = r?.data ?? {}, charts = r ? lab.plots(mode, d, t) : [], big = lab.big(mode);
   const on = (f: Field, v: string) => {
@@ -100,8 +105,8 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
             if (f.check) return <label key={id} className="check"><input type="checkbox" checked={v === "1"} data-testid={test} onChange={(e) => on(f, e.target.checked ? "1" : "0")} /><span>{label}</span></label>;
             return <label key={id} className={f.rows ? "wide" : undefined}><span>{label}</span>
               {f.options ? <select value={v} data-testid={test} onChange={(e) => on(f, e.target.value)}>{f.options.map((o) => <option key={o} value={o}>{lab.plain(f) ? o.toUpperCase() : word(`o.${o}`)}</option>)}</select>
-                : f.rows ? <><textarea dir="ltr" rows={f.text ? 5 : 3} value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
-                  {f.text && <span className="vx-tl-file"><span className="vx-btn" aria-hidden>{word("open")}</span><input type="file" accept=".csv,.txt,.tsv,text/*" aria-label={word("open")} data-testid={tid("file")} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void file.text().then((s) => { if (s.length > MOST) { setError(word("too_big")); return; } const next = { ...values, [id]: s }; setValues(next); void run(mode, next); }); }} /></span>}</>
+                : f.rows ? <><textarea dir="ltr" rows={f.short ?? (f.text ? 5 : 3)} value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
+                  {f.text && !f.short && <span className="vx-tl-file"><span className="vx-btn" aria-hidden>{word("open")}</span><input type="file" accept=".csv,.txt,.tsv,text/*" aria-label={word("open")} data-testid={tid("file")} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void file.text().then((s) => { if (s.length > MOST) { setError(word("too_big")); return; } const next = { ...values, [id]: s }; setValues(next); void run(mode, next); }); }} /></span>}</>
                   : f.list ? <input dir="ltr" value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
                     : <input type="number" step="any" value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />}
             </label>;
@@ -111,8 +116,8 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
         {error && <p className="vx-ms-error" role="alert" data-testid={tid("error")}>{error}</p>}
       </aside>
       <main className="vx-ms-main vx-fl-main">
-        {!r ? <p className="vx-ms-dim">{word(busy ? "running" : "empty")}</p>
-          : lab.stage(mode, r) ?? <div className="vx-sn-plots" data-testid={tid("plots")}>{charts.slice(0, big).map((c) => <LineChart key={c.id} title={`${t(c.title)} (${c.unit})`} xLabel={c.x} series={c.series} marks={c.marks} testId={tid(`chart-${c.id}`)} />)}</div>}
+        {!r || (busy === mode && lab.slow?.includes(mode)) ? (busy === mode && lab.waiting) || <p className="vx-ms-dim">{word(busy ? "running" : "empty")}</p>
+          : lab.stage(mode, r) ?? <div className="vx-sn-plots" data-testid={tid("plots")}>{charts.slice(0, big).map((c) => <LineChart key={c.id} title={c.unit ? `${t(c.title)} (${c.unit})` : t(c.title)} xLabel={c.x} series={c.series} marks={c.marks} testId={tid(`chart-${c.id}`)} />)}</div>}
       </main>
       <aside className="vx-ms-verify" data-testid={tid("results")} aria-busy={busy === mode}>
         {r && <>
@@ -121,7 +126,7 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
             return typeof v === "number" ? <div key={path} data-bad={bad?.(v) || undefined}><dt>{word(`h.${path}`)}</dt><dd><bdi>{path === "longest_m" && d.beyond ? "> " : ""}{show(v, unit, lab.share.test(path))}</bdi></dd></div> : null;
           })}</dl>
           <p className="vx-fl-text" role="status" data-testid={tid("text")} dir="ltr">{r.text}</p>
-          {charts.slice(big).map((c) => <LineChart key={c.id} title={c.unit ? `${t(c.title)} (${c.unit})` : t(c.title)} xLabel={c.x} series={c.series} marks={c.marks} testId={tid(`chart-${c.id}`)} />)}
+          {charts.slice(big).map((c) => <LineChart key={c.id} title={c.unit ? c.unit ? `${t(c.title)} (${c.unit})` : t(c.title) : t(c.title)} xLabel={c.x} series={c.series} marks={c.marks} testId={tid(`chart-${c.id}`)} />)}
           {lab.more?.(mode, r)}
         </>}
       </aside>

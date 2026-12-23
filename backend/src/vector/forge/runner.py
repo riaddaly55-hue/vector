@@ -157,9 +157,17 @@ class ArtifactStore:
         """Keep a JSON document produced by the parent (e.g. the full result with meshes)."""
         if not _JOB_RE.match(job) or not _NAME_RE.match(name) or not name.endswith(".json"):
             return None
+        return self._put(job, name, json.dumps(obj, separators=(",", ":")).encode("utf-8"))
+
+    def put_text(self, job: str, name: str, text: str) -> dict[str, Any] | None:
+        """Keep a report (Markdown) or table (CSV) written by the parent."""
+        if not _JOB_RE.match(job) or not _NAME_RE.match(name) or not name.endswith((".md", ".csv")):
+            return None
+        return self._put(job, name, text.encode("utf-8"))
+
+    def _put(self, job: str, name: str, data: bytes) -> dict[str, Any]:
         dest = self.root / job
         dest.mkdir(parents=True, exist_ok=True)
-        data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
         self.make_room(len(data), job)
         (dest / name).write_bytes(data)
         return {
@@ -167,7 +175,7 @@ class ArtifactStore:
             "name": name,
             "bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
-            "media_type": "application/json",
+            "media_type": MEDIA[Path(name).suffix],
         }
 
 

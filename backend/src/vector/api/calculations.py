@@ -20,6 +20,7 @@ from vector.tools import (
     headset,
     lab,
     lighting,
+    machine,
     protection,
     robotics,
     sensing,
@@ -38,6 +39,7 @@ FAMILIES: dict[str, tuple[str, dict[str, Any]]] = {
     "protection": ("protect", dict(protection.ARGS)),
     "testlab": ("testlab", dict(testlab.ARGS)),
     "systems": ("system", dict(systems.ARGS)),
+    "machine": ("machine", dict(machine.ARGS)),
     "lab": ("lab", dict(lab.ARGS)),
 }
 
