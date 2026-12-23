@@ -190,7 +190,7 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
   // each view opens with a worked generic example
   useEffect(() => { if (!results[mode] && !(mode !== "cell" && model === "urdf" && !urdf)) void run(mode); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const choose = (m: (typeof MODELS)[number]) => { setModel(m); setJoints(null); setJoint(0); setForm((f) => ({ ...f, ...START[m], to: "" })); setResults((s) => ({ cell: s.cell })); };
-  useEffect(() => { if (mode !== "cell" && model !== "urdf" && !results[mode]) void run(mode); }, [model]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (mode !== "cell" && model !== "urdf" && !results[mode]) void run(mode); }, [model, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = results[mode] ?? null, d = shown?.data ?? {};
   const seek = useCallback((f: (v: number) => number) => setTime(f), []);
