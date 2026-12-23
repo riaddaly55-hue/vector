@@ -774,7 +774,7 @@ def robotics_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.1.0",
+                version="0.2.0" if key == "workspace" else "0.1.0",
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/robotics.md.",
             ),

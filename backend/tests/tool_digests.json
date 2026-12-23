@@ -184,6 +184,7 @@
  "robot.plan@0.1.0": "c460163d4ec056cce2f0d4b9ee06af74b4e5b61839c584edd483874c8c1a5b59",
  "robot.trajectory@0.1.0": "08b6b0414a8503c045e4360251ffcabdf6217fdc5aca0f0d2fffc407fb269db9",
  "robot.workspace@0.1.0": "9f7d10e96bf8a341134ced6f3a1efeac1b1a6de83c71903bc9755b2a105be9bc",
+ "robot.workspace@0.2.0": "8ba5cbc94ce26835187abef516586e561184a3dab7892a3cd10933b0081a8115",
  "science.dimensional_check@0.1.0": "e7a4b94710e1f8816179cc76953fc13a84e32a7939ed63ebb22ccb591dca9777",
  "science.evaluate_model@0.1.0": "4a7fbdaf6d7482f3234e0a97d09ca9cb650929825947373f6365f7a99160a71c",
  "science.numerical@0.1.0": "3ed625d82c68b3fabef6588b6de05e7635afdf360b980983b78087d805e7714b",
