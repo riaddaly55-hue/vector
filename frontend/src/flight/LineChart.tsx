@@ -26,7 +26,7 @@ export function LineChart({ title, xLabel, series, cursor, marks, testId }: { ti
         {ticks(x0, x1, 5).filter((v) => px(v) < W - R - 16).map((v) => <text key={`x${v}`} x={px(v)} y={H - 6} textAnchor="middle">{short(v)}</text>)}
         <text className="unit" x={W - R} y={H - 6} textAnchor="end">{xLabel}</text>
         {marks?.filter((m) => m.x >= x0 && m.x <= x1).map((m) => <g key={m.label}><line className="mark" x1={px(m.x)} x2={px(m.x)} y1={T} y2={H - B} /><text className="mark" x={px(m.x) + 3} y={T + 8}>{m.label}</text></g>)}
-        {series.map((s) => <polyline key={s.name} data-dashed={s.dashed || undefined} points={s.x.map((x, i) => `${px(x).toFixed(1)},${py(s.y[i] ?? 0).toFixed(1)}`).join(" ")} />)}
+        {series.map((s) => <polyline key={s.name} data-dashed={s.dashed || undefined} points={s.x.flatMap((x, i) => (Number.isFinite(s.y[i] ?? 0) ? [`${px(x).toFixed(1)},${py(s.y[i] ?? 0).toFixed(1)}`] : [])).join(" ")} />)}
       </>
     );
     return { x0, x1, px, lines };

@@ -81,6 +81,8 @@ def calibrate_accelerometer(still: Arr, g: float = G0) -> dict[str, Any]:
     still = np.asarray(still, float)
     if len(still) < 9:
         raise ValueError("nine or more still orientations are needed")
+    if 0.5 < float(np.median(np.linalg.norm(still, axis=1))) < 2:
+        raise ValueError("these look like readings in g: multiply them by 9.80665 for m/s²")
     spread = np.linalg.svd(still - still.mean(0), compute_uv=False)
     if spread[-1] < 0.15 * max(spread[0], g * math.sqrt(len(still)) / 2):
         raise ValueError("the orientations do not cover all directions; turn the sensor over")
@@ -99,7 +101,14 @@ def calibrate_accelerometer(still: Arr, g: float = G0) -> dict[str, Any]:
     )
     m, b = full(fit.x)
     before = np.linalg.norm(still, axis=1) - g
+    spare = len(still) - 9  # readings beyond the nine unknowns
+    sd = None
+    if spare > 0:
+        cov = np.linalg.pinv(fit.jac.T @ fit.jac) * float(np.sum(fit.fun**2)) / spare
+        sd = np.sqrt(np.diag(cov))[:3]
     return {
+        "spare": spare,
+        "offset_sd": sd,
         "matrix": m,
         "offset": b,
         "rms_before": float(np.sqrt(np.mean(before**2))),

@@ -36,21 +36,6 @@ def rtd_tolerance(t_c: float, grade: str = "B") -> float:
     return a + b * abs(t_c)
 
 
-def steinhart(ohm: Arr, t_c: Arr) -> tuple[Arr, float]:
-    """Steinhart-Hart coefficients from three or more points and the largest residual in K."""
-    x = np.log(np.asarray(ohm, float))
-    m = np.stack([np.ones_like(x), x, x**3], 1)
-    y = 1 / (np.asarray(t_c, float) + 273.15)
-    scale = np.linalg.norm(m, axis=0)
-    c = np.linalg.lstsq(m / scale, y, rcond=None)[0] / scale
-    return c, float(np.max(np.abs(1 / (m @ c) - 1 / y)))
-
-
-def steinhart_celsius(ohm: float, c: Arr) -> float:
-    x = math.log(ohm)
-    return float(1 / (c[0] + c[1] * x + c[2] * x**3) - 273.15)
-
-
 def beta_ohm(t_c: float, r25: float, beta: float) -> float:
     return r25 * math.exp(beta * (1 / (t_c + 273.15) - 1 / 298.15))
 
@@ -131,19 +116,6 @@ def altitude_noise(noise_pa: float, hpa: float = 1013.25) -> float:
 
 
 # ---- gas
-
-
-def mos_fit(ppm: Arr, ratio: Arr) -> tuple[float, float, float]:
-    """Metal-oxide sensor: Rs/R0 = a·ppm^b on log axes; gives a, b and R²."""
-    x, y = np.log10(np.asarray(ppm, float)), np.log10(np.asarray(ratio, float))
-    b, a = np.polyfit(x, y, 1)
-    left = np.sum((y - (a + b * x)) ** 2)
-    total = np.sum((y - y.mean()) ** 2)
-    return float(10**a), float(b), float(1 - left / total) if total > 0 else 1.0
-
-
-def mos_ppm(ratio: float, a: float, b: float) -> float:
-    return float((ratio / a) ** (1 / b))
 
 
 def ndir_signal(ppm: float, path_mm: float, per_ppm_m: float, span: float = 1.0) -> float:

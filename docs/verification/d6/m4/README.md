@@ -1,6 +1,7 @@
 # M4 sensors: evidence
 
-HUD in try mode at 9f0458a, 2026-12-23, driven by Playwright with headless Chromium at 1600×900 and
+HUD in try mode, 2026-12-23 (fusion, distance, thermal, diagnostics, coverage and the three new views after the
+review fixes, the others at 9f0458a), driven by Playwright with headless Chromium at 1600×900 and
 software WebGL. All readings are simulated and no sensor is connected. Before this work the HUD had
 no sensor workspace.
 
@@ -16,6 +17,7 @@ no sensor workspace.
 | `calibrate_camera.jpg`, `calibrate_magnetometer.jpg` | Calibration before and after. Remaining errors are drawn larger than they are; the picture says by how much. |
 | `diagnostics_bearing.jpg` | Outer-race damage found in the envelope spectrum. |
 | `environment_humidity.jpg`, `library.jpg` | Dew point; 48 parts with typical values, marked to check. |
+| `choose.jpg`, `ar_choose.jpg`, `budget.jpg`, `filter.jpg` | Choice of a sensor for 3 m ± 3 cm; error budget; low-pass filter with its delay. |
 | `chat_en.jpg` | "field of view of the IMX219 at 2 m", read by rules. |
 
 Checks against OpenCV, allantools, standards and closed forms: [`docs/sensors.md`](../../../sensors.md).
@@ -33,6 +35,13 @@ Measured on this machine, one at a time:
 | `sensor.fuse` | 1.4 s | 30 s |
 
 Peak memory of the process: 167 MB.
+
+## First independent review: 3/5, fixed
+
+It found a fused track that could lock on a false first reading (7 of 300 seeds), air loss counted twice in the thermal
+camera, sensors simulated at other rates than asked for, a calibration that ignored a noise of 0.2, and bearing damage
+reported for a loose shaft. Each fix has a test that failed before. Choice of a sensor, a general error budget and
+filters were missing and are new.
 
 ## Found and fixed while making this evidence
 

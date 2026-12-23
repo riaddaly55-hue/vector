@@ -117,6 +117,16 @@ def test_thermal_cameras_are_compared_for_the_same_target() -> None:
     assert row["recognition_m"] == pytest.approx(one["ranges_m"]["recognition"])
 
 
+def test_air_in_front_of_a_thermal_camera_counts_once() -> None:
+    full, _ = run("thermal", part="lepton35", distance_m=6)
+    for air in (0.5, 0.25):
+        d, _ = run("thermal", part="lepton35", distance_m=6, air=air)
+        assert d["signal_to_noise"] == pytest.approx(air * full["signal_to_noise"], rel=0.07)
+        assert d["netd_mk"] == pytest.approx(full["netd_mk"])
+    _, text = run("thermal", part="lepton35", target_c=20, around_c=20)
+    assert "does not stand out" in text and "can recognise" not in text
+
+
 def test_sound_absorption_matches_iso_9613_1() -> None:
     # table 1 of ISO 9613-1, 70 % humidity, dB per km
     assert rg.absorption(1000, 20, 70) * 1000 == pytest.approx(4.98, rel=0.02)
@@ -219,6 +229,44 @@ def test_accelerometer_and_magnetometer_calibration_recover_known_errors() -> No
         im.calibrate_accelerometer(np.tile([0, 0, 9.8], (12, 1)) + rng.normal(0, 0.01, (12, 3)))
 
 
+def test_accelerometer_calibration_takes_the_stated_noise_and_says_what_it_knows() -> None:
+    d, _ = run("calibrate", kind="accelerometer", noise=0.2)
+    assert 0.1 < d["rms_after"] < 0.25
+    rng = np.random.default_rng(3)
+    way = rng.normal(size=(40, 3))
+    way *= 9.80665 / np.linalg.norm(way, axis=1, keepdims=True)
+    raw = way + np.array([0.2, -0.1, 0.3]) + rng.normal(0, 0.05, way.shape)
+    d, _ = run("calibrate", kind="accelerometer", readings=raw.tolist())
+    assert np.all(np.abs(np.array(d["offset"]) - [0.2, -0.1, 0.3]) < 3 * np.array(d["offset_sd"]))
+    _, text = run("calibrate", kind="accelerometer", readings=raw[:9].tolist())
+    assert "says nothing" in text
+    with pytest.raises(ValueError, match="in g"):
+        run("calibrate", kind="accelerometer", readings=(raw / 9.80665).tolist())
+
+
+def test_library_values_reach_the_models() -> None:
+    d, text = run("range", method="ultrasonic", part="hcsr04", distance_m=6)
+    assert d["max_range_m"] == 4 and "out of its reach" in text
+    d, _ = run("range", method="radar", part="iwr6843")
+    assert "freq_ghz" in d["taken_from_part"] and d["resolution"]["range_m"] < 0.05
+    slow, quick = (run("imu", part=p, seconds=10)[0] for p in ("bmi088", "adis16470"))
+    assert (slow["drift_dph"], quick["drift_dph"]) == (2, 8)
+    assert (
+        run("imu", part="mpu6050", seconds=10, gyro_drift_dph=0)[0]["bias_instability_dph"] is None
+    )
+
+
+def test_no_answer_where_there_is_none() -> None:
+    assert (
+        "No usable signal" in run("range", method="lidar", extinction_per_km=50, distance_m=900)[1]
+    )
+    assert "No usable signal" in run("range", method="tof", distance_m=300)[1]
+    d, text = run("environment", quantity="rtd", temperature_c=800, grade="AA")
+    assert d["tolerance_k"] is None and "only defined" in text
+    d, _ = run("environment", quantity="particles", counts_cm3=(100, 10), edges_um=(0.3, 5, 10))
+    assert 0 < d["pm1"] < d["pm2_5"] < d["pm10"]
+
+
 def test_attitude_filter_is_better_than_the_simple_one_and_honest_about_its_error() -> None:
     data, text = run("imu", part="mpu6050", seconds=40, rate_hz=50)
     rms = data["rms_deg"]
@@ -243,11 +291,86 @@ def test_fusion_weights_and_outlier() -> None:
 def test_track_is_better_than_every_sensor_and_consistent() -> None:
     data, _ = run("fuse")
     assert data["rms_m"] < min(s["rms_m"] for s in data["sensors"])
-    t = np.arange(4000) / 50
-    truth = 3 + np.sin(0.6 * t)
-    clean = [{"sd": 0.05, "every": 1, "wrong": 0.0, "near": 0, "far": 10}]
-    out = fusion.track(t, truth, clean, 0.36 / math.sqrt(2), 1 / 0.6, seed=1)
-    assert 0.9 < out["nis"] < 1.1 and out["refused"] < 5
+    clean = [{"sd": 0.05, "rate": 50, "wrong": 0.0, "near": 0, "far": 10}]
+    out = fusion.track(
+        lambda t: 3 + np.sin(0.6 * t), 80, clean, 0.36 / math.sqrt(2), 1 / 0.6, seed=1
+    )
+    assert 0.9 < out["nis"] < 1.1 and out["refused"] < 5 and out["restarts"] == 0
+
+
+def test_a_false_reading_at_the_start_does_not_carry_the_track_away() -> None:
+    worst = 0.0
+    for seed in [*range(60), 83, 168, 178, 215, 284]:
+        d, _ = run("fuse", seed=seed)
+        worst = max(worst, d["rms_m"])
+        assert d["refused_share"] < 0.1 and d["peak_m"] < 0.5, seed
+    assert worst < 0.05
+
+
+def test_every_simulated_sensor_reads_at_its_own_rate() -> None:
+    d, _ = run("fuse", far_m=3.4)
+    assert [s["count"] for s in d["sensors"]] == [301, 601, 401]
+    two = [dict(name="a", sd_m=0.1, rate_hz=25), dict(name="b", sd_m=0.1, rate_hz=30)]
+    assert [s["count"] for s in run("fuse", sensors=two)[0]["sensors"]] == [501, 601]
+    assert [s["count"] for s in run("fuse", sensors=[two[0] | {"rate_hz": 1000}], seconds=2)[0][
+        "sensors"]] == [2001]  # fmt: skip
+
+
+def test_a_target_out_of_reach_is_said() -> None:
+    _, text = run("fuse", far_m=100)
+    assert "Only" in text and "guess" in text
+    none, text = run("fuse", near_m=200, far_m=300)
+    assert none["rms_m"] is None and "no track" in text
+
+
+# ---- choice, budget, filter
+
+
+def test_choice_of_a_sensor_from_its_stated_values() -> None:
+    d, text = run("choose", quantity="distance", value=5, error=0.03)
+    fits = {r["key"] for r in d["sensors"] if r["fits"]}
+    assert {"vlp16", "mb1010"} <= fits and not {"hcsr04", "tfminiplus", "vl53l1x"} & fits
+    assert "mb1010" in fits and "MB1010" in text
+    assert "rplidar_a1" in {r["key"] for r in d["sensors"] if r["not_stated"] == ["error"]}
+    d, _ = run("choose", quantity="temperature", error=0.1)
+    assert {r["key"] for r in d["sensors"] if r["fits"]} == {"tmp117", "sht45"}
+    d, text = run("choose", quantity="distance", value=500, error=0.001)
+    assert d["fitting"] == 0 and "None" in text
+    for q in tool.QUANTITIES:
+        assert run("choose", quantity=q)[0]["sensors"], q
+
+
+def test_error_budget_against_hand_calculation() -> None:
+    d, _ = run("budget", parts=[dict(name="a", size=0.3), dict(name="b", size=0.4, shape="sd")])
+    assert d["combined_sd"] == pytest.approx(math.sqrt(0.03 + 0.16))
+    assert d["expanded"] == pytest.approx(1.96 * d["combined_sd"], rel=0.02)
+    one, _ = run("budget", parts=[dict(name="a", size=1)])  # 95 % of a flat distribution
+    assert one["expanded"] == pytest.approx(0.95, abs=0.005) and one["worst"] == 1
+    n, text = run("budget", samples=100, allowed=0.05)
+    assert n["expanded"] >= n["floor"] * 0.99 and not n["enough"] and "Above" in text
+    k, _ = run("budget", kelvin=20, reading=50, parts=[
+        dict(name="gain", size=0.01, per="reading"), dict(name="drift", size=0.1, per="kelvin")])  # fmt: skip
+    assert k["worst"] == pytest.approx(0.5 + 2)
+
+
+def test_filters_against_theory() -> None:
+    d, _ = run("filter", signal_hz=20)  # Butterworth: 3 dB at the corner
+    assert d["signal_gain"] == pytest.approx(math.sqrt(0.5), rel=1e-6)
+    # noise bandwidth of a fourth-order Butterworth is 1.026 times its corner
+    assert d["noise_left"] == pytest.approx(math.sqrt(1.026 * 20 / 500), rel=0.01)
+    d, text = run("filter")
+    assert d["rms_error"]["after"] < d["rms_error"]["before"] and "980 Hz" in text
+    # slow signals are late by 2.613 / (2 pi f) at order 4
+    late, _ = run("filter", signal_hz=0.2)
+    assert late["signal_delay_ms"] == pytest.approx(2613 / (2 * math.pi * 20), rel=0.02)
+    both, _ = run("filter", both_ways=True)
+    assert both["signal_delay_ms"] == 0
+    hum, _ = run("filter", kind="notch", cut_hz=50, signal_hz=50, quality=5)
+    assert hum["signal_gain"] < 1e-6
+    d, text = run("filter", values=[1.0] * 50)
+    assert d["filtered_sd"] < 1e-9 and not d["simulated"]
+    with pytest.raises(ValueError, match="half the sampling"):
+        run("filter", cut_hz=600)
 
 
 # ---- diagnostics
@@ -262,6 +385,30 @@ def test_bearing_tones_and_damage() -> None:
         for fault in ("outer_race", "inner_race", "ball", "cage"):
             assert run("diagnostics", kind="bearing", fault=fault, seed=seed)[0]["found"] == fault
         assert run("diagnostics", kind="bearing", fault="none", seed=seed)[0]["found"] is None
+
+
+def test_knocks_of_the_shaft_and_clean_tones_are_not_called_damage() -> None:
+    rate, n = 12000, 48000
+    t = np.arange(n) / rate
+    for seed in range(4):
+        rng = np.random.default_rng(seed)
+        x = rng.normal(0, 0.4, n)
+        for k in range(120):  # once per turn at 1800 rpm
+            i = int(k / 30 * rate)
+            s = t[: len(x[i : i + 48])]
+            x[i : i + 48] += 4 * np.exp(-1500 * s) * np.sin(2 * math.pi * 2800 * s)
+        d, _ = run("diagnostics", kind="bearing", acceleration=x.tolist())
+        assert d["found"] is None, (seed, d["score"])
+    d, _ = run("diagnostics", kind="bearing", acceleration=np.sin(2 * math.pi * 3000 * t).tolist())
+    assert d["found"] is None
+
+
+def test_very_fast_and_very_slow_bearings() -> None:
+    d, text = run("diagnostics", kind="bearing", fault="inner_race", rpm=30000)
+    assert d["score"]["inner_race"] is None and d["found"] is None and "too narrow" in text
+    assert run("diagnostics", kind="bearing", fault="outer_race", rpm=100)[0]["found"] == (
+        "outer_race"
+    )
 
 
 def test_vibration_velocity_and_zone() -> None:
@@ -373,6 +520,13 @@ def test_library_is_consistent_and_says_what_it_is() -> None:
          {"count": 3, "area_m": [8, 6], "boxes": [], "step_m": 0.1}),
         ("place 3 cameras in an 8 x 6 m room with a pillar", None, None),
         ("which camera should I buy", None, None),
+        ("Which sensor can measure 5 m with 1 cm accuracy?", "sensor.choose",
+         {"quantity": "distance", "value": 5, "error": 0.01}),
+        ("أي مستشعر يمكنه قياس مسافة 5 م بدقة 1 سم؟", "sensor.choose",
+         {"quantity": "distance", "value": 5, "error": 0.01}),
+        ("What is the range of the HC-SR04?", "sensor.range",
+         {"method": "ultrasonic", "part": "hcsr04"}),
+        ("which sensor can smell coffee at 5 m", None, None),
     ],
 )  # fmt: skip
 def test_chat_requests_are_read_exactly_or_left_to_the_planner(

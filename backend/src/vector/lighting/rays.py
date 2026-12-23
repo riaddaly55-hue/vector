@@ -62,6 +62,7 @@ def slab(
         z = np.where(held, np.where(other, 2 * tau - turn, turn), z)
         mu = np.where(other, -mu, mu)
         while True:  # surfaces reached before the next scattering
+            check()
             up, down = z > tau, z < 0
             out = up | down
             if not out.any():
@@ -264,25 +265,31 @@ def pipe(
     width: float, before: float, radius: float, angle_deg: float, after: float, index: float,
     per_m: float, half_deg: float, rays: int, seed: int, show: int = 14,
 ) -> dict[str, Any]:  # fmt: skip
-    """A flat light pipe with a bend, in the plane of the bend. ``radius`` is the inside radius.
-    Light enters at the start from air within ``half_deg`` (Lambertian inside that cone)."""
+    """A flat light pipe with a bend, rays in three dimensions. ``radius`` is the inside radius.
+    Light enters at the start from air within ``half_deg`` (Lambertian inside that cone). The faces
+    above and below are flat and as far apart as the pipe is wide; they keep the slope of a ray, so
+    its way in the plane of the bend is followed and the rest is multiplied in."""
     rng = np.random.default_rng(seed)
-    s = math.sin(math.radians(half_deg)) * (2 * rng.random(rays) - 1)  # sine even: 2D Lambertian
+    top = math.sin(math.radians(half_deg))
+    tilt, turn = top * np.sqrt(rng.random(rays)), 2 * math.pi * rng.random(rays)
+    s, sz = tilt * np.cos(turn), tilt * np.sin(turn)
     x, y = np.zeros(rays), width * rng.random(rays)
     # a drawn fan of evenly spread rays goes first
-    s[:show] = math.sin(math.radians(half_deg)) * np.linspace(-0.95, 0.95, show)
+    s[:show], sz[:show] = top * np.linspace(-0.95, 0.95, show), 0.0
     y[:show] = width * (0.5 + 0.35 * np.linspace(-1, 1, show))
-    w = 1 - fresnel(np.sqrt(1 - s * s), 1.0, index)
+    w = 1 - fresnel(np.sqrt(np.maximum(1 - s * s - sz * sz, 0)), 1.0, index)
     entrance = 1 - float(w.mean())
-    a = np.arcsin(s / index)
-    dx, dy = np.cos(a), np.sin(a)
+    up = np.abs(sz) / index  # slope to the plane of the bend, the same all the way
+    flat = np.sqrt(1 - up * up)
+    dy = s / index / flat
+    dx = np.sqrt(1 - dy * dy)
+    over = fresnel(up, index, 1.0)  # kept at each meeting with the face above or below
     bend = math.radians(angle_deg)
     ro = radius + width
     paths = [[[float(x[i]), float(y[i])]] for i in range(show)]
     ids = np.arange(rays)
     where = np.zeros(rays, int)  # 0 before, 1 bend, 2 after
     lost_side = lost_mat = through = 0.0
-    out_sin: list[Arr] = []
     # the bend turns towards +y: its centre is above the pipe; y = 0 is the outer wall
     cx, cy = before, ro
     ca, sa = math.cos(bend), math.sin(bend)
@@ -338,30 +345,34 @@ def pipe(
         if not good.all():  # turned back towards the start
             lost_side += float(w[~good].sum()) / rays
         x, y = x + dx * np.where(good, t, 0), y + dy * np.where(good, t, 0)
-        keep = np.exp(-per_m / 1000 * np.where(good, t, 0))
+        way = np.where(good, t, 0) / flat
+        keep = np.exp(-per_m / 1000 * way)
         lost_mat += float((w * (1 - keep))[good].sum()) / rays
         w = w * keep
+        kept = over ** (way * up / width)
+        lost_side += float((w * (1 - kept)).sum()) / rays
+        w = w * kept
         for j in np.where(ids < show)[0]:
             if good[j]:
                 paths[ids[j]].append([float(x[j]), float(y[j])])
         side = good & (wall == 1)
         cos = dx * nx_ + dy * ny_
-        r = np.where(side, fresnel(cos, index, 1.0), 1.0)
+        r = np.where(side, fresnel(cos * flat, index, 1.0), 1.0)
         lost_side += float((w * (1 - r)).sum()) / rays
         w = w * r
         dx, dy = np.where(side, dx - 2 * cos * nx_, dx), np.where(side, dy - 2 * cos * ny_, dy)
         end = good & (wall == 3)
         if end.any():
             al = dx[end] * ca + dy[end] * sa
-            rf = fresnel(al, index, 1.0)
+            rf = fresnel(al * flat[end], index, 1.0)
             through += float((w[end] * (1 - rf)).sum()) / rays
             lost_side += float((w[end] * rf).sum()) / rays
-            out_sin.append(np.stack([index * np.sqrt(np.clip(1 - al * al, 0, 1)),
-                                     w[end] * (1 - rf)]))  # fmt: skip
         where = where + (good & (wall == 2))
         live = good & ~end & (w > 1e-5)
         lost_side += float(w[good & ~end & ~live].sum()) / rays
-        x, y, dx, dy, w, ids, where = (v[live] for v in (x, y, dx, dy, w, ids, where))
+        x, y, dx, dy, w, ids, where, up, flat, over = (
+            v[live] for v in (x, y, dx, dy, w, ids, where, up, flat, over)
+        )
         if not len(x):
             break
     return {

@@ -24,10 +24,10 @@ export function LightPanel({ s, set, radius, selected }: { s: LightState; set: (
     <div className="vx-studio-light" data-testid="studio-light">
       {s.lamps.map((l, i) => (
         <div key={i} className="vx-studio-lamp" data-testid={`studio-lamp-${i}`}>
-          <header><i className="vx-li-dot" style={{ background: cctHex(l.cct) }} /><select value={l.kind} aria-label={t("studio.light.kind")} data-testid={`lamp-kind-${i}`} onChange={(e) => put(i, { kind: e.target.value as LampKind })}>{(["spot", "bulb", "panel"] as const).map((k) => <option key={k} value={k}>{t(`studio.light.${k}`)}</option>)}</select><button type="button" data-testid={`lamp-remove-${i}`} onClick={() => set({ ...s, lamps: s.lamps.filter((_, j) => j !== i) })}>{t("studio.light.remove")}</button></header>
+          <header><i className="vx-li-dot" style={{ background: l.hex ?? cctHex(l.cct) }} /><select value={l.kind} aria-label={t("studio.light.kind")} data-testid={`lamp-kind-${i}`} onChange={(e) => put(i, { kind: e.target.value as LampKind })}>{(["spot", "bulb", "panel"] as const).map((k) => <option key={k} value={k}>{t(`studio.light.${k}`)}</option>)}</select><button type="button" data-testid={`lamp-remove-${i}`} onClick={() => set({ ...s, lamps: s.lamps.filter((_, j) => j !== i) })}>{t("studio.light.remove")}</button></header>
           {slide("lumen", Math.log10(l.lumen), 0, 4.5, 0.02, `${round(l.lumen)} lm`, (v) => put(i, { lumen: Number((10 ** v).toPrecision(2)) }), `lamp-lumen-${i}`)}
-          {slide("cct", l.cct, 1800, 8000, 50, `${l.cct} K`, (v) => put(i, { cct: v }), `lamp-cct-${i}`)}
-          {l.kind === "spot" && slide("beam", l.beam, 8, 120, 1, `${l.beam}°`, (v) => put(i, { beam: v }), `lamp-beam-${i}`)}
+          {!l.hex && slide("cct", l.cct, 1800, 8000, 50, `${l.cct} K`, (v) => put(i, { cct: v }), `lamp-cct-${i}`)}
+          {l.kind === "spot" && slide("beam", l.beam, 5, 160, 1, `${l.beam}°`, (v) => put(i, { beam: v }), `lamp-beam-${i}`)}
           {slide("around", l.around, -180, 180, 1, `${l.around}°`, (v) => put(i, { around: v }), `lamp-around-${i}`)}
           {slide("up", l.up, -10, 89, 1, `${l.up}°`, (v) => put(i, { up: v }), `lamp-up-${i}`)}
           {slide("far", l.far, Math.round(radius * 1.2), Math.round(radius * 8), 1, `${Math.round(l.far)} mm`, (v) => put(i, { far: v }), `lamp-far-${i}`)}
@@ -35,7 +35,7 @@ export function LightPanel({ s, set, radius, selected }: { s: LightState; set: (
         </div>
       ))}
       <button type="button" data-testid="studio-add-lamp" disabled={s.lamps.length >= 6} onClick={add}>{t("studio.light.add")}</button>
-      <button type="button" data-testid="studio-add-glow" disabled={!selected || selected in s.glows} title={t("studio.light.glowHint")} onClick={() => selected && shine(selected, { lumen: 100, cct: 3000 })}>{t("studio.light.glow")}</button>
+      <button type="button" data-testid="studio-add-glow" disabled={!selected || selected in s.glows || Object.keys(s.glows).length >= 8} title={t("studio.light.glowHint")} onClick={() => selected && shine(selected, { lumen: 100, cct: 3000 })}>{t("studio.light.glow")}</button>
       {on && <>
         {Object.entries(s.glows).map(([name, g]) => (
           <div key={name} className="vx-studio-lamp" data-testid={`studio-glow-${name}`}>

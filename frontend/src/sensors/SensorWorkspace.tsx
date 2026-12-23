@@ -16,6 +16,7 @@ import "../flight/flight.css";
 import "./sensors.css";
 
 interface Part { key: string; name: string; maker: string; kind: string; note: string; spec: { name: string; value: number; unit: string }[] }
+interface Choice { key: string; name: string; kind: string; most: number | null; error: number | null; wrong: string[]; not_stated: string[]; fits: boolean; may_fit: boolean }
 interface Answer { execution: { status: string; error: { message?: string } | null }; output: { data: Data; text: string } | null }
 interface Result { mode: Mode; first: string; body: Data; data: Data; text: string }
 const n = (v: unknown) => (typeof v === "number" ? v : 0);
@@ -139,6 +140,11 @@ export default function SensorWorkspace({ onClose }: { onClose: () => void }) {
   const got = res[mode], shown = got && (mode === "coverage" || mode === "camera" || mode === "thermal" || mode === "imu" || mode === "fuse" || got.first === first) ? got : null, d = shown?.data ?? {};
   const on = (f: Field, v: string) => {
     const next = { ...values, [`${mode}.${f.key}`]: v };
+    if (mode === "range") {
+      if (f.key === "method") next["range.part"] = parts.find((p) => p.kind === v)?.key ?? "";
+      // what the data sheet states is used unless the owner types something else
+      for (const s of parts.find((p) => p.key === next["range.part"])?.spec ?? []) if (f.key !== s.name && SPEC.range.some((x) => x.key === s.name)) next[`range.${s.name}`] = "";
+    }
     setValues(next);
     // another method has other fields: show its example at once
     if (f === spec?.[0] && f.options) { setError(null); void run(mode, next); }
@@ -170,13 +176,13 @@ export default function SensorWorkspace({ onClose }: { onClose: () => void }) {
         <div className="vx-fl-modes" role="group">{MODES.map((m) => <button key={m} type="button" className="vx-btn" aria-pressed={mode === m} data-testid={`sn-mode-${m}`} onClick={() => { setMode(m); setError(null); }}>{t(`sn.mode.${m}`)}</button>)}</div>
         {mode !== "library" && <form className="vx-fl-form" onSubmit={(e) => { e.preventDefault(); void run(mode, values); }}>
           {visible(mode, first).map((f) => {
-            const id = `${mode}.${f.key}`, v = values[id] ?? f.init, test = `sn-${f.key}`, given = from(f.key);
+            const id = `${mode}.${f.key}`, v = values[id] ?? f.init, test = f.key === "error" ? "sn-most-error" : `sn-${f.key}`, given = from(f.key);
             if (f.check) return <label key={id} className="check"><input type="checkbox" checked={v === "1"} data-testid={test} onChange={(e) => on(f, e.target.checked ? "1" : "0")} /><span>{t(f.label)}</span></label>;
             return <label key={id} className={f.rows || f.part ? "wide" : undefined}><span>{t(f.label)}</span>
-              {f.part ? <select value={v} data-testid={test} onChange={(e) => on(f, e.target.value)}><option value="">{t("sn.own")}</option>{parts.filter((p) => f.part!.split(" ").includes(p.kind) && (mode !== "coverage" || p.spec.some((s) => s.name === "h_fov_deg"))).map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</select>
+              {f.part ? <select value={v} data-testid={test} onChange={(e) => on(f, e.target.value)}><option value="">{t("sn.own")}</option>{parts.filter((p) => f.part!.split(" ").includes(p.kind) && (mode !== "range" || p.kind === first) && (mode !== "coverage" || p.spec.some((s) => s.name === "h_fov_deg"))).map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</select>
                 : f.options ? <select value={v} data-testid={test} onChange={(e) => on(f, e.target.value)}>{f.options.map((o) => <option key={o} value={o}>{f.numeric || f.key === "grade" ? o : t(`sn.o.${o}` as MessageKey)}</option>)}</select>
                   : f.rows ? <textarea dir="ltr" rows={3} value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
-                    : f.list ? <input dir="ltr" value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
+                    : f.list || f.text ? <input dir="ltr" value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
                       : <input type="number" step="any" value={v} placeholder={given === undefined ? "" : short(given)} data-testid={test} onChange={(e) => on(f, e.target.value)} />}
             </label>;
           })}
@@ -189,7 +195,11 @@ export default function SensorWorkspace({ onClose }: { onClose: () => void }) {
           : flat ? <div className="vx-sn-plots" data-testid="sn-plots">
             {lines && <TrackChart {...lines} />}
             {lines && <LineChart title={`${t("sn.c.off")} (mm)`} xLabel="s" series={[{ name: t("sn.c.off"), x: lines.t, y: lines.fused.map((v, i) => (v - lines.truth[i]!) * 1000) }]} testId="sn-chart-off" />}
-            {charts.slice(0, 2).map((c) => <LineChart key={c.id} title={c.unit ? `${t(c.title)} (${c.unit})` : t(c.title)} xLabel={c.x} series={c.series} marks={c.marks} testId={`sn-chart-${c.id}`} />)}
+            {mode === "choose" && <table className="vx-fz-table" data-testid="sn-choose"><thead><tr>{(["sensor", "reach", "error", "missing"] as const).map((k) => <th key={k}>{t(`sn.t.${k}`)}</th>)}</tr></thead><tbody>{(d.sensors as Choice[]).map((r) => <tr key={r.key} data-fits={r.fits || undefined}>
+              <td>{r.fits ? "✓ " : r.may_fit ? "? " : ""}<bdi>{r.name}</bdi><br /><small>{t(`sn.p.${r.kind}` as MessageKey)}</small></td><td dir="ltr">{r.most === null ? "–" : `${short(r.most)} ${String(d.unit)}`}</td>
+              <td dir="ltr">{r.error === null ? "–" : `± ${show(r.error, String(d.unit))}`}</td><td>{[...r.wrong.map((k) => t(`sn.w.${k}` as MessageKey)), ...r.not_stated.map((k) => `${t(`sn.w.${k}` as MessageKey)}: ${t("sn.w.unstated")}`)].join(", ")}</td></tr>)}</tbody></table>}
+            {mode === "budget" && <div className="vx-sn-shares" data-testid="sn-shares">{(d.parts as { name: string; share: number; sd: number }[]).map((r) => <div key={r.name}><bdi>{r.name}</bdi><i><b style={{ width: `${r.share * 100}%` }} /></i><span dir="ltr">{(r.share * 100).toFixed(0)} % · {short(r.sd)} {String(d.unit)}</span></div>)}</div>}
+            {charts.slice(0, mode === "filter" ? 1 : 2).map((c) => <LineChart key={c.id} title={c.unit ? `${t(c.title)} (${c.unit})` : t(c.title)} xLabel={c.x} series={c.series} marks={c.marks} testId={`sn-chart-${c.id}`} />)}
           </div>
             : <Stage key={mode} r={shown} chosen={chosen} onPick={setChosen} onMove={(i, at) => change({ at }, i)} />}
       </main>
@@ -208,7 +218,7 @@ export default function SensorWorkspace({ onClose }: { onClose: () => void }) {
           {mode === "thermal" && <SensorPicture width={n(d.width)} height={n(d.height)} pixels={n(d.pixels_on_target)} contrast={n(d.contrast_k)} noise={n(d.netd_mk) / 1000} label={t("sn.picture")} />}
           {rows.length > 0 && <table className="vx-fz-table"><thead><tr><th>{t("sn.l.sensor")}</th><th>{t("sn.c.count")}</th><th>{t("sn.c.rms")}</th></tr></thead><tbody>{rows.map((r) => <tr key={r.name}><td><bdi>{r.name}</bdi></td><td>{r.count}</td><td><bdi>{r.rms_m === null ? "–" : show(r.rms_m, "m")}</bdi></td></tr>)}</tbody></table>}
           {track && <LineChart title={`${t("sn.c.sd")} (mm)`} xLabel="s" series={[{ name: t("sn.c.sd"), x: list(track, "t"), y: list(track, "sd_m").map((v) => v * 1000) }]} testId="sn-chart-sd" />}
-          {charts.slice(flat ? 2 : 0).map((c) => <LineChart key={c.id} title={c.unit ? `${t(c.title)} (${c.unit})` : t(c.title)} xLabel={c.x} series={c.series} marks={c.marks} testId={`sn-chart-${c.id}`} />)}
+          {charts.slice(flat ? (mode === "filter" ? 1 : 2) : 0).map((c) => <LineChart key={c.id} title={c.unit ? `${t(c.title)} (${c.unit})` : t(c.title)} xLabel={c.x} series={c.series} marks={c.marks} testId={`sn-chart-${c.id}`} />)}
           {d.simulated === true && <p role="note">{t("sn.simulated")}</p>}
         </>}
       </aside>

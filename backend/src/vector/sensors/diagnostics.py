@@ -172,18 +172,32 @@ def envelope(acc: Arr, rate_hz: float, lo: float, hi: float) -> tuple[Arr, Arr]:
 
 def diagnose(
     acc: Arr, rate_hz: float, tones: dict[str, float], lo: float, hi: float
-) -> dict[str, float]:
+) -> dict[str, float | None]:
     """Height of each damage tone and its first two harmonics over the median of the envelope
-    spectrum nearby."""
+    spectrum nearby (geometric mean). Lines of the shaft are left out: looseness and a bent shaft
+    knock once per turn. The tone itself must stand out, not only its harmonics, and lines below a
+    ten-thousandth of the signal count as nothing. None: the band is too narrow to show the tone."""
     f, a = envelope(acc, rate_hz, lo, hi)
-    out = {}
+    least = 1e-4 * float(np.std(acc))
+    shaft = tones["shaft"]
+    # distance of every line from the nearest multiple of the shaft's turning
+    turn = np.abs(f - np.round(f / shaft) * shaft)
+    own = turn <= 3 * f[1] + 0.001 * f
+    out: dict[str, float | None] = {}
     for name in ("cage", "outer_race", "inner_race", "ball"):
+        if tones[name] > 0.9 * (hi - lo):
+            out[name] = None
+            continue
         found = []
         for h in (1, 2, 3):
             c = tones[name] * h
-            near = np.abs(f - c) <= max(0.02 * c, 2 * f[1])
+            if c > 0.9 * (hi - lo):
+                break
+            near = (np.abs(f - c) <= max(0.02 * c, 2 * f[1])) & ~own
             around = np.abs(f - c) <= max(0.25 * c, 20 * f[1])
-            if near.any():
-                found.append(float(a[near].max() / np.median(a[around])))
-        out[name] = float(np.exp(np.mean(np.log(found)))) if found else 0.0
+            # nothing left beside the shaft's own line: no evidence
+            top = float(a[near].max()) if near.any() else 0.0
+            found.append(max(1.0, top / max(float(np.median(a[around])), least)))
+        mean = float(np.exp(np.mean(np.log(found))))
+        out[name] = mean if found[0] >= 4 else min(mean, found[0])
     return out

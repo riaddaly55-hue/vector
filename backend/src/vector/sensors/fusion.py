@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections import deque
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -49,53 +51,89 @@ def combine(values: list[float], sds: list[float], limit: float = 3.0) -> dict[s
 
 
 def track(
-    times: Arr,
-    truth: Arr,
+    way: Callable[[Arr], Arr],
+    seconds: float,
     sensors: list[dict[str, float]],
     accel_sd: float,
     tau_s: float,
     seed: int = 0,
     gate: float = 4.0,
 ) -> dict[str, Any]:
-    """Constant-velocity Kalman filter over simulated readings. The target accelerates by
-    ``accel_sd`` (RMS) and keeps that up for about ``tau_s``. Each sensor: ``sd`` (m),
-    ``every`` (time steps), ``wrong`` (share of false readings), ``near`` and ``far`` (m)."""
+    """Constant-velocity Kalman filter over simulated readings of ``way(t)``, each at its own time.
+    The target accelerates by ``accel_sd`` (RMS) and keeps that up for about ``tau_s``. Each sensor:
+    ``sd`` (m), ``rate`` (Hz), ``wrong`` (share of false readings), ``near`` and ``far`` (m).
+
+    The track starts, and starts again, where at least three of the last eight readings agree with
+    each other and outnumber those that fit the track: one false reading can neither start nor hold
+    it."""
+    rng = np.random.default_rng(seed)
+    due = [np.arange(int(seconds * s["rate"] + 1e-9) + 1) / s["rate"] for s in sensors]
+    times = np.concatenate(due)
     if len(times) < 2:
         raise ValueError("no time step: choose a longer time or a faster sensor")
-    rng = np.random.default_rng(seed)
-    dt = float(times[1] - times[0])
-    f = np.array([[1, dt], [0, 1]])
-    q = 2 * accel_sd**2 * tau_s * np.array([[dt**3 / 3, dt**2 / 2], [dt**2 / 2, dt]])
-    x, p = np.array([truth[0], 0.0]), np.diag([1.0, 1.0])
-    est, sd = np.zeros(len(times)), np.zeros(len(times))
+    who = np.concatenate([np.full(len(d), k) for k, d in enumerate(due)])
+    order = np.argsort(times, kind="stable")
+    times, who = times[order], who[order]
+    truth = way(times)
+    qc = 2 * accel_sd**2 * tau_s
+    fast = 3 * accel_sd * tau_s  # speeds up to three standard deviations
     reads: list[list[tuple[float, float]]] = [[] for _ in sensors]
-    refused, nis = 0, []
-    for i, t in enumerate(times):
+    est, sd = np.full(len(times), np.nan), np.full(len(times), np.nan)
+    last: deque[tuple[float, float, float, bool]] = deque(maxlen=8)  # time, value, sd, used
+    x = v = pxx = pxv = pvv = 0.0
+    on, starts, refused, seen = False, 0, 0, 0
+    nis: list[float] = []
+    before = 0.0
+    draw, false, far = rng.normal(size=len(times)), rng.random(len(times)), rng.random(len(times))
+    for i, (t, k) in enumerate(zip(times.tolist(), who.tolist(), strict=True)):
         if i % 256 == 0:
             check()
-        x, p = f @ x, f @ p @ f.T + q
-        for k, s in enumerate(sensors):
-            if i % int(s["every"]) or not s["near"] <= truth[i] <= s["far"]:
-                continue
-            z = truth[i] + rng.normal(0, s["sd"])
-            if rng.random() < s["wrong"]:
-                z = rng.uniform(s["near"], s["far"])
-            reads[k].append((float(t), float(z)))
-            v = p[0, 0] + s["sd"] ** 2
-            d = z - x[0]
-            if d * d > gate**2 * v:
-                refused += 1
-                continue
-            nis.append(d * d / v)
-            g = p[:, 0] / v
-            x = x + g * d
-            a = np.eye(2) - np.outer(g, [1, 0])
-            p = a @ p @ a.T + np.outer(g, g) * s["sd"] ** 2
-        est[i], sd[i] = x[0], math.sqrt(p[0, 0])
+        s, dt, before = sensors[k], t - before, t
+        if on:
+            x += dt * v
+            pxx += 2 * dt * pxv + dt * dt * pvv + qc * dt**3 / 3
+            pxv += dt * pvv + qc * dt * dt / 2
+            pvv += qc * dt
+        if s["near"] <= truth[i] <= s["far"]:
+            seen += 1
+            z = float(truth[i] + s["sd"] * draw[i])
+            if false[i] < s["wrong"]:
+                z = float(s["near"] + (s["far"] - s["near"]) * far[i])
+            reads[k].append((t, z))
+            r = s["sd"] ** 2
+            c, d = pxx + r, z - x
+            if on and d * d <= gate**2 * c:
+                nis.append(d * d / c)
+                gx, gv = pxx / c, pxv / c
+                x, v = x + gx * d, v + gv * d
+                pxx, pxv, pvv = (1 - gx) * pxx, (1 - gx) * pxv, pvv - gv * pxv
+                last.append((t, z, s["sd"], True))
+            else:
+                refused += on
+                last.append((t, z, s["sd"], False))
+                same = [
+                    q for q in last
+                    if not q[3] and abs(q[1] - z) <= gate * math.hypot(q[2], s["sd"])
+                    + fast * (t - q[0])
+                ]  # fmt: skip
+                if len(same) >= 3 and len(same) > sum(q[3] for q in last):
+                    w = [1 / (q[2] ** 2 + (fast / 3 * (t - q[0])) ** 2) for q in same]
+                    x = sum(a * q[1] for a, q in zip(w, same, strict=True)) / sum(w)
+                    v, pxx, pxv, pvv = 0.0, 1 / sum(w), 0.0, (accel_sd * tau_s) ** 2
+                    on, starts = True, starts + 1
+                    last.clear()
+        if on:
+            est[i], sd[i] = x, math.sqrt(max(pxx, 0.0))
     return {
+        "t": times,
+        "truth": truth,
         "estimate": est,
         "sd": sd,
         "readings": reads,
         "refused": refused,
+        "taken": seen,
+        "restarts": max(0, starts - 1),
+        "started": starts > 0,
+        "seen_share": seen / len(times),
         "nis": float(np.mean(nis)) if nis else None,
     }

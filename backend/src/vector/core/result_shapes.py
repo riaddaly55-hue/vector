@@ -249,6 +249,22 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         _TEXT,
         ("data.tones.outer_race", "bearing outer race frequency, Hz (kind bearing)"),
     ],
+    "sensor.choose": [
+        _TEXT,
+        ("data.fitting", "how many sensors fit"),
+        ("data.sensors[0].key", "best sensor, for part="),
+        ("data.sensors[0].error", "its error"),
+    ],
+    "sensor.budget": [
+        _TEXT,
+        ("data.expanded", "error at 95 %, in the unit of the reading"),
+        ("data.combined_sd", "one standard deviation"),
+    ],
+    "sensor.filter": [
+        _TEXT,
+        ("data.signal_delay_ms", "delay of the wanted signal, ms"),
+        ("data.noise_left", "share of white noise left"),
+    ],
     "sensor.coverage": [
         _TEXT,
         ("data.share", "share of the free area covered, 0 to 1"),
@@ -624,6 +640,17 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     },
     "sensor.calibrate": {"kind": "camera", "views": 10},
     "sensor.diagnostics": {"kind": "bearing", "rpm": 1800, "fault": "outer_race"},
+    "sensor.choose": {"quantity": "distance", "value": 5, "error": 0.03},
+    "sensor.budget": {
+        "reading": 25,
+        "unit": "°C",
+        "parts": [
+            {"name": "accuracy", "size": 0.1},
+            {"name": "noise", "size": 0.05, "shape": "sd", "averages": True},
+        ],
+        "samples": 10,
+    },
+    "sensor.filter": {"kind": "lowpass", "rate_hz": 1000, "cut_hz": 20, "signal_hz": 5},
     "sensor.coverage": {"area_m": [8, 6], "part": "ov5647", "count": 3},
     "headset.optics": {
         "kind": "birdbath",

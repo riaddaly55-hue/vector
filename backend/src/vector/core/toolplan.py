@@ -111,6 +111,9 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "sensor.calibrate",
     "sensor.diagnostics",
     "sensor.coverage",
+    "sensor.choose",
+    "sensor.budget",
+    "sensor.filter",
     # headsets (R0: pure models; optics traces rays in the forge worker)
     "headset.optics",
     "headset.display",

@@ -1429,8 +1429,18 @@ _CAMERAS: list[tuple[str, re.Pattern[str]]] = [
     ("imx708", re.compile(r"\bimx708\b|\braspberry\s+pi\s+camera\s+(?:module\s+)?(?:v)?3\b", re.I)),
     ("ov5647", re.compile(r"\bov5647\b|\braspberry\s+pi\s+camera\s+(?:module\s+)?(?:v)?1\b", re.I)),
 ]
+_RANGERS = [
+    ("hcsr04", "ultrasonic", r"\bhc-?sr0?4\b"), ("vl53l0x", "tof", r"\bvl53l0x\b"),
+    ("vl53l1x", "tof", r"\bvl53l1x\b"), ("vl53l5cx", "tof", r"\bvl53l5cx\b"),
+    ("tfminiplus", "tof", r"\btf-?mini(?:[ -]?plus)?\b"), ("vlp16", "lidar", r"\bvlp-?16\b"),
+    ("iwr6843", "radar", r"\biwr6843\b"),
+]  # fmt: skip
+_LENGTH = {"mm": 0.001, "cm": 0.01, "m": 1.0, "مم": 0.001, "ملم": 0.001, "سم": 0.01, "م": 1.0,
+           "متر": 1.0, "أمتار": 1.0}  # fmt: skip
 _SENSOR_WORDS = frozenset(
-    """a an the of for to at in and on by is are what whats show me please calculate compute find
+    """which can with measure measures measuring accuracy accurate error precision within up
+    far reach range maximum max أي مستشعر يقيس قياس لقياس يمكنه مسافة حتى بدقة دقة خطأ بخطأ مدى أقصى
+    a an the of for to at in and on by is are what whats show me please calculate compute find
     how many much does do give field view camera module sensor away distance m meter meters metre
     metres
     dew point humidity relative temperature air rh percent c celsius deg degrees
@@ -1479,6 +1489,25 @@ def _sensor(text: str) -> EngineIntent | None:
         args = {"quantity": "rtd", "ohm" if o else "temperature_c": float((o or c)[1])}  # type: ignore[index]
         t = t.replace((o or c)[0], " ", 1)  # type: ignore[index]
         tool, en, ar = "sensor.environment", "Pt100 thermometer", "مقياس حرارة Pt100"
+    elif re.search(r"\b(?:range|reach|far)\b|مدى", t, re.I) and (
+        one := [(k, m, p) for k, m, p in _RANGERS if re.search(p, t, re.I)]
+    ):
+        if len(one) > 1:
+            return None
+        t = re.sub(one[0][2], " ", t, flags=re.I)
+        args = {"method": one[0][1], "part": one[0][0]}
+        tool, en, ar = "sensor.range", "Distance sensor model", "نموذج مستشعر مسافة"
+    elif re.search(r"\b(?:which|what)\s+sensors?\b|أي\s+مستشعر", t, re.I):
+        # "which sensor can measure 5 m with 1 cm accuracy"
+        two = re.findall(_NUM + r"\s*(mm|cm|m|مم|ملم|سم|متر|أمتار|م)(?!\w)", t, re.I)
+        if not 1 <= len(two) <= 2:
+            return None
+        far, *fine = sorted((float(v) * _LENGTH[u.lower()] for v, u in two), reverse=True)
+        if far <= 0 or (fine and fine[0] <= 0):
+            return None
+        args = {"quantity": "distance", "value": far, **({"error": fine[0]} if fine else {})}
+        t = re.sub(_NUM + r"\s*(?:mm|cm|m|مم|ملم|سم|متر|أمتار|م)(?!\w)", " ", t, flags=re.I)
+        tool, en, ar = "sensor.choose", "Choice of a sensor", "اختيار مستشعر"
     else:
         n = re.search(r"\b(\d)\s+(?:cameras|sensors)\b|(\d)\s+(?:كاميرات|مستشعرات)", t, re.I)
         a = re.search(
@@ -1599,7 +1628,7 @@ _LIGHT_WORDS = frozenset(
     classroom workshop corridor storage k kelvin colour color temperature warm neutral
     ما هو هي أي كم احسب أوجد من في على مع عند و غرفة الغرفة إضاءة الإضاءة شدة لوكس لومن مصباح
     مصابيح لكل كل متر م مقاومة المقاومة توالي التوالي ليد لد ثنائي فولت ف مللي أمبير بيضاء
-    أبيض أحتاج لإعطاء مكتب صف فصل ورشة ممر مخزن كلفن""".split()  # noqa: SIM905
+    أبيض أحتاج لإعطاء لـ ل مكتب صف فصل ورشة ممر مخزن كلفن""".split()  # noqa: SIM905
 )
 _ROOMS = [
     ("office", r"\boffice\b|مكتب"), ("classroom", r"\bclassroom\b|فصل|صف"),
@@ -1615,6 +1644,7 @@ def _light(text: str) -> EngineIntent | None:
     if line is None:
         return None
     t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-."))
+    t = re.sub(r"(?<=\d)[,،](?=\d{3}(?!\d))", "", t)  # 3,000
     if _SEQUENCE_WORD.search(t) or _FEA_EXPLAIN.search(t):
         return None
     lm = re.search(_NUM + r"\s*(?:lm|lumens?|لومن)(?!\w)", t, re.I)
@@ -1627,7 +1657,7 @@ def _light(text: str) -> EngineIntent | None:
         n = int(lamps[1])
         a, b = float(size[1]), float(size[2])
         pairs = [(n // k, k) for k in range(1, 21) if n % k == 0 and n // k <= 20]
-        if not pairs or not a or not b:
+        if not pairs or min(a, b) < 0.1 or max(a, b) > 1000:
             return None
         # the grid whose squares are nearest to square
         nx, ny = min(pairs, key=lambda q: abs(log((a / q[0]) / (b / q[1]))))
@@ -1677,7 +1707,10 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
 def read_intent(text: str) -> EngineIntent | None:
     """The engine operation this message asks for, or None (then the Core answers normally)."""
     for rec in RECOGNISERS:
-        intent = rec(text)
+        try:
+            intent = rec(text)
+        except (ArithmeticError, ValueError):  # odd numbers in a sentence: the Core answers
+            continue
         if intent is not None:
             return intent
     return None

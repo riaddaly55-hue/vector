@@ -113,5 +113,5 @@ def chain(
         raise ValueError(f"the junction would reach {tj:.0f} °C: more cooling or less current")
     return {
         "point": p, "heat_w": count * p.heat_w, "junction_c": tj, "solder_c": tc, "board_c": tb,
-        "sink_c": ts, "ambient_c": ambient_c, "sink": s, "sink_k_per_w": rise / (count * p.heat_w),
+        "sink_c": ts, "ambient_c": ambient_c, "sink": s, "sink_k_per_w": rise / heat,
     }  # fmt: skip

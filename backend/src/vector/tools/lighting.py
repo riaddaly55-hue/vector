@@ -187,6 +187,8 @@ class CoolArgs(Args):
 
     @model_validator(mode="after")
     def _room(self) -> CoolArgs:
+        if self.fins == 1 and self.fin_mm > 0:
+            raise ValueError("one fin is not modelled: give 0 or at least 2 fins")
         if self.fins > 1 and self.fins * self.fin_thick_mm >= self.width_mm - 0.5 * self.fins:
             raise ValueError("the fins leave less than 0.5 mm between them")
         return self
@@ -384,7 +386,7 @@ def _plate(a: PlateArgs) -> tuple[dict[str, Any], str]:
 
 
 class PipeArgs(Args):
-    """A flat light pipe with one bend, in the plane of the bend."""
+    """A flat light pipe with one bend, as thick as it is wide."""
 
     width_mm: Num = _f(0.2, 100, 3.0)
     before_mm: Num = _f(0.1, 1000, 20.0)
@@ -439,7 +441,7 @@ class RoomArgs(Args):
     lamps_x: int = Field(3, ge=1, le=20)
     lamps_y: int = Field(2, ge=1, le=20)
     lamp_lumen: Num = _f(1, 2e5, 3000.0)
-    lamp_watt: Num = _f(0.01, 5000, 25.0)
+    lamp_watt: Num | None = _f(0.01, 5000, None, "power of one lamp, for W/m²")
     beam_deg: Num = _f(10, 160, 110.0, "full angle to half of the brightest candela")
     hang_m: Num = _f(0, 15, 0.0, "how far the lamps hang below the ceiling")
     ceiling: Num = _f(0, 0.9, 0.7)
@@ -478,20 +480,29 @@ def _room(a: RoomArgs) -> tuple[dict[str, Any], str]:
     data = {
         **r, "lamps": lamps, "size_m": [a.length_m, a.width_m, a.height_m], "plane_m": a.plane_m,
         "needed_lux": need, "needed_evenness": even, "enough": ok,
-        "watt_per_m2": n * a.lamp_watt / area,
-        "watt_per_m2_100lx": n * a.lamp_watt / area / r["mean"] * 100,
         "lamps_for_need": math.ceil(n * need / r["mean"]),
-        "ies": Q.ies(f"{a.lamp_lumen:g} lm lamp", a.lamp_lumen, a.lamp_watt,
+        "ies": Q.ies(f"{a.lamp_lumen:g} lm lamp", a.lamp_lumen, a.lamp_watt or 0.0,
                      Q.order(a.beam_deg / 2), 0.2),
     }  # fmt: skip
     text = (
         f"{n} lamps of {a.lamp_lumen:g} lm: {r['mean']:.0f} lx on average at {a.plane_m:g} m, "
-        f"evenness {r['evenness']:.2f}, {data['watt_per_m2']:.1f} W/m². "
+        f"evenness {r['evenness']:.2f}. "
         f"EN 12464-1 asks {need} lx and {even:g} for this use ({a.use.replace('_', ' ')}): "
         f"{'met' if ok else 'not met'}."
     )
     if r["mean"] < need:
         text += f" About {data['lamps_for_need']} such lamps would be needed."
+    if a.lamp_watt is not None:
+        data["watt_per_m2"] = n * a.lamp_watt / area
+        data["watt_per_m2_100lx"] = data["watt_per_m2"] / r["mean"] * 100
+        text += f" {data['watt_per_m2']:.1f} W/m²."
+    if r["cell_m"]:
+        text += f" The spots are narrow: values are averages over {r['cell_m']:.2g} m squares."
+    text += (
+        f" Taken: {a.lamps_x} × {a.lamps_y} lamps, room {a.height_m:g} m high, beam "
+        f"{a.beam_deg:g}°, ceiling/walls/floor reflect {a.ceiling:.0%}/{a.walls:.0%}/{a.floor:.0%},"
+        f" {a.maintenance:.0%} of the light left when old."
+    )
     return data, text
 
 
@@ -542,7 +553,7 @@ def _lamp(a: LampArgs) -> tuple[dict[str, Any], str]:
         "lux": peak / a.distance_m**2,
         "spot_m": 2 * a.distance_m * math.tan(math.radians(min(a.beam_deg, 170) / 2)),
         "beam_deg": a.beam_deg, "distance_m": a.distance_m, "cct": x.cct,
-        "colour": L.srgb_hex(x.cct) if x.cct else None,
+        "colour": L.colour_of(x),
         "kwh_per_year": watt * a.hours_per_day * 365 / 1000,
         "flow_w": {"driver": watt - led_w, "led_heat": a.count * p.heat_w,
                    "optics": made / L.ler(x) * (1 - a.optics_share), "light": light_w},
@@ -607,7 +618,7 @@ def lighting_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.1.0",
+                version="0.1.0" if key in ("driver", "diffuser", "plate") else "0.2.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/lighting.md.",
             ),

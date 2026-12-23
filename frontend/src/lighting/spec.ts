@@ -7,7 +7,7 @@ import { list, pick, type Data } from "../sensors/spec";
 export const MODES = ["lamp", "led", "driver", "cooling", "diffuser", "plate", "pipe", "room"] as const;
 export type Mode = (typeof MODES)[number];
 /** Keys of the LED library (backend ``vector.lighting.leds``). */
-export const LEDS = ["xpg3", "xpe2", "xhp50", "oslon80", "nichia219", "lm301b", "lm561c", "nichia757", "generic2835", "generic5730", "cxb1512", "vero10", "cob3838", "white5mm", "white0603", "red_xpe", "amber_xpe"];
+export const LEDS = ["xpg3", "xpe2", "xhp50", "oslon80", "nichia219", "lm301b", "lm561c", "nichia757", "generic2835", "generic5730", "cxb1512", "vero10", "cob3838", "white5mm", "white0603", "xpg3_27", "xpg3_65", "nichia219_27", "lm301b_27", "lm301b_65", "red_xpe", "amber_xpe"];
 const led = () => f("led", "xpg3", { options: LEDS });
 
 export const SPEC: Record<Mode, Field[]> = {

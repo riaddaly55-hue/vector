@@ -12,11 +12,14 @@ it is a model and not a measurement; simulated readings are labelled. Package `v
 | `sensor.camera` | field of view, distortion, pixels on a target, depth of field, exposure, noise, motion blur | Brown-Conrady lens; thin lens; EMVA 1288 linear noise model |
 | `sensor.thermal` | every thermal camera of the library against the same target; apparent temperature, NETD in other conditions, spot size, detection ranges, simulated picture | Planck band integral; F² scaling of NETD; Johnson criteria |
 | `sensor.range` | time of flight, lidar, ultrasonic, radar: noise, range, ambiguity, resolution | four-phase demodulation (Lange & Seitz 2001); lidar range equation; sonar equation with ISO 9613-1 absorption; FMCW radar equation |
-| `sensor.environment` | temperature, humidity, pressure, gas, particles | IEC 60751, type K tables, Steinhart-Hart; Magnus (Sonntag 1990); standard atmosphere; power law and Beer-Lambert; Poisson counting |
+| `sensor.environment` | temperature, humidity, pressure, gas, particles | IEC 60751, type K tables, beta formula for thermistors; Magnus (Sonntag 1990); standard atmosphere; Beer-Lambert (infrared cells); Poisson counting |
 | `sensor.imu` | simulated movement, gyro alone, simple filter and Kalman filter, Allan deviation | multiplicative extended Kalman filter (Markley 2003) |
-| `sensor.fuse` | combine range readings, or follow a moving target | inverse-variance mean with a chi-square test; constant-velocity Kalman filter with outlier gate |
+| `sensor.fuse` | combine range readings, or follow a moving target | inverse-variance mean with a chi-square test; constant-velocity Kalman filter with outlier gate; every sensor at its own times; starts, and starts again, only where three readings agree |
 | `sensor.calibrate` | camera from a flat target, accelerometer from still readings, magnetometer hard and soft iron | Zhang 2000 with least squares on pixel errors; least squares on the length of gravity; ellipsoid fit |
 | `sensor.diagnostics` | current shunt, voltage divider, bearing damage, vibration | error budget; envelope spectrum; velocity RMS and ISO 20816-3 zones |
+| `sensor.choose` | which sensors of the library meet a need (range, error, rate, view), and what is not stated | comparison with the typical values; radar reach from the radar equation |
+| `sensor.budget` | 95 % error of any reading from offset, drift, noise and steps; what averaging can bring | root sum of squares (GUM), 95 % range by simulation of the real shapes |
+| `sensor.filter` | low, high, band pass, notch on measured or simulated readings: response, delay, noise left, fold-over | Butterworth and notch filters (SciPy) |
 | `sensor.coverage` | what a set of sensors sees around obstacles, or where to put them | fields of view and slab tests on a grid; greedy cover |
 
 Calibration and diagnostics take measured data (`views_px`, `readings`, `acceleration`); without it a
@@ -39,6 +42,9 @@ OpenCV and allantools in a separate environment (they are not dependencies):
 - bearing tones against the textbook formulas, damage found in simulated signals and not found in a
   healthy one.
 
+- fusion over 65 random seeds, five of which lost the target before; shaft knocks and pure tones are not called
+  damage; filters and budgets against closed forms.
+
 Comparing with references found two errors in the first version: the time-of-flight noise was half of
 the right value, and the accelerometer calibration accepted readings from too few orientations.
 
@@ -51,7 +57,9 @@ the right value, and the accelerometer calibration accepted readings from too fe
 - Thermal: the air is one transmission number; Johnson ranges are the half-chance ranges for a trained
   observer and a clear background.
 - Ranging: noise only. Multipath, crosstalk, glass, rain and laser eye safety are not modelled.
-- Gas: the power law of metal-oxide sensors drifts with humidity and age; readings are indicative.
+- Gas: infrared absorption only; metal-oxide sensors are listed but not modelled.
+- Bearing damage: lines of the shaft are left out, because looseness knocks at them. Damage whose rate falls on a
+  shaft line, or is faster than the listening band, cannot be judged and is said so.
 - IMU and fusion results come from simulated movement; vibration, temperature drift and scale errors in
   flight are not included.
 - ISO 20816-3 zones apply to the machine groups of the standard, measured on the bearing housing.

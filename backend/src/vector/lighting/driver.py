@@ -124,8 +124,10 @@ def waves(
     direct = c <= 0 and kind == "buck"  # the coil feeds the LED alone
     if not direct and c <= 0:
         raise ValueError("a boost driver needs an output capacitor")
+    if not direct and 3 * dt / (slope * c) > 200:
+        raise ValueError("the output capacitor is too small to smooth anything: give 0 or more")
     # small steps when the capacitor and the LED are faster than a period
-    sub = 1 if direct else min(200, max(1, math.ceil(3 * dt / (slope * c))))
+    sub = 1 if direct else max(1, math.ceil(3 * dt / (slope * c)))
 
     def rate(i: float, v: float, on: bool) -> tuple[float, float]:
         led = i if direct else max(0.0, amp + (v - vled) / slope)

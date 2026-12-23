@@ -6,10 +6,10 @@ lighting workspace and the studio had one fixed studio light.
 
 | File | Shows |
 |---|---|
-| `studio_before.jpg` → `studio_lamp.jpg` | The robot arm in the fixed studio light, then lit by the lamp calculated in the light lab (1646 lm, 4000 K, 60°, 3055 lx at the model). |
+| `studio_before.jpg` → `studio_lamp.jpg` | The robot arm in the fixed studio light, then lit by the lamp calculated in the light lab (1663 lm, 4000 K, 60°, 1540 cd: 2406 lx at 0.8 m in both). |
 | `studio_two.jpg`, `studio_panel.jpg` | A 6500 K and a 2400 K spot together; a square light panel. |
 | `studio_glow.jpg` | A bearing ring of the arm glowing with 100 lm at 3000 K and lighting the base. |
-| `lamp.jpg`, `led.jpg` | Whole lamp with its power flow; choice from 17 LEDs. |
+| `lamp.jpg`, `led.jpg` | Whole lamp with its power flow; choice of LEDs (taken with 17; there are 22 now). |
 | `driver.jpg`, `driver_boost.jpg`, `cooling.jpg` | Buck and boost driver simulated in time; heat sink with the best number of fins. |
 | `diffuser.jpg`, `plate.jpg`, `plate_even.jpg`, `pipe.jpg` | Light before and after a diffuser; edge-lit plate with graded (82 %) and even dots (35 %); rays in a bent pipe. |
 | `room.jpg` | Lux map of an office: 460 lx, so the 500 lx of EN 12464-1 are not met. |
@@ -29,6 +29,12 @@ Times in process while a test suite was loading the machine (4 cores, `NUMBA_DIS
 | room | 0.2 s | 0.4 s | 45 s |
 | cooling | 0.2 s | 0.1 s | 30 s |
 | led, lamp | < 0.1 s | | 15 s |
+
+## First independent review: 3/5, fixed
+
+It found LEDs giving more light than their power allows at small currents, a different beam in the studio than in the
+light lab (28 % more lux), a light pipe traced in two dimensions, and too much light from narrow spots in large rooms.
+Each fix has a test. The security audit passed with low risk; its input fixes are in.
 
 Found and fixed while making this evidence: coloured LEDs were refused for having no colour temperature; an Arabic
 question that begins with "which" was sent to the model instead of the calculation; a clear sheet had a wrong haze.

@@ -11,6 +11,10 @@ from typing import Any
 
 #: light per watt of radiation of a white LED spectrum, lm/W, by colour rendering (typical)
 LER = {70: 330.0, 80: 320.0, 90: 295.0}
+#: at most this share of the electrical power leaves as light (about the best white LEDs measured)
+MOST_LIGHT = 0.85
+#: share of the test current where non-radiative losses take half of the light
+LEAK = 0.02
 
 
 @dataclass(frozen=True)
@@ -34,6 +38,7 @@ class Led:
     ler: float = 0.0  # coloured parts: light per watt of radiation
     droop: float = 0.86  # light grows with this power of the current
     fade: float = 0.0022  # light lost per kelvin
+    nm: float = 0.0  # wavelength of coloured parts
     to_check: bool = True
 
 
@@ -54,8 +59,13 @@ LEDS = [
     Led("cob3838", "generic COB 38 mm, 36 V", "generic", C, 5000, 80, 4500, 1.05, 25, 36.0, 3.0, 1.4, 0.5, 115, 30.0, 30.0),
     Led("white5mm", "5 mm lamp, white", "generic", S, 6500, 70, 7, 0.02, 25, 3.2, 15.0, 0.03, 260.0, 100, 1.0, 1.0),
     Led("white0603", "0603, white", "generic", S, 6000, 70, 2.2, 0.02, 25, 3.1, 14.0, 0.025, 300.0, 100, 0.6, 0.4),
-    Led("red_xpe", "XP-E2 class, red 620 nm", "Cree", K, 0, 0, 50, 0.35, 85, 2.1, 0.7, 1.0, 5.0, 150, 1.4, 1.4, 265, 0.9, 0.006),
-    Led("amber_xpe", "XP-E2 class, amber 590 nm", "Cree", K, 0, 0, 36, 0.35, 85, 2.15, 0.7, 0.5, 6.0, 150, 1.4, 1.4, 490, 0.85, 0.009),
+    Led("xpg3_27", "XP-G3 class, warm", "Cree", W, 2700, 80, 134, 0.35, 85, 2.73, 0.25, 2.0, 3.0, 150, 2.3, 2.3),
+    Led("xpg3_65", "XP-G3 class, cool", "Cree", W, 6500, 70, 172, 0.35, 85, 2.73, 0.25, 2.0, 3.0, 150, 2.3, 2.3),
+    Led("nichia219_27", "219C class, warm, high colour rendering", "Nichia", W, 2700, 90, 88, 0.35, 85, 2.9, 0.35, 1.8, 1.6, 150, 1.9, 1.9),
+    Led("lm301b_27", "LM301B class 3030, warm", "Samsung", M, 2700, 80, 34, 0.065, 25, 2.75, 2.2, 0.2, 7.0, 125, 2.6, 2.6),
+    Led("lm301b_65", "LM301B class 3030, cool", "Samsung", M, 6500, 80, 38, 0.065, 25, 2.75, 2.2, 0.2, 7.0, 125, 2.6, 2.6),
+    Led("red_xpe", "XP-E2 class, red 620 nm", "Cree", K, 0, 0, 50, 0.35, 85, 2.1, 0.7, 1.0, 5.0, 150, 1.4, 1.4, 265, 0.9, 0.006, 620),
+    Led("amber_xpe", "XP-E2 class, amber 590 nm", "Cree", K, 0, 0, 36, 0.35, 85, 2.15, 0.7, 0.5, 6.0, 150, 1.4, 1.4, 490, 0.85, 0.009, 590),
 ]  # fmt: skip
 BY_KEY = {x.key: x for x in LEDS}
 
@@ -76,15 +86,19 @@ def ler(x: Led) -> float:
 
 def at(x: Led, amp: float, junction_c: float) -> Point:
     """One LED at a current and junction temperature. The voltage follows a diode (ideality 2) with
-    a series resistance and falls 2 mV/K per 3 V of forward voltage."""
+    a series resistance and falls 2 mV/K per 3 V of forward voltage. Light per watt has its best value
+    at a small current: above it falls by droop, below it by losses in the crystal (``LEAK``)."""
     cells = max(1, round(x.vf / 3))
     vt = 2 * 0.0257 * cells  # ideality 2
     series = max(0.0, x.ohm - vt / x.test_a)  # ``ohm`` is the slope at the test current
     volt = x.vf + vt * math.log(amp / x.test_a) + series * (amp - x.test_a)
     volt -= 0.002 * cells * (junction_c - x.test_c)
-    lumen = x.lm * (amp / x.test_a) ** x.droop * max(0.05, 1 - x.fade * (junction_c - x.test_c))
+    part = amp / x.test_a
+    lumen = x.lm * part**x.droop * (1 + LEAK) / (1 + LEAK / part)
+    lumen *= max(0.05, 1 - x.fade * (junction_c - x.test_c))
     watt = amp * volt
-    return Point(amp, volt, lumen, watt, max(0.0, watt - lumen / ler(x)), lumen / watt)
+    lumen = min(lumen, MOST_LIGHT * ler(x) * watt)
+    return Point(amp, volt, lumen, watt, watt - lumen / ler(x), lumen / watt)
 
 
 def settle(x: Led, amp: float, case_c: float) -> tuple[Point, float]:
@@ -134,25 +148,23 @@ def choose(
 # ---- colour of light
 
 
-def planck_rgb(cct: float) -> tuple[float, float, float]:
-    """Linear sRGB of a black body, largest value 1: Planck's law over the colour matching
-    functions of CIE 1931 in the fit of Wyman, Sloan and Shirley (2013)."""
+def _cmf(nm: float) -> tuple[float, float, float]:
+    """Colour matching functions of CIE 1931 in the fit of Wyman, Sloan and Shirley (2013)."""
 
-    def g(x: float, mu: float, a: float, b: float) -> float:
-        t = (x - mu) * (a if x < mu else b)
+    def g(mu: float, a: float, b: float) -> float:
+        t = (nm - mu) * (a if nm < mu else b)
         return math.exp(-0.5 * t * t)
 
-    xyz = [0.0, 0.0, 0.0]
-    for nm in range(380, 781, 5):
-        e = 1 / (nm**5 * (math.exp(1.4387769e7 / (nm * cct)) - 1))
-        xyz[0] += e * (
-            0.362 * g(nm, 442.0, 0.0624, 0.0374)
-            + 1.056 * g(nm, 599.8, 0.0264, 0.0323)
-            - 0.065 * g(nm, 501.1, 0.0490, 0.0382)
-        )
-        xyz[1] += e * (0.821 * g(nm, 568.8, 0.0213, 0.0247) + 0.286 * g(nm, 530.9, 0.0613, 0.0322))
-        xyz[2] += e * (1.217 * g(nm, 437.0, 0.0845, 0.0278) + 0.681 * g(nm, 459.0, 0.0385, 0.0725))
-    x, y, z = xyz
+    return (
+        0.362 * g(442.0, 0.0624, 0.0374) + 1.056 * g(599.8, 0.0264, 0.0323)
+        - 0.065 * g(501.1, 0.0490, 0.0382),
+        0.821 * g(568.8, 0.0213, 0.0247) + 0.286 * g(530.9, 0.0613, 0.0322),
+        1.217 * g(437.0, 0.0845, 0.0278) + 0.681 * g(459.0, 0.0385, 0.0725),
+    )  # fmt: skip
+
+
+def _rgb(x: float, y: float, z: float) -> tuple[float, float, float]:
+    """Linear sRGB, largest value 1; what the screen cannot show is cut."""
     rgb = [
         3.2406 * x - 1.5372 * y - 0.4986 * z,
         -0.9689 * x + 1.8758 * y + 0.0415 * z,
@@ -163,9 +175,27 @@ def planck_rgb(cct: float) -> tuple[float, float, float]:
     return r, gr, b
 
 
-def srgb_hex(cct: float) -> str:
+def planck_rgb(cct: float) -> tuple[float, float, float]:
+    """Linear sRGB of a black body, largest value 1."""
+    xyz = [0.0, 0.0, 0.0]
+    for nm in range(380, 781, 5):
+        e = 1 / (nm**5 * (math.exp(1.4387769e7 / (nm * cct)) - 1))
+        for i, c in enumerate(_cmf(nm)):
+            xyz[i] += e * c
+    return _rgb(*xyz)
+
+
+def _hex(rgb: tuple[float, float, float]) -> str:
     def enc(c: float) -> int:
         v = 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
         return round(255 * v)
 
-    return "#" + "".join(f"{enc(c):02x}" for c in planck_rgb(cct))
+    return "#" + "".join(f"{enc(c):02x}" for c in rgb)
+
+
+def srgb_hex(cct: float) -> str:
+    return _hex(planck_rgb(cct))
+
+
+def colour_of(x: Led) -> str:
+    return srgb_hex(x.cct) if x.cct else _hex(_rgb(*_cmf(x.nm)))

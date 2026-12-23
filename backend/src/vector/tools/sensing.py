@@ -314,8 +314,7 @@ def _thermal(a: ThermalArgs) -> tuple[dict[str, Any], str]:
         t_k=around,
         band=a.band_um,
         frames=a.frames,
-        transmission=a.air,
-    )
+    )  # what the air takes is in ``apparent``
     px = th.pixels_on(a.target_m, a.distance_m, ifov)
     shown = th.apparent(a.target_c + 273.15, a.emissivity, around, a.band_um, a.air, around)
     fill = min(1.0, px) ** 2
@@ -350,7 +349,6 @@ def _thermal(a: ThermalArgs) -> tuple[dict[str, Any], str]:
                     t_k=float(x),
                     band=a.band_um,
                     frames=a.frames,
-                    transmission=a.air,
                 )
                 for x in t
             ],
@@ -364,6 +362,9 @@ def _thermal(a: ThermalArgs) -> tuple[dict[str, Any], str]:
     )
     if px < 3:
         text += " Fewer than 3 pixels: the temperature reading is not reliable."
+    if ratio < 3:
+        text += " It does not stand out from its surroundings: no camera sees it by its heat."
+        return data, text
     able = [r for r in others if r["recognition_m"] >= a.distance_m]
     text += (
         f" In the library {len(able)} of {len(others)} thermal cameras can recognise it there: "
@@ -380,6 +381,7 @@ def _thermal(a: ThermalArgs) -> tuple[dict[str, Any], str]:
 
 class RangeArgs(Args):
     method: Literal["tof", "lidar", "ultrasonic", "radar"]
+    part: Key | None = Field(None, description="sensor of the library, for its stated reach")
     distance_m: Num = _f(0.02, 1e5, 3.0)
     reflectance: Num = _f(0.005, 1, 0.5, "of the target, tof and lidar")
     # tof
@@ -431,6 +433,32 @@ class RangeArgs(Args):
 
 
 def _range(a: RangeArgs) -> tuple[dict[str, Any], str]:
+    """The model, held against what the library states for the chosen part."""
+    spec = _part(a.part, a.method)
+    known = {
+        "freq_khz": "freq_khz", "freq_ghz": "freq_ghz", "bandwidth_mhz": "bandwidth_mhz",
+        "power_dbm": "power_dbm", "noise_figure_db": "noise_figure_db",
+        "wavelength_nm": "wavelength_nm", "h_step_deg": "h_step_deg", "v_step_deg": "v_step_deg",
+    }  # fmt: skip
+    use = {k: spec[v] for k, v in known.items() if v in spec and k not in a.model_fields_set}
+    if "tx" in spec and "antennas" not in a.model_fields_set:
+        use["antennas"] = int(spec["tx"] * spec["rx"])
+    data, text = _reach(a.model_copy(update=use))
+    if a.part:
+        data |= {"part": a.part, "stated": spec, "taken_from_part": sorted(use)}
+        top = spec.get("max_m")
+        if top:
+            data["stated_max_m"] = top
+            data["max_range_m"] = min(top, data.get("max_range_m", top))
+            text += (
+                f" The data sheet of this part states {spec.get('min_m', 0):g} to {top:g} m"
+                + (f" ± {_si(spec['accuracy_m'], 'm')}" if "accuracy_m" in spec else "")
+                + (", so this distance is out of its reach." if a.distance_m > top else ".")
+            )
+    return data, text
+
+
+def _reach(a: RangeArgs) -> tuple[dict[str, Any], str]:
     import numpy as np
 
     from vector.sensors import ranging as r
@@ -462,6 +490,8 @@ def _range(a: RangeArgs) -> tuple[dict[str, Any], str]:
             f"Range error {_si(here['sd_m'], 'm')} (1σ) at {a.distance_m:g} m; unambiguous to "
             f"{reach:.3g} m."
         )
+        if here["sd_m"] > reach / 4:
+            text = f"No usable signal at {a.distance_m:g} m; unambiguous to {reach:.3g} m."
         if a.distance_m > reach:
             text += f" Beyond that: the target at {a.distance_m:g} m would read {shown:.3g} m."
         return data, text
@@ -497,6 +527,11 @@ def _range(a: RangeArgs) -> tuple[dict[str, Any], str]:
             f"{_si(gap['across_m'], 'm')} × {_si(gap['down_m'], 'm')} apart. Eye safety "
             "is not checked."
         )
+        if out["snr"] < 1:
+            text = (
+                f"No usable signal from {a.distance_m:g} m. A single pulse reaches {far:.3g} m on "
+                f"a {a.reflectance:.0%} target. Eye safety is not checked."
+            )
         return data, text
     if a.method == "ultrasonic":
 
@@ -518,7 +553,8 @@ def _range(a: RangeArgs) -> tuple[dict[str, Any], str]:
         text = (
             f"Echo {here['echo_db']:.0f} dB at {a.distance_m:g} m, "
             f"{here['margin_db']:+.0f} dB to the "
-            f"threshold; reaches {far:.3g} m. Air takes {here['absorption_db_m']:.2f} "
+            f"threshold; reaches {far:.3g} m{' or more' if far > 99 else ''}. Air takes "
+            f"{here['absorption_db_m']:.2f} "
             "dB/m, the beam is "
             f"{here['beam_deg']:.0f}° wide (−6 dB, both ways). Every kelvin of wrong air "
             "temperature "
@@ -583,7 +619,7 @@ class EnvironmentArgs(Args):
     )
     mv: Num | None = _f(-10, 60, None, "thermocouple voltage")
     cold_junction_c: Num = _f(0, 100, 25.0)
-    r0: Num = _f(1, 1e6, 100.0, "rtd at 0 °C or thermistor at 25 °C, ohm")
+    r0: Num | None = _f(1, 1e6, None, "rtd at 0 °C (none: 100), thermistor at 25 °C, ohm")
     grade: Literal["AA", "A", "B", "C"] = "B"
     lead_ohm: Num = _f(0, 1000, 0.0, "resistance of the wires (two-wire rtd)")
     beta: Num = _f(1000, 6000, 3950.0)
@@ -608,23 +644,33 @@ class EnvironmentArgs(Args):
     flow_l_min: Num = _f(0.01, 100, 0.1)
     seconds: Num = _f(0.1, 86400, 10.0)
 
+    @model_validator(mode="after")
+    def _known(self) -> EnvironmentArgs:
+        if self.quantity == "thermistor" and self.r0 is None:
+            raise ValueError("give r0, the thermistor's resistance at 25 °C (often 10000)")
+        return self
+
 
 def _environment(a: EnvironmentArgs) -> tuple[dict[str, Any], str]:
     import numpy as np
 
     from vector.sensors import environment as e
 
-    t = a.temperature_c
+    t, r0 = a.temperature_c, a.r0 or 100.0
     if a.quantity == "rtd":
         if not -200 <= t <= 850:
             raise ValueError("platinum resistors are defined from −200 to 850 °C")
         if a.ohm is not None:
-            if not e.rtd_ohm(-200, a.r0) <= a.ohm - a.lead_ohm <= e.rtd_ohm(850, a.r0):
+            if not e.rtd_ohm(-200, r0) <= a.ohm - a.lead_ohm <= e.rtd_ohm(850, r0):
                 raise ValueError("this resistance is outside −200 to 850 °C")
-            t = e.rtd_celsius(a.ohm - a.lead_ohm, a.r0)
-        ohm = e.rtd_ohm(t, a.r0)
-        tol = e.rtd_tolerance(t, a.grade)
-        lead = e.rtd_celsius(ohm + a.lead_ohm, a.r0) - t if a.ohm is None else 0.0
+            t = e.rtd_celsius(a.ohm - a.lead_ohm, r0)
+        ohm = e.rtd_ohm(t, r0)
+        # IEC 60751, wire-wound; class C is stated without limits of its own here
+        least, most = {"AA": (-50, 250), "A": (-100, 450), "B": (-196, 600), "C": (-196, 600)}[
+            a.grade
+        ]
+        tol = e.rtd_tolerance(t, a.grade) if least <= t <= most else None
+        lead = e.rtd_celsius(ohm + a.lead_ohm, r0) - t if a.ohm is None else 0.0
         heat = (a.current_ma / 1000) ** 2 * ohm * 1000 / a.dissipation_mw_k
         x = np.linspace(-200, 850, 106)
         data = {
@@ -635,13 +681,19 @@ def _environment(a: EnvironmentArgs) -> tuple[dict[str, Any], str]:
             "self_heating_k": heat,
             "curve": {
                 "x": x,
-                "y": [e.rtd_ohm(float(v), a.r0) for v in x],
+                "y": [e.rtd_ohm(float(v), r0) for v in x],
                 "x_name": "celsius",
                 "y_name": "ohm",
             },
         }
         text = (
-            f"{t:.2f} °C is {ohm:.3f} Ω (IEC 60751); class {a.grade} allows ±{tol:.2f} K. "
+            f"{t:.2f} °C is {ohm:.3f} Ω (IEC 60751); "
+            + (
+                f"class {a.grade} allows ±{tol:.2f} K. "
+                if tol is not None
+                else f"class {a.grade} is only defined from {least} to {most} °C. "
+            )
+            + f""
             f"Self-heating {heat:.2g} K"
         )
         return data, text + (f", wires add {lead:.2g} K." if abs(lead) > 1e-6 else ".")
@@ -675,10 +727,10 @@ def _environment(a: EnvironmentArgs) -> tuple[dict[str, Any], str]:
         )
     if a.quantity == "thermistor":
         if a.ohm is not None:
-            t = 1 / (math.log(a.ohm / a.r0) / a.beta + 1 / 298.15) - 273.15
+            t = 1 / (math.log(a.ohm / r0) / a.beta + 1 / 298.15) - 273.15
         if not -80 <= t <= 300:
             raise ValueError("the beta formula is meant for −80 to 300 °C")
-        ohm = e.beta_ohm(t, a.r0, a.beta)
+        ohm = e.beta_ohm(t, r0, a.beta)
         slope = -100 * a.beta / (t + 273.15) ** 2
         heat = (a.current_ma / 1000) ** 2 * ohm * 1000 / a.dissipation_mw_k
         x = np.linspace(-40, 125, 100)
@@ -689,7 +741,7 @@ def _environment(a: EnvironmentArgs) -> tuple[dict[str, Any], str]:
             "self_heating_k": heat,
             "curve": {
                 "x": x,
-                "y": [e.beta_ohm(float(v), a.r0, a.beta) for v in x],
+                "y": [e.beta_ohm(float(v), r0, a.beta) for v in x],
                 "x_name": "celsius",
                 "y_name": "ohm",
             },
@@ -766,21 +818,23 @@ def _environment(a: EnvironmentArgs) -> tuple[dict[str, Any], str]:
         )
     mass_list = e.particle_mass(list(a.counts_cm3), list(a.edges_um), a.density)
     names, total = [], 0.0
-    small = {"pm1": 0.0, "pm2_5": 0.0, "pm10": 0.0}
+    small: dict[str, float] = {"pm1": 0.0, "pm2_5": 0.0, "pm10": 0.0}
     for m, lo, hi in zip(mass_list, a.edges_um[:-1], a.edges_um[1:], strict=True):
         names.append(f"{lo:g}–{hi:g}")
         total += m
         for key, cut in (("pm1", 1.0), ("pm2_5", 2.5), ("pm10", 10.0)):
-            small[key] += m if hi <= cut * (1 + 1e-9) else 0.0
+            # a bin across the limit gives its share on the logarithmic size scale
+            small[key] += m * min(1.0, max(0.0, math.log(cut / lo) / math.log(hi / lo)))
     err = [e.count_error(n, a.flow_l_min, a.seconds) for n in a.counts_cm3]
     lost = e.coincidence(sum(a.counts_cm3), a.flow_l_min, 20.0)
+    bins: Any = [
+        {"range_um": n, "ug_m3": m, "count_error": x}
+        for n, m, x in zip(names, mass_list, err, strict=True)
+    ]
     data = {
         **small,
         "total": total,
-        "bins": [
-            {"range_um": n, "ug_m3": m, "count_error": x}
-            for n, m, x in zip(names, mass_list, err, strict=True)
-        ],
+        "bins": bins,
         "coincidence": lost,
     }
     return data, (
@@ -800,7 +854,9 @@ class ImuArgs(Args):
     gyro_noise_dps: Num | None = _f(0, 1, None, "°/s/√Hz")
     acc_noise_ug: Num | None = _f(0, 1e5, None, "µg/√Hz")
     gyro_bias_dps: Num = _f(0, 10, 0.3, "constant offset at switch-on, standard deviation")
-    gyro_drift_dph: Num = _f(0, 5000, 10.0, "bias that wanders, °/h")
+    gyro_drift_dph: Num | None = _f(
+        0, 5000, None, "bias that wanders, °/h; none: the part's bias instability, else 10"
+    )
     magnetometer: bool = True
     magnetic_error_deg: Num = _f(0, 30, 1.0, "noise of the heading reading")
     seconds: Num = _f(5, 120, 60.0)
@@ -817,7 +873,12 @@ def _imu(a: ImuArgs) -> tuple[dict[str, Any], str]:
     v = _need(_part(a.part, "imu"), a, "gyro_noise_dps", "acc_noise_ug")
     gw = math.radians(max(v["gyro_noise_dps"], 1e-6))
     aw = max(v["acc_noise_ug"], 0.01) * 1e-6 * im.G0
-    drift = math.radians(a.gyro_drift_dph / 3600)
+    stated = _part(a.part, "imu").get("gyro_bias_dph")
+    wander = a.gyro_drift_dph if a.gyro_drift_dph is not None else stated or 10.0
+    drift = math.radians(wander / 3600)
+    origin = "assumed" if not stated else "from the library"
+    if a.gyro_drift_dph is not None:
+        origin = "given"
     m = im.motion(a.seconds, a.rate_hz, seed=a.seed, push=a.acceleration)
     n, rng = len(m["t"]), np.random.default_rng(a.seed + 1000)
     offset = np.radians(rng.normal(0, a.gyro_bias_dps, 3))
@@ -865,6 +926,12 @@ def _imu(a: ImuArgs) -> tuple[dict[str, Any], str]:
     al = im.allan(still, 10.0)
     fit = im.read_allan(al["tau_s"], al["dev"], al["error"])
     left = np.degrees(np.linalg.norm(ekf["bias"][-1] - offset))
+    # the flat part of the Allan curve exists only where it stands above the white noise
+    low = int(np.argmin(al["dev"]))
+    white = fit["white"] / math.sqrt(al["tau_s"][low])
+    floor = (
+        float(np.degrees(al["dev"][low]) * 3600 / 0.664) if al["dev"][low] > 1.15 * white else None
+    )
     what = "attitude" if a.magnetometer else "tilt"
     data = {
         "t": m["t"][::step],
@@ -880,14 +947,16 @@ def _imu(a: ImuArgs) -> tuple[dict[str, Any], str]:
         "bias_left_dps": left,
         "allan": {"tau_s": al["tau_s"], "dev_dph": np.degrees(al["dev"]) * 3600},
         "angle_random_walk_deg_rt_h": math.degrees(fit["white"]) * 60,
-        "bias_instability_dph": float(np.degrees(al["dev"].min()) * 3600 / 0.664),
+        "bias_instability_dph": floor,
+        "drift_dph": wander,
     }
     text = (
         f"{a.seconds:g} s of movement: the gyro alone ends {series['gyro_only'][-1]:.1f}° off, "
         f"the Kalman filter keeps {what} to {err['kalman']:.2f}° and the simple "
         "complementary filter "
         f"to {err['complementary']:.2f}° (RMS). Gyro offset found to {left:.3f} °/s. "
-        f"Angle random walk {data['angle_random_walk_deg_rt_h']:.2f} °/√h."
+        f"Angle random walk {data['angle_random_walk_deg_rt_h']:.2f} °/√h; the wandering of the "
+        f"offset is taken as {wander:g} °/h ({origin})."
     )
     if not a.magnetometer:
         text += " Without a magnetometer the heading drifts; only the tilt is corrected."
@@ -974,31 +1043,28 @@ def _fuse(a: FuseArgs) -> tuple[dict[str, Any], str]:
         if not out["agree"]:
             text += " The readings still contradict each other: do not trust this value."
         return data, text
-    rate = min(200.0, max(s.rate_hz for s in a.sensors))
-    t = np.arange(int(a.seconds * rate) + 1) / rate
     mid, half = (a.near_m + a.far_m) / 2, (a.far_m - a.near_m) / 2
-    truth = mid - half * np.cos(2 * math.pi * t / a.period_s)
     turn = 2 * math.pi / a.period_s
+
+    def way(t: Any) -> Any:
+        return mid - half * np.cos(turn * t)
+
     accel = max(half * turn**2 / math.sqrt(2), 0.02)
     spec = [
-        {
-            "sd": s.sd_m,
-            "every": max(1, round(rate / s.rate_hz)),
-            "near": s.near_m,
-            "far": s.far_m,
-            "wrong": s.false_share,
-        }
+        {"sd": s.sd_m, "rate": s.rate_hz, "near": s.near_m, "far": s.far_m, "wrong": s.false_share}
         for s in a.sensors
     ]
-    out = track(t, truth, spec, accel, 1 / turn, a.seed)
+    out = track(way, a.seconds, spec, accel, 1 / turn, a.seed)
+    t, truth = out["t"], out["truth"]
     err = out["estimate"] - truth
-    settled = t >= min(1.0, a.seconds / 4)
-    rms = float(np.sqrt(np.mean(err[settled] ** 2)))
+    settled = (t >= min(1.0, a.seconds / 4)) & np.isfinite(err)
+    rms = float(np.sqrt(np.mean(err[settled] ** 2))) if settled.any() else None
+    peak = float(np.max(np.abs(err[settled]))) if settled.any() else None
     step = max(1, len(t) // 400)
     rows: list[dict[str, Any]] = []
     for s, r in zip(a.sensors, out["readings"], strict=True):
         z = np.array(r) if r else np.zeros((0, 2))
-        e = z[:, 1] - np.interp(z[:, 0], t, truth) if len(z) else np.zeros(0)
+        e = z[:, 1] - way(z[:, 0]) if len(z) else np.zeros(0)
         thin = max(1, len(z) // 300)
         rows.append(
             {
@@ -1008,6 +1074,7 @@ def _fuse(a: FuseArgs) -> tuple[dict[str, Any], str]:
                 "rms_m": float(np.sqrt(np.mean(e**2))) if len(z) else None,
             }
         )
+    share = out["refused"] / out["taken"] if out["taken"] else 0.0
     data = {
         "kind": "track",
         "t": t[::step],
@@ -1016,16 +1083,34 @@ def _fuse(a: FuseArgs) -> tuple[dict[str, Any], str]:
         "sd_m": out["sd"][::step],
         "sensors": rows,
         "rms_m": rms,
+        "peak_m": peak,
         "refused": out["refused"],
+        "refused_share": share,
+        "restarts": out["restarts"],
+        "seen_share": out["seen_share"],
         "nis": out["nis"],
     }
-    best = [f"{r['name']} {_si(r['rms_m'], 'm')}" for r in rows]
+    if rms is None:
+        return data, (
+            f"Simulated target moving between {a.near_m:g} and {a.far_m:g} m: the sensors never "
+            "gave three readings that agree, so there is no track."
+        )
+    best = [f"{r['name']} {_si(r['rms_m'], 'm')}" if r["count"] else f"{r['name']} never"
+            for r in rows]  # fmt: skip
     text = (
         f"Simulated target moving between {a.near_m:g} and {a.far_m:g} m: the fused track "
-        "is off by "
-        f"{_si(rms, 'm')} (RMS); alone: {', '.join(best)}. {out['refused']} readings "
-        "refused as false."
+        f"is off by {_si(rms, 'm')} (RMS), {_si(peak, 'm')} at worst; alone, while in reach: "
+        f"{', '.join(best)}. {out['refused']} readings ({share:.0%}) refused as false."
     )
+    if out["restarts"]:
+        text += f" The track was lost and started again {out['restarts']} times."
+    if share > 0.15:
+        text += " So many refusals mean the track or the stated errors are wrong: do not trust it."
+    if out["seen_share"] < 0.9:
+        text += (
+            f" Only {out['seen_share']:.0%} of the readings reach the target: in between the track "
+            "is a guess."
+        )
     return data, text
 
 
@@ -1057,7 +1142,9 @@ class CalibrateArgs(Args):
         (-0.25, 0.08), max_length=5
     )
     views: int = Field(10, ge=3, le=20)
-    noise: Num = _f(0, 100, 0.2, "of the simulated readings: pixels, m/s² or field units")
+    noise: Num | None = _f(
+        0, 100, None, "of the simulated readings; none: 0.2 pixels, 0.01 m/s², 0.2 field units"
+    )
     radial_terms: int = Field(2, ge=0, le=3)
     seed: int = Field(0, ge=0, le=10**6)
 
@@ -1077,6 +1164,7 @@ def _calibrate(a: CalibrateArgs) -> tuple[dict[str, Any], str]:
     from vector.sensors import inertial as im
 
     rng = np.random.default_rng(a.seed)
+    noise = a.noise if a.noise is not None else 0.01 if a.kind == "accelerometer" else 0.2
     if a.kind == "camera":
         real = a.views_px is not None
         if real:
@@ -1096,7 +1184,7 @@ def _calibrate(a: CalibrateArgs) -> tuple[dict[str, Any], str]:
                 a.height / 2 - 0.5 - 8,
                 d,
             )
-            target, views = cam.target_views(truth, 9, 6, 0.025, a.views, a.noise, a.seed)
+            target, views = cam.target_views(truth, 9, 6, 0.025, a.views, noise, a.seed)
         out = cam.calibrate(target, views, a.width, a.height, a.radial_terms)
         c = out["camera"]
         if not out["converged"] or not (0 < c.fx < 1e7 and 0 < c.fy < 1e7):
@@ -1145,11 +1233,7 @@ def _calibrate(a: CalibrateArgs) -> tuple[dict[str, Any], str]:
         size = im.G0 if acc else 50.0
         m = np.eye(3) + rng.normal(0, 0.02 if acc else 0.1, (3, 3))
         off = rng.normal(0, 0.3 if acc else 20, 3)
-        raw = (
-            size * way @ m.T
-            + off
-            + rng.normal(0, a.noise if a.noise != 0.2 or not acc else 0.01, way.shape)
-        )
+        raw = size * way @ m.T + off + rng.normal(0, noise, way.shape)
     size = im.G0 if acc else (a.field or 50.0)
     fit = im.calibrate_accelerometer(raw) if acc else im.calibrate_magnetometer(raw, size)
     fixed = (raw - fit["offset"]) @ fit["matrix"].T
@@ -1174,6 +1258,14 @@ def _calibrate(a: CalibrateArgs) -> tuple[dict[str, Any], str]:
         f"{fit['rms_before']:.3g} before, "
         f"{fit['rms_after']:.3g} after."
     )
+    if acc:
+        data |= {"spare": fit["spare"], "offset_sd": fit["offset_sd"]}
+        text += (
+            f" Offset known to ±{2 * float(fit['offset_sd'].max()):.2g} m/s² (95 %)."
+            if fit["spare"] > 0
+            else " Nine readings only just fix the nine unknowns: the remaining error says nothing "
+            "about the quality. Take 15 or more."
+        )
     if not acc and real and a.field is None:
         text += " No field strength was given, so the result is scaled to 50."
     return data, text
@@ -1286,7 +1378,8 @@ def _diagnostics(a: DiagnosticsArgs) -> tuple[dict[str, Any], str]:
             tones,
             fault,
             a.rate_hz,
-            min(4.0, 1e5 / a.rate_hz),
+            # enough turns of the cage for its line to stand out, at most a million values
+            min(max(min(4.0, 1e5 / a.rate_hz), 30 / tones["cage"]), 1e6 / a.rate_hz),
             seed=a.seed,
             ring_hz=min(sum(a.band_hz) / 2, a.rate_hz * 0.4),
         )
@@ -1321,19 +1414,26 @@ def _diagnostics(a: DiagnosticsArgs) -> tuple[dict[str, Any], str]:
         raise ValueError("the signal is too short: at least 8 turns of the cage are needed")
     score = dg.diagnose(acc, a.rate_hz, tones, *a.band_hz)
     fe, se = dg.envelope(acc, a.rate_hz, *a.band_hz)
-    best = max(score, key=lambda k: score[k])
-    found = best if score[best] >= 6 else None
+    able = {k: v for k, v in score.items() if v is not None}
+    if not able:
+        raise ValueError("the band is too narrow for every damage tone: widen band_hz")
+    best = max(able, key=lambda k: able[k])
+    # knocks faster than the band can follow leave traces at other rates: then nothing is named
+    blind = [FAULTS[k] for k, v in score.items() if v is None]
+    found = best if able[best] >= 6 and not blind else None
     data |= {
         "score": score,
         "found": found,
         "envelope": thin(fe[1:], se[1:], min(a.rate_hz / 2, 5 * tones["inner_race"])),
     }
     verdict = (
-        f"damage of the {FAULTS[found]} ({tones[found]:.1f} Hz stands {score[found]:.0f} "
+        f"damage of the {FAULTS[found]} ({tones[found]:.1f} Hz stands {able[found]:.0f} "
         "times above the background)"
         if found
         else "no damage pattern"
     )
+    if blind:
+        verdict = f"no verdict, band_hz is too narrow for the rate of: {', '.join(blind)}"
     return data, (
         f"Bearing at {a.rpm:g} rpm, {src} signal: {verdict}. Tones: outer "
         f"{tones['outer_race']:.1f}, inner "
@@ -1563,9 +1663,306 @@ def _coverage(a: CoverageArgs) -> tuple[dict[str, Any], str]:
         text += (
             f" Places chosen step by step from {tried} along the walls (not proven to be the best)."
         )
+        e0 = eyes[0]
+        text += (
+            f" Taken: {a.part or 'sensors'} with {e0.h_fov_deg:.0f}° × {e0.v_fov_deg:.0f}°, seeing "
+            f"up to {e0.far_m:g} m, mounted {z:g} m high."
+        )
     idle = [r["name"] for r in rows if r["only_this"] < 0.005 and len(rows) > 1 and a.overlap == 1]
     if idle:
         text += f" Adds almost nothing: {', '.join(idle)}."
+    return data, text
+
+
+# ---- choice of a sensor
+
+
+#: quantity: kinds of sensor, unit, names in the library of its largest and smallest value and of
+#: its error; a second error name is a share of the reading
+QUANTITIES: dict[str, tuple[tuple[str, ...], str, str, str, tuple[str, ...]]] = {
+    "distance": (("tof", "lidar", "ultrasonic", "radar"), "m", "max_m", "min_m", ("accuracy_m",)),
+    "temperature": (("temperature", "humidity", "pressure"), "K", "", "", ("t_accuracy_k",)),
+    "humidity": (("humidity", "pressure"), "%RH", "", "", ("rh_accuracy",)),
+    "pressure": (("pressure",), "hPa", "max_hpa", "min_hpa", ("p_accuracy_hpa",)),
+    "gas": (("gas",), "ppm", "max_ppm", "min_ppm", ("ppm_accuracy", "relative_accuracy")),
+    "particles": (("particles",), "µg/m³", "", "", ("mass_accuracy",)),
+    "rotation": (("imu",), "°/s", "gyro_range_dps", "", ()),
+    "acceleration": (("imu", "vibration"), "g", "acc_range_g", "", ()),
+    "magnetic": (("magnetometer", "imu"), "µT", "mag_range_ut", "", ()),
+    "current": (("current",), "A", "max_a", "", ("", "relative_accuracy")),
+}
+#: noise density and what turns it into the unit of the quantity
+_DENSITY = {"rotation": ("gyro_noise_dps", 1.0), "acceleration": ("acc_noise_ug", 1e-6)}
+
+
+class ChooseArgs(Args):
+    quantity: Literal[
+        "distance", "temperature", "humidity", "pressure", "gas", "particles", "rotation",
+        "acceleration", "magnetic", "current",
+    ]  # fmt: skip
+    value: Num | None = _f(0, 1e6, None, "largest value to measure: m, hPa, ppm, °/s, g, µT, A")
+    least: Num | None = _f(0, 1e6, None, "smallest value to measure")
+    error: Num | None = _f(1e-9, 1e6, None, "largest error allowed, same unit")
+    rate_hz: Num | None = _f(1e-3, 1e6, None, "readings per second needed")
+    view_deg: Num | None = _f(0.1, 360, None, "horizontal view needed")
+
+    @model_validator(mode="after")
+    def _some(self) -> ChooseArgs:
+        if self.value is not None and self.least is not None and self.least > self.value:
+            raise ValueError("least is above value")
+        return self
+
+
+def _choose(a: ChooseArgs) -> tuple[dict[str, Any], str]:
+    from vector.sensors.library import SENSORS, STATUS
+
+    kinds, unit, top, low, errors = QUANTITIES[a.quantity]
+    rows: list[dict[str, Any]] = []
+    for s in SENSORS:
+        v = dict(s.spec)
+        if s.kind not in kinds or (len(errors) == 1 and s.kind != kinds[0] and errors[0] not in v
+                                   and not top):  # fmt: skip
+            continue
+        if top and top not in v and a.quantity in ("rotation", "acceleration", "magnetic"):
+            continue
+        most = v.get(top)
+        error, how = None, ""
+        if errors:
+            parts = [v.get(errors[0]) if errors[0] else 0.0]
+            if len(errors) > 1:
+                parts.append(v[errors[1]] * (a.value or 0) if errors[1] in v else None)
+            known = [x for x in parts if x is not None]
+            error = max(known) if len(known) == len(parts) and any(known) else None
+            how = "stated"
+        elif a.quantity in _DENSITY:
+            name, k = _DENSITY[a.quantity]
+            # noise of single readings, three standard deviations, in half the reading rate
+            error = 3 * v[name] * k * math.sqrt((a.rate_hz or 100) / 2) if name in v else None
+            how = "noise only"
+        elif "mag_noise_ut" in v:
+            error, how = 3 * v["mag_noise_ut"], "noise only"
+        if s.kind == "radar":
+            error, how = 149.896 / v["bandwidth_mhz"], "range resolution"
+            most = _reach(
+                RangeArgs(method="radar", distance_m=1, **{
+                    k: v[k] for k in ("freq_ghz", "bandwidth_mhz", "power_dbm", "noise_figure_db")
+                })
+            )[0]["noise_range_m"]  # fmt: skip
+        wrong: list[str] = []
+        open_: list[str] = []
+
+        def test(
+            name: str,
+            need: float | None,
+            has: float | None,
+            ok: bool,
+            wrong: list[str] = wrong,
+            open_: list[str] = open_,
+        ) -> None:
+            if need is not None:
+                if has is None:
+                    open_.append(name)
+                elif not ok:
+                    wrong.append(name)
+
+        if top:
+            test("reach", a.value, most, most is not None and most >= (a.value or 0))
+        if low:
+            has = v.get(low)
+            test("least", a.least, has, has is not None and has <= (a.least or 0))
+        test("error", a.error, error, error is not None and error <= (a.error or 0) * (1 + 1e-9))
+        rate = v.get("rate_hz") or v.get("bandwidth_hz")
+        if a.quantity == "distance" or "bandwidth_hz" in v:
+            test("rate", a.rate_hz, rate, rate is not None and rate >= (a.rate_hz or 0))
+        else:
+            test("rate", a.rate_hz, None, False)
+        view = v.get("h_fov_deg")
+        test("view", a.view_deg, view, view is not None and view >= (a.view_deg or 0))
+        rows.append(
+            {
+                "key": s.key, "name": s.name, "maker": s.maker, "kind": s.kind, "note": s.note,
+                "most": most, "least": v.get(low) if low else None, "error": error,
+                "error_is": how, "rate_hz": rate, "view_deg": view, "wrong": wrong,
+                "not_stated": open_, "fits": not wrong and not open_, "may_fit": not wrong,
+            }
+        )  # fmt: skip
+
+    def best(r: dict[str, Any]) -> tuple[Any, ...]:
+        left = len(r["wrong"]), len(r["not_stated"])
+        return not r["fits"], not r["may_fit"], *left, r["error"] is None, r["error"] or 0
+
+    rows.sort(key=best)
+    good = [r for r in rows if r["fits"]]
+    maybe = [r for r in rows if r["may_fit"] and not r["fits"]]
+
+    def say(r: dict[str, Any]) -> str:
+        out = [] if r["most"] is None else [f"to {r['most']:.3g} {unit}"]
+        if r["error"] is not None:
+            out.append(f"±{_si(r['error'], unit)}" if unit in ("m", "A") else
+                       f"±{r['error']:.2g} {unit}")  # fmt: skip
+        return str(r["name"]) + (f" ({', '.join(out)})" if out else "")
+
+    text = (
+        f"{len(good)} of {len(rows)} sensors of the library fit: {'; '.join(map(say, good[:4]))}."
+        if good
+        else f"None of the {len(rows)} sensors of the library is known to fit."
+    )
+    if maybe:
+        text += (
+            " May fit, but the library does not state everything asked for: "
+            f"{', '.join(r['name'] for r in maybe[:4])}."
+        )
+    data = {"quantity": a.quantity, "unit": unit, "sensors": rows, "fitting": len(good),
+            "maybe": len(maybe), "status": STATUS}  # fmt: skip
+    return data, f"{text} Values: {STATUS}."
+
+
+# ---- error budget
+
+
+class ErrorPart(Args):
+    name: Name
+    size: Num = _f(0, 1e12, ..., "size of the error, see per and shape")
+    per: Literal["value", "reading", "kelvin"] = Field(
+        "value", description="size in the unit, as a share of the reading, or per kelvin"
+    )
+    shape: Literal["limits", "sd", "two_sd", "step"] = Field(
+        "limits", description="limits ±size; one or two standard deviations; full step of a scale"
+    )
+    averages: bool = Field(False, description="random from reading to reading")
+
+
+class BudgetArgs(Args):
+    reading: Num = _f(-1e12, 1e12, 25.0)
+    unit: str = Field("°C", max_length=12)
+    parts: list[ErrorPart] = Field(
+        default_factory=lambda: [
+            ErrorPart(name="accuracy", size=0.1),
+            ErrorPart(name="drift with temperature", size=0.005, per="kelvin"),
+            ErrorPart(name="noise", size=0.05, shape="sd", averages=True),
+            ErrorPart(name="scale step", size=0.0625, shape="step"),
+        ],
+        min_length=1,
+        max_length=20,
+    )
+    kelvin: Num = _f(0, 500, 10.0, "how far the temperature may be from calibration")
+    samples: int = Field(1, ge=1, le=10**6, description="readings averaged")
+    allowed: Num | None = _f(0, 1e12, None, "largest error allowed, 95 %")
+
+
+def _budget(a: BudgetArgs) -> tuple[dict[str, Any], str]:
+    from vector.sensors.budget import combine_errors
+
+    size = [
+        p.size * (abs(a.reading) if p.per == "reading" else a.kelvin if p.per == "kelvin" else 1)
+        for p in a.parts
+    ]
+    out = combine_errors(size, [p.shape for p in a.parts], [p.averages for p in a.parts], a.samples)
+    rows = [
+        {"name": p.name, "sd": sd, "share": share, "averages": p.averages}
+        for p, sd, share in zip(a.parts, out["sd"], out["share"], strict=True)
+    ]
+    rows.sort(key=lambda r: -float(r["share"]))
+    data = {
+        "reading": a.reading, "unit": a.unit, "parts": rows, "combined_sd": out["combined"],
+        "expanded": out["expanded"], "worst": out["worst"], "samples": a.samples,
+        "enough": None if a.allowed is None else out["expanded"] <= a.allowed,
+        "by_samples": {"n": out["n"], "expanded": out["by_n"]}, "floor": out["floor"],
+    }  # fmt: skip
+    text = (
+        f"{a.reading:g} {a.unit} ± {out['expanded']:.3g} {a.unit} (95 %); most of it from "
+        f"{rows[0]['name']} ({rows[0]['share']:.0%} of the variance). All errors at their worst "
+        f"together: ± {out['worst']:.3g} {a.unit}. Averaging can bring it to "
+        f"± {out['floor']:.3g} {a.unit} at best."
+    )
+    if a.allowed is not None:
+        text += f" {'Within' if data['enough'] else 'Above'} the allowed ± {a.allowed:g} {a.unit}."
+    return data, text
+
+
+# ---- filters
+
+
+class FilterArgs(Args):
+    kind: Literal["lowpass", "highpass", "bandpass", "notch"] = "lowpass"
+    rate_hz: Num = _f(0.01, 1e6, 1000.0)
+    cut_hz: Num = _f(1e-4, 5e5, 20.0, "corner, lower corner of a band, or centre of the notch")
+    top_hz: Num | None = _f(1e-4, 5e5, None, "upper corner of the band")
+    order: int = Field(4, ge=1, le=8)
+    quality: Num = _f(0.5, 200, 30.0, "centre over width of the notch")
+    both_ways: bool = Field(False, description="forward and backward: no delay, not in real time")
+    values: list[Reading] | None = Field(
+        None, min_length=32, max_length=100_000, description="measured; without it a simulated set"
+    )
+    signal_hz: Num = _f(1e-4, 5e5, 5.0, "wanted part, for the delay and the simulated set")
+    hum_hz: Num = _f(1e-4, 5e5, 50.0, "disturbance in the simulated set")
+    seed: int = Field(0, ge=0, le=10**6)
+
+    @model_validator(mode="after")
+    def _band(self) -> FilterArgs:
+        if self.kind == "bandpass" and self.top_hz is None:
+            raise ValueError("a band needs top_hz")
+        top = self.top_hz if self.kind == "bandpass" and self.top_hz else self.cut_hz
+        if not self.cut_hz <= top < 0.499 * self.rate_hz or (
+            self.kind == "bandpass" and top <= self.cut_hz
+        ):
+            raise ValueError("the corners must rise and lie below half the sampling rate")
+        if self.signal_hz >= self.rate_hz / 2:
+            raise ValueError("signal_hz must lie below half the sampling rate")
+        return self
+
+
+def _filter(a: FilterArgs) -> tuple[dict[str, Any], str]:
+    import numpy as np
+
+    from vector.sensors import filters as fl
+
+    sos = fl.design(a.kind, a.rate_hz, a.cut_hz, a.top_hz, a.order, a.quality)
+    n = 2000
+    t = np.arange(len(a.values) if a.values else n) / a.rate_hz
+    clean = None
+    if a.values:
+        raw = np.array(a.values, float)
+    else:
+        rng = np.random.default_rng(a.seed)
+        clean = np.sin(2 * math.pi * a.signal_hz * t)
+        raw = clean + 0.4 * np.sin(2 * math.pi * a.hum_hz * t) + rng.normal(0, 0.25, len(t))
+    out = fl.run(sos, raw, a.both_ways)
+    f, db, delay = fl.response(sos, a.rate_hz, a.both_ways)
+    at = fl.at(sos, a.rate_hz, a.signal_hz, a.both_ways)
+    late = np.sin(2 * math.pi * a.signal_hz * (t - at["delay"]))
+    white = fl.noise_left(sos, a.both_ways)
+    # what a plain RC filter in front of the converter must do: fold-over into the used band
+    band = a.top_hz if a.kind == "bandpass" and a.top_hz else a.cut_hz
+    fold = a.rate_hz - band if a.kind in ("lowpass", "bandpass") else None
+    thin = max(1, len(t) // 800)
+    data = {
+        "kind": a.kind, "simulated": a.values is None,
+        "t": t[::thin], "raw": raw[::thin], "filtered": out[::thin],
+        "clean": None if clean is None else clean[::thin],
+        "response": {"hz": f, "db": db, "delay_ms": 1000 * delay},
+        "signal_gain": at["gain"], "signal_delay_ms": 1000 * at["delay"],
+        "noise_left": white, "raw_sd": float(np.std(raw)), "filtered_sd": float(np.std(out)),
+        "fold_hz": fold,
+        "rms_error": None if clean is None else {
+            "before": float(np.sqrt(np.mean((raw - clean) ** 2))),
+            # against the wanted part at the time it left the filter, once settled
+            "after": float(np.sqrt(np.mean((out - late)[len(t) // 4 :] ** 2))),
+        },
+    }  # fmt: skip
+    text = (
+        f"{a.kind.capitalize()} of order {a.order if a.kind != 'notch' else 2} at {a.cut_hz:g} Hz"
+        f"{f' to {a.top_hz:g} Hz' if a.kind == 'bandpass' else ''}: {at['gain']:.0%} of a "
+        f"{a.signal_hz:g} Hz signal is left, {1000 * at['delay']:.3g} ms late; white noise "
+        f"falls to {white:.0%}."
+    )
+    if fold is not None:
+        text += (
+            f" Whatever comes in above {fold:g} Hz folds into the band: it must be removed before "
+            "the converter, no calculation can do it afterwards."
+        )
+    if at["gain"] < 0.7:
+        text += " Careful: the filter takes away much of the signal itself."
     return data, text
 
 
@@ -1698,6 +2095,33 @@ _TOOLS: list[tuple[str, str, str, type[Args], Model, float]] = [
         _coverage,
         60.0,
     ),
+    (
+        "choose",
+        "Choice of a sensor",
+        "Which sensors of the library meet a need: quantity, largest and smallest value, allowed "
+        "error, readings per second, view.",
+        ChooseArgs,
+        _choose,
+        15.0,
+    ),
+    (
+        "budget",
+        "Error budget",
+        "Combine offset, drift, noise and step errors of any sensor to a 95 % uncertainty; what "
+        "averaging can bring.",
+        BudgetArgs,
+        _budget,
+        15.0,
+    ),
+    (
+        "filter",
+        "Signal filter",
+        "Low, high, band pass or notch filter on measured or simulated readings: response, delay, "
+        "noise left, fold-over.",
+        FilterArgs,
+        _filter,
+        20.0,
+    ),
 ]
 
 
@@ -1734,7 +2158,9 @@ def sensor_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.2.0" if key == "environment" else "0.1.0",
+                version={"environment": "0.3.0"}.get(
+                    key, "0.1.0" if key in ("library", "choose", "budget", "filter") else "0.2.0"
+                ),
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/sensors.md.",
             ),

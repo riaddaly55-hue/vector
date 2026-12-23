@@ -37,3 +37,9 @@
 .vx-sn .vx-fl-form label.wide { grid-template-columns: 1fr; }
 .vx-sn .vx-fl-form label.check { grid-template-columns: 16px 1fr; }
 .vx-sn-lib input[type="search"] { padding: 5px 8px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius); background: var(--vx-surface-raised); color: var(--vx-text); }
+
+.vx-sn-shares { display: grid; gap: 10px; padding: 12px 4px; }
+.vx-sn-shares > div { display: grid; grid-template-columns: minmax(90px, 1fr) 3fr minmax(110px, auto); gap: 12px; align-items: center; }
+.vx-sn-shares i { height: 14px; background: rgba(220, 164, 60, .12); border-radius: 4px; overflow: hidden; }
+.vx-sn-shares b { display: block; height: 100%; background: var(--vx-accent); border-radius: 0 4px 4px 0; }
+.vx-sn .vx-fz-table tr[data-fits] td:first-child { color: var(--vx-accent); }

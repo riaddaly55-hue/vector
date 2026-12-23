@@ -158,7 +158,7 @@ function save(name: string, text: string) {
 }
 
 /** The calculated lamp as a lamp of the 3D studio. */
-export const studioLamp = (d: Data): Partial<Lamp> => ({ kind: Number(d.beam_deg) > 120 ? "bulb" : "spot", lumen: Math.round(Number(d.lumen)), cct: Number(d.cct) || 4000, beam: Number(d.beam_deg) });
+export const studioLamp = (d: Data): Partial<Lamp> => ({ kind: "spot", lumen: Math.round(Number(d.lumen)), cct: Number(d.cct) || 4000, beam: Number(d.beam_deg), ...(Number(d.cct) ? {} : { hex: String(d.colour) }) });
 
 export function LampStage({ d, onStudio }: { d: Data; onStudio?: (l: Partial<Lamp>) => void }) {
   const { t } = useI18n(), hex = typeof d.colour === "string" ? d.colour : "#ffd27a", rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number], half = ((Number(d.beam_deg) / 2) * Math.PI) / 180, m = -Math.log(2) / Math.log(Math.cos(half)), far = Number(d.distance_m), flow = d.flow_w as Record<string, number>;

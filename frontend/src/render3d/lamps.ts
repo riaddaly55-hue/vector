@@ -9,6 +9,8 @@ export interface Lamp {
   lumen: number;
   /** colour temperature in kelvin */
   cct: number;
+  /** colour of a coloured lamp instead, #rrggbb */
+  hex?: string;
   /** full angle to half of the brightest candela (spot) */
   beam: number;
   /** direction from the model's centre, degrees */
@@ -37,12 +39,16 @@ export function cctColor(cct: number): [number, number, number] {
 export const cctHex = (cct: number) => { const c = cctColor(cct), top = Math.max(...c); return `#${new THREE.Color(c[0] / top, c[1] / top, c[2] / top).getHexString()}`; };
 
 const rad = Math.PI / 180;
-/** Outer cone of the renderer's soft spot (smoothstep from the edge to the middle) that has half of
- * the candela at the half beam angle. */
-export const coneCos = (beam: number) => Math.max(0, 2 * Math.cos((Math.min(beam, 120) / 2) * rad) - 1);
-/** Candela in the middle: all lumens inside that cone, ∫ I dΩ = π I (1 − cos). */
+const BEAM = 160;
+/** Exponent of the beam I = I₀ cosᵐ, the one the light lab calculates with. */
+export const order = (beam: number) => -Math.LN2 / Math.log(Math.cos((Math.min(beam, BEAM) / 2) * rad));
+// three.js draws a spot as a soft-edged cone. A lamp here has an opening of 90° (cosine 0) and hands
+// over the cosine of its half beam angle as the inner edge: then its light follows cosᵐ.
+const OLD = "return smoothstep( coneCosine, penumbraCosine, angleCosine );";
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(OLD, `return coneCosine < 0.0001 ? pow( max( angleCosine, 0.0 ), - 0.6931472 / log( penumbraCosine ) ) : ${OLD.slice(7)}`);
+/** Candela in the middle: ∫ I₀ cosᵐ dΩ = 2π I₀ / (m + 1). */
 export function candela(l: Lamp): number {
-  return l.kind === "spot" ? l.lumen / (Math.PI * (1 - coneCos(l.beam))) : l.kind === "bulb" ? l.lumen / (4 * Math.PI) : l.lumen / Math.PI;
+  return l.kind === "spot" ? (l.lumen * (order(l.beam) + 1)) / (2 * Math.PI) : l.kind === "bulb" ? l.lumen / (4 * Math.PI) : l.lumen / Math.PI;
 }
 /** Side of the square light panel, mm. */
 export const panelSide = (l: Lamp) => l.far * 0.35;
@@ -68,8 +74,8 @@ export interface Glow { lumen: number; cct: number }
 export const glowNits = (g: Glow, area: number) => g.lumen / (Math.PI * Math.max(1, area) * 1e-6);
 
 /** Light of ``cct`` seen by a camera whose white is ``white`` kelvin, luminance 1. */
-export function seen(cct: number, white: number): THREE.Color {
-  const a = cctColor(cct), b = cctColor(white), c = a.map((v, i) => v / b[i]!), y = 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+export function seen(cct: number, white: number, hex?: string): THREE.Color {
+  const a = hex ? new THREE.Color(hex).toArray() : cctColor(cct), b = cctColor(white), c = a.map((v, i) => v / b[i]!), y = 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
   return new THREE.Color(c[0]! / y, c[1]! / y, c[2]! / y);
 }
 
@@ -78,7 +84,7 @@ export function buildLamps(lamps: Lamp[], center: THREE.Vector3, ref: number, sh
   const out = new THREE.Group(), k = Math.PI / ref;
   let shadow = 0;
   for (const l of lamps) {
-    const color = seen(l.cct, white), at = placeOf(l, center), node = new THREE.Group();
+    const color = seen(l.cct, white, l.hex), at = placeOf(l, center), node = new THREE.Group();
     const glow = Math.min(40, nits(l) * k);
     const face = new THREE.MeshBasicMaterial({ color: color.clone().multiplyScalar(glow), side: THREE.DoubleSide });
     const body = new THREE.MeshStandardMaterial({ color: 0x24211e, metalness: 0.7, roughness: 0.45 });
@@ -95,11 +101,12 @@ export function buildLamps(lamps: Lamp[], center: THREE.Vector3, ref: number, sh
       if (l.kind === "bulb") {
         node.add(new THREE.PointLight(color, candela(l) * 1e6 * k, 0, 2), new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), face));
       } else {
-        const s = new THREE.SpotLight(color, candela(l) * 1e6 * k, 0, Math.acos(coneCos(l.beam)), 1, 2);
+        const s = new THREE.SpotLight(color, candela(l) * 1e6 * k, 0, Math.PI / 2, 1 - Math.min(l.beam, BEAM) / 180, 2);
         s.position.copy(at);
         s.target.position.copy(center);
         if (shadows && shadow++ < 4) {
           s.castShadow = true;
+          s.shadow.focus = Math.min(0.75, (l.beam * 2.2) / 180); // the part of the beam that throws shadows
           s.shadow.mapSize.set(2048, 2048);
           s.shadow.camera.near = l.far * 0.05;
           s.shadow.camera.far = l.far * 6;

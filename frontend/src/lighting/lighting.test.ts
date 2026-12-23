@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { parseCommand } from "../components/shell/command";
 import { lightAr, lightEn } from "../i18n/lightMessages";
 import type { Field } from "../lab/form";
-import { buildLamps, candela, cctHex, coneCos, glowNits, luxOf, newLamp, nits, panelSide, placeOf, seen } from "../render3d/lamps";
+import { buildLamps, candela, cctHex, glowNits, luxOf, newLamp, nits, order, panelSide, placeOf, seen } from "../render3d/lamps";
 import { NO_LAMPS, referenceLux } from "../studio/LightPanel";
 import { bodyOf, HEADS, LEDS, MODES, plain, sample, SPEC } from "./spec";
 import { heat, studioLamp } from "./stages";
@@ -17,7 +17,7 @@ describe("light lab forms", () => {
     expect("body" in r && "khz" in r.body).toBe(false);
     expect("body" in b && b.body).toMatchObject({ kind: "buck", khz: 300 });
     expect("body" in b && "dim_hz" in b.body).toBe(false);
-    expect(LEDS).toHaveLength(17);
+    expect(LEDS).toHaveLength(22);
   });
   it("have words for every field, choice and value in both languages", () => {
     for (const m of MODES) {
@@ -37,11 +37,18 @@ describe("light lab forms", () => {
 describe("studio lamps in real units", () => {
   const spot = newLamp(100, { lumen: 1000, beam: 60, far: 2000 });
   it("keep all lumens inside the beam and half the candela at the beam angle", () => {
-    const outer = coneCos(60), soft = (c: number) => { const x = Math.min(1, Math.max(0, (c - outer) / (1 - outer))); return x * x * (3 - 2 * x); };
+    const soft = (c: number) => c ** order(60);
     expect(soft(Math.cos(Math.PI / 6))).toBeCloseTo(0.5, 6);
     let flux = 0;
-    for (let i = 0; i < 20000; i++) { const c = outer + ((1 - outer) * (i + 0.5)) / 20000; flux += (2 * Math.PI * candela(spot) * soft(c) * (1 - outer)) / 20000; }
+    for (let i = 0; i < 20000; i++) flux += (2 * Math.PI * candela(spot) * soft((i + 0.5) / 20000)) / 20000;
     expect(flux).toBeCloseTo(1000, 3);
+    // the light lab says 1524 cd for 1646 lm at 60 degrees
+    expect(candela({ ...spot, lumen: 1646 })).toBeCloseTo((1646 * (order(60) + 1)) / (2 * Math.PI), 9);
+    expect(Math.round(candela({ ...spot, lumen: 1646 }) / 10)).toBe(152);
+    // the changed shader is in place and gets the half beam angle as its inner edge
+    expect(THREE.ShaderChunk.lights_pars_begin).toContain("log( penumbraCosine )");
+    const s = buildLamps([spot], new THREE.Vector3(), 100, false).children.find((o) => (o as THREE.SpotLight).isSpotLight) as THREE.SpotLight;
+    expect(Math.cos(s.angle)).toBeLessThan(1e-4); expect(s.angle * (1 - s.penumbra)).toBeCloseTo(Math.PI / 6, 9);
     expect(luxOf(spot)).toBeCloseTo(candela(spot) / 4, 6);
     expect(luxOf(newLamp(1, { kind: "bulb", lumen: 1000, far: 1000 }))).toBeCloseTo(1000 / (4 * Math.PI), 6);
   });
@@ -67,7 +74,9 @@ describe("studio lamps in real units", () => {
     const s = { ...NO_LAMPS, exposure: 0, lamps: [spot, spot] };
     expect(referenceLux(s)).toBeCloseTo(2 * luxOf(spot)); expect(referenceLux({ ...s, exposure: 1 })).toBeCloseTo(luxOf(spot));
   });
-  it("take over a calculated lamp", () => { expect(studioLamp({ lumen: 1646.2, cct: 4000, beam_deg: 60 })).toEqual({ kind: "spot", lumen: 1646, cct: 4000, beam: 60 }); });
+  it("take over a calculated lamp", () => { expect(studioLamp({ lumen: 1646.2, cct: 4000, beam_deg: 60 })).toEqual({ kind: "spot", lumen: 1646, cct: 4000, beam: 60 });
+    expect(studioLamp({ lumen: 50, cct: 0, colour: "#ff2a00", beam_deg: 130 })).toEqual({ kind: "spot", lumen: 50, cct: 4000, beam: 130, hex: "#ff2a00" });
+    const red = seen(4000, 5000, "#ff2a00"); expect(red.r).toBeGreaterThan(20 * red.b); });
 });
 
 it("opens by name", () => { for (const c of ["open light lab", "open the lighting lab"]) expect(parseCommand(c)).toEqual({ kind: "lighting" }); });

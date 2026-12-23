@@ -30,8 +30,29 @@ def test_an_led_gives_its_stated_values_at_the_test_point() -> None:
     for x in leds.LEDS:
         p = leds.at(x, x.test_a, x.test_c)
         assert p.lumen == pytest.approx(x.lm) and p.volt == pytest.approx(x.vf), x.key
-        assert 0 < p.heat_w < p.watt, x.key  # no more light than power
+        assert 0 < p.heat_w < p.watt, x.key
         assert x.to_check and x.test_a <= x.max_a
+
+
+def test_no_led_gives_more_light_than_its_power_allows() -> None:
+    for x in leds.LEDS:
+        for tj in (-40, 25, 85, x.max_c):
+            amps = np.geomspace(0.0005, x.max_a, 60)
+            p = [leds.at(x, float(i), tj) for i in amps if i < x.max_a or i == amps[-1]]
+            assert all(q.lm_per_w <= 0.8501 * leds.ler(x) and q.heat_w > 0 for q in p), (x.key, tj)
+            assert np.all(np.diff([q.lumen for q in p]) > 0), x.key
+    dim, _ = run("lamp", led="lm301b", count=100, led_ma=5, optics_share=1, driver_share=1)
+    assert dim["lm_per_w"] < 272 and sum(dim["flow_w"].values()) == pytest.approx(dim["watt"])
+    run("cooling", led="lm301b", count=100, led_ma=5)
+    with pytest.raises(ValueError, match="one fin"):
+        run("cooling", fins=1)
+
+
+def test_warm_white_leds_are_found_and_coloured_ones_keep_their_colour() -> None:
+    d, _ = run("led", lumen=800, cct=2700)
+    assert d["fitting"] >= 3 and all(r["cct"] in (2700, 3000) for r in d["leds"] if r["fits"])
+    red, _ = run("lamp", led="red_xpe", led_ma=350)
+    assert red["cct"] == 0 and red["colour"][1:3] == "ff" and red["colour"][3:] < "8000"
 
 
 def test_more_current_gives_more_light_but_less_per_watt_and_heat_costs_light() -> None:
@@ -206,7 +227,32 @@ def test_pipe_against_its_closed_forms() -> None:
     assert lost(safe * 1.05) < 2e-3 and lost(safe * 0.5) > 0.05
 
 
+def test_pipe_with_a_wide_cone_agrees_with_an_independent_trace() -> None:
+    # a separate three-dimensional trace of a square section, made in the review of this module
+    for radius, want in ((3, 0.611), (6, 0.806), (12, 0.841)):
+        r = rays.pipe(3, 20, radius, 90, 20, 1.49, 0.5, 60, 30000, 1)
+        assert r["through"] == pytest.approx(want, abs=0.012), radius
+        total = r["through"] + r["walls"] + r["entrance"] + r["material"]
+        assert total == pytest.approx(1, abs=1e-6)
+
+
 # ---- rooms and lamps
+
+
+def test_narrow_spots_in_a_large_room_give_no_more_light_than_the_lamps() -> None:
+    d, text = run("room", length_m=60, width_m=60, height_m=3, lamps_x=1, lamps_y=1, beam_deg=10)
+    assert float(np.mean(d["direct"])) == pytest.approx(2400 / 3600, rel=0.02)
+    assert "narrow" in text and d["mean"] < 1
+    # traced photon by photon in the review: 117 lx, 96 of them direct
+    many = dict(length_m=40, width_m=20, height_m=3, lamps_x=8, lamps_y=4, beam_deg=15)
+    d, _ = run("room", **many)
+    assert d["mean"] == pytest.approx(117, rel=0.04)
+    assert float(np.mean(d["direct"])) == pytest.approx(96, rel=0.02)
+    # both ways of laying out the light agree where both hold
+    lamp = np.array([[2.0, 2.0, 3.0]])
+    flux = room._lay(lamp, 1.0, 4, 4, 9, 9, 5.0) * 1000 / (4 / 9) ** 2
+    point = room.light(4, 4, 3.0, 1.0, lamp, 1000, 5.0, (0, 0, 0), 1.0)["direct"]
+    assert flux.mean() == pytest.approx(point.mean(), rel=0.02)
 
 
 def test_room_against_point_formula_and_energy_balance() -> None:
@@ -229,13 +275,27 @@ def test_room_reports_the_need_and_a_readable_ies_file() -> None:
     lines = d["ies"].split("\r\n")
     assert lines[0] == "IESNA:LM-63-2002" and "TILT=NONE" in lines
     k = lines.index("TILT=NONE")
-    ang = [float(x) for x in " ".join(lines[k + 3 : k + 5]).split()]
-    cd = np.array([float(x) for x in " ".join(lines[k + 6 :]).split()])
-    assert len(ang) == len(cd) == 19
+    count = int(lines[k + 1].split()[3])
+    v = [float(x) for x in " ".join(lines[k + 3 :]).split()]
+    ang, cd = v[:count], np.array(v[count + 1 :])
+    assert len(ang) == len(cd) == count and ang[-1] == 90
     a = np.radians(np.linspace(0, 90, 901))
     flux = np.interp(np.degrees(a), ang, cd) * np.sin(a) * 2 * math.pi
     total = float(((flux[1:] + flux[:-1]) / 2 * np.diff(a)).sum())
-    assert total == pytest.approx(3000, rel=0.02)
+    assert total == pytest.approx(3000, rel=0.01)
+    assert "W/m²" not in text and "Taken" in text and "110°" in text
+    assert "W/m²" in run("room", lamp_watt=25)[1]
+
+
+@pytest.mark.parametrize("beam", [5, 10, 24, 60, 120, 160])
+def test_ies_file_holds_the_stated_lumens(beam: float) -> None:
+    lines = room.ies("x", 1000, 10, room.order(beam / 2), 0.1).split("\r\n")
+    k = lines.index("TILT=NONE")
+    n = int(lines[k + 1].split()[3])
+    v = [float(x) for x in " ".join(lines[k + 3 :]).split()]
+    a = np.radians(np.linspace(0, 90, 9001))
+    f = np.interp(np.degrees(a), v[:n], v[n + 1 :]) * np.sin(a) * 2 * math.pi
+    assert float(((f[1:] + f[:-1]) / 2 * np.diff(a)).sum()) == pytest.approx(1000, rel=0.015)
 
 
 def test_whole_lamp_adds_up() -> None:
@@ -283,6 +343,8 @@ def test_heavy_inputs_end_in_time(key: str, k: dict[str, Any]) -> None:
         ("Which LEDs give 1000 lm at 4000 K?", "led", {"lumen": 1000, "cct": 4000}),
         ("أي ليد أحتاج لإعطاء 1000 لومن عند 4000 كلفن؟", "led", {"lumen": 1000, "cct": 4000}),
         ("إضاءة غرفة 6 × 4 م مع 8 مصابيح 3000 لومن", "room", {"lamps_x": 4, "lamp_lumen": 3000}),
+        ("Light level in a 6 x 4 m office with 8 lamps of 3,000 lm", "room", {"lamp_lumen": 3000}),
+        ("مقاومة على التوالي لـ 3 ليد عند 20 مللي أمبير على 12 فولت", "driver", {"series": 3}),
     ],
 )
 def test_stated_questions_reach_the_tool(said: str, tool_id: str, want: dict[str, Any]) -> None:
@@ -295,7 +357,10 @@ def test_stated_questions_reach_the_tool(said: str, tool_id: str, want: dict[str
 @pytest.mark.parametrize(
     "said",
     ["Turn on the office lamps", "Which LEDs are nice?", "Why do LEDs need a resistor?",
-     "Light a 6 x 4 m room with 8 lamps of 3000 lm and send me an email"],
+     "Light a 6 x 4 m room with 8 lamps of 3000 lm and send me an email",
+     "light level in a 6 x 4 m office with 0 lamps of 3000 lm",
+     "light level in a -6 x 4 m office with 8 lamps of 3000 lm",
+     "إضاءة غرفة ٦ × ٤ متر مع ٠ مصابيح ٣٠٠٠ لومن"],
 )  # fmt: skip
 def test_other_sentences_do_not(said: str) -> None:
     got = read_intent(said)

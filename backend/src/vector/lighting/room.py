@@ -115,6 +115,12 @@ def light(
     g = _view(q, up, p[above], nr[above], area[above])
     g /= g.sum(1, keepdims=True)
     own = direct(q, up)
+    # a spot narrower than the points are apart: its light is laid out on the cells instead
+    cell = max(a / nx, b / ny)
+    half = math.acos(0.5 ** (1 / m)) if m > 0 else math.pi / 2
+    spots = float(lamps[:, 2].min() - plane) * math.tan(half) < 1.5 * cell
+    if spots:
+        own = _lay(lamps, plane, a, b, nx, ny, m) * lumen * keep / (a / nx * b / ny)
     # EN 12464-1 leaves out a strip along the walls: 0.5 m, at most 15 % of the shorter side
     strip = min(0.5, 0.15 * min(a, b))
     inner = (np.abs(q[:, 0] - a / 2) <= a / 2 - strip) & (np.abs(q[:, 1] - b / 2) <= b / 2 - strip)
@@ -123,6 +129,7 @@ def light(
     return {
         "lux": total.reshape(ny, nx), "direct": own.reshape(ny, nx), "mean": float(task.mean()),
         "min": float(task.min()), "max": float(total.max()), "strip_m": strip,
+        "cell_m": cell if spots else None,
         "evenness": float(task.min() / task.mean()),
         "balance": float(((1 - rho) * e * area).sum() / (len(lamps) * lumen * keep)),
         "surfaces": {k: float(e[sur == i].mean()) for i, k in enumerate(("floor", "ceiling"))}
@@ -130,10 +137,30 @@ def light(
     }  # fmt: skip
 
 
+def _lay(lamps: Arr, plane: float, a: float, b: float, nx: int, ny: int, m: float) -> Arr:
+    """Lumens per lumen of each lamp that arrive on every cell of the plane: rays of equal light,
+    evenly spread over a spiral, counted where they land."""
+    n = 6000
+    cos = (1 - (np.arange(n) + 0.5) / n) ** (1 / (m + 1))
+    turn = math.pi * (3 - math.sqrt(5)) * np.arange(n)
+    out = np.zeros(nx * ny)
+    tan = np.sqrt(np.maximum(1 - cos * cos, 0)) / cos
+    for x, y, z in lamps:
+        check()
+        gx = np.floor((x + (z - plane) * tan * np.cos(turn)) / a * nx)
+        gy = np.floor((y + (z - plane) * tan * np.sin(turn)) / b * ny)
+        ok = (gx >= 0) & (gx < nx) & (gy >= 0) & (gy < ny)
+        out += np.bincount((gy[ok] * nx + gx[ok]).astype(int), minlength=nx * ny) / n
+    return out
+
+
 def ies(name: str, lumen: float, watt: float, m: float, size_m: float) -> str:
     """Photometric file (IES LM-63-2002, type C) of a lamp with a cos^m distribution."""
-    ang = [5.0 * i for i in range(19)]
     peak = lumen * (m + 1) / (2 * math.pi)
+    # fine steps where the beam is: half a tenth of its half angle, then 2.5° to 90°
+    fine = max(0.1, round(math.degrees(math.acos(0.5 ** (1 / m))) / 10, 1)) if m > 0 else 2.5
+    ang = [round(fine * i, 2) for i in range(31) if fine * i < 90] if fine < 2.5 else [0.0]
+    ang += [2.5 * i for i in range(1, 37) if 2.5 * i > ang[-1]]
     cd = [peak * max(0.0, math.cos(math.radians(x))) ** m if x < 90 else 0.0 for x in ang]
 
     def rows(v: list[float], digits: int) -> str:
@@ -143,6 +170,6 @@ def ies(name: str, lumen: float, watt: float, m: float, size_m: float) -> str:
     head = [
         "IESNA:LM-63-2002", "[TEST] calculated model, not a measurement", "[TESTLAB] VECTOR",
         "[ISSUEDATE] none", "[MANUFAC] none", f"[LUMCAT] {name}", "TILT=NONE",
-        f"1 {lumen:.1f} 1 19 1 1 2 {size_m:.3f} {size_m:.3f} 0", f"1 1 {watt:.2f}",
+        f"1 {lumen:.1f} 1 {len(ang)} 1 1 2 {size_m:.3f} {size_m:.3f} 0", f"1 1 {watt:.2f}",
     ]  # fmt: skip
-    return "\r\n".join([*head, rows(ang, 1), "0.0", rows(cd, 2)]) + "\r\n"
+    return "\r\n".join([*head, rows(ang, 2), "0.0", rows(cd, 2)]) + "\r\n"
