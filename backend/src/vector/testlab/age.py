@@ -105,6 +105,17 @@ def analyse(temps_c: Arr, time: Arr, value: Arr, limit: float, use_c: float,
         ys.append(vv[o] / base)
     if len(levels) < 2:
         raise ValueError("ageing needs at least two temperatures, 5 K or more apart")
+    # a life needs a loss: at each temperature, the mean of the last third against the start
+    kept = [float(np.mean(y[-max(1, len(y) // 3) :])) for y in ys]
+    if min(kept) > 0.95:
+        raise ValueError(
+            f"the property does not fall in these tests ({100 * min(kept):.0f}% of the first value "
+            "at least): no life can be calculated"
+        )
+    if max(kept) >= 1:
+        t0 = levels[int(np.argmax(kept))]
+        raise ValueError(f"the property does not fall at {t0:g} °C: test longer there, or leave "
+                         "this temperature out")  # fmt: skip
     kinds = ["zero", "first", "root"] if kind == "auto" else [kind]
     tried = {k: rates(levels, ts, ys, k) for k in kinds}
     best = min(tried, key=lambda k: tried[k][1])
@@ -116,7 +127,8 @@ def analyse(temps_c: Arr, time: Arr, value: Arr, limit: float, use_c: float,
     # temperatures at which the limit was really reached in the test
     seen = [bool(np.min(y) <= limit) for y in ys]
     out |= {"kind": best, "rms": math.sqrt(sse / n), "levels": levels, "lives": life.tolist(),
-            "seen": seen, "curves": list(zip(ts, ys, strict=True)), "rates": ks.tolist(),
+            "seen": seen, "peak": max(float(y.max()) for y in ys),
+            "curves": list(zip(ts, ys, strict=True)), "rates": ks.tolist(),
             "tried": {k: math.sqrt(v[1] / n) for k, v in tried.items()}}  # fmt: skip
     return out
 

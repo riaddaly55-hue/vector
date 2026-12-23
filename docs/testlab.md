@@ -19,15 +19,20 @@ values, not measured".
 | `testlab.relax` | relaxation as springs and dampers, creep, stiffness and damping when vibrating | Prony series with non-negative parts; exact creep of the same model |
 | `testlab.plan` | settings, repeats, blocks, random order, sheet to fill in, steps, what to write down, dangers | full, three-level, fractional, central composite and Latin plans; power from the non-central t |
 | `testlab.compare` | which groups really differ, repeatability and reproducibility, Weibull strength | Welch, Holm; ISO 5725-2; greatest likelihood |
-| `testlab.effects` | which factors of a plan matter and what is mixed | least squares on coded factors with pairs, 95 % ranges |
+| `testlab.effects` | which factors of a plan matter and what is mixed | least squares on coded factors with pairs and, from three settings on, squares; blocks taken out; test for lack of fit; 95 % ranges |
 
 All are R0 (`testlab.model`): arithmetic only, no device, no network, no files; the HUD reads a chosen file in the browser
-and sends its text. Columns are found by their headings and units (N, kN, MPa, %, psi, °F and others); decimal commas and
+and sends its text. Columns are found by their headings and units (N, kN, MPa, %, psi, ksi, °C, K, °F, seconds to years and others; a unit VECTOR does not know is refused); decimal commas and
 semicolons are read. Tables hold at most 200,000 characters.
 
 The chat reads a pasted table with a short line before it, "melt spinning of PET at 1500 m/min" and "cooling time of a 3 mm
 PP part" by rules, in English and Arabic; everything else goes through the planner. A table pasted
 into the command bar opens in the chat's text field, unsent, because one line cannot hold it.
+
+**Where a pasted table goes.** A table the rules recognise is calculated on this computer. Any other question about it, and
+later messages of the same conversation, are personal data: they stay with the local model unless the owner has allowed a
+hosted model for personal data. The chat says so under a pasted table; "local only" keeps everything here. A file opened in
+the lab is only sent to VECTOR itself.
 
 ## Checks
 
@@ -49,6 +54,9 @@ into the command bar opens in the chat's text field, unsent, because one line ca
 | Bending at the overlap ends | Goland and Reissner: 1 for small, 0.26 for large loads | within 0.02 |
 | Ageing data made with 100 kJ/mol | the value itself | within 0.1 %, life within 1 % |
 | Spring and damper solid | closed form of creep, storage and loss | within 0.0001 % |
+| The same solid, fitted to its curve (time constants 100, 178, 300, 560, 1000 s) | closed forms | stiffness and creep within 0.1 %, greatest damping within 0.3 % |
+| Surface 5 + 2a − 3a² + ab − b² | top by hand | exact |
+| Stiffness 200 GPa with 1 % noise, 30 curves | input | mean within 2 % |
 | Power of a comparison | Cohen's tables | within 0.003 |
 | 2³ pilot plant | Box, Hunter and Hunter: 23, −5, 1.5, 10 | equal |
 | Welch test, Weibull line | SciPy | equal; within 0.1 % |

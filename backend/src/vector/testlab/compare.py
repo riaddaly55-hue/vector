@@ -93,46 +93,109 @@ def weibull(v: Arr) -> dict[str, float]:
     return {"m": m, "scale": scale, "one_percent": scale * (-math.log(0.99)) ** (1 / m)}
 
 
-def effects(names: list[str], x: Arr, y: Arr) -> dict[str, Any]:
-    """Main effects and pairs by least squares. ``x``: factors as measured; the effect is the change
-    of the result from the lowest to the highest setting."""
+def effects(names: list[str], x: Arr, y: Arr, blocks: list[str] | None = None) -> dict[str, Any]:
+    """Main effects, pairs and, for factors with three or more settings, squares by least squares.
+    ``x``: factors as measured; the effect is the change of the result from the lowest to the
+    highest setting, for a square the height of both ends above the middle. ``blocks``: days or
+    batches; their means are fitted as well, so that they do not count as scatter."""
     n, k = x.shape
     lo, hi = x.min(axis=0), x.max(axis=0)
     if np.any(hi <= lo):
         bad = names[int(np.nonzero(hi <= lo)[0][0])]
         raise ValueError(f"the factor {bad} never changes")
     z = 2 * (x - lo) / (hi - lo) - 1
-    cols, labels = [np.ones(n)], [""]
-    for i in range(k):
-        cols.append(z[:, i])
-        labels.append(names[i])
-    if np.linalg.matrix_rank(np.column_stack(cols)) < k + 1:
+    cols, labels = [np.ones(n), *z.T], ["", *names]
+
+    def full(more: list[Arr], spare: int = 1) -> bool:
+        a = np.column_stack(more)
+        return a.shape[1] <= n - spare and bool(
+            np.linalg.matrix_rank(a, tol=1e-7 * n) == a.shape[1]
+        )
+
+    if not full(cols, 0):
         raise ValueError("two factors always change together: their effects cannot be separated")
     if n < k + 2:
         raise ValueError("more runs than factors are needed")
+    days: list[Arr] = []
+    kinds = sorted(set(blocks or []))
+    if blocks and len(kinds) > 1:
+        shares = [np.array([b == q for b in blocks], dtype=float) for q in kinds[1:]]
+        if full([*cols, *shares]):
+            days = [q - q.mean() for q in shares]
     mixed = []
     for i, j in itertools.combinations(range(k), 2):
-        test = np.column_stack([*cols, z[:, i] * z[:, j]])
-        if test.shape[1] < n - 1 and np.linalg.matrix_rank(test, tol=1e-7 * n) == test.shape[1]:
+        if full([*cols, *days, z[:, i] * z[:, j]], 2):
             cols.append(z[:, i] * z[:, j])
             labels.append(f"{names[i]} × {names[j]}")
         else:
             mixed.append(f"{names[i]} × {names[j]}")
-    a = np.column_stack(cols)
+    many = [i for i in range(k) if len(np.unique(np.round(z[:, i], 6))) > 2]
+    curved = bool(many) and full([*cols, *days, *(z[:, i] ** 2 for i in many)])
+    if curved:
+        cols += [z[:, i] ** 2 for i in many]
+        labels += [f"{names[i]}²" for i in many]
+    elif many:
+        mixed += [f"{names[i]}²" for i in many]
+    a = np.column_stack([*cols, *days])
     b, *_ = np.linalg.lstsq(a, y, rcond=None)
     rest = y - a @ b
     df = n - a.shape[1]
     s2 = float(rest @ rest) / df
+    # does the model miss something? the scatter of repeats against the rest
+    key: dict[tuple[float, ...], list[int]] = {}
+    for row, q in enumerate(np.round(a, 6).tolist()):
+        key.setdefault(tuple(q), []).append(row)
+    pure_df = n - len(key)
+    pure = float(sum(np.sum((y[g] - y[g].mean()) ** 2) for g in key.values()))
+    miss_df, lack = df - pure_df, None
+    if miss_df > 0 and pure_df > 0 and pure > 1e-20 * float(np.sum(y**2) + 1e-300):
+        f = max(float(rest @ rest) - pure, 0) / miss_df / (pure / pure_df)
+        lack = float(stats.f.sf(f, miss_df, pure_df))
     se = np.sqrt(np.diag(np.linalg.inv(a.T @ a)) * s2)
-    q = float(stats.t.ppf(0.975, df))
+    q95 = float(stats.t.ppf(0.975, df))
     rows = []
     for i in range(1, len(labels)):
         t = abs(float(b[i])) / max(float(se[i]), 1e-300)
-        rows.append({"name": labels[i], "effect": 2 * float(b[i]), "range": 2 * q * float(se[i]),
+        size = 1 if labels[i].endswith("²") else 2
+        rows.append({"name": labels[i], "effect": size * float(b[i]),
+                     "range": size * q95 * float(se[i]),
                      "p": 2 * float(stats.t.sf(t, df))})  # fmt: skip
     ss = float(np.sum((y - y.mean()) ** 2))
-    best = z[int(np.argmax(y))]
+    top = _top(k, z, b[: len(labels)], labels, names) if curved else None
+    shift = np.r_[0.0, b[len(labels) :]] if days else np.zeros(0)
     return {"rows": sorted(rows, key=lambda r: -abs(float(r["effect"]))), "mean": float(b[0]),
             "s": math.sqrt(s2), "df": df, "r2": 1 - float(rest @ rest) / ss if ss else 0.0,
-            "mixed": mixed, "fit": a @ b, "best": best, "z": z, "b": b,
-            "labels": labels}  # fmt: skip
+            "mixed": mixed, "fit": a @ b, "z": z, "b": b[: len(labels)], "labels": labels,
+            "lack_p": lack, "repeat_s": math.sqrt(pure / pure_df) if pure_df else None,
+            "blocks": len(kinds) if days else 0, "block_range": float(np.ptp(shift)) if days else 0,
+            "top": {n: float(lo[i] + (top[0][i] + 1) / 2 * (hi[i] - lo[i]))
+                    for i, n in enumerate(names)} if top else None,
+            "top_value": top[1] if top else None}  # fmt: skip
+
+
+def _top(k: int, z: Arr, b: Arr, labels: list[str], names: list[str]) -> tuple[Arr, float]:
+    """Highest value of the fitted surface inside the tested ranges."""
+    lin, quad = b[1 : k + 1], np.zeros((k, k))
+    pair = {f"{names[i]} × {names[j]}": (i, j) for i, j in itertools.combinations(range(k), 2)}
+    pair |= {f"{names[i]}²": (i, i) for i in range(k)}
+    for name, value in zip(labels[k + 1 :], b[k + 1 :], strict=True):
+        i, j = pair[name]
+        quad[i, j] += value / 2
+        quad[j, i] += value / 2
+    best, high = z[0], -math.inf
+    starts = list(itertools.product((-1.0, 0.0, 1.0), repeat=min(k, 5)))
+    for s in starts:
+        x = np.r_[np.array(s), np.zeros(k - len(s))]
+        for _ in range(200):  # one factor after the other, each to its own best value
+            old = x.copy()
+            for i in range(k):
+                slope = lin[i] + 2 * float(quad[i] @ x) - 2 * quad[i, i] * x[i]
+                c = quad[i, i]
+                ends = [-1.0, 1.0] + ([float(np.clip(-slope / 2 / c, -1, 1))] if c < 0 else [])
+                x[i] = max(ends, key=lambda v: slope * v + c * v * v)
+            if np.abs(x - old).max() < 1e-9:
+                break
+        v = float(b[0] + lin @ x + x @ quad @ x)
+        if v > high:
+            best, high = x, v
+    return best, high

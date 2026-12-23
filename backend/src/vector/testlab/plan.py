@@ -97,10 +97,9 @@ def order(rows: int, times: int, blocks: int, seed: int) -> list[tuple[int, int,
     when there are enough of them."""
     rng = np.random.default_rng(seed)
     all_runs = [(i, r) for r in range(times) for i in rng.permutation(rows).tolist()]
-    size = math.ceil(len(all_runs) / blocks)
-    out = []
-    for b in range(blocks):
-        part = all_runs[b * size : (b + 1) * size]
+    out, n = [], len(all_runs)
+    for b in range(blocks):  # sizes differ by one run at most
+        part = all_runs[b * n // blocks : (b + 1) * n // blocks]
         out += [(*part[i], b + 1) for i in rng.permutation(len(part)).tolist()]
     return out
 

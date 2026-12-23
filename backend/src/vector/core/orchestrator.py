@@ -506,6 +506,9 @@ class CoreEngine:
                 and cmd.mode == "auto"
                 and wants_tools(cmd.content)
                 and multi_step(cmd.content)
+                # a table of measurements that a rule reads is calculated here: words in its cells
+                # must not send it to a hosted planner
+                and ENGINES.pasted_table(cmd.content) is None
             ):
                 plan_tried = True
                 planned = await self._toolplan(h, u, cmd, actor, started)

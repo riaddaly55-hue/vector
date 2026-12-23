@@ -214,6 +214,6 @@ export function EffectsStage({ d }: Props) {
     </svg>)}
     <p className="vx-ms-dim">{w("s.effects_note")}</p>
     <Graph id="tl-graph" title={w("s.fit")} x={w("t.calculated")} y={w("t.measured")} traces={[{ name: "", x: ends, y: ends }]} points={[{ name: "", x: fit, y: real }]} />
-    <p className="vx-ms-dim" dir="ltr">{w("t.best")}: {Object.entries(d.best as Record<string, number>).map(([k, v]) => `${k} ${n3(v)}`).join(", ")} → {maybe(d.best_value)}</p>
+    <p className="vx-ms-dim" dir="ltr">{w("t.best")}: {Object.entries(d.best as Record<string, number>).map(([k, v]) => `${k} ${n3(v)}`).join(", ")} → {maybe(d.best_value)}{d.top ? <><br />{w("t.top")}: {Object.entries(d.top as Record<string, number>).map(([k, v]) => `${k} ${n3(v)}`).join(", ")} → {maybe(d.top_value)}</> : null}</p>
   </div>;
 }

@@ -1,14 +1,19 @@
 """Materials test lab (Directive #6 M7) against closed forms and published values."""
 
+import asyncio
+import csv as csvlib
 import dataclasses
+import io
 import math
+import time
 
 import pytest
 
 np = pytest.importorskip("numpy")
 
-from vector.core.engines import read_intent  # noqa: E402
+from vector.core.engines import pasted_table, read_intent  # noqa: E402
 from vector.guardian.models import CAPABILITIES, Risk  # noqa: E402
+from vector.kernel import budget  # noqa: E402
 from vector.testlab import age, bond, flow, plan, relax, spin, table, tensile  # noqa: E402
 from vector.testlab import compare as cp  # noqa: E402
 from vector.tools import testlab as T  # noqa: E402
@@ -47,7 +52,7 @@ def test_tables_in_many_forms(text):
 def test_tables_say_what_they_assume_and_refuse():
     t = table.read("strain,stress\n0,0\n5,10\nbad,x\n10,20", [table.STRAIN, table.SIGMA])
     assert t.numbers["strain"] == pytest.approx([0, 0.05, 0.1]) and t.skipped == 1
-    assert any("percent" in n for n in t.notes) and any("1 rows" in n for n in t.notes)
+    assert any("percent" in n for n in t.notes) and any("1 row " in n for n in t.notes)
     for bad in ("a,b\nx,y\nz,w", "strain (furlong),stress\n1,2\n3,4", "one line", "1e999,2\n3,x"):
         with pytest.raises(ValueError):
             table.read(bad, [table.STRAIN, table.SIGMA])
@@ -202,7 +207,7 @@ def test_isothermal_thread():
 def test_melt_spinning_keeps_the_mass_and_cools():
     d, text = run("melt_spin")
     area = math.pi * (d["d_um"] / 2e6) ** 2
-    assert area * 1180 * 1000 / 60 == pytest.approx(1.5 / 60000, rel=0.01)
+    assert area * spin.SOLID["pet"] * 1000 / 60 == pytest.approx(1.5 / 60000, rel=0.01)
     assert d["dtex"] == pytest.approx(15) and d["solid"] and 0.1 < d["freeze_m"] < 2
     assert d["line"]["c"] == sorted(d["line"]["c"], reverse=True)
     fast, _ = run("melt_spin", speed_m_min=3000)
@@ -296,7 +301,7 @@ def test_lap_tool_answers():
     assert brittle["holds_n"] < d["holds_n"] and "brittle" in words
     twice, _ = run("lap", double=True, t2_mm=3.2)
     assert twice["mean_mpa"] == pytest.approx(3.2) and twice["peel_mpa"] == 0
-    assert "does not hold" in run("lap", load_n=50_000)[1]
+    assert "less than this load" in run("lap", load_n=50_000)[1]
 
 
 # ---- time
@@ -488,3 +493,258 @@ def test_chat_requests_are_read_exactly(text, tool, args):
 def test_open_requests_go_to_the_planner(text):
     got = read_intent(text)
     assert got is None or not got.tool_id.startswith("testlab.")
+
+
+# ---- found by the independent review
+
+
+def test_numbers_and_names_in_quotes():
+    d, _ = run("tensile", csv='strain (%),stress (MPa)\n' + "\n".join(
+        f'"{q:.1f}","{400 * q:,.0f}"' for q in np.linspace(0, 5, 11)))  # fmt: skip
+    assert d["strength_mpa"] == pytest.approx(2000) and d["break_pct"] == pytest.approx(5)
+    german = table.read("strain (%);stress (MPa)\n0,0;0,5\n1,5;1.234,5\n2;2.000",
+                        [table.STRAIN, table.SIGMA])  # fmt: skip
+    assert german.numbers["stress"] == pytest.approx([0.5, 1234.5, 2000])
+    with pytest.raises(ValueError, match="quotes"):
+        table.read("strain (%),stress (MPa)\n0,0\n5,2,000", [table.STRAIN, table.SIGMA])
+    d, _ = run("compare", csv='group,strength\n"steel, bare",1\n"steel, bare",2\nb,3\nb,5')
+    assert [g["name"] for g in d["groups"]] == ["steel bare", "b"]
+
+
+def test_long_and_similar_names_stay_apart():
+    a, b = "aluminium sandblasted and primed", "aluminium sandblasted and etched"
+    rows = [f"{a},{v}" for v in (10, 10.2, 10.1)] + [f"{b},{v}" for v in (11, 11.2, 11.1)]
+    d, _ = run("compare", csv="\n".join(["group,strength", *rows, "A,1", "A,2", "A*,5", "A*,6"]))
+    names = [g["name"] for g in d["groups"]]
+    assert len(set(names)) == 4 and all(len(n) <= 28 for n in names)
+
+
+@pytest.mark.parametrize(
+    ("head", "row", "want"),
+    [
+        ("strain,stress_ksi", "0.001,29", {"stress": 199.95}),
+        ("strain,stress ksi", "0.001,29", {"stress": 199.95}),
+        ("strain_pct,stress, true", "1,5", {"strain": 0.01}),
+        ("temp °F,time weeks", "212,1", {"temp": 100, "time": 604800}),
+        ("temp (F),time (h)", "212,1", {"temp": 100}),
+        ("temp_f,time_min", "212,1", {"temp": 100, "time": 60}),
+        ("temperature_C,time", "100,1", {"temp": 100, "time": 3600}),
+    ],
+)
+def test_units_without_brackets(head, row, want):
+    cols = [table.STRAIN, table.SIGMA, table.TEMP, table.TIME]
+    sep = ";"
+    text = f"{head.replace(',', sep, 1)}\n{row.replace(',', sep)}\n{row.replace(',', sep)}"
+    t = table.read(text, cols)
+    for k, v in want.items():
+        assert t.numbers[k][0] == pytest.approx(v, rel=1e-4)
+
+
+@pytest.mark.parametrize("head", ["stress tsi", "stress_xyz", "stress [foo]", "stress lb/ft²"])
+def test_unknown_units_are_refused(head):
+    with pytest.raises(ValueError, match="known"):
+        table.read(f"strain;{head}\n0;1\n1;2", [table.STRAIN, table.SIGMA])
+
+
+def test_every_polymer_can_be_cooled_and_spun():
+    for key, p in flow.P_BY_KEY.items():
+        assert run("process", polymer=key)[0]["cool_s"] > 0 and p.mould_c < p.out_c, key
+        assert key in spin.SOLID
+    with pytest.raises(ValueError, match="bar"):
+        run("process", size_mm=0.05, length_mm=5000, flow_cm3_s=5000)
+
+
+def test_curved_effects_are_seen():
+    rng, rows = np.random.default_rng(1), ["temperature,speed,strength"]
+    for t in (190, 210, 230):
+        for v in (20, 40, 60):
+            rows += [f"{t},{v},{60 - 15 * ((t - 210) / 20) ** 2 + rng.normal(0, 0.3):.3f}"
+                     for _ in range(2)]  # fmt: skip
+    d, text = run("effects", csv="\n".join(rows))
+    assert d["rows"][0]["name"] == "temperature²"
+    assert d["rows"][0]["effect"] == pytest.approx(-15, abs=0.5)
+    assert d["top"]["temperature"] == pytest.approx(210, abs=1)
+    assert d["top_value"] == pytest.approx(60, abs=0.6) and d["s"] < 0.6
+    assert "No effect" not in text and "Highest by this model" in text
+    # corners and centre: something bends, but not which factor: no "no effect"
+    rows = ["a,b,y"]
+    for a, b in ((-1, -1), (-1, 1), (1, -1), (1, 1), (0, 0)):
+        rows += [f"{a},{b},{50 + 9 * (a == 0) + rng.normal(0, 0.3):.3f}" for _ in range(3)]
+    d, text = run("effects", csv="\n".join(rows))
+    assert d["lack_p"] < 0.001 and "miss something" in text and "No effect" not in text
+    assert "a²" in d["mixed"]
+
+
+def test_top_of_a_surface():
+    """y = 5 + 2a − 3a² + ab − b²: by hand a = 0.3636, b = 0.1818."""
+    z = np.array([[a, b] for a in (-1, 0, 1) for b in (-1, 0, 1)], dtype=float)
+    y = 5 + 2 * z[:, 0] - 3 * z[:, 0] ** 2 + z[:, 0] * z[:, 1] - z[:, 1] ** 2
+    r = cp.effects(["a", "b"], z, y)
+    assert r["top"] == pytest.approx({"a": 4 / 11, "b": 2 / 11}, abs=1e-6)
+    assert r["top_value"] == pytest.approx(5 + 4 / 11)
+
+
+def test_blocks_are_taken_out():
+    rng, rows = np.random.default_rng(2), ["block,run,a,y"]
+    for day in range(3):
+        rows += [f"{day + 1},{i},{a},{50 + 5 * a + 20 * day + rng.normal(0, 0.3):.3f}"
+                 for i, a in enumerate((-1, 1, -1, 1))]  # fmt: skip
+    d, text = run("effects", csv="\n".join(rows))
+    q = d["rows"][0]
+    assert q["effect"] == pytest.approx(10, abs=0.5) and q["range"] < 1 and d["blocks"] == 3
+    assert d["block_range"] == pytest.approx(40, abs=1) and "taken out" in text
+    assert "not used: run" in text
+    # one day for each setting: cannot be separated, and it says so
+    _, text = run("effects", csv="day,a,y\nx,-1,1\nx,-1,2\ny,1,5\ny,1,6")
+    assert "cannot be separated" in text
+
+
+def test_plans_keep_to_their_limits():
+    for low, high in ((100010, 100040), (12000, 12004), (293.15, 298.15), (1e-6, 3e-6)):
+        for kind in ("three", "curve", "latin"):
+            d, _ = run("plan", design=kind, factors=[{"name": "a", "low": low, "high": high},
+                                                     {"name": "b", "low": 0, "high": 1}])  # fmt: skip
+            v = {s["values"][0] for s in d["sheet"]}
+            assert min(v) >= low and max(v) <= high and len(v) >= 3
+            if kind != "latin":
+                assert {low, high} <= v
+            read = [float(x.split(",")[3]) for x in d["csv"].splitlines()[1:]]
+            assert read == [s["values"][0] for s in d["sheet"]]
+    two = [{"name": n, "low": 0, "high": 1} for n in "ab"]
+    d, _ = run("plan", factors=two, repeats=4, blocks=7)
+    sizes = [sum(s["block"] == b for s in d["sheet"]) for b in range(1, 8)]
+    assert sorted(sizes) == [2, 2, 2, 2, 2, 3, 3]
+    five = [{"name": n, "low": 0, "high": 1} for n in "abcde"]
+    d, text = run("plan", factors=five, design="fraction")
+    assert d["resolution"] == 5 and not d["mixed"] and "told apart" in text
+
+
+def test_no_life_without_a_loss():
+    for sign in (1, 0):
+        rows = ["temp (C),time (h),strength"]
+        for t in (70, 90, 110):
+            k = 0.002 * math.exp(90e3 / 8.314 * (1 / 363.15 - 1 / (t + 273.15)))
+            rows += [f"{t},{h},{40 * (1 + sign * 0.4 * (1 - math.exp(-k * h))):.3f}"
+                     for h in (0, 50, 200, 800)]  # fmt: skip
+        with pytest.raises(ValueError, match="does not fall"):
+            run("ageing", csv="\n".join(rows))
+    assert "hotter than every test" in run("ageing", use_c=200)[1]
+
+
+@pytest.mark.parametrize("end", [0.5, 0.8, 0.99, 1.01, 3])
+def test_a_rubber_is_a_rubber_at_any_strain(end):
+    e = np.linspace(0, end, 200)
+    s = 2 * (1 + e - 1 / (1 + e) ** 2)
+    d, text = run("tensile", csv=csv("strain (-),stress (MPa)", e, s))
+    assert d["kind"] == "rubber" and "proof" not in text
+
+
+def test_a_slack_thread_is_named():
+    d, text = run("melt_spin", g_min=10, hole_mm=1, speed_m_min=200, length_m=5)
+    assert d["slack"] and "slack" in text and "pulled with" not in text
+    assert not run("melt_spin")[0]["slack"]
+
+
+@pytest.mark.parametrize("tau", [100, 178, 300, 560, 1000])
+def test_standard_solid_from_its_data_at_any_time_constant(tau):
+    t = np.logspace(0, 5, 60)
+    e = 200 + 800 * np.exp(-t / tau)
+    d, text = run("relax", csv=csv("time (s),modulus (MPa)", t, e), hours=tau / 3600, stress_mpa=1)
+    assert d["at_mpa"] == pytest.approx(200 + 800 / math.e, rel=1e-3)
+    # creep: 1/J0 = 1000, 1/J∞ = 200, time constant τ·1000/200
+    j = 1 / 200 - (1 / 200 - 1 / 1000) * math.exp(-1 / 5)
+    assert d["creep_pct"] == pytest.approx(100 * j, rel=1e-3)
+    assert d["damping"] == pytest.approx(800 / 2 / math.sqrt(200 * 1000), rel=3e-3)
+    w = math.sqrt(200 / 1000) / tau
+    assert d["damping_hz"] == pytest.approx(w / 2 / math.pi, rel=0.08)
+    assert "badly" not in text
+
+
+def test_relaxation_refuses_what_rises():
+    t = np.logspace(0, 4, 20)
+    with pytest.raises(ValueError, match="rises"):
+        run("relax", csv=csv("time (s),modulus (MPa)", t, 200 + 100 * np.log10(t)))
+
+
+def test_stiffness_with_noise_and_few_points():
+    rng, found = np.random.default_rng(3), []
+    for _ in range(30):
+        e = np.concatenate([np.linspace(0, 0.002, 60), np.linspace(0.002, 0.1, 300)[1:]])
+        s = np.where(e <= 0.002, 200e3 * e, 400 + (e - 0.002) * 1000)
+        d, _ = run("tensile", csv=csv("strain (-),stress (MPa)", e, s + rng.normal(0, 5, len(e))))
+        found.append(d["e_mpa"] / 200e3)
+    assert np.mean(found) == pytest.approx(1, abs=0.02)
+    e = np.arange(0, 0.1, 0.002)
+    s = np.where(e <= 0.002, 200e3 * e, 400 + (e - 0.002) * 1000)
+    d, text = run("tensile", csv=csv("strain (-),stress (MPa)", e, s))
+    assert d["coarse"] and "cannot be used" in text
+
+
+def test_percent_without_a_unit_is_guessed_from_the_stiffness():
+    e = np.linspace(0, 1.2, 60)
+    d, text = run("tensile", csv=csv("strain,stress (MPa)", e, 700 * e))
+    assert d["e_mpa"] == pytest.approx(70e3, rel=1e-3) and "read as percent" in text
+
+
+def test_strain_rate_column_does_not_make_it_rheology():
+    rows = "\n".join(f"{i / 10},{i * 10},0.001" for i in range(8))
+    got = read_intent(f"strain (%),stress (MPa),strain rate (1/s)\n{rows}")
+    assert got.tool_id == "testlab.tensile"
+
+
+# ---- found by the security audit
+
+
+def test_hostile_headings_and_names_are_quick():
+    start = time.perf_counter()
+    for head in ("strain [" + " " * 150_000 + "x", "strain " + "( " * 70_000, "strain [" * 20_000):
+        with pytest.raises(ValueError):
+            run("tensile", csv=f"{head},stress\n1,2")
+    with pytest.raises(ValueError):
+        run("tensile", csv="strain [" + " " * 180 + "x,stress\n1,2")
+    names = table.distinct(["<" * (i + 1) for i in range(3000)])
+    assert len(set(names)) == 3000
+    assert time.perf_counter() - start < 2
+
+
+def test_melt_spinning_keeps_to_its_time():
+    start = time.perf_counter()
+    with budget.limit(1), pytest.raises(budget.TooLong):
+        run("melt_spin", polymer="tpu", melt_c=420, hole_mm=5, g_min=0.0001, length_m=20,
+            air_c=-10.15, cross_m_s=0)  # fmt: skip
+    assert time.perf_counter() - start < 3
+
+
+def test_sheet_holds_no_formulas():
+    names = ["=1+1", " @SUM(A1:A9)", '"x', "-a,b"]
+    d, _ = run("plan", factors=[{"name": n, "low": 0, "high": 1} for n in names])
+    rows = list(csvlib.reader(io.StringIO(d["csv"])))
+    assert rows[0][3:7] == ["'=1+1", "'@SUM(A1:A9)", '"x', "'-a,b"]
+    assert {len(r) for r in rows} == {8}
+    with pytest.raises(ValueError):
+        run("plan", factors=[{"name": "<>", "low": 0, "high": 1}])
+
+
+def test_absolute_zero_is_refused():
+    with pytest.raises(ValueError, match="absolute zero"):
+        run("ageing", csv="temp (C),time (h),value\n-273.15,0,1\n-273.15,1,0.5\n20,0,1\n20,1,0.4")
+
+
+def test_a_recognised_table_is_not_sent_to_a_planner():
+    head = "specimen,strain (%),stress (MPa)\n"
+    for name in ("then cured", "next", "جثم"):
+        text = head + "\n".join(f"{name},{i},{10 * i}" for i in range(8))
+        assert pasted_table(text).tool_id == "testlab.tensile"
+
+
+def test_the_core_calculates_a_pasted_table_itself(ctx):
+    from tests.test_toolplan import Router, Sink
+    from vector.core.orchestrator import ChatCommand
+    from vector.core.toolplanner import ToolPlanner
+
+    router = Router([])  # any question to a model fails the test
+    ctx.core.toolplanner = ToolPlanner(router, ctx.core.engines)
+    rows = "\n".join(f"next then cured,{i / 10},{10 * i}" for i in range(12))
+    text = f"analyse this tensile test\nspecimen,strain (%),stress (MPa)\n{rows}"
+    out = asyncio.run(ctx.core.handle(ChatCommand(request_id="testlab-1", content=text), Sink()))
+    assert not router.requests and "strength 110 MPa" in out.text

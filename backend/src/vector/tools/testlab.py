@@ -26,11 +26,25 @@ def _plain(s: str) -> str:
     return "".join(c for c in s if c.isprintable() and c not in "<>[]`|")
 
 
-Label = Annotated[
-    str,
-    StringConstraints(min_length=1, max_length=24, strip_whitespace=True),
-    AfterValidator(_plain),
-]
+def _name(s: str) -> str:
+    s = _plain(s).strip()
+    if not s:
+        raise ValueError("a name needs letters or digits")
+    return s
+
+
+Label = Annotated[str, StringConstraints(min_length=1, max_length=24), AfterValidator(_name)]
+
+
+def _sheet(rows: list[list[str]]) -> str:
+    """CSV text; a heading that a spreadsheet would take for a formula gets an apostrophe."""
+    import csv
+    import io
+
+    out = io.StringIO()
+    head = [f"'{h}" if h.lstrip()[:1] in ("=", "+", "-", "@") else h for h in rows[0]]
+    csv.writer(out, lineterminator="\n").writerows([head, *rows[1:]])
+    return out.getvalue().rstrip("\n")
 
 
 def _thin(n: int, most: int = 400) -> Any:
@@ -102,10 +116,22 @@ def _tensile(a: TensileArgs) -> tuple[dict[str, Any], str]:
         named = tb.groups(t, "specimen")
         if len(named) > 30:
             raise ValueError("at most 30 specimens")
+        if "strain" in t.guessed and float(np.max(e)) <= 1.5 and float(np.max(s)) > 20:
+            # a stiffness of only a few times the strength: these numbers are percent
+            i = named[0][1]
+            try:
+                soft = ts.stiffness(e[i], s[i])["e"] < 5 * float(np.max(s[i]))
+            except ValueError:
+                soft = False
+            if soft:
+                e = e / 100
+                notes.remove("strain has no unit: read as a fraction")
+                notes.append("strain has no unit: read as percent, a fraction gives a stiffness "
+                             "too low for this strength")  # fmt: skip
         curves = [(name, e[rows], s[rows]) for name, rows in named]
     else:
         curves = [("1", *ts.example(a.show))]
-    keep = ("e_mpa", "r2", "toe", "proof_mpa", "yield_mpa", "yield_strain", "strength_mpa",
+    keep = ("e_mpa", "r2", "e_err", "toe", "proof_mpa", "yield_mpa", "yield_strain", "strength_mpa",
             "strength_strain", "break_mpa", "break_strain", "left_strain", "tough_mj",
             "resilience_mj", "n", "k_mpa", "kind")  # fmt: skip
     rows: list[dict[str, Any]] = []
@@ -115,7 +141,7 @@ def _tensile(a: TensileArgs) -> tuple[dict[str, Any], str]:
         budget.check()
         r = last = ts.analyse(e, s, a.method, a.offset)
         i = _thin(len(r["strain"]), 300)
-        rows.append({"name": name, **{k: r[k] for k in keep}})
+        rows.append({"name": name, **{k: r[k] for k in keep}, "coarse": r["coarse"]})
         drawn.append({"name": name, "strain": _list(100 * r["strain"][i]),
                       "mpa": _list(r["stress"][i])})  # fmt: skip
     means: dict[str, Any] = {}
@@ -129,7 +155,7 @@ def _tensile(a: TensileArgs) -> tuple[dict[str, Any], str]:
     data = {
         **means, "kind": kind, "count": len(rows), "spread": spread, "specimens": rows,
         "curves": drawn, "offset": a.offset, "example": not a.csv.strip(), "notes": notes,
-        "break_pct": 100 * means["break_strain"],
+        "break_pct": 100 * means["break_strain"], "coarse": any(r["coarse"] for r in rows),
         "line": {"from": 100 * last["fit_from"], "to": 100 * last["fit_to"], "e": last["e_mpa"]},
     }  # fmt: skip
 
@@ -152,7 +178,15 @@ def _tensile(a: TensileArgs) -> tuple[dict[str, Any], str]:
         f", strength {pm('strength_mpa', 'MPa')}, strain at break {pm('break_strain', '%', 100)}, "
         f"toughness {pm('tough_mj', 'MJ/m³')}; {KINDS[kind]}. "
     )
-    if min(r["r2"] for r in rows) < 0.98:
+    if data["coarse"]:
+        text += (
+            "Too few points in the straight part: the stiffness comes out too low and cannot be "
+            "used, nor the proof stress. "
+        )
+    elif means["e_err"] > 0.03:
+        sure = 200 * means["e_err"]
+        text += f"The points scatter: the stiffness is sure to about ±{sure:.0f}% only. "
+    elif min(r["r2"] for r in rows) < 0.98:
         text += "The straight part is not very straight: check the start of the curve. "
     if len(set(kinds)) > 1:
         text += "The specimens fail in different ways: look at each one. "
@@ -173,7 +207,7 @@ class RheologyArgs(Args):
 
 
 LAW_NAMES = {
-    "newton": "Newton, no thinning", "power": "power law", "cross": "Cross",
+    "newton": "Newton (no thinning)", "power": "power", "cross": "Cross",
     "carreau": "Carreau", "bingham": "Bingham", "casson": "Casson",
     "herschel": "Herschel-Bulkley",
 }  # fmt: skip
@@ -196,6 +230,7 @@ def _melt_example() -> str:
 def _rheology(a: RheologyArgs) -> tuple[dict[str, Any], str]:
     import numpy as np
 
+    from vector.kernel import budget
     from vector.testlab import flow
     from vector.testlab import table as tb
 
@@ -225,15 +260,25 @@ def _rheology(a: RheologyArgs) -> tuple[dict[str, Any], str]:
     ref = levels[len(levels) // 2] if levels else 0.0
     warm = temp if many else None
     kind = a.shift if many else ""
-    if a.law == "auto":
-        found = flow.fit_all(g, eta, warm, ref, kind)
-    else:
+    if a.law != "auto":
         law = flow.BY_KEY[a.law]
         if len(g) < len(law.names) + 2 + (2 if many else 0):
             raise ValueError("too few points for this law")
-        found = [flow.fit(law, g, eta, warm, ref, kind)]
+    try:
+        if a.law == "auto":
+            found = flow.fit_all(g, eta, warm, ref, kind)
+        else:
+            found = [flow.fit(law, g, eta, warm, ref, kind)]
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
+        if isinstance(exc, budget.TooLong):
+            raise
+        raise ValueError("the laws cannot be fitted to these data: check the columns, or take "
+                         "another law or temperature shift") from exc  # fmt: skip
     r = found[0]
     law = flow.BY_KEY[r["key"]]
+    if r["rms"] > 0.5:
+        raise ValueError(f"no flow law fits these data (off by {100 * r['rms']:.0f}% at best): "
+                         "check the columns and units")  # fmt: skip
 
     def at(rate: Any, t_c: float) -> Any:
         s = float(flow.shift(np.array([t_c]), ref, kind, r["q"])[0]) if many else 0.0
@@ -271,6 +316,8 @@ def _rheology(a: RheologyArgs) -> tuple[dict[str, Any], str]:
     text += (
         f"Best described by the {LAW_NAMES[law.key]} law: {parts}; off by {100 * r['rms']:.1f}%. "
     )
+    if r["rms"] > 0.1:
+        text += "That is a poor fit: do not trust values between the points. "
     text += (
         f"The viscosity falls {_say(thin)} times over the measured rates. "
         if thin > 1.15
@@ -327,6 +374,8 @@ def _process(a: ProcessArgs) -> tuple[dict[str, Any], str]:
     size, length, width = a.size_mm / 1e3, a.length_mm / 1e3, a.width_mm / 1e3
     flow_m = a.flow_cm3_s / 1e6
     r = flow.die(eta, a.shape, size, length, flow_m, width)
+    if r["dp"] > 5e8:
+        raise ValueError(f"this would need {r['dp'] / 1e5:.2g} bar; machines reach about 2000 bar")
     heat = r["dp"] / p.rho / p.cp
     cool = flow.cooling(p, a.wall_mm / 1e3, t)
     flows = np.geomspace(flow_m / 30, flow_m * 30, 25)
@@ -393,8 +442,11 @@ def _melt_spin(a: MeltSpinArgs) -> tuple[dict[str, Any], str]:
     i = _thin(len(r["z"]), 161)
     solid = r["freeze"] is not None
     fast = a.speed_m_min > 3500
+    slack = r["slack"]
+    end_um = 1e6 * (math.sqrt(4 * kg_s / (a.speed_m_min / 60) / spin.SOLID[p.key] / math.pi)
+                    if solid else float(r["d"][-1]))  # fmt: skip
     data = {
-        "name": p.name, "melt_c": t, "d_um": float(r["d"][-1]) * 1e6, "dtex": dtex,
+        "name": p.name, "melt_c": t, "d_um": end_um, "slack": slack, "dtex": dtex,
         "ratio": r["ratio"], "freeze_m": r["freeze"], "freeze_c": p.freeze_c,
         "end_c": float(r["t"][-1]), "force_mn": float(r["force"][-1]) * 1e3,
         "stress_mpa": float(r["stress"][-1]) / 1e6, "hole_m_s": r["v0"], "solid": solid,
@@ -406,8 +458,13 @@ def _melt_spin(a: MeltSpinArgs) -> tuple[dict[str, Any], str]:
     text = (
         f"{p.name} at {t:g} °C through a {a.hole_mm:g} mm hole, {a.g_min:g} g/min, wound at "
         f"{a.speed_m_min:g} m/min: fibre of {_say(data['d_um'])} µm ({_say(dtex)} dtex), drawn "
-        f"{_say(r['ratio'])} times, pulled with {_say(data['force_mn'])} mN "
-        f"({_say(data['stress_mpa'])} MPa). "
+        f"{_say(r['ratio'])} times"
+    )
+    text += (
+        ". Its own weight draws it: the winder does not pull, the thread hangs slack and swings. "
+        "Wind faster, or shorten the way. "
+        if slack
+        else f", pulled with {_say(data['force_mn'])} mN ({_say(data['stress_mpa'])} MPa). "
     )
     text += (
         f"It is solid ({p.freeze_c:g} °C) {_say(r['freeze'])} m below the hole. "
@@ -605,15 +662,17 @@ def _lap(a: LapArgs) -> tuple[dict[str, Any], str]:
     )
     text += "" if a.double else f", {_say(data['peel_mpa'])} MPa peeling"
     text += (
-        f". Holds about {_say(r['holds_n'])} N in a short test; the "
-        f"{'sheet yields' if r['weak'] == 'sheet' else 'glue gives way'} first. "
+        f". The {'sheet starts to yield' if r['weak'] == 'sheet' else 'glue gives way'} at about "
+        f"{_say(r['holds_n'])} N in a short test. "
     )
+    if r["weak"] == "sheet":
+        text += "It can carry more until it breaks, but the sheet bends for good. "
     if not r["tough"]:
         text += "This glue is brittle: the ends decide, a longer overlap adds little. "
     elif r["ends_n"] < 0.8 * r["full_n"]:
-        text += f"It starts to yield at the ends from {_say(r['ends_n'])} N. "
+        text += f"The glue starts to yield at the ends from {_say(r['ends_n'])} N. "
     if reserve < 1:
-        text += "It does not hold this load. "
+        text += "That is less than this load. "
     elif reserve < 3:
         text += "Less than 3 times the load: little for a glued joint. "
     return data, text + (
@@ -685,8 +744,16 @@ def _ageing(a: AgeingArgs) -> tuple[dict[str, Any], str]:
         text += f"95% range of the line alone: {_span(r['low'])} to {_span(r['high'])}. "
     else:
         text += "Two temperatures only: no range can be given, a third is needed. "
-    if r["ea"] <= 0:
-        text += "It ages no faster when hot: this law does not apply. "
+    if r["ea"] <= 0 or (r["ea_err"] is not None and r["ea"] < r["ea_err"]):
+        text += "It is not shown that it ages faster when hot: do not use this life. "
+    if r["rms"] > 0.1:
+        text += "The points lie far from these courses: do not use this life. "
+    if r["peak"] > 1.1:
+        text += (
+            f"The property first rises, to {100 * r['peak']:.0f}%: another process runs as well. "
+        )
+    if a.use_c > r["levels"][-1] + 5:
+        text += "The use is hotter than every test: other processes can start, a guess. "
     if far > 25:
         text += (
             f"The use lies {far:.0f} K below the coldest test: more than the 25 K standards allow. "
@@ -752,8 +819,10 @@ def _relax(a: RelaxArgs) -> tuple[dict[str, Any], str]:
         f"a constant {a.stress_mpa:g} MPa it stretches by {_say(data['creep_pct'])}% in that time. "
         f"Most damping (tan δ {_say(data['damping'])}) near {_say(data['damping_hz'])} Hz. "
     )
+    if r["rms"] > 0.03:
+        text += "The springs and dampers fit badly: damping and creep are rough. "
     if out:
-        text += "This time was not measured: the last measured stiffness is kept, a guess. "
+        text += "This time was not measured: a guess. "
     return data, text + "Only for small strains and this temperature. " + _notes(t.notes)
 
 
@@ -795,6 +864,14 @@ class PlanArgs(Args):
     seed: int = Field(1, ge=0, le=1_000_000, description="of the random order")
 
 
+def _setting(f: Factor, u: float) -> float:
+    """Value at −1…1, rounded to a thousandth of the range at most, never outside it."""
+    if abs(u) == 1:
+        return f.high if u > 0 else f.low
+    digits = 3 - math.floor(math.log10(f.high - f.low))
+    return min(f.high, max(f.low, round(f.low + (u + 1) / 2 * (f.high - f.low), digits)))
+
+
 def _plan(a: PlanArgs) -> tuple[dict[str, Any], str]:
     from vector.testlab import plan as pl
 
@@ -822,10 +899,7 @@ def _plan(a: PlanArgs) -> tuple[dict[str, Any], str]:
         raise ValueError("too many blocks for this number of runs")
     sheet: list[dict[str, Any]] = []
     for n, (i, rep, block) in enumerate(pl.order(len(x), times, a.blocks, a.seed), 1):
-        values = [
-            float(f"{f.low + (float(x[i][j]) + 1) / 2 * (f.high - f.low):.4g}")
-            for j, f in enumerate(a.factors)
-        ]
+        values = [_setting(f, float(x[i][j])) for j, f in enumerate(a.factors)]
         sheet.append({"run": n, "block": block, "setting": i + 1, "repeat": rep + 1,
                       "values": values})  # fmt: skip
     mixed: dict[str, list[str]] = {}
@@ -841,11 +915,11 @@ def _plan(a: PlanArgs) -> tuple[dict[str, Any], str]:
     standard, steps, record, danger = pl.TESTS[a.test]
     heads = ["run", "block", "repeat"]
     heads += [f"{f.name} ({f.unit})" if f.unit else f.name for f in a.factors]
-    csv = "\n".join(
-        [",".join(h.replace(",", " ") for h in [*heads, a.response])]
-        + [",".join([str(s["run"]), str(s["block"]), str(s["repeat"]),
-                     *(f"{v:g}" for v in s["values"]), ""]) for s in sheet]
-    )  # fmt: skip
+    lines = [[*heads, a.response]]
+    for run in sheet:
+        first = [str(run["run"]), str(run["block"]), str(run["repeat"])]
+        lines.append([*first, *(f"{v:.12g}" for v in run["values"]), ""])
+    csv = _sheet(lines)
     data = {
         "settings": len(x), "repeats": times, "needed": need, "total": total, "chance": chance,
         "resolution": level, "mixed": mixed, "sheet": sheet, "csv": csv,
@@ -867,6 +941,8 @@ def _plan(a: PlanArgs) -> tuple[dict[str, Any], str]:
             text += "Less than the usual 80%: more repeats are needed. "
     if level == 3:
         text += "Single effects are mixed with pairs of factors in this fraction. "
+    elif level and level > 4:
+        text += "Single effects and pairs can be told apart, only from higher ones not. "
     elif level:
         text += "Pairs of factors are mixed with each other in this fraction. "
     text += f"Method: {standard}. "
@@ -994,35 +1070,50 @@ def _effects(a: EffectsArgs) -> tuple[dict[str, Any], str]:
 
     own = bool(a.csv.strip())
     rows, comma = tb.split(a.csv if own else _effects_example())
-    heads = [tb.clean(re.sub(r"[\[(].*", "", h)) for h in rows[0]]
+    plain = [re.sub(r"[\[(].*", "", h).strip() for h in rows[0]]
+    heads = tb.distinct(plain)
     if all(tb._number(c, comma) is not None for c in rows[0]):
         raise ValueError("the first row must hold the names of the factors and of the result")
-    want = tb.clean(re.sub(r"[\[(].*", "", a.response)).lower() if a.response.strip() else ""
-    if want and want not in [h.lower() for h in heads]:
-        raise ValueError(f"no column {want!r}; there are: {', '.join(heads)}")
-    last = [h.lower() for h in heads].index(want) if want else len(heads) - 1
-    leave = re.compile(r"^(run|order|block|repeat|setting|no\.?|#|notes?)$", re.I)
-    use = [i for i, h in enumerate(heads) if i != last and not leave.match(h)]
+    want = re.sub(r"[\[(].*", "", a.response).strip().lower()
+    if want and want not in [h.lower() for h in plain]:
+        raise ValueError(f"no column {tb.clean(want)!r}; there are: {', '.join(heads[:10])}")
+    last = [h.lower() for h in plain].index(want) if want else len(heads) - 1
+    leave = re.compile(r"^(run|order|repeat|setting|no\.?|#|notes?)$", re.I)
+    group = re.compile(r"^(block|day|batch|operator)s?$", re.I)
+    days = [i for i, h in enumerate(heads) if i != last and group.match(h)]
+    left = [h for i, h in enumerate(heads) if i != last and leave.match(h)]
+    use = [i for i, h in enumerate(heads)
+           if i != last and i not in days and not leave.match(h)]  # fmt: skip
     if not 1 <= len(use) <= 7:
         raise ValueError("give 1 to 7 factor columns and one result")
     body, skipped = [], 0
+    named: list[str] = []
     for cells in rows[1:]:
         got = [tb._number(cells[i], comma) if i < len(cells) else None for i in [*use, last]]
         if any(v is None for v in got):
             skipped += 1
         else:
             body.append([float(v or 0.0) for v in got])
+            named.append(" / ".join(cells[i] if i < len(cells) else "" for i in days))
     if len(body) < 4:
         raise ValueError("at least 4 rows with numbers and a result are needed")
     if len(body) > 2000:
         raise ValueError("at most 2000 runs")
     m = np.array(body)
     names = [heads[i] for i in use]
-    r = cp.effects(names, m[:, :-1], m[:, -1])
+    blocks = len(set(named)) if days else 0
+    if blocks > 50:
+        raise ValueError("at most 50 blocks")
+    r = cp.effects(names, m[:, :-1], m[:, -1], named if days else None)
     sure = [q for q in r["rows"] if q["p"] < 0.05]
     order = np.argsort(m[:, -1])
     best = m[int(order[-1])]
     notes = [f"{skipped} rows without a result left out"] if skipped else []
+    if left:
+        notes.append("not used: " + ", ".join(left))
+    if blocks > 1 and not r["blocks"]:
+        notes.append(", ".join(heads[i] for i in days) + " cannot be separated from the factors: "
+                     "differences between them count as effects or scatter")  # fmt: skip
     data = {
         "rows": r["rows"], "mean": r["mean"], "s": r["s"], "df": r["df"], "r2": r["r2"],
         "mixed": r["mixed"], "names": names, "response": heads[last], "count": len(m),
@@ -1030,8 +1121,11 @@ def _effects(a: EffectsArgs) -> tuple[dict[str, Any], str]:
         "best_value": float(best[-1]), "fit": _list(r["fit"][:400]), "measured": _list(m[:400, -1]),
         "z": [_list(q) for q in r["z"][:400]], "b": _list(r["b"]), "labels": r["labels"],
         "ranges": [[float(m[:, j].min()), float(m[:, j].max())] for j in range(len(names))],
-        "example": not own, "notes": notes,
+        "example": not own, "notes": notes, "lack_p": r["lack_p"], "repeat_s": r["repeat_s"],
+        "blocks": r["blocks"], "block_range": r["block_range"], "top": r["top"],
+        "top_value": r["top_value"],
     }  # fmt: skip
+    missed = r["lack_p"] is not None and r["lack_p"] < 0.05
     text = "" if own else SHOWN
     text += f"{len(m)} runs. "
     text += (
@@ -1039,8 +1133,27 @@ def _effects(a: EffectsArgs) -> tuple[dict[str, Any], str]:
             f"{q['name']} {q['effect']:+.3g} ± {q['range']:.2g} ({_p(q['p'])})" for q in sure[:8]
         ) + ". "
         if sure
-        else "No effect is larger than the scatter. "
+        else "" if missed else "No effect is larger than the scatter. "
     )  # fmt: skip
+    if any(str(q["name"]).endswith("²") for q in sure):
+        text += "A square (²) tells how far both ends lie above the middle. "
+    if missed:
+        text += (
+            f"The settings differ by more than their repeats explain ({_p(r['lack_p'])}): these "
+            "effects miss something, such as a bend. Do not conclude from them; add settings "
+            "between the ends. "
+        )
+    if r["blocks"]:
+        text += (
+            f"Differences between the {r['blocks']} blocks (up to {_say(r['block_range'])}) are "
+            "taken out. "
+        )
+    if r["top"] and (sure or missed):
+        text += (
+            "Highest by this model: "
+            + ", ".join(f"{k} {_say(v)}" for k, v in r["top"].items())
+            + f" with {_say(r['top_value'])}. "
+        )
     text += f"Scatter {_say(r['s'])}, {100 * r['r2']:.0f}% of the spread explained. "
     if r["df"] < 3:
         text += "Very few spare runs: the ranges are wide, repeat the plan. "
@@ -1099,7 +1212,7 @@ def testlab_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.1.0",
+                version="0.2.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/testlab.md.",
             ),

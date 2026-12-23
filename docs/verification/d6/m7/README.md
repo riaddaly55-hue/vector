@@ -17,8 +17,20 @@ materials test workspace. All data shown are calculated examples or small made-u
 | `plan.jpg`, `ar_plan.jpg` | Experiment plan with cube, sheet in random order, steps and dangers. |
 | `compare_labs.jpg` | Four made-up laboratories read from a CSV file: which differ, repeatability, reproducibility. |
 | `effects.jpg` | Effects of three factors with 95 % ranges. |
+| `effects_curve.jpg` | A curved plan in two blocks: squares, blocks taken out, highest point of the model. |
 | `chat_en.jpg`, `chat_ar.jpg` | A table pasted into the command bar, analysed in chat by rules. |
 
-Reviews: security audit and first independent review running.
+## Reviews
+
+- First independent review (f1ecad2): 3/5. Twelve blockers: quoted cells split, similar names merged, unknown units replaced
+  by the usual one, long files cut, PET cooling failed, curved plans answered with "no effect", blocks ignored, plan settings
+  rounded away, a life for properties that rise, soft rubbers called ductile, slack threads called drawn, relaxation wrong
+  between decades. All fixed, each with a test named after it in `backend/tests/test_testlab.py`; also nine of its eleven
+  smaller points. Left: sheet yielding is reported, not the breaking load of the joint; fibre stress uses the melt density.
+- Security audit (f1ecad2): pass with fixes. A slow pattern in the unit reader froze the server for headings of thousands of
+  blanks; melt spinning ran on after its time limit; a recognised table with words such as "then" in a cell went to the
+  planner first; formulas in factor names reached the exported sheet. All fixed with tests; the chat now says where a pasted
+  table can go.
+- Second review: running.
 
 Methods, checks and limits: [`docs/testlab.md`](../../../testlab.md).

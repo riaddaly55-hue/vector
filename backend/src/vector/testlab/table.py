@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import re
 from dataclasses import dataclass, field
 
@@ -26,30 +27,66 @@ class Table:
     texts: dict[str, list[str]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     skipped: int = 0
+    guessed: list[str] = field(default_factory=list)
 
 
-STRESS = {"mpa": 1, "n/mm2": 1, "n/mm²": 1, "kpa": 1e-3, "pa": 1e-6, "gpa": 1e3, "psi": 0.00689476}
-FORCE = {"n": 1.0, "kn": 1e3, "lbf": 4.44822, "kgf": 9.80665, "نيوتن": 1.0}
-LENGTH = {"mm": 1.0, "cm": 10.0, "m": 1e3, "µm": 1e-3, "um": 1e-3, "in": 25.4, "مم": 1.0}
-TIME_S = {"s": 1.0, "sec": 1.0, "ms": 1e-3, "min": 60.0, "h": 3600.0, "hours": 3600.0, "d": 86400.0,
-          "days": 86400.0, "ساعة": 3600.0, "يوم": 86400.0, "ث": 1.0}  # fmt: skip
+STRESS = {"mpa": 1, "n/mm2": 1, "n/mm²": 1, "n/mm^2": 1, "megapascal": 1, "kpa": 1e-3, "pa": 1e-6,
+          "gpa": 1e3, "bar": 0.1, "psi": 0.00689476, "ksi": 6.89476, "msi": 6894.76,
+          "kn/mm2": 1e3, "kgf/mm2": 9.80665, "kg/mm2": 9.80665}  # fmt: skip
+FORCE = {"n": 1.0, "newton": 1.0, "newtons": 1.0, "kn": 1e3, "mn": 1e-3, "lbf": 4.44822,
+         "lb": 4.44822, "kgf": 9.80665, "kg": 9.80665, "gf": 0.00980665, "نيوتن": 1.0}  # fmt: skip
+LENGTH = {"mm": 1.0, "cm": 10.0, "m": 1e3, "µm": 1e-3, "um": 1e-3, "in": 25.4, "inch": 25.4,
+          "inches": 25.4, "ft": 304.8, "مم": 1.0}  # fmt: skip
+TIME_S = {"s": 1.0, "sec": 1.0, "second": 1.0, "seconds": 1.0, "ms": 1e-3, "min": 60.0,
+          "mins": 60.0, "minutes": 60.0, "h": 3600.0, "hr": 3600.0, "hrs": 3600.0, "hour": 3600.0,
+          "hours": 3600.0, "d": 86400.0, "day": 86400.0, "days": 86400.0, "wk": 604800.0,
+          "week": 604800.0, "weeks": 604800.0, "month": 2629800.0, "months": 2629800.0,
+          "yr": 31557600.0, "year": 31557600.0, "years": 31557600.0, "ساعة": 3600.0,
+          "يوم": 86400.0, "أسبوع": 604800.0, "سنة": 31557600.0, "ث": 1.0}  # fmt: skip
+#: how a unit is written in an answer
+SHOWN = {"mpa": "MPa", "n": "N", "c": "°C", "pa.s": "Pa·s", "pa": "Pa"}
+#: short words in a heading that are no unit
+WORDS = frozenset(
+    """true eng test max min. mean avg no nr at of raw data oven air set real load
+    head axis abs rel log corr""".split()  # noqa: SIM905
+)
 
-STRAIN = Column("strain", r"strain|elongation|انفعال|استطالة",
-                {"%": 0.01, "mm/mm": 1, "m/m": 1, "-": 1, "1": 1, "µε": 1e-6}, "?")  # fmt: skip
-SIGMA = Column("stress", r"stress|إجهاد|sigma|σ", STRESS, "mpa")
+STRAIN = Column("strain", r"strain(?![\s_]*rate)|elongation|انفعال|استطالة",
+                {"%": 0.01, "percent": 0.01, "pct": 0.01, "mm/mm": 1, "m/m": 1, "in/in": 1,
+                 "-": 1, "1": 1, "µε": 1e-6, "ue": 1e-6, "microstrain": 1e-6}, "?")  # fmt: skip
+SIGMA = Column("stress", r"stress(?![\s_]*rate)|إجهاد|sigma|σ", STRESS, "mpa")
 LOAD = Column("force", r"force|load|قوة|حمل", FORCE, "n")
 TRAVEL = Column(
     "travel", r"extension|displacement|travel|crosshead|position|إزاحة|تمدد", LENGTH, "mm"
 )
 SPECIMEN = Column("specimen", r"specimen|sample|عينة|test\s*no", {}, text=True)
 RATE = Column(
-    "rate", r"shear\s*rate|rate|معدل", {"1/s": 1, "s-1": 1, "s^-1": 1, "s⁻¹": 1, "/s": 1}, "1/s"
+    "rate",
+    r"shear[\s_]*rate|(?<!strain )(?<!strain_)rate|معدل",
+    {"1/s": 1, "s-1": 1, "s^-1": 1, "s⁻¹": 1, "/s": 1, "1/min": 1 / 60},
+    "1/s",
 )
 VISCOSITY = Column("viscosity", r"viscosity|لزوجة|eta|η",
                    {"pa.s": 1, "pa·s": 1, "pas": 1, "pa s": 1, "mpa.s": 1e-3, "mpa·s": 1e-3,
                     "mpas": 1e-3, "cp": 1e-3, "p": 0.1, "kpa.s": 1e3}, "pa.s")  # fmt: skip
 SHEAR = Column("shear", r"stress|إجهاد|tau|τ", {"pa": 1, "kpa": 1e3, "mpa": 1e6}, "pa")
-TEMP = Column("temp", r"temp\w*|درجة|حرارة|^t$", {"c": 1, "°c": 1, "°م": 1, "k": 1}, "c")
+TEMP = Column(
+    "temp",
+    r"temp(?:erature)?|درجة|حرارة|^t(?![a-z])",
+    {
+        "c": 1,
+        "°c": 1,
+        "°م": 1,
+        "celsius": 1,
+        "k": 1,
+        "°k": 1,
+        "kelvin": 1,
+        "f": 1,
+        "°f": 1,
+        "fahrenheit": 1,
+    },
+    "c",
+)
 TIME = Column("time", r"time|زمن|وقت", TIME_S, "h")
 MODULUS = Column("modulus", r"modulus|stiffness|معامل|صلابة", STRESS, "mpa")
 PROPERTY = Column("value", r"value|property|strength|retention|toughness|result|response|"
@@ -57,10 +94,17 @@ PROPERTY = Column("value", r"value|property|strength|retention|toughness|result|
                   {}, "")  # fmt: skip
 
 
+_GROUPS = re.compile(r"[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d*)?")
+
+
 def _number(s: str, comma: bool) -> float | None:
+    """``comma``: the comma is the decimal sign and the point divides thousands."""
     s = s.strip().replace("\u2212", "-").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789."))
     if comma:
-        s = s.replace(",", ".")
+        turned = s.translate(str.maketrans(",.", ".,"))
+        s = turned if "," not in turned or _GROUPS.fullmatch(turned) else s
+    if _GROUPS.fullmatch(s):
+        s = s.replace(",", "")
     if len(s) > 32 or not re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d{1,3})?", s):
         return None
     v = float(s)
@@ -68,36 +112,100 @@ def _number(s: str, comma: bool) -> float | None:
 
 
 def clean(s: str) -> str:
-    """Name of a group for answers: letters, digits and a few signs, short."""
-    return re.sub(r"[^\w .+\-/%°]", "", s).strip()[:24] or "?"
+    """Name of a group for answers: letters, digits and a few signs, short. The middle of a long
+    name goes: the ends tell names apart."""
+    s = re.sub(r"[^\w .+\-/%°]", "", s).strip()
+    return (s if len(s) <= 24 else f"{s[:12].rstrip()}…{s[-11:].lstrip()}") or "?"
+
+
+def distinct(raw: list[str]) -> list[str]:
+    """Short names, different ones for different texts."""
+    out: list[str] = []
+    used: set[str] = set()
+    count: dict[str, int] = {}
+    for r in raw:
+        name = base = clean(r)
+        while name in used:
+            count[base] = count.get(base, 1) + 1
+            name = f"{base} ({count[base]})"
+        used.add(name)
+        out.append(name)
+    return out
 
 
 def split(text: str) -> tuple[list[list[str]], bool]:
     """Rows of cells, and whether the comma is a decimal sign."""
+    rows, comma = _split(text)
+    if len(rows[0]) > 200 or max(map(len, rows[0])) > 200:
+        raise ValueError("at most 200 columns, each with a heading of at most 200 characters")
+    return rows, comma
+
+
+def _split(text: str) -> tuple[list[list[str]], bool]:
     lines = [x for x in text.replace("\r", "\n").replace("\ufeff", "").split("\n")
              if x.strip() and not x.lstrip().startswith("#")]  # fmt: skip
     if len(lines) > MAX_ROWS + 1:
         raise ValueError(f"at most {MAX_ROWS} rows")
     if len(lines) < 2:
         raise ValueError("give a table: one row of headings, then one row for each measurement")
-    probe = lines[min(1, len(lines) - 1)]
-    sign = next((c for c in ("\t", ";") if c in probe), None)
-    if sign:
-        dots = sum("." in x for x in lines[1:20])
-        commas = sum("," in x for x in lines[1:20])
-        return [[c.strip().strip('"') for c in x.split(sign)] for x in lines], commas > dots
-    if "," in probe:
-        return [[c.strip().strip('"') for c in x.split(",")] for x in lines], False
-    # single words and numbers divided by blanks; the heading may hold brackets
-    return [re.split(r"\s{2,}|\s+(?![\[(])", x.strip()) for x in lines], False
+    probe = lines[1]
+    sign = next((c for c in ("\t", ";", ",") if c in re.sub(r'"[^"]*"', "", probe)), None)
+    if sign is None:
+        # single words and numbers divided by blanks; the heading may hold brackets
+        return [re.split(r"\s{2,}|\s+(?![\[(])", x.strip()) for x in lines], False
+    try:
+        rows = [[c.strip() for c in next(csv.reader([x], delimiter=sign, skipinitialspace=True))]
+                for x in lines]  # fmt: skip
+    except csv.Error as exc:
+        raise ValueError("the table cannot be read") from exc
+    for n, cells in enumerate(rows[1:], 2):
+        if any(cells[len(rows[0]) :]):
+            raise ValueError(f"row {n} has more cells than the first row: put numbers that hold "
+                             "a comma in quotes")  # fmt: skip
+    # which sign is the decimal one? the last of both in a cell, else the one that cannot divide
+    # thousands
+    point = comma = 0
+    for cells in rows[1:200]:
+        for c in cells:
+            if not re.fullmatch(r"[+\-\u2212]?[\d.,]+([eE][+-]?\d+)?", c):
+                continue
+            if "," in c and "." in c:
+                comma += 9 * (c.rfind(",") > c.rfind("."))
+                point += 9 * (c.rfind(".") > c.rfind(","))
+            elif "," in c:
+                comma += 1 if sign != "," or not _GROUPS.fullmatch(c) else 0
+            else:
+                point += "." in c
+    return rows, comma > point
 
 
-def _unit(head: str) -> str:
-    m = re.search(r"[\[(]\s*([^\])]{0,20}?)\s*[\])]", head)
+def _unit(head: str, col: Column) -> str:
+    """Unit in the heading, "" without one; a short word that may be an unknown unit is refused."""
+    m = re.search(r"[\[(]([^\[(\])]{0,40})[\])]", head)
     if m:
-        return m[1].lower()
-    m = re.search(r"[_\s,/](%|[a-zµ]{1,4}(?:[./·]?s)?)$", head.strip().lower())
-    return m[1] if m else ""
+        unit = m[1].strip().lower()
+        if unit in col.units:
+            return unit
+        if unit:
+            raise ValueError(f"unit {clean(unit)!r} of the column {col.key} is not known; use one "
+                             "of " + ", ".join(col.units))  # fmt: skip
+    bare = re.sub(r"[\[(].*", "", head).replace("_", " ").strip().lower()
+    rest = re.sub(col.names, " ", bare, count=1, flags=re.I).strip(" ,:-/=")
+    if rest in col.units and rest not in ("", "1", "-"):
+        return rest
+    words = [w for w in re.split(r"[\s,:=]+", rest) if w]
+    for w in reversed(words):
+        if w in col.units and w not in ("1", "-"):
+            return w
+    for w in words:
+        short = len(w) <= 4 and not w.isdigit() and w not in WORDS
+        if short or re.search(r"[/²^%°·]", w):
+            known = ", ".join(col.units)
+            raise ValueError(
+                f"is {clean(w)!r} in the heading of {col.key} a unit? It is not known: write one "
+                f"in brackets, of {known}"
+            )
+    return ""
 
 
 def read(text: str, wanted: list[Column], order: tuple[str, ...] = ()) -> Table:
@@ -114,7 +222,7 @@ def read(text: str, wanted: list[Column], order: tuple[str, ...] = ()) -> Table:
         heads, body, found = rows[0], rows[1:], {}
         for c in wanted:
             for i, h in enumerate(heads):
-                bare = re.sub(r"[\[(].*", "", h).strip().lower()
+                bare = re.sub(r"[\[(].*", "", h).replace("_", " ").strip().lower()
                 if i not in found.values() and re.search(c.names, bare, re.I):
                     found[c.key] = i
                     break
@@ -123,17 +231,16 @@ def read(text: str, wanted: list[Column], order: tuple[str, ...] = ()) -> Table:
         c = by_key[key]
         if c.text:
             continue
-        unit = _unit(heads[i]) if c.units else ""
-        if unit and unit not in c.units and re.search(r"[\[(]", heads[i]):
-            raise ValueError(f"unit {clean(unit)!r} of the column {key} is not known; use one of "
-                             + ", ".join(c.units))  # fmt: skip
+        unit = _unit(heads[i], c) if c.units else ""
         if unit not in c.units:
             unit = c.usual
             if c.units and c.usual != "?":
-                out.notes.append(f"{key} read in {'°C' if key == 'temp' else c.usual}")
+                out.notes.append(f"{key} read in {SHOWN.get(c.usual, c.usual)}")
         scale[key] = c.units.get(unit, 1.0) if unit != "?" else -1.0
-        if key == "temp" and unit == "k":
+        if key == "temp" and unit in ("k", "°k", "kelvin"):
             scale[key] = -2.0
+        elif key == "temp" and unit in ("f", "°f", "fahrenheit"):
+            scale[key] = -3.0
     keep: dict[str, list[float]] = {k: [] for k in found if not by_key[k].text}
     words: dict[str, list[str]] = {k: [] for k in found if by_key[k].text}
     for r in body:
@@ -146,15 +253,25 @@ def read(text: str, wanted: list[Column], order: tuple[str, ...] = ()) -> Table:
         for k, v in got.items():
             keep[k].append(float(v or 0.0))
         for k in words:
-            words[k].append(clean(r[found[k]]) if found[k] < len(r) else "?")
+            words[k].append(r[found[k]].strip() if found[k] < len(r) else "")
     if out.skipped:
-        out.notes.append(f"{out.skipped} rows without numbers left out")
+        out.notes.append(
+            f"{out.skipped} row{'s' if out.skipped > 1 else ''} without numbers left out"
+        )
     for k, vs in keep.items():
         s = scale[k]
-        if s == -1.0:  # strain without a unit: percent when it goes past 1.5
+        if s == -1.0:
+            out.guessed.append(k)  # strain without a unit: percent when it goes past 1.5
             s = 0.01 if vs and max(vs) > 1.5 else 1.0
             out.notes.append(f"{k} has no unit: read as {'percent' if s == 0.01 else 'a fraction'}")
-        out.numbers[k] = [v - 273.15 for v in vs] if s == -2.0 else [v * s for v in vs]
+        if s == -2.0:
+            out.numbers[k] = [v - 273.15 for v in vs]
+        elif s == -3.0:
+            out.numbers[k] = [(v - 32) / 1.8 for v in vs]
+        else:
+            out.numbers[k] = [v * s for v in vs]
+        if k == "temp" and min(out.numbers[k], default=0) <= -273.15:
+            raise ValueError("a temperature at or below absolute zero: check its unit")
     out.texts = words
     if not any(out.numbers.values()):
         raise ValueError("no rows with numbers in the columns "
@@ -170,4 +287,4 @@ def groups(t: Table, key: str) -> list[tuple[str, list[int]]]:
     seen: dict[str, list[int]] = {}
     for i, n in enumerate(names):
         seen.setdefault(n, []).append(i)
-    return list(seen.items())
+    return list(zip(distinct(list(seen)), seen.values(), strict=True))

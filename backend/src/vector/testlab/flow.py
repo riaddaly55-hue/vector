@@ -207,7 +207,7 @@ POLYMERS = [
     Polymer("pa6", "polyamide 6",
             300, 1.5e5, 0.45, 260, 60, 970, 2700, 0.23, 190, 80, 140, 50, 222),
     Polymer("pet", "polyester PET",
-            250, 2.0e5, 0.60, 285, 57, 1180, 1900, 0.21, 90, 90, 80, 75, 255),
+            250, 2.0e5, 0.60, 285, 57, 1180, 1900, 0.21, 90, 20, 80, 75, 255),
     Polymer("pla", "polylactide PLA",
             1800, 1.0e5, 0.33, 200, 80, 1080, 2000, 0.17, 60, 25, 50, 60, 165),
     Polymer("pc", "polycarbonate",
@@ -222,6 +222,8 @@ def cooling(p: Polymer, thick: float, melt_c: float) -> float:
     """Seconds until the middle of a plate reaches the temperature it can be taken out at."""
     if melt_c <= p.out_c:
         return 0.0
+    if p.mould_c >= p.out_c:
+        raise ValueError("the mould is warmer than the part may be when it is taken out")
     alpha = p.k / p.rho / p.cp
     return thick**2 / math.pi**2 / alpha * math.log(
         4 / math.pi * (melt_c - p.mould_c) / (p.out_c - p.mould_c))  # fmt: skip

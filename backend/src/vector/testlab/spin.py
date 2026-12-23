@@ -14,6 +14,9 @@ from scipy.optimize import brentq
 from vector.kernel import budget
 from vector.testlab.flow import Polymer, R
 
+#: density of the solid fibre, kg/m³
+SOLID = {"pp": 905, "hdpe": 955, "ps": 1050, "abs": 1040, "pa6": 1130, "pet": 1360, "pla": 1240,
+         "pc": 1200, "tpu": 1120}  # fmt: skip
 type Arr = NDArray[np.float64]
 #: draw ratio at which a Newtonian thread of constant temperature starts to pulse
 RESONANCE = 20.218
@@ -43,6 +46,7 @@ def melt(p: Polymer, melt_c: float, hole: float, kg_s: float, speed: float, leng
         return p.eta0 * math.exp(min(a, 60))
 
     def rhs(_z: float, y: Arr) -> list[float]:
+        budget.check()
         v, t, f = max(float(y[0]), 1e-9), float(y[1]), float(y[2])
         area = kg_s / p.rho / v
         d = math.sqrt(4 * area / math.pi)
@@ -93,7 +97,7 @@ def melt(p: Polymer, melt_c: float, hole: float, kg_s: float, speed: float, leng
     area = kg_s / p.rho / v
     cold = np.nonzero(t <= p.freeze_c)[0] if cool else np.zeros(0, dtype=int)
     return {"z": z, "v": v, "t": t, "force": f, "d": np.sqrt(4 * area / math.pi), "v0": v0,
-            "stress": f / area, "ratio": float(v[-1] / v0),
+            "stress": f / area, "slack": bool(y[2].min() < 0), "ratio": float(v[-1] / v0),
             "freeze": float(z[cold[0]]) if len(cold) else None}  # fmt: skip
 
 
@@ -184,7 +188,7 @@ def dry(s: Solvent, solid: float, d0: float, speed: float, air_c: float, start_c
         return flux(w)[0], h, w
 
     def rhs(_t: float, y: Arr) -> Arr:
-        x, t = np.maximum(y[:-1], 0.0), float(y[-1])
+        x, t = np.maximum(y[:-1], 0.0), max(float(y[-1]), -150.0)
         r = radii(x)
         mid = (r[1:] + r[:-1]) / 2
         conc = 1 / (1 / rho_p + (x[1:] + x[:-1]) / 2 / s.rho)  # polymer per volume

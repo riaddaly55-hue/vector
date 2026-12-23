@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -30,26 +31,40 @@ def stiffness(e: Arr, s: Arr, method: str = "auto") -> dict[str, float]:
             raise ValueError("ISO 527 needs at least 3 points between 0.05 % and 0.25 % strain; "
                              "use the automatic choice")  # fmt: skip
         k, c, r2 = slope(e[m], s[m])
-        return {"e": k, "zero": 0.0, "r2": r2, "from": 0.0005, "to": 0.0025}
+        return {"e": k, "zero": 0.0, "r2": r2, "from": 0.0005, "to": 0.0025,
+                "err": _doubt(int(m.sum()), r2), "coarse": 0.0}  # fmt: skip
     peak = float(s[top])
-    best: tuple[float, float, float, int, int] | None = None
     n = top + 1
-    starts = np.unique(np.linspace(0, max(n - 3, 0), 80).astype(int))
-    for i in starts:
-        # first point a fifth of the peak higher; at least five points
-        up = np.nonzero(s[i:n] >= s[i] + 0.2 * peak)[0]
-        if not len(up):
-            break
-        j = i + max(int(up[0]) + 1, 5)
-        if j > n or (s[j - 1] > 0.6 * peak and best is not None):
-            break
-        k, c, r2 = slope(e[i:j], s[i:j])
-        if best is None or k * r2 > best[0] * best[2]:
-            best = (k, c, r2, int(i), int(j))
-    if best is None or best[0] <= 0:
+    found: list[tuple[float, float, float, int, int, float]] = []
+    coarse = False
+    for share in (0.2, 0.3, 0.4):
+        for i in np.unique(np.linspace(0, max(n - 3, 0), 80).astype(int)):
+            # first point that much of the peak higher; at least five points
+            up = np.nonzero(s[i:n] >= s[i] + share * peak)[0]
+            if not len(up):
+                break
+            j = i + max(int(up[0]) + 1, 5)
+            if j > n or (s[j - 1] > 0.6 * peak and found):
+                break
+            coarse = coarse or (not found and bool(s[j - 1] > 0.6 * peak))
+            k, c, r2 = slope(e[i:j], s[i:j])
+            found.append((k, c, r2, int(i), int(j), _doubt(j - i, r2)))
+    if not found or max(f[0] for f in found) <= 0:
         raise ValueError("no rising straight part in the curve")
-    k, c, r2, i, j = best
-    return {"e": k, "zero": -c / k, "r2": r2, "from": float(e[i]), "to": float(e[j - 1])}
+    best = max(found, key=lambda f: f[0] * f[2])
+    # noise makes the steepest stretch too steep: take the longest one that fits it within its doubt
+    same = [f for f in found if f[0] * (1 + 2 * f[5]) >= best[0] * (1 - 2 * best[5])
+            and f[5] <= best[5] and f[2] > 0.9 * best[2]]  # fmt: skip
+    if same:
+        best = max(same, key=lambda f: s[f[4] - 1] - s[f[3]])
+    k, c, r2, i, j, err = best
+    return {"e": k, "zero": -c / k, "r2": r2, "from": float(e[i]), "to": float(e[j - 1]),
+            "err": err, "coarse": float(coarse)}  # fmt: skip
+
+
+def _doubt(n: int, r2: float) -> float:
+    """Standard error of a slope as a share of it."""
+    return math.sqrt(max(1 / max(r2, 1e-9) - 1, 0.0) / max(n - 2, 1))
 
 
 def analyse(e: Arr, s: Arr, method: str = "auto", offset: float = 0.002) -> dict[str, Any]:
@@ -97,7 +112,7 @@ def analyse(e: Arr, s: Arr, method: str = "auto", offset: float = 0.002) -> dict
     drop = 1 - broke_s / peak
     plastic = broke_e - broke_s / k
     drawn = first is not None and broke_e > 3 * float(x[first]) and broke_e > 0.2
-    if k < 60 and broke_e > 1.0 and not drawn:
+    if k < 60 and broke_e > 0.1 and first is None:
         kind = "rubber"
     elif first is None and (
         plastic < 0.005 or (k <= 10_000 and broke_e < 0.1 and broke_s > 0.95 * peak)
@@ -110,7 +125,8 @@ def analyse(e: Arr, s: Arr, method: str = "auto", offset: float = 0.002) -> dict
     else:
         kind = "ductile"
     out: dict[str, Any] = {
-        "e_mpa": k, "r2": fit["r2"], "fit_from": fit["from"] - toe, "fit_to": fit["to"] - toe,
+        "e_mpa": k, "r2": fit["r2"], "e_err": fit["err"], "coarse": bool(fit["coarse"]),
+        "fit_from": fit["from"] - toe, "fit_to": fit["to"] - toe,
         "toe": toe, "proof_mpa": proof, "proof_strain": proof_e,
         "yield_mpa": float(s[first]) if first is not None else None,
         "yield_strain": float(x[first]) if first is not None else None,
@@ -127,7 +143,7 @@ def analyse(e: Arr, s: Arr, method: str = "auto", offset: float = 0.002) -> dict
             n, c, r2 = slope(np.log(te), np.log(ts))
             if r2 > 0.9:
                 out["n"], out["k_mpa"] = n, float(np.exp(c))
-    if kind == "rubber":
+    if kind == "rubber" and broke_e >= 1:
         out["m100_mpa"] = float(np.interp(1.0, x, s))
     return out
 

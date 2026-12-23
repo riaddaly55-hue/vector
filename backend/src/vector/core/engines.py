@@ -1810,7 +1810,7 @@ _POLYMERS = (
 )  # fmt: skip
 
 
-def _pasted(text: str) -> EngineIntent | None:
+def pasted_table(text: str) -> EngineIntent | None:
     """A pasted table of measurements, with at most a short line before it."""
     lines = [x.strip() for x in text.strip().splitlines() if x.strip()]
     first = next((i for i, x in enumerate(lines[:3]) if len(re.split(r"[,;\t]", x)) > 1), None)
@@ -1829,10 +1829,10 @@ def _pasted(text: str) -> EngineIntent | None:
 
     warm, time = r"temp|حرارة", r"time|زمن"
     take: tuple[str, str] | None = None
-    if has(r"rate|معدل", r"viscosity|لزوجة|stress|إجهاد"):
-        tool, en, ar = "rheology", "Viscosity data", "بيانات اللزوجة"
-    elif has(r"strain|elongation|انفعال", r"stress|إجهاد"):
+    if has(r"strain(?![\s_]*rate)|elongation|انفعال", r"stress|إجهاد"):
         tool, en, ar = "tensile", "Tensile test", "اختبار الشد"
+    elif has(r"(?<!strain )(?<!strain_)rate|معدل", r"viscosity|لزوجة|stress|إجهاد"):
+        tool, en, ar = "rheology", "Viscosity data", "بيانات اللزوجة"
     elif has(time, r"modulus|معامل"):
         tool, en, ar = "relax", "Relaxation and creep", "الاسترخاء والزحف"
     elif has(warm, time):
@@ -1859,7 +1859,7 @@ def _pasted(text: str) -> EngineIntent | None:
 
 def _testlab(text: str) -> EngineIntent | None:
     """A pasted table; "melt spinning of PET at 1500 m/min"; "cooling time of a 3 mm PP part"."""
-    pasted = _pasted(text)
+    pasted = pasted_table(text)
     line = _one_line(text)
     if pasted or line is None or _SEQUENCE_WORD.search(line):
         return pasted

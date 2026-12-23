@@ -12,6 +12,8 @@ import "../flight/flight.css";
 import "../sensors/sensors.css";
 import "../headset/headset.css";
 
+/** longest table the tools take; a cut one would lose the end of the test */
+const MOST = 200_000;
 interface Answer { execution: { status: string; error: { message?: string } | null }; output: { data: Data; text: string; verdict?: string } | null }
 export interface Result { body: Data; data: Data; text: string }
 const show = (v: number, unit: string, share: boolean) => `${share ? Number((v * 100).toPrecision(3)) : Number(v.toPrecision(v >= 1000 ? 4 : 3))}${unit === "°" || !unit ? unit : ` ${unit}`}`;
@@ -99,7 +101,7 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
             return <label key={id} className={f.rows ? "wide" : undefined}><span>{label}</span>
               {f.options ? <select value={v} data-testid={test} onChange={(e) => on(f, e.target.value)}>{f.options.map((o) => <option key={o} value={o}>{lab.plain(f) ? o.toUpperCase() : word(`o.${o}`)}</option>)}</select>
                 : f.rows ? <><textarea dir="ltr" rows={f.text ? 5 : 3} value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
-                  {f.text && <span className="vx-tl-file"><span className="vx-btn" aria-hidden>{word("open")}</span><input type="file" accept=".csv,.txt,.tsv,text/*" aria-label={word("open")} data-testid={tid("file")} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void file.text().then((s) => { const next = { ...values, [id]: s.slice(0, 200_000) }; setValues(next); void run(mode, next); }); }} /></span>}</>
+                  {f.text && <span className="vx-tl-file"><span className="vx-btn" aria-hidden>{word("open")}</span><input type="file" accept=".csv,.txt,.tsv,text/*" aria-label={word("open")} data-testid={tid("file")} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void file.text().then((s) => { if (s.length > MOST) { setError(word("too_big")); return; } const next = { ...values, [id]: s }; setValues(next); void run(mode, next); }); }} /></span>}</>
                   : f.list ? <input dir="ltr" value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
                     : <input type="number" step="any" value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />}
             </label>;

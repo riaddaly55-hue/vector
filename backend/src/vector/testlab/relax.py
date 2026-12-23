@@ -7,33 +7,67 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.optimize import nnls
+from scipy.optimize import least_squares, nnls
 
 type Arr = NDArray[np.float64]
 
 
 def fit(t: Arr, e: Arr) -> dict[str, Any]:
-    """E(t) = E∞ + Σ Ei·exp(−t/τi) with one time each decade and only positive parts, so it can
-    never create energy."""
+    """E(t) = E∞ + Σ Ei·exp(−t/τi) with only positive parts, so it can never create energy. The
+    times come from a dense row (eight each decade); neighbours are merged and then moved freely."""
     m = (t > 0) & (e > 0)
     t, e = t[m], e[m]
     if len(t) < 6 or t.max() / t.min() < 10:
         raise ValueError("relaxation needs at least 6 times that span a factor of 10")
-    lo, hi = math.log10(float(t.min())), math.log10(float(t.max()))
-    count = min(max(math.ceil(hi - lo) + 1, 3), max(len(t) // 2, 3), 14)
-    tau = np.logspace(lo, hi, count)
-    a = np.column_stack([np.ones_like(t), np.exp(-t[:, None] / tau)])
-    x, _ = nnls(a / e[:, None], np.ones_like(e))
+    o = np.argsort(t)
+    t, e = t[o], e[o]
+    third = max(2, len(t) // 3)
+    if e[-third:].mean() > 1.03 * e[:third].mean():
+        raise ValueError("the stiffness rises in time: this is no relaxation")
+    if len(t) > 1500:
+        at = np.unique(np.searchsorted(np.log(t), np.linspace(0, 1, 1500)
+                      * math.log(t[-1] / t[0]) + math.log(t[0])).clip(0, len(t) - 1))  # fmt: skip
+        t, e = t[at], e[at]
+    lo, hi = math.log10(float(t[0])), math.log10(float(t[-1]))
+
+    def solve(tau: Arr) -> tuple[Arr, float]:
+        a = np.column_stack([np.ones_like(t), np.exp(-t[:, None] / tau)])
+        x, _ = nnls(a / e[:, None], np.ones_like(e))
+        return x, float(np.sqrt(np.mean((a @ x / e - 1) ** 2)))
+
+    dense = np.logspace(lo - 0.3, hi + 0.3, math.ceil(8 * (hi - lo)) + 6)
+    x, _ = solve(dense)
+    on = np.nonzero(x[1:] > 1e-6 * x.sum())[0]
+    most = max(1, min(14, len(t) // 3))
+    runs: list[list[int]] = []
+    for i in on.tolist():
+        if runs and i - runs[-1][-1] <= 2:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    w = x[1:]
+    tau = np.array([math.exp(float(np.average(np.log(dense[r]), weights=w[r]))) for r in runs])
+    while len(tau) > most:  # merge the closest two
+        i = int(np.argmin(np.diff(np.log(tau))))
+        tau = np.r_[tau[:i], math.sqrt(tau[i] * tau[i + 1]), tau[i + 2 :]]
+    x, rms = solve(tau) if len(tau) else (np.array([float(np.mean(e))]), 0.0)
+    if len(tau):
+        base = np.log(tau)
+
+        def miss(q: Arr) -> Arr:
+            a = np.column_stack([np.ones_like(t), np.exp(-t[:, None] / np.exp(q))]) / e[:, None]
+            c, _ = nnls(a, np.ones_like(e))
+            return np.asarray(a @ c - 1)
+
+        best = least_squares(miss, base, bounds=(base - 0.6, base + 0.6), max_nfev=40)
+        x1, rms1 = solve(np.exp(best.x))
+        if rms1 < rms:
+            tau, x, rms = np.exp(best.x), x1, rms1
     keep = x[1:] > 1e-6 * x.sum()
-    tau, parts, rest = tau[keep], x[1:][keep], float(x[0])
-    rms = float(np.sqrt(np.mean((a @ x / e - 1) ** 2)))
-    return {
-        "tau": tau,
-        "parts": parts,
-        "rest": rest,
-        "start": rest + float(parts.sum()),
-        "rms": rms,
-    }
+    o = np.argsort(tau[keep])
+    parts, rest = x[1:][keep][o], float(x[0])
+    return {"tau": tau[keep][o], "parts": parts, "rest": rest, "start": rest + float(parts.sum()),
+            "rms": rms}  # fmt: skip
 
 
 def relax(r: dict[str, Any], t: Arr) -> Arr:

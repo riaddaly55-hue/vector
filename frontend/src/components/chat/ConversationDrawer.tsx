@@ -202,6 +202,9 @@ function Live({ l }: { l: LiveRequest }) {
   );
 }
 
+/** Five or more lines with separated numbers: measurements, most likely. */
+export const isTable = (s: string) => s.length > 20 && s.split("\n").filter((x) => /\d\s*[,;\t]|[,;\t]\s*[-\d]/.test(x)).length >= 4;
+
 function Composer({ autoFocus, draft = "" }: { autoFocus: boolean; draft?: string }) {
   const { t } = useI18n();
   const store = useChatStore();
@@ -241,6 +244,7 @@ function Composer({ autoFocus, draft = "" }: { autoFocus: boolean; draft?: strin
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
         }}
       />
+      {!localOnly && isTable(text) && <p className="vx-chat-local" role="note" data-testid="table-note">{t("chat.table_note")}</p>}
       {running && (
         <button type="button" className="vx-btn" onClick={() => store.cancel(running)}>
           {t("chat.cancel")}

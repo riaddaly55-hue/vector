@@ -8,6 +8,7 @@ export const testlabEn = {
   "tl.running": "Calculating…",
   "tl.empty": "No result yet",
   "tl.open": "Open a CSV file…",
+  "tl.too_big": "The table is too long: at most 200,000 characters. Leave out some rows, not the end of the test.",
   "tl.save": "Save the sheet as CSV",
   "tl.mode.tensile": "Tensile test",
   "tl.mode.rheology": "Viscosity",
@@ -289,6 +290,7 @@ export const testlabEn = {
   "tl.t.calculated": "calculated",
   "tl.t.measured": "measured",
   "tl.t.best": "Best run",
+  "tl.t.top": "Highest by the fitted model",
 };
 export const testlabAr = {
   "tl.title": "مختبر اختبار المواد",
@@ -299,6 +301,7 @@ export const testlabAr = {
   "tl.running": "جارٍ الحساب…",
   "tl.empty": "لا نتيجة بعد",
   "tl.open": "افتح ملف CSV…",
+  "tl.too_big": "الجدول طويل جدًا: 200,000 حرف على الأكثر. احذف بعض الصفوف، لا نهاية الاختبار.",
   "tl.save": "احفظ الجدول بصيغة CSV",
   "tl.mode.tensile": "اختبار الشد",
   "tl.mode.rheology": "اللزوجة",
@@ -580,4 +583,5 @@ export const testlabAr = {
   "tl.t.calculated": "محسوب",
   "tl.t.measured": "مقاس",
   "tl.t.best": "أفضل تجربة",
+  "tl.t.top": "الأعلى حسب النموذج",
 } satisfies Record<keyof typeof testlabEn, string>;
