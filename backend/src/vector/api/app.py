@@ -39,6 +39,7 @@ from vector.api import forge as forge_routes
 from vector.api import geometry as geometry_routes
 from vector.api import home as home_routes
 from vector.api import knowledge as knowledge_routes
+from vector.api import lab as lab_routes
 from vector.api import memory as memory_routes
 from vector.api import missions as mission_routes
 from vector.api import models as model_routes
@@ -126,6 +127,7 @@ from vector.tools import (
 )
 from vector.tools.earth import earth_fetcher
 from vector.tools.home import build_home, home_tools
+from vector.tools.lab import Lab
 from vector.tools.proxy import ProxyConfig, from_environment, parse_proxy_url
 from vector.tools.scholarly import PROVIDERS, ScholarlyBackend
 from vector.tools.spatial import spatial_tools
@@ -341,6 +343,7 @@ def build_tools(
     design = DesignService(db)
     geometry = GeometryService(db)
     reality = RealityService(db)
+    lab = Lab(db)
     forge = ForgeService(
         settings.data_dir / "artifacts" / "forge",
         enabled=settings.forge_enabled,
@@ -373,6 +376,7 @@ def build_tools(
                 earth_fetcher(web) if web is not None else None,
             ),
             forge=forge,
+            lab=lab,
         ),
     )
     engineering.tools = service
@@ -380,6 +384,7 @@ def build_tools(
     concepts.tools = service
     design.tools = service
     geometry.tools = service
+    lab.tools = service
     return service
 
 
@@ -432,7 +437,7 @@ async def in_daemon_thread(fn: Callable[[], Any], name: str) -> Any:
 def memory_index_worker(queue: JobQueue, memory: MemoryService) -> Worker:
     """The gateway's job worker. ``memory.index_sync`` prunes and embeds the semantic index off
     the request path; retrieval stays lexical for rows not yet embedded."""
-    worker = Worker(queue, concurrency=1)
+    worker = Worker(queue)  # two at once: an experiment never holds up the index
 
     async def sync(_job: Any) -> dict[str, Any]:
         counts: dict[str, int] = await in_daemon_thread(memory.sync_index, "memory-index")
@@ -590,6 +595,7 @@ def build_context(settings: Settings) -> AppContext:
         jobs=(jobs := JobQueue(db)),
         worker=memory_index_worker(jobs, core.memory),
     )
+    lab_routes.register(ctx.worker, tools)
     research.jobs = ctx.jobs  # research runs are durable jobs (one per research, leased)
     # knowledge graph (ADR-0032): re-projected from research records after each run
     ctx.knowledge = research.knowledge = KnowledgeGraph(db)
@@ -805,6 +811,8 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(earth_routes.build_router(API, [Depends(require_token)]))
     app.include_router(forge_routes.build_router(API, [Depends(require_token)]))
     app.include_router(feasibility_routes.build_router(API, [Depends(require_token)]))
+    # before the families: its fixed paths would match "/lab/{tool}"
+    app.include_router(lab_routes.build_router(API, [Depends(require_token)], ctx.tools.base.lab))
     for family in calculations.FAMILIES:
         app.include_router(calculations.build_router(API, [Depends(require_token)], family))
     app.include_router(flight_routes.build_router(API, [Depends(require_token)]))

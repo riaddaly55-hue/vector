@@ -499,6 +499,39 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.rows[0].effect", "change of the result from lowest to highest setting"),
         ("data.s", "scatter"),
     ],
+    "lab.model": [
+        _TEXT,
+        ("data.x", "value of each name; at the end time for one with a rate"),
+        ("data.names[0]", "names calculated"),
+    ],
+    "lab.study": [
+        _TEXT,
+        (
+            "data.result.setting.h",
+            "kind best: value of each factor <name>; found is false when "
+            "no setting keeps the limits",
+        ),
+        (
+            "data.result.outputs.d",
+            "kind best: each output <name> there. Kind sweep: "
+            "result.facts[i] with output, most, most_at, least, least_at, course, power; "
+            "sensitivity: result.tables[i].rows; scatter: result.rows[i] with mean, sd, low, high, "
+            "breaks; limits: result.rows[i] with factor, base, down, up",
+        ),
+        ("data.runs", "runs made"),
+    ],
+    "lab.benchmarks": [
+        _TEXT,
+        ("data.passed", "cases within their tolerance"),
+        ("data.rows[0].relative_pct", "error of each case, %; also value, reference, source"),
+    ],
+    "lab.fields": [_TEXT, ("data.rows[0].field", "also level: models, partly or reading")],
+    "lab.investigate": [
+        _TEXT,
+        ("data.standing", "how far the model is checked"),
+        ("data.id", "id of the investigation"),
+    ],
+    "lab.records": [_TEXT, ("data.investigations", "id, title, status and stage of each")],
     "feasibility.analyze": [
         _TEXT,
         ("data.classification.class", "feasibility class of the concept as described"),
@@ -834,6 +867,20 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "testlab.plan": {},
     "testlab.compare": {},
     "testlab.effects": {},
+    "lab.model": {"model": "k=0.5\ndx/dt=-k*x\nx(0)=10", "end": 4},
+    "lab.study": {
+        "kind": "best",
+        "model": "h=0.05\nd=1/h^3\nm=4*h",
+        "factors": [{"name": "h", "low": 0.02, "high": 0.1}],
+        "outputs": [{"name": "m"}, {"name": "d", "most": 5000}],
+    },
+    "lab.benchmarks": {"field": "telecommunications"},
+    "lab.fields": {},
+    "lab.investigate": {
+        "question": "How long does a 1 m pendulum swing?",
+        "model": "L=1\nT=2*pi*sqrt(L/9.81)",
+    },
+    "lab.records": {},
     "feasibility.analyze": {"concept": "personal flight pack"},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},

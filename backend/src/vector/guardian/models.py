@@ -284,6 +284,19 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Analyse test data given as text and compute polymer, spinning, joint and "
             "ageing models and experiment plans; no code, files, network, processes or devices",
         ),
+        # Virtual laboratory (Directive #8)
+        CapabilitySpec(
+            "lab.compute",
+            Risk.R0,
+            description="Experiments on models written as equations (a small parser, never code) "
+            "and on VECTOR's own R0 calculations, reference cases, reading investigations; no "
+            "files, network, processes or devices of its own",
+        ),
+        CapabilitySpec(
+            "lab.write",
+            Risk.R1,
+            description="Keep investigations and sources in the local database",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

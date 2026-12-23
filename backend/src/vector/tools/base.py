@@ -40,6 +40,7 @@ class ToolContext:
     perception: Any = None  # vector.tools.perception.PerceptionService | None
     earth: Any = None  # vector.earth.EarthService | None (docs/earth-twin.md)
     forge: Any = None  # vector.tools.forge.ForgeService | None
+    lab: Any = None  # vector.tools.lab.Lab | None
     actor: str = "user:owner"
     execution_id: str = ""
     cancel: asyncio.Event = field(default_factory=asyncio.Event)

@@ -1,0 +1,228 @@
+"""An investigation: question, sources, model, runs, checks, failures, in the order of the
+workflow. The state is plain JSON; every change goes through a function that keeps the rules."""
+
+from __future__ import annotations
+
+import math
+from datetime import UTC, datetime
+from typing import Any
+
+from vector.inquiry import evidence
+
+STAGES = (
+    "idea",
+    "research",
+    "formalization",
+    "model",
+    "simulation",
+    "analysis",
+    "validation",
+    "documentation",
+)
+KINDS = ("paper", "textbook", "datasheet", "standard", "dataset", "benchmark", "manufacturer",
+         "note")  # fmt: skip
+MOST = 400  # entries, runs, sources, checks, measurements or failures of one investigation
+
+
+class RecordError(ValueError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def new(title: str, question: str) -> dict[str, Any]:
+    state: dict[str, Any] = {
+        "title": title.strip(), "question": question.strip(), "stage": "idea", "status": "open",
+        "entries": [], "runs": [], "sources": [], "checks": [], "measurements": [], "failures": [],
+        "waived": {}, "created_at": _now(),
+    }  # fmt: skip
+    if not state["title"] or not state["question"]:
+        raise RecordError("an investigation needs a title and a question")
+    return state
+
+
+def _put(state: dict[str, Any], what: str, letter: str, item: dict[str, Any]) -> dict[str, Any]:
+    if len(state[what]) >= MOST:
+        raise RecordError(f"an investigation holds at most {MOST} {what}")
+    item = {"id": f"{letter}{len(state[what]) + 1}", "at": _now(), **item}
+    state[what].append(item)
+    return item
+
+
+def _find(state: dict[str, Any], what: str, key: str) -> dict[str, Any]:
+    for x in state[what]:
+        if x["id"] == key:
+            found: dict[str, Any] = x
+            return found
+    raise RecordError(f"{key[:20]!r} is not in the {what} of this investigation")
+
+
+def reach(state: dict[str, Any], stage: str, waive: str = "") -> None:
+    """Go on to a stage. A stage without any content before it is only passed with a reason."""
+    if stage not in STAGES:
+        raise RecordError(f"no stage {stage[:30]!r}; use one of {', '.join(STAGES)}")
+    # the question is the idea
+    done = {"idea"} | {e["stage"] for e in state["entries"]} | set(state["waived"])
+    for before in STAGES[: STAGES.index(stage)]:
+        if before not in done:
+            if not waive.strip():
+                raise RecordError(
+                    f"the stage {before} is empty: fill it, or say why it is left out"
+                )
+            state["waived"][before] = waive.strip()[:500]
+    if STAGES.index(stage) > STAGES.index(state["stage"]):
+        state["stage"] = stage
+
+
+def add(
+    state: dict[str, Any],
+    stage: str,
+    label: str,
+    text: str,
+    *,
+    sources: list[str] | None = None,
+    refs: list[str] | None = None,
+    because: str = "",
+    waive: str = "",
+) -> dict[str, Any]:
+    if not text.strip():
+        raise RecordError("an entry needs a text")
+    for s in sources or []:
+        _find(state, "sources", s)
+    entry = {
+        "stage": stage,
+        "label": label,
+        "text": text.strip()[:4000],
+        "sources": sources or [],
+        "refs": refs or [],
+        "because": because.strip()[:1000],
+    }
+    evidence.allow(label, entry, state)
+    if stage == "documentation" and open_failures(state):
+        raise RecordError(
+            "a failure is still open: say why it failed, what was changed, and run it again"
+        )
+    reach(state, stage, waive)
+    if stage == "documentation":
+        state["status"] = "documented"
+    return _put(state, "entries", "E", entry)
+
+
+def cite(state: dict[str, Any], source: dict[str, Any]) -> dict[str, Any]:
+    """Take a source of the library into the investigation (a copy: later changes do not alter
+    what was used)."""
+    for s in state["sources"]:
+        if s["key"] == source["key"]:
+            return dict(s)
+    keep = {k: source.get(k, "") for k in ("key", "kind", "title", "ref", "by", "read", "note")}
+    return _put(state, "sources", "S", keep)
+
+
+def run(state: dict[str, Any], item: dict[str, Any], retests: str = "") -> dict[str, Any]:
+    """Keep a run. A refused or crashed run opens a failure; a run that retests a failure closes
+    it only when it worked and the failure was explained and repaired."""
+    fault = _find(state, "failures", retests) if retests else None
+    if fault is not None and not fault["change"]:
+        raise RecordError(f"{retests} needs a reason and a change before the retest")
+    kept = _put(state, "runs", "R", {**item, "retests": retests})
+    if not kept["ok"]:
+        _put(state, "failures", "F", {"run": kept["id"], "check": "", "what": kept["error"],
+             "why": "", "change": "", "retest": "", "status": "failed"})  # fmt: skip
+        if fault is not None:
+            fault["retest"], fault["status"] = kept["id"], "failed again"
+    elif fault is not None:
+        fault["retest"] = kept["id"]
+        # a failed check is closed by the next check, a failed run by a run that works
+        fault["status"] = "retested" if not fault["check"] else "to be checked"
+    return kept
+
+
+def analyse(state: dict[str, Any], failure: str, why: str) -> dict[str, Any]:
+    fault = _find(state, "failures", failure)
+    if not why.strip():
+        raise RecordError("say why it failed")
+    fault["why"], fault["status"] = why.strip()[:2000], "analyzed"
+    return fault
+
+
+def repair(state: dict[str, Any], failure: str, change: str) -> dict[str, Any]:
+    fault = _find(state, "failures", failure)
+    if not fault["why"]:
+        raise RecordError("say first why it failed, then what was changed")
+    if not change.strip():
+        raise RecordError("say what was changed")
+    fault["change"], fault["status"] = change.strip()[:2000], "repaired"
+    return fault
+
+
+def open_failures(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Failures that were not repaired and run again. One that failed again is followed by its
+    own successor."""
+    return [f for f in state["failures"] if f["status"] not in ("retested", "failed again")]
+
+
+def measure(state: dict[str, Any], what: str, value: float, unit: str, how: str, *,
+            sd: float | None = None, dataset: str = "") -> dict[str, Any]:  # fmt: skip
+    """A measurement of the owner. No tool that a model can call leads here."""
+    if not what.strip() or not how.strip():
+        raise RecordError("a measurement needs what was measured and how")
+    if not math.isfinite(value) or (sd is not None and not (math.isfinite(sd) and sd >= 0)):
+        raise RecordError("the value and its standard deviation must be finite")
+    return _put(state, "measurements", "M", {
+        "what": what.strip()[:200], "value": value, "unit": unit.strip()[:40], "sd": sd,
+        "how": how.strip()[:1000], "set": dataset.strip()[:200]
+        or f"set {len(state['measurements']) + 1}",
+    })  # fmt: skip
+
+
+def check(state: dict[str, Any], run_id: str, output: str, reference: float, tolerance_pct: float,
+          against: str, note: str = "") -> dict[str, Any]:  # fmt: skip
+    """Compare a number of a run with a reference (a source S… or a measurement M…)."""
+    r = _find(state, "runs", run_id)
+    held = r.get("outputs", {})
+    if not r["ok"] or output not in held:
+        raise RecordError(f"{run_id} has no output {output[:60]!r}")
+    what = "measurements" if against.startswith("M") else "sources"
+    base = _find(state, what, against)
+    if what == "measurements":
+        reference = base["value"]
+    if not math.isfinite(reference) or not 0 < tolerance_pct <= 100:
+        raise RecordError("a check needs a finite reference and a tolerance of 0 to 100 %")
+    value = float(held[output])
+    off = value - reference
+    room = tolerance_pct / 100 * abs(reference)
+    kept = _put(state, "checks", "C", {
+        "run": run_id, "output": output, "value": value, "reference": reference, "against": against,
+        "absolute": off, "relative": off / abs(reference) if reference else None,
+        "tolerance_pct": tolerance_pct, "passed": abs(off) <= room, "note": note.strip()[:1000],
+        "kind": "experiment" if what == "measurements" else base["kind"],
+    })  # fmt: skip
+    fault = next((f for f in state["failures"] if f["retest"] == run_id and f["check"]), None)
+    if not kept["passed"]:
+        _put(state, "failures", "F", {
+            "run": run_id, "check": kept["id"], "why": "", "change": "", "retest": "",
+            "what": f"{output} is {value:.6g}, the reference {reference:.6g}", "status": "failed",
+        })  # fmt: skip
+        if fault is not None:
+            fault["status"] = "failed again"
+    elif fault is not None:
+        fault["status"] = "retested"
+    return kept
+
+
+def standing(state: dict[str, Any]) -> str:
+    """The most that can be said about the model of this investigation, in one phrase."""
+    if open_failures(state):
+        return "failed, not repaired yet"
+    passed = [c for c in state["checks"] if c["passed"]]
+    if any(c["kind"] == "experiment" for c in passed):
+        return "checked against a measurement"
+    if any(c["kind"] == "dataset" for c in passed):
+        return "checked against published measurements"
+    if passed:
+        return "checked against a published value"
+    if any(r["ok"] for r in state["runs"]):
+        return "simulated only, not checked"
+    return "nothing calculated yet"

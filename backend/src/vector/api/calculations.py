@@ -1,7 +1,8 @@
 """REST routes of the calculation families (token required; the token holder is the owner).
 
 ``POST /{family}/{tool}`` runs one tool through the tool service, so Guardian decides it (R0
-capabilities: actuator, robot, sensor, headset, light and protection models, ``forge.compute``).
+capabilities: actuator, robot, sensor, headset, light and protection models, ``forge.compute``;
+keeping an investigation is R1).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from vector.tools import (
     ToolError,
     actuators,
     headset,
+    lab,
     lighting,
     protection,
     robotics,
@@ -33,6 +35,7 @@ FAMILIES: dict[str, tuple[str, dict[str, Any]]] = {
     "lighting": ("light", dict(lighting.ARGS)),
     "protection": ("protect", dict(protection.ARGS)),
     "testlab": ("testlab", dict(testlab.ARGS)),
+    "lab": ("lab", dict(lab.ARGS)),
 }
 
 

@@ -1890,6 +1890,78 @@ def _testlab(text: str) -> EngineIntent | None:
     return EngineIntent(f"testlab.{tool}", args, "test lab models", {"en": en, "ar": ar})
 
 
+_AR_NUM = str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-.")
+_ASK_BENCH = re.compile(
+    r"\b(?:run|show|start)\b.{0,20}\bbenchmarks?\b|"
+    r"\bbenchmarks?\b.{0,30}\b(?:published|reference)\b|"
+    r"\b(?:compare|check)\b.{0,30}\b(?:models|calculations|results)\b.{0,20}"
+    r"\b(?:published|reference)\s+(?:values|results)\b|"
+    r"(?:شغ[ّ]?ل|اعرض|نف[ّ]?ذ).{0,20}(?:الاختبارات|الحالات)\s+المرجعية|"
+    r"قارن.{0,30}(?:القيم|النتائج)\s+المنشورة",
+    re.I,
+)
+_ASK_FIELDS = re.compile(
+    r"\b(?:what|which)\s+(?:scientific\s+|science\s+)?(?:fields|domains|sciences|disciplines)\b"
+    r".{0,30}\b(?:cover|calculate|support|work)|"
+    r"(?:ما|أي)\s+(?:هي\s+)?(?:المجالات|التخصصات|العلوم|مجالات|تخصصات).{0,30}(?:تغط|تحسب|تدعم)",
+    re.I,
+)
+_RATE = re.compile(r"\bd([A-Za-z_]\w*)\s*/\s*dt\s*=")
+_UNTIL = re.compile(
+    r"^(?:until|up\s+to|to|for|over|from\s+t?\s*=?\s*0\s+to|حتى|لمدة|إلى)\s+(?:t\s*=\s*)?"
+    + _NUM + r"\s*(?:s|seconds?|time\s+units|ثانية|ثوان)?$", re.I)  # fmt: skip
+_LEAD = re.compile(
+    r"^\s*(?:please\s+)?(?:simulate|solve|model|integrate|run|plot|حاكِ?|حل[ّ]?|ارسم|احسب)\b[^=:\n]*?:?"
+    r"(?=\s*(?:\n|d?[A-Za-z_]\w*(?:\s*/\s*dt|\(0\))?\s*=))", re.I)  # fmt: skip
+
+
+def _pieces(text: str) -> list[str]:
+    """Split at new lines, semicolons and at commas outside brackets."""
+    out, deep = [""], 0
+    for ch in text:
+        deep += (ch == "(") - (ch == ")")
+        if ch in "\n;؛" or (ch in ",،" and deep == 0):
+            out.append("")
+        else:
+            out[-1] += ch
+    return [p.strip().rstrip(".؟?").strip() for p in out if p.strip(" .\t")]
+
+
+def _lab(text: str) -> EngineIntent | None:
+    """Rate equations written out ("dx/dt = -0.5*x, x(0) = 10, until t = 20"), the reference
+    cases, and the question which fields are covered."""
+    if len(text) < 200 and "=" not in text:
+        for ask, tool, en, ar in (
+            (_ASK_BENCH, "benchmarks", "Reference cases", "الحالات المرجعية"),
+            (_ASK_FIELDS, "fields", "Fields covered", "المجالات المغطاة"),
+        ):
+            if ask.search(text):
+                return EngineIntent(f"lab.{tool}", {}, "virtual laboratory", {"en": en, "ar": ar})
+    if len(text) > 4000 or not _RATE.search(text):
+        return None
+    lines, end = [], None
+    for piece in _pieces(_LEAD.sub("", text.translate(_AR_NUM), count=1)):
+        stop = _UNTIL.match(re.sub(r"^and\s+|^و\s*", "", piece, flags=re.I))
+        if stop and end is None:
+            end = float(stop[1])
+        elif re.fullmatch(r"[A-Za-z_]\w*(?:\s*/\s*dt|\s*\(\s*0\s*\))?\s*=[^=]+", piece):
+            lines.append(piece)
+        else:
+            return None
+    started = {m[1] for x in lines if (m := re.match(r"([A-Za-z_]\w*)\s*\(", x))}
+    if {m[1] for x in lines if (m := _RATE.match(x))} - started or end == 0:
+        return None  # a start value is missing: nothing is guessed
+    args: dict[str, Any] = {"model": "\n".join(lines)}
+    if end is not None:
+        args["end"] = end
+    return EngineIntent(
+        "lab.model",
+        args,
+        "virtual laboratory",
+        {"en": "Model (equations)", "ar": "نموذج المعادلات"},
+    )
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -1904,6 +1976,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _light,
     _protect,
     _testlab,
+    _lab,
     _home,
 ]
 
