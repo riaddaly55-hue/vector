@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { saturated, torqueLimits, withGearbox } from "./designTwin";
+import { farthest, saturated, torqueLimits, withGearbox } from "./designTwin";
 
 const model = {
   name: "arm",
@@ -29,6 +29,12 @@ describe("design twin", () => {
     expect(g.actuators[0]!.forcerange![1]).toBeCloseTo(40, 9);
     expect(g.bodies![2]!.joint!.armature).toBeCloseTo(0.01, 9);
     expect(g.actuators[1]!.forcerange![1]).toBe(2);
+  });
+  it("keeps the joint farthest from its target, in the degrees the telemetry uses", () => {
+    const a = farthest(null, ["J1", "J2"], [10, 57.3], { J1: 11, J2: 62 });
+    expect(a?.joint).toBe("J2");
+    expect(a?.deg).toBeCloseTo(4.7, 9);
+    expect(farthest(a, ["J1", "J2"], [10, 62], { J1: 11, J2: 62 })).toBe(a);
   });
   it("reads limits and flags saturation", () => {
     const lim = torqueLimits(withGearbox(model, 10, 1));

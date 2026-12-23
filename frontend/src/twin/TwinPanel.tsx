@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18n";
 import { MultibodyStage } from "../forge/MultibodyStage";
 import { boundsOf, type Box2, type Plane } from "../forge/multibodyMath";
-import { saturated, torqueLimits, trackPeaks, type TwinModelFile } from "./designTwin";
+import { saturated, torqueLimits, trackPeaks, type TwinModelFile, farthest } from "./designTwin";
 import { controlRange, TwinClient, type Loaded, type Telemetry, type TwinEvent } from "./twinClient";
 
 /** Trace colours: gold, orange, ember, light gold, grey (brand palette only). */
@@ -148,10 +148,7 @@ export function TwinPanel({ design, auto = false, onPose }: {
       if (at !== null && studyRef.current) {
         const now = studyRef.current.at(at);
         setTargets((s) => ({ ...s, ...now }));
-        joints.current.forEach((j, i) => {
-          const deg = now[j] === undefined ? 0 : Math.abs((e.q[i] ?? 0) - now[j]) * (180 / Math.PI);
-          setLag((l) => (!l || deg > l.deg ? { joint: j, deg } : l));
-        });
+        setLag((l) => farthest(l, joints.current, e.q, now));
       }
       if (own.current) {
         setPeaks((p) => trackPeaks(p, joints.current, e.tau_max ?? e.tau, limitsRef.current));

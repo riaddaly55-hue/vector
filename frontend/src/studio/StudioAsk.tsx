@@ -6,7 +6,18 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import type { ChatStore, StudioModel } from "../chat/store";
 import { useI18n } from "../i18n/I18n";
 
-export function StudioAsk({ chat, model }: { chat: ChatStore; model: () => StudioModel | null }) {
+/** "undo", "undo the last change", "تراجع": the studio does this itself, no request is sent. */
+export const isUndo = (text: string) => /^(?:please\s+)?undo(?:\s+(?:it|that|this|the\s+last\s+(?:change|step)))?[.!]?$|^(?:تراجع|تراجع عن (?:آخر|اخر) تغيير)[.!]?$/i.test(text.trim());
+
+interface StudioAskProps {
+  chat: ChatStore;
+  model: () => StudioModel | null;
+  undo: () => void;
+  /** changes with every undo, redo or restore: the last answer no longer describes the model */
+  turned: number;
+}
+
+export function StudioAsk({ chat, model, undo, turned }: StudioAskProps) {
   const { t } = useI18n();
   const [text, setText] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
@@ -18,6 +29,7 @@ export function StudioAsk({ chat, model }: { chat: ChatStore; model: () => Studi
     chat.studio = () => now.current();
     return () => { chat.studio = null; };
   }, [chat]);
+  useEffect(() => setAsked(null), [turned]);
   const live = useSyncExternalStore(chat.subscribe, () => chat.getState().live.find((l) => l.requestId === asked) ?? null);
   const recent = useSyncExternalStore(chat.subscribe, () => chat.getState().recent ?? null);
   const done = recent && recent.requestId === asked ? recent : null;
@@ -25,6 +37,11 @@ export function StudioAsk({ chat, model }: { chat: ChatStore; model: () => Studi
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!text.trim() || busy) return;
+    if (isUndo(text)) {
+      setText("");
+      undo();
+      return;
+    }
     const sent = chat.send(text);
     setRefused(!sent.ok);
     if (!sent.ok) return;

@@ -381,8 +381,10 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     force((n) => n + 1);
   };
 
+  const [turned, setTurned] = useState(0);
   const applyState = async (s: StudioState | null, label: string) => {
     if (!s || !result) return;
+    setTurned((n) => n + 1);
     setLimited(null);
     const key = (x: StudioState) => JSON.stringify([Object.entries(x.params).sort(), x.parts ?? []]);
     if (key(s) === key(good.current)) {
@@ -773,7 +775,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           {limited && <p className="vx-studio-status vx-studio-error vx-studio-limited" role="status" dir="ltr" data-testid="studio-limited">{limited}</p>}
           {status.text && <p className={`vx-studio-status vx-studio-${status.kind}`} role="status" data-testid="studio-status">{status.text}</p>}
         </div>
-        {chat && <StudioAsk chat={chat} model={() => ({ design, params: wanted.current.params, added: wanted.current.parts ?? [] })} />}
+        {chat && <StudioAsk chat={chat} model={() => ({ design, params: wanted.current.params, added: wanted.current.parts ?? [] })} undo={undo} turned={turned} />}
         <div className="vx-studio-tools" aria-label={t("studio.tools")}>
           <label>{t("studio.select_mode")}
             <select value={selMode} data-testid="studio-select-mode" onChange={(e) => setSelMode(e.target.value as SelectMode)}>

@@ -57,3 +57,15 @@ export function trackPeaks(peaks: Record<string, number>, joints: string[], tau:
   });
   return out;
 }
+
+/** The joint farthest from its target so far, in degrees; positions and targets are both in degrees. */
+export function farthest(before: { joint: string; deg: number } | null, joints: string[], q: number[], targets: Record<string, number>): { joint: string; deg: number } | null {
+  let out = before;
+  joints.forEach((joint, i) => {
+    const want = targets[joint], now = q[i];
+    if (want === undefined || now === undefined) return;
+    const deg = Math.abs(now - want);
+    if (!out || deg > out.deg) out = { joint, deg };
+  });
+  return out;
+}

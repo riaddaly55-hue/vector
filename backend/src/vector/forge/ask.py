@@ -5,7 +5,9 @@ motor", "remove the motor": each becomes one ``forge.design`` build that starts 
 parameters and added parts of the model that is open. A request that names the detailed arm
 works without an open studio too and starts from the default design.
 
-A message is taken only when all of it is understood. Anything about another job (a stress
+A message is taken only when all of it is understood: after the names, values, verbs and small
+words are taken out nothing may be left (:data:`_SMALL`). "Do not ..." changes nothing, and a
+question never builds. Anything about another job (a stress
 analysis, a path, a render) goes on to the other recognisers and the planner, which are told what
 is open (:func:`context`).
 """
@@ -53,7 +55,7 @@ _WHITE = re.compile(r"\b(?:white|amber)\b|(?:أبيض|ابيض|الأبيض|كه
 _SILVER = re.compile(r"\b(?:silver|graphite|metallic)\b|(?:فضي|الفضي|جرافيت)", re.I)
 
 _VALUE = re.compile(
-    r"(?P<by>\bby\s+|بمقدار\s+|(?<!\w)ب\s?)?(?P<n>[-+]?\d+(?:[.,]\d+)?)\s*"
+    r"(?P<by>\bby\s+|بمقدار\s+|(?<!\w)بـ?\s?)?(?P<n>[-+]?(?:\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?))\s*"
     r"(?P<u>mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?|m|met(?:er|re)s?|in|inch(?:es)?|"
     r'"|%|percent|مم|ملم|مليمتر|ملي|سم|سنتيمتر|سنتمتر|متر|بوصة|بالمئة|بالمائة)?(?!\w)'
     r"(?:\s+(?P<rel>longer|wider|thicker|bigger|larger|more|taller|shorter|narrower|thinner|"
@@ -62,19 +64,19 @@ _VALUE = re.compile(
 )
 _LESS = re.compile(r"short|narrow|thin|small|less|قصر|صغر|ضيق", re.I)
 _GROW = re.compile(
-    r"\b(?:increase|extend|lengthen|widen|enlarge|grow|raise|longer|wider|thicker|bigger|larger)"
-    r"\b|(?:زد|زِد|طوّل|طول\s+أكثر|كبّر|كبر|وسّع|أطول|اطول|أكبر|اكبر)",
+    r"\b(?:increase|extend|stretch|lengthen|widen|enlarge|grow|raise|longer|wider|thicker|bigger|larger)"
+    r"\b|(?:زد|زِد|زيادة|طوّل|كبّر|كبر|وسّع|أطول|اطول|أكبر|اكبر|أعرض|اعرض)(?!\w)",
     re.I,
 )
 _SHRINK = re.compile(
     r"\b(?:decrease|reduce|shorten|shrink|narrow|cut|trim|shorter|narrower|thinner|smaller)\b|"
-    r"(?:قصّر|قصر|قلّل|قلل|صغّر|صغر|أقصر|اقصر|أصغر|اصغر|أنقص|انقص)",
+    r"(?:قصّر|قصر|قلّل|قلل|صغّر|صغر|أقصر|اقصر|أصغر|اصغر|أنقص|انقص|أضيق|اضيق)(?!\w)",
     re.I,
 )
 _VERB = re.compile(
     r"\b(?:change|set|make|adjust|modify|resize|turn|paint|colou?r|use|give|put|with|open|build|"
     r"design|create|show|load|to|should\s+be|be)\b|=|(?:غيّر|غير|اجعل|إجعل|اضبط|عدّل|عدل|افتح|ابن|"
-    r"صمّم|صمم|اعرض|أنشئ|لوّن|لون|بطول|إلى|الى)",
+    r"صمّم|صمم|اعرض|أنشئ|لوّن|لون|بطول|إلى|الى|خلي|خلّي|أريد|اريد)",
     re.I,
 )
 _OPEN = re.compile(
@@ -104,7 +106,47 @@ _OTHER = re.compile(
     re.I,
 )
 _ASK = re.compile(
-    r"^(?:what|how\s+(?:long|wide|thick|big|large)|tell\s+me)\b|\?$|؟$|^(?:ما|كم)\s", re.I
+    r"^(?:what|how|tell\s+me|is|are|does|do(?!\s+not\b)|did|should|would|will|if|why|which|when|suppose)\b(?!\s+you)|"
+    r"^(?!(?:please\s+)?(?:can|could|would|will)\s+you\b).*[?؟]$|^(?:ما|كم|هل|ماذا|لماذا|لو|إذا|اذا)\s",
+    re.I,
+)
+_NOT = re.compile(
+    r"\b(?:do\s+not|don['’]?t|never|not|no|without|avoid|stop|cannot|can['’]?t|shouldn['’]?t|won['’]?t)\b|"
+    r"(?<!\w)(?:لا|لن|لم|ليس|بدون|دون|تجنّ?ب)(?!\w)",
+    re.I,
+)
+# "from 220 mm to 280 mm": the first number only says where it is now
+_FROM = re.compile(
+    r"(?:\bfrom|(?<!\w)من)\s+\d+(?:[.,]\d+)?\s*(?:mm|cm|m|in(?:ch(?:es)?)?|%|مم|ملم|سم|متر)?\s+"
+    r"(?=(?:to|إلى|الى)\s)",
+    re.I,
+)
+# words that carry no meaning of their own next to a name and a value
+_WORDS = """
+    a about adjust also an and arm at axis be bigger bit both build but by can change color
+    colors colour colours could create cut decrease design desktop detailed dof each
+    engineering enlarge exactly extend finish for give grow has have i in increase is it its
+    just keep larger lengthen less let's lets like little load longer look make me model
+    modify more my narrow narrower need new now of on open paint please put raise reduce
+    resize robot robotic same set shorten shorter should show shrink slightly smaller so
+    start stretch studio taller that the then thicker thinner this to trim turn us use value
+    want we widen wider with would you
+    أريد أصغر أضيق أطول أعرض أقصر أقل أكبر أكثر أن أنشئ أنقص إجعل إلى ابن اجعل اجعله اجعلها
+    اريد استوديو اصغر اضبط اضيق اطول اعرض افتح اقصر اقل اكبر اكثر الآن الاستوديو الان
+    التصميم الذراع الروبوت اللون النموذج الى ان انقص ب بطول بـ بمقدار تكون ثم خلي خلّي ذراع
+    زد زيادة زِد صغر صغّر صمم صمّم طوّل عدل عدّل على غير غيّر فضلك في قصر قصّر قلل قليلا
+    قليلًا قلّل كبر كبّر ل لون لوّن من هو هي و وسّع يكون
+"""
+_SMALL = frozenset(_WORDS.split())
+_QUESTION = (
+    r"\b(?:what|how|much|long|wide|thick|big|large|tell|current|currently)\b|ما|كم|هو|هي|يبلغ"
+)
+# a property of a part that this design does not offer
+_PROPERTY = re.compile(
+    r"\b(?:thickness|thick|height|high|tall|width|wide|depth|deep|mass|weight|heavy|angle|degrees?|"
+    r"rotat\w+|material|alumini?um|steel|holes?|drill|bore|long|length|diameter|radius|size)\b|"
+    r"سماكة|سمك|ارتفاع|عرض|عمق|كتلة|وزن|زاوية|درجة|دوّر|مادة|ألمنيوم|فولاذ|ثقب|ثقوب|طول|قطر",
+    re.I,
 )
 _ADD = re.compile(
     r"^(?:please\s+)?(?:add|insert|place|attach|put)\s+(?:(?P<n>\d|one|two|three|four)\s+|"
@@ -120,7 +162,7 @@ _REMOVE = re.compile(
 )
 _WHERE = re.compile(
     r"\s+(?:to|on|onto|in|into|from|next\s+to|beside)\s+(?:the\s+|my\s+|this\s+)?(?:open\s+)?"
-    r"(?:model|design|arm|studio|assembly|robot|scene|ground|it|table)$|"
+    r"(?:base(?:\s+plate)?|upper\s+arm|forearm|wrist|model|design|arm|studio|assembly|robot|scene|ground|it|table)$|"
     r"\s+(?:إلى|الى|على|في|من|بجانب)\s+(?:النموذج|التصميم|الذراع|الاستوديو|الأرض)$",
     re.I,
 )
@@ -203,9 +245,17 @@ def _finish_word(v: float) -> tuple[str, str]:
     )
 
 
-def _changes(text: str, now: dict[str, float]) -> tuple[dict[str, float], list[str]] | None:
-    """The new values the text gives, and the parameters it names without one."""
-    text = _SIX.sub(" ", text)  # the "6" of "6-axis" is no value
+def _number(text: str) -> float:
+    if re.fullmatch(r"[-+]?\d{1,3}(?:,\d{3})+", text):
+        return float(text.replace(",", ""))
+    return float(text.replace(",", "."))
+
+
+def _changes(text: str, now: dict[str, float]) -> tuple[dict[str, float], list[str], str] | None:
+    """The new values the text gives, the parameters it names without one, and what was not
+    understood."""
+    # the "6" of "6-axis" is no value, and neither is the old one in "from 220 to 280"
+    text = _FROM.sub(" ", _SIX.sub(" ", _ARM.sub(" ", text)))
     found: list[tuple[str, re.Match[str]]] = []
     for m in _NAME.finditer(text):
         name = str(m.lastgroup)
@@ -213,40 +263,64 @@ def _changes(text: str, now: dict[str, float]) -> tuple[dict[str, float], list[s
             found.append((name, m))
     out: dict[str, float] = {}
     missing: list[str] = []
+    used = [m.span() for _, m in found]
+    head = text[: found[0][1].start()] if found else ""
+    fixed: set[str] = set()  # given as a value, not as a change
+    done = 0
     for i, (name, m) in enumerate(found):
-        start = found[i - 1][1].end() if i else 0
         end = found[i + 1][1].start() if i + 1 < len(found) else len(text)
-        before, after = text[start : m.start()], text[m.end() : end]
-        val = _VALUE.search(after)
-        if val is None or (i + 1 < len(found) and not re.search(r"\d", after)):
-            val = _VALUE.search(before) if i == 0 else None
+        shift, val = m.end(), _VALUE.search(text[m.end() : end])
+        if val is None and i == 0:
+            shift, val = 0, _VALUE.search(head)
         if val is None:
             missing.append(name)
             continue
-        n = float(val["n"].replace(",", "."))
-        unit = val["u"] or ""
-        near = before + " " + after
-        # "20 mm longer", "by 20 mm" and "increase ... by" are changes; "to 260 mm" is a value
-        ahead = after[: val.start()] if val.string is after else ""
-        to = re.search(r"\bto\s*$|=\s*$|(?:إلى|الى)\s*$", ahead, re.I)
-        relative = bool(val["by"] or val["rel"] or n < 0 or val["n"].startswith("+")) and not to
-        if not relative and unit in ("%", "percent", "بالمئة", "بالمائة"):
-            out[name] = now[name] * n / 100.0
-            continue
-        if not relative:
-            out[name] = _absolute(n, unit)
-            continue
+        at = shift + val.start(), shift + val.end()
+        n, unit = _number(val["n"]), val["u"] or ""
+        near = text[done : m.start()] + " " + text[m.end() : end]
+        done = max(done, at[1])
+        used.append(at)
+        # "20 mm longer", "by 20 mm" and "increase ..." are changes; "to 260 mm" is a value
+        to = re.search(r"(?:\bto|=|إلى|الى)\s*$", text[: at[0]], re.I)
+        if not (_GROW.search(near) or _SHRINK.search(near)):
+            near = head  # "increase the upper arm by 10 and the forearm by 5"
         less = bool(_LESS.search(val["rel"])) if val["rel"] else bool(_SHRINK.search(near))
-        if not val["rel"] and not less and n > 0 and not _GROW.search(near) and val["n"][0] != "+":
-            missing.append(name)
-            continue
-        step = now[name] * n / 100.0 if unit in ("%", "percent", "بالمئة", "بالمائة") else (
-            _absolute(n, unit)
-        )  # fmt: skip
-        out[name] = now[name] + (-abs(step) if less else step)
-    if _WHITE.search(text) or _SILVER.search(text):
-        out["finish"] = 1.0 if _WHITE.search(text) else 0.0
-    return (out, missing) if out or missing else None
+        more = not less and bool(val["rel"] or _GROW.search(near))
+        percent = unit in ("%", "percent", "بالمئة", "بالمائة")
+        signed = val["n"][0] in "+-"
+        if to or not (val["by"] or less or more or signed):
+            out[name] = now[name] * n / 100.0 if percent else _absolute(n, unit)
+            fixed.add(name)
+        elif not (less or more or signed):
+            missing.append(name)  # "by 20 mm", but which way?
+        else:
+            step = now[name] * n / 100.0 if percent else _absolute(n, unit)
+            out[name] = now[name] + (-abs(step) if less else step)
+    # "the upper arm and the forearm to 250 mm": one value for both
+    if missing and len(fixed) == len(out) == 1 and found[-1][0] in fixed:
+        out |= dict.fromkeys(missing, next(iter(out.values())))
+        missing = []
+    if (white := _WHITE.search(text)) or _SILVER.search(text):
+        out["finish"] = 1.0 if white else 0.0
+    if not (out or missing):
+        return None
+    rest = list(text)
+    for a, b in used:
+        rest[a:b] = " " * (b - a)
+    left = _SILVER.sub(" ", _WHITE.sub(" ", _STUDIO.sub(" ", "".join(rest))))
+    words = [
+        w
+        for w in re.findall(r"(?:[^\W_]|[\u064b-\u0652])+(?:['’][^\W_]+)?|[%°]", left)
+        if not _small(w)
+    ]
+    if found and all(n.endswith("_length") for n, _ in found):
+        words = [w for w in words if w.lower() not in ("long", "length", "طول")]
+    return out, missing, " ".join(words)
+
+
+def _small(word: str) -> bool:
+    w = word.lower()
+    return w in _SMALL or (w[0] in "وب" and w[1:] in _SMALL)
 
 
 def _components(words: str) -> list[Component]:
@@ -275,7 +349,8 @@ _AR_WORDS = {
     "برغي": "screw", "برغيا": "screw", "برغيًا": "screw", "البرغي": "screw", "مسمار": "screw",
     "صامولة": "nut", "محمل": "bearing", "محملا": "bearing", "المحمل": "bearing", "نيما": "nema",
     "حساس": "sensor", "مستشعر": "sensor", "بطارية": "battery", "لوحة": "board",
-    "ترس": "gear", "بكرة": "pulley",
+    "ترس": "gear", "بكرة": "pulley", "المحركات": "motor", "محركات": "motor", "البراغي": "screw",
+    "براغي": "screw", "المحامل": "bearing", "محامل": "bearing",
 }  # fmt: skip
 
 
@@ -341,7 +416,7 @@ def _remove(text: str, m: _Model) -> Edit | None:
     if not hit:
         return None
     what = _WHERE.sub("", _english(hit["ar"] or hit["what"])).strip()
-    every = bool(hit["all"] or hit["allar"])
+    every = bool(hit["all"] or hit["allar"] or re.search(r"\bparts$|القطع", what))
     ids = {c.id for c in _components(what)}
     generic = bool(re.fullmatch(r"(?:added\s+)?parts?|القطع(?:ة)?(?:\s+المضافة)?", what, re.I))
     if not ids and not generic and what not in {str(a.get("key")) for a in m.added}:
@@ -375,33 +450,55 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
     if not (is_open or named) or _OTHER.search(line):
         return None
     m = _model(studio if is_open else None)
-    if is_open:
+    question, no = bool(_ASK.search(line)), bool(_NOT.search(line))
+    if is_open and not question and not no:
         moved = _add(line, m) or _remove(line, m)
         if moved is not None:
             return moved
+    # words about parts never set a parameter: "put a 200 mm hole in the base plate"
+    parts = is_open and bool(_ADD.match(line) or _REMOVE.match(line))
     got = _changes(line, m.params)
     if got is None:
-        if named and _OPEN.search(line):
+        if named and not parts and _OPEN.search(line) and not no and not question:
             return m.edit({
                 "en": "Building the detailed 6-axis arm for the engineering studio",
                 "ar": "بناء الذراع المفصّلة سداسية المحاور لاستوديو الهندسة",
             })  # fmt: skip
         return None
-    new, missing = got
+    new, missing, rest = got
+    if no:
+        # "do not make the forearm longer": understood as far as it matters
+        return Edit({
+            "en": "Nothing was changed. The model stays as it is.",
+            "ar": "لم يتغير شيء. النموذج باقٍ كما هو.",
+        }) if not question else None  # fmt: skip
+    if rest and is_open and not question and _PROPERTY.search(rest):
+        have = ", ".join(_label(k) for k in PARAMS)
+        return Edit({
+            "en": f"Nothing was changed: this design has no setting for “{rest}” here. "
+            f"What can be set: {have}. Joints are turned with the joint sliders.",
+            "ar": f"لم يتغير شيء: لا يوجد في هذا التصميم إعداد لـ«{rest}» هنا. "
+            f"ما يمكن ضبطه: {'، '.join(NAMES_AR[k] for k in PARAMS)}. "
+            "تُدار المفاصل بمنزلقات المفاصل.",
+        })  # fmt: skip
+    if parts or (new and (question or rest or ("finish" in new and missing))):
+        return None
+    asks = question or _VERB.search(line) or _GROW.search(line) or _SHRINK.search(line)
+    if not asks:
+        return None
     if missing and not new:
-        name = missing[0]
-        is_question = bool(_ASK.search(line))
-        if not (is_question or _VERB.search(line) or _GROW.search(line) or _SHRINK.search(line)):
+        if rest and not question:
             return None
+        if question and re.search(r"[^\W\d_]", re.sub(_QUESTION, " ", rest, flags=re.I)):
+            return None
+        name = missing[0]
         now = f"{_fmt(name, m.params[name])}"
         return Edit({
             "en": f"{_label(name)} is {now} now; it can be {_range(name)}."
-            + ("" if is_question else " Which value do you want?"),
+            + ("" if question else " Which value do you want?"),
             "ar": f"{NAMES_AR[name]} الآن {now}؛ المدى الممكن {_range(name)}."
-            + ("" if is_question else " ما القيمة التي تريدها؟"),
+            + ("" if question else " ما القيمة التي تريدها؟"),
         })  # fmt: skip
-    if not (_VERB.search(line) or _GROW.search(line) or _SHRINK.search(line)):
-        return None
     if missing:
         return Edit({
             "en": f"I read a value for {_label(next(iter(new)))} but none for "

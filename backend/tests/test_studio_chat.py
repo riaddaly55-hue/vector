@@ -41,6 +41,26 @@ OPEN: dict[str, Any] = {
         ("غيّر طول العضد إلى 260 مم", {"upper_arm_length": 260}),
         ("اجعل الساعد أطول بمقدار 20 مم", {"forearm_length": 220}),
         ("اجعل الساعد 20 مم أقصر", {"forearm_length": 180}),
+        ("change the upper arm from 240 mm to 280 mm", {"upper_arm_length": 280}),
+        ("غيّر العضد من 240 مم إلى 280 مم", {"upper_arm_length": 280}),
+        ("set both the upper arm and the forearm to 250 mm",
+         {"upper_arm_length": 250, "forearm_length": 250}),
+        ("make the upper arm 20 mm longer and the forearm 230 mm",
+         {"upper_arm_length": 260, "forearm_length": 230}),
+        ("increase the upper arm by 10 and the forearm by 5",
+         {"upper_arm_length": 250, "forearm_length": 205}),
+        ("make the forearm 230 mm long please", {"forearm_length": 230}),
+        ("could you make the forearm 230 mm?", {"forearm_length": 230}),
+        ("زد طول الساعد 20 مم", {"forearm_length": 220}),
+        ("قصّر الساعد 20 مم", {"forearm_length": 180}),
+        ("قصر الساعد 20 مم", {"forearm_length": 180}),
+        ("اجعل الساعد أطول بـ 20 مم", {"forearm_length": 220}),
+        ("اجعل الساعد أطول ب20 مم", {"forearm_length": 220}),
+        ("اجعل الساعد أقصر 20 مم", {"forearm_length": 180}),
+        ("كبّر العضد 10%", {"upper_arm_length": 264}),
+        ("أريد الساعد 230 مم", {"forearm_length": 230}),
+        ("خلي الساعد 230 مم", {"forearm_length": 230}),
+        ("اجعل العضد 260 مم والساعد 230 مم", {"upper_arm_length": 260, "forearm_length": 230}),
     ],
 )  # fmt: skip
 def test_change_starts_from_the_open_model(text: str, want: dict[str, float]) -> None:
@@ -71,6 +91,59 @@ def test_open_by_name() -> None:
     got = ask.read("open the detailed 6-axis arm in the studio")
     assert got is not None and got.arguments is not None
     assert got.arguments["params"] == {k: v[0] for k, v in PARAMS.items()}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "don't change the upper arm length to 300 mm",
+        "do not make the forearm 20 mm longer",
+        "never set the forearm to 220 mm",
+        "do not make it white",
+        "add 5 mm to nothing",
+        "do not add a nema17 motor",
+        "what happens if I set the upper arm to 260 mm?",
+        "should I change the upper arm length to 260 mm?",
+        "is 260 mm a good upper arm length?",
+        "can the upper arm be 260 mm?",
+        "لا تغيّر طول العضد إلى 260 مم",
+        "لا تجعله أبيض",
+        "هل أغيّر طول العضد إلى 260 مم؟",
+        # a property the design does not have
+        "set the base plate thickness to 160 mm",
+        "make the base tower height 150 mm",
+        "make the base 150 mm tall",
+        "make the forearm width 170 mm",
+        "set the upper arm angle to 200",
+        "turn the upper arm to 180 degrees",
+        "make the upper arm mass 200 g",
+        "put a 200 mm hole in the base plate",
+        "change the upper arm material to 6061 aluminium",
+        "اجعل سماكة لوح القاعدة 160 مم",
+        "دوّر العضد 200 درجة",
+        # half understood
+        "set upper arm 260 and remove the motor",
+        "change the arm thickness to 45 and add a motor",
+        "set the upper arm to 260 mm and paint it blue",
+        "use the upper arm 260 mm 300 mm",
+        "make the forearm 1,000 mm",
+        # about something else
+        "show the white paper on robots",
+        "set the background to white",
+        "make the text white",
+        "extend my forearm exercise by 10 minutes",
+        "the base of the triangle should be 150 mm",
+        "the length of my forearm is 250 mm, make a splint",
+    ],
+)
+def test_never_builds(text: str) -> None:
+    got = ask.read(text, OPEN)
+    assert got is None or got.arguments is None, got
+
+
+def test_a_missing_property_is_named() -> None:
+    got = ask.read("set the base plate thickness to 160 mm", OPEN)
+    assert got is not None and "no setting for “thickness”" in got.text["en"]
 
 
 @pytest.mark.parametrize(
