@@ -31,10 +31,12 @@ export type NavCommand =
   | { kind: "flight" }
   /** the actuators and mechanisms workspace */
   | { kind: "actuators" }
+  /** the robotics workspace: assembly cells, motion planning, kinematics */
+  | { kind: "robotics" }
   | { kind: "close" }
   | { kind: "home" };
 
-type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility" | "flight" | "actuators";
+type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility" | "flight" | "actuators" | "robotics";
 
 // every name a workspace answers to, lower case; Arabic names with and without the article
 const TARGETS: [string[], Target][] = [
@@ -61,6 +63,7 @@ const TARGETS: [string[], Target][] = [
   [["feasibility", "fiction to feasibility", "feasibility lab", "feasibility analyzer", "الجدوى", "من الخيال إلى الجدوى", "تحليل الجدوى"], "feasibility"],
   [["flight", "flight lab", "propulsion", "propulsion and flight", "الطيران", "الدفع والطيران", "مختبر الطيران"], "flight"],
   [["actuators", "actuator", "actuator lab", "mechanisms", "gears", "gear lab", "drives", "المشغلات", "المشغّلات", "الآليات", "التروس", "المشغّلات والآليات"], "actuators"],
+  [["robotics", "robots", "robot", "robot lab", "assembly cell", "robot cell", "الروبوتات", "الروبوت", "خلية التجميع"], "robotics"],
   [["dashboard", "dash", "workspaces", "workspace", "اللوحة", "لوحة التحكم"], "dashboard"],
   [["home", "الرئيسية", "الشاشة الرئيسية"], "home"],
 ];
@@ -97,6 +100,7 @@ export function parseCommand(text: string): NavCommand | null {
     if (target === "feasibility") return { kind: "feasibility" };
     if (target === "flight") return { kind: "flight" };
     if (target === "actuators") return { kind: "actuators" };
+    if (target === "robotics") return { kind: "robotics" };
     return { kind: "open", ...target };
   }
   return null;

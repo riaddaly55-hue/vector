@@ -48,6 +48,7 @@ const ModelingWorkspace = lazy(() => import("../../reality/ModelingWorkspace"));
 const PerceptionWorkspace = lazy(() => import("../../perception/PerceptionWorkspace"));
 const EarthWorkspace = lazy(() => import("../../earth/EarthWorkspace"));
 const ActuatorWorkspace = lazy(() => import("../../actuators/ActuatorWorkspace"));
+const RoboticsWorkspace = lazy(() => import("../../robotics/RoboticsWorkspace"));
 const FlightWorkspace = lazy(() => import("../../flight/FlightWorkspace"));
 const FeasibilityWorkspace = lazy(() => import("../../feasibility/FeasibilityWorkspace"));
 const StudioWorkspace = lazy(() => import("../../studio/StudioWorkspace"));
@@ -134,6 +135,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [flight, setFlight] = useState(false);
   // actuators and mechanisms (Directive #6 M3)
   const [actuators, setActuators] = useState(false);
+  // robots and assembly cells (Directive #6 M2)
+  const [robotics, setRobotics] = useState(false);
   // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
   const [studio, setStudio] = useState<{ job: string | null } | null>(null);
   useEffect(() => {
@@ -294,11 +297,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && !flight && !actuators && studio === null) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && !flight && !actuators && !robotics && studio === null) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, flight, actuators, studio, onHome, voice.client, browserVoice.speech]);
+  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, flight, actuators, robotics, studio, onHome, voice.client, browserVoice.speech]);
   const close = useCallback(() => {
     setDrawer(null);
     chat.dismissAlert(); // the outcome has been seen in the conversation
@@ -346,6 +349,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setActuators(true);
         setCommandNote({ text: `${t("command.opening")} ${t("ac.title")}`, failed: false });
+      } else if (nav.kind === "robotics") {
+        setDrawer(null);
+        setRobotics(true);
+        setCommandNote({ text: `${t("command.opening")} ${t("rb.title")}`, failed: false });
       } else if (nav.kind === "earth") {
         setDrawer(null);
         setEarth(true);
@@ -660,6 +667,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         {actuators && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("ac.loading")}</p>}>
             <ActuatorWorkspace onClose={() => setActuators(false)} />
+          </Suspense>
+        )}
+        {robotics && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("rb.loading")}</p>}>
+            <RoboticsWorkspace onClose={() => setRobotics(false)} />
           </Suspense>
         )}
         {earth && (

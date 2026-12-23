@@ -22,6 +22,7 @@ from vector.tools.programming import ProgrammingService, programming_tools
 from vector.tools.programming_workflow import programming_workflow_tools
 from vector.tools.reality import RealityService, reality_tools
 from vector.tools.registry import RegistryError, ToolRegistry
+from vector.tools.robotics import robotics_tools
 from vector.tools.scholarly import ScholarlyBackend, scholarly_tools
 from vector.tools.science import ComputeService, science_tools
 from vector.tools.service import ToolService
@@ -50,6 +51,7 @@ def builtin_tools() -> list[Tool]:
         *feasibility_tools(),
         *flight_tools(),
         *actuator_tools(),
+        *robotics_tools(),
         *forge_tools(),
     ]
 
@@ -96,6 +98,7 @@ __all__ = [
     "programming_tools",
     "programming_workflow_tools",
     "reality_tools",
+    "robotics_tools",
     "science_tools",
     "web_tools",
 ]

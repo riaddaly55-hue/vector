@@ -1322,6 +1322,87 @@ def _actuator(text: str) -> EngineIntent | None:
     )
 
 
+# ---- robots (vector.robotics): only the built-in robots and generic cells, fully stated
+
+_ROBOTS: list[tuple[str, re.Pattern[str]]] = [
+    ("puma560", re.compile(r"\bpuma(?:[- ]?560)?\b|بوما(?:\s*560)?", re.I)),
+    ("stanford", re.compile(r"\bstanford\b", re.I)),
+    ("scara", re.compile(r"\bscara\b|سكارا", re.I)),
+    (
+        "six_axis",
+        re.compile(r"\b(?:six|6)[- ]?(?:axis|axes|dof)\b|سداسي(?:ة)?(?:\s+المحاور)?", re.I),
+    ),
+    ("gantry", re.compile(r"\bgantry\b|جسري(?:ة)?", re.I)),
+    ("planar2", re.compile(r"\b(?:planar\s+)?2r\b|\btwo[- ]link(?:\s+planar)?\b", re.I)),
+]
+_ROBOT_WORDS = frozenset(
+    """a an the of for to at with and in is what please show me calculate compute find run simulate
+    robot robots robotic arm arms manipulator assembly cell cells simulation demo example built
+    workspace reach reachable volume forward inverse direct kinematics pose position joint joints
+    angles degrees degree deg tool point target m meters metres its two pair generic
+    ما هو هي احسب أوجد حاك حاكي محاكاة شغل شغّل روبوت الروبوت روبوتات روبوتية ذراع الذراع بذراعين
+    ذراعين خلية تجميع التجميع نطاق مدى الوصول وصول عمل العمل فضاء الحركيات حركيات الأمامية أمامية
+    العكسية عكسية عند إلى الى في من على مع درجة درجات متر م""".split()  # noqa: SIM905
+)
+_NUM_ROW = re.compile(r"[-−+]?\d+(?:\.\d+)?(?:\s*[, ،]\s*[-−+]?\d+(?:\.\d+)?)+")
+
+
+def _robot(text: str) -> EngineIntent | None:
+    """ "simulate a two-arm assembly cell" → robot.cell; "workspace of a Puma 560" →
+    robot.workspace; "forward kinematics of a SCARA at 30 45 0.1 0" → robot.kinematics."""
+    line = _one_line(text)
+    if line is None:
+        return None
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−°", "0123456789- "))
+    if _SEQUENCE_WORD.search(t) or _FEA_EXPLAIN.search(t):
+        return None
+    named = [(k, p) for k, p in _ROBOTS if p.search(t)]
+    args: dict[str, Any]
+    if re.search(r"\bassembly\s+cell\b|خلية\s+(?:ال)?تجميع", t, re.I):
+        example = {"gantry": "gantry_and_arm", "scara": "scara_pair"}
+        if len(named) > 1 or (named and named[0][0] not in (*example, "six_axis")):
+            return None
+        args = {"example": example.get(named[0][0] if named else "", "two_arms")}
+        tool, name_en, name_ar = "robot.cell", "Assembly-cell simulation", "محاكاة خلية تجميع"
+        t = re.sub(r"\btwo[- ]arm(?:ed)?\b", " ", t, flags=re.I)
+    elif len(named) != 1:
+        return None
+    elif re.search(
+        r"\b(?:workspace|reach)\b|(?:نطاق|مدى|فضاء)\s+(?:الوصول|العمل|عمل|وصول)", t, re.I
+    ):
+        tool, name_en, name_ar = "robot.workspace", "Robot workspace", "مدى وصول الروبوت"
+        args = {"robot": {"model": named[0][0]}}
+    elif re.search(r"\bkinematics\b|حركيات", t, re.I):
+        tool, name_en, name_ar = "robot.kinematics", "Robot kinematics", "حركيات الروبوت"
+        args = {"robot": {"model": named[0][0]}}
+        inverse = re.search(r"\binverse\b|عكسية", t, re.I)
+        if bool(inverse) == bool(re.search(r"\bforward\b|\bdirect\b|أمامية", t, re.I)):
+            return None
+        rest = named[0][1].sub(" ", t)
+        rows = _NUM_ROW.findall(rest)
+        if len(rows) != 1:
+            return None
+        nums = [float(x) for x in re.findall(r"[-+]?\d+(?:\.\d+)?", rows[0])]
+        t = _NUM_ROW.sub(" ", rest)
+        if inverse:
+            if len(nums) != 3 or max(map(abs, nums)) > 20:
+                return None
+            args["target"] = {"xyz": nums}
+        elif len(nums) != {"scara": 4, "gantry": 4, "planar2": 2}.get(named[0][0], 6):
+            return None
+        else:
+            args["q"] = nums
+    else:
+        return None
+    for _, p in named:
+        t = p.sub(" ", t)
+    if re.search(r"\d", t) or set(re.findall(r"[^\W\d_]+", t.lower())) - _ROBOT_WORDS:
+        return None
+    return EngineIntent(
+        tool, args, "robot models", {"en": f"{name_en} (simulation)", "ar": name_ar}
+    )
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -1330,6 +1411,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _feasibility,
     _flight,
     _actuator,
+    _robot,
     _home,
 ]
 

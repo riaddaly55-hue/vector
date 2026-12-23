@@ -185,6 +185,35 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.life_h", "life at the given reliability and lubrication, h"),
     ],
     "actuator.element": [_TEXT],
+    "robot.kinematics": [
+        _TEXT,
+        ("data.position_m[0]", "tool x, m; [1] is y, [2] is z"),
+        ("data.rpy_deg[0]", "tool roll, degrees; [1] pitch, [2] yaw"),
+        ("data.manipulability", "distance from a singularity (0 = singular)"),
+        ("data.solutions[0]", "first posture reaching the target, degrees / metres"),
+    ],
+    "robot.workspace": [
+        _TEXT,
+        ("data.max_reach_m", "largest distance of the tool from the base, m"),
+        ("data.volume_m3", "volume the tool can cover, m³"),
+    ],
+    "robot.trajectory": [
+        _TEXT,
+        ("data.duration_s", "duration, s"),
+        ("data.peak_tool_speed_m_s", "largest tool speed, m/s"),
+        ("data.within_limits", "true when the joints can follow"),
+    ],
+    "robot.plan": [
+        _TEXT,
+        ("data.duration_s", "duration, s"),
+        ("data.min_clearance_m", "smallest distance to anything on the way, m (may be null)"),
+    ],
+    "robot.cell": [
+        _TEXT,
+        ("data.cycle_s", "time to assemble everything, s"),
+        ("data.cycles_per_hour", "throughput"),
+        ("data.min_robot_gap_m", "smallest distance between two robots, m"),
+    ],
     "feasibility.analyze": [
         _TEXT,
         ("data.classification.class", "feasibility class of the concept as described"),
@@ -431,6 +460,22 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "actuator.element": {
         "element": {"kind": "key", "shaft_mm": 25, "torque_nm": 100, "length_mm": 30},
     },
+    "robot.kinematics": {
+        "robot": {"model": "puma560"},
+        "target": {"xyz": [0.55, -0.15, 0.9], "rpy_deg": [0, 90, 0]},
+    },
+    "robot.workspace": {"robot": {"model": "six_axis"}},
+    "robot.trajectory": {
+        "robot": {"model": "scara"},
+        "start": [0, 0, 0, 0],
+        "end": [60, -45, 0.2, 90],
+    },
+    "robot.plan": {
+        "robot": {"model": "six_axis"},
+        "target": {"xyz": [0.5, 0.5, 0.3], "rpy_deg": [180, 0, 0]},
+        "obstacles": [{"centre": [0.55, 0.2, 0.3], "size": [0.1, 0.1, 0.6]}],
+    },
+    "robot.cell": {"example": "two_arms"},
     "feasibility.analyze": {"concept": "personal flight pack"},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},

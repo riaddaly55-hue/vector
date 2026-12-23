@@ -242,6 +242,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Run motor, gear, screw, shaft, bearing and servo sizing models on "
             "validated numbers; no code, files, network, processes or real devices",
         ),
+        # Robot kinematics, planning and assembly cells (Directive #6 M2): pure bounded computation
+        CapabilitySpec(
+            "robot.model",
+            Risk.R0,
+            description="Compute robot kinematics, motion plans and assembly-cell simulations on "
+            "validated numbers; no code, files, network, processes or connected robots",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

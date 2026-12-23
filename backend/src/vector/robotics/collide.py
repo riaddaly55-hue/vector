@@ -1,0 +1,150 @@
+"""Clearances between robots (chains of capsules) and boxes, spheres and other robots.
+
+A capsule is a segment with a radius. All functions take batches of configurations."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from itertools import pairwise
+
+import numpy as np
+
+from vector.robotics.arm import Arr, Robot, frames
+
+
+@dataclass(frozen=True)
+class Box:
+    """Box with a centre, half sizes and a turn about the vertical."""
+
+    centre: Arr
+    half: Arr
+    yaw: float = 0.0
+    name: str = ""
+
+
+def capsules(rb: Robot, q: Arr, held: float = 0.0, drop: float = 0.0) -> tuple[Arr, Arr, Arr, Arr]:
+    """Segment ends (..., m, 3) in world axes, radii (m) and the joint index of each (m);
+    ``held`` adds a sphere of that radius, ``drop`` ahead of the tool, on the last joint."""
+    moved, _, tip = frames(rb, q)
+    a, b, r, own = [], [], [], []
+    for i, j in enumerate(rb.joints):
+        t = moved[..., i, :, :]
+        pts = [t[..., :3, :3] @ p + t[..., :3, 3] for p in j.body]
+        for p, s in pairwise(pts):
+            a.append(p)
+            b.append(s)
+            r.append(j.radius)
+            own.append(i)
+    if held > 0:
+        ball = tip[..., :3, 3] + drop * tip[..., :3, 2]
+        a.append(ball)
+        b.append(ball)
+        r.append(held)
+        own.append(rb.n - 1)
+    return np.stack(a, -2), np.stack(b, -2), np.array(r), np.array(own)
+
+
+def segments(a: Arr, b: Arr, c: Arr, d: Arr) -> Arr:
+    """Shortest distance between segments ab and cd (Ericson, Real-Time Collision Detection)."""
+    u, v, w = b - a, d - c, a - c
+    uu, vv, uv = np.sum(u * u, -1), np.sum(v * v, -1), np.sum(u * v, -1)
+    uw, vw = np.sum(u * w, -1), np.sum(v * w, -1)
+    den = uu * vv - uv * uv
+    eps = 1e-14
+    s = np.where(den > eps, np.clip((uv * vw - uw * vv) / np.maximum(den, eps), 0, 1), 0.0)
+    t = np.where(vv > eps, (uv * s + vw) / np.maximum(vv, eps), 0.0)
+    t = np.clip(t, 0, 1)
+    s = np.where(uu > eps, np.clip((uv * t - uw) / np.maximum(uu, eps), 0, 1), 0.0)
+    gap = w + s[..., None] * u - t[..., None] * v
+    out: Arr = np.linalg.norm(gap, axis=-1)
+    return out
+
+
+def segment_box(a: Arr, b: Arr, box: Box) -> Arr:
+    """Distance from segments to a solid box. Along a segment the distance to a convex body is a
+    convex function, so a golden-section search finds its minimum."""
+    c, s = np.cos(box.yaw), np.sin(box.yaw)
+    turn = np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
+    p, q = (a - box.centre) @ turn.T, (b - box.centre) @ turn.T
+
+    def dist(t: Arr) -> Arr:
+        x = p + t[..., None] * (q - p)
+        out: Arr = np.linalg.norm(np.maximum(np.abs(x) - box.half, 0), axis=-1)
+        return out
+
+    g = (np.sqrt(5) - 1) / 2
+    lo, hi = np.zeros(p.shape[:-1]), np.ones(p.shape[:-1])
+    for _ in range(26):
+        m1, m2 = hi - g * (hi - lo), lo + g * (hi - lo)
+        left = dist(m1) <= dist(m2)
+        hi, lo = np.where(left, m2, hi), np.where(left, lo, m1)
+    best: Arr = np.minimum.reduce(
+        [dist((lo + hi) / 2), dist(np.zeros_like(lo)), dist(np.ones_like(lo))]
+    )
+    return best
+
+
+def self_pairs(rb: Robot, rng_seed: int = 0) -> list[tuple[int, int]]:
+    """Capsule pairs to check inside one arm: not on the same or neighbouring joints, and not
+    touching at home or in most configurations (such pairs overlap by design)."""
+    rng = np.random.default_rng(rng_seed)
+    q = np.vstack([rb.q_home, rng.uniform(rb.lower, rb.upper, (300, rb.n))])
+    a, b, r, own = capsules(rb, q)
+    out = []
+    for i in range(len(r)):
+        for k in range(i + 1, len(r)):
+            if own[k] - own[i] < 2:
+                continue
+            gap = segments(a[:, i], b[:, i], a[:, k], b[:, k]) - r[i] - r[k]
+            if gap[0] > 0.012 and np.mean(gap < 0) < 0.6:
+                out.append((i, k))
+    return out
+
+
+class Scene:
+    """One robot in its fixed surroundings: clearance of many configurations at once."""
+
+    def __init__(
+        self,
+        rb: Robot,
+        boxes: list[Box],
+        floor: float | None = 0.0,
+        held: float = 0.0,
+        held_drop: float = 0.0,
+    ) -> None:
+        self.rb, self.boxes, self.floor = rb, boxes, floor
+        self.held, self.drop = held, held_drop
+        self.pairs = self_pairs(rb)
+        _, _, _, own = capsules(rb, rb.q_home[None], held)
+        if held > 0:  # a carried part against the arm, except the wrist that holds it
+            self.pairs += [(int(i), len(own) - 1) for i in np.flatnonzero(own <= rb.n - 4)]
+        # the mounted first link stands on the floor and may stand on its table
+        self.free = own > 0
+
+    def clearance(self, q: Arr) -> Arr:
+        q = np.atleast_2d(q)
+        a, b, r, _ = capsules(self.rb, q, self.held, self.drop)
+        best = np.full(len(q), np.inf)
+        free = self.free
+        for box in self.boxes:
+            best = np.minimum(best, np.min(segment_box(a, b, box)[:, free] - r[free], -1))
+        if self.floor is not None and np.any(free):
+            low = np.minimum(a[..., 2], b[..., 2])[:, free] - r[free] - self.floor
+            best = np.minimum(best, low.min(-1))
+        for i, k in self.pairs:
+            best = np.minimum(best, segments(a[:, i], b[:, i], a[:, k], b[:, k]) - r[i] - r[k])
+        return best
+
+
+def between(r1: Robot, q1: Arr, h1: Arr, r2: Robot, q2: Arr, h2: Arr) -> Arr:
+    """Clearance between two robots over matching rows; h: radius of the held part per row."""
+    a1, b1, ra, _ = capsules(r1, q1)
+    a2, b2, rb, _ = capsules(r2, q2)
+    t1, t2 = frames(r1, q1)[2][:, :3, 3], frames(r2, q2)[2][:, :3, 3]
+    a1, b1 = np.concatenate([a1, t1[:, None]], 1), np.concatenate([b1, t1[:, None]], 1)
+    a2, b2 = np.concatenate([a2, t2[:, None]], 1), np.concatenate([b2, t2[:, None]], 1)
+    s1 = np.concatenate([np.broadcast_to(ra, (len(q1), len(ra))), h1[:, None]], 1)
+    s2 = np.concatenate([np.broadcast_to(rb, (len(q2), len(rb))), h2[:, None]], 1)
+    gap = segments(a1[:, :, None], b1[:, :, None], a2[:, None], b2[:, None])
+    out: Arr = np.min((gap - s1[:, :, None] - s2[:, None]).reshape(len(q1), -1), -1)
+    return out
