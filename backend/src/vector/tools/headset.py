@@ -84,7 +84,9 @@ class DisplayArgs(Args):
 
 
 def _display(a: DisplayArgs) -> tuple[dict[str, Any], str]:
-    from vector.headset.panels import PANELS, suits
+    from vector.headset.panels import PANELS, centre_ppd, suits
+
+    wanted = a.pixels_per_degree / centre_ppd(1.0, a.fov_deg)
 
     rows = []
     for p in PANELS:
@@ -115,12 +117,12 @@ def _display(a: DisplayArgs) -> tuple[dict[str, Any], str]:
     data = {
         "displays": rows,
         "fitting": len(good),
-        "wanted_pixels": a.fov_deg * a.pixels_per_degree,
+        "wanted_pixels": wanted,
         "to_check": True,
     }
     text = (
-        f"{a.fov_deg:g}° at {a.pixels_per_degree:g} pixels per degree needs "
-        f"{a.fov_deg * a.pixels_per_degree:.0f} pixels across. "
+        f"{a.fov_deg:g}° at {a.pixels_per_degree:g} pixels per degree in the middle needs "
+        f"{wanted:.0f} pixels across. "
     )
     if good:
         b = good[0]
@@ -253,8 +255,9 @@ def _overlay(a: OverlayArgs) -> tuple[dict[str, Any], str]:
     text = (
         f"A drawing at {a.object_m:g} m is off by {budget['total_px']:.1f} pixels "
         f"({budget['total_deg']:.2f}°, {budget['total_mm']:.1f} mm); most comes from "
-        f"{names[worst]} ({parts[worst]:.1f} pixels). "
-        f"In the simulated head movement it is off by {view['rms_px']:.1f} pixels rms "
+        f"{names[worst]} ({parts[worst]:.1f} pixels"
+        + (", taking prediction to remove 90 % of it). " if a.prediction else "). ")
+        + f"In the simulated head movement it is off by {view['rms_px']:.1f} pixels rms "
         f"{'with' if a.prediction else 'without'} prediction. "
         f"Alignment from {len(p3)} {'simulated ' if simulated else ''}points: {fit:.1f} pixels "
         "left on them"
@@ -334,6 +337,8 @@ def _speaker(a: SpeakerArgs) -> tuple[dict[str, Any], str]:
 
     from vector.headset import audio as A
 
+    if a.qts > a.qes:
+        raise ValueError("qts cannot be larger than qes: the total Q includes the electrical one")
     b = A.closed_box(a.fs_hz, a.qts, a.qes, a.vas_l, a.box_l, a.area_cm2, a.xmax_mm)
     f = np.logspace(math.log10(20), math.log10(20000), 160)
     rel = A.box_response(f, b["resonance_hz"], b["q"])
@@ -469,6 +474,8 @@ class RadioArgs(Args):
     body_db: Num = _f(0, 40, 5.0, "loss from the head and body")
     wall_db: Num = _f(0, 100, 0.0)
     fade_db: Num = _f(0, 40, 10.0, "reserve kept for fading")
+    tx_h_m: Num = _f(0.1, 500, 1.7, "outdoors: height of the sending antenna")
+    rx_h_m: Num = _f(0.1, 500, 1.7, "outdoors: height of the receiving antenna")
     band_ghz: Literal["2.4", "5"] = "2.4"
     bandwidth_mhz: Literal[20, 40, 80] = 20
     lora_mhz: Literal[433, 868, 915] = 868
@@ -516,7 +523,7 @@ def _radio(a: RadioArgs) -> tuple[dict[str, Any], str]:
         ln = W.link(
             mhz=mhz, tx_dbm=tx, tx_dbi=a.tx_dbi, rx_dbi=a.rx_dbi, body_db=a.body_db,
             wall_db=a.wall_db, sensitivity=r.pop("sens"), distance_m=a.distance_m, place=a.place,
-            fade_db=a.fade_db,
+            fade_db=a.fade_db, tx_m=a.tx_h_m, rx_m=a.rx_h_m,
         )  # fmt: skip
         ln["range_m"], ln["beyond"] = min(ln["range_m"], end), ln["range_m"] > end
         rows.append({**r, **ln, "works": ln["margin_db"] >= a.fade_db})
@@ -527,6 +534,10 @@ def _radio(a: RadioArgs) -> tuple[dict[str, Any], str]:
     top = max(4 * a.distance_m, 1.3 * far["range_m"])
     d = [top * 10 ** (-3 * (1 - i / 60)) for i in range(61)]
     got = rows[0]["received_dbm"] + rows[0]["path_db"]
+
+    def loss(x: float) -> float:
+        return W.path_db(x, mhz, a.place, a.tx_h_m, a.rx_h_m)
+
     data = {
         "link": a.link,
         "mhz": mhz,
@@ -537,9 +548,13 @@ def _radio(a: RadioArgs) -> tuple[dict[str, Any], str]:
         "eirp_dbm": rows[0]["eirp_dbm"],
         "path_db": rows[0]["path_db"],
         "longest_m": far["range_m"],
+        "beyond": far["beyond"],
         "best_kbps": best["kbps"] if best else None,
         "reliable": (best or far)["reliable"],
-        "curve": {"d_m": d, "dbm": [got - W.path_db(x, mhz, a.place) for x in d]},
+        "curve": {
+            "d_m": d,
+            "dbm": [got - loss(x) for x in d],
+        },
     }
     where = {"free": "free space", "outdoor": "outdoors", "indoor_open": "an open room",
              "office": "an office", "building": "a building"}[a.place]  # fmt: skip
@@ -567,9 +582,14 @@ def _radio(a: RadioArgs) -> tuple[dict[str, Any], str]:
         over = [r["name"].upper() for r in rows if r["duty"] > 0.01]
         if over:
             text += f" Over the 1 % air time usual at 868 MHz in Europe: {', '.join(over)}."
-    limit = {"ble": 20.0, "wifi": 20.0 if a.band_ghz == "2.4" else 30.0, "lora": 16.15}[a.link]
+    if a.place == "outdoor":
+        text += f" Antennas {a.tx_h_m:g} and {a.rx_h_m:g} m above flat ground, free line of sight."
+    region = "US" if a.link == "lora" and a.lora_mhz == 915 else "European"
+    # 10 mW and 25 mW of effective power are 12.15 and 16.15 dBm against an isotropic antenna
+    lora = {433: 12.15, 868: 16.15, 915: 36.0}[a.lora_mhz]
+    limit = {"ble": 20.0, "wifi": 20.0 if a.band_ghz == "2.4" else 30.0, "lora": lora}[a.link]
     if data["eirp_dbm"] > limit:
-        text += f" {data['eirp_dbm']:.0f} dBm radiated is above the usual European {limit:g} dBm."
+        text += f" {data['eirp_dbm']:.0f} dBm radiated is above the usual {region} {limit:g} dBm."
     return data, text
 
 
@@ -585,19 +605,28 @@ class FitArgs(Args):
         -200, 300, 60.0, "centre of mass of the device ahead of the top neck joint (ear canal)"
     )
     head_kg: Num = _f(2, 8, 4.5)
+    body_kg: Num | None = _f(
+        30, 250, None, "head and neck mass from the body model instead of head_kg (Winter: 8.1 %)"
+    )
 
 
 def _fit(a: FitArgs) -> tuple[dict[str, Any], str]:
     from vector.headset import fit as F
 
+    head = a.head_kg
+    if a.body_kg is not None:
+        from vector.forge.body import SEGMENTS
+
+        head = SEGMENTS["head_neck"].mass * a.body_kg
     d = F.check_fit(
         ipd_mm=_ordered(a.ipd_mm, "ipd_mm"),
         eyebox_mm=a.eyebox_mm,
         circumference_mm=_ordered(a.circumference_mm, "circumference_mm"),
         mass_g=a.mass_g,
         forward_mm=a.forward_mm,
-        head_kg=a.head_kg,
+        head_kg=head,
     )
+    d["head_kg"] = head
     p = d["people"]
     text = (
         f"Fits {p['men']['both']:.0%} of men and {p['women']['both']:.0%} of women (lenses "
@@ -711,7 +740,7 @@ def headset_tools() -> list[Tool]:
             side_effect="compute",
             status="implemented",
             timeout_s=60.0,
-            version="0.1.0",
+            version="0.2.0",
             limits=Limits(max_output_bytes=4_000_000),
             documentation="Runs Optiland in the isolated forge worker; methods, checks and limits "
             "in docs/headset.md.",
@@ -737,7 +766,7 @@ def headset_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.1.0",
+                version="0.2.0" if key in ("radio", "fit") else "0.1.0",
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/headset.md.",
             ),

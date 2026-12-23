@@ -47,8 +47,8 @@ PANELS = [
           60, 180, "SPI"),
     Panel("ls029_pair", "2.9 inch fast LCD", "Sharp", "lcd", 1440, 1440, 36.0, 300, 900, 120, 900,
           "class of panels used in PC headsets, MIPI DSI"),
-    Panel("phone_55_fhd", "5.5 inch phone panel", "generic", "lcd", 1920, 1080, 63.4, 450, 1200, 60,
-          1200, "one panel for both eyes, half the width each"),
+    Panel("phone_55_fhd", "5.5 inch phone panel, one half", "generic", "lcd", 960, 1080, 63.4,
+          450, 1200, 60, 1200, "one 1920 × 1080 panel serves both eyes; values for one half"),
     Panel("ecx331", "0.23 inch micro-OLED (ECX331 class)", "Sony", "oled", 640, 400, 7.8, 800,
           10000, 60, 120),
     Panel("ecx334", "0.39 inch micro-OLED (ECX334 class)", "Sony", "oled", 1024, 768, 7.8, 1000,
@@ -71,12 +71,18 @@ PANELS = [
 BY_KEY = {p.key: p for p in PANELS}
 
 
+def centre_ppd(pixels: float, fov_deg: float) -> float:
+    """Pixels per degree in the middle of a flat, undistorted picture (fewer than pixels ÷ angle:
+    the outer degrees take more of the width)."""
+    return pixels * math.radians(1) / (2 * math.tan(math.radians(fov_deg) / 2))
+
+
 def suits(
     p: Panel, fov_deg: float, need_ppd: float, light_share: float, need_nits: float
 ) -> dict[str, float | bool]:
     """What a panel gives behind a lens that spreads its width over ``fov_deg``."""
     focal = p.w_mm / 2 / math.tan(math.radians(fov_deg) / 2)
-    ppd = p.width / fov_deg
+    ppd = centre_ppd(p.width, fov_deg)
     nits = p.nits * light_share
     return {
         "focal_mm": focal,

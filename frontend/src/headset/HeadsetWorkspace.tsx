@@ -19,7 +19,7 @@ import "./headset.css";
 
 interface Answer { execution: { status: string; error: { message?: string } | null }; output: { data: Data; text: string; verdict?: string } | null }
 interface Result { body: Data; data: Data; text: string }
-const show = (v: number, unit: string) => `${unit === "%" && Math.abs(v) <= 1 ? Number((v * 100).toPrecision(3)) : Number(v.toPrecision(v >= 1000 ? 4 : 3))}${unit === "°" || !unit ? unit : ` ${unit}`}`;
+const show = (v: number, unit: string, share: boolean) => `${share ? Number((v * 100).toPrecision(3)) : Number(v.toPrecision(v >= 1000 ? 4 : 3))}${unit === "°" || !unit ? unit : ` ${unit}`}`;
 
 export default function HeadsetWorkspace({ onClose }: { onClose: () => void }) {
   const { t, lang } = useI18n();
@@ -101,7 +101,7 @@ export default function HeadsetWorkspace({ onClose }: { onClose: () => void }) {
         {r && <>
           <dl className="vx-fl-tiles">{HEADS[mode].map(([path, unit, bad]) => {
             const v = pick(d, path);
-            return typeof v === "number" ? <div key={path} data-bad={bad?.(v) || undefined}><dt>{t(headKey(path))}</dt><dd><bdi>{show(v, unit)}</bdi></dd></div> : null;
+            return typeof v === "number" ? <div key={path} data-bad={bad?.(v) || undefined}><dt>{t(headKey(path))}</dt><dd><bdi>{path === "longest_m" && d.beyond ? "> " : ""}{show(v, unit, /^(people|reliable)/.test(path))}</bdi></dd></div> : null;
           })}</dl>
           <p className="vx-fl-text" role="status" data-testid="hs-text" dir="ltr">{r.text}</p>
           {charts.slice(big).map((c) => <LineChart key={c.id} title={c.unit ? `${t(c.title)} (${c.unit})` : t(c.title)} xLabel={c.x} series={c.series} marks={c.marks} testId={`hs-chart-${c.id}`} />)}
@@ -118,5 +118,5 @@ const START: Record<string, Record<string, string>> = {
   aspheric: { focal_mm: "50", lens_mm: "45", eye_relief_mm: "15", display_w_mm: "45", display_h_mm: "45", pixels_w: "1440", pixels_h: "1440" },
   eyepiece: { focal_mm: "30", lens_mm: "24", eye_relief_mm: "8", display_w_mm: "15.6", display_h_mm: "8.7", pixels_w: "1920", pixels_h: "1080" },
   birdbath: { focal_mm: "40", lens_mm: "36", eye_relief_mm: "16", display_w_mm: "15.6", display_h_mm: "8.7", pixels_w: "1920", pixels_h: "1080", display_nits: "1800" },
-  combiner: { focal_mm: "100", lens_mm: "80", eye_relief_mm: "60", display_w_mm: "40", display_h_mm: "20", pixels_w: "1280", pixels_h: "640", display_nits: "1000" },
+  combiner: { focal_mm: "100", lens_mm: "90", eye_relief_mm: "85", display_w_mm: "40", display_h_mm: "20", pixels_w: "1280", pixels_h: "640", display_nits: "1000" },
 };

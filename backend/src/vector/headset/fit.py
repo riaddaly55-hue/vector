@@ -7,11 +7,9 @@ from typing import Any
 
 #: mean and standard deviation in mm: adults, after the ANSUR surveys. Typed from memory: to check.
 PEOPLE = {
-    "men": {"ipd": (64.0, 3.4), "circumference": (574.0, 16.0), "breadth": (154.0, 5.5),
-            "length": (199.0, 7.0)},
-    "women": {"ipd": (61.7, 3.6), "circumference": (561.0, 18.0), "breadth": (148.0, 6.0),
-              "length": (190.0, 7.5)},
-}  # fmt: skip
+    "men": {"ipd": (64.0, 3.4), "circumference": (574.0, 16.0)},
+    "women": {"ipd": (61.7, 3.6), "circumference": (561.0, 18.0)},
+}
 
 
 def share(lo: float, hi: float, mean: float, sd: float) -> float:
@@ -85,7 +83,13 @@ def heat_index(t_c: float, rh: float) -> float:
 
 #: warning and alarm values: (unit, caution, alarm, low is bad, source)
 LEVELS = {
-    "heat_index_c": ("°C", 32.0, 41.0, False, "US National Weather Service heat index"),
+    "heat_index_c": (
+        "°C",
+        26.7,
+        39.4,
+        False,
+        "US Weather Service: caution from 80 °F, danger from 103 °F",
+    ),
     "co_ppm": ("ppm", 35.0, 200.0, False, "NIOSH: 35 ppm over 10 h, 200 ppm ceiling"),
     "co2_ppm": ("ppm", 5000.0, 30000.0, False, "NIOSH: 5000 ppm over 10 h, 30 000 ppm for 15 min"),
     "h2s_ppm": ("ppm", 1.0, 10.0, False, "ACGIH 1 ppm over 8 h; NIOSH 10 ppm ceiling"),

@@ -813,7 +813,6 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(robotics_routes.build_router(API, [Depends(require_token)]))
     app.include_router(sensor_routes.build_router(API, [Depends(require_token)]))
     app.include_router(headset_routes.build_router(API, [Depends(require_token)]))
-    app.include_router(headset_routes.build_router(API, [Depends(require_token)]))
     app.include_router(flight_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))

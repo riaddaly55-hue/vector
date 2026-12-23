@@ -69,6 +69,8 @@ function Eyeview({ d, body, fixed }: { d: Data; body: Data; fixed: boolean }) {
     const land = pick(d, "distortion.grid_mm") as Grid, ideal = pick(d, "distortion.ideal_mm") as Grid, n = land.length - 1, sx = Math.sign(ideal[0]![n]![0]) || 1, sy = Math.sign(ideal[n]![0]![1]) || 1;
     const dw = num(d, "screen.w_mm"), dh = num(d, "screen.h_mm"), angle = list(d, "field.angle_deg"), blur = list(d, "field.blur_arcmin"), colour = list(d, "field.colour_px"), through = list(d, "field.through"), far = angle.at(-1) || 1;
     const curve = (v: number[], a: number) => { const x = Math.min(v.length - 1.001, (a / far) * (v.length - 1)), i = Math.floor(x); return v[i]! + (v[i + 1]! - v[i]!) * (x - i); };
+    // corrected, one degree is as large across as it is upwards, and the whole source fits in
+    const same = Math.max(dw / 2 / th, dh / 2 / tv);
     const arc = (num(d, "pixels_per_degree") * sw) / Number(body.pixels_w) / 60; // source pixels per arc minute
     const shown = num(d, "light.to_eye_nits"), behind = num(d, "light.outside_share") * Number(body.ambient_nits ?? 0), top = Math.max(shown + behind, 1e-9), img = g.createImageData(W, H);
     const taps = [[0, 0], ...Array.from({ length: 8 }, (_, i) => [0.75 * Math.cos((i * Math.PI) / 4), 0.75 * Math.sin((i * Math.PI) / 4)])] as P[];
@@ -76,7 +78,7 @@ function Eyeview({ d, body, fixed }: { d: Data; body: Data; fixed: boolean }) {
       const gx = ((x + 0.5) / W) * 2 - 1, gy = 1 - ((y + 0.5) / H) * 2, a = (Math.atan(Math.hypot(gx * th, gy * tv)) * 180) / Math.PI;
       let [u, v] = between(land, ((gx + 1) / 2) * n, ((gy + 1) / 2) * n);
       // corrected in software: the display shows each thing where the lens will put it right
-      if (fixed) { u = (gx * sx * dw) / 2; v = (gy * sy * dh) / 2; }
+      if (fixed) { u = gx * th * sx * same; v = gy * tv * sy * same; }
       const px = ((u * sx) / dw + 0.5) * sw, py = (0.5 - (v * sy) / dh) * sh, r = curve(blur, a) * arc * 0.7, s = fixed ? 0 : (curve(colour, a) * sw) / Number(body.pixels_w) / 2, norm = Math.hypot(gx, gy) || 1, pass = curve(through, a), k = (y * W + x) * 4;
       const wall = behind > 0 ? 0.35 + 0.4 * Math.max(0, 1 - Math.abs(gy - 0.15) * 1.2) * (0.75 + 0.25 * Math.sign(Math.sin(gx * 9))) : 0;
       for (let q = 0; q < 3; q++) {

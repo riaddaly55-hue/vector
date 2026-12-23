@@ -35,6 +35,8 @@ landed on the display, with the traced blur, colour error and light loss.
 - alignment recovers an exact projection; delay error equals head speed times delay; the filter's errors match the
   uncertainty it states; without a camera the error is the gyro bias;
 - closed box against Small's formulas; array gain against its known limits (10 log N, N² for a dense line);
+- eyebox against rays shot again to the edges of the display; the unequal stretch of a tilted mirror; outdoor loss
+  at 10 km against the two-ray formula;
 - free-space loss, LoRa sensitivity and air time against Semtech's calculator; the reach is where the
   reserve ends;
 - heat index against the Weather Service table; listening times against NIOSH.
@@ -49,9 +51,14 @@ landed on the display, with the traced blur, colour error and light loss.
 - Microphones: free field, synthetic voice, no room echo and no shadow of the head. A decibel gain is not a
   measure of how well speech is understood.
 - Loudspeaker: small-signal closed box; an ear cup or an ear canal changes the response.
-- Radio: typical loss exponents. Indoors they were measured to about 100 m, so no longer reach is given. Radiated power is
+- Radio: typical loss exponents. Indoors they were measured to about 100 m, so no longer reach is given.
+  Outdoors: flat ground, free line of sight, antenna heights as given (two-ray model); no hills, trees or buildings. Radiated power is
   compared with usual European limits; that is not a compliance check.
 - Fit: head circumference and eye distance only; no comfort, pressure points or glasses.
 - Surroundings: not a certified safety device.
 - Time: the slowest accepted inputs took 6.2 s (microphones), 3.7 s (tracking) and about 9 s in the HUD
-  (eyepiece, including the start of the worker).
+  (eyepiece, including the start of the worker); see the table in `docs/verification/d6/m6/README.md`.
+- The overlay view is a simulation inside the HUD; there is no renderer for a real headset yet.
+- Surroundings: readings are typed in; live telemetry is a separate item. Prediction is assumed to remove 90 % of the
+  delay error in the error budget; the simulated view beside it uses the real prediction.
+- Sound made for listening is stored with the run (up to 0.8 MB each).

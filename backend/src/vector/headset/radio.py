@@ -44,10 +44,24 @@ def free_space_db(d_m: float, mhz: float) -> float:
     return 20 * math.log10(4 * math.pi * d_m * mhz * 1e6 / 299_792_458)
 
 
-def path_db(d_m: float, mhz: float, place: str) -> float:
+def path_db(d_m: float, mhz: float, place: str, tx_m: float = 1.7, rx_m: float = 1.7) -> float:
+    """``tx_m``, ``rx_m``: antenna heights. Outdoors the wave reflected by the ground cancels the
+    direct one far away: the loss is then at least 40 log d − 20 log(tx·rx) (two-ray model)."""
     n, _ = PLACES[place]
     one = free_space_db(1.0, mhz)
-    return one + 10 * n * math.log10(d_m) if d_m > 1 else free_space_db(d_m, mhz)
+    loss = one + 10 * n * math.log10(d_m) if d_m > 1 else free_space_db(d_m, mhz)
+    if place == "outdoor":
+        loss = max(loss, 40 * math.log10(d_m) - 20 * math.log10(tx_m * rx_m))
+    return loss
+
+
+def reach_m(room_db: float, mhz: float, place: str, tx_m: float, rx_m: float) -> float:
+    """Distance at which the path loss uses up ``room_db``."""
+    lo, hi = -4.0, 9.0  # the loss grows with distance
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if path_db(10**mid, mhz, place, tx_m, rx_m) < room_db else (lo, mid)
+    return float(10**lo)
 
 
 def lora_sensitivity(sf: int, bw_khz: float, noise_figure: float = 6.0) -> float:
@@ -88,21 +102,23 @@ def link(
     distance_m: float,
     place: str,
     fade_db: float,
+    tx_m: float = 1.7,
+    rx_m: float = 1.7,
 ) -> dict[str, Any]:
     eirp = tx_dbm + tx_dbi
     fixed = eirp + rx_dbi - body_db - wall_db
-    got = fixed - path_db(distance_m, mhz, place)
-    n, sd = PLACES[place]
+    path = path_db(distance_m, mhz, place, tx_m, rx_m)
+    got = fixed - path
+    _, sd = PLACES[place]
     room = fixed - fade_db - sensitivity
     one = free_space_db(1.0, mhz)
-    reach = 10 ** ((room - one) / (10 * n)) if room >= one else 10 ** ((room - one) / 20)
     return {
         "eirp_dbm": eirp,
-        "path_db": path_db(distance_m, mhz, place),
+        "path_db": path,
         "received_dbm": got,
         "sensitivity_dbm": sensitivity,
         "margin_db": got - sensitivity,
-        "range_m": reach,
+        "range_m": reach_m(room, mhz, place, tx_m, rx_m),
         "reliable": reliable(got - sensitivity, sd),
         "free_space_range_m": 10 ** ((room - one) / 20),
     }

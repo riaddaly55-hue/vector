@@ -555,3 +555,17 @@ def test_a_calculation_ends_at_its_limit_and_when_it_is_cancelled() -> None:
 )
 def test_units_that_do_not_fit_go_to_the_planner(text: str) -> None:
     assert _robot(text) is None
+
+
+def test_a_flat_arm_can_be_given_by_its_link_lengths() -> None:
+    from vector.tools import robotics as T
+
+    spec = T.RobotSpec(planar_links_m=[0.3, 0.25])
+    d, _ = T._kinematics(T.KinematicsArgs(robot=spec, q=[30, 45]))
+    a, b = math.radians(30), math.radians(75)
+    want = [0.3 * math.cos(a) + 0.25 * math.cos(b), 0.3 * math.sin(a) + 0.25 * math.sin(b)]
+    assert list(d["position_m"])[:2] == pytest.approx(want, abs=1e-9)
+    reach, _ = T._workspace(T.WorkspaceArgs(robot=spec))
+    assert reach["max_reach_m"] == pytest.approx(0.55, abs=0.01)
+    with pytest.raises(ValueError, match="exactly one"):
+        T.RobotSpec(model="planar2", planar_links_m=[0.3, 0.25])

@@ -65,11 +65,17 @@ class DhRow(Args):
 
 
 class RobotSpec(Args):
-    """A robot: one of the named models, a DH table, or a URDF text."""
+    """A robot: a named model with fixed sizes, the link lengths of a flat arm, a DH table, or a
+    URDF text."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, protected_namespaces=())
 
-    model: Literal["puma560", "stanford", "planar2", "scara", "six_axis", "gantry"] | None = None
+    model: Literal["puma560", "stanford", "planar2", "scara", "six_axis", "gantry"] | None = Field(
+        default=None, description="fixed sizes (planar2: two 1 m links); use planar_links_m for own"
+    )
+    planar_links_m: list[Annotated[float, Field(gt=0, le=10, allow_inf_nan=False)]] | None = Field(
+        default=None, min_length=1, max_length=8, description="flat arm: link lengths in metres"
+    )
     dh: list[DhRow] | None = Field(default=None, min_length=1, max_length=10)
     modified_dh: bool = Field(default=False, description="Craig's convention")
     urdf: Annotated[str, StringConstraints(max_length=400_000)] | None = None
@@ -78,8 +84,8 @@ class RobotSpec(Args):
 
     @model_validator(mode="after")
     def _one(self) -> RobotSpec:
-        if sum(x is not None for x in (self.model, self.dh, self.urdf)) != 1:
-            raise ValueError("give exactly one of model, dh or urdf")
+        if sum(x is not None for x in (self.model, self.planar_links_m, self.dh, self.urdf)) != 1:
+            raise ValueError("give exactly one of model, planar_links_m, dh or urdf")
         return self
 
 
@@ -100,8 +106,9 @@ def _robot(spec: RobotSpec) -> Any:
     if spec.urdf:
         rb = arm.from_urdf(spec.urdf, spec.tip)
         return arm.with_tool(rb, tool) if any(spec.tool_xyz) else rb
+    table = spec.dh or [DhRow(a=x) for x in spec.planar_links_m or []]
     rows = []
-    for r in spec.dh or []:
+    for r in table:
         slide = r.kind == "prismatic"
         k = 1.0 if slide else math.pi / 180
         lo = r.lower if r.lower is not None else (0.0 if slide else -180.0)
@@ -115,9 +122,11 @@ def _robot(spec: RobotSpec) -> Any:
         rows.append({"a": r.a, "alpha": math.radians(r.alpha), "d": r.d,
                      "theta": math.radians(r.theta), "kind": r.kind, "lower": lo * k,
                      "upper": hi * k, "velocity": fast, "acceleration": 4 * fast})  # fmt: skip
-    size = sum(abs(r.a) + abs(r.d) for r in spec.dh or [])
+    size = sum(abs(r.a) + abs(r.d) for r in table)
     radius = min(0.2, max(0.005, 0.035 * size))
-    return arm.from_dh("DH robot", rows, spec.modified_dh, tool, radius=radius)
+    return arm.from_dh(
+        "DH robot" if spec.dh else "flat arm", rows, spec.modified_dh, tool, radius=radius
+    )
 
 
 def _q(rb: Any, q: list[float] | None) -> Any:
@@ -774,7 +783,7 @@ def robotics_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.2.0" if key == "workspace" else "0.1.0",
+                version="0.3.0" if key == "workspace" else "0.2.0",
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/robotics.md.",
             ),

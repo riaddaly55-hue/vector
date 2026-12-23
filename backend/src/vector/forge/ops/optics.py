@@ -15,6 +15,7 @@ from vector.headset.optics_spec import GLASSES, OpticsSpec, see_through, simple_
 
 WAVES = ((0.4861, 0.2), (0.5461, 1.0), (0.6563, 0.35))  # µm, weight (rough eye response)
 MAIN = 0.5461
+FACE_MM = 5.0  # the brow lies about this far ahead of the eye pupil
 
 
 class System:
@@ -356,7 +357,9 @@ def analyse(s: OpticsSpec) -> dict[str, Any]:
     tx, ty = np.meshgrid(gx, gy)
     land = sy.shoot(0.0, 0.0, tx, ty)
     lu, lv = land["u"].reshape(tx.shape), land["v"].reshape(tx.shape)
-    want_u, want_v = sx * tx, sv * ty
+    # one scale for both directions: a combiner that stretches the picture shows it here
+    scale = math.sqrt(abs(sx * sv))
+    want_u, want_v = math.copysign(scale, sx) * tx, math.copysign(scale, sv) * ty
     reach = np.hypot(want_u, want_v)
     err = np.hypot(lu - want_u, lv - want_v)
     seen = np.isfinite(err)
@@ -364,7 +367,7 @@ def analyse(s: OpticsSpec) -> dict[str, Any]:
     corner = float(np.max(np.where(seen & (reach > 0.98 * np.max(reach)), err / per, 0.0)))
     radial = (np.hypot(lu, lv) - reach) / per
     worst = float(radial.flat[int(np.nanargmax(np.where(seen, np.abs(radial), -1)))])
-    # correction in software: a cubic polynomial of the direction gives the display position
+    # correction in software: a fifth-order polynomial of the direction gives the display position
     a, b = tx[seen], ty[seen]
     base = np.stack([a**i * b**j for i in range(6) for j in range(6 - i)], -1)
     left = []
@@ -386,8 +389,8 @@ def analyse(s: OpticsSpec) -> dict[str, Any]:
         fx[None, None],
         fy[None, None],
     )
-    on = ray["ok"] & (np.abs(ray["u"]) <= s.display_w_mm * 0.75) & (
-        np.abs(ray["v"]) <= s.display_h_mm * 0.75)  # fmt: skip
+    on = ray["ok"] & (np.abs(ray["u"]) <= s.display_w_mm / 2) & (
+        np.abs(ray["v"]) <= s.display_h_mm / 2)  # fmt: skip
     share = on.reshape(axx.size, len(dx), 5).mean(1)
     middle, corners = share[:, 0], share.min(1)
     box = corners.reshape(axx.shape)
@@ -433,6 +436,7 @@ def analyse(s: OpticsSpec) -> dict[str, Any]:
         "distortion": {
             "corner_percent": 100 * corner if corner else None,
             "largest_radial_percent": 100 * worst,
+            "stretch_percent": 100 * (abs(sv / sx) - 1),
             "after_correction_px": after,
             "grid_mm": np.stack([lu, lv], -1),
             "ideal_mm": np.stack([want_u, want_v], -1),
@@ -471,6 +475,8 @@ def analyse(s: OpticsSpec) -> dict[str, Any]:
             "thickness_mm": sy.thick,
             "mass_g": _lens_volume(sy) * n0[2] / 1000,
         }
+    half = s.display_h_mm / 2 * abs(float(sy.uy[2]))
+    screen_z = float(sy.origin[2]) - half
     slack = 0.15 if s.kind == "combiner" else 0.02
     out["checks"] = [
         {
@@ -484,6 +490,16 @@ def analyse(s: OpticsSpec) -> dict[str, Any]:
             "name": "light from the middle reaches the eye",
             "status": "passed" if spot["through"][0] > 0.99 else "failed",
             "detail": f"{spot['through'][0]:.0%} of the pupil",
+        },
+        {
+            "name": "the eye sees the whole picture from some place",
+            "status": "passed" if min(wide, high) > 0 else "failed",
+            "detail": f"eyebox {wide:.1f} × {high:.1f} mm",
+        },
+        {
+            "name": "the display is clear of the face",
+            "status": "passed" if screen_z >= FACE_MM else "failed",
+            "detail": f"nearest edge {screen_z:.1f} mm ahead of the eye pupil",
         },
     ]
     out["verified"] = all(c["status"] == "passed" for c in out["checks"])

@@ -1,0 +1,33 @@
+---
+MODEL ANSWER
+
+The gear pair has a minimum safety factor of 1.03648 and the shaft has a maximum deflection of 0.0290638 mm.
+✓ s1 actuator.gear_pair (compute): completed; tool verification: not reported
+✓ s2 actuator.shaft (compute): completed; tool verification: not reported
+✓ s1.data.gears[0].SF gt: 2.45243 > 1
+✓ s2.data.max_deflection_mm lt: 0.0290638 < 0.1
+Planned by gemini/gemini-3.5-flash-lite · 2 steps · verified
+
+PLAN
+Plan finished — checks passed (verified)
+Planned by gemini/gemini-3.5-flash-lite
+
+Design a gear pair and size the shaft for 20 N*m torque at 60 rpm from a 3000 rpm motor.
+
+CONTEXT FROM PROJECT MEMORY (NOT EVIDENCE — RESULTS ARE COMPUTED AGAIN BY TOOLS)
+Verified result of an earlier plan. Objective: Size a multirotor for a 100 kg payload with 8 rotors of 1.6 m diameter and 10 minutes of hover, then fly that design in the simulator with motor 1 failing at 10 s. Answer: T Forget
+s1 actuator.gear_pairdone · 0.04 sINPUT FROM MEMORY
+
+Design gear pair for 3000 to 60 rpm ratio and 20 N*m torque
+
+s2 actuator.shaftdone · 0.07 sINPUT FROM MEMORY
+
+Size the shaft for the output torque and loads
+
+CHECKS
+✓ s1.data.gears[0].SF gt — 2.45243 > 1
+✓ s2.data.max_deflection_mm lt — 0.0290638 < 0.1
+
+Verified result saved to memory 8d69f6b7 Forget
+
+Integrity checks passed · Integrity only — not a check of correctness.

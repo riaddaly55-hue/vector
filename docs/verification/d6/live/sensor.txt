@@ -1,0 +1,31 @@
+---
+MODEL ANSWER
+
+The maximum range of the 40 kHz ultrasonic sensor is 12.5376 metres, and the fused reading has a standard deviation of 0.011547 metres.
+✓ s1 sensor.range (compute): completed; tool verification: not reported
+✓ s2 sensor.fuse (compute): completed; tool verification: not reported
+✓ s1.data.max_range_m gt: 12.5376 > 0
+✓ s2.data.sd_m lt: 0.011547 < 0.02
+Planned by gemini/gemini-3.5-flash-lite · 2 steps · verified
+
+PLAN
+Plan finished — checks passed (verified)
+Planned by gemini/gemini-3.5-flash-lite
+
+Calculate the maximum range of a 40 kHz ultrasonic sensor and fuse three distance readings.
+
+s1 sensor.rangedone · 0.01 s
+
+Determine the maximum range and specifications of an ultrasonic sensor at 40 kHz
+
+s2 sensor.fusedone · 1.34 s
+
+Fuse three ultrasonic sensor distance readings with 2 cm standard deviation
+
+CHECKS
+✓ s1.data.max_range_m gt — 12.5376 > 0
+✓ s2.data.sd_m lt — 0.011547 < 0.02
+
+Verified result saved to memory 7232f2ff Forget
+
+Integrity checks passed · Integrity only — not a check of correctness.

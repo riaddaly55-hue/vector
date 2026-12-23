@@ -148,9 +148,9 @@ def test_optics_run_in_the_isolated_worker(tmp_path: Path) -> None:
     from vector.forge.runner import ArtifactStore, ForgeRunner
 
     runner = ForgeRunner(ArtifactStore(tmp_path))
-    out = asyncio.run(
-        runner.run("optics.display", {"optics": {"kind": "birdbath", "lens_mm": 36}}, "quick")
-    )
+    spec = {"kind": "birdbath", "focal_mm": 40, "lens_mm": 36, "display_w_mm": 15.6,
+            "display_h_mm": 8.7, "pixels_w": 1920, "pixels_h": 1080}  # fmt: skip
+    out = asyncio.run(runner.run("optics.display", {"optics": spec}, "quick"))
     assert out["ok"], out.get("error")
     assert out["result"]["verified"] and "optiland" in out["engines"]
     text = tool._optics_text(out["result"])
@@ -172,6 +172,8 @@ def test_impossible_optics_are_refused() -> None:
 
 def test_panel_sizes_agree_with_their_names() -> None:
     for p in panels.PANELS:
+        if p.key == "phone_55_fhd":
+            continue  # the entry is half of the named panel
         inch = next(w for w in p.name.split() if w.replace(".", "").isdigit())
         assert p.diagonal_in == pytest.approx(float(inch), rel=0.12), p.key
         assert p.to_check
@@ -438,3 +440,82 @@ def test_other_sentences_are_left_alone(said: str) -> None:
 
     got = read_intent(said)
     assert got is None or not got.tool_id.startswith("headset.")
+
+
+@optics
+def test_the_eyebox_ends_where_the_display_ends() -> None:
+    # the edge found by shooting the corner rays of the whole pupil again, without a grid
+    import vector.forge.catalog  # noqa: F401
+    from vector.forge.ops.optics import System
+
+    args = dict(kind="combiner", focal_mm=100, lens_mm=80, eye_relief_mm=60, display_w_mm=40,
+                display_h_mm=20, pixels_w=1280, pixels_h=640)  # fmt: skip
+    r = trace(**args)
+    assert 24 < r["eyebox"]["wide_mm"] < 30 and 14 < r["eyebox"]["high_mm"] < 20
+    sy = System(OpticsSpec(**args))  # type: ignore[arg-type]
+    # directions of the display's edges; up and down differ for a tilted mirror
+    from vector.forge.ops.optics import _edge
+
+    across = [0.9 * _edge(sy, True, u)[0] for u in (20.0, -20.0)]
+    upward = [0.9 * _edge(sy, False, v)[0] for v in (10.0, -10.0)]
+    a = np.linspace(0, 2 * math.pi, 40, endpoint=False)
+    dx = np.concatenate([q * np.cos(a) for q in (0.5, 1.5)])
+    dy = np.concatenate([q * np.sin(a) for q in (0.5, 1.5)])
+
+    def seen(x: float) -> float:
+        shares = []
+        for tx in across:
+            for ty in upward:
+                got = sy.shoot(x + dx, dy, tx, ty)
+                on = got["ok"] & (np.abs(got["u"]) <= 20) & (np.abs(got["v"]) <= 10)
+                shares.append(float(on.mean()))
+        return min(shares)
+
+    edge = r["eyebox"]["wide_mm"] / 2
+    assert seen(edge - 2) > 0.5 > seen(edge + 3)
+
+
+@optics
+def test_a_combiner_shows_its_stretch_and_a_display_in_the_face_is_not_verified() -> None:
+    r = trace(kind="combiner", focal_mm=100, lens_mm=80, eye_relief_mm=60, display_w_mm=40,
+              display_h_mm=20, pixels_w=1280, pixels_h=640)  # fmt: skip
+    # r cos/2 in the plane of the tilt against r/(2 cos) across: 1/cos² = 1.217 near the axis for a
+    # distant image, less with the display moved in for an image at 2 m
+    assert 8 < abs(r["distortion"]["stretch_percent"]) < 22
+    assert abs(r["distortion"]["largest_radial_percent"]) > 4
+    assert not r["verified"]  # this display would sit in the forehead
+    assert [c["name"] for c in r["checks"] if c["status"] != "passed"] == [
+        "the display is clear of the face"
+    ]
+    assert abs(trace(kind="aspheric", focal_mm=50)["distortion"]["stretch_percent"]) < 0.01
+
+
+def test_outdoor_reach_ends_with_the_reflection_from_the_ground() -> None:
+    assert radio.path_db(10_000, 868, "outdoor") == pytest.approx(150.8, abs=0.1)
+    d, text = run("radio", link="lora", place="outdoor")
+    assert 3500 < d["longest_m"] < 5000 and not d["beyond"] and "1.7 m above flat" in text
+    high, _ = run("radio", link="lora", place="outdoor", tx_h_m=30)
+    assert high["longest_m"] > 2 * d["longest_m"]
+
+
+def test_heat_levels_are_those_of_the_weather_service() -> None:
+    def state(t: float, rh: float) -> str:
+        return str(run("surroundings", temperature_c=t, humidity=rh)[0]["readings"][0]["state"])
+
+    # chart: 90 °F at 70 % reads 105 °F, danger; 84 °F at 60 % reads 88 °F, caution
+    assert [state(20, 50), state(28.9, 60), state(32.2, 70)] == ["ok", "caution", "alarm"]
+
+
+def test_panels_state_the_sharpness_of_the_middle() -> None:
+    from vector.headset.panels import BY_KEY, centre_ppd, suits
+
+    assert centre_ppd(1000, 1) == pytest.approx(1000, rel=1e-3)
+    phone = suits(BY_KEY["phone_55_fhd"], 40, 30, 0.125, 100)
+    assert phone["pixels_per_degree"] == pytest.approx(23.0, abs=0.1)
+    with pytest.raises(ValueError, match="qts"):
+        run("speaker", qts=0.9, qes=0.5)
+
+
+def test_head_mass_can_come_from_the_body_model() -> None:
+    d, _ = run("fit", body_kg=80)
+    assert d["head_kg"] == pytest.approx(0.081 * 80)

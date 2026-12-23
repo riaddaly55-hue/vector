@@ -27,7 +27,7 @@ class OpticsSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["singlet", "aspheric", "eyepiece", "birdbath", "combiner"] = "aspheric"
-    focal_mm: Num = Field(40.0, ge=5, le=500)
+    focal_mm: Num = Field(50.0, ge=5, le=500)
     lens_mm: Num = Field(45.0, ge=3, le=300, description="clear diameter of lens or mirror")
     glass: Glass = "pmma"
     eye_relief_mm: Num = Field(15.0, ge=2, le=1000, description="eye pupil to the first surface")

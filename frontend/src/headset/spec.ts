@@ -20,10 +20,10 @@ export const SPEC: Record<Mode, Field[]> = {
   track: [f("seconds", "20"), f("rate_hz", "200"), f("camera_hz", "30"), f("swing_deg", "35"), f("gyro_noise_dps", "0.01"), f("gyro_bias_dps", "0.5"), f("pixel_sd", "0.5"), f("camera_fov_deg", "90"), f("camera_px", "640"), f("markers", "24"), f("blind_from_s", "8"), f("blind_for_s", "3"), f("latency_ms", "30"), f("seed", "0")],
   microphones: [f("layout", "endfire", { options: ["endfire", "broadside", "circle"] }), f("method", "super", { options: ["super", "sum"] }), f("count", "4"), f("spacing_mm", "20"), f("talker_deg", "0"), f("noise", "diffuse", { options: ["diffuse", "point"] }), f("snr_db", "0"), f("seconds", "4"), f("seed", "0")],
   speaker: [f("fs_hz", "180"), f("qts", "0.7"), f("qes", "0.8"), f("vas_l", "0.05"), f("box_l", "0.03"), f("area_cm2", "8"), f("xmax_mm", "1"), f("power_w", "0.1"), f("distance_m", "0.05")],
-  radio: [f("link", "ble", { options: ["ble", "wifi", "lora"] }), f("distance_m", "10"), f("place", "office", { options: ["free", "outdoor", "indoor_open", "office", "building"] }), f("tx_dbm", ""), f("tx_dbi", "0"), f("rx_dbi", "0"), f("body_db", "5"), f("wall_db", "0"), f("fade_db", "10"),
+  radio: [f("link", "ble", { options: ["ble", "wifi", "lora"] }), f("distance_m", "10"), f("place", "office", { options: ["free", "outdoor", "indoor_open", "office", "building"] }), f("tx_dbm", ""), f("tx_dbi", "0"), f("rx_dbi", "0"), f("body_db", "5"), f("wall_db", "0"), f("fade_db", "10"), f("tx_h_m", "1.7"), f("rx_h_m", "1.7"),
     ...at(["wifi"], f("band_ghz", "2.4", { options: ["2.4", "5"] }), f("bandwidth_mhz", "20", { options: ["20", "40", "80"] })),
     ...at(["lora"], f("lora_mhz", "868", { options: ["433", "868", "915"] }), f("lora_khz", "125", { options: ["125", "250", "500"] }), f("payload", "20"), f("interval_s", "60"))],
-  fit: [f("ipd_mm", "58 70", { list: true }), f("eyebox_mm", "5"), f("circumference_mm", "520 620", { list: true }), f("mass_g", "350"), f("forward_mm", "60"), f("head_kg", "4.5")],
+  fit: [f("ipd_mm", "58 70", { list: true }), f("eyebox_mm", "5"), f("circumference_mm", "520 620", { list: true }), f("mass_g", "350"), f("forward_mm", "60"), f("head_kg", "4.5"), f("body_kg", "")],
   surroundings: [f("temperature_c", "33"), f("humidity", "60"), f("noise_dba", "91"), f("co_ppm", "12"), f("co2_ppm", "900"), f("h2s_ppm", ""), f("oxygen_percent", "20.9"), f("pm25_ug_m3", "22")],
 };
 /** Choices that are numbers in the request. */
@@ -51,7 +51,7 @@ export function bodyOf(m: Mode, value: (f: Field) => string): { body: Data } | {
 
 type Head = [path: string, unit: string, bad?: (v: number) => boolean];
 export const HEADS: Record<Mode, Head[]> = {
-  optics: [["fov_deg.horizontal", "°"], ["fov_deg.vertical", "°"], ["pixels_per_degree", "px/°", (v) => v < 15], ["eyebox.wide_mm", "mm", (v) => v < 4], ["eyebox.high_mm", "mm", (v) => v < 4], ["light.to_eye_nits", "cd/m²"], ["light.contrast_ratio", ": 1", (v) => v < 1.5], ["distortion.largest_radial_percent", "%"], ["distortion.after_correction_px", "px", (v) => v > 1], ["eye_clearance_mm", "mm", (v) => v < 12], ["lens.mass_g", "g"]],
+  optics: [["fov_deg.horizontal", "°"], ["fov_deg.vertical", "°"], ["pixels_per_degree", "px/°", (v) => v < 15], ["eyebox.wide_mm", "mm", (v) => v < 4], ["eyebox.high_mm", "mm", (v) => v < 4], ["light.to_eye_nits", "cd/m²"], ["light.contrast_ratio", ": 1", (v) => v < 1.5], ["distortion.largest_radial_percent", "%"], ["distortion.stretch_percent", "%", (v) => Math.abs(v) > 5], ["distortion.after_correction_px", "px", (v) => v > 1], ["eye_clearance_mm", "mm", (v) => v < 12], ["lens.mass_g", "g"]],
   display: [["wanted_pixels", "px"], ["fitting", ""]],
   overlay: [["budget.total_px", "px"], ["budget.total_deg", "°"], ["budget.total_mm", "mm"], ["view.rms_px", "px"], ["view.largest_px", "px"], ["alignment.fit_rms_px", "px"], ["alignment.new_points_rms_px", "px"], ["budget.depth_conflict_dioptres", "D", (v) => v > 0.3]],
   track: [["rms_deg.fused", "°"], ["rms_deg.camera_only", "°"], ["rms_deg.gyro_only", "°"], ["place_rms_mm.fused", "mm"], ["late_deg.as_is", "°"], ["late_deg.predicted", "°"], ["markers_seen", ""]],
