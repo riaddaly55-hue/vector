@@ -367,6 +367,17 @@ def test_peak_of_a_fast_function_of_a_state():
                                            rel=1e-6)  # fmt: skip
 
 
+@pytest.mark.parametrize("wide", [2e-4, 0.002, 0.01, 0.1])
+@pytest.mark.parametrize("tol", [1e-6, 1e-9])
+def test_events_that_cancel_out_are_seen(wide, tol):
+    """A push followed by an equal pull, and a pulse given over time, at every accuracy."""
+    pull = f"dx/dt=1; dv/dt=-2*(x-5)/{wide}^2*exp(-((x-5)/{wide})^2); dz/dt=v^2; x(0)=0; v(0)=0"
+    got = formula.Model(pull + "; z(0)=0").run({}, 10, rtol=tol)["final"]["z"]
+    assert got == pytest.approx(wide * math.sqrt(math.pi / 2), rel=2e-4)
+    pulse = formula.Model(f"dy/dt=exp(-((t-3.3)/{wide})^2); y(0)=0").run({}, 10, rtol=tol)
+    assert pulse["final"]["y"] == pytest.approx(wide * math.sqrt(math.pi), rel=2e-4)
+
+
 def test_whole_numbers_come_equally_often():
     f = study.Factor("n", 2, 4, whole=True)
     got = [f.at(u) for u in np.linspace(0, 1, 3000, endpoint=False)]

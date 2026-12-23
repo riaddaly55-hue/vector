@@ -26,7 +26,9 @@ crashes hands the unmet check on to the next failure, and a run of another model
 the investigation reads "Failed, not repaired yet". An agreement reached that way is marked: the model was changed to meet this
 value, so it is no validation; that needs a check of another result. The mark follows the value under another name, in another
 unit (`dm = d/1000`) or against a slightly shifted reference; it does not follow a longer calculation from it (`d^2`). A number
-that was put into the model (a given value, a start value) cannot be checked, also not under another name or in another unit.
+that was put into the model (a given value, a start value) cannot be checked, also not under another name
+or in another common unit; a value that never can move counts as given. A formula that hides a given value in another way
+(`(F + F)/2`) is not recognised: the record shows the equations, so a reader can.
 A result that merely has the same number as an input can. A reference that was typed in wrongly can be corrected by the owner
 with a reason: both values stay in the record, and agreement with the corrected one is not counted as a validation.
 What was changed and why is the owner's own statement: VECTOR checks that the model did change, not whether the reason is true.
@@ -42,8 +44,8 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
   LSODA (relative tolerance 1e-9; 1e-8 in studies, 1e-6 for shares and scatter), each quantity on its own scale, set anew
   after every jump. Jumps by the clock (pulses, doses, pulse width control) are found beforehand and the solver stops at each;
   jumps that depend on the course (contact, `sign(x)`) are located while it runs. Then the course is looked at again at 20,000
-  points or more. Where a rate bends sharply inside a step, the rates are added up over that step; when the sum does not give the
-  change of the course, the step passed over an event, is thrown away and taken again in small steps. Exactly on a
+  points or more. Where a rate bends sharply inside a step, the rates are added up along that step; when the sum differs anywhere
+  from the course (also in the middle, for an event that pushes and pulls alike), the step passed over an event, is thrown away and taken again in small steps. Exactly on a
   border `>` and `>=` differ as written. A switch without a band between on and off is refused with a hint.
   Largest and smallest values are searched on the solution itself, not on the points of the picture.
 - **Constants** (`g0`, `c0`, …) that a model uses without giving them are named in the answer. `R` and `e` mean several things
@@ -67,6 +69,8 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 
 - "Checked against a published value" means that one result of one setting agrees with a number that was typed in with its
   source. VECTOR does not read whether the source really says so.
+- Events are kept only as far as they matter to a value: a share below about 1e-5 of what else flows into the same state
+  may be lost.
 - Something that is on for less than about 1/20,000 of the whole time can be missed. A
   quantity that dies away is known to about 1e-10 of its start, not closer. Missed can also be a break that is narrower than the
   steps of a walk; the answer gives the step. Something that switches more than 20,000 times is refused.

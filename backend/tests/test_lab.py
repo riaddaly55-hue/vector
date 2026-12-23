@@ -598,3 +598,32 @@ def test_a_wrongly_typed_reference_can_be_corrected(lab):
     ok = dict(stage="validation", label="validated", text="agrees", sources=["S1"], refs=["C2"])
     assert rec("entry", **ok).status == "failed"
     assert "no open check" in why(rec("correct", failure=f, reference=3, text="again"))
+
+
+def test_marks_follow_the_value(lab):
+    """Neither checking again nor a new name turns a corrected or fitted value into evidence."""
+    rec, _, f = _failed(lab, "F=100\nd=F/50\ns=F*3", 9)
+    out(rec("correct", failure=f, reference=2, text="typo"))
+    again = out(rec("check", run="R1", output="d", reference=2, against="S1"))["data"]
+    assert again["standing"].startswith("agrees with a reference that was corrected")
+    rec, _, f = _failed(lab, "F=100\nk=50\nd=F/k", 9)
+    out(rec("analyze", failure=f, text="load too small"))
+    out(rec("repair", failure=f, text="load raised"))
+    out(rec("run", execution=lab("model", model="F=450\nk=50\nd=F/k").id, failure=f))
+    out(rec("check", run="R2", output="d", reference=9, tolerance_pct=1, against="S1"))
+    out(rec("run", execution=lab("model", model="F=450\nk=50\ndelta=F/k").id))
+    got = out(rec("check", run="R3", output="delta", reference=9, against="S1"))["data"]
+    assert (
+        got["standing"]
+        == "agrees after a repair that aimed at this value, not checked independently"
+    )
+
+
+@pytest.mark.parametrize(("model", "output", "value"), [
+    ("dx/dt=0\nx(0)=5", "x", 5), ("dx/dt=0*x\nx(0)=5\ny=x", "y", 5),
+    ("F=100\nf=max(F,0)", "f", 100), ("L=2\ninch=L*39.37007874", "inch", 78.74),
+])  # fmt: skip
+def test_inputs_in_disguise_are_no_results(lab, model, output, value):
+    ref = dict(output=output, value=value, title="book", ref="p. 1")
+    got = lab("investigate", question="How much is it?", model=model, reference=ref)
+    assert "Not checked" in out(got)["text"]

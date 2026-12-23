@@ -233,7 +233,7 @@ def correct(state: dict[str, Any], failure: str, reference: float, why: str,
         raise RecordError("this is the same reference")
     kept = check(state, old["run"], old["output"], reference, old["tolerance_pct"], old["against"],
                  f"reference corrected from {old['reference']:.6g}", by)  # fmt: skip
-    kept["corrected"] = old["reference"]
+    kept["corrected"] = old.get("corrected", old["reference"])
     fault["why"] = fault["why"] or why.strip()[:2000]
     fault["change"] = f"reference corrected from {old['reference']:.6g} to {reference:.6g}: {why}"[
         :2000
@@ -272,7 +272,9 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
         raise RecordError(f"{run_id} has no output {output[:60]!r}")
     if _put_in(r, output):
         raise RecordError(f"{output[:60]} is a number that was put into the model, not one "
-                          "that it calculated: a check of it says nothing")  # fmt: skip
+                          "that it calculated: a check of it says nothing. If a plain number in "
+                          "its formula is a quantity of its own, give it a name on its own line, "
+                          "for example R = 10 and I = V/R")  # fmt: skip
     what = "measurements" if against.startswith("M") else "sources"
     base = _find(state, what, against)
     if what == "measurements" and not by.startswith("user:"):
@@ -295,6 +297,11 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
         "by": by, "kind": "experiment" if what == "measurements" else base["kind"],
         "fitted": _aimed(state, r, output, reference),
     })  # fmt: skip
+    root = _root(r, output)[0]
+    for c in state["checks"][:-1]:  # the correction of a reference stays with the value
+        there = _find(state, "runs", c["run"])
+        if "corrected" in c and (root == _root(there, c["output"])[0] or _tens(value, c["value"])):
+            kept["corrected"] = c["corrected"]
     if not kept["passed"]:
         _put(state, "failures", "F", {
             "run": run_id, "check": kept["id"], "why": "", "change": "", "retest": "",
@@ -319,7 +326,7 @@ def _root(run: dict[str, Any], output: str) -> tuple[str, float]:
 def _aimed(state: dict[str, Any], run: dict[str, Any], output: str, reference: float) -> bool:
     """Was the model changed to give this value? It is so when an earlier check of the same thing
     failed (under this name, another name, or in another unit) and the result now lies where that
-    check wanted it."""
+    check wanted it. The number decides too: a value may come back under a new name."""
     root, times = _root(run, output)
     value = float(run["outputs"][output])
     for c in state["checks"]:
@@ -332,7 +339,9 @@ def _aimed(state: dict[str, Any], run: dict[str, Any], output: str, reference: f
         elif there is not None and _near(float(there), value):
             unit = 1.0
         else:
-            continue
+            unit = next((u for u in (1.0, 1e3, 1e-3, 1e6, 1e-6)
+                         if abs(value * u - c["reference"])
+                         <= c["tolerance_pct"] / 100 * abs(c["reference"])), 0.0)  # fmt: skip
         room = c["tolerance_pct"] / 100 * abs(c["reference"])
         if min(abs(x * unit - c["reference"]) for x in (value, reference)) <= room:
             return True
@@ -341,6 +350,29 @@ def _aimed(state: dict[str, Any], run: dict[str, Any], output: str, reference: f
 
 def _near(a: float, b: float) -> bool:
     return math.isclose(a, b, rel_tol=1e-9)
+
+
+def _tens(a: float, b: float) -> bool:
+    """The same number up to a power of ten."""
+    if not a or not b or a * b < 0:
+        return False
+    tens = math.log10(a / b)
+    return abs(tens - round(tens)) < 1e-9
+
+
+#: inch, foot, yard, mile, pound, pound-force, psi, hour, minute, km/h, degree, turn, rpm, g, cal
+UNITS = (0.0254, 0.3048, 0.9144, 1609.344, 0.45359237, 4.4482216, 6894.757, 3600.0, 60.0, 3.6,
+         math.pi / 180, 2 * math.pi, math.pi / 30, 9.80665, 4.184)  # fmt: skip
+
+
+def _unit(times: float) -> bool:
+    """Only a change of unit, not a calculation?"""
+    for u in (1.0, *UNITS):
+        for x in (abs(times) * u, abs(times) / u):
+            tens = math.log10(x)
+            if abs(tens - round(tens)) < 1e-5:
+                return True
+    return False
 
 
 def _same(failed: dict[str, Any], output: str, reference: float, tolerance_pct: float) -> bool:
@@ -360,8 +392,7 @@ def _put_in(run: dict[str, Any], output: str) -> bool:
     value = float(run["outputs"][output])
     root, times = _root(run, output)
     if root in given:
-        tens = math.log10(abs(times))
-        return abs(tens - round(tens)) < 1e-3
+        return _unit(times)
     name, _, end = root.partition(".")
     if end in ("most", "least") and name in run.get("starts", {}):
         return _near(float(run["starts"][name]) * times, value)  # never went beyond its start

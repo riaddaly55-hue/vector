@@ -302,13 +302,19 @@ def quick_places(s: System, breaks: list[float], end: float) -> tuple[list[float
                 span = np.ptp(x)
                 if not np.isfinite(span) or span <= 1e-12 * np.abs(x).max():
                     continue
-                w = (t[1:-1] - t[:-2]) / (t[2:] - t[:-2])
-                off = np.abs(x[1:-1] - (x[:-2] + w * (x[2:] - x[:-2]))) > 0.002 * span
-                if not off.any() or off.mean() > 0.2:
-                    continue  # slow everywhere, or lively everywhere: the solver sees it
-                at = np.flatnonzero(off) + 1
-                for g in np.split(at, np.flatnonzero(np.diff(at) > 6) + 1):
-                    marks.append((t[max(0, g[0] - 3)], t[min(len(t) - 1, g[-1] + 3)]))
+                # short events of every width: neighbours at growing distance
+                for m in (1, 6, 36, 216):
+                    if len(t) < 8 * m:
+                        break
+                    q, y = t[::m], x[::m]
+                    w = (q[1:-1] - q[:-2]) / (q[2:] - q[:-2])
+                    off = np.abs(y[1:-1] - (y[:-2] + w * (y[2:] - y[:-2]))) > 0.002 * span
+                    if not off.any() or off.mean() > 0.2:
+                        continue  # slow everywhere, or lively everywhere: the solver sees it
+                    at = np.flatnonzero(off) + 1
+                    for g in np.split(at, np.flatnonzero(np.diff(at) > 6) + 1):
+                        marks.append((q[max(0, g[0] - 3)], q[min(len(q) - 1, g[-1] + 3)]))
+                    break
     if len(marks) > 3000:
         marks = []
     cuts = _merge([*breaks[1:-1], *(x for m in marks for x in m)], end)
@@ -535,25 +541,28 @@ class _Follow:
         return hit
 
     def gaps(self, way: Pieces, v: Table, ts: Arr, x: Arr, step: Any, first: Any, n: Any) -> Arr:
-        """How far each step is from what its own rates add up to, against what is allowed. A step
-        that saw everything agrees; one that passed over an event does not."""
+        """How far each step is from what its own rates add up to, against what is allowed: the
+        largest difference on the way, not only at the end, where an event that pushes and pulls
+        alike leaves nothing. A step that saw everything agrees; one that passed over does not."""
         out = np.zeros(len(n))
         wide = np.diff(ts, append=ts[-1])
         wide[first[1:] - 1] = 0  # between two steps
-        ends = x[:, first[1:] - 1] - x[:, first[:-1]]
+        begin = np.repeat(first[:-1], np.diff(first))
+        moved = x - x[:, begin]
         for k, f in enumerate(self.s.full):
             r = np.broadcast_to(np.asarray(f(v), float), ts.shape)
             pair = (r + np.append(r[1:], r[-1])) / 2 * wide
-            total = np.add.reduceat(pair, first[:-1])
+            total = np.cumsum(np.r_[0.0, pair[:-1]])
+            total = total - total[begin]
             # Richardson: the same with every other point, where the count allows it
             rough = np.add.reduceat(np.abs(pair), first[:-1])
             h = wide[first[:-1]]
             slope = np.gradient(r)
-            total = total - h / 12 * (slope[first[1:] - 1] - slope[first[:-1]])
+            total = total - np.repeat(h, np.diff(first)) / 12 * (slope - slope[begin])
             most = np.maximum(self.size[k], np.maximum.accumulate(np.abs(x[k]))[first[1:] - 1])
             room = np.maximum(1e-5 * rough, 100 * self.rtol * most)
             with np.errstate(all="ignore"):
-                part = np.abs(total - ends[k]) / room
+                part = np.maximum.reduceat(np.abs(total - moved[k]), first[:-1]) / room
             out = np.maximum(out, np.where(np.isfinite(part), part, np.where(rough > 0, 2, 0)))
         return out
 

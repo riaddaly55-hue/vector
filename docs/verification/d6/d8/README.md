@@ -72,4 +72,9 @@ Relative error is the error divided by the reference. The cases run again from t
   counted (50 bumps gave the result of one); "room before failure" crashed whenever a value had no break; `c0` of the owner's own
   was read as the speed of light; a result that happens to equal an input could not be checked and the investigation was lost;
   "find the best" could end in a matrix error. Fixed, each with a test; a wrongly typed reference can now be corrected.
-  Fourth review: open.
+
+- Fourth review (3c436e5): **3/5, rejected**. The five cases of the third are right. New: a short event whose push and pull cancel (a magnet
+  through a coil) was lost at coarse accuracy; the marks "corrected" and "fitted" could be shaken off by checking again or by a new
+  name, and a state that never moves could be checked. Fixed, each with a test. While checking this we found one more ourselves: pulses
+  given as a function of time and about 1/400 of the run long were missed at coarse accuracy; fixed, tested at ten widths from
+  1/50,000 to 1/50. Fifth review: open.

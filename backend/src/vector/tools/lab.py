@@ -910,7 +910,7 @@ def _made_of(text: str) -> tuple[list[str], dict[str, tuple[str, float]]]:
 
     try:
         m = Model(text)
-        return list(m.given()), m.roots()
+        return [*m.given(), *m.still()], m.roots()
     except ValueError:
         return [], {}
 

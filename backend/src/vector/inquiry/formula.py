@@ -287,12 +287,13 @@ class Model:
                 continue
             (of,) = made
             fn, held = _built(self.values[k]), {**CONSTANTS, **given}
+            tries = (1.0, 2.0, 3.7, 0.3 if given.get(of, 0.0) > 0 else -1.3)
             try:
-                y = [fn({**held, of: x}) for x in (1.0, 2.0, 3.7, -1.3)]
+                y = [fn({**held, of: x}) for x in tries]
             except (ValueError, ZeroDivisionError, OverflowError, KeyError):
                 continue
             if y[0] and all(math.isclose(a, b * y[0], rel_tol=1e-12)
-                            for a, b in zip(y, (1.0, 2.0, 3.7, -1.3), strict=True)):  # fmt: skip
+                            for a, b in zip(y, tries, strict=True)):  # fmt: skip
                 far, times = near.get(of, (of, 1.0))
                 near[k] = (far, times * y[0])
         return near
@@ -367,6 +368,24 @@ class Model:
             "line": {"t": t.tolist(), **{k: np.asarray(line[k]).tolist() for k in shown}},
             "jumps": max(0, len(seen) - 2), "starts": dict(zip(states, start, strict=True)),
         }  # fmt: skip
+
+    def still(self) -> list[str]:
+        """States that can never move: their rate is zero whatever the values are."""
+        v0 = {k: x for k, x in CONSTANTS.items() if k not in self.rates}
+        for k in self.order:
+            if k not in self._moving:
+                v0[k] = self._start(k, {}, v0)
+        out = set(self.rates)
+        for t, a, b in ((0.37, 0.71, 1.0), (1.9, -1.37, 0.6), (0.83, 2.9, -2.3)):
+            v = {**v0, "t": t}
+            v.update({k: a + b * i for i, k in enumerate(self.rates, 1)})
+            try:
+                for k in self._moving:
+                    v[k] = self._tight[k](v)
+                out -= {k for k in self.rates if self._rate[k](v) != 0}
+            except (ValueError, ZeroDivisionError, OverflowError, KeyError):
+                return []
+        return sorted(out)
 
     def begins(self) -> dict[str, float]:
         """The states and their start values."""
