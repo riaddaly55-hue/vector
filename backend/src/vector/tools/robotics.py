@@ -525,7 +525,8 @@ def _example(kind: str) -> CellArgs:
     """Generic assembly cells: a base plate, two columns, a cover and pegs."""
 
     def part(name: str, size: Any, start: Any, goal: Any, **k: Any) -> dict[str, Any]:
-        return {"name": name, "size": size, "start": start, "goal": goal, **k}
+        at = [round(v, 4) for v in goal]  # sums such as 0.3 + 0.03 are shown to the user
+        return {"name": name, "size": size, "start": start, "goal": at, **k}
 
     def stack(table: float) -> list[dict[str, Any]]:
         """Goals of the plate, two columns and the cover on the middle of a table."""

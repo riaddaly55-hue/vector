@@ -15,7 +15,10 @@ export interface SceneInput {
 }
 export interface RobotScene {
   seek: (time: number) => void; pose: (q: number[]) => void; resize: () => void; dispose: () => void; view: (k: "iso" | "top" | "front") => void;
+  /** where the viewer stands, to carry over into the next scene */
+  eye: () => Eye;
 }
+export interface Eye { from: V3; to: V3 }
 const metal = (color: number, roughness = 0.36, metalness = 0.82) => new THREE.MeshStandardMaterial({ color, metalness, roughness });
 const Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
@@ -102,7 +105,7 @@ function setPose(r: Drawn, q: number[], grip: number) {
 }
 
 /** ``onMove``: a part was dragged to a new place, either its start or (once placed) its goal. */
-export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput, onMove?: (part: string, end: "start" | "goal", at: V3) => void): RobotScene | null {
+export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput, onMove?: (part: string, end: "start" | "goal", at: V3) => void, eye?: Eye): RobotScene | null {
   let renderer: THREE.WebGLRenderer;
   try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); } catch { return null; }
   renderer.shadowMap.enabled = true;
@@ -124,6 +127,12 @@ export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput, onMov
       [...f.joints, f.tool].forEach((m) => box.expandByPoint(new THREE.Vector3().setFromMatrixPosition(m)));
     }
   });
+  // one posture: leave room for the others
+  if (d.robots.length === 1 && d.robots[0]!.q.length === 1 && !d.cloud) {
+    const at = frames(d.robots[0]!.model, d.robots[0]!.q[0]!), pts = [...at.joints, at.tool].map((m) => new THREE.Vector3().setFromMatrixPosition(m));
+    const reach = 0.7 * pts.slice(1).reduce((n, p, i) => n + p.distanceTo(pts[i]!), 0), o = pts[0]!;
+    box.expandByPoint(new THREE.Vector3(o.x - reach, o.y - reach, 0)).expandByPoint(new THREE.Vector3(o.x + reach, o.y + reach, o.z + reach * 1.2));
+  }
   for (const b of d.boxes ?? []) {
     const m = d.solid ? metal(0x3a3128, 0.62, 0.35) : new THREE.MeshStandardMaterial({ color: EMBER, transparent: true, opacity: 0.42, roughness: 0.6, metalness: 0.1 });
     const o = add(scene, new RoundedBoxGeometry(...b.size, 2, Math.min(0.012, Math.min(...b.size) * 0.2)), m);
@@ -260,13 +269,14 @@ export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput, onMov
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    if (!placed) { placed = true; view("iso"); }
+    if (!placed) { placed = true; if (eye) { controls.target.set(...eye.to); camera.position.set(...eye.from); controls.update(); } else view("iso"); }
     draw();
   };
   resize();
   pose(d.robots.map((r) => sample(r.q, r.ts, 0)), 0);
   return {
     resize, view,
+    eye: () => ({ from: camera.position.toArray() as V3, to: controls.target.toArray() as V3 }),
     seek: (time) => { now = time; if (!drag) pose(d.robots.map((r) => sample(r.q, r.ts, time)), time); },
     pose: (q) => pose([q], 0),
     dispose: () => {

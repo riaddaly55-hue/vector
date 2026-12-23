@@ -6,7 +6,7 @@ import { LineChart } from "../flight/LineChart";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
 import { frames, numbers, type BoxSpec, type CellMove, type CellSpec, type PartSpec, type RobotModel, type Step, type V3 } from "./pose";
-import { createRobotScene, type RobotScene, type SceneInput } from "./robotScene";
+import { createRobotScene, type Eye, type RobotScene, type SceneInput } from "./robotScene";
 import "../missions/missions.css";
 import "../flight/flight.css";
 import "./robotics.css";
@@ -49,20 +49,21 @@ const endOf = (r: Result) => (r.mode === "cell" ? num(r.data.cycle_s) : num(r.da
 
 function Stage({ r, q, time, onMove, seek }: { r: Result; q: number[] | null; time: number; onMove: (part: string, end: "start" | "goal", at: V3) => void; seek: (f: (t: number) => number) => void }) {
   const { t } = useI18n();
-  const canvas = useRef<HTMLCanvasElement>(null), scene = useRef<RobotScene | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null), scene = useRef<RobotScene | null>(null), last = useRef<{ key: string; eye: Eye } | null>(null);
   const [playing, setPlaying] = useState(true), [rate, setRate] = useState(1), [ok, setOk] = useState(true);
   const end = endOf(r), moved = useRef(onMove);
   useEffect(() => { moved.current = onMove; });
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
-    const s = createRobotScene(c, sceneOf(r), r.mode === "cell" ? (...a) => moved.current(...a) : undefined);
+    const input = sceneOf(r), key = `${r.mode}:${input.robots.map((x) => x.model.name)}`;
+    const s = createRobotScene(c, input, r.mode === "cell" ? (...a) => moved.current(...a) : undefined, last.current?.key === key ? last.current.eye : undefined);
     scene.current = s;
     setOk(s !== null);
     if (!s) return;
     const watch = new ResizeObserver(() => s.resize());
     watch.observe(c);
-    return () => { watch.disconnect(); s.dispose(); scene.current = null; };
+    return () => { last.current = { key, eye: s.eye() }; watch.disconnect(); s.dispose(); scene.current = null; };
   }, [r]);
   useEffect(() => { if (q) scene.current?.pose(q); else scene.current?.seek(time); }, [time, q, r]);
   useEffect(() => {
