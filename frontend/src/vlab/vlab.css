@@ -12,8 +12,10 @@
 .vx-vl-form fieldset { display: grid; gap: 5px; margin: 0; padding: 8px 0 0; border: 0; }
 .vx-vl-form legend { color: var(--vx-accent); font-size: 12px; }
 .vx-vl-surface:not(:only-child) svg { max-height: 41vh; }
+.vx-vl-row input { direction: ltr; text-align: start; }
 .vx-vl-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) 18px; gap: 4px; }
-.vx-vl-row button { padding: 0; border-color: transparent; }
+.vx-vl-row > * { min-width: 0; }
+.vx-vl .vx-vl-row button { box-sizing: border-box; width: 18px; padding: 0; border-color: transparent; }
 .vx-vl-surface figcaption, .vx-vl-bars figcaption { display: flex; justify-content: space-between; gap: 16px; color: var(--vx-accent); font-size: 13px; min-height: 20px; }
 .vx-vl-surface figcaption span, .vx-vl-bars figcaption span { color: var(--vx-text); }
 .vx-vl-surface svg { cursor: grab; touch-action: none; }

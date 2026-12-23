@@ -20,8 +20,10 @@ processor, memory, disk and graphics processor, `POST /lab/measurements` takes t
 ## The way of an investigation
 
 IDEA → RESEARCH → FORMALIZATION → MODEL → SIMULATION → ANALYSIS → VALIDATION → DOCUMENTATION. A check outside its tolerance
-opens a failure: FAILED → ANALYZED → REPAIR → RETEST. It closes only when the cause, the change and a later run that passes
-the same check are recorded; until then the investigation reads "Failed, not repaired yet".
+opens a failure: FAILED → ANALYZED → REPAIR → RETEST. It closes only when the cause, the change and a later run of a changed
+model are recorded and that run passes the same check: the same result, the same reference, no wider tolerance. Until then
+the investigation reads "Failed, not repaired yet". An agreement reached that way is marked: the model was changed to meet this
+value, so it is no validation; that needs another check. A value that was put into the model cannot be checked at all.
 
 Every entry has one of 13 evidence labels, and each label must bring something: a "known fact" a source, a "simulated
 result" a finished run, "Experimental result" needs a measurement that
@@ -31,9 +33,20 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 ## How the calculations work
 
 - **Equations** are parsed into a small set of operations and functions; nothing is run as Python code. Rates are solved by
-  LSODA (relative tolerance 1e-8).
+  LSODA (relative tolerance 1e-9; 1e-8 in studies, 1e-6 for shares and scatter), each quantity on its own scale. Jumps by
+  the clock (pulses, doses, pulse width control) are found beforehand and the solver stops at each; jumps that depend on the
+  course (contact, `sign(x)`) are located while it runs. A switch without a band between on and off is refused with a hint.
+  Largest and smallest values are searched on the solution itself, not on the points of the picture.
+- **Constants** (`g0`, `c0`, …) that a model uses without giving them are named in the answer. `R` and `e` mean several things
+  and must be given.
+- After a run the course is repeated with a hundredfold coarser tolerance; when the end values differ by more than 0.1 %
+  the answer says that the course cannot be followed that far.
 - **Which value matters**: Sobol shares by Saltelli's scheme (first order and with partners), with 95 % ranges by resampling.
-- **Best setting**: a surface through all runs so far proposes the next ones (radial basis functions), then a local search; the answer says that a slightly better one may exist.
+- **Best setting**: with cheap runs differential evolution over the whole range with restarts and a last search in ever smaller
+  steps; with few runs a surface through all runs so far proposes the next ones, and the answer says that a clearly better
+  setting may exist.
+- **Room before failure**: from today's real value each factor is walked to both ends in small steps, with more of them where a
+  result bends or comes near its limit. Without a break the answer gives the number of settings tried, not a promise.
 - **Small formula**: power law, straight line, squares (also of the logarithm) or a smooth surface; the error is measured on runs that
   were left out of the fit. The shortest formula that is about as good as the best is shown.
 - **Resources**: a study measures its first run and then takes as many runs as fit the time allowed; when it must take
@@ -43,6 +56,8 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 
 - "Checked against a published value" means that one result of one setting agrees with a number that was typed in with its
   source. VECTOR does not read whether the source really says so.
+- Smooth events shorter than about 1/20,000 of the whole time can be missed, and so can a break that is narrower than the
+  steps of a walk. Something that switches more than 20,000 times is refused.
 - Units in equations are labels; they are not checked.
 - Only 2 of the 27 reference cases compare with a measurement (one propeller); the others compare with published or exact
   values, which tests the calculation and not the physics.

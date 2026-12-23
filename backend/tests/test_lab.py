@@ -137,18 +137,13 @@ def test_failed_check_must_be_explained_repaired_and_run_again(lab, ctx):
     got = out(rec("run", execution=again.id, failure=f))
     run = got["data"]["kept"]["id"]
     got = out(rec("check", run=run, output="d", reference=0.02, tolerance_pct=1, against="S1"))
-    assert got["data"]["kept"]["passed"]
-    c = got["data"]["kept"]["id"]
-    out(
-        rec(
-            "entry",
-            stage="validation",
-            label="validated",
-            text="agrees now",
-            refs=[c],
-            sources=["S1"],
-        )
-    )
+    assert got["data"]["kept"]["passed"] and got["data"]["kept"]["fitted"]
+    assert "not checked independently" in got["data"]["standing"]
+    ok = dict(stage="validation", label="validated", text="agrees now", sources=["S1"])
+    # the bar was made thinner to meet this value: that proves nothing yet
+    assert rec("entry", **ok, refs=[got["data"]["kept"]["id"]]).status == "failed"
+    got = out(rec("check", run=run, output="I", reference=0.03 * 0.0299**3 / 12, against="S1"))
+    out(rec("entry", **ok, refs=[got["data"]["kept"]["id"]]))
     out(rec("entry", **doc))
     # numbers of a run come from the stored execution only
     assert rec("run", execution="tool_nothing").status == "failed"
@@ -185,7 +180,7 @@ def test_boundary_applies_to_every_route(client, auth):
 
 def test_a_reference_of_a_model_validates_nothing(lab):
     r = {"output": "s", "value": 900, "title": "Measured data of NIST", "ref": "doi:10.0/fake"}
-    ask = dict(question="How strong is it?", model="s=900")
+    ask = dict(question="How strong is it?", model="a=30\ns=a*30")
     for ref in ({**r, "kind": "dataset"}, {**r, "tolerance_pct": 100}):
         o = out(lab("investigate", actor="system:core", reference=ref, **ask))
         assert o["data"]["standing"] == "compared with a value the owner has not confirmed"
@@ -413,3 +408,56 @@ def test_chat_leaves_the_rest_to_the_core(text):
 def test_every_tool_is_registered(ctx):
     for k in ARGS:
         assert ctx.tools.registry.get(f"lab.{k}") is not None
+
+
+def test_only_the_same_check_closes_a_failure(lab):
+    """The review of Directive #8 closed a failure with a check of an input."""
+    m = "F=100\nk=50\nd=F/k\ns=F*3"
+    o = out(lab("investigate", question="How far does it move?", model=m,
+                reference={**REF, "value": 9}))  # fmt: skip
+    key, f = o["data"]["id"], o["data"]["state"]["failures"][0]["id"]
+
+    def rec(action, **a):
+        return lab("record", id=key, action=action, **a)
+
+    out(rec("analyze", failure=f, text="because"))
+    out(rec("repair", failure=f, text="nothing"))
+    assert "nothing was changed" in why(rec("run", execution=lab("model", model=m).id, failure=f))
+    again = lab("model", model=m.replace("50", "11.11"))
+    run = out(rec("run", execution=again.id, failure=f))["data"]["kept"]["id"]
+    for output in ("F", "values.F", "k"):
+        c = rec("check", run=run, output=output, reference=100, against="S1")
+        assert "was put into the model" in why(c)
+    # another number, or a wider tolerance, leaves it open
+    out(rec("check", run=run, output="s", reference=300, against="S1"))
+    got = out(rec("check", run=run, output="d", reference=9, tolerance_pct=90, against="S1"))
+    assert got["data"]["standing"] == "failed, not repaired yet"
+    got = out(rec("check", run=run, output="d", reference=9, tolerance_pct=REF["tolerance_pct"],
+                  against="S1"))  # fmt: skip
+    assert got["data"]["standing"] != "failed, not repaired yet"
+
+
+def test_todays_value_and_names_of_constants(lab):
+    args = dict(kind="limits", outputs=[{"name": "y", "most": 1000}])
+    o = out(lab("study", model="F=100\ny=2*F", factors=[{"name": "F", "low": 200, "high": 900}],
+                **args))  # fmt: skip
+    assert "F (now 100): up to 500 (+400 %), then y breaks" in o["text"]
+    # a value that follows from others is no setting
+    f = [{"name": "r", "low": 1, "high": 400}]
+    assert "no given value" in why(lab("study", model="R=100\nr=2*R\ny=r+1", factors=f, **args))
+    assert "R has no value" in why(lab("model", model="V=10\nI=V/R"))
+    assert "Taken as known: g0 = 9.807" in out(lab("model", model="v=sqrt(2*g0*5)"))["text"]
+
+
+def test_whole_numbers_stay_whole_in_a_study(lab):
+    f = [{"name": "sun", "low": 17.5, "high": 21.2}]
+    o = out(
+        lab(
+            "study",
+            tool="actuator.planetary",
+            args={"sun": 18, "planet": 18},
+            factors=f,
+            outputs=[{"name": "ratio"}],
+        )
+    )
+    assert o["data"]["result"]["x"] == [18, 19, 20, 21]

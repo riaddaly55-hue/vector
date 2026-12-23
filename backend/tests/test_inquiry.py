@@ -196,3 +196,110 @@ def test_refused_ranges_are_reported():
         gen = study.make(kind, fs, [Output("y", most=1)], 40)
         with pytest.raises(ValueError, match=r"refuse|answered"):
             drive(gen, no)
+
+
+def _run(text, end, **k):
+    from vector.inquiry.formula import Model
+
+    return Model(text.replace(";", "\n")).run({}, end, **k)
+
+
+def test_short_pulses_are_not_passed_over():
+    """Review of Directive #8, B1: a solver that chooses its steps missed them all."""
+    r = _run("F=100; dv/dt=F*step(t-5)*step(5.01-t); v(0)=0", 10)
+    assert r["final"]["v"] == pytest.approx(1, rel=1e-9)
+    for width in (0.01, 0.1, 1):
+        r = _run(f"dx/dt=(1 if t>7.3 else 0)*(1 if t<7.3+{width} else 0); x(0)=0", 20)
+        assert r["final"]["x"] == pytest.approx(width, rel=1e-9)
+    # a dose each day: sum of the fading doses
+    r = _run("dose = 50 if t%24 < 0.5 else 0; dC/dt = dose - 0.1*C; C(0) = 0", 240)
+    left = sum(500 * (math.exp(-0.1 * (24 * k - 0.5)) - math.exp(-2.4 * k)) for k in range(1, 11))
+    assert r["final"]["C"] == pytest.approx(left, rel=1e-7)
+    assert r["most"]["C"] == pytest.approx(26.818178, rel=1e-6)
+    # a narrow bell curve
+    r = _run("dx/dt=exp(-((t-50)/0.05)^2); x(0)=0", 100)
+    assert r["final"]["x"] == pytest.approx(0.05 * math.sqrt(math.pi), rel=1e-6)
+    # pulse width control of a coil, 1000 per second: closed form of one period repeated
+    i, q = 0.0, 1 / 0.25 / 1000
+    for _ in range(1000):
+        i = (6 + (i - 6) * math.exp(-0.3 * q)) * math.exp(-0.7 * q)
+    r = _run("u=12 if (t*1000)%1<0.3 else 0; di/dt=(u-2*i)/0.5; i(0)=0", 1)
+    assert r["final"]["i"] == pytest.approx(i, rel=1e-6)
+
+
+def test_peaks_between_the_points_are_found():
+    z, w = 0.02, 857.9
+    wd = w * math.sqrt(1 - z * z)
+    at = math.acos(z) / wd
+    r = _run(f"z={z}; w={w}; dx/dt=v; dv/dt=-2*z*w*v-w^2*x; x(0)=0; v(0)=1", 10)
+    assert r["most"]["x"] == pytest.approx(math.exp(-z * w * at) * math.sin(wd * at) / wd, rel=1e-6)
+    assert _run("v=sin(2*pi*50*t); dx/dt=1; x(0)=0", 5.98)["most"]["v"] == pytest.approx(1)
+    r = _run("mu=1000; dx/dt=v; dv/dt=mu*(1-x^2)*v-x; x(0)=2; v(0)=0", 2000)
+    assert r["most"]["v"] == pytest.approx(1333.56, rel=1e-4)  # Radau, 1e-10
+    assert max(r["line"]["v"]) == pytest.approx(1333.56, rel=1e-3)  # and it is in the graph
+
+
+def test_very_small_quantities():
+    r = _run("dx/dt=-2*x; x(0)=1e-11", 1)
+    assert r["final"]["x"] == pytest.approx(1e-11 * math.exp(-2), rel=1e-7)
+    r = _run("C=1e-12; Z=1000; dq/dt=(1-q/C)/Z; q(0)=0", 5e-9)
+    assert r["final"]["q"] == pytest.approx(1e-12 * (1 - math.exp(-5)), rel=1e-7)
+    r = _run("dx/dt=x*(1-x); x(0)=1e-14", 35)
+    assert r["final"]["x"] == pytest.approx(1 / (1 + (1e14 - 1) * math.exp(-35)), rel=1e-6)
+
+
+def test_jumps_that_depend_on_the_course():
+    from vector.inquiry.formula import FormulaError
+
+    # constant force towards the middle: period 4·sqrt(2)
+    r = _run("dx/dt=v; dv/dt=-sign(x); x(0)=1; v(0)=0", 4 * math.sqrt(2))
+    assert r["final"]["x"] == pytest.approx(1, abs=1e-8) and r["jumps"] == 2
+    r = _run("dx/dt=1; dz/dt=x%0.3; x(0)=0; z(0)=0", 1)
+    assert r["final"]["z"] == pytest.approx(0.14, abs=1e-7)
+    # a switch without a band flips for ever
+    with pytest.raises(FormulaError, match="no band between on and off"):
+        _run("heat=1 if T<20 else 0; dT/dt=heat*5-0.1*(T-10); T(0)=15", 20)
+    with pytest.raises(FormulaError, match="beyond t = 2"):
+        _run("dx/dt=1/(t-2); x(0)=0", 5)
+    with pytest.raises(FormulaError, match="switches more than"):
+        _run("dx/dt=1 if (t*1e6)%1<0.5 else 0; x(0)=0", 10)
+
+
+def test_start_values_may_use_each_other():
+    assert _run("dR/dt=-R; R(0)=3; dx/dt=0; x(0)=2*R", 1)["final"]["x"] == 6
+
+
+def test_narrow_break_is_found_in_a_wide_range():
+    def gain(w):
+        return [1 / math.sqrt((1 - (w / 10) ** 2) ** 2 + (2 * 0.005 * w / 10) ** 2)]
+
+    r = drive(study.limits([Factor("w", 1, 40, base=2)], [Output("A", most=20)], 200),
+              gain)  # fmt: skip
+    # (1 − r²)² + (0.01 r)² = 1/400
+    q = 1 - 0.5 * 0.01**2 - math.sqrt((1 - 0.5 * 0.01**2) ** 2 - 1 + 1 / 400)
+    assert r["rows"][0]["up"]["value"] == pytest.approx(10 * math.sqrt(q), rel=1e-5)
+
+
+def test_best_value_of_hard_functions():
+    r = drive(study.best([Factor("x", -2, 2), Factor("y", -2, 2)],
+                         [Output("f"), Output("g", most=1)], 3000),
+              lambda x, y: [(1 - x) ** 2 + 100 * (y - x * x) ** 2, x + y])  # fmt: skip
+    assert r["outputs"]["f"] == pytest.approx(0.145607, rel=1e-4)
+    assert r["setting"]["x"] == pytest.approx(0.6188, abs=1e-3)
+    r = drive(study.best([Factor("x", -4, 5), Factor("y", -4, 5)], [Output("f")], 3000),
+              lambda x, y: [20 + x * x + y * y - 10 * (math.cos(2 * math.pi * x)
+                            + math.cos(2 * math.pi * y))])  # fmt: skip
+    assert r["outputs"]["f"] < 1e-5
+
+
+def test_chat_reads_the_time_and_the_prime_notation():
+    from vector.core.engines import _lab
+
+    got = _lab("simulate x' = -0.5*x, x(0) = 10 for 5e-6 s")
+    assert got.arguments == {"model": "x' = -0.5*x\nx(0) = 10", "end": 5e-6}
+    assert formula.Model(got.arguments["model"]).run({}, 1)["final"]["x"] == pytest.approx(
+        10 * math.exp(-0.5)
+    )
+    got = _lab("dT/dt = -0.1*(T-20), T(0)=90 for 5 minutes")
+    assert got.arguments["end"] == 5 and "t in minutes" in got.summary["en"]
+    assert _lab("x' = -x until 5") is None  # no start value: nothing is guessed

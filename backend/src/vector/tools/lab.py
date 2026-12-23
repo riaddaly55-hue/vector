@@ -29,7 +29,17 @@ from vector.tools.models import Limits, ToolError
 
 READ, WRITE = "lab.compute", "lab.write"
 #: calculations without files, network or processes: runs after the first use the handler
-DIRECT = ("actuator.", "robot.", "sensor.", "headset.", "light.", "protect.", "testlab.", "flight.")
+DIRECT = (
+    "actuator.",
+    "robot.",
+    "sensor.",
+    "headset.",
+    "light.",
+    "protect.",
+    "testlab.",
+    "system.",
+    "flight.",
+)
 #: calculations that may start a process or are kept in the database: each run is its own call
 THROUGH = {"forge.fea", "forge.multibody", "science.simulate_ode", "science.simulate_structural",
            "science.simulate_thermal", "earth.energy_balance"}  # fmt: skip
@@ -62,7 +72,9 @@ class FactorIn(Args):
     low: Num
     high: Num
     log: bool = False
-    normal: bool = Field(default=False, description="scatter: 95 % lie between low and high")
+    normal: bool = Field(
+        default=False, description="scatter, sensitivity: 95 % lie between low and high"
+    )
 
     @model_validator(mode="after")
     def _order(self) -> FactorIn:
@@ -283,6 +295,11 @@ class Rig:
             from vector.inquiry.formula import Model
 
             self.model = Model(a.model)
+            # shares and spreads need less accuracy than a best value
+            self.rtol = 1e-6 if getattr(a, "kind", "") in ("sensitivity", "scatter") else 1e-8
+            #: only these need their largest and smallest value
+            self.peaks = {n.rsplit(".", 1)[0] for o in getattr(a, "outputs", [])
+                          if (n := o.name).endswith((".most", ".least"))}  # fmt: skip
             return
         if not (a.tool.startswith(DIRECT) or a.tool in THROUGH):
             raise ToolError("invalid_params", f"{a.tool} is no calculation that can be repeated "
@@ -337,7 +354,7 @@ class Rig:
         from vector.kernel import budget
 
         with budget.limit(seconds, self.ctx.cancel.is_set):
-            r = self.model.run(change, self.a.end, getattr(self.a, "points", 200))
+            r = self.model.run(change, self.a.end, 2, self.rtol, self.peaks)
         return solved(r)
 
     async def many(self, rows: list[dict[str, float]], outs: list[str], ends: float,
@@ -418,7 +435,8 @@ def solved(r: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = dict(r["values"])
     for k, v in r.get("final", {}).items():
         out[k] = v
-        out[f"{k}.most"], out[f"{k}.least"] = r["most"][k], r["least"][k]
+        if k in r["most"]:
+            out[f"{k}.most"], out[f"{k}.least"] = r["most"][k], r["least"][k]
     return out
 
 
@@ -463,26 +481,45 @@ def _pairs(x: dict[str, Any], most: int = 8) -> str:
 
 
 async def _model(a: ModelArgs, ctx: ToolContext) -> LabOut:
-    from vector.inquiry.formula import Model
+    from vector.inquiry.formula import MEANING, Model
 
     def work() -> tuple[Any, dict[str, Any]]:
         from vector.kernel import budget
 
         m = Model(a.model)
         with budget.limit(50, ctx.cancel.is_set):
-            return m, m.run(dict(a.values), a.end, a.points)
+            r = m.run(dict(a.values), a.end, a.points)
+            if m.rates:  # the same with a hundredfold coarser tolerance: do the numbers stand?
+                try:
+                    rough = m.run(dict(a.values), a.end, 20, 1e-7)
+                    r["steady"] = max(
+                        abs(rough["final"][k] - x)
+                        / (max(abs(r["most"][k]), abs(r["least"][k])) or 1)
+                        for k, x in r["final"].items()
+                    )
+                except (ValueError, TimeoutError):
+                    r["steady"] = None
+            return m, r
 
     m, r = await asyncio.to_thread(work)
     out = solved(r)
     shown = r.get("final") or {k: v for k, v in r["values"].items() if k not in m.given()}
     data = {**out, "values": {**m.given(), **a.values}, "units": m.units,
-            "names": list(shown or r["values"]), "line": r.get("line"), "end": a.end}  # fmt: skip
+            "names": list(shown or r["values"]), "line": r.get("line"), "end": a.end,
+            "constants": m.constants, "jumps": r.get("jumps"),
+            "steady": r.get("steady")}  # fmt: skip
     if m.rates:
         text = f"At the end of the course (t = {a.end:g}): {_pairs(shown)}. "
         first = next(iter(m.rates))
         text += f"{first} runs from {_say(r['least'][first])} to {_say(r['most'][first])}. "
     else:
         text = f"{_pairs(shown or r['values'], 12)}. "
+    if m.constants:
+        text += "Taken as known: " + ", ".join(
+            f"{k} = {_say(x)} ({MEANING[k]})" for k, x in m.constants.items()) + ". "  # fmt: skip
+    if m.rates and (r.get("steady") is None or r["steady"] > 1e-3):
+        text += ("The numbers at the end depend on the accuracy of the solution: the course is "
+                 "too sensitive to be followed that far. ")  # fmt: skip
     units = {k: u for k, u in m.units.items() if u}
     if units:
         text += "Units as you wrote them, not checked. "
@@ -501,20 +538,28 @@ async def _study(a: StudyArgs, ctx: ToolContext) -> LabOut:
         raise ToolError("invalid_params", f"{lost[0]!r} is no given value of the model; there are "
                         + ", ".join(list(held)[:20]))  # fmt: skip
     fs = [
-        study.Factor(f.name, f.low, f.high, f.log,
-                     held[f.name] if f.low <= held.get(f.name, math.nan) <= f.high else None,
-                     f.normal)
+        study.Factor(f.name, f.low, f.high, f.log, held.get(f.name), f.normal, f.name in rig.whole)
         for f in a.factors
-    ]  # fmt: skip
+    ]
     outs = [study.Output(o.name, o.least, o.most) for o in a.outputs]
+    if a.kind not in ("scatter", "sensitivity") and any(f.normal for f in fs):
+        raise ToolError("invalid_params", "a normal spread (normal) belongs to scatter and "
+                        f"sensitivity; a {a.kind} study goes through the range evenly")  # fmt: skip
     try:
         await asyncio.wait_for(_ONE.acquire(), 10)
     except TimeoutError as exc:
         raise ToolError("busy", "another study is running: wait for it, or run this one in the "
                         "background") from exc  # fmt: skip
     try:
-        first, seconds = await rig.pilot({f.name: f.middle for f in fs})
-        if rig.pick(first, [o.name for o in outs]) is None:
+        try:
+            first, seconds = await rig.pilot({f.name: f.middle for f in fs})
+        except (ToolError, ValueError) as exc:
+            # today's setting gives no answer; the ranges still may
+            if a.kind == "limits" or getattr(exc, "code", "") in ("cancelled", "timeout"):
+                raise
+            first, seconds = await rig.pilot({f.name: f.at(0.5) for f in fs})
+        now = rig.pick(first, [o.name for o in outs])
+        if now is None:
             raise ToolError("invalid_params", next(iter(rig.refused)) + "; this result has "
                             + ", ".join(list(flat(first))[:40]))  # fmt: skip
         plan = cost.plan(a.kind, len(fs), a.runs, seconds / (1 if rig.direct else 1.0), a.seconds,
@@ -550,8 +595,7 @@ async def _study(a: StudyArgs, ctx: ToolContext) -> LabOut:
         "outputs": [o.model_dump() for o in a.outputs], "result": result, "runs": done,
         "seconds": took, "plan": plan, "goal": a.goal, "aim": a.target,
         "refusals": [{"why": k, "count": v} for k, v in rig.refused.items()],
-        "base": {o.name: v for o, v in zip(outs, rig.pick(first, [o.name for o in outs]) or [],
-                                           strict=False)},
+        "base": {o.name: v for o, v in zip(outs, now, strict=True)},
         "args": a.args, "model": a.model, "end": a.end,
     }  # fmt: skip
     text = _tell(a, data) + (f"{plan['note']}. " if plan["note"] else "")
@@ -621,7 +665,8 @@ def _tell(a: StudyArgs, d: dict[str, Any]) -> str:
                      f"{_say(row['high'])}. ")  # fmt: skip
             if "breaks" in row:
                 text += (
-                    f"Its limit is broken in {100 * row['breaks']:.3g} % of the cases ("
+                    f"Its limit is broken in {100 * row['breaks']:.3g} % of the settings that "
+                    f"gave an answer ("
                     f"{100 * row['breaks_low']:.2g} to {100 * row['breaks_high']:.2g} %). "
                 )
         return text
@@ -633,7 +678,9 @@ def _tell(a: StudyArgs, d: dict[str, Any]) -> str:
         text = f"{out} is {aim} at {_pairs(r['setting'])}: {_pairs(r['outputs'])}. "
         if r["edge"]:
             text += f"{', '.join(r['edge'])} at the edge of its range: a wider one may be better. "
-        return text + "Found by search, so a slightly better one may exist. "
+        if r.get("wide"):
+            return text + f"Best of {r['runs']} settings tried all over the ranges. "
+        return text + (f"Best of only {r['runs']} settings: a clearly better one may exist. ")
     if a.kind == "limits":
         return _limit_text(r)
     text = ""
@@ -662,8 +709,8 @@ def _at(a: StudyArgs, at: list[float]) -> str:
 def _sweep_text(r: dict[str, Any], name: str) -> str:
     text = ""
     for f in r["facts"][:3]:
-        ends = f"from {_say(f['least'])} at {name} = {_say(f['least_at'])}"
-        ends += f" to {_say(f['most'])} at {_say(f['most_at'])}"
+        lo, hi = _apart(f["least"], f["most"])
+        ends = f"from {lo} at {name} = {_say(f['least_at'])} to {hi} at {_say(f['most_at'])}"
         if f["course"] == "even":
             text += f"{f['output']} does not change with {name}. "
         elif f["course"] == "turns":
@@ -673,6 +720,15 @@ def _sweep_text(r: dict[str, Any], name: str) -> str:
         if f["power"] is not None and f["course"] != "even":
             text += f"It follows {name} to the power {f['power']:.3g} within 2 %. "
     return text
+
+
+def _apart(a: float, b: float) -> tuple[str, str]:
+    """Two numbers with enough figures to tell them apart."""
+    for n in range(4, 13):
+        x, y = f"{a:.{n}g}", f"{b:.{n}g}"
+        if x != y and abs(float(y) - float(x) - (b - a)) <= 0.05 * abs(b - a):
+            break
+    return x, y
 
 
 def _sense_text(r: dict[str, Any]) -> str:
@@ -706,7 +762,9 @@ def _limit_text(r: dict[str, Any]) -> str:
                 far = "" if got["change"] is None else f" ({100 * got['change']:+.0f} %)"
                 parts.append(f"{word} to {_say(got['value'])}{far}, then {got['breaks']} breaks")
         text += f"{row['factor']} (now {_say(row['base'])}): " + (
-            "; ".join(parts) if parts else "free in its whole range") + ". "  # fmt: skip
+            "; ".join(parts)
+            or f"no break found in {row['tried']} settings over its range"
+        ) + ". "  # fmt: skip
     return text + "Each factor alone, the others as they are now. "
 
 
@@ -821,7 +879,8 @@ def _kept(rec: Any) -> dict[str, Any]:
     return {
         "tool": rec.tool_id, "version": rec.tool_version, "execution": rec.id, "ok": ok,
         "error": "" if ok else str((rec.error or {}).get("message") or rec.status)[:500],
-        "settings": settings,
+        "settings": settings, "given": list(body.get("values", {})) if rec.tool_id == "lab.model"
+        else [],
         "equations": str(args.get("model", ""))[:4000], "outputs": outputs,
         "text": str(out.get("text", ""))[:2000],
     }  # fmt: skip
@@ -990,7 +1049,7 @@ async def _read(a: InvestigateArgs, ctx: ToolContext, state: dict[str, Any],
         r = a.reference
         s = lab.store.add_source(r.kind, r.title, r.ref, ctx.actor)
         against = record.cite(state, s)["id"]
-        _by(ctx, state, "research", "method", f"Reference for {r.output}: {_say(r.value)}",
+        _by(ctx, state, "research", "fact", f"Reference for {r.output}: {_say(r.value)}",
                    sources=[against])  # fmt: skip
     why = "no search for published work was asked for"
     if a.literature:
@@ -1095,7 +1154,7 @@ def lab_tools() -> list[Tool]:
                 side_effect="local_write" if writes else "none",
                 status="implemented",
                 timeout_s=seconds,
-                version="0.2.0",
+                version="0.3.0",
                 idempotent=not writes,
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Methods, labels and limits in docs/lab.md.",

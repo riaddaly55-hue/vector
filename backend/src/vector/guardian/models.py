@@ -284,6 +284,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Analyse test data given as text and compute polymer, spinning, joint and "
             "ageing models and experiment plans; no code, files, network, processes or devices",
         ),
+        # Systems of a machine (Directive #4: control, power, heat, safety): pure computation
+        CapabilitySpec(
+            "system.model",
+            Risk.R0,
+            description="Compute control loops, batteries, wiring, heat networks, failure analysis "
+            "and stop logic on validated input; no code, files, network, processes or devices",
+        ),
         # Virtual laboratory (Directive #8)
         CapabilitySpec(
             "lab.compute",

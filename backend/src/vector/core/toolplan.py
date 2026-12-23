@@ -157,6 +157,15 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "testlab.plan",
     "testlab.compare",
     "testlab.effects",
+    # systems of a machine (R0: pure models)
+    "system.control",
+    "system.feedback",
+    "system.power",
+    "system.heat",
+    "system.failures",
+    "system.faults",
+    "system.reliability",
+    "system.stop",
     # virtual laboratory (docs/lab.md): any model as equations, experiments, reference cases
     "lab.model",
     "lab.study",
@@ -216,6 +225,7 @@ ENGINE_OF = {
     "light": "lighting",
     "protect": "protection",
     "testlab": "materials test lab",
+    "system": "machine systems",
     "lab": "virtual laboratory",
     "feasibility": "feasibility",
     "discovery": "discovery",

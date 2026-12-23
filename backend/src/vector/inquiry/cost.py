@@ -9,10 +9,10 @@ from typing import Any
 NEED: dict[str, Callable[[int], tuple[int, int]]] = {
     "sweep": lambda k: (5, 200), "map": lambda k: (25, 900),
     "sensitivity": lambda k: (4 * (k + 1), 2048 * (k + 2)), "scatter": lambda k: (30, 5000),
-    "best": lambda k: (10 * k + 10, 400), "limits": lambda k: (12 * k + 1, 60 * k + 1),
+    "best": lambda k: (10 * k + 10, 20_000), "limits": lambda k: (12 * k + 1, 400 * k + 1),
     "reduced": lambda k: (10 * k + 10, 400),
 }  # fmt: skip
-WISH = {"sweep": 41, "map": 225, "sensitivity": 8192, "scatter": 4000, "best": 120, "limits": 0,
+WISH = {"sweep": 41, "map": 225, "sensitivity": 8192, "scatter": 4000, "best": 0, "limits": 0,
         "reduced": 100}  # fmt: skip
 
 
@@ -22,8 +22,9 @@ def plan(kind: str, k: int, asked: int | None, per_run: float, budget: float,
     limit of the model itself. Raises when not even the least useful number fits."""
     least, top = NEED[kind](k)
     want = asked or WISH[kind] or top
-    if not asked:  # nobody asked for many: a third of the time is enough
-        want = min(want, max(int(budget / 3 / max(per_run, 1e-6)), least))
+    if not asked:  # nobody asked for many: a part of the time is enough
+        share = 2 if kind == "sensitivity" else 8
+        want = min(want, max(int(budget / share / max(per_run, 1e-6)), least))
     want = min(max(want, least), top)
     fits = int(budget / max(per_run, 1e-6))
     if most is not None:

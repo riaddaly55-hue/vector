@@ -128,6 +128,11 @@ def run(state: dict[str, Any], item: dict[str, Any], retests: str = "") -> dict[
     fault = _find(state, "failures", retests) if retests else None
     if fault is not None and not fault["change"]:
         raise RecordError(f"{retests} needs a reason and a change before the retest")
+    if fault is not None:
+        old = _find(state, "runs", fault["run"])
+        if old["ok"] and all(old.get(k) == item.get(k) for k in ("tool", "equations", "outputs")):
+            raise RecordError(f"nothing was changed since {fault['run']}: the same run again "
+                              "repairs nothing")  # fmt: skip
     kept = _put(state, "runs", "R", {**item, "retests": retests})
     if not kept["ok"]:
         _put(state, "failures", "F", {"run": kept["id"], "check": "", "what": kept["error"],
@@ -186,6 +191,9 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
     held = r.get("outputs", {})
     if not r["ok"] or output not in held:
         raise RecordError(f"{run_id} has no output {output[:60]!r}")
+    if _put_in(r, output):
+        raise RecordError(f"{output[:60]} was put into the model, not calculated by it: a check of "
+                          "it says nothing")  # fmt: skip
     what = "measurements" if against.startswith("M") else "sources"
     base = _find(state, what, against)
     if what == "measurements" and not by.startswith("user:"):
@@ -197,13 +205,19 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
     value = float(held[output])
     off = value - reference
     room = tolerance_pct / 100 * abs(reference)
+    fault = next((f for f in state["failures"] if f["retest"] == run_id and f["check"]
+                  and f["status"] == "to be checked"
+                  and _same(_find(state, "checks", f["check"]), output, reference, tolerance_pct)),
+                 None)  # fmt: skip
     kept = _put(state, "checks", "C", {
         "run": run_id, "output": output, "value": value, "reference": reference, "against": against,
         "absolute": off, "relative": off / abs(reference) if reference else None,
         "tolerance_pct": tolerance_pct, "passed": abs(off) <= room, "note": note.strip()[:1000],
         "by": by, "kind": "experiment" if what == "measurements" else base["kind"],
+        # the model was changed because it missed this very value
+        "fitted": any(_near(c["reference"], reference) and c["output"] == output and not c["passed"]
+                      for c in state["checks"]),
     })  # fmt: skip
-    fault = next((f for f in state["failures"] if f["retest"] == run_id and f["check"]), None)
     if not kept["passed"]:
         _put(state, "failures", "F", {
             "run": run_id, "check": kept["id"], "why": "", "change": "", "retest": "",
@@ -214,6 +228,25 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
     elif fault is not None:
         fault["status"] = "retested"
     return kept
+
+
+def _near(a: float, b: float) -> bool:
+    return math.isclose(a, b, rel_tol=1e-9)
+
+
+def _same(failed: dict[str, Any], output: str, reference: float, tolerance_pct: float) -> bool:
+    """Only the same comparison, at least as strict, closes a failed one."""
+    return (failed["output"] == output and _near(failed["reference"], reference)
+            and tolerance_pct <= failed["tolerance_pct"] * (1 + 1e-9))  # fmt: skip
+
+
+def _put_in(run: dict[str, Any], output: str) -> bool:
+    """Is this output only an input handed back?"""
+    if output in run.get("given", []) or output.startswith("values."):
+        return True
+    name = output.rsplit(".", 1)[-1]
+    x = run.get("settings", {}).get(name)
+    return isinstance(x, (int, float)) and _near(float(x), float(run["outputs"][output]))
 
 
 def standing(state: dict[str, Any]) -> str:
@@ -228,6 +261,8 @@ def standing(state: dict[str, Any]) -> str:
         return "checked against published measurements"
     if passed:
         return "checked against a published value"
+    if any(evidence.owner(c) and c.get("fitted") for c in near):
+        return "agrees after a repair that aimed at this value, not checked independently"
     if any(evidence.owner(c) for c in near):
         return "compared only roughly"
     if near:

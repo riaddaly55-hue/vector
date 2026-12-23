@@ -7,7 +7,7 @@ is a list with one number per output, or None when the model refused the setting
 from __future__ import annotations
 
 import math
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -32,13 +32,26 @@ class Factor:
     high: float
     log: bool = False
     base: float | None = None  # today's value: where the other factors stay in a limit search
-    normal: bool = False  # scatter: low to high holds 95 % of a normal spread; else even
+    normal: bool = False  # low to high holds 95 % of a normal spread; else even
+    whole: bool = False  # only whole numbers
 
     def at(self, u: float) -> float:
         """Value at the share ``u`` of the range."""
         if self.log:
-            return float(self.low * (self.high / self.low) ** u)
-        return self.low + (self.high - self.low) * u
+            x = float(self.low * (self.high / self.low) ** u)
+        else:
+            x = self.low + (self.high - self.low) * u
+        return float(round(x)) if self.whole else x
+
+    def shares(self, n: int) -> Arr:
+        """At most ``n`` even shares; for whole numbers one share for each number."""
+        if not self.whole:
+            return np.linspace(0, 1, n)
+        lo, hi = math.ceil(self.low), math.floor(self.high)
+        if hi < lo:
+            raise ValueError(f"there is no whole number between {self.low:g} and {self.high:g}")
+        some = np.unique(np.round(np.linspace(lo, hi, min(n, hi - lo + 1))))
+        return np.array([self.share(float(v)) for v in some])
 
     def share(self, x: float) -> float:
         if self.log:
@@ -97,16 +110,24 @@ def _latin(k: int, n: int, seed: int) -> Arr:
     return np.asarray(qmc.LatinHypercube(k, rng=np.random.default_rng(seed)).random(n), float)
 
 
+def _spread(fs: list[Factor], u: Arr) -> Arr:
+    """Even shares turned into the spread of each factor."""
+    out = u.copy()
+    for i, f in enumerate(fs):
+        if f.normal:  # low to high are ±1.96 standard deviations
+            out[:, i] = 0.5 + ndtri(np.clip(u[:, i], 1e-9, 1 - 1e-9)) / 1.959964 / 2
+    return out
+
+
 # ---- one and two factors
 
 
 def sweep(f: Factor, outs: list[Output], n: int) -> Study:
     """Half of the settings evenly spread, the others where the curves bend most."""
-    first = max(5, n // 2)
-    u = np.linspace(0, 1, first)
+    u = f.shares(n if f.whole else max(5, n // 2))
     y, ok = _split((yield _table([f], u[:, None])))
-    _need(ok, 3)
-    while len(u) < n:
+    _need(ok, min(3, len(u)))
+    while len(u) < n and not f.whole:
         order = np.argsort(u)
         u, y, ok = u[order], y[order], ok[order]
         a, b = u[ok], y[ok]
@@ -140,7 +161,7 @@ def sweep(f: Factor, outs: list[Output], n: int) -> Study:
         out["y"][o.name] = [float(v) if g else None for v, g in zip(y[:, i], ok, strict=True)]
         top, low = int(np.argmax(q)), int(np.argmin(q))
         step = np.diff(q)
-        wide = np.ptp(q) or 1
+        wide = np.ptp(q) or 1.0
         up, down = bool((step >= -1e-6 * wide).all()), bool((step <= 1e-6 * wide).all())
         fact = {
             "output": o.name, "most": float(q[top]), "most_at": float(p[top]),
@@ -158,23 +179,23 @@ def _power(x: Arr, y: Arr) -> float | None:
         return None
     n, a = np.polyfit(np.log(x), np.log(np.abs(y)), 1)
     off = np.abs(np.exp(a + n * np.log(x)) / np.abs(y) - 1).max()
-    return float(n) if off < 0.02 else None
+    return float(n) if off < 0.02 and abs(n) >= 0.05 else None
 
 
 def grid(fs: list[Factor], outs: list[Output], n: int) -> Study:
     side = max(4, int(math.sqrt(n)))
-    s = np.linspace(0, 1, side)
-    a, b = np.meshgrid(s, s)
+    s, r = fs[0].shares(side), fs[1].shares(side)
+    a, b = np.meshgrid(s, r)
     y, ok = _split((yield _table(fs, np.c_[a.ravel(), b.ravel()])))
     _need(ok, 3)
-    z = {o.name: [[float(v) if g else None for v, g in zip(r, q, strict=True)]
-                  for r, q in zip(y[:, i].reshape(side, side), ok.reshape(side, side), strict=True)]
+    z = {o.name: [[float(v) if g else None for v, g in zip(p, q, strict=True)]
+                  for p, q in zip(y[:, i].reshape(a.shape), ok.reshape(a.shape), strict=True)]
          for i, o in enumerate(outs)}  # fmt: skip
     i = int(np.nanargmax(y[:, 0]))
     j = int(np.nanargmin(y[:, 0]))
     where = _table(fs, np.c_[a.ravel(), b.ravel()])
     return {
-        "x": [fs[0].at(float(u)) for u in s], "y": [fs[1].at(float(u)) for u in s], "z": z,
+        "x": [fs[0].at(float(u)) for u in s], "y": [fs[1].at(float(u)) for u in r], "z": z,
         "most": {"value": float(y[i, 0]), "at": where[i]},
         "least": {"value": float(y[j, 0]), "at": where[j]}, "refused": int((~ok).sum()),
     }  # fmt: skip
@@ -196,7 +217,7 @@ def sensitivity(fs: list[Factor], outs: list[Output], n: int, seed: int = 1) -> 
 def _sobol(fs: list[Factor], outs: list[Output], m: int, seed: int) -> Study:
     k = len(fs)
     ab = np.asarray(qmc.Sobol(2 * k, rng=np.random.default_rng(seed)).random(m), float)
-    a, b = ab[:, :k], ab[:, k:]
+    a, b = _spread(fs, ab[:, :k]), _spread(fs, ab[:, k:])
     mixed = [np.where(np.arange(k) == i, b, a) for i in range(k)]
     y, ok = _split((yield _table(fs, np.concatenate([a, b, *mixed]))))
     y = y.reshape(k + 2, m, -1)
@@ -266,10 +287,7 @@ def _morris(fs: list[Factor], outs: list[Output], paths: int, seed: int) -> Stud
 
 def scatter(fs: list[Factor], outs: list[Output], n: int, seed: int = 1) -> Study:
     """What the scatter of the inputs does to the results, and how often a limit is broken."""
-    u = _latin(len(fs), n, seed)
-    for i, f in enumerate(fs):
-        if f.normal:  # low to high are ±1.96 standard deviations
-            u[:, i] = 0.5 + ndtri(u[:, i]) / 1.959964 / 2
+    u = _spread(fs, _latin(len(fs), n, seed))
     y, ok = _split((yield _table(fs, u)))
     _need(ok, max(10, n // 2))
     good = y[ok]
@@ -290,6 +308,10 @@ def scatter(fs: list[Factor], outs: list[Output], n: int, seed: int = 1) -> Stud
                 f.name: float(np.corrcoef(np.argsort(np.argsort(u[ok, j])), ranks)[0, 1])
                 for j, f in enumerate(fs)
             }
+            top = max(row["link"], key=lambda name: abs(row["link"][name]))
+            j, some = [f.name for f in fs].index(top), slice(0, 500)
+            row["cloud"] = {"factor": top, "x": [fs[j].at(float(v)) for v in u[ok, j][some]],
+                            "y": q[some].tolist()}  # fmt: skip
         if o.limited:
             bad, m = int((o.excess(q) > 0).sum()), len(q)
             row["breaks"] = bad / m
@@ -306,7 +328,8 @@ def wilson(bad: int, n: int, z: float = 1.959964) -> tuple[float, float]:
 
 
 def limits(fs: list[Factor], outs: list[Output], n: int) -> Study:
-    """From today's setting: how far may each factor move before a limit is broken?"""
+    """From today's setting: how far may each factor move before a limit is broken? The way to
+    each end is walked in small steps, with more of them where a result comes near its limit."""
     held = [i for i, o in enumerate(outs) if o.limited]
     if not held:
         raise ValueError("give an output a limit: least or most")
@@ -323,42 +346,105 @@ def limits(fs: list[Factor], outs: list[Output], n: int) -> Study:
                 return outs[i].name
         return None
 
+    def room(y: Arr) -> Arr:
+        """How near each setting comes to a limit: 0 at the limit, in parts of what was seen."""
+        near = np.full(len(y), np.inf)
+        for i in held:
+            q = y[:, i]
+            size = max(float(np.nanmax(np.abs(q - y0[0, i]))) if len(q) else 0.0, 1e-300)
+            for end in (outs[i].least, outs[i].most):
+                if end is not None:
+                    near = np.minimum(near, np.abs(end - q) / size)
+        return near
+
     first = broken(y0[0], True)
-    per = max(3, min(9, n // (4 * len(fs))))
-    turns = max(4, min(18, (n - 1) // (2 * len(fs)) - per))
-    rows: list[dict[str, Any]] = []
-    for i, f in enumerate(fs):
-        row: dict[str, Any] = {"factor": f.name, "base": base[i]}
-        for side, end in (("down", f.low), ("up", f.high)):
-            row[side] = None
-            if first or math.isclose(end, base[i]):
-                continue
-            s0, s1 = f.share(base[i]), f.share(end)
-            shares = np.linspace(s0, s1, per + 1)[1:]
+    ways = [(i, side, end) for i, f in enumerate(fs)
+            for side, end in (("down", f.low), ("up", f.high))
+            if not first and (end < base[i] if side == "down" else end > base[i])]  # fmt: skip
+    each = (n - 1) // max(1, len(ways))
+    turns = max(4, min(30, each // 3))
+    per = max(3, (each - turns) * 2 // 3)
+    rows: list[dict[str, Any]] = [
+        {
+            "factor": f.name,
+            "base": base[i],
+            "down": None,
+            "up": None,
+            "tried": 0,
+            "way": [[base[i], float(y0[0, held[0]])]],
+        }
+        for i, f in enumerate(fs)
+    ]
+    for i, side, end in ways:
+        f = fs[i]
+        even = not f.log or base[i] <= 0  # a range on a scale of powers starts above zero
 
-            def put(u: float, i: int = i, f: Factor = f) -> list[float]:
-                return [*base[:i], f.at(u), *base[i + 1 :]]
+        def value(
+            u: float, i: int = i, f: Factor = f, end: float = end, even: bool = even
+        ) -> float:
+            x = base[i] + (end - base[i]) * u if even else base[i] * (end / base[i]) ** u
+            return float(round(x)) if f.whole else x
 
-            y, ok = _split((yield [put(float(u)) for u in shares]))
+        def put(u: float, i: int = i, value: Any = value) -> list[float]:
+            return [*base[:i], value(u), *base[i + 1 :]]
+
+        u = np.linspace(0, 1, per + 1)[1:]
+        if f.whole and abs(end - base[i]) < per:
+            m = max(1, int(abs(end - base[i])))
+            u = np.arange(1, m + 1) / abs(end - base[i])
+        y, ok = _split((yield [put(float(v)) for v in u]))
+        if y.shape[1] != len(outs):
+            y = np.full((len(u), len(outs)), np.nan)
+        for _ in range(4):  # a narrow peak shows as a bend or as a small distance to the limit
             state = [broken(r, bool(g)) for r, g in zip(y, ok, strict=True)]
-            hit = next((j for j, s in enumerate(state) if s), None)
-            if hit is None:
-                continue
-            good, bad, why = float(shares[hit - 1]) if hit else s0, float(shares[hit]), state[hit]
-            for _ in range(turns):
-                mid = (good + bad) / 2
-                y, ok = _split((yield [put(mid)]))
-                now = broken(y[0], bool(ok[0]))
-                if now:
-                    bad, why = mid, now
-                else:
-                    good = mid
-                if abs(bad - good) < 1e-4:
-                    break
-            far = (f.at(good) - base[i]) / abs(base[i]) if base[i] else None
-            row[side] = {"value": f.at(good), "breaks": why, "change": far}
-        rows.append(row)
+            stop = next((j for j, s in enumerate(state) if s), len(u))
+            more = max(2, (each - turns - per) // 4)
+            if f.whole or stop < 2:
+                break
+            a, b = np.r_[0, u[:stop]], np.r_[y0, y[:stop]]
+            gap, near = np.diff(a), room(b)
+            bend = np.zeros(len(gap))
+            for h in held:
+                q = b[:, h] / (float(np.ptp(b[:, h])) or 1.0)
+                w = (a[1:-1] - a[:-2]) / (a[2:] - a[:-2])
+                off = np.abs(q[1:-1] - (q[:-2] + w * (q[2:] - q[:-2])))
+                bend[:-1] = np.maximum(bend[:-1], off)
+                bend[1:] = np.maximum(bend[1:], off)
+            score = (bend + 0.02 * gap / gap.max()) / (0.02 + np.minimum(near[:-1], near[1:]))
+            score[gap < 1e-6] = 0
+            best = np.argsort(score)[::-1][:more]
+            new = (a[best] + a[best + 1]) / 2
+            y1, ok1 = _split((yield [put(float(v)) for v in new]))
+            if y1.shape[1] != len(outs):
+                y1 = np.full((len(new), len(outs)), np.nan)
+            order = np.argsort(np.r_[u, new])
+            u, y, ok = np.r_[u, new][order], np.r_[y, y1][order], np.r_[ok, ok1][order]
+        rows[i]["tried"] += len(u)
+        for v, r, g in zip(u, y, ok, strict=True):
+            if g:
+                rows[i]["way"].append([value(float(v)), float(r[held[0]])])
+        state = [broken(r, bool(g)) for r, g in zip(y, ok, strict=True)]
+        hit = next((j for j, s in enumerate(state) if s), None)
+        if hit is None:
+            continue
+        good, bad, why = float(u[hit - 1]) if hit else 0.0, float(u[hit]), state[hit]
+        for _ in range(turns):
+            mid = (good + bad) / 2
+            if abs(bad - good) < 1e-7 or (f.whole and value(mid) in (value(good), value(bad))):
+                break
+            y, ok = _split((yield [put(mid)]))
+            now = broken(y[0], bool(ok[0]))
+            if now:
+                bad, why = mid, now
+            else:
+                good = mid
+        far = (value(good) - base[i]) / abs(base[i]) if base[i] else None
+        rows[i][side] = {"value": value(good), "breaks": why, "change": far}
+    for row in rows:  # for the picture: at most 160 points
+        way = sorted(row["way"])
+        row["way"] = way[:: max(1, len(way) // 160)]
     return {
+        "output": outs[held[0]].name,
         "base": {"factors": dict(zip([f.name for f in fs], base, strict=True)),
                  "outputs": {o.name: float(v) for o, v in zip(outs, y0[0], strict=True)}},
         "broken_now": first, "rows": rows,
@@ -375,7 +461,8 @@ def best(fs: list[Factor], outs: list[Output], n: int, goal: str = "least",
     and Shoemaker 2007). Every setting reported was really run."""
     k = len(fs)
     rng = np.random.default_rng(seed)
-    first = min(max(8, 3 * k + 2), max(6, n // 2))
+    many = n >= 40 * k + 400  # cheap runs: look everywhere instead of guessing from few
+    first = min(12 * k + 20, n) if many else min(max(8, 3 * k + 2), max(6, n // 2))
     u = _latin(k, first, seed)
     y, ok = _split((yield _table(fs, u)))
 
@@ -433,7 +520,10 @@ def best(fs: list[Factor], outs: list[Output], n: int, goal: str = "least",
         history.append(float(y[ok][int(np.argmin(r)), 0]) if good else None)
 
     note()
-    while len(u) < n and int(ok.sum()) >= k + 2:
+    if many:
+        u, y, ok = yield from _evolve(fs, (u, y, ok), over, score, n, rng)
+        note()
+    while not many and len(u) < n and int(ok.sum()) >= k + 2:
         a, q = u[ok], y[ok]
         top = a[int(np.argmin(rank(q)))]
         far = rng.random((400 * min(k, 4), k))
@@ -473,6 +563,21 @@ def best(fs: list[Factor], outs: list[Output], n: int, goal: str = "least",
         note()
     if not ok.any():
         raise ValueError("the model refused every setting: check the ranges")
+    total, steps = len(u), list(range(1, len(history) + 1))
+    if many:  # the best so far over the runs, at most 80 points
+        good, r = np.flatnonzero(ok), rank(y[ok])
+        ahead = good[r <= np.minimum.accumulate(r)]
+        steps = [int(v) for v in np.unique(np.geomspace(1, total, 80).astype(int))]
+        held = [ahead[ahead < m] for m in steps]
+        history = [float(y[q[-1], 0]) if len(q) else None for q in held]
+    if total > 1500:  # keep the best and an even part of the others
+        r = np.full(total, np.inf)
+        r[ok] = rank(y[ok])
+        some = np.unique(np.r_[np.argsort(r)[:300], np.linspace(0, total - 1, 700).astype(int)])
+        refused = int((~ok).sum())
+        u, y, ok = u[some], y[some], ok[some]
+    else:
+        refused = int((~ok).sum())
     r = rank(y[ok])
     i = int(np.argmin(r))
     kept = bool(over(y[ok])[i] <= 0)
@@ -482,12 +587,87 @@ def best(fs: list[Factor], outs: list[Output], n: int, goal: str = "least",
         "found": kept, "setting": dict(zip([f.name for f in fs], x, strict=True)),
         "outputs": {o.name: float(v) for o, v in zip(outs, y[ok][i], strict=True)},
         "edge": [f.name for f, s in zip(fs, u[ok][i], strict=True) if s < 0.005 or s > 0.995],
-        "history": history, "runs": len(u), "refused": int((~ok).sum()),
+        "history": history, "steps": steps, "runs": total, "refused": refused, "wide": many,
         "next": [{"setting": _table(fs, u[ok][j : j + 1])[0], "outputs": y[ok][j].tolist()}
                  for j in order],
         "tried": {"settings": _table(fs, u[ok]), "outputs": y[ok].tolist(),
                   "kept": (over(y[ok]) <= 0).tolist()},
     }  # fmt: skip
+
+
+def _evolve(fs: list[Factor], start: tuple[Arr, Arr, NDArray[np.bool_]],
+            over: Callable[[Arr], Arr], score: Callable[[Arr], Arr], n: int,
+            rng: np.random.Generator,
+            ) -> Generator[Batch, Results, tuple[Arr, Arr, Any]]:  # fmt: skip
+    """Differential evolution (Storn and Price 1997) with limits after Deb: a setting that keeps
+    them beats one that does not. Started again from new places until the runs are used up; the
+    last part searches around the best setting in ever smaller steps."""
+    k = len(fs)
+    all_u, all_y, all_ok = ([x] for x in start)
+    used, width = len(start[0]), start[1].shape[1]
+
+    def ask(u: Arr) -> Generator[Batch, Results, tuple[Arr, Arr]]:
+        nonlocal used
+        y, ok = _split((yield _table(fs, u)))
+        if y.shape[1] != width:
+            y = np.full((len(u), width), np.nan)
+        all_u.append(u)
+        all_y.append(y)
+        all_ok.append(ok)
+        used += len(u)
+        s, x = np.full(len(u), np.inf), np.full(len(u), np.inf)
+        s[ok], x[ok] = score(y[ok]), over(y[ok])
+        return s, x
+
+    def better(s1: Arr, x1: Arr, s2: Arr, x2: Arr) -> Any:
+        return np.where((x1 <= 0) & (x2 <= 0), s1 <= s2, x1 <= x2) & np.isfinite(x1)
+
+    y0, ok0 = start[1], start[2]
+    s, x, u = np.full(len(y0), np.inf), np.full(len(y0), np.inf), start[0]
+    s[ok0], x[ok0] = score(y0[ok0]), over(y0[ok0])
+    size = len(u)
+    top: tuple[Arr, float, float] | None = None
+    for turn in range(6):
+        if turn:
+            u = rng.random((size, k))
+            if used + 4 * size > 0.8 * n:
+                break
+            s, x = yield from ask(u)
+        while used + size <= 0.8 * n:
+            i = np.argsort(rng.random((size, size)), axis=1)[:, :3]
+            lead = np.lexsort((s, x))[: max(2, size // 8)]
+            way = np.where(rng.random(size)[:, None] < 0.5, u[i[:, 0]],
+                           u + 0.6 * (u[rng.choice(lead, size)] - u))  # fmt: skip
+            v = way + rng.uniform(0.4, 0.9, (size, 1)) * (u[i[:, 1]] - u[i[:, 2]])
+            v = np.where(v < 0, u * rng.random((size, k)), v)
+            v = np.where(v > 1, 1 - (1 - u) * rng.random((size, k)), v)
+            cross = rng.random((size, k)) < 0.8
+            cross[np.arange(size), rng.integers(0, k, size)] = True
+            v = np.where(cross, v, u)
+            s1, x1 = yield from ask(v)
+            won = better(s1, x1, s, x)
+            u, s, x = np.where(won[:, None], v, u), np.where(won, s1, s), np.where(won, x1, x)
+            if np.ptp(u, axis=0).max() < 1e-5:
+                break
+        b = int(np.lexsort((s, x))[0])
+        if top is None or better(
+            s[b : b + 1], x[b : b + 1], np.array([top[1]]), np.array([top[2]])
+        ):
+            top = u[b].copy(), float(s[b]), float(x[b])
+    assert top is not None
+    at, s0, x0 = top
+    radius = 0.05
+    while used + 8 * k <= n and radius > 1e-9:
+        v = np.clip(at + rng.normal(0, radius, (8 * k, k)), 0, 1)
+        s1, x1 = yield from ask(v)
+        b = int(np.lexsort((s1, np.maximum(x1, 0)))[0])
+        if better(s1[b : b + 1], x1[b : b + 1], np.array([s0]), np.array([x0]))[0] and (
+            s1[b] < s0 or x1[b] < x0
+        ):
+            at, s0, x0 = v[b], float(s1[b]), float(x1[b])
+        else:
+            radius *= 0.6
+    return np.concatenate(all_u), np.concatenate(all_y), np.concatenate(all_ok)
 
 
 # ---- a small model instead of the large one
@@ -576,7 +756,8 @@ def reduced(fs: list[Factor], outs: list[Output], n: int, seed: int = 1) -> Stud
             del m["miss"]
         models.append({"output": out.name, "chosen": chosen, "others": [
             {"kind": m["kind"], "share": m["share"]} for m in tries], "real": v.tolist(),
-            "fitted": pred.tolist(), "range": [float(v.min()), float(v.max())]})  # fmt: skip
+            "fitted": pred.tolist(), "settings": _table(fs, u[ok]),
+            "range": [float(v.min()), float(v.max())]})  # fmt: skip
     return {"models": models, "n": int(ok.sum()), "refused": int((~ok).sum()),
             "ranges": {f.name: [f.low, f.high] for f in fs}}  # fmt: skip
 

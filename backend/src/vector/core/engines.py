@@ -1906,13 +1906,14 @@ _ASK_FIELDS = re.compile(
     r"(?:ما|أي)\s+(?:هي\s+)?(?:المجالات|التخصصات|العلوم|مجالات|تخصصات).{0,30}(?:تغط|تحسب|تدعم|الحساب|حسابها)",
     re.I,
 )
-_RATE = re.compile(r"\bd([A-Za-z_]\w*)\s*/\s*dt\s*=")
+_RATE = re.compile(r"\bd([A-Za-z_]\w*)\s*/\s*dt\s*=|(?<![\w'])([A-Za-z_]\w*)'\s*=(?!=)")
 _UNTIL = re.compile(
     r"^(?:until|up\s+to|to|for|over|from\s+t?\s*=?\s*0\s+to|حتى|لمدة|إلى)\s+(?:t\s*=\s*)?"
-    + _NUM + r"\s*(?:s|seconds?|time\s+units|ثانية|ثوان)?$", re.I)  # fmt: skip
+    r"(\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*(s|seconds?|sec|time\s+units|ms|milliseconds?|min|minutes?|"
+    r"h|hours?|days?|ثانية|ثوان|دقيقة|دقائق|ساعة|ساعات|يوم|أيام)?$", re.I)  # fmt: skip
 _LEAD = re.compile(
     r"^\s*(?:please\s+)?(?:simulate|solve|model|integrate|run|plot|حاكِ?|حل[ّ]?|ارسم|احسب)\b[^=:\n]*?:?"
-    r"(?=\s*(?:\n|d?[A-Za-z_]\w*(?:\s*/\s*dt|\(0\))?\s*=))", re.I)  # fmt: skip
+    r"(?=\s*(?:\n|d?[A-Za-z_]\w*(?:\s*/\s*dt|\(0\)|')?\s*=))", re.I)  # fmt: skip
 
 
 def _pieces(text: str) -> list[str]:
@@ -1939,27 +1940,30 @@ def _lab(text: str) -> EngineIntent | None:
                 return EngineIntent(f"lab.{tool}", {}, "virtual laboratory", {"en": en, "ar": ar})
     if len(text) > 4000 or not _RATE.search(text):
         return None
-    lines, end = [], None
-    for piece in _pieces(_LEAD.sub("", text.translate(_AR_NUM), count=1)):
+    lines, end, unit = [], None, ""
+    text = _LEAD.sub("", text.translate(_AR_NUM), count=1)
+    # "T(0) = 90 for 5 minutes": the time starts a piece of its own
+    text = re.sub(
+        r"\s+(?=(?:for|until|over|up\s+to|حتى|لمدة)\s+(?:t\s*=\s*)?\d)", ";", text, flags=re.I
+    )
+    for piece in _pieces(text):
         stop = _UNTIL.match(re.sub(r"^and\s+|^و\s*", "", piece, flags=re.I))
         if stop and end is None:
-            end = float(stop[1])
-        elif re.fullmatch(r"[A-Za-z_]\w*(?:\s*/\s*dt|\s*\(\s*0\s*\))?\s*=[^=]+", piece):
+            end, unit = float(stop[1]), (stop[2] or "").lower()
+        elif re.fullmatch(r"[A-Za-z_]\w*(?:\s*/\s*dt|\s*\(\s*0\s*\)|')?\s*=[^=]+", piece):
             lines.append(piece)
         else:
             return None
     started = {m[1] for x in lines if (m := re.match(r"([A-Za-z_]\w*)\s*\(", x))}
-    if {m[1] for x in lines if (m := _RATE.match(x))} - started or end == 0:
+    if {m[1] or m[2] for x in lines if (m := _RATE.match(x))} - started or end == 0:
         return None  # a start value is missing: nothing is guessed
     args: dict[str, Any] = {"model": "\n".join(lines)}
     if end is not None:
         args["end"] = end
-    return EngineIntent(
-        "lab.model",
-        args,
-        "virtual laboratory",
-        {"en": "Model (equations)", "ar": "نموذج المعادلات"},
-    )
+    en, ar = "Model (equations)", "نموذج المعادلات"
+    if unit and not re.match(r"s|time|ث", unit):  # the rates are read in the unit of the time
+        en, ar = f"Model (equations, t in {unit})", f"نموذج المعادلات، الزمن بوحدة {unit}"
+    return EngineIntent("lab.model", args, "virtual laboratory", {"en": en, "ar": ar})
 
 
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [

@@ -5,15 +5,15 @@ place for experiments on a model of one's own and no record from question to rep
 
 | File | Shows |
 |---|---|
-| `lab.mp4` | 27 s: reaction, rotor, beam, then an investigation that fails, is explained, repaired and run again, and the reference cases. |
+| `lab.mp4` | 30 s: reaction, rotor, beam, then an investigation that fails, is explained, repaired and run again, and the reference cases. |
 | `beam.jpg`, `ar_beam.jpg` | Two dimensions of a beam changed together; faded where the bend breaks its limit. The same in Arabic. |
 | `spring.jpg` | One value changed, with the course in time for three of its settings. |
 | `epidemic.jpg` | Which value matters, with 95 % ranges. |
-| `reaction.jpg` | Best temperature of a reaction A → B → C. |
-| `heater.jpg` | Effect of scatter: how often a chip gets hotter than 85 °C. |
-| `gears.jpg` | Room before failure of a gear pair, on VECTOR's own gear calculation. |
+| `reaction.jpg` | Best temperature of a reaction A → B → C, and the best value over the runs. |
+| `heater.jpg` | Effect of scatter: how often a chip gets hotter than 85 °C, and against the value that rules it. |
+| `gears.jpg` | Room before failure of a gear pair, on VECTOR's own gear calculation, with the way of the safety factor. The step in it is a threshold of the gear standard (load per width). |
 | `rotor.jpg` | A small formula found for VECTOR's rotor calculation: power ∝ m^1.5 / D. |
-| `whole.jpg` | An investigation from idea to report, checked against a published value. |
+| `whole.jpg` | An investigation from idea to report, checked against the beam formula of any strength of materials text, F·L³/3EI = 4.0635 mm, worked out by hand. That tests the calculation, not the physics. |
 | `repair_1.jpg`, `repair.jpg`, `ar_investigations.jpg` | FAILED → ANALYZED → REPAIR → RETEST. The "published" 9 mm in this run is made up to force a failure. |
 | `benchmarks.jpg`, `sources.jpg`, `fields.jpg` | Reference cases, source library, fields covered. |
 | `background.jpg` | An experiment in the background and the state of the computer. |
@@ -56,3 +56,12 @@ Relative error is the error divided by the reference. The cases run again from t
 
 ## Reviews
 
+- Security audit (e3a575b): pass with fixes, no code execution, no tool with side effects reachable. Fixed with tests: the
+  safety boundary did not cover the lab routes; a tainted investigation could search without asking again (this also
+  applied to other tools that call tools); a reference invented by a model counted as validation; cancelling left the
+  inner study running; an agent could write statements on the owner's measurements; images and links in the report;
+  two background studies failed instead of waiting; stored size. One probe of the audit sent a harmless test query to OpenAlex.
+- Independent review (1f6b932): **2/5, rejected**. The solver passed over short pulses, took largest values only from the points of the
+  picture, lost very small quantities and filled in constants silently; a wrong "today's value"; "free in its whole range" after nine
+  settings; a failure could be closed by a meaningless check. All fixed with tests that use closed forms (`tests/test_inquiry.py`,
+  `tests/test_lab.py`). Second review: open.

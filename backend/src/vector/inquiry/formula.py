@@ -13,15 +13,25 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
-from scipy.integrate import solve_ivp
 
-from vector.kernel import budget
+from vector.inquiry import course
 
 CONSTANTS = {
-    "pi": math.pi, "e": math.e, "g0": 9.80665, "c0": 299_792_458.0, "kB": 1.380649e-23,
-    "NA": 6.02214076e23, "R": 8.31446261815324, "h_planck": 6.62607015e-34,
+    "pi": math.pi, "g0": 9.80665, "c0": 299_792_458.0, "kB": 1.380649e-23,
+    "NA": 6.02214076e23, "h_planck": 6.62607015e-34,
     "sigma_sb": 5.670374419e-8, "G_newton": 6.6743e-11, "q_e": 1.602176634e-19,
     "eps0": 8.8541878128e-12, "mu0": 1.25663706212e-6,
+}  # fmt: skip
+#: names of constants that also stand for something in every other model: never filled in silently
+UNSURE = {
+    "R": "the gas constant, write 'R = 8.314462618'", "e": "Euler's number, write exp(1)",
+}  # fmt: skip
+MEANING = {
+    "pi": "circle constant", "g0": "standard gravity, m/s²", "c0": "speed of light, m/s",
+    "kB": "Boltzmann constant, J/K", "NA": "Avogadro constant, 1/mol",
+    "h_planck": "Planck constant, J·s", "sigma_sb": "Stefan-Boltzmann constant, W/m²K⁴",
+    "G_newton": "constant of gravitation, m³/kg·s²", "q_e": "elementary charge, C",
+    "eps0": "electric constant, F/m", "mu0": "magnetic constant, N/A²",
 }  # fmt: skip
 FUNCTIONS: dict[str, tuple[int, Callable[..., float]]] = {
     "sqrt": (1, math.sqrt), "exp": (1, math.exp), "log": (1, math.log), "ln": (1, math.log),
@@ -85,9 +95,17 @@ def _check(node: ast.AST, line: int, depth: int = 0) -> None:
 Fn = Callable[[dict[str, float]], float]
 
 
-def _built(node: ast.AST) -> Fn:
+def _built(node: ast.AST, held: dict[int, int] | None = None,
+           modes: list[dict[int, float]] | None = None) -> Fn:  # fmt: skip
     """The checked expression as nested functions: nothing is ever run as Python code, and the
-    tree is read once, not at every time step."""
+    tree is read once, not at every time step. Jumps named in ``held`` (node: number) stay in the
+    place that ``modes[0]`` gives them, so that the solver meets smooth equations."""
+    if held and modes and id(node) in held:
+        return _still(node, held, modes)
+
+    def _built(node: ast.AST) -> Fn:
+        return _made(node, held, modes)
+
     match node:
         case ast.Constant(value=x):
             c = float(x)  # type: ignore[arg-type]
@@ -115,9 +133,31 @@ def _built(node: ast.AST) -> Fn:
     raise FormulaError("unreadable expression")  # pragma: no cover - _check refused it
 
 
-def _names(node: ast.AST) -> set[str]:
-    calls = {id(n.func) for n in ast.walk(node) if isinstance(n, ast.Call)}
-    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and id(n) not in calls}
+_made = _built
+
+
+def _still(node: ast.AST, held: dict[int, int], modes: list[dict[int, float]]) -> Fn:
+    """A jump that keeps its place while ``modes`` holds it, and is free otherwise."""
+    i = held[id(node)]
+    plain = _made(node, {k: v for k, v in held.items() if v != i}, modes)
+    match node:
+        case ast.BinOp(left=a, right=b):
+            p, q = _made(a, held, modes), _made(b, held, modes)
+
+            def rest(v: dict[str, float]) -> float:
+                n = modes[0].get(i)
+                return plain(v) if n is None else p(v) - n * q(v)
+
+            return rest
+        case ast.Compare(ops=[op]):
+            up = isinstance(op, (ast.Gt, ast.GtE))
+            return lambda v: plain(v) if i not in modes[0] else float(bool(modes[0][i]) == up)
+        case ast.Call(func=ast.Name(id="sign")):
+            return lambda v: plain(v) if i not in modes[0] else 2 * modes[0][i] - 1
+    return lambda v: plain(v) if i not in modes[0] else modes[0][i]
+
+
+_names = course.names
 
 
 class Model:
@@ -175,13 +215,40 @@ class Model:
         )
         for tree in (*self.values.values(), *self.rates.values(), *self.starts.values()):
             lack = _names(tree) - known
+            for k in sorted(lack & set(UNSURE)):
+                raise FormulaError(f"{k} has no value: add '{k} = …'. If you mean {UNSURE[k]}")
             if lack:
                 raise FormulaError(f"{min(lack)} has no value: add '{min(lack)} = …'")
         self.order = self._sort()
         self._value = {k: _built(x) for k, x in self.values.items()}
-        self._rate = {k: _built(x) for k, x in self.rates.items()}
+        #: constants taken because no line gives them a value
+        self.constants = {
+            k: CONSTANTS[k] for k in sorted(set(CONSTANTS) - set(self.values) - set(self.rates))
+            if any(k in _names(t) for t in (*self.values.values(), *self.rates.values(),
+                                            *self.starts.values()))}  # fmt: skip
         # what does not change in time is calculated once for a course
         self._moving = [k for k in self.order if self._late(k)]
+        self._time()
+
+    def _time(self) -> None:
+        """What a course needs: the jumps of the equations, and the equations with them held."""
+        if not self.rates:
+            return
+        bound, moving = set(self.rates), {"t", *self.rates, *self._moving}
+        for k in self._moving:
+            if _names(self.values[k]) & bound:
+                bound.add(k)
+        trees = [*(self.values[k] for k in self._moving), *self.rates.values()]
+        self._jumps = [j for t in trees for j in course.jumps(t, moving, bound)]
+        held = {id(j.node): i for i, j in enumerate(self._jumps) if not j.fixed}
+        self._modes: list[dict[int, float]] = [{}]
+        self._tight = {k: _built(self.values[k], held, self._modes) for k in self._moving}
+        self._rate = {k: _built(x, held, self._modes) for k, x in self.rates.items()}
+        self._wide = [(k, course.many(self.values[k])) for k in self._moving]
+        self._clock = [(k, f) for k, f in self._wide if k not in bound]
+        self._forced = [
+            course.many(p) for t in trees for p in course.smooth_parts(t, moving, bound)
+        ]
 
     def _sort(self) -> list[str]:
         """Values so that each comes after what it needs."""
@@ -200,69 +267,98 @@ class Model:
         """Names that are plain numbers: what an experiment can change."""
         out = {}
         for k, tree in self.values.items():
-            if not _names(tree) - set(CONSTANTS):
+            if not _names(tree) - set(self.constants):
                 out[k] = _built(tree)(dict(CONSTANTS))
         return out
 
-    def _all(self, state: dict[str, float], changed: dict[str, float],
-             held: dict[str, float] | None = None) -> dict[str, float]:  # fmt: skip
-        v = {**(held or CONSTANTS), **state}
-        for k in self._moving if held else self.order:
-            try:
-                v[k] = changed[k] if k in changed else self._value[k](v)
-            except (ValueError, ZeroDivisionError, OverflowError) as exc:
-                raise FormulaError(f"{k} cannot be calculated: {exc}") from exc
-            if not math.isfinite(v[k]):
-                raise FormulaError(f"{k} is not finite")
-        return v
-
     def run(
-        self, changed: dict[str, float], end: float = 10.0, points: int = 300
-    ) -> dict[str, Any]:
-        """All values; with rates also the course in time up to ``end``."""
+        self, changed: dict[str, float], end: float = 10.0, points: int = 300, rtol: float = 1e-9,
+        peaks: set[str] | None = None,
+    ) -> dict[str, Any]:  # fmt: skip
+        """All values; with rates also the course in time up to ``end``. ``most`` and ``least``
+        belong to the course itself, not to the points returned. With ``peaks`` only these names
+        get them and the line is left out, which saves time in a study."""
         lost = set(changed) - set(self.values)
         if lost:
             raise FormulaError(f"{min(lost)[:32]} is not a value of this model")
+        v0 = {k: x for k, x in CONSTANTS.items() if k not in self.rates}
+        for k in self.order:
+            if k not in self._moving:
+                v0[k] = self._start(k, changed, v0)
         if not self.rates:
-            v = self._all({}, changed)
-            return {"values": {k: v[k] for k in self.values}}
-        names = list(self.rates)
-        # start values may use the constants of the model, not the states
-        early = [k for k in self.order if k not in self._moving]
-        v0 = {**CONSTANTS}
-        for k in early:
-            v0[k] = self._start(k, changed, v0)
-        try:
-            start = [_built(self.starts[k])(v0) for k in names]
-        except KeyError as exc:
-            raise FormulaError(f"a start value uses {exc.args[0]}, which changes in time") from exc
+            return {"values": {k: v0[k] for k in self.values}}
+        states = list(self.rates)
+        start = self._starts(v0)
+        fixed = {k: changed[k] for k in self._moving if k in changed}
+        wide = [(k, _constant(fixed[k]) if k in fixed else f) for k, f in self._wide]
 
-        def rate(t: float, y: np.ndarray) -> list[float]:
-            budget.check()
-            v = self._all({"t": t, **dict(zip(names, map(float, y), strict=True))}, changed, v0)
-            return [self._rate[k](v) for k in names]
+        def rate(t: float, y: Any, modes: dict[int, float]) -> list[float]:
+            self._modes[0] = modes
+            v = {**v0, "t": t, **dict(zip(states, map(float, y), strict=True))}
+            for k in self._moving:
+                try:
+                    v[k] = fixed[k] if k in fixed else self._tight[k](v)
+                except (ValueError, ZeroDivisionError, OverflowError) as exc:
+                    raise FormulaError(f"{k} cannot be calculated: {exc}") from exc
+            return [self._rate[k](v) for k in states]
 
+        s = course.System(
+            states, start, rate, wide, v0, [(k, f) for k, f in wide if k in dict(self._clock)],
+            self._jumps, self._forced, bool(self._clock),
+        )  # fmt: skip
+        shown = [*states, *self._moving]
         try:
-            sol = solve_ivp(rate, (0, end), start, "LSODA", np.linspace(0, end, points),
-                            rtol=1e-8, atol=1e-10)  # fmt: skip
-        except (ZeroDivisionError, OverflowError) as exc:
+            with np.errstate(all="ignore"):
+                p, seen, last = course.solve(s, end, rtol)
+                most, least, when = course.extremes(
+                    s, p, seen, shown if peaks is None else [k for k in shown if k in peaks]
+                )
+                if peaks is not None:
+                    points = 2
+                t = np.linspace(0, end, points)
+                t = np.unique(np.r_[t, when]) if len(when) <= 60 else t
+                line = course.table(s, p, t)
+        except course.CourseError as exc:
+            raise FormulaError(str(exc)) from exc
+        except (ZeroDivisionError, OverflowError, ValueError) as exc:
+            if isinstance(exc, FormulaError):
+                raise
             raise FormulaError(f"the course cannot be calculated: {exc}") from exc
-        if sol.status != 0 or not np.isfinite(sol.y).all():
-            raise FormulaError("the course runs away or cannot be followed to the end")
-        line: dict[str, list[float]] = {"t": sol.t.tolist()}
-        late = self._moving
-        for i, k in enumerate(names):
-            line[k] = sol.y[i].tolist()
-        rows = [self._all({"t": t, **{k: line[k][i] for k in names}}, changed, v0)
-                for i, t in enumerate(line["t"])]  # fmt: skip
-        for k in late:
-            line[k] = [r[k] for r in rows]
-        shown = [*names, *late]
+        for k in shown:
+            if not np.isfinite(line[k]).all() or not math.isfinite(
+                most.get(k, 0.0) - least.get(k, 0.0)
+            ):
+                raise FormulaError(f"{k} cannot be calculated over the whole time")
+        final = {k: float(line[k][-1]) for k in shown}
+        final.update(zip(states, map(float, last), strict=True))
         return {
-            "values": {k: rows[0][k] for k in self.values if k not in late},
-            "final": {k: line[k][-1] for k in shown}, "most": {k: max(line[k]) for k in shown},
-            "least": {k: min(line[k]) for k in shown}, "line": line,
+            "values": {k: v0[k] for k in self.values if k not in self._moving},
+            "final": final, "most": most, "least": least,
+            "line": {"t": t.tolist(), **{k: np.asarray(line[k]).tolist() for k in shown}},
+            "jumps": max(0, len(seen) - 2),
         }  # fmt: skip
+
+    def _starts(self, v0: dict[str, float]) -> list[float]:
+        """Start values; one may use the start of another."""
+        v, left = dict(v0), dict(self.starts)
+        while left:
+            ready = [k for k, tree in left.items() if not _names(tree) & set(left)]
+            if not ready:
+                raise FormulaError(f"the start values depend on each other: {', '.join(left)}")
+            got = {}
+            for k in ready:
+                try:
+                    got[k] = _built(left.pop(k))(v)
+                except KeyError as exc:
+                    raise FormulaError(
+                        f"a start value uses {exc.args[0]}, which changes in time"
+                    ) from exc
+                except (ValueError, ZeroDivisionError, OverflowError) as exc:
+                    raise FormulaError(f"{k}(0) cannot be calculated: {exc}") from exc
+                if not math.isfinite(got[k]):
+                    raise FormulaError(f"{k}(0) is not finite")
+            v |= got
+        return [v[k] for k in self.rates]
 
     def _start(self, k: str, changed: dict[str, float], v: dict[str, float]) -> float:
         try:
@@ -284,3 +380,7 @@ class Model:
                     seen.add(n)
                     todo.append(n)
         return False
+
+
+def _constant(x: float) -> Callable[[dict[str, Any]], Any]:
+    return lambda _v: x

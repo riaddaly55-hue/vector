@@ -47,12 +47,14 @@ function Scatter({ r, outputs }: { r: Any; outputs: Any[] }) {
         <line x1={40} x2={W - 40} y1={B} y2={B} className="axis" />
         {[q.low, q.middle, q.high].map((v: number, i) => <g key={i}><line x1={px(v)} x2={px(v)} y1={B} y2={B + 8} className="axis" /><text x={px(v)} y={B + 25} textAnchor="middle">{n3(v)}</text></g>)}
         {limits.map((v) => <g key={v}><line x1={px(v)} x2={px(v)} y1={16} y2={B} className="limit" /><text x={px(v) - 6} y={26} textAnchor="end" className="v">{w("limit")} {n3(v)}</text></g>)}
-      </svg></figure>;
+      </svg>
+      {q.cloud && <Graph id="vl-cloud" title={`${q.output}: ${w("strongest")}`} x={q.cloud.factor} y="" traces={[]} points={[{ name: q.output, x: q.cloud.x, y: q.cloud.y }]} marks={limits.map((v) => ({ y: v, label: n3(v) }))} />}</figure>;
   })}</>;
 }
 
-function Limits({ r, factors }: { r: Any; factors: Any[] }) {
+function Limits({ r, factors, outputs }: { r: Any; factors: Any[]; outputs: Any[] }) {
   const w = useWord(), rows = list<Any>(r.rows), L = 170, R = 40;
+  const ways = rows.filter((q) => q.base > 0 && list(q.way).length > 2), one = outputs.find((o) => o.name === r.output) ?? {}, held = [one.least, one.most].filter((v): v is number => typeof v === "number");
   return <figure className="vx-vl-bars" data-testid="vl-limits"><figcaption>{w("room")}<span>{w("room_note")}</span></figcaption>
     <svg viewBox={`0 0 ${W} ${rows.length * 74 + 12}`} role="img" aria-label={w("room")}>{rows.map((q, i) => {
       const f = factors.find((x) => x.name === q.factor) ?? { low: 0, high: 1 }, px = (v: number) => L + ((v - f.low) / (f.high - f.low)) * (W - L - R), y = i * 74 + 30, a = q.down?.value ?? f.low, b = q.up?.value ?? f.high;
@@ -60,15 +62,16 @@ function Limits({ r, factors }: { r: Any; factors: Any[] }) {
         <text x={L} y={y + 38} className="s">{n3(f.low)}</text><text x={W - R} y={y + 38} className="s" textAnchor="end">{n3(f.high)}</text>
         {q.down && <text x={px(a)} y={y + 38} textAnchor="middle" className="v">{n3(q.down.value)}</text>}{q.up && <text x={px(b)} y={y + 38} textAnchor="middle" className="v">{n3(q.up.value)}</text>}
         <line x1={px(q.base)} x2={px(q.base)} y1={y - 6} y2={y + 26} className="now" /><text x={px(q.base)} y={y - 10} textAnchor="middle" className="s">{w("now")} {n3(q.base)}</text></g>;
-    })}</svg></figure>;
+    })}</svg>
+    {ways.length > 0 && <Graph id="vl-ways" title={`${r.output}: ${w("course_of")}`} x="×" y="" traces={ways.map((q) => ({ name: q.factor, x: q.way.map((p: number[]) => p[0]! / q.base), y: q.way.map((p: number[]) => p[1]!) }))} marks={held.map((v) => ({ y: v, label: n3(v) }))} />}</figure>;
 }
 
 function Best({ r, names, first }: { r: Any; names: string[]; first: string }) {
-  const w = useWord(), tried = r.tried as { settings: number[][]; outputs: number[][]; kept: boolean[] }, h = list<number | null>(r.history).map((v, i) => [i + 1, v] as const).filter((q): q is readonly [number, number] => q[1] !== null);
+  const w = useWord(), tried = r.tried as { settings: number[][]; outputs: number[][]; kept: boolean[] }, h = list<number | null>(r.history).map((v, i) => [list<number>(r.steps)[i] ?? i + 1, v] as const).filter((q): q is readonly [number, number] => q[1] !== null);
   const kept = (yes: boolean) => ({ name: w(yes ? "kept" : "breaks"), x: tried.settings.filter((_, i) => tried.kept[i] === yes).map((s) => s[0]!), y: tried.outputs.filter((_, i) => tried.kept[i] === yes).map((s) => s[0]!) });
   return <>
     <Graph id="vl-tried" title={w("tried")} x={names[0] ?? ""} y={first} traces={[]} points={[kept(true), kept(false)]} marks={r.found ? [{ x: r.setting[names[0]!], y: r.outputs[first], label: w("best_is") }] : []} />
-    {h.length > 1 && <Graph id="vl-history" title={w("history")} x={w("rounds")} y={first} traces={[{ name: first, x: h.map((q) => q[0]), y: h.map((q) => q[1]) }]} />}
+    {h.length > 1 && <Graph id="vl-history" title={w("history")} x={w(r.wide ? "runs" : "rounds")} y={first} logX={r.wide} traces={[{ name: first, x: h.map((q) => q[0]), y: h.map((q) => q[1]) }]} />}
   </>;
 }
 
@@ -78,6 +81,7 @@ function Reduced({ r, factors }: { r: Any; factors: Any[] }) {
     const lo = m.range[0] as number, hi = m.range[1] as number, c = m.chosen;
     const term = (k: number[]) => k.map((i) => factors[i]?.name ?? "").reduce<string[]>((a, n) => (a.length && a[a.length - 1] === n ? [...a.slice(0, -1), `${n}²`] : [...a, n]), []).join("·");
     return <div key={m.output}>{m.fitted && <Graph id="vl-fit" title={`${m.output}: ${w("formula")}`} x={w("full")} y={w("small")} traces={[{ name: "=", x: [lo, hi], y: [lo, hi] }]} points={[{ name: m.output, x: m.real, y: m.fitted }]} />}
+      {list<number[]>(m.settings).length > 0 && factors.slice(0, 1).map((f, i) => <Graph key={f.name} id="vl-over" title={`${m.output}: ${w("full")}, ${f.name}`} x={f.name} y="" traces={[]} points={[{ name: f.name, x: m.settings.map((s: number[]) => s[i]!), y: m.real }]} />)}
       <p className="vx-vl-formula" dir="ltr">{c.kind === "power" ? <>{m.output} ≈ {n3(Math.exp(c.coef[0]))}{factors.map((f, i) => <span key={f.name}>·{f.name}<sup>{Number(c.coef[i + 1].toFixed(3))}</sup></span>)}</> : c.coef?.length ? <>{c.kind.endsWith("_log") ? "ln " : ""}{m.output} ≈ {(c.coef as number[]).map((v, i) => `${v < 0 ? "− " : i ? "+ " : ""}${n3(Math.abs(v))}${c.keys[i]?.length ? `·${term(c.keys[i])}` : ""}`).join(" ")}</> : w("smooth")}</p>
       {c.coef?.length > 0 && c.kind !== "power" && <p className="vx-ms-dim">{w("scaled")}</p>}</div>;
   })}</>;
@@ -107,7 +111,7 @@ function Study({ d }: { d: Any }) {
     case "sweep": return <>{outputs.slice(0, 3).map((o) => <Graph key={o.name} id="vl-sweep" title={o.name} x={factors[0]?.name} y="" traces={[{ name: o.name, x: r.x, y: list<number | null>(r.y?.[o.name]).map((v) => v ?? NaN) }]} logX={factors[0]?.log} marks={[...(typeof o.most === "number" ? [{ y: o.most, label: `≤ ${n3(o.most)}` }] : []), ...(typeof o.least === "number" ? [{ y: o.least, label: `≥ ${n3(o.least)}` }] : [])]} />)}</>;
     case "sensitivity": return <Sensitivity r={r} />;
     case "scatter": return <Scatter r={r} outputs={outputs} />;
-    case "limits": return <Limits r={r} factors={factors} />;
+    case "limits": return <Limits r={r} factors={factors} outputs={outputs} />;
     case "best": return <Best r={r} names={factors.map((f) => f.name)} first={one.name} />;
     default: return <Reduced r={r} factors={factors} />;
   }

@@ -54,8 +54,10 @@ def owner(item: dict[str, Any]) -> bool:
 
 
 def confirmed(check: dict[str, Any]) -> bool:
-    """A passed check that counts: close, and against a reference the owner stands for."""
-    return bool(check["passed"]) and owner(check) and check["tolerance_pct"] <= CLOSE_PCT
+    """A passed check that counts: close, against a reference the owner stands for, and not the
+    value that the model was repaired to meet."""
+    return (bool(check["passed"]) and owner(check) and check["tolerance_pct"] <= CLOSE_PCT
+            and not check.get("fitted"))  # fmt: skip
 
 
 def allow(
