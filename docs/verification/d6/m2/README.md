@@ -1,8 +1,9 @@
 # M2 robotics: evidence
 
-HUD in try mode, driven by Playwright with headless Chromium at 1600×900 and software WebGL, at
-commits eab915c to 5a81981 on branch `claude/clever-fermi-cvtjzg` (later commits up to the review are named
-in `docs/directive-6.md`). Robots, trays and parts are generic examples; no robot is connected.
+HUD in try mode at 7c68c64, 2026-12-23, driven by Playwright with headless Chromium at 1600×900 and
+software WebGL (`chat_run.txt` at eab915c). Robots, trays and parts are generic examples; no
+robot is connected. Full backend suite before this capture: 2481 passed, 16 skipped; with the base
+install 2033 passed, 211 skipped; frontend 373 passed.
 
 | File | Shows |
 |---|---|
