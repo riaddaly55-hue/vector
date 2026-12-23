@@ -3,7 +3,7 @@
 import { Matrix4, Vector3 } from "three";
 
 export type V3 = [number, number, number];
-export interface JointModel { name: string; kind: "revolute" | "prismatic"; pre: number[][]; post: number[][]; axis: V3; lower: number; upper: number; body: V3[]; radius: number }
+export interface JointModel { name: string; kind: "revolute" | "prismatic"; pre: number[][]; post: number[][]; axis: V3; lower: number; upper: number; body: V3[]; radius: number; telescopic?: boolean }
 export interface RobotModel { name: string; base: number[][]; tool: number[][]; home: number[]; joints: JointModel[] }
 export interface Step { kind: string; part: string | null; from: number; to: number }
 export interface PartSpec { name: string; size: V3; shape: "box" | "cylinder"; start: V3; goal: V3; start_yaw_deg: number; goal_yaw_deg: number; after: string[]; robot: string | null }

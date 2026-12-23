@@ -120,6 +120,17 @@ def test_jacobian_is_the_derivative_of_the_pose_and_urdf_round_trips(name: str) 
     assert np.abs(arm.fk(back, some) - arm.fk(rb, some)).max() < 1e-9
 
 
+def test_a_sliding_boom_can_hit_things() -> None:
+    rb = arm.preset("stanford")
+    q = np.array([[0.0, -math.pi / 2, 1.0, 0, 0, 0]])
+    a = arm.fk(rb, q[0])[:3, 3]
+    mid = np.array([a[0] / 2, a[1], a[2]])
+    post = Box(mid, np.array([0.05, 0.05, 0.05]))
+    assert Scene(rb, [post], None).outside(q)[0] < 0
+    q[0, 2] = 0.3048  # drawn in, the same place is free
+    assert Scene(rb, [post], None).outside(q)[0] > 0.05
+
+
 def test_a_wrist_turns_on_through_half_a_turn_on_a_straight_line() -> None:
     rb = arm.preset("six_axis")
     down = arm.rpy(math.pi, 0, 0)

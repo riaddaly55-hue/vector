@@ -35,6 +35,11 @@ def capsules(rb: Robot, q: Arr, held: float = 0.0, drop: float = 0.0) -> tuple[A
             b.append(s)
             r.append(j.radius)
             own.append(i)
+        if j.telescopic:
+            a.append(t[..., :3, 3] - q[..., i, None] * (t[..., :3, :3] @ j.axis))
+            b.append(t[..., :3, 3])
+            r.append(j.radius)
+            own.append(i)
     if held > 0:
         ball = tip[..., :3, 3] + drop * tip[..., :3, 2]
         a.append(ball)

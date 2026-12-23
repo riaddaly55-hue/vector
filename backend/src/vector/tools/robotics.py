@@ -157,7 +157,8 @@ def _describe(rb: Any) -> dict[str, Any]:
         "joints": [
             {"name": j.name, "kind": j.kind, "pre": j.pre.round(9).tolist(),
              "post": j.post.round(9).tolist(), "axis": j.axis.tolist(), "lower": j.lower,
-             "upper": j.upper, "body": j.body.round(6).tolist(), "radius": j.radius}
+             "upper": j.upper, "body": j.body.round(6).tolist(), "radius": j.radius,
+             "telescopic": j.telescopic}
             for j in rb.joints
         ],
     }  # fmt: skip

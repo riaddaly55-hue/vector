@@ -85,6 +85,8 @@ class Joint:
     #: body carried by this joint: a polyline in the moving frame, wrapped with ``radius``
     body: Arr = field(default_factory=lambda: np.zeros((1, 3)))
     radius: float = 0.04
+    #: a sliding joint that extends like a telescope from where it is mounted
+    telescopic: bool = False
 
 
 @dataclass(frozen=True)
@@ -327,7 +329,8 @@ def from_dh(
         joints.append(
             Joint(str(w.get("name") or f"q{i + 1}"), "prismatic" if slide else "revolute",
                   head, tail, ez, float(w.get("lower", -math.pi)), float(w.get("upper", math.pi)),
-                  float(w.get("velocity", 2.0)), float(w.get("acceleration", 6.0)), body[keep], r)
+                  float(w.get("velocity", 2.0)), float(w.get("acceleration", 6.0)), body[keep], r,
+                  slide)
         )  # fmt: skip
     return _with_next(Robot(name, tuple(joints), tool=EYE if tool is None else tool, home=home))
 
@@ -406,7 +409,8 @@ def from_urdf(text: str, tip: str | None = None) -> Robot:
         tip = max(leaves, key=lambda k: sum(e.get("type") != "fixed" for e in chain(k)))
     elif tip not in names | set(parent):
         raise ValueError(f"URDF has no link {tip!r}")
-    fixed, joints = EYE, []
+    fixed = EYE
+    joints: list[Joint] = []
     for el in chain(tip):
         o = el.find("origin")
         xyz = _floats(o.get("xyz") if o is not None else None, 3, (0, 0, 0))
@@ -436,7 +440,8 @@ def from_urdf(text: str, tip: str | None = None) -> Robot:
         v = _floats(lim.get("velocity") if lim is not None else None, 1, (2.0,))[0]
         joints.append(
             Joint(str(el.get("name")), "prismatic" if kind == "prismatic" else "revolute", fixed,
-                  EYE, axis / np.linalg.norm(axis), lo, hi, v if v > 0 else 2.0, 6.0)
+                  EYE, axis / np.linalg.norm(axis), lo, hi, v if v > 0 else 2.0, 6.0,
+                  telescopic=kind == "prismatic" and bool(joints))
         )  # fmt: skip
         fixed = EYE
     if not 1 <= len(joints) <= 12:

@@ -45,12 +45,12 @@ function drum(p: THREE.Object3D, at: THREE.Vector3, axis: THREE.Vector3, r: numb
   return o;
 }
 
-interface Drawn { model: RobotModel; joints: THREE.Group[]; fingers: [THREE.Mesh, THREE.Mesh]; tool: THREE.Group; size: number }
+interface Drawn { model: RobotModel; joints: THREE.Group[]; fingers: [THREE.Mesh, THREE.Mesh]; tool: THREE.Group; size: number; booms: { i: number; o: THREE.Mesh }[] }
 
 function drawRobot(scene: THREE.Object3D, model: RobotModel): Drawn {
   const shell = metal(GOLD), dark = metal(DARK, 0.5, 0.6), steel = metal(STEEL, 0.25), accent = metal(ORANGE, 0.4, 0.5);
   const joints = model.joints.map(() => { const g = new THREE.Group(); g.matrixAutoUpdate = false; scene.add(g); return g; });
-  const start = frames(model, model.home);
+  const start = frames(model, model.home), booms: Drawn["booms"] = [];
   const base = new THREE.Vector3().setFromMatrixPosition(start.joints[0]!);
   model.joints.forEach((j, i) => {
     const g = joints[i]!, body = j.body.map((v) => new THREE.Vector3(...v)), r = j.radius, slide = j.kind === "prismatic";
@@ -58,6 +58,11 @@ function drawRobot(scene: THREE.Object3D, model: RobotModel): Drawn {
       const last = i === model.joints.length - 1;
       link(g, body[k - 1]!, body[k]!, last ? r * 0.8 : r * 0.82, last ? r * 0.62 : r * 0.7, last ? steel : i % 2 || slide ? dark : shell, slide && r > 0.04);
       if (k < body.length - 1) add(g, new THREE.SphereGeometry(r * 0.82, 32, 20), i % 2 ? dark : shell).position.copy(body[k]!);
+    }
+    if (j.telescopic) {
+      const g = new THREE.CylinderGeometry(r * 0.62, r * 0.62, 1, 40);
+      booms.push({ i, o: add(joints[i]!, g.translate(0, -0.5, 0), steel) });
+      booms.at(-1)!.o.quaternion.setFromUnitVectors(Y, new THREE.Vector3(...j.axis).normalize());
     }
     if (slide) return;
     // the motor drum sits on the joint axis; the first one is the turning column
@@ -92,12 +97,13 @@ function drawRobot(scene: THREE.Object3D, model: RobotModel): Drawn {
   const palm = add(tool, new RoundedBoxGeometry(w * 3.6, w * 1.5, w * 0.9, 3, w * 0.15), dark);
   palm.position.z = -w * 2.4;
   const finger = () => { const f = add(tool, new RoundedBoxGeometry(w * 0.4, w * 0.9, w * 2.6, 2, w * 0.1), steel); f.position.z = -w * 0.9; return f; };
-  return { model, joints, fingers: [finger(), finger()], tool, size: w };
+  return { model, joints, fingers: [finger(), finger()], tool, size: w, booms };
 }
 
 function setPose(r: Drawn, q: number[], grip: number) {
   const f = frames(r.model, q);
   f.joints.forEach((m, i) => { r.joints[i]!.matrix.copy(m); });
+  for (const { i, o } of r.booms) o.scale.y = Math.abs(q[i] ?? 0) > 1e-4 ? q[i]! : 1e-4;
   r.tool.matrix.copy(f.tool);
   r.fingers[0].position.x = -grip;
   r.fingers[1].position.x = grip;
@@ -130,7 +136,7 @@ export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput, onMov
   // one posture: leave room for the others
   if (d.robots.length === 1 && d.robots[0]!.q.length === 1 && !d.cloud) {
     const at = frames(d.robots[0]!.model, d.robots[0]!.q[0]!), pts = [...at.joints, at.tool].map((m) => new THREE.Vector3().setFromMatrixPosition(m));
-    const reach = 0.7 * pts.slice(1).reduce((n, p, i) => n + p.distanceTo(pts[i]!), 0), o = pts[0]!;
+    const reach = 0.5 * pts.slice(1).reduce((n, p, i) => n + p.distanceTo(pts[i]!), 0), o = pts[0]!;
     box.expandByPoint(new THREE.Vector3(o.x - reach, o.y - reach, 0)).expandByPoint(new THREE.Vector3(o.x + reach, o.y + reach, o.z + reach * 1.2));
   }
   for (const b of d.boxes ?? []) {

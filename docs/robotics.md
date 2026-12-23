@@ -39,6 +39,7 @@ instead of 0.67183 m.
 
 ## Limits
 
+- A sliding joint is a telescope that extends from its mount (real booms also stick out behind it).
 - Robots are checked as rounded links; grippers, cables, tolerances and vibration are not modelled.
   A carried part is a ball around it, checked against the surroundings, the other robots and the
   first links of its own arm.
