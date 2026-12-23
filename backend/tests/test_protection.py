@@ -3,18 +3,19 @@
 import dataclasses
 import math
 
-import numpy as np
 import pytest
 
-from vector.core.engines import read_intent
-from vector.guardian.models import CAPABILITIES, Risk
-from vector.protection import cushion as C
-from vector.protection import laminate as L
-from vector.protection import seal as E
-from vector.protection import spacing as P
-from vector.protection import strike as K
-from vector.protection import wall as W
-from vector.tools import protection as T
+np = pytest.importorskip("numpy")
+
+from vector.core.engines import read_intent  # noqa: E402
+from vector.guardian.models import CAPABILITIES, Risk  # noqa: E402
+from vector.protection import cushion as C  # noqa: E402
+from vector.protection import laminate as L  # noqa: E402
+from vector.protection import seal as E  # noqa: E402
+from vector.protection import spacing as P  # noqa: E402
+from vector.protection import strike as K  # noqa: E402
+from vector.protection import wall as W  # noqa: E402
+from vector.tools import protection as T  # noqa: E402
 
 G = 9.80665
 
