@@ -1,4 +1,4 @@
-"""Robot and machine-element REST routes (token required; the token holder is the owner).
+"""Robot REST routes (token required; the token holder is the owner).
 
 ``POST /robotics/{tool}`` runs ``robot.{tool}`` through the tool service, so Guardian decides
 it (``robot.model``, R0). See docs/robotics.md.

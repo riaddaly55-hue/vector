@@ -11,13 +11,14 @@ const PARTS = [ORANGE, LIGHT, 0xc9b48a, EMBER, GOLD, 0x8a6a3a];
 export interface SceneRobot { model: RobotModel; q: number[][]; ts: number | number[]; name?: string }
 export interface SceneInput {
   robots: SceneRobot[]; boxes?: BoxSpec[]; solid?: boolean; parts?: PartSpec[]; moves?: CellMove[];
-  path?: V3[]; cloud?: V3[]; targets?: V3[];
+  path?: V3[]; cloud?: V3[]; section?: [height: number, inner: number, outer: number][]; targets?: V3[];
 }
 export interface RobotScene {
   seek: (time: number) => void; pose: (q: number[]) => void; resize: () => void; dispose: () => void; view: (k: "iso" | "top" | "front") => void;
   /** where the viewer stands, to carry over into the next scene */
   eye: () => Eye;
 }
+type Sixteen = Parameters<THREE.Matrix4["set"]>;
 export interface Eye { from: V3; to: V3 }
 const metal = (color: number, roughness = 0.36, metalness = 0.82) => new THREE.MeshStandardMaterial({ color, metalness, roughness });
 const Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
@@ -175,7 +176,20 @@ export function createRobotScene(canvas: HTMLCanvasElement, d: SceneInput, onMov
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    scene.add(new THREE.Points(g, new THREE.PointsMaterial({ size: far * 0.011, vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false })));
+    scene.add(new THREE.Points(g, new THREE.PointsMaterial({ size: far * 0.009, vertexColors: true, transparent: true, opacity: 0.6, depthWrite: false })));
+  }
+  if (d.section?.length && d.section.length > 1) {
+    // a cut through the first joint's axis: what the arm reaches on one side of it
+    const model = d.robots[0]!.model, j = model.joints[0]!, m = new THREE.Matrix4().set(...(model.base.flat() as Sixteen)).multiply(new THREE.Matrix4().set(...(j.pre.flat() as Sixteen)));
+    const up = new THREE.Vector3(...(j.axis as V3)).normalize(), out = new THREE.Vector3().crossVectors(up, Math.abs(up.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : Y).normalize();
+    const at = (h: number, r: number) => up.clone().multiplyScalar(h).addScaledVector(out, r).applyMatrix4(m), pos: number[] = [];
+    const s = d.section, tri = (...p: THREE.Vector3[]) => p.forEach((q) => pos.push(q.x, q.y, q.z));
+    for (let i = 1; i < s.length; i++) { const [h0, a0, b0] = s[i - 1]!, [h1, a1, b1] = s[i]!; tri(at(h0, a0), at(h0, b0), at(h1, b1), at(h0, a0), at(h1, b1), at(h1, a1)); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    scene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })));
+    const rim = [...s.map(([h, , b]) => at(h, b)), ...[...s].reverse().map(([h, a]) => at(h, a))];
+    line([...rim, rim[0]!].map((p) => p.toArray() as V3), LIGHT, 1);
   }
   // trails of the tools in a cell
   if (!d.path && d.robots.length > 1) d.robots.forEach((r) => {

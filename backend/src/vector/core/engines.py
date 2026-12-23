@@ -1368,6 +1368,8 @@ def _robot(text: str) -> EngineIntent | None:
         example = {"gantry": "gantry_and_arm", "scara": "scara_pair"}
         if len(named) > 1 or (named and named[0][0] not in (*example, "six_axis")):
             return None
+        if re.search(r"\btwo\s+gantr|\bpair\s+of\s+gantr", t, re.I):
+            return None
         args = {"example": example.get(named[0][0] if named else "", "two_arms")}
         tool, name_en, name_ar = "robot.cell", "Assembly-cell simulation", "محاكاة خلية تجميع"
         t = re.sub(r"\btwo[- ]arm(?:ed)?\b", " ", t, flags=re.I)
@@ -1390,6 +1392,16 @@ def _robot(text: str) -> EngineIntent | None:
             return None
         nums = [float(x) for x in re.findall(r"[-+]?\d+(?:\.\d+)?", rows[0])]
         t = _NUM_ROW.sub(" ", rest)
+        # lengths are metres and angles degrees here: anything else is left to the planner
+        angle, length = (
+            re.search(p, t, re.I)
+            for p in (
+                r"\bdeg(?:rees?)?\b|درج(?:ة|ات)",
+                r"\bm(?:et(?:er|re)s?)?\b|متر|(?<!\w)م(?!\w)",
+            )
+        )
+        if (inverse and angle) or (not inverse and length):
+            return None
         if inverse:
             if len(nums) != 3 or max(map(abs, nums)) > 20:
                 return None

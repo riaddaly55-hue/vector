@@ -20,6 +20,42 @@ class Box:
     half: Arr
     yaw: float = 0.0
     name: str = ""
+    round: bool = False  # an upright cylinder that fills the box
+
+    def corners(self) -> Arr:
+        """The outline seen from above."""
+        c, s = np.cos(self.yaw), np.sin(self.yaw)
+        hx, hy = self.half[:2]
+        at = np.array([[hx, hy], [-hx, hy], [-hx, -hy], [hx, -hy]])
+        out: Arr = at @ np.array([[c, s], [-s, c]]) + self.centre[:2]
+        return out
+
+
+def depth(a: Box, b: Box) -> float:
+    """How far two upright solids overlap: the smallest shift that parts them, 0 or less when
+    they are apart (separating axes)."""
+    best = float(min(a.centre[2] + a.half[2], b.centre[2] + b.half[2])
+                 - max(a.centre[2] - a.half[2], b.centre[2] - b.half[2]))  # fmt: skip
+    axes = []
+    for k in (a, b):
+        if not k.round:
+            c, s = np.cos(k.yaw), np.sin(k.yaw)
+            axes += [np.array([c, s]), np.array([-s, c])]
+    for k, o in ((a, b), (b, a)):
+        if k.round:  # towards the nearest corner or centre of the other
+            to = np.array([o.centre[:2]]) if o.round else o.corners()
+            d = to - k.centre[:2]
+            near = d[np.argmin(np.linalg.norm(d, axis=1))]
+            size = float(np.linalg.norm(near))
+            axes.append(near / size if size > 1e-9 else np.array([1.0, 0.0]))
+    for n in axes:
+        ends = []
+        for k in (a, b):
+            mid = float(k.centre[:2] @ n)
+            r = float(k.half[0]) if k.round else float(np.max(np.abs((k.corners() @ n) - mid)))
+            ends.append((mid - r, mid + r))
+        best = min(best, min(ends[0][1], ends[1][1]) - max(ends[0][0], ends[1][0]))
+    return best
 
 
 def capsules(rb: Robot, q: Arr, held: float = 0.0, drop: float = 0.0) -> tuple[Arr, Arr, Arr, Arr]:
@@ -46,6 +82,8 @@ def capsules(rb: Robot, q: Arr, held: float = 0.0, drop: float = 0.0) -> tuple[A
         b.append(ball)
         r.append(held)
         own.append(rb.n - 1)
+    if not a:
+        raise ValueError("this robot has no length between its joints")
     return np.stack(a, -2), np.stack(b, -2), np.array(r), np.array(own)
 
 
@@ -121,6 +159,13 @@ def self_pairs(rb: Robot, rng_seed: int = 0) -> list[tuple[int, int]]:
     return out
 
 
+CHUNK = 2000  # postures measured at once
+
+
+def _chunks(q: Arr) -> range:
+    return range(0, len(q), CHUNK)
+
+
 class Scene:
     """One robot in its fixed surroundings: clearance of many configurations at once. The arm may
     come close to itself, never touch itself; the margin is kept to everything else."""
@@ -139,30 +184,36 @@ class Scene:
         _, _, _, own = capsules(rb, rb.q_home[None], held)
         if held > 0:  # a carried part against the arm, except the wrist that holds it
             self.pairs += [(int(i), len(own) - 1) for i in np.flatnonzero(own <= rb.n - 4)]
-        # the mounted first link stands on the floor and may stand on its table
+        # the first link is bolted down: it may touch the floor and what the robot stands on
         self.free = own > 0
+        foot = float(rb.base[2, 3]) + 1e-3
+        self.mounts = [float(b.centre[2] + b.half[2]) <= foot for b in boxes]
 
     def outside(self, q: Arr) -> Arr:
         """Smallest distance to the boxes and the floor for each configuration."""
         q = np.atleast_2d(q)
+        if len(q) > CHUNK:
+            return np.concatenate([self.outside(q[k : k + CHUNK]) for k in _chunks(q)])
         a, b, r, _ = capsules(self.rb, q, self.held, self.drop)
         return self._outside(a, b, r)
 
     def _outside(self, a: Arr, b: Arr, r: Arr) -> Arr:
         best = np.full(len(a), np.inf)
         free = self.free
-        if not np.any(free):
-            return best
-        a, b, r = a[:, free], b[:, free], r[free]
-        if self.floor is not None:
-            best = (np.minimum(a[..., 2], b[..., 2]) - r - self.floor).min(-1)
-        for box in self.boxes:
-            best = np.minimum(best, np.min(segment_box(a, b, box, best[:, None] + r) - r, -1))
+        af, bf, rf = a[:, free], b[:, free], r[free]
+        if self.floor is not None and len(rf):
+            best = (np.minimum(af[..., 2], bf[..., 2]) - rf - self.floor).min(-1)
+        for box, mount in zip(self.boxes, self.mounts, strict=True):
+            p, q, s = (af, bf, rf) if mount else (a, b, r)
+            if len(s):
+                best = np.minimum(best, np.min(segment_box(p, q, box, best[:, None] + s) - s, -1))
         return best
 
     def clearance(self, q: Arr, margin: float = 0.0) -> Arr:
         """As ``outside``, and below ``margin`` where the arm touches itself."""
         q = np.atleast_2d(q)
+        if len(q) > CHUNK:
+            return np.concatenate([self.clearance(q[k : k + CHUNK], margin) for k in _chunks(q)])
         a, b, r, _ = capsules(self.rb, q, self.held, self.drop)
         best = self._outside(a, b, r)
         for i, k in self.pairs:
@@ -172,14 +223,17 @@ class Scene:
 
 
 def between(r1: Robot, q1: Arr, h1: Arr, r2: Robot, q2: Arr, h2: Arr) -> Arr:
-    """Clearance between two robots over matching rows; h: radius of the held part per row."""
+    """Clearance between two robots over matching rows; h: per row the radius of the ball around
+    the held part (0: none) and how far its centre lies ahead of the tool."""
     a1, b1, ra, _ = capsules(r1, q1)
     a2, b2, rb, _ = capsules(r2, q2)
-    t1, t2 = frames(r1, q1)[2][:, :3, 3], frames(r2, q2)[2][:, :3, 3]
+    f1, f2 = frames(r1, q1)[2], frames(r2, q2)[2]
+    t1 = f1[:, :3, 3] + h1[:, 1:] * f1[:, :3, 2]
+    t2 = f2[:, :3, 3] + h2[:, 1:] * f2[:, :3, 2]
     a1, b1 = np.concatenate([a1, t1[:, None]], 1), np.concatenate([b1, t1[:, None]], 1)
     a2, b2 = np.concatenate([a2, t2[:, None]], 1), np.concatenate([b2, t2[:, None]], 1)
-    s1 = np.concatenate([np.broadcast_to(ra, (len(q1), len(ra))), h1[:, None]], 1)
-    s2 = np.concatenate([np.broadcast_to(rb, (len(q2), len(rb))), h2[:, None]], 1)
+    s1 = np.concatenate([np.broadcast_to(ra, (len(q1), len(ra))), h1[:, :1]], 1)
+    s2 = np.concatenate([np.broadcast_to(rb, (len(q2), len(rb))), h2[:, :1]], 1)
     gap = segments(a1[:, :, None], b1[:, :, None], a2[:, None], b2[:, None])
     out: Arr = np.min((gap - s1[:, :, None] - s2[:, None]).reshape(len(q1), -1), -1)
     return out

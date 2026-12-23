@@ -33,3 +33,6 @@
 @media (max-width: 1100px) { .vx-ms.vx-fl.vx-rb[data-sim] { grid-template-columns: 1fr; } }
 .vx-rb .vx-fl-legend { top: auto; bottom: 10px; inset-inline: 12px auto; }
 .vx-rb .vx-rb-pick { grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); }
+.vx-rb .vx-fl-form label { grid-template-columns: minmax(80px, 1fr) minmax(150px, 1.3fr); }
+.vx-rb .vx-fl-form label.wide { grid-template-columns: 1fr; }
+.vx-rb .vx-fl-form label.check { grid-template-columns: 16px 1fr; }

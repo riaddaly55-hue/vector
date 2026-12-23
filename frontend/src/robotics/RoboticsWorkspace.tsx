@@ -43,7 +43,7 @@ function sceneOf(r: Result): SceneInput {
   }
   const model = d.robot as RobotModel, q = d.q_rad as number[] | number[][];
   if (r.mode === "plan" || r.mode === "trajectory") { const tool = d.tool as V3[]; return { robots: [{ model, q: q as number[][], ts: d.t_s as number[] }], boxes: (d.obstacles as BoxSpec[] | undefined) ?? [], path: tool, targets: [tool[0]!, tool.at(-1)!] }; }
-  return { robots: [{ model, q: [q as number[]], ts: 1 }], cloud: d.points as V3[] | undefined };
+  return { robots: [{ model, q: [q as number[]], ts: 1 }], cloud: d.points as V3[] | undefined, section: (d.section as [number, number, number][] | null | undefined) ?? undefined };
 }
 const endOf = (r: Result) => (r.mode === "cell" ? num(r.data.cycle_s) : num(r.data.duration_s));
 
@@ -220,7 +220,7 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
   const tiles: [MessageKey, string, boolean?][] = !shown ? [] : mode === "cell" ? [["rb.t.cycle", `${num(d.cycle_s).toFixed(1)} s`], ["rb.t.rate", num(d.cycles_per_hour).toFixed(0)], ["rb.t.gap", mm(d.min_robot_gap_m)], ["rb.t.near", mm(d.min_obstacle_gap_m)], ["rb.t.speedup", `${num(d.speed_up).toFixed(2)}×`]]
     : mode === "plan" ? [["rb.t.duration", `${num(d.duration_s).toFixed(2)} s`], ["rb.t.length", `${num(d.tool_path_m).toFixed(2)} m`], ["rb.t.clear", mm(d.min_clearance_m)], ["rb.t.direct", num(d.direct_path_clearance_m) < 0 ? t("rb.t.hits") : mm(d.direct_path_clearance_m), num(d.direct_path_clearance_m) < 0]]
       : mode === "trajectory" ? [["rb.t.duration", `${num(d.duration_s).toFixed(2)} s`], ["rb.t.length", `${num(d.tool_path_m).toFixed(2)} m`], ["rb.t.speed", `${num(d.peak_tool_speed_m_s).toFixed(2)} m/s`], ["rb.t.busiest", `${(Math.max(...(d.peak_speed_share as number[])) * 100).toFixed(0)} %`, d.within_limits === false]]
-        : mode === "workspace" ? [["rb.t.reach", `${num(d.max_reach_m).toFixed(3)} m`], ["rb.t.volume", `${num(d.volume_m3).toFixed(2)} m³`], ["rb.t.height", (d.box_m as number[][]).map((b) => (b[2] ?? 0).toFixed(2)).join(" … ") + " m"]]
+        : mode === "workspace" ? [["rb.t.reach", `${num(d.max_reach_m).toFixed(3)} m`], ["rb.t.side", `${num(d.horizontal_reach_m).toFixed(3)} m`], ["rb.t.volume", `${num(d.volume_m3).toPrecision(3)} ± ${num(d.volume_error_m3).toPrecision(1)} m³`], ["rb.t.height", (d.box_m as number[][]).map((b) => (b[2] ?? 0).toFixed(2)).join(" … ") + " m"]]
           : [["rb.t.x", `${(tool?.[12] ?? 0).toFixed(3)} m`], ["rb.t.y", `${(tool?.[13] ?? 0).toFixed(3)} m`], ["rb.t.z", `${(tool?.[14] ?? 0).toFixed(3)} m`], ["rb.t.manip", num(d.manipulability).toPrecision(3), d.near_singular === true]];
   const charts = useMemo(() => {
     if (!shown) return null;

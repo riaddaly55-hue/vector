@@ -16,6 +16,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from vector.robotics.budget import check
+
 type Arr = NDArray[np.float64]
 EYE = np.eye(4)
 
@@ -130,6 +132,7 @@ class Robot:
 def frames(rb: Robot, q: Arr) -> tuple[Arr, Arr, Arr]:
     """Moving frames right after each joint's motion (..., n, 4, 4), joint frames before the
     motion (..., n, 4, 4), and the tool pose (..., 4, 4)."""
+    check()
     q = np.asarray(q, float)
     t = np.broadcast_to(rb.base, (*q.shape[:-1], 4, 4))
     moved, before = [], []
@@ -259,37 +262,103 @@ def ik(
 # ---- workspace
 
 
-def workspace(rb: Robot, samples: int = 60000, rng_seed: int = 0) -> dict[str, Any]:
-    """Reach of the tool point by uniform joint sampling: radii, box, a voxel volume and the
-    outline of the vertical section (radius from the first axis against height)."""
+def _covered(u: Arr, v: Arr, w: Arr, turn: bool, sweep: tuple[float, float], n: int) -> float:
+    """Volume of the points (u, v) spread along a third direction by the first joint. ``w`` is
+    where each point lies along it before that joint moves by ``sweep``: an angle about its axis
+    (u is then the radius) or a height on it. The (u, v) plane is cut into n × n cells; in each,
+    the overlapping stretches are united."""
+    lo, hi = sweep
+    du, dv = float(np.ptp(u)), float(np.ptp(v))
+    i = np.minimum((u - u.min()) / du * n, n - 1).astype(int)
+    k = np.minimum((v - v.min()) / dv * n, n - 1).astype(int)
+    cell = i * n + k
+    if turn:
+        w = np.mod(w, 2 * math.pi)
+    order = np.lexsort((w, cell))
+    cell, w = cell[order], w[order]
+    first = np.concatenate([[True], cell[1:] != cell[:-1]])
+    width = hi - lo
+    # to the next stretch in the same cell; the last one adds its full width
+    gap = np.append(np.diff(w), 0.0)
+    last = np.append(first[1:], True)
+    length = np.minimum(gap, width)
+    length[last] = width
+    if turn:  # around the circle, from the last stretch back to the first
+        start = w[np.flatnonzero(first)]
+        length[last] = np.minimum(start + 2 * math.pi - w[last], width)
+    area = du * dv / n**2
+    if not turn:
+        return float(length.sum()) * area
+    # each stretch counts at the middle radius of its cell
+    return float(np.sum(length * (u.min() + (cell // n + 0.5) * du / n))) * area
+
+
+def workspace(rb: Robot, samples: int = 400_000, rng_seed: int = 0) -> dict[str, Any]:
+    """Reach of the tool point by joint sampling: distances, box, volume and the outline of the
+    section in the plane of the first joint (radius from its axis against height along it).
+
+    The first joint only turns (or slides) what the others reach, so the volume follows from a
+    flat map of the others: two cell sizes and halves of the samples give its uncertainty."""
     rng = np.random.default_rng(rng_seed)
-    q = rng.uniform(rb.lower, rb.upper, (samples, rb.n))
-    p = fk(rb, q)[:, :3, 3]
-    origin = rb.base[:3, 3]
-    r = np.linalg.norm(p - origin, axis=1)
-    size = float(np.max(p.max(0) - p.min(0)))
-    cell = max(size / 24, 1e-6)
-    flat = p.max(0) - p.min(0) < 1e-9
-    idx = np.unique(np.floor((p - p.min(0)) / cell).astype(int), axis=0)
-    rho = np.hypot(p[:, 0] - origin[0], p[:, 1] - origin[1])
-    z = p[:, 2]
-    bins = np.linspace(z.min(), z.max() + 1e-12, 25)
-    which = np.digitize(z, bins) - 1
-    section = [
-        (float(bins[k] + bins[k + 1]) / 2, float(np.min(at)), float(np.max(at)))
-        for k in range(24)
-        if len(at := rho[which == k])
-    ]  # fmt: skip
-    keep = p[:: max(1, samples // 3000)]
+    parts = []
+    for _ in range(max(1, math.ceil(samples / 20_000))):
+        q = rng.uniform(rb.lower, rb.upper, (20_000, rb.n))
+        at = rng.random(q.shape)  # the ends of the joint ranges are part of the boundary
+        q = np.where(at < 0.04, rb.lower, np.where(at > 0.96, rb.upper, q))
+        parts.append((q, fk(rb, q)[:, :3, 3]))
+    q, p = np.concatenate([x[0] for x in parts]), np.concatenate([x[1] for x in parts])
+    base = rb.base[:3, 3]
+    first = rb.joints[0]
+    turn = first.kind == "revolute"
+    root = rb.base @ first.pre
+    z = root[:3, :3] @ first.axis
+    x = np.cross(z, [0.0, 0.0, 1.0] if abs(z[2]) < 0.9 else [1.0, 0.0, 0.0])
+    x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    rel = p - root[:3, 3]
+    a, b, h = rel @ x, rel @ y, rel @ z
+    if turn:
+        u, v, w = np.hypot(a, b), h, np.arctan2(b, a) - q[:, 0]
+    else:
+        u, v, w = a, b, h - q[:, 0]
+    sweep = (first.lower, first.upper)
+    flat = bool(np.any(np.ptp(p, 0) < 1e-9)) or min(np.ptp(u), np.ptp(v)) < 1e-9
+    volume = spread = 0.0
+    if not flat and sweep[1] - sweep[0] > 1e-9:
+        width = sweep[1] - sweep[0]
+        if turn and width >= 2 * math.pi:
+            sweep = (0.0, 2 * math.pi)
+
+        def rough(some: Any, n: int) -> float:
+            return _covered(u[some], v[some], w[some], turn, sweep, n)
+
+        half = slice(0, len(u) // 2)
+        # cells on the edge count whole: the excess halves with the cell size
+        fine, coarse = rough(slice(None), 64), rough(slice(None), 32)
+        volume = 2 * fine - coarse
+        other = 2 * rough(half, 64) - rough(half, 32)
+        spread = max(abs(volume - other) * 2, abs(fine - volume) / 3, 0.005 * volume)
+    section = None
+    if turn:
+        bins = np.linspace(v.min(), v.max() + 1e-12, 49)
+        which = np.digitize(v, bins) - 1
+        section = [
+            (float(bins[k] + bins[k + 1]) / 2, float(np.min(at)), float(np.max(at)))
+            for k in range(48)
+            if len(at := u[which == k])
+        ]  # fmt: skip
+    r = np.linalg.norm(p - base, axis=1)
+    far = np.hypot(p[:, 0] - base[0], p[:, 1] - base[1])
     return {
         "max_reach_m": float(r.max()),
         "min_reach_m": float(r.min()),
+        "horizontal_reach_m": float(far.max()),
         "box_m": [p.min(0).tolist(), p.max(0).tolist()],
-        "volume_m3": 0.0 if np.any(flat) else float(len(idx) * cell**3),
-        "cell_m": cell,
+        "volume_m3": volume,
+        "volume_error_m3": spread,
         "section": section,
-        "points": np.round(keep, 4).tolist(),
-        "samples": samples,
+        "points": np.round(p[:: max(1, len(p) // 9000)], 3).tolist(),
+        "samples": len(p),
     }
 
 
@@ -415,6 +484,8 @@ def from_urdf(text: str, tip: str | None = None) -> Robot:
         o = el.find("origin")
         xyz = _floats(o.get("xyz") if o is not None else None, 3, (0, 0, 0))
         ang = _floats(o.get("rpy") if o is not None else None, 3, (0, 0, 0))
+        if max(map(abs, xyz)) > 100:
+            raise ValueError(f"URDF joint {el.get('name')!r} lies more than 100 m away")
         fixed = fixed @ pose(xyz, rpy(*ang))
         kind = el.get("type")
         if kind == "fixed":
@@ -437,10 +508,13 @@ def from_urdf(text: str, tip: str | None = None) -> Robot:
             hi = _floats(lim.get("upper"), 1, (0,))[0]
             if lo > hi:
                 raise ValueError(f"URDF joint {el.get('name')!r} has lower > upper")
+        most = 20.0 if kind == "prismatic" else 20 * math.pi
+        if max(-lo, hi) > most:
+            raise ValueError(f"URDF joint {el.get('name')!r} moves too far: at most {most:.3g}")
         v = _floats(lim.get("velocity") if lim is not None else None, 1, (2.0,))[0]
         joints.append(
             Joint(str(el.get("name")), "prismatic" if kind == "prismatic" else "revolute", fixed,
-                  EYE, axis / np.linalg.norm(axis), lo, hi, v if v > 0 else 2.0, 6.0,
+                  EYE, axis / np.linalg.norm(axis), lo, hi, max(v, 1e-3) if v > 0 else 2.0, 6.0,
                   telescopic=kind == "prismatic" and bool(joints))
         )  # fmt: skip
         fixed = EYE
@@ -451,6 +525,8 @@ def from_urdf(text: str, tip: str | None = None) -> Robot:
         Robot(str(root.get("name") or "robot")[:60], tuple(joints), tool=fixed, home=home)
     )
     reach = sum(float(np.linalg.norm(np.diff(j.body, axis=0), axis=1).sum()) for j in rb.joints)
+    if reach < 1e-6:
+        raise ValueError("this robot has no length between its joints")
     r = max(0.005, 0.035 * reach)
     return replace(rb, joints=tuple(replace(j, radius=r) for j in rb.joints))
 

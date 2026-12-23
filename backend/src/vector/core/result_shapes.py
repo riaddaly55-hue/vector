@@ -190,11 +190,13 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.position_m[0]", "tool x, m; [1] is y, [2] is z"),
         ("data.rpy_deg[0]", "tool roll, degrees; [1] pitch, [2] yaw"),
         ("data.manipulability", "distance from a singularity (0 = singular)"),
+        ("data.near_singular", "true when stretched, folded or otherwise singular"),
         ("data.solutions[0]", "first posture reaching the target, degrees / metres"),
     ],
     "robot.workspace": [
         _TEXT,
-        ("data.max_reach_m", "largest distance of the tool from the base, m"),
+        ("data.max_reach_m", "largest distance of the tool from the foot of the base, m"),
+        ("data.horizontal_reach_m", "largest sideways reach, m"),
         ("data.volume_m3", "volume the tool can cover, m³"),
     ],
     "robot.trajectory": [

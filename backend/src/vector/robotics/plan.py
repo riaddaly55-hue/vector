@@ -11,6 +11,7 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 
 from vector.robotics.arm import Arr, Robot, fk, ik, pose, rot, rotvec
+from vector.robotics.budget import count
 from vector.robotics.collide import Scene
 
 
@@ -76,6 +77,8 @@ def straight(
     dp, w = target[:3, 3] - start[:3, 3], rotvec(target[:3, :3] @ start[:3, :3].T)
     ang = float(np.linalg.norm(w))
     n = max(2, math.ceil(max(float(np.linalg.norm(dp)) / step_m, ang / step_rad)) + 1)
+    if n > 3000:
+        raise ValueError(f"a straight line of {np.linalg.norm(dp):.3g} m is longer than 30 m")
     axis = w / ang if ang > 1e-9 else np.array([0, 0, 1.0])
     out, q = [np.asarray(q0, float)], np.asarray(q0, float)
     for s in np.linspace(0, 1, n)[1:]:
@@ -95,7 +98,7 @@ def _dense(path: Arr, step: float) -> Arr:
     """Points along a polyline no further apart than ``step`` in any joint."""
     parts = [path[:1]]
     for p, q in pairwise(path):
-        k = max(1, math.ceil(float(np.max(np.abs(q - p))) / step))
+        k = max(1, count(math.ceil(float(np.max(np.abs(q - p))) / step), "this motion"))
         parts.append(p + np.arange(1, k + 1)[:, None] / k * (q - p))
     return np.vstack(parts)
 
@@ -130,7 +133,7 @@ def rrt_connect(
         far = float(np.max(np.abs((goal - here) * scale)))
         if far < 1e-9:
             return near, True
-        n = max(1, math.ceil(far / STEP))
+        n = max(1, count(math.ceil(far / STEP), "this motion"))
         pts = here + np.arange(1, n + 1)[:, None] / n * (goal - here)
         bad = np.flatnonzero(scene.clearance(pts, margin) < margin)
         ok = int(bad[0]) if len(bad) else n
@@ -273,7 +276,7 @@ def retime(path: Arr, vmax: Arr, amax: Arr, grid: int = 200) -> Move:
     dt = 2 * h / np.maximum(v[:-1] + v[1:], 1e-9)
     t = np.concatenate([[0], np.cumsum(dt)])
     # resample evenly in time, with constant path acceleration inside each cell
-    n = max(2, math.ceil(t[-1] / 0.01) + 1)
+    n = max(2, count(math.ceil(t[-1] / 0.01), f"a motion of {t[-1]:.3g} s") + 1)
     ts = np.linspace(0, t[-1], n)
     k = np.clip(np.searchsorted(t, ts, "right") - 1, 0, grid - 1)
     tau = ts - t[k]

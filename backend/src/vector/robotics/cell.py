@@ -8,17 +8,19 @@ robot rests where it stops, and resting robots count as obstacles for the others
 from __future__ import annotations
 
 import math
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
 from vector.robotics.arm import Arr, Robot, fk, ik, pose, rot
-from vector.robotics.collide import Box, Scene, between, capsules, segment_box
+from vector.robotics.budget import check
+from vector.robotics.collide import Box, Scene, between, capsules, depth, segment_box
 from vector.robotics.plan import Move, plan, retime, straight
 
-DT = 0.05  # s, the common clock for clearances and playback
+DT = 0.05  # s, the common clock for playback
+FINE = 4  # clearances between robots are measured this many times per tick
+TOUCH = 1e-3  # m, parts and tables may touch
 EX = np.array([1.0, 0.0, 0.0])
 EZ = np.array([0.0, 0.0, 1.0])
 
@@ -41,11 +43,42 @@ class Part:
         x, y, z = self.goal if at_goal else self.start
         half = np.array(self.size) / 2
         return Box(np.array([x, y, z + half[2]]), half,
-                   self.goal_yaw if at_goal else self.start_yaw, self.name)  # fmt: skip
+                   self.goal_yaw if at_goal else self.start_yaw, self.name,
+                   self.shape == "cylinder")  # fmt: skip
 
     @property
     def radius(self) -> float:
         return float(np.linalg.norm(self.size)) / 2
+
+    @property
+    def ball(self) -> tuple[float, float]:
+        """The ball it is carried in: radius, and centre ahead of the tool."""
+        return self.radius, self.size[2] / 2
+
+
+NOTHING = (0.0, 0.0)
+
+
+def _between_ticks(x: Arr) -> Arr:
+    """``FINE`` rows per tick; a held part counts for the whole tick at either end of it."""
+    n = len(x)
+    if n < 2:
+        return x
+    at = np.arange((n - 1) * FINE + 1) / FINE
+    lo = np.minimum(at.astype(int), n - 2)
+    s = (at - lo)[:, None]
+    out: Arr = x[lo] * (1 - s) + x[lo + 1] * s
+    return out
+
+
+def _hold(x: Arr) -> Arr:
+    n = len(x)
+    if n < 2:
+        return x
+    at = np.arange((n - 1) * FINE + 1)
+    a, b = x[at // FINE], x[np.minimum((at + FINE - 1) // FINE, n - 1)]
+    out: Arr = np.where((a[:, :1] >= b[:, :1]), a, b)
+    return out
 
 
 @dataclass
@@ -54,7 +87,7 @@ class Track:
 
     rb: Robot
     q: list[Arr] = field(default_factory=list)  # one row per tick
-    held: list[float] = field(default_factory=list)  # radius of the held part per tick
+    held: list[tuple[float, float]] = field(default_factory=list)  # ball of the held part
     steps: list[dict[str, Any]] = field(default_factory=list)
 
     @property
@@ -96,17 +129,50 @@ class Cell:
         margin: float = 0.01,
         apart: float = 0.04,
         seed: int = 0,
-        budget_s: float = 45.0,
     ) -> None:
         self.robots, self.parts, self.tables = robots, parts, tables
         self.lift, self.grip, self.margin, self.apart, self.seed = lift, grip_s, margin, apart, seed
-        self.tracks = {k: Track(r, [r.q_home], [0.0]) for k, r in robots.items()}
+        self.tracks = {k: Track(r, [r.q_home], [NOTHING]) for k, r in robots.items()}
         self.placed: dict[str, int] = {}  # tick at which a part is released at its goal
         self.waits: dict[str, float] = dict.fromkeys(robots, 0.0)
         self.min_env = math.inf
         self.taken: dict[str, tuple[int, int, str]] = {}  # ticks: descent, lift; robot
-        self.deadline = time.monotonic() + budget_s
+        self.notes: list[str] = []
         self._grasps: dict[tuple[str, str], list[tuple[Arr, Arr, Arr, Arr]]] = {}
+
+    # ---- the layout
+
+    def check_layout(self) -> None:
+        """Refuse parts that lie inside something; note parts that nothing holds up."""
+        for goal in (False, True):
+            where = "goal" if goal else "start"
+            for i, p in enumerate(self.parts):
+                box = p.box(goal)
+                if box.centre[2] - box.half[2] < -TOUCH:
+                    raise ValueError(f"the {where} of {p.name} is below the floor")
+                others = [(x, x.name) for x in self.tables]
+                others += [(x.box(goal), f"the {where} of {x.name}") for x in self.parts[:i]]
+                for other, name in others:
+                    deep = depth(box, other)
+                    if deep > TOUCH:
+                        raise ValueError(
+                            f"the {where} of {p.name} is inside {name} ({deep * 1000:.0f} mm deep)"
+                        )
+                under = [0.0]
+                top = replace(box, half=box.half * [1, 1, 0], centre=box.centre - EZ * box.half[2])
+                for x in [*self.tables, *(k.box(goal) for k in self.parts if k.name != p.name)]:
+                    high = float(x.centre[2] + x.half[2])
+                    flat = replace(x, half=x.half * [1, 1, 0], centre=x.centre * [1, 1, 0])
+                    probe = replace(top, centre=top.centre * [1, 1, 0])
+                    solid = [replace(k, half=k.half + EZ) for k in (flat, probe)]
+                    if depth(solid[0], solid[1]) > TOUCH and high <= top.centre[2] + 2e-3:
+                        under.append(high)
+                gap = float(top.centre[2]) - max(under)
+                if gap > 2e-3:
+                    self.notes.append(
+                        f"nothing holds {p.name} at its {where}: it is {gap * 1000:.0f} mm above "
+                        "what lies below"
+                    )
 
     # ---- grasps
 
@@ -161,6 +227,15 @@ class Cell:
     def unit(self, name: str, p: Part, start: Arr) -> tuple[Unit | None, str]:
         rb = self.robots[name]
         around = self._around(p, self.tracks[name].ticks)
+        # the part itself goes straight up and straight down
+        rise = max(self.lift, 1.1 * p.radius + self.margin - p.size[2] / 2) / 2
+        for goal in (False, True):
+            b = p.box(goal)
+            way = replace(b, centre=b.centre + EZ * rise, half=b.half + EZ * rise)
+            for x in around:
+                if depth(way, x) > TOUCH:
+                    where = "down to its goal" if goal else "up from its start"
+                    return None, f"{x.name} is in the way of {p.name} {where}"
         free = Scene(rb, [*around, p.box(False)])
         # the held part travels as a ball around the tool point's underside
         carry = Scene(rb, around, held=p.radius, held_drop=p.size[2] / 2)
@@ -183,18 +258,18 @@ class Cell:
                 continue
             hold = max(1, round(self.grip / DT))
             rows: list[Arr] = []
-            held: list[float] = []
+            held: list[tuple[float, float]] = []
             steps: list[dict[str, Any]] = []
 
             stages = [
-                ("approach", _ticks(go), 0.0),
-                ("descend", _ticks(down), 0.0),
-                ("grip", np.repeat(q1[None], hold, 0), p.radius),
-                ("lift", _ticks(back), p.radius),
-                ("transfer", _ticks(over), p.radius),
-                ("place", _ticks(lay), p.radius),
-                ("release", np.repeat(q3[None], hold, 0), p.radius),
-                ("retreat", _ticks(Move(lay.t, lay.q[::-1])), 0.0),
+                ("approach", _ticks(go), NOTHING),
+                ("descend", _ticks(down), NOTHING),
+                ("grip", np.repeat(q1[None], hold, 0), p.ball),
+                ("lift", _ticks(back), p.ball),
+                ("transfer", _ticks(over), p.ball),
+                ("place", _ticks(lay), p.ball),
+                ("release", np.repeat(q3[None], hold, 0), p.ball),
+                ("retreat", _ticks(Move(lay.t, lay.q[::-1])), NOTHING),
             ]
             at = 0
             for kind, q, ball in stages:
@@ -223,15 +298,16 @@ class Cell:
         me = self.robots[name]
         end = max([at + len(q), *(t.ticks for k, t in self.tracks.items() if k != name)])
         idx = np.minimum(np.arange(end - at), len(q) - 1)
+        mine, my_ball = _between_ticks(q[idx]), _hold(held[idx])
         first = None
         for k, t in self.tracks.items():
             if k == name:
                 continue
             other, ball = t.window(at, end)
-            gap = between(me, q[idx], held[idx], t.rb, other, ball)
+            gap = between(me, mine, my_ball, t.rb, _between_ticks(other), _hold(ball))
             bad = np.flatnonzero(gap < self.apart)
             if len(bad) and (first is None or bad[0] < first):
-                first = int(bad[0])
+                first = int(bad[0]) // FINE
         return first
 
     def _start(self, name: str, q: Arr, held: Arr, earliest: int) -> int | None:
@@ -244,7 +320,7 @@ class Cell:
         while at <= max(last, earliest) + 1:
             wait = np.repeat(rest[None], at - now, 0)
             rows = np.vstack([wait, q])
-            balls = np.concatenate([np.zeros(at - now), held])
+            balls = np.concatenate([np.zeros((at - now, 2)), held])
             hit = self._clear(name, rows, balls, now)
             if hit is None:
                 return at
@@ -260,10 +336,10 @@ class Cell:
             t.steps.append({"kind": "wait", "part": None, "from": t.ticks, "to": at})
             self.waits[name] += wait * DT
             t.q.extend([t.q[-1]] * wait)
-            t.held.extend([0.0] * wait)
+            t.held.extend([NOTHING] * wait)
         t.steps.extend(s | {"from": s["from"] + at, "to": s["to"] + at} for s in steps)
         t.q.extend(q)
-        t.held.extend(held)
+        t.held.extend(tuple(x) for x in held)
 
     def _home(self, name: str) -> bool:
         t = self.tracks[name]
@@ -276,7 +352,7 @@ class Cell:
         if mv is None:
             return False
         rows = _ticks(mv)
-        balls = np.zeros(len(rows))
+        balls = np.zeros((len(rows), 2))
         at = self._start(name, rows, balls, 0)
         if at is None:
             return False
@@ -286,6 +362,7 @@ class Cell:
 
     def run(self) -> dict[str, Any]:
         """Schedule every part; raises ``ValueError`` naming the part that cannot be done."""
+        self.check_layout()
         todo = list(self.parts)
         names = {p.name for p in todo}
         keys = list(self.robots)
@@ -299,8 +376,7 @@ class Cell:
             if set(p.after) - names:
                 raise ValueError(f"{p.name} waits for an unknown part")
         while todo:
-            if time.monotonic() > self.deadline:
-                raise ValueError("planning took too long: use fewer parts or a simpler layout")
+            check()
             ready = [p for p in todo if set(p.after) <= set(self.placed)]
             if not ready:
                 raise ValueError("the order of the parts is circular")
@@ -395,12 +471,16 @@ class Cell:
                 "q": np.round(q, 4).tolist(),
             }  # fmt: skip
         gaps: list[Arr] = []
+        closest = math.inf
         keys = list(self.tracks)
         for i, a in enumerate(keys):
             for b in keys[i + 1 :]:
                 qa, ha = self.tracks[a].window(0, end)
                 qb, hb = self.tracks[b].window(0, end)
-                gaps.append(between(self.robots[a], qa, ha, self.robots[b], qb, hb))
+                fine = between(self.robots[a], _between_ticks(qa), _hold(ha), self.robots[b],
+                               _between_ticks(qb), _hold(hb))  # fmt: skip
+                closest = min(closest, float(fine.min()))
+                gaps.append(fine[::FINE])
         gap = np.min(gaps, 0) if gaps else None
         clash = self._parts_gap(end)
         moves = []
@@ -410,7 +490,9 @@ class Cell:
                     moves.append({"part": s["part"], "robot": name, "taken_s": (s["to"] - 1) * DT,
                                   "placed_s": (self.placed[s["part"]] - 1) * DT})  # fmt: skip
         moves.sort(key=lambda m: m["placed_s"])
-        work = sum(r["busy_s"] for r in robots.values())
+        # one robot at a time: the same motions, the way home included, without waiting
+        work = sum((s["to"] - s["from"]) * DT for t in self.tracks.values() for s in t.steps
+                   if s["kind"] != "wait")  # fmt: skip
         return {
             "cycle_s": total,
             "cycles_per_hour": 3600 / total if total else 0.0,
@@ -418,9 +500,10 @@ class Cell:
             "speed_up": work / total if total else 1.0,
             "robots": robots,
             "moves": moves,
-            "min_robot_gap_m": float(gap.min()) if gap is not None else None,
+            "min_robot_gap_m": closest if gaps else None,
             "robot_gap_m": np.round(gap, 4).tolist() if gap is not None else None,
             "min_obstacle_gap_m": self.min_env,
             "min_part_gap_m": clash,
+            "notes": self.notes,
             "dt_s": DT,
         }

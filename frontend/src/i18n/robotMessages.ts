@@ -83,7 +83,8 @@ export const robotEn = {
   "rb.t.z": "Tool z",
   "rb.t.manip": "Manipulability",
   "rb.t.found": "Postures found",
-  "rb.t.reach": "Farthest reach",
+  "rb.t.reach": "Farthest from the base foot",
+  "rb.t.side": "Farthest sideways",
   "rb.t.volume": "Volume",
   "rb.t.height": "Height range",
   "rb.t.hits": "Hits",
@@ -113,7 +114,7 @@ export const robotEn = {
   "rb.assumed": "Assumptions",
   "rb.legend.cell": "Drag a part to move it. Outlines: where each part belongs.",
   "rb.legend.plan": "Line: tool path. Orange boxes: obstacles.",
-  "rb.legend.cloud": "Points the tool can reach.",
+  "rb.legend.cloud": "Points the tool can reach, and a cut through the first axis.",
 } as const;
 
 export const robotAr: Record<keyof typeof robotEn, string> = {
@@ -200,7 +201,8 @@ export const robotAr: Record<keyof typeof robotEn, string> = {
   "rb.t.z": "الأداة z",
   "rb.t.manip": "قابلية المناورة",
   "rb.t.found": "الوضعيات الموجودة",
-  "rb.t.reach": "أبعد وصول",
+  "rb.t.reach": "الأبعد عن أسفل القاعدة",
+  "rb.t.side": "الأبعد أفقيًا",
   "rb.t.volume": "الحجم",
   "rb.t.height": "مدى الارتفاع",
   "rb.t.hits": "يصطدم",
@@ -230,5 +232,5 @@ export const robotAr: Record<keyof typeof robotEn, string> = {
   "rb.assumed": "الافتراضات",
   "rb.legend.cell": "اسحب قطعة لتحريكها. الحدود: مكان كل قطعة.",
   "rb.legend.plan": "الخط: مسار الأداة. الصناديق البرتقالية: العوائق.",
-  "rb.legend.cloud": "النقاط التي تصل إليها الأداة.",
+  "rb.legend.cloud": "النقاط التي تصل إليها الأداة، ومقطع عبر المحور الأول.",
 };

@@ -108,6 +108,8 @@ def _robot(spec: RobotSpec) -> Any:
         hi = r.upper if r.upper is not None else (1.0 if slide else 180.0)
         if lo > hi:
             raise ValueError("a joint has lower > upper")
+        if slide and max(-lo, hi) > 20:
+            raise ValueError("a sliding joint moves at most 20 m")
         fast = r.speed if r.speed is not None else (1.0 if slide else 120.0)
         fast *= k
         rows.append({"a": r.a, "alpha": math.radians(r.alpha), "d": r.d,
@@ -208,6 +210,15 @@ def _kinematics(a: KinematicsArgs) -> tuple[dict[str, Any], str]:
     typical = np.median(np.linalg.svd(arm.jacobian(rb, some)[0], compute_uv=False), 0)
     rank = int(np.sum(typical > 1e-9))
     singular = bool(s[rank - 1] < 0.02 * typical[rank - 1])
+    value = arm.manipulability(jac)
+    if rank < 6:
+        # an arm with fewer freedoms is judged by the motion of its tool point: turning alone
+        # would hide a stretched or folded arm
+        move = np.linalg.svd(jac[:3], compute_uv=False)
+        usual = np.median(np.linalg.svd(arm.jacobian(rb, some)[0][:, :3], compute_uv=False), 0)
+        ways = int(np.sum(usual > 1e-9))
+        value = float(np.prod(move[:ways]))
+        singular = singular or bool(ways and move[ways - 1] < 0.02 * usual[ways - 1])
     angles = [round(math.degrees(v), 9) for v in arm.to_rpy(tip[:3, :3])]
     roll, pitch, yaw = (round(v, 1) + 0.0 for v in angles)
     d = {
@@ -219,7 +230,8 @@ def _kinematics(a: KinematicsArgs) -> tuple[dict[str, Any], str]:
         "pose": tip.tolist(),
         "jacobian": jac.tolist(),
         "singular_values": s[:k].tolist(),
-        "manipulability": arm.manipulability(jac),
+        "manipulability": value,
+        "manipulability_of": "tool point" if rank < 6 else "tool point and turn",
         "freedom": rank,
         "near_singular": singular,
         "solutions": [_show(rb, x) for x in found],
@@ -243,20 +255,24 @@ class WorkspaceArgs(Args):
     """Reach of a robot by sampling its joints."""
 
     robot: RobotSpec
-    samples: int = Field(default=60000, ge=2000, le=200000)
 
 
 def _workspace(a: WorkspaceArgs) -> tuple[dict[str, Any], str]:
     from vector.robotics import arm
 
     rb = _robot(a.robot)
-    w = arm.workspace(rb, a.samples)
+    w = arm.workspace(rb)
     lo, hi = w["box_m"]
     text = (
         f"{rb.name}: the tool reaches {w['min_reach_m']:.3f} to {w['max_reach_m']:.3f} m from the "
-        f"base, height {lo[2]:.2f} to {hi[2]:.2f} m, volume about {w['volume_m3']:.3g} m³ "
-        f"({w['samples']} samples, {w['cell_m'] * 1000:.0f} mm cells; the true reach is slightly "
-        "larger). Joint limits only: self-contact and the floor are not considered."
+        f"foot of its base, up to {w['horizontal_reach_m']:.3f} m sideways, height {lo[2]:.2f} "
+        f"to {hi[2]:.2f} m, "
+        + (
+            f"volume {w['volume_m3']:.3g} ± {w['volume_error_m3']:.1g} m³"
+            if w["volume_m3"]
+            else "all in one plane or line, so no volume"
+        )
+        + ". Joint limits only: self-contact and the floor are not considered."
     )
     return {"robot": _describe(rb), "q_rad": rb.q_home.tolist(), **w}, text
 
@@ -642,6 +658,8 @@ def _cell(a: CellArgs) -> tuple[dict[str, Any], str]:
             f" The robots stay at least {d['min_robot_gap_m'] * 1000:.0f} mm apart; working "
             f"together is {d['speed_up']:.2f}× as fast as one after the other."
         )
+    if d["notes"]:
+        text += " Note: " + "; ".join(d["notes"][:4]) + "."
     d["assumed"] = [
         "robots are drawn and checked as rounded links; grippers, cables and part tolerances are "
         "not modelled",
@@ -667,23 +685,29 @@ def _finite(x: Any) -> bool:
     return True
 
 
-def _handler(tid: str, fn: Model) -> Callable[[Any, ToolContext], Awaitable[Any]]:
-    def work(a: Any) -> tuple[dict[str, Any], str]:
-        if not _BUSY.acquire(timeout=20):
+def _handler(tid: str, fn: Model, seconds: float) -> Callable[[Any, ToolContext], Awaitable[Any]]:
+    def work(a: Any, stopped: Callable[[], bool]) -> tuple[dict[str, Any], str]:
+        from vector.robotics import budget
+
+        if not _BUSY.acquire(timeout=5):
             raise ToolError("busy", "two robot calculations are already running; try again")
         try:
-            data, text = fn(a)
+            # ends by itself before the service gives up on it, so that the slot is free again
+            with budget.limit(seconds - 10, stopped):
+                data, text = fn(a)
             if not _finite(data):
                 raise ValueError("these values give no finite result")
             return data, text
         finally:
             _BUSY.release()
 
-    async def handle(a: Any, _ctx: ToolContext) -> RobotOut:
+    async def handle(a: Any, ctx: ToolContext) -> RobotOut:
         try:
-            data, text = await asyncio.to_thread(work, a)
+            data, text = await asyncio.to_thread(work, a, ctx.cancel.is_set)
         except ImportError as exc:
             raise ToolError("unavailable", "robotics needs the scientific packages") from exc
+        except MemoryError as exc:
+            raise ToolError("invalid_params", "this needs too much memory") from exc
         except (ValueError, OverflowError, ZeroDivisionError, ArithmeticError) as exc:
             raise ToolError("invalid_params", str(exc) or "outside the model") from exc
         return RobotOut(tool=tid, data=data, text=f"{text} {NOTE}")
@@ -756,7 +780,7 @@ def robotics_tools() -> list[Tool]:
             ),
             args,
             RobotOut,
-            _handler(f"robot.{key}", fn),
+            _handler(f"robot.{key}", fn, limit),
             _scope,
             _sources,
             _health,
