@@ -4,7 +4,7 @@ import type { MessageKey } from "../i18n/messages";
 import { at, f, fill, type Field, type Head, type Plot } from "../lab/form";
 import { list, type Data } from "../sensors/spec";
 
-export const MODES = ["cushion", "strike", "crush", "laminate", "wall", "blanket", "spacing", "seal", "enclosure"] as const;
+export const MODES = ["cushion", "strike", "crush", "laminate", "wall", "blanket", "spacing", "seal", "enclosure", "gasket"] as const;
 export type Mode = (typeof MODES)[number];
 /** Keys of the libraries in the backend package ``vector.protection``. */
 export const FOAMS = ["eps20", "eps40", "eps60", "epp30", "epp60", "epp90", "pe35", "eva100", "pu30", "pur80", "al8"];
@@ -12,6 +12,7 @@ export const METALS = ["steel", "steel355", "steel_hard", "stainless", "al6061",
 export const PLIES = ["t300", "as4", "im7", "carbon_cloth", "eglass", "glass_cloth", "kevlar"];
 export const LAYERS = ["aerogel", "vip", "pir", "xps", "eps", "mineral_wool", "ceramic_fibre", "silica_felt", "cork", "wood", "plywood", "gypsum", "brick", "concrete", "glass", "pc", "abs", "silicone", "gfrp", "steel", "stainless", "aluminium", "foil", "air_gap"];
 export const SOLIDS = ["fr4", "polyimide", "ptfe", "pet", "pc", "abs", "nylon", "silicone", "epoxy", "alumina", "glass"];
+export const GASKETS = ["rubber", "rubber_hard", "fibre", "fibre_thick", "graphite", "spiral", "aluminium", "copper"];
 export const RUBBERS = ["nbr", "hnbr", "epdm", "fkm", "vmq", "cr"];
 const NUMERIC = new Set(["category", "degree"]);
 
@@ -24,9 +25,10 @@ export const SPEC: Record<Mode, Field[]> = {
   blanket: [f("hot_c", "20"), f("cold_c", "-196"), f("shields", "10"), f("foil_e", "0.03"), f("wall_e", "0.2"), f("contact", "0.05"), f("pressure_pa", "0.001")],
   spacing: [f("material", "fr4", { options: SOLIDS }), f("working_v", "230"), f("mains_v", ""), f("category", "2", { options: ["1", "2", "3", "4"] }), f("degree", "2", { options: ["1", "2", "3"] }), f("cti", ""), f("altitude_m", "0"), f("reinforced", "0", { check: true }), f("sheet_mm", "0.4")],
   seal: [f("kind", "piston", { options: ["piston", "rod", "face"] }), f("bore_mm", "50"), f("cord_mm", "3.53"), f("inner_mm", ""), f("depth_mm", ""), f("width_mm", ""), f("gap_mm", "0.05"), f("rubber", "nbr", { options: RUBBERS }), f("shore", ""), f("bar", "10"), f("low_c", "-10"), f("high_c", "60")],
-  enclosure: [f("solid", "6", { options: ["0", "1", "2", "3", "4", "5", "6"] }), f("water", "7", { options: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] }), ...at(["0", "1", "2", "3", "4", "5", "6"], f("depth_m", "1")), f("length_mm", "160"), f("width_mm", "100"), f("seal_n_mm", "2"), f("pitch_mm", "60"), f("cover_mm", "4"), f("cover_gpa", "69"), f("flange_mm", "12")],
+  enclosure: [f("solid", "6", { options: ["0", "1", "2", "3", "4", "5", "6", "X"] }), f("water", "7", { options: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "X"] }), ...at(["0", "1", "2", "3", "4", "5", "6", "X"], f("depth_m", "1")), f("length_mm", "160"), f("width_mm", "100"), f("seal_n_mm", "2"), f("pitch_mm", "60"), f("cover_mm", "4"), f("cover_gpa", "69"), f("flange_mm", "12")],
+  gasket: [f("material", "fibre", { options: GASKETS }), f("inner_mm", "100"), f("outer_mm", "130"), f("bar", "10"), f("temp_c", "20"), f("screws", "8"), f("allowed_mpa", "170")],
 };
-export const plain = (x: Field) => x.options?.every((o) => /^\d$/.test(o)) ?? false;
+export const plain = (x: Field) => x.options?.every((o) => /^[\dX]$/.test(o)) ?? false;
 
 /** Lines of "material thickness" of the wall view; the others are plain numbers. */
 export function bodyOf(m: Mode, value: (f: Field) => string): { body: Data } | { wrong: Field } {
@@ -52,7 +54,8 @@ export const HEADS: Record<Mode, Head[]> = {
   blanket: [["flux", "W/m²"], ["bare", "W/m²"], ["effective_emissivity", ""]],
   spacing: [["clearance_mm", "mm"], ["creepage_mm", "mm"], ["designed_impulse_v", "V"], ["cti", ""], ["group", ""], ["clear_breakdown_v", "V"], ["sheet_kv", "kV"], ["sheet_reserve", "×", low(1)]],
   seal: [["squeeze", "%"], ["fill", "%"], ["stretch", "%"], ["force_n", "N"], ["contact_mpa", "MPa"], ["gap_allowed", "mm"], ["depth_mm", "mm"], ["width_mm", "mm"], ["inner_mm", "mm"]],
-  enclosure: [["count", ""], ["each_n", "N"], ["total_n", "N"], ["bow_mm", "mm", (v) => v > 0.1], ["bar", "bar"]],
+  enclosure: [["count", ""], ["each_n", "N"], ["total_n", "N"], ["bow_mm", "mm", (v) => v > 0.1], ["bar", "bar"], ["press_mm", "mm"], ["press_mpa", "MPa"]],
+  gasket: [["need_n", "N"], ["each_n", "N"], ["thread", "mm"], ["seat_n", "N"], ["lift_n", "N"], ["grip_n", "N"], ["pitch_mm", "mm"], ["gasket_mpa", "MPa"]],
 };
 export const SHARE = /^(strain|squeeze|fill|stretch)$/;
 
@@ -77,7 +80,7 @@ export function plots(m: Mode, d: Data, name: (k: MessageKey) => string): Plot[]
     { id: "mean", title: "pr.c.mean_g", unit: "g", x: "mm", series: [one("pr.c.mean_g", "sweep.mm", "sweep.g")] }];
   if (m === "wall") return [
     ...(d.heat ? [{ id: "heat", title: "pr.c.heat" as MessageKey, unit: "°C", x: "min", series: [one("pr.c.heat", "heat.minutes", "heat.face_c"), some(name("pr.f.limit_c"), list(d, "heat.minutes"), list(d, "heat.minutes").map(() => Number((d.heat as Data).limit_c)), true)] }] : []),
-    ...(d.vapour_pa ? [{ id: "vapour", title: "pr.c.vapour" as MessageKey, unit: "Pa", x: name("pr.c.joint"), series: [some(name("pr.c.vapour"), list(d, "vapour_pa").map((_, i) => i), list(d, "vapour_pa")), some(name("pr.c.saturated"), list(d, "saturated_pa").map((_, i) => i), list(d, "saturated_pa"), true)] }] : [])];
+    ...(d.vapour_pa ? [{ id: "vapour", title: "pr.c.vapour" as MessageKey, unit: "Pa", x: name("pr.c.joint"), series: [one("pr.c.vapour", "damp.at", "damp.pa"), one("pr.c.saturated", "damp.at", "damp.full", true)] }] : [])];
   if (m === "blanket") return [
     { id: "count", title: "pr.c.count", unit: "W/m²", x: "", series: [one("pr.c.count", "sweep.shields", "sweep.flux")] },
     { id: "gas", title: "pr.c.gas", unit: "W/m²", x: "log₁₀ Pa", series: [one("pr.c.gas", "gas.log_pa", "gas.flux")] }];
@@ -85,6 +88,7 @@ export function plots(m: Mode, d: Data, name: (k: MessageKey) => string): Plot[]
     { id: "creep", title: "pr.c.creep", unit: "mm", x: "V", series: [one("pr.c.creep", "curve.v", "curve.creep")] },
     { id: "air", title: "pr.c.air", unit: "kV", x: "mm", series: [one("pr.c.air", "air.mm", "air.kv")] }];
   if (m === "enclosure") return [{ id: "bow", title: "pr.c.bow", unit: "mm", x: "mm", series: [one("pr.c.bow", "sweep.mm", "sweep.bow")] }];
+  if (m === "gasket") return [{ id: "need", title: "pr.c.need", unit: "N", x: "bar", series: [one("pr.h.need_n", "sweep.bar", "sweep.need_n"), one("pr.h.seat_n", "sweep.bar", "sweep.seat_n", true)] }];
   return [];
 }
 

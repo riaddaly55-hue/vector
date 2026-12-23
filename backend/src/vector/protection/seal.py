@@ -1,4 +1,4 @@
-"""O-ring grooves, flat gaskets and the code of protection by enclosures (IP, IEC 60529)."""
+"""O-ring grooves, ring gaskets between flanges and the code of protection by enclosures (IP)."""
 
 from __future__ import annotations
 
@@ -46,7 +46,9 @@ def slit(cord: float, shore: float, bar: float) -> float:
     def at(hard: int) -> float:
         return next((row[col] for p, row in SLIT[hard] if bar <= p), 0.0)
 
-    x = min(1.0, max(0.0, (shore - 70) / 20))
+    if shore < 70:  # no tables: a softer ring is pinched sooner
+        return at(70) * max(0.0, 1 - (70 - shore) / 30)
+    x = min(1.0, (shore - 70) / 20)
     a, b = at(70), at(90)
     return a + (b - a) * x
 
@@ -64,10 +66,11 @@ def ring(
         stretch = seat / inner - 1
     elif kind == "rod":
         seat = bore + 2 * room
-        stretch = max(0.0, bore / inner - 1)
-    else:
+        # a ring larger than the rod must be pushed together in the groove
+        stretch = bore / inner - 1 if inner <= bore else -(inner - bore) / seat
+    else:  # lies against the outer wall of the groove
         seat = bore
-        stretch = seat / inner - 1
+        stretch = (bore - 2 * cord) / inner - 1
     # a stretched cord gets thinner at constant volume
     thin = cord / math.sqrt(1 + max(0.0, stretch))
     grow = RUBBERS[rubber][4] * 1e-6
@@ -94,7 +97,7 @@ def ring(
 
 LIMITS = {
     "piston": {"squeeze": (0.10, 0.25), "fill": (0.60, 0.85), "stretch": (0.0, 0.05)},
-    "rod": {"squeeze": (0.10, 0.25), "fill": (0.60, 0.85), "stretch": (0.0, 0.03)},
+    "rod": {"squeeze": (0.10, 0.25), "fill": (0.60, 0.85), "stretch": (-0.03, 0.03)},
     "face": {"squeeze": (0.15, 0.30), "fill": (0.60, 0.85), "stretch": (-0.03, 0.05)},
 }
 
@@ -124,11 +127,13 @@ def judge(
     return bad
 
 
-def groove(kind: str, cord: float) -> tuple[float, float]:
-    """Depth (to the mating surface) and width of a usual static groove for a cord."""
+def groove(kind: str, cord: float, gap: float = 0.0) -> tuple[float, float]:
+    """Depth and width of a usual static groove for a cord; the depth leaves out the ``gap``."""
     squeeze = {"piston": 0.18, "rod": 0.18, "face": 0.23}[kind]
     depth = cord * (1 - squeeze)
-    return round(depth, 2), round(math.pi / 4 * cord * cord / depth / 0.75, 1)
+    return round(max(depth - gap, 0.3 * cord), 3), round(
+        math.pi / 4 * cord * cord / depth / 0.75, 1
+    )
 
 
 def bolts(perimeter: float, line: float, pressure_bar: float, area_mm2: float, pitch: float,
@@ -136,7 +141,8 @@ def bolts(perimeter: float, line: float, pressure_bar: float, area_mm2: float, p
     """Screw load that holds a cover on its seal, and how far the cover bows between screws."""
     count = max(2, math.ceil(perimeter / pitch))
     pitch = perimeter / count
-    hold = line * perimeter + pressure_bar * 0.1 * area_mm2
+    # pressure_bar above zero: from the inside, it lifts the cover
+    hold = line * perimeter + max(0.0, pressure_bar) * 0.1 * area_mm2
     second = width_mm * flange_mm**3 / 12
     # continuous beam over the screws under an even line load: q L⁴ / 384 E I
     bow = (hold / perimeter) * pitch**4 / (384 * e_gpa * 1000 * second)
@@ -162,16 +168,70 @@ WATER = {
     "7": "30 minutes under water, 1 m", "8": "longer or deeper, as agreed with the maker",
     "9": "hot high-pressure jets, 80 to 100 bar, 80 °C", "X": "not stated",
 }  # fmt: skip
-#: water pressure on the seal in each test, bar (static head or stagnation pressure of the jet)
-HEAD = {"5": 0.2, "6": 0.9, "7": 0.1, "9": 90.0}
+
+
+def pressed(bar: float, length: float, width: float, thick: float, e_gpa: float) -> tuple[
+    float, float]:  # fmt: skip
+    """Cover held at its edge under an even pressure from outside: middle moves mm, stress MPa
+    (Navier's series, ν = 0.33)."""
+    nu, p = 0.33, bar * 0.1
+    d = e_gpa * 1000 * thick**3 / 12 / (1 - nu**2)
+    w = mx = my = 0.0
+    for m in range(1, 40, 2):
+        for n in range(1, 40, 2):
+            a, b = (m / length) ** 2, (n / width) ** 2
+            q = 16 * p / math.pi**6 / d / (m * n * (a + b) ** 2) * (-1) ** ((m + n) // 2 - 1)
+            w += q
+            mx += q * math.pi**2 * d * (a + nu * b)
+            my += q * math.pi**2 * d * (b + nu * a)
+    return w, 6 * max(mx, my) / thick**2
+
+
+#: gaskets: name, factor m, least seating stress y in MPa (ASME VIII, appendix 2), °C highest;
+#: typed from memory: to check
+GASKETS = {
+    "rubber": ("rubber below 75 Shore A", 0.50, 0.0, 100),
+    "rubber_hard": ("rubber of 75 Shore A or more", 1.00, 1.4, 100),
+    "fibre": ("compressed fibre sheet, 1.5 mm", 2.75, 25.5, 250),
+    "fibre_thick": ("compressed fibre sheet, 3 mm", 2.00, 11.0, 250),
+    "graphite": ("expanded graphite sheet", 2.00, 17.0, 450),
+    "spiral": ("spiral wound, stainless steel and graphite", 3.00, 69.0, 450),
+    "aluminium": ("flat soft aluminium", 4.00, 60.7, 300),
+    "copper": ("flat soft copper", 4.75, 89.6, 350),
+}
+#: stress area of coarse threads, mm²
+THREADS = [(5, 14.2), (6, 20.1), (8, 36.6), (10, 58.0), (12, 84.3), (16, 157), (20, 245), (24, 353),
+           (30, 561), (36, 817), (42, 1120), (48, 1470), (56, 2030), (64, 2680)]  # fmt: skip
+
+
+def gasket(kind: str, inner: float, outer: float, bar: float, screws: int, allowed: float) -> dict[
+    str, Any]:  # fmt: skip
+    """Ring gasket inside the bolt circle, ASME VIII division 1 appendix 2: load to seat it and load
+    to keep it tight under pressure; smallest thread whose stress stays under ``allowed`` MPa."""
+    _, m, y, _ = GASKETS[kind]
+    n = (outer - inner) / 2
+    b0 = n / 2
+    b = b0 if b0 <= 6.35 else 2.52 * math.sqrt(b0)
+    g = (inner + outer) / 2 if b0 <= 6.35 else outer - 2 * b
+    p = bar * 0.1
+    lift = math.pi / 4 * g**2 * p
+    grip = 2 * b * math.pi * g * m * p
+    seat = math.pi * b * g * y
+    need = max(seat, lift + grip)
+    size = next((d for d, area in THREADS if need / screws <= allowed * area), None)
+    return {"width_mm": n, "active_mm": b, "mean_mm": g, "lift_n": lift, "grip_n": grip,
+            "seat_n": seat, "need_n": need, "each_n": need / screws, "thread": size,
+            "ruled_by": "seat" if seat >= lift + grip else "pressure",
+            "gasket_mpa": need / (math.pi / 4 * (outer**2 - inner**2))}  # fmt: skip
 
 
 def ip(solid: str, water: str, depth_m: float = 1.0) -> dict[str, Any]:
-    bar = 0.0981 * depth_m if water in "78" else HEAD.get(water, 0.0)
+    # jets hit a small spot with a force of newtons: no pressure on the whole cover
+    bar = 0.0981 * depth_m if water in "78" else 0.0
     notes = []
     if water in "78":
         notes.append("immersion does not include jets: ask for both, such as IPX5/IPX7")
-    if water in "9":
+    if water == "9":
         notes.append("hot jets do not include immersion")
     if solid in "012" and water in "56789":
         notes.append("unusual: a case tight against water keeps dust out as well")

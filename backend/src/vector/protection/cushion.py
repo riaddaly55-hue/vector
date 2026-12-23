@@ -9,6 +9,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from vector.kernel import budget
+
 type Arr = NDArray[np.float64]
 G = 9.80665
 _E = np.linspace(0, 0.95, 1901)  # strain grid of every curve
@@ -95,6 +97,12 @@ def drop(
     ref = 0.01  # strain rate of the slow curve, 1/s
     x, v, t, limit = 0.0, speed, 0.0, 0.95 * thick
     dt = min(thick / max(speed, 0.05), 0.05) / 1500
+    # a stiff pad under a light body stops it in a very short time: step within its swing
+    work = np.concatenate([[0.0], np.cumsum((curve[1:] + curve[:-1]) / 2 * np.diff(_E))]) * thick
+    end = min(int(np.searchsorted(work, 1.2 * (mass * speed**2 / 2 + mass * G * limit))) + 2,
+              len(_E))  # fmt: skip
+    steep = float(np.max(np.diff(curve[:end]) / np.diff(_E[:end]))) / thick
+    dt = min(dt, 0.04 * math.sqrt(mass / max(steep, 1e-9)))
     T, X, V, F = [0.0], [0.0], [speed], [0.0]
 
     def pull(x: float, v: float) -> float:
@@ -106,7 +114,9 @@ def drop(
             column.append(value)
 
     bottom = False
-    for _ in range(60000):
+    for step in range(60000):
+        if step % 256 == 0:
+            budget.check()
         # midpoint rule
         a1 = G - pull(x, v) / mass
         xm, vm = x + v * dt / 2, v + a1 * dt / 2
@@ -128,11 +138,15 @@ def drop(
         q = max(1.0, top_f * (top_x - x0) / given - 1) if given > 0 else 50.0
         given = top_f * (top_x - x0) / (q + 1)
 
+        dt = min(dt, 0.04 * math.sqrt(mass * (top_x - x0) / max(top_f * q, 1e-9)))
+
         def push(x: float) -> float:
             return float(top_f * max(0.0, (x - x0) / (top_x - x0)) ** q)
 
         v = 0.0
-        for _ in range(60000):
+        for step in range(60000):
+            if step % 256 == 0:
+                budget.check()
             a1 = G - push(x) / mass
             xm, vm = x + v * dt / 2, v + a1 * dt / 2
             v += (G - push(xm) / mass) * dt

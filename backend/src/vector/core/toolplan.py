@@ -143,6 +143,7 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "protect.spacing",
     "protect.seal",
     "protect.enclosure",
+    "protect.gasket",
     "discovery.analyze_dataset",
     "web.search_scholarly",
     "home.list",

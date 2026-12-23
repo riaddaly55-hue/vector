@@ -45,72 +45,147 @@ def hertz(a: Metal, b: Metal, radius: float) -> float:
     return 4 / 3 * e * math.sqrt(radius)
 
 
+def _patch(radius: float, thick: float) -> float:
+    """Radius a thin plate feels for a load on a spot of ``radius`` (Westergaard 1926)."""
+    if radius > 1.724 * thick:
+        return radius
+    return math.sqrt(1.6 * radius**2 + thick**2) - 0.675 * thick
+
+
+def _tail(x: float) -> float:
+    """∫ 2·J1(s)/s² ds from ``x`` to infinity: the share of short waves in the bending moment."""
+    from scipy.special import j1
+
+    s = np.geomspace(x, max(200.0, 20 * x), 4000)
+    y = 2 * j1(s) / s**2
+    return float(np.sum((y[1:] + y[:-1]) / 2 * np.diff(s)))
+
+
 def strike(
     target: Metal, ball: Metal, radius: float, speed: float, shape: str, length: float,
-    width: float, thick: float, duration: float | None = None, modes: int = 0,
+    width: float, thick: float, fine: float = 1.0,
 ) -> dict[str, Any]:  # fmt: skip
     """Ball on the middle of a simply supported beam or plate, elastic: modes of the target and
-    Hertz's contact, exact step of every mode under a force constant over the step."""
+    Hertz's contact, exact step of every mode under a force constant over the step. The modes go up
+    to the frequencies a blow of this length excites (``fine``: more of them); shorter waves follow
+    the force at once and are added to the stress in closed form."""
     ei = target.e * 1e9 * thick**3 / 12  # per width
-    if shape == "beam":
-        n = modes or 60
-        k = np.arange(1, 2 * n, 2)
-        w = (k * math.pi / length) ** 2 * math.sqrt(ei / (target.rho * thick))
-        gen = np.full(n, target.rho * thick * width * length / 2)  # generalised mass
-        bend = target.e * 1e9 * thick / 2 * (k * math.pi / length) ** 2  # stress per deflection
-        whole = target.rho * thick * width * length
-    else:
-        d = ei / (1 - target.nu**2)
-        n = modes or 40
-        ii, j = np.meshgrid(np.arange(1, 2 * n, 2), np.arange(1, 2 * n, 2))
-        a, b = (ii * math.pi / length) ** 2, (j * math.pi / width) ** 2
-        w = ((a + b) * math.sqrt(d / (target.rho * thick))).ravel()
-        gen = np.full(w.size, target.rho * thick * length * width / 4)
-        bend = (6 * d / thick**2 * np.maximum(a + target.nu * b, b + target.nu * a)).ravel()
-        whole = target.rho * thick * length * width
     mass = ball.rho * 4 / 3 * math.pi * radius**3
     kh = hertz(ball, target, radius)
     # contact time of the ball on a solid block (Hertz): sets the step
     solid = 2.9432 * (1.25 * mass / kh) ** 0.4 * speed**-0.2
-    total = duration or min(max(6 * solid, 2.2 * 2 * math.pi / float(w.min())), 400 * solid)
-    steps = int(min(24000, max(3000, 150 * total / solid)))
-    dt = total / steps
-    keep = max(1, steps // 500)
+    solid_f = kh * (1.25 * mass * speed**2 / kh) ** 0.6
+    d = ei / (1 - target.nu**2)
+    heavy = target.rho * thick
+    stiff = ei if shape == "beam" else d
+    short = length if shape == "beam" else min(length, width)
+    top = fine * max(math.sqrt(32 / solid * math.sqrt(heavy / stiff)), 50 * math.pi / short)
+    whole = heavy * width * length
+    if shape == "beam":
+        n = min(max(60, math.ceil(top * length / 2 / math.pi)), 20000)
+        k = np.arange(1, 2 * n, 2) * math.pi / length
+        w = k**2 * math.sqrt(ei / heavy)
+        gen = np.full(n, whole / 2)  # generalised mass
+        bend = target.e * 1e9 * thick / 2 * k**2  # stress per deflection
+        extra = 0.0
+    else:
+        a = (np.arange(1, top * length / math.pi + 1, 2) * math.pi / length) ** 2
+        b = (np.arange(1, top * width / math.pi + 1, 2) * math.pi / width) ** 2
+        aa, bb = np.meshgrid(a, b)
+        keep_modes = aa + bb <= top**2
+        aa, bb = aa[keep_modes], bb[keep_modes]
+        if aa.size > 120_000:
+            raise ValueError("the plate is too large and thin for this short blow: take a smaller "
+                             "piece of it, the waves do not come back in time")  # fmt: skip
+        w = (aa + bb) * math.sqrt(d / heavy)
+        gen = np.full(w.size, whole / 4)
+        from scipy.special import j1
+
+        spot = _patch((0.75 * solid_f * radius / (kh * 0.75 / math.sqrt(radius))) ** (1 / 3), thick)
+        x = np.sqrt(aa + bb) * spot
+        blur = 2 * j1(x) / x
+        # bending over the shorter span is the larger one
+        across = aa + target.nu * bb if length <= width else bb + target.nu * aa
+        bend = 6 * d / thick**2 * across * blur
+        # stress per force of the waves left out: M = F(1+ν)/4π · tail
+        extra = 6 / thick**2 * (1 + target.nu) / (4 * math.pi) * _tail(top * spot)
+    still = float((bend / gen / w**2).sum()) + extra  # stress per slow force
+    soft = float((1 / gen / w**2).sum())  # movement per slow force
+    dt = solid / 100
+    period = 2 * math.pi / float(w.min())
     c, s = np.cos(w * dt), np.sin(w * dt)
     u, du = np.zeros_like(w), np.zeros_like(w)
-    x, v, f, impulse = 0.0, speed, 0.0, 0.0
-    T, F, W, X, S = [0.0], [0.0], [0.0], [0.0], [0.0]
-    peak = most_w = most_s = 0.0
-    last = 0.0
-    for i in range(1, steps + 1):
-        if i % 256 == 0:
+    x0, v, f, impulse, t = 0.0, speed, 0.0, 0.0, 0.0
+    T, F, W, S = [0.0], [0.0], [0.0], [0.0]
+    peak = most_w = most_s = last = 0.0
+    budget_steps = int(min(40_000, 3e8 / w.size))
+    done, hits, on = False, 0, False
+
+    def note(force: float, mid: float, stress: float, keep: bool) -> None:
+        nonlocal peak, most_w, most_s
+        peak, most_w, most_s = max(peak, force), max(most_w, mid), max(most_s, stress)
+        if keep:
+            for column, value in zip((T, F, W, S), (t, force, mid, stress), strict=True):
+                column.append(value)
+
+    step = 0
+    while step < budget_steps and not done:
+        step += 1
+        if step % 128 == 0:
             budget.check()
         fm, f1 = f, f
-        for _ in range(3):  # the fm force of the step, found by repetition
+        for _ in range(3):  # the mean force of the step, found by repetition
             st = fm / gen / w**2
             u1 = st + (u - st) * c + du / w * s
             du1 = -(u - st) * w * s + du * c
-            x1 = x + v * dt - fm / mass * dt**2 / 2
+            x1 = x0 + v * dt - fm / mass * dt**2 / 2
             press = x1 - float(u1.sum())
             f1 = kh * press**1.5 if press > 0 else 0.0
             fm = (f + f1) / 2
-        u, du, x, v, f = u1, du1, x1, v - fm / mass * dt, f1
+        u, du, x0, v, f, t = u1, du1, x1, v - fm / mass * dt, f1, t + dt
         impulse += fm * dt
         if f1 > 0:
-            last = i * dt
-        mid, stress = float(u.sum()), float((u * bend).sum())
-        peak, most_w, most_s = max(peak, f1), max(most_w, mid), max(most_s, stress)
-        if i % keep == 0:
-            for column, value in zip((T, F, W, X, S), (i * dt, f1, mid, x, stress), strict=True):
-                column.append(value)
+            hits += not on
+            on, last = True, t
+        else:
+            on = False
+        note(f1, float(u.sum()), float((u * bend).sum()) + extra * f1, step % 4 == 0)
+        if on or t - last < 2 * solid or t > 1.1 * period:
+            done = t > 1.1 * period and not on
+            continue
+        # free flight: the rest of the first swing at once, until the part meets the ball again
+        rest = np.linspace(0, max(1.1 * period - t, 0), 500)[1:]
+        gap, t0 = rest[0], t
+        for i, r in enumerate(rest):
+            if i % 32 == 0:
+                budget.check()
+            un = u * np.cos(w * r) + du / w * np.sin(w * r)
+            mid = float(un.sum())
+            if x0 + v * r > mid:
+                r = max(r - gap, 0.0)  # back to before they meet
+                u, du = (u * np.cos(w * r) + du / w * np.sin(w * r),
+                         -u * w * np.sin(w * r) + du * np.cos(w * r))  # fmt: skip
+                x0, t, last = x0 + v * r, t0 + r, t0 + r
+                break
+            t = t0 + r
+            note(0.0, mid, float((un * bend).sum()), True)
+        else:
+            done = True
     energy = mass * speed**2 / 2
     p0 = (6 * peak / math.pi**3 / radius**2) ** (1 / 3) * (kh * 0.75 / math.sqrt(radius)) ** (2 / 3)
+    slow = math.sqrt(2 * energy / soft)
+    if not done:
+        # the ball rides on the part longer than was followed: slow figures when they are larger
+        peak, most_w = max(peak, slow), max(most_w, slow * soft)
+        most_s = max(most_s, slow * still)
+    thin = max(1, len(T) // 700)
     return {
         "force_n": peak, "deflection": most_w, "stress": most_s, "contact_s": last,
         "impulse": impulse, "rebound": -v, "energy_j": energy, "ball_kg": mass,
         "target_kg": whole, "contact_mpa": p0 / 1e6, "solid_contact_s": solid,
-        "solid_force_n": kh * (1.25 * mass * speed**2 / kh) ** 0.6,
-        "t": T, "f": F, "w": W, "x": X, "s": S,
+        "solid_force_n": solid_f, "slow_force_n": slow, "slow_stress": still, "followed": done,
+        "hits": hits, "modes": int(w.size),
+        "t": T[::thin], "f": F[::thin], "w": W[::thin], "s": S[::thin],
     }  # fmt: skip
 
 
@@ -130,15 +205,14 @@ def static_stiffness(target: Metal, shape: str, length: float, width: float, thi
 def dent(target: Metal, shape: str, energy: float, length: float, width: float, thick: float,
          speed: float) -> dict[str, float]:  # fmt: skip
     """Lasting deflection when bending hinges take ``energy`` (rigid, ideally plastic; simply
-    supported; upper bound). Rate effect after Cowper and Symonds with ε̇ = h·v/L² ×6 (beam)."""
+    supported). Rate effect after Cowper and Symonds with ε̇ = h·v/L² ×6 (beam)."""
     rate = 6 * thick * speed / length**2
     up = 1 + (rate / target.d) ** (1 / target.q) if target.d else 1.0
     y = target.yield_mpa * 1e6 * up
     if shape == "beam":
         load = 4 * y * width * thick**2 / 4 / length  # collapse load of one hinge, 4 Mp / L
     else:
-        load = 8 * y * thick**2 / 4  # square or rectangular plate, yield lines along diagonals
-        load *= (length / width + width / length) / 2
+        load = 2 * math.pi * y * thick**2 / 4  # point load on a plate held at its edge: 2π Mp
     return {"load_n": load, "deflection": energy / load, "rate": rate, "factor": up}
 
 
@@ -148,9 +222,9 @@ def dent(target: Metal, shape: str, energy: float, length: float, width: float, 
 def crush(
     m: Metal, shape: str, size: float, wall: float, length: float, mass: float, speed: float
 ) -> dict[str, Any]:
-    """Folding of a round (``size``: mean diameter) or square (mean side) tube under a falling or
-    rolling mass: Alexander 1960, Abramowicz and Jones 1984 and 1986, Wierzbicki and Abramowicz
-    1983 for the square one."""
+    """Folding of a round (``size``: mean diameter) or square (mean side) tube under a falling mass,
+    whose weight goes on pushing: Abramowicz and Jones 1984 and 1986 (after Alexander 1960),
+    Wierzbicki and Abramowicz 1983 for the square one."""
     y = (m.yield_mpa + m.strength) / 2 * 1e6
     if shape == "round":
         m0 = 2 / math.sqrt(3) * y * wall**2 / 4
@@ -173,13 +247,15 @@ def crush(
     column = math.pi**2 * m.e * 1e9 * second / (2 * length) ** 2  # one end free: worst case
     energy = mass * speed**2 / 2
     most = part * length
-    used = energy / mean
+    weight = mass * 9.80665
+    net = mean - weight  # what is left to stop it
+    used = energy / net if net > 0 else math.inf
     grams = m.rho * area * length
     return {
         "mean_n": mean, "static_n": static, "mode": mode, "first_n": max(first, mean),
         "column_n": column, "crush": min(used, most), "most": most, "enough": used <= most,
-        "energy_j": energy, "holds_j": mean * most, "tube_kg": grams,
+        "energy_j": energy, "holds_j": max(net, 0.0) * most, "weight_n": weight, "tube_kg": grams,
         "per_kg_j": mean * most / grams, "g": mean / mass / 9.80665, "factor": up, "rate": rate,
         "stop_s": 2 * min(used, most) / speed,
-        "left_speed": math.sqrt(max(0.0, 2 * (energy - mean * most) / mass)),
+        "left_speed": math.sqrt(max(0.0, 2 * (energy - net * most) / mass)),
     }  # fmt: skip

@@ -64,7 +64,7 @@ Standing: Earth twin agent continues; at most 2–3 parallel agents.
 | M4 sensors | built: `vector.sensors` (pure), thirteen `sensor.*` tools (R0), 48 library parts, API, HUD workspace with 3D views and charts, chat in EN and AR (`docs/sensors.md`, evidence `docs/verification/d6/m4/`). First review 3/5; its five errors and the four of the second are fixed; third review: PASS, 4/5 |
 | M6 headset | built: `vector.headset` and `headset.*` (nine tools; ray tracing with Optiland in the forge worker), API, HUD headset lab, chat rules in EN and AR (`docs/headset.md`, evidence `docs/verification/d6/m6/`). Security audit PASS (low risk); second independent review PASS 4/5. Open: no renderer for a real headset, readings typed in |
 | M8 lighting | built: `vector.lighting` (pure), eight `light.*` tools (R0), API, HUD light lab, lamps and glowing parts in real units in the 3D studio, chat rules in EN and AR (`docs/lighting.md`, evidence `docs/verification/d6/m8/`). Security audit passed (low risk). First review 3/5; its four errors are fixed; second review: PASS, 4/5 |
-| M5 protection | built: `vector.protection` (pure), nine `protect.*` tools (R0), API, HUD protection lab with drawings and animation, chat rules in EN and AR (`docs/protection.md`, evidence `docs/verification/d6/m5/`). Security audit and independent review running |
+| M5 protection | built: `vector.protection` (pure), ten `protect.*` tools (R0), API, HUD protection lab with drawings and animation, chat rules in EN and AR (`docs/protection.md`, evidence `docs/verification/d6/m5/`). Security audit PASS WITH FIXES (fixed); first review 3/5, its six errors are fixed, second review running |
 | M7 | planned |
 | #8 | planned |
 | Owner acceptance | none yet |

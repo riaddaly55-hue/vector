@@ -1703,7 +1703,8 @@ _PROTECT_WORDS = frozenset(
     ما ماذا معنى يعني تعني هو هي كم احسب أوجد من في على عند و درجة الحماية حماية الرمز رمز سقوط
     يسقط سقطت كتلة جسم رغوة الرغوة وسادة سماكة سمك كغ كيلوغرام متر م مم ملم مليمتر مسافة مسافات
     الزحف والزحف الخلوص والخلوص الهوائي السطحية العزل عزل فولت لـ ل لجهد جهد معزز المعزز أساسي
-    حلقة الحلقة مانعة تسرب التسرب أورينغ مكبس لمكبس قطر بقطر قطره بضغط ضغط بار تباطؤ أقل
+    حلقة الحلقة مانعة تسرب التسرب أورينغ مكبس لمكبس عمود لعمود قضيب لقضيب قطر
+    بقطر قطره بضغط ضغط بار تباطؤ أقل
     بوليسترين بوليبروبيلين بوليإيثيلين موسع""".split()  # noqa: SIM905
 )
 #: foams a request can name, with the usual density
@@ -1732,11 +1733,11 @@ def _protect(text: str) -> EngineIntent | None:
         used.append(m)
         return float(m[1])
 
-    code = re.search(r"\bIP\s?([0-6])([0-9])\b", t)
+    code = re.search(r"\bIP\s?([0-6X])([0-9X])\b", t)
     if _SEQUENCE_WORD.search(t) or (_FEA_EXPLAIN.search(t) and not code):
         return None
     if code:
-        used, args = [code], {"solid": code[1], "water": code[2]}
+        used, args = [code], {"solid": code[1], "water": code[2], "code_only": True}
         tool, en, ar = "enclosure", "Meaning of an IP code", "معنى رمز الحماية"
     elif re.search(r"\bcreepage\b|\bclearance\b|الزحف|الخلوص", t, re.I):
         volt = number("v|volts?|فولت")
@@ -1754,7 +1755,7 @@ def _protect(text: str) -> EngineIntent | None:
         bore, bar = number("mm|مم|ملم|مليمتر"), number("bar|بار")
         if bore is None or not 11 <= bore <= 3000 or (bar or 0) > 1000:
             return None
-        rod = re.search(r"\brod\b", t, re.I)
+        rod = re.search(r"\brod\b|عمود|قضيب", t, re.I)
         args = {"kind": "rod" if rod else "piston", "bore_mm": bore}
         if bar is not None:
             args["bar"] = bar
@@ -1763,6 +1764,9 @@ def _protect(text: str) -> EngineIntent | None:
         kg, thick, limit = number("kg|kilograms?|كغ|كيلوغرام"), number("mm|مم|ملم"), number("g")
         height = number("m|met(?:er|re)s?|متر|م")
         kinds = [x for x in _FOAMS if re.search(x[0], t, re.I)]
+        # "from 30 mm onto 1 m of foam": the units say which is which only in the usual order
+        if re.search(r"(?:from|من)\s+" + _NUM + r"\s*(?:mm|مم|ملم)", t, re.I):
+            return None
         if kg is None or height is None or len(kinds) != 1 or (thick is None and limit is None):
             return None
         if not (0.001 <= kg <= 2000 and 0.001 <= height <= 60):

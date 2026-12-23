@@ -12,7 +12,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
 from vector.tools.base import Args, Out, Tool, ToolContext, define
 from vector.tools.models import Limits, ToolError
@@ -1857,8 +1857,13 @@ def _choose(a: ChooseArgs) -> tuple[dict[str, Any], str]:
 # ---- error budget
 
 
+def _printable(s: str) -> str:
+    """No line breaks, control or direction signs: the text is repeated in the answer."""
+    return "".join(c for c in s if c.isprintable())
+
+
 class ErrorPart(Args):
-    name: Name
+    name: Annotated[Name, AfterValidator(_printable)]
     size: Num = _f(0, 1e12, ..., "size of the error, see per and shape")
     per: Literal["value", "reading", "kelvin"] = Field(
         "value", description="size in the unit, as a share of the reading, or per kelvin"
@@ -1871,7 +1876,7 @@ class ErrorPart(Args):
 
 class BudgetArgs(Args):
     reading: Num = _f(-1e12, 1e12, 25.0)
-    unit: str = Field("°C", max_length=12)
+    unit: Annotated[str, AfterValidator(_printable)] = Field("°C", max_length=12)
     parts: list[ErrorPart] = Field(
         default_factory=lambda: [
             ErrorPart(name="accuracy", size=0.1),

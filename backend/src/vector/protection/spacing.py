@@ -43,7 +43,7 @@ ALTITUDE = [(2000, 1.0), (3000, 1.14), (4000, 1.29), (5000, 1.48), (6000, 1.70),
 #: kV/mm at 1 mm, exponent of thickness, comparative tracking index; to check
 SOLIDS = {
     "fr4": ("FR-4 laminate", 40.0, 0.5, 175),
-    "polyimide": ("polyimide film", 118.0, 0.35, 150),
+    "polyimide": ("polyimide film", 63.0, 0.43, 150),
     "ptfe": ("PTFE", 24.0, 0.5, 600),
     "pet": ("polyester film", 65.0, 0.4, 400),
     "pc": ("polycarbonate", 30.0, 0.5, 225),

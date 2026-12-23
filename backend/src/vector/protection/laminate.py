@@ -9,6 +9,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from vector.kernel import budget
+
 type Arr = NDArray[np.float64]
 
 
@@ -209,8 +211,14 @@ def progressive(
     """Load factors at which plies fail one group after another until nothing carries more."""
     weak = [""] * len(angles)
     out: list[dict[str, Any]] = []
+    whole = 0.0
     for _ in range(2 * len(angles)):
+        budget.check()
         r = solve(p, angles, load, dt, rule, weak)
+        give = float(load @ r["inv"] @ load)
+        whole = whole or give
+        if give > 30 * whole:  # nothing stiff is left in the direction of the load
+            break
         lam = min(x["reserve"] for x in r["plies"])
         if not math.isfinite(lam):
             break
@@ -221,6 +229,6 @@ def progressive(
             weak[i] = str(r["plies"][i]["mode"])
         out.append({"factor": float(lam), "plies": [i + 1 for i in gone],
                     "mode": weak[gone[0]]})  # fmt: skip
-        if all(weak) or weak.count("fibre") * 2 > len(angles):
+        if weak.count("fibre") * 2 > len(angles):
             break
     return out

@@ -122,7 +122,7 @@ export function CrushStage({ d, body }: { d: Data; body: Data }) {
 
 function Bars({ rows }: { rows: [string, number, number, string][] }) {
   const { t } = useI18n();
-  return <ul className="vx-li-bars">{rows.map(([k, v, top, unit]) => <li key={k}><span>{t(k as MessageKey)}</span><i style={{ width: `${Math.min(100, (100 * v) / top)}%` }} /><b dir="ltr">{n3(v)} / {n3(top)} {unit}</b></li>)}</ul>;
+  return <ul className="vx-li-bars">{rows.map(([k, v, top, unit]) => <li key={k}><span>{t(k as MessageKey)}</span><i style={{ width: `${Math.min(100, (100 * v) / (top || 1))}%` }} /><b dir="ltr">{n3(v)} / {n3(top)} {unit}</b></li>)}</ul>;
 }
 
 export function LaminateStage({ d, body }: { d: Data; body: Data }) {
@@ -156,7 +156,8 @@ export function WallStage({ d }: { d: Data }) {
   const { t } = useI18n(), layers = d.layers as Data[], faces = list(d, "faces_c"), hot = num(d.hot_c), cold = num(d.cold_c), all = layers.reduce((a, l) => a + num(l.mm), 0);
   // thin layers stay visible: every layer gets a base width
   const base = 26, room = 620 - base * layers.length, wide = layers.map((l) => base + (Math.max(room, 0) * num(l.mm)) / all), x = wide.reduce<number[]>((a, w) => [...a, a[a.length - 1]! + w], [140]);
-  const tone = (c: number) => 0.18 + (0.62 * (c - cold)) / (hot - cold), y = (c: number) => 300 - (240 * (c - cold)) / (hot - cold), wet = (d.wet as number[] | undefined) ?? [];
+  const tone = (c: number) => 0.18 + (0.62 * (c - cold)) / (hot - cold), y = (c: number) => 300 - (240 * (c - cold)) / (hot - cold), inside = (d.wet_inside as { layer: number; at: number }[] | undefined) ?? [];
+  const wet: [number, number][] = [...((d.wet as number[] | undefined) ?? []).map((k): [number, number] => [x[k]!, faces[k]!]), ...inside.map((i): [number, number] => [x[i.layer]! + i.at * wide[i.layer]!, faces[i.layer]! + i.at * (faces[i.layer + 1]! - faces[i.layer]!)])];
   const line = [[20, hot], [105, hot], ...faces.map((c, i) => [x[i]!, c]), [795, cold], [880, cold]] as [number, number][];
   return (
     <div className="vx-li-stack" data-testid="pr-wall">
@@ -168,7 +169,7 @@ export function WallStage({ d }: { d: Data }) {
         <polyline points={line.map(([a, c]) => `${a},${y(c)}`).join(" ")} fill="none" stroke={DARK} strokeWidth={7} strokeOpacity={0.6} />
         <polyline points={line.map(([a, c]) => `${a},${y(c)}`).join(" ")} fill="none" stroke={PALE} strokeWidth={3} data-testid="pr-profile" />
         {typeof d.dew_c === "number" && d.dew_c > cold && d.dew_c < hot && <g><line x1={20} x2={880} y1={y(d.dew_c)} y2={y(d.dew_c)} stroke={LIGHT} strokeDasharray="4 6" /><text x={880} y={y(d.dew_c) - 6} textAnchor="end" fill={LIGHT}>{t("pr.h.dew_c")} {n3(d.dew_c)} °C</text></g>}
-        {wet.map((k) => <g key={k} data-testid="pr-wet"><circle cx={x[k]} cy={y(faces[k]!)} r={13} fill={DARK} stroke={FIRE} strokeWidth={3} /><path d={`M ${x[k]} ${y(faces[k]!) - 7} q 9 11 0 13 q -9 -2 0 -13`} fill={LIGHT} /></g>)}
+        {wet.map(([px, c]) => <g key={px} data-testid="pr-wet"><circle cx={px} cy={y(c)} r={13} fill={DARK} stroke={FIRE} strokeWidth={3} /><path d={`M ${px} ${y(c) - 7} q 9 11 0 13 q -9 -2 0 -13`} fill={LIGHT} /></g>)}
         <text x={20} y={y(hot) - 10} fill={PALE}>{n3(hot)} °C</text><text x={880} y={y(cold) + 24} textAnchor="end" fill={PALE}>{n3(cold)} °C</text>
       </svg>)}
       <p className="vx-ms-dim">{t(wet.length ? "pr.s.wet" : "pr.s.wall2")}</p>
@@ -211,7 +212,7 @@ export function SpacingStage({ d }: { d: Data }) {
 }
 
 export function SealStage({ d, body }: { d: Data; body: Data }) {
-  const { t } = useI18n(), depth = num(d.depth_mm), width = num(d.width_mm), gap = body.kind === "face" ? 0 : num(body.gap_mm), cord = num(d.thin_cord), k = Math.min(520 / width, 200 / depth), h = depth + gap, wrong = d.wrong as string[];
+  const { t } = useI18n(), depth = num(d.depth_mm), width = num(d.width_mm), gap = num(d.gap_mm), cord = num(d.thin_cord), k = Math.min(520 / width, 200 / depth), h = depth + gap, wrong = d.wrong as string[];
   // the squeezed cord keeps its area: flat where it touches, round at the sides
   const flat = Math.max(0, (Math.PI * (cord * cord - h * h)) / 4 / h), x0 = 450 - (width * k) / 2, y0 = 120, r = Math.min(h, cord) / 2, tall = Math.min(h, cord), push = Math.max(0, width - flat - tall) * (num(body.bar) > 0 ? 1 : 0.5), left = x0 + push * k, top = y0 + (h - tall) * k;
   const states = d.states as Record<string, Data>;
@@ -228,6 +229,25 @@ export function SealStage({ d, body }: { d: Data; body: Data }) {
       <table className="vx-fz-table"><thead><tr><th>{t("pr.t.state")}</th><th>{t("pr.h.squeeze")}</th><th>{t("pr.h.fill")}</th><th>{t("pr.t.cord")}</th></tr></thead>
         <tbody>{["cold", "room", "hot"].map((s) => <tr key={s}><td>{t(`pr.t.${s}` as MessageKey)}</td><td dir="ltr">{n3(100 * num(states[s]!.squeeze))} %</td><td dir="ltr">{n3(100 * num(states[s]!.fill))} %</td><td dir="ltr">{n3(num(states[s]!.cord))} mm</td></tr>)}</tbody></table>
       {wrong.length > 0 && <ul className="vx-pr-wrong" data-testid="pr-wrong">{wrong.map((w) => <li key={w}>{t(`pr.w.${w}` as MessageKey)}</li>)}</ul>}
+    </div>
+  );
+}
+
+export function GasketStage({ d, body }: { d: Data; body: Data }) {
+  const { t } = useI18n(), n = num(body.screws), size = d.thread === null ? 64 : num(d.thread), hole = (num(body.outer_mm) + 2 * size) / 2, k = 150 / (hole + 1.6 * size), at = (i: number) => (2 * Math.PI * (i + 0.5)) / n;
+  return (
+    <div className="vx-li-stack" data-testid="pr-gasket">
+      {figure(t("pr.s.gasket"), <svg viewBox="0 0 900 340" role="img" aria-label={t("pr.s.gasket")}>
+        <circle cx={300} cy={168} r={150} fill={BROWN} fillOpacity={0.6} stroke={GOLD} />
+        <circle cx={300} cy={168} r={(num(body.outer_mm) / 2) * k} fill={LIGHT} fillOpacity={0.8} />
+        <circle cx={300} cy={168} r={(num(d.mean_mm) / 2) * k} fill="none" stroke={DARK} strokeDasharray="4 4" />
+        <circle cx={300} cy={168} r={(num(body.inner_mm) / 2) * k} fill={DARK} stroke={GOLD} />
+        <text x={300} y={174} textAnchor="middle" fill={PALE}>{n3(num(body.bar))} bar</text>
+        {Array.from({ length: n }, (_, i) => <circle key={i} cx={300 + hole * k * Math.cos(at(i))} cy={168 + hole * k * Math.sin(at(i))} r={Math.max(2.5, (size / 2) * k)} fill={PALE} stroke={d.thread === null ? FIRE : DARK} strokeWidth={2} data-testid="pr-screw" />)}
+        <text x={700} y={150} textAnchor="middle" fill={LIGHT} style={{ fontSize: 48 }}>{n} × {d.thread === null ? "> M64" : `M${size}`}</text>
+        <text x={700} y={190} textAnchor="middle" fill={PALE}>{n3(num(d.each_n))} N</text>
+      </svg>)}
+      <Bars rows={(["seat_n", "lift_n", "grip_n"] as const).map((x) => [`pr.h.${x}`, num(d[x]), num(d.need_n), "N"])} />
     </div>
   );
 }

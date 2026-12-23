@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from vector.kernel import budget
+
 type Arr = NDArray[np.float64]
 SIGMA = 5.670374e-8
 
@@ -39,6 +41,19 @@ LAYERS: dict[str, tuple[str, float, float, float, float, float]] = {
     "foil": ("vapour barrier foil", 0.3, 950, 1800, 100000, 80),
     "air_gap": ("still air gap, with radiation", 0.0, 1.2, 1006, 1, 1000),
 }
+
+
+#: conductivity over absolute temperature: exponent, °C the table value holds at. Fibres and
+#: powders carry more heat by radiation when hot
+WARMER = {"aerogel": (1.3, 20), "mineral_wool": (1.37, 20), "ceramic_fibre": (1.2, 600),
+          "silica_felt": (1.2, 600), "pir": (0.9, 20), "xps": (0.9, 20), "eps": (0.9, 20),
+          "cork": (0.9, 20)}  # fmt: skip
+
+
+def conductivity(key: str, mean_c: float) -> float:
+    """W/(m K) at the mean temperature of the layer; 0 for an air gap."""
+    n, ref = WARMER.get(key, (0.0, 20))
+    return float(LAYERS[key][1] * (max(mean_c, -260.0) + 273.15) ** n / (ref + 273.15) ** n)
 
 
 def gap_r(thick: float, warm: float, cold: float, e: float = 0.9) -> float:
@@ -81,9 +96,10 @@ def steady(
         for r in rs:
             faces.append(faces[-1] - q * r)
         new = [
-            gap_r(t, faces[i], faces[i + 1]) if k == "air_gap" else rs[i]
+            gap_r(t, faces[i], faces[i + 1]) if k == "air_gap"
+            else t / conductivity(k, (faces[i] + faces[i + 1]) / 2)
             for i, (k, t) in enumerate(layers)
-        ]
+        ]  # fmt: skip
         done = max((abs(a - b) / b for a, b in zip(new, rs, strict=True)), default=0) < 1e-7
         rs = [(a + b) / 2 for a, b in zip(new, rs, strict=True)]
         if done:
@@ -95,7 +111,8 @@ def condense(
     layers: list[tuple[str, float]], faces: list[float], hot: float, cold: float, rh_hot: float,
     rh_cold: float,
 ) -> dict[str, Any]:  # fmt: skip
-    """Glaser's method: vapour pressure at each face against saturation, steady."""
+    """Glaser's method: vapour pressure against saturation, steady, at the faces and at 60 depths
+    inside each layer (saturation is a curved function, so a layer can be wet with dry faces)."""
     sd = [LAYERS[k][4] * t for k, t in layers]
     p1, p2 = rh_hot * saturation(hot), rh_cold * saturation(cold)
     total = sum(sd) or 1e-9
@@ -104,22 +121,48 @@ def condense(
         run += s
         at.append(p1 + (p2 - p1) * run / total)
     sat = [saturation(t) for t in faces]
-    # metal and foil hide the faces between: look inside thick layers too
+    depth, damp, full, inside = [0.0], [at[0]], [sat[0]], []
+    for i in range(len(layers)):
+        worst, where = 1.0 + 1e-6, None
+        for j in range(1, 61):
+            x = j / 60
+            p = at[i] + x * (at[i + 1] - at[i])
+            s = saturation(faces[i] + x * (faces[i + 1] - faces[i]))
+            if j < 60 and p / s > worst:
+                worst, where = p / s, x
+            if j % 6 == 0:
+                depth.append(i + x)
+                damp.append(p)
+                full.append(s)
+        ends = max(at[i] / sat[i], at[i + 1] / sat[i + 1], 1.0)
+        if where is not None and worst > ends * 1.0001:
+            inside.append({"layer": i, "at": where, "ratio": worst})
     wet = [i for i, (a, b) in enumerate(zip(at, sat, strict=True)) if a > b * (1 + 1e-9)]
-    return {"vapour": at, "saturated": sat, "wet": wet, "dew_c": dew_point(hot, rh_hot)}
+    return {
+        "vapour": at,
+        "saturated": sat,
+        "wet": wet,
+        "inside": inside,
+        "depth": depth,
+        "damp": damp,
+        "full": full,
+        "dew_c": dew_point(hot, rh_hot),
+    }
 
 
 def warm_up(
     layers: list[tuple[str, float]], start: float, hot: float, cold: float, h_hot: float,
-    h_cold: float, seconds: float, limit: float,
+    h_cold: float, seconds: float, limit: float, mean: list[float] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
-    """The wall at ``start`` meets ``hot`` on one side: implicit finite volumes in time."""
+    """The wall at ``start`` meets ``hot`` on one side: finite volumes, exact in time.
+    ``mean``: temperature of each layer in the end, for its conductivity (the unsafe side less)."""
     dx: list[float] = []
     k: list[float] = []
     c: list[float] = []
     cells = []
-    for key, thick in layers:
+    for layer, (key, thick) in enumerate(layers):
         _, lam, rho, cp, *_ = LAYERS[key]
+        lam = conductivity(key, mean[layer]) if mean else lam
         lam = lam or thick / gap_r(thick, hot, start)
         n = max(3, min(40, math.ceil(thick / 0.001)))
         dx += [thick / n] * n
@@ -198,6 +241,7 @@ def blanket(hot: float, cold: float, layers: int, e_shield: float, e_wall: float
 
     lo, hi = 0.0, pass_(t1, t2, True)
     for _ in range(60):
+        budget.check()
         m = (lo + hi) / 2
         lo, hi = (m, hi) if top(m) < t1 else (lo, m)
     bare = SIGMA / (2 / e_wall - 1) * (t1**4 - t2**4)

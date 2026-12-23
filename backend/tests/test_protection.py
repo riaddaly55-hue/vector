@@ -45,9 +45,7 @@ def test_a_cushion_keeps_the_energy_balance_and_its_least_thickness_holds():
     top = int(np.argmax(mm))
     work = np.trapezoid(g[: top + 1] * 5 * G, mm[: top + 1] / 1000)
     fall = d["energy_j"]
-    assert work == pytest.approx(fall, rel=0.05) or work == pytest.approx(
-        fall + 5 * G * mm[top] / 1000, rel=0.05
-    )
+    assert work == pytest.approx(fall + 5 * G * mm[top] / 1000, rel=0.03)
     again, _ = run("cushion", mass_kg=5, drop_m=1, foam="epp60", thick_mm=d["least_mm"] * 1.02)
     assert again["within"] and again["peak_g"] <= 100.5
     thin, _ = run("cushion", mass_kg=5, drop_m=1, foam="epp60", thick_mm=d["least_mm"] * 0.8)
@@ -83,7 +81,7 @@ def test_a_ball_on_a_very_thick_plate_reaches_hertz():
 
 
 def test_crush_force_of_tubes():
-    """Alexander: P = 6 sqrt(D t) t σ0; square after Abramowicz and Jones:
+    """Order of Alexander's P = 6 sqrt(D t) t σ0 (the newer formula used is higher); square after Abramowicz and Jones:
     52.22 (c/t)^(1/3) M0. Both without the speed factor."""
     m = K.BY_KEY["steel"]
     slow = {s: K.crush(m, s, 0.05, 0.0015, 0.2, 5, 0.01) for s in ("round", "square")}
@@ -99,6 +97,57 @@ def test_a_short_tube_reports_the_speed_that_is_left():
     left = math.sqrt(2 * (d["energy_j"] - d["holds_j"]) / 900)
     assert not d["enough"] and d["left_speed"] == pytest.approx(left, rel=0.01)
     assert "too short" in text
+
+
+def test_the_weight_goes_on_pushing_the_tube():
+    d, _ = run("crush", mass_kg=3000, drop_m=0.15)
+    need = d["energy_j"] / (d["mean_n"] - 3000 * G)
+    assert not d["enough"] and 1000 * need > d["most_mm"]
+    d, text = run("crush", mass_kg=5000, drop_m=0.09)
+    assert not d["enough"] and "never stops" in text
+    d, _ = run("crush")
+    assert d["energy_j"] + 300 * G * d["crush_mm"] / 1000 == pytest.approx(
+        d["mean_n"] * d["crush_mm"] / 1000
+    )
+    with pytest.raises(ValueError, match="cracks"):
+        run("crush", material="steel_hard")
+
+
+def test_large_thin_plate_and_slow_stress():
+    """Force on an endless plate: ball on a Hertz spring and a dashpot 8 sqrt(D ρ h) (Zener 1941).
+    Slow stress of a square plate after Roark: 3P/2πh² [(1+ν) ln(2b/πr') + 0.435]."""
+    s, b = K.BY_KEY["steel"], K.BY_KEY["steel_hard"]
+    r = K.strike(s, b, 0.01, 3.0, "plate", 1.0, 1.0, 0.002)
+    d = s.e * 1e9 * 0.002**3 / 12 / (1 - s.nu**2)
+    slow, kh = 8 * math.sqrt(d * s.rho * 0.002), K.hertz(b, s, 0.01)
+    x = u = top = 0.0
+    v, dt = 3.0, 2e-8
+    for _ in range(40000):
+        f = kh * max(x - u, 0.0) ** 1.5
+        top = max(top, f)
+        u, x, v = u + f / slow * dt, x + v * dt, v - f / r["ball_kg"] * dt
+    assert r["force_n"] == pytest.approx(top, rel=0.04)
+    fine = K.strike(s, b, 0.01, 3.0, "plate", 1.0, 1.0, 0.002, fine=1.6)
+    assert fine["force_n"] == pytest.approx(r["force_n"], rel=0.03)
+    assert fine["stress"] == pytest.approx(r["stress"], rel=0.03)
+    h = 0.008
+    r = K.strike(s, b, 0.01, 1.0, "plate", 0.2, 0.2, h)
+    e = 1 / (2 * (1 - 0.3**2) / 206e9)
+    spot = K._patch((0.75 * r["solid_force_n"] * 0.01 / e) ** (1 / 3), h)
+    roark = 3 / (2 * math.pi * h * h) * (1.3 * math.log(0.4 / math.pi / spot) + 0.435)
+    assert r["slow_stress"] == pytest.approx(roark, rel=0.01)
+    with pytest.raises(ValueError, match="too large and thin"):
+        K.strike(s, b, 0.01, 3.0, "plate", 5.0, 5.0, 0.0005)
+
+
+def test_long_calculations_can_be_stopped():
+    from vector.kernel import budget
+
+    slow = {"mass_kg": 2000, "speed": 0.01, "thick_mm": 1000, "area_cm2": 40000, "limit_g": 1}
+    many = {"angles": [k * 1.7 - 85 for k in range(100)], "nx": 0, "mx": 1e6, "ply": "eglass"}
+    for tool, args in (("cushion", slow), ("laminate", many)):
+        with budget.limit(0.05), pytest.raises(budget.TooLong):
+            run(tool, **args)
 
 
 # ---- laminates
@@ -133,6 +182,23 @@ def test_an_unsymmetric_stack_warps():
 
 
 # ---- insulation
+
+
+def test_last_failure_is_that_of_the_fibres():
+    d, _ = run("laminate", angles=[0, 90, 90, 0], nx=100, ny=100)
+    # after the matrix has cracked, the fibres of two plies carry each load
+    p = L.BY_KEY["t300"]
+    assert d["last_factor"] == pytest.approx(p.xt * 2 * p.thick / 100, rel=0.05)
+    hot, _ = run("laminate", angles=[0, 90, 90, 0], nx=100, cooled_k=150)
+    assert hot["last_factor"] == pytest.approx(d["last_factor"], rel=0.05)
+    assert "Buckling" in run("laminate", nx=-100)[1]
+
+
+def test_water_inside_a_layer_with_dry_faces():
+    d, text = run("wall", layers=[("mineral_wool", 200)], hot_humid=0.7)
+    assert d["wet"] == [] and d["wet_inside"][0]["at"] == pytest.approx(0.74, abs=0.03)
+    assert d["wet_inside"][0]["ratio"] == pytest.approx(1.14, abs=0.02) and "inside layer 1" in text
+    assert "No condensation" in run("wall", layers=[("mineral_wool", 200)], hot_humid=0.3)[0:2][1]
 
 
 def test_layers_in_series_and_condensation():
@@ -205,9 +271,49 @@ def test_ip_codes_and_screws():
     assert d["code"] == "IP67" and d["tight"] and "IEC 60529" in text
     assert d["bar"] == pytest.approx(0.0981, rel=0.01)
     assert d["count"] * d["each_n"] == pytest.approx(d["total_n"], rel=1e-6)
-    assert d["total_n"] >= 520 * 2 + 0.00981 * 16000
+    # water outside presses the cover on: the screws load the seal only
+    assert d["total_n"] == pytest.approx(520 * 2)
     soft, words = run("enclosure", cover_gpa=2.3, cover_mm=2, pitch_mm=150)
     assert not soft["tight"] and "closer" in words
+
+
+def test_meaning_of_a_code_without_screws_and_jets_without_pressure():
+    d, text = run("enclosure", solid="X", water="7", code_only=True)
+    assert d["code"] == "IPX7" and "screws" not in text
+    d, _ = run("enclosure", water="9")
+    assert d["each_n"] == pytest.approx(1040 / 9) and d["press_mm"] == 0
+    deep, words = run("enclosure", water="8", depth_m=50, length_mm=100, width_mm=100)
+    # square plate held at its edge: w = 0.0444 p a⁴/(E t³), stress 0.287 p a²/t² (ν = 0.3)
+    p = 0.0981 * 50 * 0.1
+    assert deep["press_mm"] == pytest.approx(0.0444 * p * 1e8 / (69000 * 64), rel=0.04)
+    assert deep["press_mpa"] == pytest.approx(0.287 * p * 1e4 / 16, rel=0.04)
+    assert "inwards" in words
+
+
+def test_face_and_rod_rings():
+    for args in ({}, {"bore_mm": 15}, {"bore_mm": 30}):
+        d, text = run("seal", kind="face", **args)
+        assert d["good"] and d["stretch"] == pytest.approx(0, abs=1e-3), text
+        assert d["thin_cord"] == pytest.approx(3.53)
+    d, _ = run("seal", kind="face", depth_mm=2.3, width_mm=5.6)
+    assert d["squeeze"] == pytest.approx(1 - 2.3 / 3.53, abs=1e-3) and "squeeze_high" in d["wrong"]
+    d, _ = run("seal", kind="rod", bore_mm=20, inner_mm=40)
+    assert "ring_loose" in d["wrong"]
+    assert run("seal", kind="rod", bore_mm=20)[0]["good"]
+    assert run("seal", cord_mm=0.5, bore_mm=10)[0]["good"]
+    assert "gap_wide" in run("seal", rubber="vmq", bar=100)[0]["wrong"]
+
+
+def test_ring_gasket_by_hand():
+    """b0 = N/2 = 7.5 mm, b = 2.52 sqrt(b0); Wm2 = π b G y; Wm1 = π/4 G² P + 2 b π G m P."""
+    d, text = run("gasket", material="fibre", inner_mm=100, outer_mm=130, bar=10)
+    b = 2.52 * math.sqrt(7.5)
+    g = 130 - 2 * b
+    assert d["seat_n"] == pytest.approx(math.pi * b * g * 25.5, rel=1e-6)
+    assert d["lift_n"] + d["grip_n"] == pytest.approx(
+        math.pi / 4 * g * g + 2 * b * math.pi * g * 2.75, rel=1e-6
+    )
+    assert d["thread"] == 10 and "ASME" in text
 
 
 # ---- tools and chat
@@ -215,7 +321,7 @@ def test_ip_codes_and_screws():
 
 def test_every_tool_is_pure_and_bounded():
     tools = T.protection_tools()
-    assert len(tools) == 9 and CAPABILITIES["protect.model"].min_risk == Risk.R0
+    assert len(tools) == 10 and CAPABILITIES["protect.model"].min_risk == Risk.R0
     assert all(t.definition.risk == 0 and t.definition.side_effect == "none" for t in tools)
 
 
@@ -242,8 +348,8 @@ def test_wrong_input_is_refused(tool, args):
 @pytest.mark.parametrize(
     ("text", "tool", "args"),
     [
-        ("What does IP67 mean?", "enclosure", {"solid": "6", "water": "7"}),
-        ("ماذا يعني IP54؟", "enclosure", {"solid": "5", "water": "4"}),
+        ("What does IP67 mean?", "enclosure", {"solid": "6", "water": "7", "code_only": True}),
+        ("ماذا يعني IP54؟", "enclosure", {"solid": "5", "water": "4", "code_only": True}),
         ("creepage and clearance for 230 V", "spacing", {"working_v": 230.0}),
         ("reinforced clearance for 400 V, pollution degree 3", "spacing",
          {"working_v": 400.0, "degree": 3, "reinforced": True}),
@@ -269,6 +375,7 @@ def test_chat_requests_are_read_exactly(text, tool, args):
     "text",
     [
         "drop 5 kg on foam",
+        "drop 5 kg from 30 mm onto 1 m of EPP foam",
         "drop 5 kg from 1 m on 30 mm of EPP foam with a velcro strap",
         "What does IP99 mean?",
         "clearance for a 12 mm hole",

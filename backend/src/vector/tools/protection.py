@@ -5,6 +5,7 @@ computation (R0, ``protect.model``). Methods, checks and limits: docs/protection
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
@@ -108,6 +109,10 @@ def _cushion(a: CushionArgs) -> tuple[dict[str, Any], str]:
         if mine["least_mm"]
         else f" No thickness of this foam on this area keeps it under {a.limit_g:g} g."
     )
+    if foam.density * area * a.thick_mm / 1000 > a.mass_kg:
+        text += (
+            " The pad weighs more than the body: its own inertia, left out here, rules the blow."
+        )
     return data, f"{text} {CHECK}"
 
 
@@ -140,7 +145,6 @@ def _strike(a: StrikeArgs) -> tuple[dict[str, Any], str]:
     size = (a.length_mm / 1000, a.width_mm / 1000, a.thick_mm / 1000)
     r = K.strike(m, b, a.ball_mm / 1000, v, a.shape, *size)
     k = K.static_stiffness(m, a.shape, *size)
-    soft = math.sqrt(2 * r["energy_j"] * k)
     d = K.dent(m, a.shape, r["energy_j"], *size, v)
     # first yield under a ball at p0 = 1.6 yield (Johnson 1985)
     local = r["contact_mpa"] > 1.6 * m.yield_mpa
@@ -151,7 +155,8 @@ def _strike(a: StrikeArgs) -> tuple[dict[str, Any], str]:
         "contact_us": 1e6 * r["contact_s"], "deflection_mm": 1000 * r["deflection"],
         "stress_mpa": r["stress"] / 1e6, "yield_mpa": strong, "rate_factor": d["factor"],
         "contact_mpa": r["contact_mpa"], "dents": local, "bends": bends,
-        "slow_force_n": soft, "solid_force_n": r["solid_force_n"], "rebound": r["rebound"],
+        "slow_force_n": r["slow_force_n"], "followed": r["followed"], "hits": r["hits"],
+        "solid_force_n": r["solid_force_n"], "rebound": r["rebound"],
         "ball_kg": r["ball_kg"], "target_kg": r["target_kg"], "stiffness_n_mm": k / 1000,
         "left_mm": 1000 * d["deflection"] if bends else 0.0, "collapse_n": d["load_n"],
         "waves": {"us": _list(1e6 * x for x in r["t"]), "n": _list(r["f"]),
@@ -162,17 +167,21 @@ def _strike(a: StrikeArgs) -> tuple[dict[str, Any], str]:
         f"{data['contact_us']:.0f} µs, the middle moves {data['deflection_mm']:.3g} mm, bending "
         f"{data['stress_mpa']:.0f} MPa against {strong:.0f} MPa yield at this speed. "
     )
+    if r["hits"] > 1:
+        text += f"It touches the part {r['hits']} times in that time. "
     if m.key == "glass":
         text += "Glass breaks from flaws: treat this as likely to break. " if bends or local else ""
     elif bends:
         text += (
-            f"It yields: the elastic figures are too high, a lasting bend of up to about "
+            f"It yields: the elastic figures are too high, a lasting bend of about "
             f"{data['left_mm']:.2g} mm follows from the energy. "
         )
     elif local:
         text += "The part stays straight, with a small dent under the ball. "
     else:
         text += "It stays elastic. "
+    if not r["followed"]:
+        text += "The ball stays on the part for long: the figures are those of a slow load. "
     return data, text + CHECK
 
 
@@ -202,6 +211,8 @@ def _crush(a: CrushArgs) -> tuple[dict[str, Any], str]:
     m, v = _of(K.BY_KEY, a.material, "material"), a.fast(1.5)
     if m.key in ("glass", "pc"):
         raise ValueError("these formulas hold for metals that fold, not for glass or plastic")
+    if m.key in ("steel_hard", "ti64"):
+        raise ValueError(f"{m.name} cracks instead of folding: use a soft steel or aluminium")
     size = (a.length_mm / 1000, a.mass_kg, v)
     r = K.crush(m, a.shape, a.size_mm / 1000, a.wall_mm / 1000, *size)
     walls = [a.wall_mm * 1.12 ** (k - 8) for k in range(17)]
@@ -213,7 +224,8 @@ def _crush(a: CrushArgs) -> tuple[dict[str, Any], str]:
         "crush_mm": 1000 * r["crush"], "most_mm": 1000 * r["most"], "enough": r["enough"],
         "holds_j": r["holds_j"], "tube_kg": r["tube_kg"], "per_kg_j": r["per_kg_j"],
         "g": r["g"], "stop_ms": 1000 * r["stop_s"], "left_speed": r["left_speed"],
-        "mode": r["mode"], "bends": bends, "rate_factor": r["factor"], "column_n": r["column_n"],
+        "mode": r["mode"], "bends": bends, "weight_n": r["weight_n"],
+        "rate_factor": r["factor"], "column_n": r["column_n"],
         "sweep": {"mm": _list(ok), "crush_mm": _list(1000 * x["crush"] for x in rows),
                   "g": _list(x["g"] for x in rows), "enough": [x["enough"] for x in rows]},
     }  # fmt: skip
@@ -224,9 +236,15 @@ def _crush(a: CrushArgs) -> tuple[dict[str, Any], str]:
     text += (
         f", by {data['crush_mm']:.0f} of {data['most_mm']:.0f} mm; {r['g']:.0f} g on average. "
         if r["enough"]
-        else f"; it is too short: used up at {_say(r['holds_j'])} J, {r['left_speed']:.1f} m/s are "
-        "left. "
+        else f"; it is too short: used up, {r['left_speed']:.1f} m/s are left. "
     )
+    if r["weight_n"] >= r["mean_n"]:
+        text += (
+            f"The weight alone, {r['weight_n'] / 1000:.3g} kN, is more than the tube holds: it "
+            "never stops this mass. "
+        )
+    if m.key == "al6061":
+        text += "This alloy in T6 often cracks instead of folding: annealed or 6063 is safer. "
     text += f"First peak up to {r['first_n'] / 1000:.3g} kN. "
     if bends:
         text += "It would rather bend sideways than fold: make it shorter or guide it. "
@@ -301,6 +319,8 @@ def _laminate(a: LaminateArgs) -> tuple[dict[str, Any], str]:
         f"First failure at {first['factor']:.2f} times this load ({first['mode']}, ply "
         f"{', '.join(map(str, first['plies'][:6]))}), the last at {last['factor']:.2f} times. "
     )
+    if min(a.nx, a.ny) < 0 or a.nxy:
+        text += "Buckling is not checked: a thin plate can buckle far below this load. "
     if not flat:
         text += "The stack is not symmetric: it warps under load and heat. "
     if not data["holds"]:
@@ -362,7 +382,9 @@ def _wall(a: WallArgs) -> tuple[dict[str, Any], str]:
     if a.hot_c <= 80 and a.cold_c >= -60:
         c = W.condense(layers, s["faces"], a.hot_c, a.cold_c, a.hot_humid, a.cold_humid)
         data |= {"dew_c": c["dew_c"], "wet": c["wet"], "vapour_pa": _list(c["vapour"]),
-                 "saturated_pa": _list(c["saturated"])}  # fmt: skip
+                 "saturated_pa": _list(c["saturated"]), "wet_inside": c["inside"],
+                 "damp": {"at": _list(c["depth"]), "pa": _list(c["damp"]),
+                          "full": _list(c["full"])}}  # fmt: skip
         if c["wet"]:
             text += "Water condenses " + (
                 "on the warm face. "
@@ -370,14 +392,29 @@ def _wall(a: WallArgs) -> tuple[dict[str, Any], str]:
                 else f"at joint {c['wet'][0]} from the "
                 "warm side: put a vapour barrier on the warm side. "
             )
-        else:
-            text += "No condensation at the joints. "
+        if c["inside"]:
+            x = max(c["inside"], key=lambda i: i["ratio"])
+            text += (
+                f"Water condenses inside layer {x['layer'] + 1} from the warm side "
+                f"({W.LAYERS[layers[x['layer']][0]][0]}), {100 * x['at']:.0f}% of the way through: "
+                "put a vapour barrier on the warm side. "
+            )
+        if not c["wet"] and not c["inside"]:
+            text += "No condensation. "
     if over:
         text += f"Too hot for: {', '.join(over)}. "
     if a.limit_c is not None:
         start = a.start_c if a.start_c is not None else a.cold_c
         w = W.warm_up(
-            layers, start, a.hot_c, a.cold_c, a.hot_h, a.cold_h, 60 * a.minutes, a.limit_c
+            layers,
+            start,
+            a.hot_c,
+            a.cold_c,
+            a.hot_h,
+            a.cold_h,
+            60 * a.minutes,
+            a.limit_c,
+            [(p + q) / 2 for p, q in pairwise(s["faces"])],
         )
         data["heat"] = {
             "minutes": _list(w["t"] / 60), "face_c": _list(w["face"]), "limit_c": a.limit_c,
@@ -465,13 +502,20 @@ def _spacing(a: SpacingArgs) -> tuple[dict[str, Any], str]:
                                                for g in gaps)},
     }  # fmt: skip
     kind = "Reinforced" if a.reinforced else "Basic"
+    weak = (
+        "A tracking index below 175 is not recommended above 630 V in pollution degree 3. "
+        if cti < 175 and a.degree == 3 and a.working_v > 630
+        else ""
+    )
+    data["weak"] = bool(weak)
     return data, (
         f"{kind} insulation for {a.working_v:g} V: at least {r['clearance_mm']:.2f} mm through air "
         f"and {r['creepage_mm']:.2f} mm along the surface ({name}, group "
         f"{'I' * r['group']}, pollution degree {a.degree}, "
+        f"overvoltage category {('I', 'II', 'III', 'IV')[a.category - 1]}, "
         f"{r['designed_impulse_v']:.0f} V impulse). {a.sheet_mm:g} mm of {name} breaks down near "
-        f"{kv:.3g} kV in a short test. Tables of IEC 60664-1 typed from memory: compare with the "
-        "current edition; product standards can ask for more."
+        f"{kv:.3g} kV in a short test. {weak}Tables of IEC 60664-1 typed from memory: compare with "
+        "the current edition; product standards can ask for more."
     )
 
 
@@ -489,7 +533,7 @@ class SealArgs(Args):
     inner_mm: Num | None = _f(0.5, 3000, None, "inner diameter of the ring; none: a fitting one")
     depth_mm: Num | None = _f(0.2, 20, None, "groove depth; none: the usual one")
     width_mm: Num | None = _f(0.3, 40, None, "groove width; none: the usual one")
-    gap_mm: Num = _f(0, 2, 0.05, "slit on one side")
+    gap_mm: Num = _f(0, 2, 0.05, "slit on one side; a face groove has none")
     rubber: Key = "nbr"
     shore: Num | None = _f(40, 95, None, "hardness Shore A")
     bar: Num = _f(0, 1000, 10.0)
@@ -510,25 +554,24 @@ def _seal(a: SealArgs) -> tuple[dict[str, Any], str]:
 
     rubber = _of(E.RUBBERS, a.rubber, "rubber")
     shore = a.shore or rubber[1]
-    depth, width = E.groove(a.kind, a.cord_mm)
+    gap = 0.0 if a.kind == "face" else a.gap_mm  # the faces touch
+    depth, width = E.groove(a.kind, a.cord_mm, gap)
     depth, width = a.depth_mm or depth, a.width_mm or width
     if width < 0.8 * a.cord_mm or depth > 1.5 * a.cord_mm:
         raise ValueError("the groove does not fit this cord")
-    seat = {"piston": a.bore_mm - 2 * (depth + a.gap_mm), "rod": a.bore_mm,
+    seat = {"piston": a.bore_mm - 2 * (depth + gap), "rod": a.bore_mm,
             "face": a.bore_mm - 2 * a.cord_mm}[a.kind]  # fmt: skip
     if seat <= 0:
         raise ValueError("the groove is deeper than the part")
     inner = a.inner_mm or round(seat / (1.0 if a.kind != "piston" else 1.02), 2)
-    r = E.ring(a.kind, a.bore_mm, a.cord_mm, inner, depth, width, a.gap_mm, a.rubber, shore,
+    r = E.ring(a.kind, a.bore_mm, a.cord_mm, inner, depth, width, gap, a.rubber, shore,
                a.bar, a.low_c, a.high_c)  # fmt: skip
-    if a.kind == "face":
-        r["stretch"] = seat / inner - 1
-    bad = E.judge(a.kind, r, a.rubber, a.gap_mm, a.low_c, a.high_c)
+    bad = E.judge(a.kind, r, a.rubber, gap, a.low_c, a.high_c)
     data = {
         **{k: x for k, x in r.items() if k not in ("cold", "room", "hot")},
         "states": {k: r[k] for k in ("cold", "room", "hot")}, "wrong": bad, "good": not bad,
         "squeeze": r["room"]["squeeze"], "fill": r["room"]["fill"], "inner_mm": inner,
-        "depth_mm": depth, "width_mm": width, "shore": shore, "name": rubber[0],
+        "depth_mm": depth, "width_mm": width, "gap_mm": gap, "shore": shore, "name": rubber[0],
     }  # fmt: skip
     say = {
         "squeeze_low": "too little squeeze", "squeeze_high": "too much squeeze",
@@ -540,7 +583,8 @@ def _seal(a: SealArgs) -> tuple[dict[str, Any], str]:
     return data, (
         f"O-ring {inner:g} × {a.cord_mm:g} mm, {rubber[0]} {shore:g} Shore A, groove {depth:g} × "
         f"{width:g} mm: squeeze {100 * data['squeeze']:.0f}%, fill {100 * data['fill']:.0f}%, "
-        f"stretch {100 * r['stretch']:.1f}%, {_say(r['force_n'])} N to press it in. "
+        f"stretch {100 * r['stretch']:.1f}%, squeezed with {_say(r['force_n'])} N around the ring. "
+        + (f"Slit {gap:g} mm on one side. " if gap else "")
         + (
             "Fits the usual limits. "
             if not bad
@@ -551,8 +595,9 @@ def _seal(a: SealArgs) -> tuple[dict[str, Any], str]:
 
 
 class EnclosureArgs(Args):
-    solid: Literal["0", "1", "2", "3", "4", "5", "6"] = "6"
-    water: Literal["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] = "7"
+    solid: Literal["0", "1", "2", "3", "4", "5", "6", "X"] = "6"
+    water: Literal["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "X"] = "7"
+    code_only: bool = Field(False, description="only the meaning of the code, no screws")
     depth_m: Num = _f(0.05, 100, 1.0, "depth under water, for 7 and 8")
     length_mm: Num = _f(10, 3000, 160.0, "inside of the seal")
     width_mm: Num = _f(10, 3000, 100.0)
@@ -567,26 +612,92 @@ def _enclosure(a: EnclosureArgs) -> tuple[dict[str, Any], str]:
     from vector.protection import seal as E
 
     code = E.ip(a.solid, a.water, a.depth_m)
-    b = E.bolts(2 * (a.length_mm + a.width_mm), a.seal_n_mm, code["bar"], a.length_mm * a.width_mm,
+    end = "The code is earned by the test of IEC 60529, not by calculation."
+    notes = "".join(f"Note: {n}. " for n in code["notes"])
+    head = f"IP{a.solid}{a.water}: solids: {code['solid']}; water: {code['water']}. "
+    if a.code_only:
+        return {"code": f"IP{a.solid}{a.water}", **code}, head + notes + end
+    # water outside presses the cover onto the box: the screws only load the seal
+    b = E.bolts(2 * (a.length_mm + a.width_mm), a.seal_n_mm, 0.0, a.length_mm * a.width_mm,
                 a.pitch_mm, a.cover_mm, a.cover_gpa, a.flange_mm)  # fmt: skip
+    bow, stress = E.pressed(code["bar"], a.length_mm, a.width_mm, a.cover_mm, a.cover_gpa)
     pitches = [a.pitch_mm * f for f in (0.4, 0.6, 0.8, 1.0, 1.25, 1.5, 2.0, 2.5)]
-    rows = [E.bolts(2 * (a.length_mm + a.width_mm), a.seal_n_mm, code["bar"],
+    rows = [E.bolts(2 * (a.length_mm + a.width_mm), a.seal_n_mm, 0.0,
                     a.length_mm * a.width_mm, p, a.cover_mm, a.cover_gpa, a.flange_mm)
             for p in pitches]  # fmt: skip
     data = {
-        "code": f"IP{a.solid}{a.water}", **code, **b, "tight": b["bow_mm"] <= 0.1,
+        "code": f"IP{a.solid}{a.water}", **code, **b, "press_mm": bow, "press_mpa": stress,
+        "tight": b["bow_mm"] <= 0.1,
         "sweep": {"mm": _list(x["pitch_mm"] for x in rows),
                   "bow": _list(x["bow_mm"] for x in rows)},
     }  # fmt: skip
     text = (
-        f"IP{a.solid}{a.water}: {code['solid']}; {code['water']}. {b['count']:g} screws, "
+        f"{head}{b['count']:g} screws, "
         f"{_say(b['each_n'])} N each; the cover bows {b['bow_mm']:.2g} mm between them"
     )
     text += (
         ". " if data["tight"] else ": too much for a seal, put them closer or use a thicker cover. "
     )
-    text += "".join(f"Note: {n}. " for n in code["notes"])
-    return data, text + "The code is earned by the test of IEC 60529, not by calculation."
+    if bow:
+        text += (
+            f"The water presses the cover {bow:.2g} mm inwards in the middle, {stress:.3g} MPa "
+            "in the cover. "
+        )
+        if bow > a.cover_mm:
+            text += "That is more than its thickness: use a thicker cover or ribs. "
+    return data, text + notes + end
+
+
+class GasketArgs(Args):
+    material: Key = "fibre"
+    inner_mm: Num = _f(5, 5000, 100.0)
+    outer_mm: Num = _f(8, 5200, 130.0, "outside of the gasket, within the screws")
+    bar: Num = _f(0, 400, 10.0, "pressure inside")
+    temp_c: Num = _f(-200, 800, 20.0)
+    screws: int = Field(8, ge=3, le=120)
+    allowed_mpa: Num = _f(20, 800, 170.0, "stress allowed in the screws in use: class 8.8 about "
+                          "170 under this rule")  # fmt: skip
+
+    @model_validator(mode="after")
+    def _ring(self) -> GasketArgs:
+        if self.outer_mm < self.inner_mm + 4:
+            raise ValueError("the gasket must be at least 2 mm wide")
+        return self
+
+
+def _gasket(a: GasketArgs) -> tuple[dict[str, Any], str]:
+    from vector.protection import seal as E
+
+    name, m, y, most = _of(E.GASKETS, a.material, "gasket")
+    r = E.gasket(a.material, a.inner_mm, a.outer_mm, a.bar, a.screws, a.allowed_mpa)
+    bars = [max(a.bar, 1.0) * f / 8 for f in range(21)]
+    rows = [E.gasket(a.material, a.inner_mm, a.outer_mm, p, a.screws, a.allowed_mpa) for p in bars]
+    hot = a.temp_c > most
+    around = math.pi * (a.outer_mm + 2 * (r["thread"] or 64)) / a.screws
+    wide = around > 8 * (r["thread"] or 64)
+    data = {
+        **r, "name": name, "m": m, "y_mpa": y, "too_hot": hot, "pitch_mm": around, "wide": wide,
+        "sweep": {"bar": _list(bars), "need_n": _list(x["need_n"] for x in rows),
+                  "seat_n": _list(x["seat_n"] for x in rows)},
+    }  # fmt: skip
+    text = (
+        f"Ring gasket of {name}, {a.inner_mm:g} to {a.outer_mm:g} mm: {_say(r['seat_n'])} N to "
+        f"seat it, {_say(r['lift_n'] + r['grip_n'])} N to keep it tight at {a.bar:g} bar. "
+        f"{a.screws} screws carry {_say(r['each_n'])} N each: "
+    )
+    text += (
+        f"M{r['thread']} at up to {a.allowed_mpa:g} MPa. "
+        if r["thread"]
+        else "more than M64 can hold, use more screws. "
+    )
+    if wide:
+        text += "The screws stand far apart: the flange can bow between them, use more. "
+    if hot:
+        text += f"Too hot for this gasket (up to {most} °C). "
+    return data, text + (
+        "Factors m and y of ASME VIII typed from memory: check them. A pressure vessel needs the "
+        "full rules and an inspector."
+    )
 
 
 _TOOLS: list[tuple[str, str, str, type[Args], Model, float]] = [
@@ -608,6 +719,8 @@ _TOOLS: list[tuple[str, str, str, type[Args], Model, float]] = [
      "allowed slit, cold and hot.", SealArgs, _seal, 15.0),
     ("enclosure", "Enclosure and IP code", "Meaning of an IP code (IEC 60529), screw number and "
      "load for a sealed cover, bow between screws.", EnclosureArgs, _enclosure, 15.0),
+    ("gasket", "Flange gasket", "Ring gasket between flanges after ASME VIII: load to seat it, "
+     "load to keep it tight under pressure, screws.", GasketArgs, _gasket, 15.0),
 ]  # fmt: skip
 
 #: arguments of each tool, for the REST route
@@ -633,7 +746,7 @@ def protection_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.2.0" if key == "crush" else "0.1.0",
+                version="0.1.0" if key == "gasket" else "0.3.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/protection.md.",
             ),

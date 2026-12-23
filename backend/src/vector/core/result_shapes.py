@@ -421,6 +421,13 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.count", "number of screws"),
         ("data.each_n", "load of each screw, N"),
         ("data.tight", "true when the cover stays flat enough"),
+        ("data.press_mm", "movement of the cover inwards under water, mm"),
+    ],
+    "protect.gasket": [
+        _TEXT,
+        ("data.need_n", "load all screws must hold, N"),
+        ("data.each_n", "load of each screw, N"),
+        ("data.thread", "smallest metric thread, mm; null when none is enough"),
     ],
     "feasibility.analyze": [
         _TEXT,

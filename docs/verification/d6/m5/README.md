@@ -14,6 +14,15 @@ was tested in the real world. Before this work the HUD had no protection workspa
 | `spacing.jpg` | Clearance and creepage for 230 V, drawn as the smallest allowed arrangement. |
 | `seal.jpg`, `ar_seal.jpg` | O-ring squeezed in its groove, cold and hot. |
 | `enclosure.jpg` | IP67 cover with its screws. |
+| `gasket.jpg` | Ring gasket between flanges with its screws. |
+| `inside.jpg` | Water condensing inside a layer whose faces are dry. |
 | `chat_en.jpg`, `chat_ar.jpg` | A drop on foam and the meaning of IP67 in chat, read by rules. |
+
+## Reviews
+
+First independent review 3/5. It found, among others: a face-groove O-ring calculated with a false stretch, a ring of any
+size accepted on a rod, the weight of the falling mass left out for crush tubes, forces on large thin plates that did not
+converge, condensation inside a layer missed, and the jet pressure of IP69 put on the whole cover. All are fixed and
+tested; a gasket tool was added. Security audit: PASS WITH FIXES, low risk (two calculations could not be stopped quickly; fixed).
 
 Methods, checks and limits: [`docs/protection.md`](../../../protection.md).
