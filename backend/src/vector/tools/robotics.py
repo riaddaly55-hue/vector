@@ -687,7 +687,7 @@ def _finite(x: Any) -> bool:
 
 def _handler(tid: str, fn: Model, seconds: float) -> Callable[[Any, ToolContext], Awaitable[Any]]:
     def work(a: Any, stopped: Callable[[], bool]) -> tuple[dict[str, Any], str]:
-        from vector.robotics import budget
+        from vector.kernel import budget
 
         if not _BUSY.acquire(timeout=5):
             raise ToolError("busy", "two robot calculations are already running; try again")

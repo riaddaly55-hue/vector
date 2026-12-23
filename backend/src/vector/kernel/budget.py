@@ -1,7 +1,7 @@
 """How long one calculation may run and how much it may hold.
 
-A thread cannot be stopped from outside, so every calculation checks its own limit: all of them
-go through ``arm.frames``, which calls ``check``."""
+A thread cannot be stopped from outside, so every calculation checks its own limit: the long loops
+call ``check``."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def check() -> None:
     if now is None:
         return
     if time.monotonic() > now[0]:
-        raise TooLong("the calculation took too long: use a shorter motion or a simpler layout")
+        raise TooLong("the calculation took too long: use a smaller or simpler problem")
     if now[1]():
         raise TooLong("the calculation was cancelled")
 

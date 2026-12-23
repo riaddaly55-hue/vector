@@ -10,6 +10,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from vector.kernel.budget import check
+
 type Arr = NDArray[np.float64]
 
 
@@ -265,6 +267,7 @@ def calibrate(
         return x[:4], d, x[4 + len(free) :].reshape(-1, 6)
 
     def image(x: Arr) -> Arr:
+        check()
         k, d, ps = split(x)
         out = []
         for p in ps:
@@ -293,7 +296,7 @@ def calibrate(
     j = fit.jac.toarray() if hasattr(fit.jac, "toarray") else np.asarray(fit.jac)
     dof = max(1, seen.size - n)
     cov = np.linalg.pinv(j.T @ j) * float(fit.fun @ fit.fun) / dof
-    sd = np.sqrt(np.diag(cov))
+    sd = np.sqrt(np.maximum(np.diag(cov), 0))
     sdd = np.zeros(5)
     sdd[free] = sd[4 : 4 + len(free)]
     return {

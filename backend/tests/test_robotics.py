@@ -14,7 +14,8 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("scipy")
 
 from vector.core.engines import _robot  # noqa: E402
-from vector.robotics import arm, budget, plan  # noqa: E402
+from vector.kernel import budget  # noqa: E402
+from vector.robotics import arm, plan  # noqa: E402
 from vector.robotics.cell import DT  # noqa: E402
 from vector.robotics.collide import (  # noqa: E402
     Box,

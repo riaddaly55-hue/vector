@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from vector.kernel.budget import check
+
 type Arr = NDArray[np.float64]
 
 
@@ -142,9 +144,15 @@ def bearing_signal(
     t = np.arange(n) / rate_hz
     x = unbalance * np.sin(2 * math.pi * tones["shaft"] * t) + rng.normal(0, floor, n)
     if fault:
+        if tones[fault] > rate_hz / 2:
+            raise ValueError(
+                f"the damage would show at {tones[fault]:.0f} Hz, more than half the sampling rate "
+                f"of {rate_hz:g} Hz: check the bearing's dimensions and speed"
+            )
         at = np.cumsum(rng.normal(1, 0.005, int(tones[fault] * seconds) + 2)) / tones[fault]
         load = 1 + 0.6 * np.cos(2 * math.pi * tones["shaft"] * at) if fault == "inner_race" else 1.0
         for a, h in zip(at, np.broadcast_to(load, at.shape), strict=True):
+            check()
             i = int(a * rate_hz)
             s = t[i : i + int(0.004 * rate_hz)] - a
             x[i : i + len(s)] += (

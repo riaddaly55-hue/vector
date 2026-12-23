@@ -13,8 +13,8 @@ from typing import Any
 
 import numpy as np
 
+from vector.kernel.budget import check
 from vector.robotics.arm import Arr, Robot, fk, ik, pose, rot
-from vector.robotics.budget import check
 from vector.robotics.collide import Box, Scene, between, capsules, depth, segment_box
 from vector.robotics.plan import Move, plan, retime, straight
 

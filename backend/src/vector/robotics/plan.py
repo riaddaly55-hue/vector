@@ -10,8 +10,8 @@ from typing import Any
 import numpy as np
 from scipy.interpolate import CubicSpline
 
+from vector.kernel.budget import count
 from vector.robotics.arm import Arr, Robot, fk, ik, pose, rot, rotvec
-from vector.robotics.budget import count
 from vector.robotics.collide import Scene
 
 

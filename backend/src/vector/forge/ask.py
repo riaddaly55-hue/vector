@@ -209,12 +209,11 @@ def context(studio: dict[str, Any] | None) -> str | None:
     if not studio or studio.get("design", DESIGN) != DESIGN:
         return None
     m = _model(studio)
-    parts = ", ".join(f"{a.get('key')} ({a.get('component')})" for a in m.added) or "none"
+    parts = ", ".join(str(a.get("component")) for a in m.added) or "none"
     values = ", ".join(f"{k}={v:g}" for k, v in m.params.items())
     return (
-        f"The engineering studio is open on the detailed 6-axis arm (forge.design, design "
-        f"{DESIGN}). Its parameters now: {values}. Added parts: {parts}. To change it, call "
-        "forge.design with action build and ALL these params, with the changed ones replaced."
+        f"Studio: detailed 6-axis arm open. To change it call forge.design, action build, design "
+        f"{DESIGN}, with ALL params, the changed ones replaced: {values}. Added parts: {parts}"
     )
 
 

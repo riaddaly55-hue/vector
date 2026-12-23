@@ -412,3 +412,22 @@ def test_limits_on_the_size_of_a_request() -> None:
     ):
         with pytest.raises(ValidationError):
             tool.ARGS[key](**bad)
+
+
+def test_a_calculation_ends_by_itself() -> None:
+    from vector.kernel import budget
+
+    with budget.limit(-1), pytest.raises(budget.TooLong):
+        run("imu", seconds=30, gyro_noise_dps=0.01, acc_noise_ug=100)
+    with budget.limit(60, lambda: True), pytest.raises(budget.TooLong, match="cancelled"):
+        run("calibrate", kind="camera")
+    # a damage tone far above the sampling rate made one step per impact, millions of them
+    with pytest.raises(ValueError, match="sampling rate"):
+        run("diagnostics", kind="bearing", fault="ball", ball_mm=0.3, pitch_mm=5000, rpm=60000)
+
+
+def test_inputs_without_a_single_step_are_refused() -> None:
+    with pytest.raises(ValueError):
+        run("environment", quantity="particles", counts_cm3=[], edges_um=[1.0])
+    with pytest.raises(ValueError, match="time step"):
+        run("fuse", sensors=[{"name": "a", "sd_m": 0.1, "rate_hz": 0.1}], seconds=1)

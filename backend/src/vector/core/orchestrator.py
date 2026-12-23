@@ -19,9 +19,9 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal, Protocol, cast
+from typing import Annotated, Any, Literal, Protocol, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from vector.agents import CATALOGUE, AgentRegistry, Coordinator, RuleExecutor
 from vector.core import engines as ENGINES
@@ -50,6 +50,7 @@ from vector.core.understanding import (
     understand,
 )
 from vector.core.verification import Check, Verification, digest, summarize, verify_output
+from vector.forge.added import MAX_ADDED, AddedSpec
 from vector.kernel import content as content_marks
 from vector.kernel.events import EventBus
 from vector.memory import MemoryService, SourceRef
@@ -126,8 +127,13 @@ class StudioModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     design: str = Field(pattern=r"^[a-z0-9_]{1,24}$")
-    params: dict[str, float] = Field(default_factory=dict, max_length=16)
-    added: list[dict[str, Any]] = Field(default_factory=list, max_length=40)
+    params: dict[
+        Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,24}$")],
+        Annotated[float, Field(allow_inf_nan=False)],
+    ] = Field(default_factory=dict, max_length=16)
+    # the same check as in the tool: only plain keys and parts of the library, because these words
+    # also reach the planner
+    added: list[AddedSpec] = Field(default_factory=list, max_length=MAX_ADDED)
 
 
 class StudioPort(Protocol):
@@ -192,6 +198,21 @@ class _Handle:
     @property
     def state(self) -> TaskState:
         return TaskState(self.record.state)
+
+
+def keep_added_parts(plan: dict[str, Any] | None, studio: dict[str, Any] | None) -> None:
+    """A planned rebuild of the open model that says nothing about the parts the owner added
+    keeps them: leaving them out must not delete them."""
+    if not studio or not studio["added"]:
+        return
+    for step in (plan or {}).get("steps") or []:
+        args = step["arguments"]
+        if (
+            step["tool_id"] == "forge.design"
+            and args.get("action") == "build"
+            and args.get("design") == studio["design"]
+        ):
+            args.setdefault("added", studio["added"])
 
 
 def _open_studio(cmd: ChatCommand) -> dict[str, Any] | None:
@@ -2442,6 +2463,7 @@ class CoreEngine:
                 },
             )
             return None
+        keep_added_parts(report.plan, _open_studio(cmd))
         run = PlanRun.new(h.record.conversation_id, h.record.id, h.record.request_id, cmd.content)
         run.data = {**report_data(report), "actor": actor, "privacy": privacy}
         self.planruns.save(run)

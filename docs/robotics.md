@@ -63,7 +63,7 @@ noted. The first link is checked against everything except the surface its robot
 - Parts are held from straight above at their centre; insertion, fastening and compliance are not
   simulated.
 - The schedule is a good one, not a proven optimum. Robots are stationary where they wait; the
-  checks run every 0.05 s.
+  checks run every 0.05 s (robot to robot every 0.0125 s).
 - Planning is a random search with a fixed seed: the same input gives the same result; a failure
   means "not found", not "impossible".
 - Inverse kinematics is numeric: with redundant arms it returns samples of the solutions.

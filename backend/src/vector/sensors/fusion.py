@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from vector.kernel.budget import check
+
 type Arr = NDArray[np.float64]
 
 
@@ -58,6 +60,8 @@ def track(
     """Constant-velocity Kalman filter over simulated readings. The target accelerates by
     ``accel_sd`` (RMS) and keeps that up for about ``tau_s``. Each sensor: ``sd`` (m),
     ``every`` (time steps), ``wrong`` (share of false readings), ``near`` and ``far`` (m)."""
+    if len(times) < 2:
+        raise ValueError("no time step: choose a longer time or a faster sensor")
     rng = np.random.default_rng(seed)
     dt = float(times[1] - times[0])
     f = np.array([[1, dt], [0, 1]])
@@ -67,6 +71,8 @@ def track(
     reads: list[list[tuple[float, float]]] = [[] for _ in sensors]
     refused, nis = 0, []
     for i, t in enumerate(times):
+        if i % 256 == 0:
+            check()
         x, p = f @ x, f @ p @ f.T + q
         for k, s in enumerate(sensors):
             if i % int(s["every"]) or not s["near"] <= truth[i] <= s["far"]:

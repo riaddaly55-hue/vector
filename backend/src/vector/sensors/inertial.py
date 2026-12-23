@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from vector.kernel.budget import check
+
 type Arr = NDArray[np.float64]
 G0 = 9.80665
 
@@ -87,6 +89,7 @@ def calibrate_accelerometer(still: Arr, g: float = G0) -> dict[str, Any]:
         return np.array([[p[3], p[6], p[7]], [0, p[4], p[8]], [0, 0, p[5]]]), p[:3]
 
     def err(p: Arr) -> Arr:
+        check()
         m, b = full(p)
         out: Arr = np.linalg.norm((still - b) @ m.T, axis=1) - g
         return out
@@ -214,6 +217,8 @@ def attitude_filter(
     eye = np.eye(6)
     still = (acc_sd**2 + move_sd**2 * max(1.0, 2 * move_tau_s * rate_hz)) / G0**2
     for i in range(n):
+        if i % 256 == 0:
+            check()
         w = gyro[i] - b
         q = qmul(q, qexp(w * dt))
         q /= np.linalg.norm(q)
@@ -282,6 +287,8 @@ def complementary(gyro: Arr, acc: Arr, mag: Arr | None, rate_hz: float, tau_s: f
     q = triad(acc[0], None if mag is None else mag[0])
     out = np.zeros((len(gyro), 4))
     for i in range(len(gyro)):
+        if i % 256 == 0:
+            check()
         q = qmul(q, qexp(gyro[i] / rate_hz))
         r = matrix(q).T
         v = r @ np.array([0, 0, 1.0])

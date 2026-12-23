@@ -57,5 +57,5 @@ the right value, and the accelerometer calibration accepted readings from too fe
 - ISO 20816-3 zones apply to the machine groups of the standard, measured on the bearing housing.
 - Coverage is geometry: light, contrast and detection quality are not included. The greedy choice is not
   proven to be the best.
-- Time: the largest input each tool accepts ends in about 10 s on this machine (time limits 10 to 60 s); two
-  calculations run at once.
+- Time: every calculation ends by itself 7 s before the tool's time limit (20 to 60 s) and when the request
+  is cancelled. The slowest inputs found took 10 to 20 s here. Two calculations run at once.

@@ -22,8 +22,8 @@ Num = Annotated[float, Field(allow_inf_nan=False)]
 Name = Annotated[str, StringConstraints(min_length=1, max_length=40, strip_whitespace=True)]
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{2,24}$")]
 NOTE = "Model, not a measurement: no sensor is connected."
-# two at a time; the largest input every tool accepts ends in about 10 s (docs/sensors.md), well
-# inside its time limit, so a slot is never held by a calculation nobody waits for
+# two at a time; each ends by itself before the service stops waiting for it (kernel.budget), so a
+# slot is never held by a calculation nobody waits for
 _BUSY = threading.BoundedSemaphore(2)
 
 
@@ -599,10 +599,10 @@ class EnvironmentArgs(Args):
     absorbance_per_ppm_m: Num = _f(1e-7, 1, 0.0018, "effective, of the filter band")
     molar_g: Num = _f(1, 500, 44.01)
     counts_cm3: tuple[Annotated[float, Field(ge=0, le=1e7)], ...] = Field(
-        (30.0, 8.0, 1.5, 0.05), max_length=32
+        (30.0, 8.0, 1.5, 0.05), min_length=1, max_length=32
     )
     edges_um: tuple[Annotated[float, Field(gt=0, le=1000)], ...] = Field(
-        (0.3, 0.5, 1.0, 2.5, 10.0), max_length=33
+        (0.3, 0.5, 1.0, 2.5, 10.0), min_length=2, max_length=33
     )
     density: Num = _f(0.1, 25, 1.65, "g/cm³ of the particles")
     flow_l_min: Num = _f(0.01, 100, 0.1)
@@ -1572,24 +1572,30 @@ def _coverage(a: CoverageArgs) -> tuple[dict[str, Any], str]:
 Model = Callable[[Any], tuple[dict[str, Any], str]]
 
 
-def _handler(tid: str, fn: Model) -> Callable[[Any, ToolContext], Awaitable[Any]]:
-    def work(a: Any) -> tuple[dict[str, Any], str]:
+def _handler(tid: str, fn: Model, seconds: float) -> Callable[[Any, ToolContext], Awaitable[Any]]:
+    def work(a: Any, stopped: Callable[[], bool]) -> tuple[dict[str, Any], str]:
+        from vector.kernel import budget
+
+        if fn is _library:  # a table: nothing to calculate, nothing to wait for
+            data, text = fn(a)
+            return _clean(data), text
         if not _BUSY.acquire(timeout=5):
             raise ToolError("busy", "two sensor calculations are already running; try again")
         try:
-            data, text = fn(a)
+            with budget.limit(seconds - 7, stopped):
+                data, text = fn(a)
             return _clean(data), text
         finally:
             _BUSY.release()
 
-    async def handle(a: Any, _ctx: ToolContext) -> SensorOut:
+    async def handle(a: Any, ctx: ToolContext) -> SensorOut:
         try:
-            data, text = await asyncio.to_thread(work, a)
+            data, text = await asyncio.to_thread(work, a, ctx.cancel.is_set)
         except ImportError as exc:
             raise ToolError("unavailable", "sensor models need the scientific packages") from exc
         except MemoryError as exc:
             raise ToolError("invalid_params", "this needs too much memory") from exc
-        except (ValueError, OverflowError, ZeroDivisionError, ArithmeticError) as exc:
+        except (ValueError, OverflowError, ZeroDivisionError, ArithmeticError, IndexError) as exc:
             raise ToolError("invalid_params", str(exc) or "outside the model") from exc
         return SensorOut(tool=tid, data=data, text=f"{text} {NOTE}")
 
@@ -1726,13 +1732,13 @@ def sensor_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.1.0",
+                version="0.2.0" if key == "environment" else "0.1.0",
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/sensors.md.",
             ),
             args,
             SensorOut,
-            _handler(f"sensor.{key}", fn),
+            _handler(f"sensor.{key}", fn, limit),
             _scope,
             _sources,
             _health,

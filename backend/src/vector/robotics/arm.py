@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from vector.robotics.budget import check
+from vector.kernel.budget import check
 
 type Arr = NDArray[np.float64]
 EYE = np.eye(4)
