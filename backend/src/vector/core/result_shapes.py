@@ -751,6 +751,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "protect.spacing": {"working_v": 230, "category": 2, "degree": 2, "material": "fr4"},
     "protect.seal": {"kind": "piston", "bore_mm": 50, "cord_mm": 3.53, "bar": 10},
     "protect.enclosure": {"solid": "6", "water": "7", "length_mm": 160, "width_mm": 100},
+    "protect.gasket": {},
     "feasibility.analyze": {"concept": "personal flight pack"},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},
