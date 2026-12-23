@@ -60,27 +60,42 @@ def segments(a: Arr, b: Arr, c: Arr, d: Arr) -> Arr:
     return out
 
 
-def segment_box(a: Arr, b: Arr, box: Box) -> Arr:
+def _outside(x: Arr, half: Arr) -> Arr:
+    out: Arr = np.linalg.norm(np.maximum(np.abs(x) - half, 0), axis=-1)
+    return out
+
+
+def segment_box(a: Arr, b: Arr, box: Box, enough: Arr | None = None) -> Arr:
     """Distance from segments to a solid box. Along a segment the distance to a convex body is a
-    convex function, so a golden-section search finds its minimum."""
+    convex function, so a golden-section search finds its minimum (within 0.03 mm per metre).
+
+    ``enough`` (same shape as the result): segments whose midpoint shows that they are farther
+    than this are not refined; their value is then an upper bound above ``enough``."""
     c, s = np.cos(box.yaw), np.sin(box.yaw)
     turn = np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
     p, q = (a - box.centre) @ turn.T, (b - box.centre) @ turn.T
-
-    def dist(t: Arr) -> Arr:
-        x = p + t[..., None] * (q - p)
-        out: Arr = np.linalg.norm(np.maximum(np.abs(x) - box.half, 0), axis=-1)
-        return out
-
+    half = box.half
+    mid = _outside((p + q) / 2, half)
+    best: Arr = np.minimum(mid, np.minimum(_outside(p, half), _outside(q, half)))
+    if enough is None:
+        need = best > 0
+    else:
+        need = (best > 0) & (mid - np.linalg.norm(q - p, axis=-1) / 2 < enough)
+    if not np.any(need):
+        return best
+    p, d = p[need], (q - p)[need]
     g = (np.sqrt(5) - 1) / 2
-    lo, hi = np.zeros(p.shape[:-1]), np.ones(p.shape[:-1])
-    for _ in range(26):
-        m1, m2 = hi - g * (hi - lo), lo + g * (hi - lo)
-        left = dist(m1) <= dist(m2)
+    lo, hi = np.zeros(len(p)), np.ones(len(p))
+    m1, m2 = 1 - g + lo, g + lo
+    f1, f2 = _outside(p + m1[:, None] * d, half), _outside(p + m2[:, None] * d, half)
+    for _ in range(21):
+        left = f1 <= f2
         hi, lo = np.where(left, m2, hi), np.where(left, lo, m1)
-    best: Arr = np.minimum.reduce(
-        [dist((lo + hi) / 2), dist(np.zeros_like(lo)), dist(np.ones_like(lo))]
-    )
+        new = np.where(left, hi - g * (hi - lo), lo + g * (hi - lo))
+        f = _outside(p + new[:, None] * d, half)
+        m1, m2 = np.where(left, new, m2), np.where(left, m1, new)
+        f1, f2 = np.where(left, f, f2), np.where(left, f1, f)
+    best[need] = np.minimum(best[need], np.minimum(f1, f2))
     return best
 
 
@@ -102,7 +117,8 @@ def self_pairs(rb: Robot, rng_seed: int = 0) -> list[tuple[int, int]]:
 
 
 class Scene:
-    """One robot in its fixed surroundings: clearance of many configurations at once."""
+    """One robot in its fixed surroundings: clearance of many configurations at once. The arm may
+    come close to itself, never touch itself; the margin is kept to everything else."""
 
     def __init__(
         self,
@@ -121,18 +137,32 @@ class Scene:
         # the mounted first link stands on the floor and may stand on its table
         self.free = own > 0
 
-    def clearance(self, q: Arr) -> Arr:
+    def outside(self, q: Arr) -> Arr:
+        """Smallest distance to the boxes and the floor for each configuration."""
         q = np.atleast_2d(q)
         a, b, r, _ = capsules(self.rb, q, self.held, self.drop)
-        best = np.full(len(q), np.inf)
+        return self._outside(a, b, r)
+
+    def _outside(self, a: Arr, b: Arr, r: Arr) -> Arr:
+        best = np.full(len(a), np.inf)
         free = self.free
+        if not np.any(free):
+            return best
+        a, b, r = a[:, free], b[:, free], r[free]
+        if self.floor is not None:
+            best = (np.minimum(a[..., 2], b[..., 2]) - r - self.floor).min(-1)
         for box in self.boxes:
-            best = np.minimum(best, np.min(segment_box(a, b, box)[:, free] - r[free], -1))
-        if self.floor is not None and np.any(free):
-            low = np.minimum(a[..., 2], b[..., 2])[:, free] - r[free] - self.floor
-            best = np.minimum(best, low.min(-1))
+            best = np.minimum(best, np.min(segment_box(a, b, box, best[:, None] + r) - r, -1))
+        return best
+
+    def clearance(self, q: Arr, margin: float = 0.0) -> Arr:
+        """As ``outside``, and below ``margin`` where the arm touches itself."""
+        q = np.atleast_2d(q)
+        a, b, r, _ = capsules(self.rb, q, self.held, self.drop)
+        best = self._outside(a, b, r)
         for i, k in self.pairs:
-            best = np.minimum(best, segments(a[:, i], b[:, i], a[:, k], b[:, k]) - r[i] - r[k])
+            gap = segments(a[:, i], b[:, i], a[:, k], b[:, k]) - r[i] - r[k]
+            best = np.where(gap < 0, np.minimum(best, margin + gap), best)
         return best
 
 

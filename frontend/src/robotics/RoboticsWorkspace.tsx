@@ -17,6 +17,17 @@ const EXAMPLES = ["two_arms", "gantry_and_arm", "scara_pair"] as const;
 const MODELS = ["six_axis", "puma560", "stanford", "scara", "gantry", "planar2", "dh", "urdf"] as const;
 const RATES = [0.25, 0.5, 1, 2, 4];
 const DH = "0 90 0.4 0\n0.35 0 0 0\n0.3 0 0 0";
+/** A worked start for each robot: start joints, target, orientation, one obstacle in the way. */
+const START: Record<(typeof MODELS)[number], { from: string; target: string; rpy: string; obstacles: string }> = {
+  six_axis: { from: "-42 31 3 0 56 138", target: "0.5 0.45 0.4", rpy: "180 0 0", obstacles: "0.62 0 0.27 0.12 0.12 0.54" },
+  puma560: { from: "-25.8 -34.3 15.3 27.1 -72.9 -8.5", target: "0.29 0.51 0.88", rpy: "0 90 0", obstacles: "0.56 0.09 0.48 0.12 0.12 0.97" },
+  stanford: { from: "-60 60 0.6 0 40 0", target: "0.45 0.6 0.6", rpy: "", obstacles: "0.65 0.05 0.39 0.14 0.14 0.79" },
+  scara: { from: "8.19 79.1 0.03 97.83", target: "0.6 -0.25 0.2", rpy: "", obstacles: "0.6 0.12 0.19 0.12 0.12 0.38" },
+  gantry: { from: "1.33 0.53 0.79 0", target: "0.27 0.62 0.38", rpy: "180 0 0", obstacles: "0.25 0.17 0.24 0.12 0.12 0.49" },
+  planar2: { from: "-50 60", target: "0.4 1.4 0", rpy: "", obstacles: "1.43 0.73 0 0.15 0.15 0.2" },
+  dh: { from: "-50 20 -30", target: "0.35 0.35 0.45", rpy: "", obstacles: "0.55 0 0.28 0.1 0.1 0.56" },
+  urdf: { from: "", target: "0.4 0.2 0.4", rpy: "", obstacles: "" },
+};
 type Data = Record<string, unknown>;
 interface Answer { execution: { status: string; error: { message?: string } | null }; output: { data: Data; text: string } | null }
 interface Result { mode: Mode; data: Data; text: string }
@@ -99,7 +110,7 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [time, setTime] = useState(0);
   const [example, setExample] = useState<(typeof EXAMPLES)[number]>("two_arms"), [cell, setCell] = useState<CellSpec | null>(null), [part, setPart] = useState(0);
   const [model, setModel] = useState<(typeof MODELS)[number]>("six_axis"), [dh, setDh] = useState(DH), [modified, setModified] = useState(false), [urdf, setUrdf] = useState("");
-  const [form, setForm] = useState({ target: "0.5 0.5 0.35", rpy: "180 0 0", obstacles: "0.55 0.18 0.3 0.12 0.12 0.6\n0.2 0.55 0.2 0.2 0.12 0.4", margin: "10", from: "", to: "", path: "joint", profile: "quintic", duration: "" });
+  const [form, setForm] = useState({ ...START.six_axis, margin: "10", to: "", path: "joint", profile: "quintic", duration: "" });
   const [joints, setJoints] = useState<number[] | null>(null);
   const live = useRef(true), last = useRef(0), timer = useRef(0);
   useEffect(() => { live.current = true; return () => { live.current = false; window.clearTimeout(timer.current); }; }, []);
@@ -176,8 +187,8 @@ export default function RoboticsWorkspace({ onClose }: { onClose: () => void }) 
   };
   // each view opens with a worked generic example
   useEffect(() => { if (!results[mode] && !(mode !== "cell" && model === "urdf" && !urdf)) void run(mode); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
-  const choose = (m: (typeof MODELS)[number]) => { setModel(m); setJoints(null); setResults((s) => ({ cell: s.cell })); };
-  useEffect(() => { if (mode !== "cell" && mode !== "plan" && mode !== "trajectory" && model !== "urdf" && !results[mode]) void run(mode); }, [model]); // eslint-disable-line react-hooks/exhaustive-deps
+  const choose = (m: (typeof MODELS)[number]) => { setModel(m); setJoints(null); setForm((f) => ({ ...f, ...START[m], to: "" })); setResults((s) => ({ cell: s.cell })); };
+  useEffect(() => { if (mode !== "cell" && model !== "urdf" && !results[mode]) void run(mode); }, [model]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = results[mode] ?? null, d = shown?.data ?? {};
   const seek = useCallback((f: (v: number) => number) => setTime(f), []);

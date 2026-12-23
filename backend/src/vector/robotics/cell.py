@@ -126,14 +126,14 @@ class Cell:
         quarter = p.shape == "cylinder" or abs(p.size[0] - p.size[1]) < 1e-9
         for k in range(4 if quarter else 2):
             turn = k * math.pi / (2 if quarter else 1)
-            above = ik(rb, self._down(a + up, p.start_yaw + turn), rb.q_home, tries=16, steps=60)
+            above = ik(rb, self._down(a + up, p.start_yaw + turn), rb.q_home, tries=16, steps=35)
             for q0 in above["solutions"][:3]:
-                q1 = ik(rb, self._down(a, p.start_yaw + turn), q0, tries=1, steps=40)["solutions"]
+                q1 = ik(rb, self._down(a, p.start_yaw + turn), q0, tries=1, steps=25)["solutions"]
                 if not q1 or np.max(np.abs(q1[0] - q0)) > 1.2:
                     continue
-                far = ik(rb, self._down(b + up, p.goal_yaw + turn), q0, tries=16, steps=60)
+                far = ik(rb, self._down(b + up, p.goal_yaw + turn), q0, tries=16, steps=35)
                 for q2 in far["solutions"][:2]:
-                    q3 = ik(rb, self._down(b, p.goal_yaw + turn), q2, tries=1, steps=40)[
+                    q3 = ik(rb, self._down(b, p.goal_yaw + turn), q2, tries=1, steps=25)[
                         "solutions"
                     ]
                     if q3 and np.max(np.abs(q3[0] - q2)) <= 1.2:
@@ -173,11 +173,11 @@ class Cell:
                 why = f"{name} has no straight approach to {p.name}"
                 continue
             back = Move(down.t, down.q[::-1])
-            go, info = plan(free, start, q0, self.margin, self.seed)
+            go, info = plan(free, start, q0, self.margin, self.seed, 2)
             if go is None:
                 why = f"{name} to {p.name}: {info['reason']}"
                 continue
-            over, info = plan(carry, q0, q2, self.margin, self.seed)
+            over, info = plan(carry, q0, q2, self.margin, self.seed, 2)
             if over is None:
                 why = f"{name} carrying {p.name}: {info['reason']}"
                 continue
@@ -204,7 +204,7 @@ class Cell:
                 held.extend([ball] * len(q))
             ends = {x["kind"]: x["to"] for x in steps}
             for scene, move in ((free, go), (carry, over), (near, down), (near, lay)):
-                self.min_env = min(self.min_env, float(scene.clearance(move.q).min()))
+                self.min_env = min(self.min_env, float(scene.outside(move.q).min()))
             return Unit(np.array(rows), np.array(held), steps, ends["grip"], ends["release"]), ""
         return None, why
 

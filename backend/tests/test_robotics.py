@@ -120,6 +120,16 @@ def test_jacobian_is_the_derivative_of_the_pose_and_urdf_round_trips(name: str) 
     assert np.abs(arm.fk(back, some) - arm.fk(rb, some)).max() < 1e-9
 
 
+def test_a_wrist_turns_on_through_half_a_turn_on_a_straight_line() -> None:
+    rb = arm.preset("six_axis")
+    down = arm.rpy(math.pi, 0, 0)
+    q0 = np.radians([-45, 10, 33, 0, 48, 135])
+    q0 = arm.ik(rb, arm.pose((0.35, -0.35, 0.4), down), q0)["solutions"][0]
+    path = plan.straight(rb, q0, arm.pose((0.35, 0.35, 0.4), down))
+    assert path is not None and math.degrees(path[-1][5]) == pytest.approx(225, abs=2)
+    assert np.abs(np.diff(path, axis=0)).max() < 0.1
+
+
 def test_planar_arm_closed_forms() -> None:
     rb = arm.preset("planar2")
     q = np.array([0.4, 0.9])

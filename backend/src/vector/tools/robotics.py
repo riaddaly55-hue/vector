@@ -207,7 +207,7 @@ def _kinematics(a: KinematicsArgs) -> tuple[dict[str, Any], str]:
     typical = np.median(np.linalg.svd(arm.jacobian(rb, some)[0], compute_uv=False), 0)
     rank = int(np.sum(typical > 1e-9))
     singular = bool(s[rank - 1] < 0.02 * typical[rank - 1])
-    angles = [math.degrees(v) for v in arm.to_rpy(tip[:3, :3])]
+    angles = [round(math.degrees(v), 9) + 0.0 for v in arm.to_rpy(tip[:3, :3])]
     d = {
         "robot": _describe(rb),
         "q": _show(rb, q),
@@ -407,10 +407,11 @@ def _plan(a: PlanArgs) -> tuple[dict[str, Any], str]:
 
     rb = _robot(a.robot)
     q0 = _q(rb, a.start)
-    scene = Scene(rb, [_box(b) for b in a.obstacles], 0.0 if a.floor else None)
+    boxes = [_box(b) for b in a.obstacles]
+    lies = a.floor and float(Scene(rb, []).outside(q0).min()) < 0
+    scene = Scene(rb, boxes, 0.0 if a.floor and not lies else None)
     ends = [_q(rb, a.end)] if a.end is not None else _solve(rb, a.target, q0)  # type: ignore[arg-type]
     margin = a.margin_mm / 1000
-    straight = max(float(scene.clearance(np.linspace(q0, q, 60)).min()) for q in ends)
     mv, info = None, {"reason": "no posture at the target is clear of the obstacles"}
     for q1 in ends[:6]:
         mv, info = plan.plan(scene, q0, q1, margin, a.seed)
@@ -418,10 +419,13 @@ def _plan(a: PlanArgs) -> tuple[dict[str, Any], str]:
             break
     if mv is None:
         raise ValueError(info["reason"])
+    way = np.linspace(q0, mv.q[-1], 60)
+    straight = float(scene.outside(way).min())
+    folds = straight >= 0 and float(scene.clearance(way).min()) < 0
     t = np.linspace(0, mv.duration, min(301, max(2, len(mv.t))))
     q = mv.at(t)
     tip = arm.fk(rb, q)[:, :3, 3]
-    gap = scene.clearance(q)
+    gap = scene.outside(q)
     d: dict[str, Any] = {
         "robot": _describe(rb),
         "duration_s": mv.duration,
@@ -442,7 +446,11 @@ def _plan(a: PlanArgs) -> tuple[dict[str, Any], str]:
         else "nothing is in the way. "
     )
     if straight < 0:
-        text += f"The direct joint motion would have hit ({-straight * 1000:.0f} mm deep)."
+        text += f"The direct joint motion would hit something ({-straight * 1000:.0f} mm deep)."
+    if folds:
+        text += "In the direct joint motion the arm would hit itself."
+    if lies:
+        text += " The floor is ignored: this arm starts on or below it."
     for k in ("min_clearance_m", "direct_path_clearance_m"):
         if not math.isfinite(d[k]):
             d[k] = None

@@ -80,7 +80,7 @@ def straight(
     out, q = [np.asarray(q0, float)], np.asarray(q0, float)
     for s in np.linspace(0, 1, n)[1:]:
         want = pose(start[:3, 3] + s * dp, rot(axis, s * ang) @ start[:3, :3])
-        r = ik(rb, want, q, tries=1, steps=40)
+        r = ik(rb, want, q, tries=1, steps=25)
         if not r["solutions"]:
             return None
         nxt = r["solutions"][0]
@@ -104,7 +104,7 @@ STEP = 0.04
 
 
 def clear(scene: Scene, path: Arr, margin: float) -> bool:
-    return bool(np.all(scene.clearance(_dense(path, STEP)) >= margin))
+    return bool(np.all(scene.clearance(_dense(path, STEP), margin) >= margin))
 
 
 def rrt_connect(
@@ -132,7 +132,7 @@ def rrt_connect(
             return near, True
         n = max(1, math.ceil(far / STEP))
         pts = here + np.arange(1, n + 1)[:, None] / n * (goal - here)
-        bad = np.flatnonzero(scene.clearance(pts) < margin)
+        bad = np.flatnonzero(scene.clearance(pts, margin) < margin)
         ok = int(bad[0]) if len(bad) else n
         jump = max(1, math.ceil(reach / STEP))
         last = near
@@ -203,7 +203,7 @@ def smooth(scene: Scene | None, corners: Arr, margin: float) -> Arr:
     return _dense(corners, STEP)
 
 
-def retime(path: Arr, vmax: Arr, amax: Arr, grid: int = 240) -> Move:
+def retime(path: Arr, vmax: Arr, amax: Arr, grid: int = 200) -> Move:
     """Time-optimal speed along a fixed path under joint speed and acceleration limits:
     reachability analysis on the squared path speed x (Pham & Pham 2018, TOPP-RA).
 
@@ -239,19 +239,31 @@ def retime(path: Arr, vmax: Arr, amax: Arr, grid: int = 240) -> Move:
             lo, hi = max(lo, min(u1, u2)), min(hi, max(u1, u2))
         return lo, hi
 
-    def fits(i: int, x: float, nxt: float) -> bool:
-        lo, hi = range_u(i, x)
-        return max(lo, -x / (2 * h)) <= min(hi, (nxt - x) / (2 * h)) + 1e-12
+    share = np.linspace(0, 1, 34)
+
+    def fits(i: int, x: Arr, nxt: float) -> Arr:
+        """For which of these x some allowed u leads to an x in 0..nxt at the next point."""
+        p, c = d1[i], d2[i] * x[:, None]
+        flat = np.abs(p) < 1e-7
+        q = np.where(flat, 1.0, p)
+        u1, u2 = (-a - c) / q, (a - c) / q
+        lo = np.where(flat, -np.inf, np.minimum(u1, u2)).max(-1)
+        hi = np.where(flat, np.inf, np.maximum(u1, u2)).min(-1)
+        ok = np.maximum(lo, -x / (2 * h)) <= np.minimum(hi, (nxt - x) / (2 * h)) + 1e-12
+        out: Arr = ok & np.all(~flat | (np.abs(c) <= a), -1)
+        return out
 
     can = np.zeros(grid + 1)  # largest x from which the end can still be reached
     for i in range(grid - 1, -1, -1):
         lo, hi = 0.0, float(min(top[i], 1e6))
-        if fits(i, hi, can[i + 1]):
-            can[i] = hi
-            continue
-        for _ in range(36):
-            mid = (lo + hi) / 2
-            lo, hi = (mid, hi) if fits(i, mid, can[i + 1]) else (lo, mid)
+        # the allowed x form an interval from 0: narrow its end 33-fold each time
+        for _ in range(4):
+            tried = lo + share * (hi - lo)
+            good = np.flatnonzero(fits(i, tried, float(can[i + 1])))
+            k0 = int(good[-1]) if len(good) else 0
+            lo, hi = float(tried[k0]), float(tried[min(k0 + 1, 33)])
+            if k0 == 33:
+                break
         can[i] = lo
     x = np.zeros(grid + 1)
     for i in range(grid):
@@ -277,22 +289,29 @@ def retime(path: Arr, vmax: Arr, amax: Arr, grid: int = 240) -> Move:
 
 
 def plan(
-    scene: Scene, q0: Arr, q1: Arr, margin: float = 0.01, seed: int = 0
+    scene: Scene, q0: Arr, q1: Arr, margin: float = 0.01, seed: int = 0, tries: int = 5
 ) -> tuple[Move | None, dict[str, Any]]:
-    """Collision-free timed motion from q0 to q1."""
-    ends = scene.clearance(np.array([q0, q1]))
+    """Collision-free timed motion from q0 to q1: the fastest of several random searches."""
+    ends = scene.clearance(np.array([q0, q1]), margin)
     if ends.min() < margin:
         which = "start" if ends[0] < margin else "goal"
         return None, {"reason": f"the {which} is closer than {margin * 1000:g} mm to an obstacle"}
-    corners, samples = rrt_connect(scene, q0, q1, margin, seed)
-    if corners is None:
-        return None, {"reason": "no collision-free path was found", "samples": samples}
     rb = scene.rb
-    mv = retime(smooth(scene, corners, margin), rb.vmax, rb.amax)
-    if float(scene.clearance(mv.q).min()) < margin * 0.5:  # the spline may cut a corner
-        mv = retime(_dense(corners, STEP / 2), rb.vmax, rb.amax)
-    return mv, {
-        "samples": samples,
-        "corners": len(corners),
-        "min_clearance_m": float(scene.clearance(mv.q).min()),
-    }
+    best: Move | None = None
+    info: dict[str, Any] = {"reason": "no collision-free path was found"}
+    total = 0
+    for k in range(tries):
+        corners, samples = rrt_connect(scene, q0, q1, margin, seed + k)
+        total += samples
+        if corners is None:
+            break
+        mv = retime(smooth(scene, corners, margin), rb.vmax, rb.amax)
+        if float(scene.clearance(mv.q, margin).min()) < margin * 0.5:  # the spline cuts a corner
+            mv = retime(_dense(corners, STEP / 2), rb.vmax, rb.amax)
+        if best is None or mv.duration < best.duration:
+            best, info = mv, {"corners": len(corners)}
+        if samples == 0:  # the direct way is free
+            break
+    if best is not None:
+        info["min_clearance_m"] = float(scene.outside(best.q).min())
+    return best, info | {"samples": total}

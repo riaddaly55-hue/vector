@@ -184,6 +184,17 @@ def _wrap(rb: Robot, q: Arr) -> Arr:
     return out
 
 
+def _near(rb: Robot, q: Arr, ref: Arr) -> Arr:
+    """The same posture with every revolute joint as close to ``ref`` as whole turns inside its
+    limits allow (a wrist with a range of more than one turn has several such angles)."""
+    turns = np.round((ref - q) / (2 * math.pi))
+    turns[..., [j.kind != "revolute" for j in rb.joints]] = 0
+    out = q + 2 * math.pi * turns
+    ok = (out >= rb.lower) & (out <= rb.upper)
+    res: Arr = np.where(ok, out, q)
+    return res
+
+
 def ik(
     rb: Robot,
     target: Arr,
@@ -219,6 +230,7 @@ def ik(
         dq = np.linalg.solve(h, jt @ e[..., None])[..., 0]
         big = np.max(np.abs(dq), -1, keepdims=True)
         q = _wrap(rb, q + dq * np.minimum(1.0, 1.0 / np.maximum(big, 1e-12)))
+    q = _near(rb, q, start)
     e = error(fk(rb, q))
     pos = np.linalg.norm(e[:, :3], axis=-1)
     ang = np.linalg.norm(e[:, 3:], axis=-1) if rows == 6 else np.zeros(len(q))
