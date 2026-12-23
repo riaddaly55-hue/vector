@@ -11,7 +11,12 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from vector.actuators.motor import Motor, continuous_current, steady_temperature
+from vector.actuators.motor import (
+    Motor,
+    continuous_current,
+    hot_resistance,
+    steady_temperature,
+)
 
 
 @dataclass(frozen=True)
@@ -61,14 +66,21 @@ def _motor_torque(motor: Motor, ax: Axis, speed: float, acc: float) -> float:
     return out + (motor.inertia_kg_m2 + ax.gear_inertia_kg_m2) * acc * ax.ratio
 
 
-def size(motor: Motor, ax: Axis, mv: Move, ambient_c: float = 25.0) -> dict[str, Any]:
+def size(
+    motor: Motor,
+    ax: Axis,
+    mv: Move,
+    ambient_c: float = 25.0,
+    current_limit_a: float | None = None,
+) -> dict[str, Any]:
     if not 0 < mv.ramp <= 0.5:
         raise ValueError("the ramp share must be above 0 and at most 0.5")
     n = 600
     total = mv.time_s + mv.dwell_s
     dt = total / n
     log: dict[str, list[float]] = {k: [] for k in ("t_s", "speed_rpm", "torque_nm", "current_a")}
-    sq = energy = v_need = peak = i_peak = 0.0
+    drive: list[tuple[float, float]] = []
+    sq = peak = i_peak = 0.0
     top = 0.0
     for i in range(n):
         t = (i + 0.5) * dt
@@ -76,19 +88,24 @@ def size(motor: Motor, ax: Axis, mv: Move, ambient_c: float = 25.0) -> dict[str,
         q = _motor_torque(motor, ax, w, a)
         wm = w * ax.ratio
         cur = q / motor.kt_nm_a + math.copysign(motor.no_load_a, wm) * (wm != 0)
-        volts = motor.resistance_ohm * cur + motor.kt_nm_a * wm
         sq += cur * cur * dt
-        energy += max(0.0, volts * cur) * dt
+        drive.append((cur, motor.kt_nm_a * wm))
         peak, top = max(peak, abs(q)), max(top, abs(wm))
-        i_peak, v_need = max(i_peak, abs(cur)), max(v_need, abs(volts))
+        i_peak = max(i_peak, abs(cur))
         for k, x in zip(log, (t, wm * 30 / math.pi, q, cur), strict=True):
             log[k].append(x)
     i_rms = math.sqrt(sq / total)
     mean_w = abs(math.radians(mv.angle_deg)) * ax.ratio / total
     limit = continuous_current(motor, ambient_c, mean_w)
     temp = steady_temperature(motor, i_rms, ambient_c, mean_w)
+    # voltage and energy with the winding at its working temperature
+    hot = hot_resistance(motor, motor.winding_max_c if temp is None else max(25.0, temp))
+    volts = [(hot * c + back, c) for c, back in drive]
+    v_need = max(abs(v) for v, _ in volts)
+    energy = sum(max(0.0, v * c) for v, c in volts) * dt
     jm = motor.inertia_kg_m2 + ax.gear_inertia_kg_m2
     checks = {
+        "current": current_limit_a is None or i_peak <= current_limit_a,
         "voltage": v_need <= motor.voltage_v,
         "heat": temp is not None and temp <= motor.winding_max_c,
         "speed": motor.max_speed_rpm is None or top * 30 / math.pi <= motor.max_speed_rpm,
@@ -97,7 +114,7 @@ def size(motor: Motor, ax: Axis, mv: Move, ambient_c: float = 25.0) -> dict[str,
         "peak_motor_torque_nm": peak, "peak_motor_rpm": top * 30 / math.pi,
         "peak_current_a": i_peak, "rms_current_a": i_rms, "continuous_current_a": limit,
         "current_margin": limit / i_rms if i_rms else None, "winding_c": temp,
-        "voltage_needed_v": v_need, "energy_per_cycle_j": energy,
+        "voltage_needed_v": v_need, "hot_resistance_ohm": hot, "energy_per_cycle_j": energy,
         "inertia_ratio": ax.load_inertia_kg_m2 / ax.ratio**2 / jm,
         "best_ratio_for_acceleration": math.sqrt(ax.load_inertia_kg_m2 / (jm * ax.efficiency)),
         "checks": checks, "ok": all(checks.values()), "log": log,
@@ -120,7 +137,12 @@ def simulate(
     top = current_limit_a or motor.voltage_v / motor.resistance_ohm
     total = mv.time_s + mv.dwell_s
     dt = min(1e-3, 1 / (2 * math.pi * bandwidth_hz * 4 * 20))
-    n = min(200_000, math.ceil(total / dt))
+    n = math.ceil(total / dt)
+    if n > 400_000:
+        raise ValueError(
+            f"move plus dwell of {total:g} s is too long to simulate at {bandwidth_hz:g} Hz: "
+            f"use at most {400_000 * dt:.0f} s or a lower bandwidth"
+        )
     every = max(1, n // 400)
     th = w = integ = 0.0
     # the loop starts holding the gravity load

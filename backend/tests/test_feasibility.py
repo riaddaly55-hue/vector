@@ -558,6 +558,91 @@ def test_versions_that_exist_get_their_own_verdict(concept: str, cls: str) -> No
     assert a["classification"]["class"] == cls, a["requirements"]
 
 
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "Quantum teleporter",
+        "Quantum teleportation of a car",
+        "Quantum teleportation of a whole city",
+        "Teleporter that sends astronauts to Mars with quantum teleportation",
+        "Teleportation of my dog using photons",
+        "Particle tractor beam for spaceships",
+        "Artificial gravity without a centrifuge",
+        "Cryosleep for astronauts that protects stem cells",
+        "Hibernation pod for embryos and adults",
+        "Neural implant like a cochlear one that reads thoughts",
+        "Wireless power transfer to a car from a satellite",
+        "Power beaming from orbit to electric cars",
+        "Wireless power transfer to phones anywhere in a city",
+        "Wireless power transfer to a phone across the room",
+        "wireless power transfer through 5 m to an implant",
+        "Wireless power transfer to a truck 2 km away",
+    ],
+)
+def test_a_word_of_the_real_thing_does_not_make_fiction_established(concept: str) -> None:
+    a = analyze(concept)
+    assert a["classification"]["class"] != "established", a["requirements"]
+
+
+def test_wireless_verdict_names_its_distance_and_checks_the_coil_power() -> None:
+    a = analyze("Wireless power transfer for electric cars")
+    assert any("0.15 m (assumed)" in c for c in a["caveats"])
+    big = analyze("wireless power transfer", params={
+        "distance_m": 0.5, "aperture_m": 0.6, "power_w": 1e7, "frequency_hz": 1e5})  # fmt: skip
+    assert big["classification"]["class"] != "established"
+
+
+def test_time_travel_reads_the_direction() -> None:
+    assert analyze("Time travel to the future")["classification"]["class"] == "breakthrough"
+    assert analyze("Time travel to the past")["classification"]["class"] == "unknown"
+
+
+def test_a_given_run_time_is_used_and_not_asked_again() -> None:
+    a = analyze("Lightsaber", params={"runtime_h": 5})
+    assert not a["ignored_params"]
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "engine that drives itself onto the ferry",
+        "car engine with perfectly efficient cooling",
+        "Turning off gravity compensation in a robot arm",
+        "محرك يعمل بالماء المضغوط",
+        "Solar cell with 130% quantum efficiency",
+        "Heat pump with 300% efficiency",
+        "Motor with efficiency improved by 120%",
+        "A nuclear power plant that delivers more power than it consumes",
+        "Electric fan thruster that needs no propellant",
+        "Light above the speed of light in water",
+    ],
+)
+def test_ordinary_things_are_not_called_impossible(concept: str) -> None:
+    assert analyze(concept)["classification"]["class"] != "inconsistent"
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "Generator with 120% efficiency",
+        "Solar panel with 150% efficiency",
+        "Magnet motor that runs forever",
+        "Self-powered generator",
+        "Spaceship at twice the speed of light",
+        "Thruster that needs no propellant",
+        "Refrigerator that needs no energy",
+        "Overbalanced wheel that turns forever",
+        "Engine that extracts all heat from the ocean and turns it into work",
+        "A nuclear motor that delivers more power than it consumes",
+        "مولد يشغل نفسه بنفسه",
+        "آلة تولد طاقة أكثر مما تستهلك",
+        "اتصال فوري مع المريخ",
+    ],
+)
+def test_more_impossible_claims_are_caught(concept: str) -> None:
+    assert analyze(concept)["classification"]["class"] == "inconsistent"
+
+
 def test_wireless_power_uses_the_near_field_when_the_coils_are_close() -> None:
     # Kurs 2007: 60 W over 2 m at 9.9 MHz between coils of 0.3 m radius, about 40 % of it arrives
     a = analyze(

@@ -89,6 +89,23 @@ def test_a_followed_study_is_smooth_and_ends_on_its_last_targets() -> None:
         s.handle({"cmd": "follow", "keys": [{"t": 0, "targets": {"nope": 1}}]})
 
 
+@mujoco_only
+def test_a_diverged_simulation_is_reported_and_stops_following() -> None:
+    import vector.forge.catalog  # noqa: F401
+    from vector.forge.twin_worker import TwinState
+
+    s = TwinState()
+    s.handle({"cmd": "load", "model": arm_like() | {"initial": {"shoulder": 0, "elbow": 0}}})
+    s.handle({"cmd": "follow", "keys": [{"t": 0, "targets": {"shoulder": 0}},
+                                         {"t": 1, "targets": {"shoulder": 30}}]})  # fmt: skip
+    s.handle({"cmd": "step", "n": 10})
+    s.sim.d.qvel[:] = 1e20  # MuJoCo resets such a state silently
+    with pytest.raises(FloatingPointError):
+        s.handle({"cmd": "step", "n": 200})
+    after = s.telemetry([])
+    assert after["follow_s"] is None and not after["running"] and after["t"] == 0
+
+
 def np_cos(u: float) -> float:
     import math
 

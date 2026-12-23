@@ -51,7 +51,8 @@ STRONG: dict[str, re.Pattern[str]] = {
             r"(?:backpack|suit|boots|belt|harness)\b.{0,30}\b(?:lets?|allows?|makes?)\b.{0,20}\b"
             r"(?:people|person|human|wearer|pilot|user|me|you|man|someone)\b.{0,12}\b(?:fly|hover)"
         ),
-        _AR + r"(?:حقيبة\s+(?:ال)?طيران|حزمة\s+(?:ال)?نفاثة|طيران\s+(?:ال)?شخصي)",
+        _AR + r"(?:حقيبة\s+(?:ال)?طيران|بدلة\s+(?:ال)?طيران\s+(?:ال)?نفاثة|"
+        r"بدلة\s+(?:ال)?نفاثة|حزمة\s+(?:ال)?نفاثة|طيران\s+(?:ال)?شخصي)",
     ),
     "protective": _rx(
         _w(
@@ -132,11 +133,30 @@ LAWS: dict[str, re.Pattern[str]] = {
         ),
         _w(
             r"(?:heat|steam|thermal|car) engine\b.{0,30}\b(?:100 ?(?:%|percent)|perfectly)[- ]"
-            r"efficien(?:t|cy)"
+            r"efficien(?:t|cy)(?! (?:\w+ )?(?:cooling|combustion|ignition|mixing|"
+            r"filter\w*|lubricat\w+|"
+            r"insulat\w+|exchang\w+|burn\w*|design|pump\w*))"
         ),
         _w(
             r"(?:generator|machine|motor|engine|battery)s?\b.{0,12}\b"
             r"(?:power|charg|driv|run)(?:s|es|ing) itself"
+            r"(?! (?:on|onto|to|into|in|off|around|home|through|along|across|down|up|over|out)\b)"
+        ),
+        _w(r"self[- ](?:powered|powering|running|sustaining) (?:generator|motor|engine)s?"),
+        _w(r"over-?balanced wheels?"),
+        _w(
+            r"(?:motor|engine|wheel|machine|generator|pendulum|magnet)s?\b.{0,20}\b(?:runs?|turns?|"
+            r"spins?|works?|rotates?|running|turning|spinning) (?:forever|for ever|indefinitely|"
+            r"eternally)"
+        ),
+        _w(
+            r"(?:refrigerators?|fridges?|freezers?|heaters?|air conditioners?|machines?|motors?|"
+            r"engines?|generators?) (?:that |which )?(?:needs?|uses?|requires?|consumes?) "
+            r"(?:no|zero) energy"
+        ),
+        _w(
+            r"all (?:of )?(?:the |its )?(?:\w+ )?heat\b.{0,40}\b(?:in)?to (?:useful |mechanical )?"
+            r"(?:work|electricity|motion)"
         ),
         _w(
             r"(?:runs?|works?|turns?|spins?|operates?|running) without (?:any |an? )?"
@@ -172,7 +192,10 @@ LAWS: dict[str, re.Pattern[str]] = {
         _AR + r"حركة\s+(?:ال)?(?:دائمة|أبدية)",
         r"أبدية\s+(?:ال)?حركة",
         _AR + r"طاقة\s+(?:لا\s+نهائية|من\s+(?:(?:ال)?عدم|لا\s*شيء))",
-        _AR + r"(?:محرك|سيارة)\s+(?:[تي]عمل|[تي]سير)\s+ب(?:ال)?ماء",
+        _AR + r"(?:محرك|سيارة)\s+(?:[تي]عمل|[تي]سير)\s+ب(?:ال)?ماء"
+        r"(?!\s+(?:ال)?(?:مضغوط|متدفق|جاري|جارٍ|ساقط))",
+        _AR + r"(?:مولد|محرك|آلة|ماكينة|بطارية)\s+(?:[تي]شغل|[تي]شحن)\s+نفسها?(?!\w)",
+        r"طاقة\s+أكثر\s+مما\s+(?:[تي]ستهلك|[تي]ستخدم|[تي]أخذ)",
         _AR + r"محرك\s+(?:حراري\s+)?بكفاءة\s+(?:100|١٠٠)\s*[%٪]",
     ),
     "momentum": _rx(
@@ -184,6 +207,10 @@ LAWS: dict[str, re.Pattern[str]] = {
         _w(
             r"(?:space|rocket|star-?ship) ?(?:\w+ )?(?:drives?|engines?|thrusters?|propulsion) "
             r"(?:without|that needs no|with no|using no) (?:any )?(?:propellant|reaction mass)"
+        ),
+        _w(
+            r"(?:thrusters?|rockets?|rocket engines?) (?:that |which )?(?:needs?|uses?|requires?) "
+            r"(?:no|zero) (?:propellant|reaction mass)(?! \w)"
         ),
         _w(r"em-?drive"),
         _w(
@@ -204,12 +231,19 @@ LAWS: dict[str, re.Pattern[str]] = {
         _w(
             r"(?:shield(?:s|ing)?|cancell?(?:s|ing)?|block(?:s|ing)?|revers(?:es?|ing)|"
             r"(?:switch|turn)(?:es|s|ing)? off) gravity"
+            r"(?! (?:compensat\w+|feed\w*|flow|sensors?|models?|modes?|settings?|terms?|support|"
+            r"assist\w*|loads?|waves?|maps?|dams?|walls?))"
         ),
         _AR + r"مضاد(?:ة)?\s+(?:ل)?(?:ل|ال)?جاذبية",
         _AR + r"عازل\s+(?:ال)?جاذبية",
     ),
     "light_speed": _rx(
         _w(r"(?:faster|quicker)[- ]than[- ](?:the speed of )?light"),
+        _w(
+            r"(?:twice|double|triple|(?:two|three|four|five|ten|hundred|thousand)s? times|"
+            r"(?<![\d.])(?:[2-9]|[1-9]\d+)(?:\.\d+)? ?(?:x|times)|beyond|above|exceed\w*) "
+            r"the speed of light"
+        ),
         _w(r"ftl (?:drives?|travel|ships?|engines?|comm\w*|signals?|messag\w+|propulsion)"),
         _w(
             r"(?:quantum )?entanglement(?:-based)? (?:communicators?|radios?|phones?|telephones?|"
@@ -226,6 +260,8 @@ LAWS: dict[str, re.Pattern[str]] = {
         _w(r"warp (?:drives?|engines?|ships?)"),
         _w(r"hyperdrives?"),
         _w(r"superluminal (?:travel|signals?|comm\w*|ships?|messag\w+)"),
+        r"اتصال\s+(?:ال)?فوري\s+(?:مع|بين|ب)\s*(?:ال)?(?:مريخ|قمر|زهرة|مشتري|زحل|كواكب|كوكب|"
+        r"نجوم|مجرات)",
         _AR + r"أسرع\s+من\s+(?:سرعة\s+)?(?:ال)?ضوء",
         _AR + r"محرك\s+(?:ال)?(?:التواء|اعوجاج)",
     ),
@@ -239,12 +275,26 @@ _SOURCE = _rx(
         r"heat pumps?|cop|air condition\w*|radioisotope|betavoltaic|nuclear|photovoltaic"
     ),
 )
-_NO_EXCUSE = _rx(_w(r"perpetual|perpetuum|over-?unity|from nothing|out of nothing"))
+_NO_EXCUSE = _rx(
+    _w(r"perpetual|perpetuum|over-?unity|from nothing|out of nothing"),
+    _w(r"motors?\b.{0,30}\bmore (?:power|energy) than"),
+)
 
 LAW_EXCEPT: dict[str, re.Pattern[str]] = {
-    "momentum": _rx(_w(r"sails?|tethers?|beamed|laser|photon|magnetic|maglev|rail|navigation")),
+    "momentum": _rx(
+        _w(
+            r"sails?|tethers?|beamed|laser|photon|magnetic|maglev|rail|navigation|air-?breathing|"
+            r"(?:ducted |electric )?fans?|propellers?|underwater|boats?|marine|ships?|"
+            r"electrodynamic"
+        )
+    ),
     "gravity": _rx(_w(r"treadmills?|yoga|hammocks?|chairs?|racers?|physiotherapy|simulat\w+")),
-    "light_speed": _rx(_w(r"cherenkov|phase velocity|expansion of (?:space|the universe)")),
+    "light_speed": _rx(
+        _w(
+            r"cherenkov|phase velocity|expansion of (?:space|the universe)|"
+            r"in (?:water|glass|a medium)"
+        )
+    ),
 }
 
 # Not a physical device making the claim: software, media, decoration, food, study.
@@ -311,10 +361,37 @@ def law_screen(concept: str) -> tuple[str, str] | None:
     text = _plain(concept)
     if _NOT_DEVICE.search(text):
         return None
+    if hit := _over_100(text):
+        return "energy", hit
     for key, rx in LAWS.items():
         hits = _law_hits(key, rx, text)
         if hits:
             return key, hits[0]
+    return None
+
+
+def _over_100(text: str) -> str | None:
+    """An energy efficiency above 100 % stated as a number. Coefficients of performance, quantum
+    yields and comparisons ("120 % more efficient") may exceed it and do not count."""
+    text = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٪", "0123456789%"))
+    if re.search(
+        r"\b(?:heat pumps?|cop|air condition\w*|refrigerat\w*|quantum|external|condensing|boilers?|"
+        r"ratio|volumetric|propuls\w+|costs?|sales|team)\b|مضخة\s+حرارية",
+        text,
+    ):
+        return None
+    number = r"(\d+(?:\.\d+)?) ?(?:%|percent\b)"
+    for rx in (
+        rf"{number}[- ](?:energy |overall |total )?efficien(?:t|cy)\b",
+        rf"\befficiency (?:of |is |at |= ?|above |over )?(?:about |up to )?{number}"
+        r"(?! (?:more|higher|better))",
+        rf"كفاءة\s+(?:تبلغ\s+)?{number}",
+    ):
+        m = re.search(rx, text)
+        if m and float(m.group(1)) > 100 and not re.search(
+            r"\b(?:improv\w+|increas\w+|rais\w+|gain\w*|relative|by) $", text[: m.start()]
+        ):  # fmt: skip
+            return " ".join(m.group(0).split())
     return None
 
 

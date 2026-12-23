@@ -130,46 +130,47 @@ def shaft(
     dt = [math.hypot(p, q) for p, q in zip(*defl, strict=True)]
     st = [math.hypot(p, q) for p, q in zip(*slope, strict=True)]
     t0, t1 = torque_span or (0.0, length)
-    # Rayleigh with the static curve of the loads and the shaft's own weight as masses
+    # masses: the loads as weights, and the shaft itself
     own = [RHO_STEEL * 1e-9 * math.pi * d * d / 4 * h * 9.80665 for d in ds]
     weights = own[:]
     for x, fy, fz in loads:
         weights[round(x / h)] += math.hypot(fy, fz)
-    grav = [(x, -w) for x, w in zip(xs, weights, strict=True)]
-    rb = sum(w * (x - a) for x, w in zip(xs, weights, strict=True)) / (b - a)
-    ra = sum(weights) - rb
-    shear = run = 0.0
-    mg = []
-    for x, w in grav:  # running sums: bending moment left to right
-        run += shear * h
-        mg.append(run)
-        shear += w + (ra if abs(x - a) < h / 2 else 0) + (rb if abs(x - b) < h / 2 else 0)
-    yg, _ = _bend(xs, mg, ei, a, b)
-    num = sum(w * abs(y) for w, y in zip(weights, yg, strict=True))
-    den = sum(w * y * y for w, y in zip(weights, yg, strict=True))
-    crit = 60 / (2 * math.pi) * math.sqrt(9806.65 * num / den) if den > 0 else None
-    sections = []
+    crit = _critical_rpm(xs, weights, ei, round(a / h), round(b / h))
+    sections: list[dict[str, Any]] = []
     pos = 0.0
     steps = []
     for (l1, d1), (_, d2) in pairwise(segments):
         pos += l1
         if d1 != d2:
             steps.append((pos, max(d1, d2), min(d1, d2)))
-    peak = max(range(points), key=lambda i: mt[i] / ds[i] ** 3)
-    for x, big, small in [*steps, (xs[peak], 0.0, ds[peak])]:
-        i = round(x / h)
-        kf = kfs = 1.0
-        if big:
-            kt, kts = shoulder_kt(big, small, fillet_mm)
-            kf, kfs = notch(kt, fillet_mm, sut), notch(kts, fillet_mm, sut, True)
-        tq = torque_nm if t0 - 1e-9 <= x <= t1 + 1e-9 else 0.0
+
+    def torque_at(x: float) -> float:
+        return torque_nm if t0 - h <= x <= t1 + h else 0.0
+
+    def rate(i: int, d: float, kf: float = 1.0, kfs: float = 1.0) -> dict[str, float] | None:
+        tq = torque_at(xs[i])
         if mt[i] < 1e-9 and tq == 0:
-            continue
-        f = shaft_fatigue(small, mt[i] / 1000, tq, sut, sy, kf=kf, kfs=kfs, finish=finish,
-                          reliability=reliability)  # fmt: skip
-        sections.append({"x_mm": x, "d_mm": small, "moment_nm": mt[i] / 1000, "Kf": kf,
-                         "Kfs": kfs, "kind": "shoulder" if big else "highest stress",
-                         **f})  # fmt: skip
+            return None
+        return shaft_fatigue(d, mt[i] / 1000, tq, sut, sy, kf=kf, kfs=kfs, finish=finish,
+                             reliability=reliability)  # fmt: skip
+
+    for x, big, small in steps:
+        i = round(x / h)
+        kt, kts = shoulder_kt(big, small, fillet_mm)
+        kf, kfs = notch(kt, fillet_mm, sut), notch(kts, fillet_mm, sut, True)
+        if f := rate(i, small, kf, kfs):
+            sections.append({"x_mm": x, "d_mm": small, "moment_nm": mt[i] / 1000, "Kf": kf,
+                             "Kfs": kfs, "kind": "shoulder", **f})  # fmt: skip
+    # the plain shaft at every station: bending and torque need not peak at the same place
+    plain = [(i, f) for i, d in enumerate(ds) if (f := rate(i, d))]
+    if plain:
+        worst = [
+            min(plain, key=lambda p: p[1]["n_yield"])[0],
+            min(plain, key=lambda p: p[1]["n_goodman"])[0],
+        ]
+        for i in dict.fromkeys(worst):
+            sections.append({"x_mm": xs[i], "d_mm": ds[i], "moment_nm": mt[i] / 1000, "Kf": 1.0,
+                             "Kfs": 1.0, "kind": "highest stress", **dict(plain)[i]})  # fmt: skip
     twist = sum(
         torque_nm * 1000 * h / (E_STEEL / 2.6 * math.pi * d**4 / 32)
         for x, d in zip(xs, ds, strict=True)
@@ -187,6 +188,41 @@ def shaft(
         "plot": {"x_mm": xs[keep], "moment_nm": [m / 1000 for m in mt[keep]],
                  "deflection_mm": dt[keep], "diameter_mm": ds[keep]},
     }  # fmt: skip
+
+
+def _critical_rpm(
+    xs: list[float], weights: list[float], ei: list[float], ia: int, ib: int
+) -> float | None:
+    """First bending speed by inverse iteration (Stodola): inertia loads of a trial shape bend the
+    shaft into a better one, until Rayleigh's quotient settles. Weights in N, result in rpm."""
+    a, b, h = xs[ia], xs[ib], xs[1] - xs[0]
+    # masses outside the bearings swing against those between them
+    y = [(x - a) * (b - x) + 1e-3 * (b - a) * (x - a) for x in xs]
+    last = 0.0
+    for _ in range(200):
+        load = [w * v for w, v in zip(weights, y, strict=True)]
+        rb = -sum(f * (x - a) for f, x in zip(load, xs, strict=True)) / (b - a)
+        ra = -sum(load) - rb
+        load[ia] += ra
+        load[ib] += rb
+        shear = run = 0.0
+        m = []
+        for f in load:
+            run += shear * h
+            m.append(run)
+            shear += f
+        new, _ = _bend(xs, m, ei, a, b)
+        num = sum(w * p * q for w, p, q in zip(weights, y, new, strict=True))
+        den = sum(w * q * q for w, q in zip(weights, new, strict=True))
+        if den <= 0 or num <= 0:
+            return None
+        lam = num / den
+        top = max(map(abs, new))
+        y = [v / top for v in new]
+        if abs(lam - last) <= 1e-7 * lam:
+            break
+        last = lam
+    return 60 / (2 * math.pi) * math.sqrt(9806.65 * lam)
 
 
 def _bend(xs: list[float], m: list[float], ei: list[float], a: float, b: float
@@ -330,7 +366,9 @@ def bearing(
     if mean_diameter_mm and visc_mm2_s:
         nu1 = (45000 * rpm**-0.83 if rpm < 1000 else 4500 * rpm**-0.5) * mean_diameter_mm**-0.5
         kappa = visc_mm2_s / nu1
-        cu = fatigue_limit_n or c0_n / (22 if kind == "ball" else 8.2)
+        # ISO 281 annex B: above 100 mm mean diameter the fatigue limit falls with size
+        size = min(1.0, 100 / mean_diameter_mm) ** (0.5 if kind == "ball" else 0.3)
+        cu = fatigue_limit_n or c0_n / (22 if kind == "ball" else 8.2) * size
         a = a_iso(kappa, ec * cu / p, kind == "roller")
         out |= {"nu1": nu1, "kappa": kappa, "aISO": a, "life_h": a1 * a * hours}
     if p > 0.5 * c_n:

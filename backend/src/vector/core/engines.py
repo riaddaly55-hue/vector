@@ -1208,6 +1208,28 @@ def _actuator(text: str) -> EngineIntent | None:
     if re.search(r"\bplanetary\b|\bepicyclic\b|كوكبي", t, re.I):
         tool, name_en, name_ar = "actuator.planetary", "Planetary gearbox", "علبة تروس كوكبية"
         need = ("sun", "planet")
+        # "sun fixed, input ring": the role and member words, read in pairs in either order
+        words = re.compile(
+            r"\b(fixed|input|output|ring|carrier|sun(?!\s+(?:gear\s+)?(?:(?:of|with)\s+)?\d))\b",
+            re.I,
+        )
+        said = [w.lower() for w in words.findall(t)]
+        roles: dict[str, str] = {}
+        for pair in zip(said[::2], said[1::2], strict=False):
+            role = [w for w in pair if w in ("fixed", "input", "output")]
+            member = [w for w in pair if w not in role]
+            if len(role) == 1 and len(member) == 1:
+                roles[role[0]] = member[0]
+        if 2 * len(roles) != len(said):
+            return None  # a member is named but its part is not clear
+        t = words.sub(" ", t)
+        if roles:
+            fixed = roles.get("fixed", "ring")
+            rest = [k for k in ("sun", "carrier", "ring") if k not in (fixed, roles.get("output"))]
+            given = roles.get("input") or (rest[0] if "output" in roles or fixed == "ring" else "")
+            if not given or len({fixed, given, roles.get("output", "")}) < 3:
+                return None
+            args |= {"fixed": fixed, "input": given}
         fields = [
             ("planets", rf"{_N}\s+(?:planets|كواكب)", 2, 8),
             ("sun", rf"(?:\bsun(?:\s+gear)?(?:\s+(?:of|with))?|الشمس|شمسي)\s+{_N}", 8, 200),
@@ -1268,6 +1290,8 @@ def _actuator(text: str) -> EngineIntent | None:
             return None
         args["force_n"] = float(m.group(1)) * (1000 if m.group(2).lower() == "kn" else 1)
         t = t[: m.start()] + " " + t[m.end() :]
+        if re.search(rf"{_N}\s*mm\s+pitch\s+{_N}\s*mm", t, re.I):
+            return None  # the pitch could be either number
         fields = [
             ("pitch_mm", rf"{_N}\s*mm\s+pitch", 0.2, 100),
             ("pitch_mm", rf"\bpitch\s+{_N}\s*mm", 0.2, 100),

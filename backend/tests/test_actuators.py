@@ -93,9 +93,23 @@ def _root_section(z: int, x: float, hf: float = 1.25, rho: float = 0.38) -> tupl
 @pytest.mark.parametrize(("z", "x"), [(20, 0.0), (18, 0.3), (40, 0.0), (90, -0.2), (150, 0.4)])
 def test_root_chord_of_iso_6336_matches_the_generated_fillet(z: int, x: float) -> None:
     g = G.GearPair(z, 60, 1.0, 10.0, x1=x)
-    form = G.tooth_form(g, 1, G.geometry(g))
-    half, _ = _root_section(z, x)
+    geo = G.geometry(g)
+    form = G.tooth_form(g, 1, geo)
+    half, height = _root_section(z, x)
     assert form["s_fn"] / 2 == pytest.approx(half, rel=2e-3)
+    # the load at the outer point of single contact: one base pitch below the tip on the line of
+    # action, pushing along the flank's normal, which cuts the tooth's centre line
+    rb, ra = z / 2 * math.cos(math.radians(20)), geo["da1"] / 2
+    roll = math.sqrt(ra**2 - rb**2) - math.pi * math.cos(math.radians(20)) * (geo["eps_alpha"] - 1)
+    press = math.atan(roll / rb)
+    r = rb / math.cos(press)
+    thick = math.pi / 4 + x * math.tan(math.radians(20))  # half, on the pitch circle
+    gamma = thick / (z / 2) + G.inv(math.radians(20)) - G.inv(press)
+    px, py = r * math.sin(gamma), r * math.cos(gamma)
+    tilt = press - gamma  # of the force against the horizontal
+    arm = py - px * math.tan(tilt) - height
+    yf = 6 * arm * math.cos(tilt) / ((2 * half) ** 2 * math.cos(math.radians(20)))
+    assert form["YF"] == pytest.approx(yf, rel=5e-3)
 
 
 def test_gear_geometry_and_contact_factors_against_closed_forms() -> None:
@@ -135,6 +149,34 @@ def test_agma_example_14_4_of_shigley() -> None:
     assert r["Ks"] == pytest.approx([1.043, 1.052], abs=1e-3)
     assert r["Km"] == pytest.approx(1.22, abs=2e-3)
     assert r["I"] == pytest.approx(0.121, abs=5e-4)
+    p, w = r["gears"]
+    assert [p["bending_psi"], w["bending_psi"]] == pytest.approx([6417, 4852], rel=5e-3)
+    assert [p["SF"], w["SF"]] == pytest.approx([5.62, 6.84], abs=0.03)
+    assert [p["SH"], w["SH"]] == pytest.approx([1.69, 1.52], abs=0.02)
+
+
+def test_dynamic_factor_never_falls_with_speed_and_says_when_it_ends() -> None:
+    g = G.GearPair(20, 60, 3, 30)
+    runs = [G.iso6336(g, 200, n, ka=1.25, quality=8) for n in range(500, 30001, 500)]
+    kv = [r["factors"]["KV"] for r in runs]
+    assert all(b >= a - 1e-12 for a, b in pairwise(kv)) and kv[-1] > 1.4
+    assert runs[0]["kv_in_range"] and not runs[-1]["kv_in_range"]
+    assert "resonance" in runs[-1]["assumed"][0]
+
+
+def test_load_sharing_and_hardness_ranges() -> None:
+    def kha(quality: int, beta: float, heat: Any, hard: float) -> float:
+        m = G.GearMaterial(heat, hard)
+        r = G.iso6336(G.GearPair(20, 60, 3, 30, beta_deg=beta), 300, 1450, m, m, quality=quality)
+        return float(r["factors"]["KHa"])
+
+    assert [kha(q, 0, "case_hardened", 700) for q in (6, 7, 8)] == [1.0, 1.1, 1.2]
+    assert [kha(q, 15, "case_hardened", 700) for q in (6, 7, 8)] == [1.1, 1.2, 1.4]
+    assert [kha(q, 0, "through_hardened", 300) for q in (6, 7, 8, 9)] == [1.0, 1.0, 1.1, 1.2]
+    assert kha(9, 0, "case_hardened", 700) > 1.2
+    for heat, hard in (("case_hardened", 300), ("through_hardened", 500)):
+        with pytest.raises(ValueError, match="rated for a hardness"):
+            kha(6, 0, heat, hard)
 
 
 def test_gear_outline_is_an_involute_with_the_right_tooth_thickness() -> None:
@@ -247,16 +289,30 @@ def test_belt_length_is_the_length_of_the_wrapped_path() -> None:
 
 
 def test_series_elastic_limits_match_a_time_simulation() -> None:
+    """Motor inertia against a spring with a locked output, integrated in time."""
     k, j, n = 300.0, 1e-5, 50.0
     d = L.series_elastic(k, j, n, 1.0, 5000, torque_nm=20)
-    f = d["torque_bandwidth_hz"]
-    w = 2 * math.pi * f
     jr = j * n * n
-    # spring rate and drive torque for a 20 N·m sine: one of them is exactly at its limit
-    rate, drive = 20 * w / k, 20 * abs(1 - w * w * jr / k)
-    assert rate <= d["max_speed_rad_s"] * 1.0001 and drive <= d["max_torque_nm"] * 1.0001
-    assert max(rate / d["max_speed_rad_s"], drive / d["max_torque_nm"]) == pytest.approx(1, 1e-6)
-    assert d["locked_output_resonance_hz"] == pytest.approx(math.sqrt(k / jr) / 2 / math.pi)
+    # a free swing gives the resonance
+    dt, th, w, t, ups = 1e-6, 0.01, 0.0, 0.0, []
+    while len(ups) < 2:
+        w -= k * th / jr * dt
+        new = th + w * dt
+        t += dt
+        if th < 0 <= new:
+            ups.append(t)
+        th = new
+    assert d["locked_output_resonance_hz"] == pytest.approx(1 / (ups[1] - ups[0]), rel=1e-3)
+    # a 20 N·m sine at the stated bandwidth: motor speed and torque from finite differences
+    om = 2 * math.pi * d["torque_bandwidth_hz"]
+    h = 1e-5
+    x = [20 / k * math.sin(om * i * h) for i in range(int(2 * math.pi / om / h) + 2)]
+    speed = max(abs(q - p) / h for p, q in pairwise(x))
+    drive = max(
+        abs(jr * (x[i + 1] - 2 * x[i] + x[i - 1]) / h**2 + k * x[i]) for i in range(1, len(x) - 1)
+    )
+    used = (speed / d["max_speed_rad_s"], drive / d["max_torque_nm"])
+    assert max(used) == pytest.approx(1, rel=2e-3)
 
 
 # ---- shafts, bearings and small elements
@@ -285,10 +341,63 @@ def test_shaft_deflection_and_critical_speed_against_beam_theory() -> None:
     # its own weight only: Rayleigh is within 1 % above the exact π² √(EI/ρA) / L²
     r = X.shaft([(1000, 20)], (0, 1000), [(500, -1e-6, 0)])
     exact = math.pi**2 * math.sqrt(2.06e11 * i * 1e-12 / (7850 * math.pi * 0.02**2 / 4))
-    assert 1.0 <= r["critical_speed_rpm"] / (exact * 30 / math.pi) < 1.01
+    assert r["critical_speed_rpm"] == pytest.approx(exact * 30 / math.pi, rel=1e-3)
     # two planes combine as vectors
     r = X.shaft([(200, 20)], (0, 200), [(100, -300, 400)])
     assert r["reactions_n"] == pytest.approx([250, 250])
+
+
+def _fe_critical(segs: list[tuple[float, float]], bear: tuple[float, float],
+                 loads: list[tuple[float, float]]) -> float:  # fmt: skip
+    """First bending speed from Euler-Bernoulli beam elements (independent of the tool)."""
+    import numpy as np
+    from scipy.linalg import eigh
+
+    total = sum(s[0] for s in segs)
+    ends = np.cumsum([s[0] for s in segs])
+    x = np.unique(np.concatenate([np.linspace(0, total, 101), ends, bear, [p[0] for p in loads]]))
+    size = 2 * len(x)
+    k, m = np.zeros((size, size)), np.zeros((size, size))
+    for i, (x0, x1) in enumerate(pairwise(x)):
+        d, le = segs[int(np.searchsorted(ends, (x0 + x1) / 2))][1], x1 - x0
+        ei, rho = 2.06e5 * math.pi * d**4 / 64, 7.85e-9 * math.pi * d * d / 4
+        c = slice(2 * i, 2 * i + 4)
+        k[c, c] += ei / le**3 * np.array(
+            [[12, 6 * le, -12, 6 * le], [6 * le, 4 * le**2, -6 * le, 2 * le**2],
+             [-12, -6 * le, 12, -6 * le], [6 * le, 2 * le**2, -6 * le, 4 * le**2]])  # fmt: skip
+        m[c, c] += rho * le / 420 * np.array(
+            [[156, 22 * le, 54, -13 * le], [22 * le, 4 * le**2, 13 * le, -3 * le**2],
+             [54, 13 * le, 156, -22 * le], [-13 * le, -3 * le**2, -22 * le, 4 * le**2]])  # fmt: skip
+    for at, f in loads:
+        n = 2 * int(np.argmin(abs(x - at)))
+        m[n, n] += f / 9806.65
+    held = {2 * int(np.argmin(abs(x - b))) for b in bear}
+    free = [i for i in range(size) if i not in held]
+    lam = eigh(k[np.ix_(free, free)], m[np.ix_(free, free)], eigvals_only=True)[0]
+    return float(math.sqrt(lam) * 30 / math.pi)
+
+
+@pytest.mark.parametrize(
+    ("segs", "bear", "loads"),
+    [
+        ([(300, 20)], (0, 200), [(100, 500), (300, 100)]),
+        ([(300, 20)], (0, 200), [(100, 500), (300, 500)]),
+        ([(400, 20)], (100, 300), [(0, 500), (200, 500), (400, 500)]),
+        ([(200, 20)], (15.05, 184.95), [(100, 500)]),
+        ([(40, 20), (60, 28), (50, 32), (50, 20)], (15, 185), [(75, 1800), (125, 1082)]),
+    ],
+)
+def test_critical_speed_against_beam_finite_elements(segs: Any, bear: Any, loads: Any) -> None:
+    pytest.importorskip("scipy")
+    r = X.shaft(segs, bear, [(x, -f, 0) for x, f in loads])
+    assert r["critical_speed_rpm"] == pytest.approx(_fe_critical(segs, bear, loads), rel=5e-3)
+
+
+def test_shaft_safety_covers_the_part_that_only_carries_torque() -> None:
+    for end, expect in ((20, 500 / 191 / math.sqrt(3)), (12, 500 / 884.2 / math.sqrt(3))):
+        r = X.shaft([(100, 30), (100, end)], (0, 200), [(50, -1000, 0)], 300, (110, 200))
+        assert r["min_yield"] == pytest.approx(expect, rel=0.03)
+        assert r["min_yield"] == min(s["n_yield"] for s in r["sections"])
 
 
 def test_bearing_life_loads_and_modified_life() -> None:
@@ -302,6 +411,9 @@ def test_bearing_life_loads_and_modified_life() -> None:
     values = [X.a_iso(k, 0.1) for k in (0.1, 0.4, 1, 2, 4, 9)]
     assert values == sorted(values) and values[-1] == values[-2]
     assert X.a_iso(4, 5) == 50
+    # above 100 mm mean diameter the fatigue load limit falls as (100/D)^0.5
+    big = X.bearing(1e6, 1.5e6, 1e5, rpm=300, mean_diameter_mm=300, visc_mm2_s=40, ec=0.2)
+    assert big["aISO"] == pytest.approx(2.71, rel=0.01)
     # the three κ ranges of ISO 281 meet
     for k in (0.4, 1.0):
         assert X.a_iso(k - 1e-9, 0.2) == pytest.approx(X.a_iso(k + 1e-9, 0.2), rel=3e-3)
@@ -345,6 +457,12 @@ def test_servo_sizing_matches_hand_calculation_and_the_loop_follows() -> None:
     assert sim["max_error_deg"] < 1 and abs(sim["final_error_deg"]) < 0.05
     slow = S.size(RE40, ax, S.Move(3600, 1.0, 0.5))
     assert not slow["checks"]["voltage"]
+    # the voltage is that of the warm winding, and a current limit is a check of its own
+    assert r["hot_resistance_ohm"] > RE40.resistance_ohm
+    weak = S.size(RE40, ax, mv, current_limit_a=1.0)
+    assert not weak["checks"]["current"] and not weak["ok"]
+    with pytest.raises(ValueError, match="too long to simulate"):
+        S.simulate(RE40, ax, S.Move(90, 60, 0), 100)
     a, w, _ = S.profile(mv, 1.0)
     assert a == pytest.approx(math.pi / 2) and w == 0
 
@@ -389,6 +507,12 @@ def test_api_runs_each_calculation_and_explains_refusals(client: TestClient, aut
     [
         ("Planetary gearbox with sun 30, planet 18 and 3 planets", "planetary",
          {"sun": 30, "planet": 18, "planets": 3}),
+        ("Planetary gearbox with sun 30 and planet 18, sun fixed, ring input", "planetary",
+         {"sun": 30, "planet": 18, "fixed": "sun", "input": "ring"}),
+        ("planetary gear sun 30 planet 18 fixed carrier input ring", "planetary",
+         {"sun": 30, "planet": 18, "fixed": "carrier", "input": "ring"}),
+        ("planetary gear sun 30 planet 18, carrier is the input", "planetary",
+         {"sun": 30, "planet": 18, "fixed": "ring", "input": "carrier"}),
         ("احسب نسبة علبة تروس كوكبية الشمس ٣٠ و الكوكب ١٨", "planetary", {"sun": 30, "planet": 18}),
         ("Check the gear strength of 20/60 teeth, module 3 mm, 30 mm face width, 200 N·m, 1450 rpm",
          "gear_pair", {"z1": 20, "z2": 60, "module_mm": 3, "face_width_mm": 30, "torque_nm": 200,
@@ -406,7 +530,7 @@ def test_one_line_requests_reach_the_right_tool(text: str, tool: str, args: dict
 
     hit = read_intent(text)
     assert hit is not None and hit.tool_id == f"actuator.{tool}"
-    assert hit.arguments == pytest.approx(args)
+    assert hit.arguments == args
     ARGS[tool].model_validate(hit.arguments)
 
 
@@ -417,6 +541,10 @@ def test_one_line_requests_reach_the_right_tool(text: str, tool: str, args: dict
         "Do not calculate a planetary gearbox with sun 30 and planet 18",
         "Planetary gearbox with sun 30, planet 18 and 5 idlers",
         "Planetary gearbox with sun 30",
+        "Planetary gearbox with sun 30 and planet 18, sun fixed",
+        "Planetary gearbox with sun 30 and planet 18, output ring",
+        "Planetary gearbox with sun 30 and planet 18, ring input",
+        "lead screw 20 mm pitch 4 mm 5 kN lift",
         "Gear strength of 20/60 teeth",
         "The bearing life of a marriage with C 5 kN, C0 3 kN, load 1 kN",
         "Buy a lead screw 20 mm, 4 mm pitch, 1 kN",

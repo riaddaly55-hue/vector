@@ -33,6 +33,14 @@ def inv_solve(value: float) -> float:
     return (lo + hi) / 2
 
 
+#: where the ISO 6336-5 strength lines apply: HV, or HBW for normalized steel
+HARDNESS: dict[str, tuple[int, int]] = {
+    "case_hardened": (660, 800),
+    "through_hardened": (200, 360),
+    "normalized": (110, 210),
+}
+
+
 @dataclass(frozen=True)
 class GearMaterial:
     heat: Heat = "case_hardened"
@@ -44,6 +52,11 @@ class GearMaterial:
 
     def limits(self) -> tuple[float, float]:
         """ISO 6336-5, quality MQ: allowable = A·hardness + B."""
+        lo, hi = HARDNESS[self.heat]
+        if self.sigma_hlim is None and not lo <= self.hardness <= hi:
+            raise ValueError(
+                f"{self.heat.replace('_', ' ')} steel is rated for a hardness of {lo} to {hi}"
+            )
         if self.heat == "case_hardened":
             h, f = 1500.0, 461.0
         elif self.heat == "through_hardened":
@@ -197,14 +210,38 @@ _K1_HELICAL = {
 }
 
 
+KV_LIMIT = 2.071 / (2 * 0.357)  # m/s, where the speed term of method C peaks
+
+
+def load_sharing(g: GearPair, geo: dict[str, float], line: float, quality: int, hard: bool
+                 ) -> tuple[float, float]:  # fmt: skip
+    """KHα and KFα, method C (ISO 6336-1 table): surface-hardened gears need one grade better."""
+    eps = geo["eps_alpha"]
+    cb = math.cos(math.radians(g.beta_deg)) ** 2
+    grade = max(5, quality) + (1 if hard else 0)
+    if g.beta_deg == 0:
+        if line < 100 or grade > 9:
+            return max(1.2, 3 / (4 - eps)), max(1.2, 1 / (0.25 + 0.75 / eps))
+        k = {5: 1.0, 6: 1.0, 7: 1.0, 8: 1.1, 9: 1.2}[grade]
+    else:
+        if line < 100 or grade > 9:
+            k = max(1.4, eps / cb / cb)
+        else:
+            k = {5: 1.0, 6: 1.0, 7: 1.1, 8: 1.2, 9: 1.4}[grade]
+    return k, k
+
+
 def dynamic_factor(
     g: GearPair, geo: dict[str, float], ft: float, ka: float, v: float, quality: int
 ) -> float:
-    """KV, method C (ISO 6336-1): empirical, for solid steel gears below resonance."""
+    """KV, method C (ISO 6336-1): empirical, for solid steel gears below resonance.
+
+    The factor's own parabola turns over at q = 2.9 m/s: beyond that (resonance and above) it is
+    held at its peak, and ``iso6336`` reports that the method no longer applies."""
     u = g.z2 / g.z1
     line = max(100.0, ka * ft / g.b)
-    q = v * g.z1 / 100 * math.sqrt(u * u / (1 + u * u))
-    k3 = 2.0 if q <= 0.2 else max(0.0, 2.071 - 0.357 * q)
+    q = min(KV_LIMIT, v * g.z1 / 100 * math.sqrt(u * u / (1 + u * u)))
+    k3 = 2.0 if q <= 0.2 else 2.071 - 0.357 * q
 
     def kv(k1: float, k2: float) -> float:
         return 1 + (k1 / line + k2) * k3 * q
@@ -257,10 +294,12 @@ def iso6336(
     v = math.pi * geo["d1"] * rpm1 / 60000
     u = g.z2 / g.z1
     kv_ = kv if kv is not None else dynamic_factor(g, geo, ft, ka, v, quality)
+    fast = kv is None and v * g.z1 / 100 * math.sqrt(u * u / (1 + u * u)) > KV_LIMIT
     if kha is None:
-        light = ka * ft / g.b < 100
-        col = 3 if light else min(3, max(0, quality - 6))
-        kha = ((1.0, 1.0, 1.1, 1.2) if g.beta_deg == 0 else (1.0, 1.1, 1.2, 1.4))[col]
+        hard = "case_hardened" in (m1.heat, m2.heat)
+        kha, kfa = load_sharing(g, geo, ka * ft / g.b, quality, hard)
+    else:
+        kfa = kha
     zh, ze = zone_factor(geo), elasticity_factor(m1, m2)
     ea, eb = geo["eps_alpha"], geo["eps_beta"]
     if g.beta_deg == 0:
@@ -275,7 +314,7 @@ def iso6336(
     height = g.mn * (g.haP + g.hfP)
     bh = max(3.0, g.b / height)
     kfb = khb ** (bh * bh / (1 + bh + bh * bh))
-    kf = ka * kv_ * kfb * kha
+    kf = ka * kv_ * kfb * kfa
     ybeta = 1 - min(1.0, eb) * min(30.0, g.beta_deg) / 120
     # lubricant, speed and roughness (ISO 6336-2, clause 12)
     hmin = min(max(850.0, min(m1.limits()[0], m2.limits()[0])), 1200.0)
@@ -338,13 +377,21 @@ def iso6336(
         "geometry": {k: math.degrees(x) if k[:3] in ("alp", "bet") else x for k, x in geo.items()},
         "forces": {"Ft_N": ft, "Fr_N": ft * math.tan(geo["alpha_wt"]),
                    "Fa_N": ft * math.tan(math.radians(g.beta_deg)), "v_m_s": v},
-        "factors": {"KA": ka, "KV": kv_, "KHb": khb, "KHa": kha, "KFb": kfb, "ZH": zh, "ZE": ze,
+        "factors": {"KA": ka, "KV": kv_, "KHb": khb, "KHa": kha, "KFa": kfa, "KFb": kfb,
+                     "ZH": zh, "ZE": ze,
                     "Zeps": zeps, "Zbeta": zbeta, "Ybeta": ybeta, "ZL": zl, "ZV": zv, "ZR": zr},
         "sigma_H0": sh0,
         "gears": gears,
         "weakest": weak,
+        "min_SH": min(x["SH"] for x in gears),
+        "min_SF": min(x["SF"] for x in gears),
         "min_safety": limits[weak],
+        "kv_in_range": not fast,
         "assumed": [
+            *(["KV: this speed is beyond method C (at or above the mesh resonance); the peak value "
+               "is used. Do a resonance analysis (method B) before relying on the safeties"]
+              if fast else []),
+            f"KA = {ka:g} (shocks from the machine), tooth quality ISO 1328 grade {quality}",
             f"KHβ = {khb:g} (face load): it depends on shaft and housing stiffness",
             "ISO 6336-5 quality MQ steel where no allowable stress is entered",
             "no work hardening (ZW = 1), solid rims (YB = 1), standard 1.25/0.38 tool unless given",

@@ -23,7 +23,7 @@ const MOTOR = [f("voltage_v", "24"), f("resistance_ohm", "0.3"), f("kt_nm_a", "0
 export const SPEC: Record<Mode, Field[]> = {
   motor: [...MOTOR, f("load_nm", "0.1"), f("r_winding_housing", "2"), f("r_housing_ambient", "5"), f("winding_max_c", "125"), f("ambient_c", "25"), f("heating_s", "3000")],
   servo: [...MOTOR.map((m) => ({ ...m, motor: true })), f("inertia_kg_m2", "0.00001", { motor: true }), f("ratio", "50"), f("efficiency", "0.8"), f("load_inertia_kg_m2", "0.5"), f("friction_nm", "0.5"), f("gravity_nm", "3"), f("angle_deg", "90"), f("time_s", "0.6"), f("dwell_s", "0.5")],
-  gear_pair: [f("z1", "20"), f("z2", "50"), f("module_mm", "3"), f("face_width_mm", "35"), f("torque_nm", "120"), f("rpm", "1450"), f("x1", "0"), f("x2", "0"), f("helix_deg", "0"), f("material", "case_hardened", { options: named("case_hardened", "through_hardened", "normalized") }), f("hardness", "700"), f("life_h", "20000")],
+  gear_pair: [f("z1", "20"), f("z2", "50"), f("module_mm", "3"), f("face_width_mm", "35"), f("torque_nm", "120"), f("rpm", "1450"), f("x1", "0"), f("x2", "0"), f("helix_deg", "0"), f("material", "case_hardened", { options: named("case_hardened", "through_hardened", "normalized") }), f("hardness", "700"), f("quality", "6"), f("application_factor", "1.25"), f("life_h", "20000")],
   planetary: [f("sun", "30"), f("planet", "18"), f("planets", "3"), f("module_mm", "1"), f("fixed", "ring", { options: named("ring", "sun", "carrier") }), f("input", "sun", { options: named("sun", "ring", "carrier") }), f("torque_nm", "2"), f("rpm", "1000")],
   cycloidal: [f("lobes", "14"), f("pin_circle_d_mm", "80"), f("pin_d_mm", "7"), f("eccentricity_mm", "1.5"), f("width_mm", "10"), f("discs", "2", { options: plain("1", "2", "3"), numeric: true }), f("torque_nm", "40"), f("rpm", "1500")],
   harmonic: [f("flex_teeth", "160"), f("rated_torque_nm", "40"), f("segments", "35 20 1\n15 40 2\n0 0 1", { rows: 3, label: "ac.f.segments_harmonic" })],
@@ -37,7 +37,7 @@ export const SPEC: Record<Mode, Field[]> = {
   coupling: [f("torque_nm", "20"), f("rated_nm", "50"), f("service_factor", "1.5"), f("parallel_mm", "0.1"), f("allowed_parallel_mm", "0.2"), f("angular_deg", "0.3"), f("allowed_angular_deg", "1")],
   universal_joint: [f("angle_deg", "30"), f("rpm", "600")],
   cable: [f("diameter_mm", "2"), f("tension_n", "300"), f("length_mm", "800"), f("wrap_deg", "180"), f("friction", "0.12"), f("pulley_mm", "50"), f("breaking_n", "3000")],
-  bellows: [f("inner_mm", "40"), f("outer_mm", "70"), f("stroke_mm", "120"), f("wall_mm", "1")],
+  bellows: [f("inner_mm", "40"), f("outer_mm", "70"), f("stroke_mm", "120"), f("wall_mm", "1"), f("compressed_length_mm", "40")],
 };
 
 /** Headline tiles: path in the result, label, unit, and the value below which it is not enough. */
@@ -45,7 +45,7 @@ type Head = [path: string, label: MessageKey, unit: string, limit?: number];
 export const HEADS: Record<Mode, Head[]> = {
   motor: [["characteristics.no_load_rpm", "ac.h.no_load", "rpm"], ["characteristics.stall_torque_nm", "ac.h.stall", "N·m"], ["characteristics.max_efficiency", "ac.h.best_eta", "%"], ["nominal.torque_nm", "ac.h.cont", "N·m"], ["load.winding_c", "ac.h.winding", "°C"], ["load.continuous_ok", "ac.c.cont", ""]],
   servo: [["size.peak_motor_torque_nm", "ac.h.peak", "N·m"], ["size.current_margin", "ac.h.margin", "×", 1], ["size.voltage_needed_v", "ac.h.volts", "V"], ["simulation.max_error_deg", "ac.h.error", "°"]],
-  gear_pair: [["geometry.center_distance", "ac.h.centre", "mm"], ["geometry.eps_alpha", "ac.h.contact", "", 1], ["gears.0.SH", "ac.h.sh", "", 1], ["gears.0.SF", "ac.h.sf", "", 1]],
+  gear_pair: [["geometry.center_distance", "ac.h.centre", "mm"], ["geometry.eps_alpha", "ac.h.contact", "", 1], ["min_SH", "ac.h.sh", "", 1], ["min_SF", "ac.h.sf", "", 1]],
   planetary: [["ratio", "ac.h.ratio", ": 1"], ["efficiency", "ac.h.eta", "%"], ["tooth_force_n", "ac.h.tooth", "N"], ["center_distance_mm", "ac.h.centre", "mm"]],
   cycloidal: [["ratio", "ac.h.ratio", ": 1"], ["output_rpm", "ac.h.out_rpm", "rpm"], ["max_pin_force_n", "ac.h.pinf", "N"], ["pin_pressure_mpa", "ac.h.press", "MPa"], ["loaded_pins", "ac.h.pins", ""]],
   harmonic: [["ratio", "ac.h.ratio", ": 1"], ["life_h", "ac.h.life", "h"], ["average_torque_nm", "ac.h.mean", "N·m"], ["average_input_rpm", "ac.h.wave", "rpm"]],

@@ -534,25 +534,30 @@ def _time(b: Any) -> None:
     b.n(
         9, "Astronauts and satellite clocks shift by microseconds per day to milliseconds in total."
     )
-    b.req(
-        "Travel to the past",
-        math.nan,
-        1.0,
-        "",
-        "no accepted theory decides it",
-        cls="unknown",
-        group="direction",
-        reason="open question",
-    )
+    text = b.text.lower()
+    past = bool(re.search(r"\b(?:past|back(?:wards?)?)\b|الماضي", text))
+    future = bool(re.search(r"\b(?:future|forwards?)\b|المستقبل", text))
+    if past or not future:
+        b.req(
+            "Travel to the past",
+            math.nan,
+            1.0,
+            "",
+            "no accepted theory decides it",
+            cls="unknown",
+            group="direction" if past == future else None,
+            reason="open question",
+        )
     b.v(3, "The same in years of world energy use (600 EJ)", e / 6e20, "", "computed")
-    b.req(
-        "Speed for travel to the future",
-        beta,
-        6.4e-4,
-        "of c",
-        "vs the fastest spacecraft so far, about 192 km/s near the Sun",
-        group="direction",
-    )
+    if future or not past:
+        b.req(
+            "Speed for travel to the future",
+            beta,
+            6.4e-4,
+            "of c",
+            "vs the fastest spacecraft so far, about 192 km/s near the Sun",
+            group="direction" if past == future else None,
+        )
     b.opt("Fast particles as clocks", "established", "Muon lifetimes stretch as predicted.")
     b.n(11, "Quantum gravity: whether closed time-like curves can form at all.")
 
@@ -599,6 +604,14 @@ def _wireless_power(b: Any) -> None:
         kind = (0.005, 0.05, 10.0, 130e3)
     else:
         kind = (5.0, 0.3, 60.0, 5.8e9)
+    # a stated distance, or a word for one, beats the distance the device word suggests
+    said = _distance(text)
+    orbit = said is not None and said >= 1e5
+    if said is not None and said > 4 * kind[0]:
+        size = 1000.0 if orbit else max(kind[1], 0.3)
+        kind = (said, size, kind[2], 2.45e9 if orbit else 5.8e9)
+    elif said is not None:
+        kind = (said, *kind[1:])
     d = b.p(1, "distance_m", kind[0], "m", "Distance")
     a = b.p(5, "aperture_m", kind[1], "m", "Diameter of each antenna or coil")
     pw = b.p(4, "power_w", kind[2], "W", "Power delivered")
@@ -667,14 +680,35 @@ def _wireless_power(b: Any) -> None:
         src / pw,
         3.3,
         "",
-        "vs an end-to-end efficiency of 30 % (chosen target)",
+        f"vs an end-to-end efficiency of 30 % (chosen target), over {d:g} m",
     )
+    if "distance_m" not in b.params:
+        origin = "read from the description" if said is not None else "assumed"
+        b.caveats.append(
+            f"The verdict holds for a distance of {d:g} m ({origin}) and antennas of {a:g} m: "
+            "change them if you mean something else."
+        )
     if near:
+        b.req(
+            "Power per coil area",
+            pw / face,
+            2e5,
+            "W/m²",
+            "vs about 200 kW/m² as an upper end for vehicle charging pads (assumed)",
+        )
         b.caveats.append(
             "Magnetic exposure limits near the coils and the heating of metal objects between "
             "them are not modelled."
         )
     else:
+        if orbit:
+            b.req(
+                "Antenna diameter in orbit",
+                a,
+                100.0,
+                "m",
+                "vs tens of metres to about 100 m for the largest deployed so far (assumed)",
+            )
         dens = b.v(4, "Beam intensity at the receiver", pw / face, "W/m²", "computed")
         b.req(
             "Intensity in a space with people",
@@ -689,6 +723,34 @@ def _wireless_power(b: Any) -> None:
         "Laser to a photovoltaic cell, with interlock", "difficult", "Narrow beam, line of sight."
     )
     b.n(11, "Exposure limits against useful power; tracking; efficiency at range.")
+
+
+def _distance(text: str) -> float | None:
+    """Metres between the two ends, from a number with a unit or from a word for a place."""
+    m = re.search(
+        r"(\d+(?:\.\d+)?)\s*(mm|cm|km|m|millimet\w+|centimet\w+|kilomet\w+|met(?:re|er)s?|"
+        r"ft|feet|foot|miles?)\b",
+        text,
+    )
+    if m:
+        unit = m.group(2)
+        scale = next(
+            v
+            for k, v in (("mm", 1e-3), ("milli", 1e-3), ("cm", 0.01), ("centi", 0.01), ("k", 1e3),
+                         ("mi", 1609.0), ("f", 0.3048), ("m", 1.0))
+            if unit.startswith(k)
+        )  # fmt: skip
+        return max(1e-3, float(m.group(1)) * scale)
+    for words, metres in (
+        (r"satellites?|orbit\w*|space|moon|lunar", 3.6e7),
+        (r"cit(?:y|ies)|towns?|countr\w+|worldwide|anywhere|everywhere|global\w*|long[- ]range", 1e3),
+        (r"streets?|buildings?|stadiums?|drones?|aircraft|beam\w*|far|remote\w*|"
+         r"(?:long|large|great) distances?", 50.0),
+        (r"rooms?|houses?|homes?|offices?|over the air|through (?:the )?(?:air|walls?)", 5.0),
+    ):  # fmt: skip
+        if re.search(rf"\b(?:{words})\b", text):
+            return metres
+    return None
 
 
 def _link(u2: float) -> float:
@@ -1047,41 +1109,59 @@ _ORDINARY: dict[str, str] = {
     "tube_train": r"kids|toys?|cleaner",
     "antimatter": r"hospital|scanner|tomography",
 }
-# descriptions that name a version which exists: (words, class, what exists, reference)
-_VARIANTS: dict[str, tuple[str, str, str, str | None]] = {
+# A version which exists: (words that name it, every other word its description may hold, class,
+# what exists, reference). One unknown word ("of a car", "without a") and the general model decides:
+# the vocabulary is closed, so a new object can never inherit the verdict of the real thing.
+_FILLER = (
+    r"an?|the|of|for|in|on|with|to|by|using|via|over|between|across|and|two|one|single|from|as|"
+    r"device|machine|system|experiment|demonstration|laboratory|lab|km|m|"
+    r"small|tiny|microscopic|fib(?:re|er)|optical|laser|sound|acoustic|ultrasonic"
+)
+_VARIANTS: dict[str, tuple[str, str, str, str, str | None]] = {
     "teleport": (
-        r"quantum (?:states?|information|bits?|teleport\w*)|qubits?|photons?",
+        r"quantum (?:states?|information|bits?)|qubits?|photons?|(?:photon|qubit) states?",
+        r"teleport\w*|quantum|entangle\w*|state|link|network|satellite",
         "established",
         "Quantum states of photons were teleported over 143 km in 2012",
         "ma2012",
     ),
     "weather": (
-        r"cloud[- ]seeding|seeding clouds?",
+        r"cloud[- ]seeding|seeding(?: of)? clouds?",
+        r"weather|modif\w+|control\w*|rain|snow|hail|making|enhance\w*|aircraft|silver|iodide|"
+        r"drones?|suppression|increase",
         "difficult",
         "Cloud seeding is practised; its gain is small and hard to prove",
         "bruintjes1999",
     ),
     "cryosleep": (
         r"embryos?|sperm|oocytes?|eggs?|(?:blood|stem) cells?|cell lines?|tissue samples?",
+        r"cryo\w*|cryonics?|storage|stor(?:e|es|ing)|freez\w*|frozen|preserv\w*|human|animal|"
+        r"liquid|nitrogen|bank|samples?|tank",
         "established",
         "Cells and embryos are stored in liquid nitrogen routinely",
         None,
     ),
     "brain_interface": (
         r"cochlear|deep brain stimulat\w*",
+        r"brain|neural|implants?|interfaces?|hearing|deaf\w*|patients?|people|parkinson\W?s?|"
+        r"tremor|electrodes?|stimulat\w*|medical|treat\w*",
         "established",
         "Approved implants of this kind are in clinical use; they send signals in, and the word "
         "rate modelled here does not apply",
         None,
     ),
     "tractor_beam": (
-        r"beads?|cells?|particles?|droplets?|microscop\w+",
+        r"beads?|cells?|(?:micro|nano)?particles?|droplets?|microscop\w+",
+        r"tractor|beams?|tweezers?|trap\w*|mov(?:e|es|ing)|pull\w*|hold\w*|plastic|glass|living|"
+        r"water|that|micron|sized?|micro|levitat\w*",
         "established",
         "Optical tweezers and acoustic traps move small objects",
         "ashkin1986",
     ),
     "artificial_gravity": (
         r"centrifuges?",
+        r"artificial|gravity|human|short|arm|radius|ground|based|astronauts?|training|spinning|"
+        r"rotating|research|people|crew",
         "established",
         "Short-arm human centrifuges are in use on the ground",
         None,
@@ -1089,18 +1169,16 @@ _VARIANTS: dict[str, tuple[str, str, str, str | None]] = {
 }
 
 
-def variant(key: str, concept: str) -> tuple[str, str, str | None] | None:
-    """(class, what exists, reference) when the text names a version that exists today."""
-    if key == "teleport" and re.search(
-        r"\b(?:people|persons?|humans?|bod(?:y|ies)|matter|objects?|cargo)\b",
-        concept,
-        re.IGNORECASE,
-    ):
-        return None
+def variant(key: str, concept: str) -> tuple[bool, str, str, str | None] | None:
+    """(the text describes exactly this version, class, what exists, reference) when it names a
+    version that exists today."""
     row = _VARIANTS.get(key)
-    if row and re.search(rf"\b(?:{row[0]})\b", concept, re.IGNORECASE):
-        return row[1:]
-    return None
+    if not row or not re.search(rf"\b(?:{row[0]})\b", concept, re.IGNORECASE):
+        return None
+    known = re.compile(rf"(?:{row[0]}|{row[1]}|{_FILLER})", re.IGNORECASE)
+    rest = re.sub(rf"\b(?:{row[0]})\b", " ", concept, flags=re.IGNORECASE)
+    exact = all(known.fullmatch(w) for w in re.findall(r"[^\W\d_]+(?:'s)?", rest))
+    return exact, row[2], row[3], row[4]
 
 
 def find(concept: str) -> list[tuple[str, str]]:
@@ -1123,9 +1201,11 @@ SIZES: list[tuple[str, float, str]] = [
         "tiny",
     ),
     (r"palm|pocket|finger|ring|wrist|watch|pen|coin|كف|جيب|إصبع", 0.2, "hand-held"),
+    (r"kettles?|toasters?|غلاية", 1.5, "table-top"),
+    (r"bi?cycles?|bikes?|scooters?|دراجة", 15.0, "personal vehicle"),
     (r"glove|helmet|glasses|shoe|boot|belt|wearable|headset|قفاز|خوذة|نظارة|حذاء", 1.0, "worn"),
     (r"drones?|(?:quad|multi)-?(?:copters?|rotors?)|ornithopters?|درون", 2.0, "small aircraft"),
-    (r"helicopters?|gliders?|طائرة\s+مروحية", 1000.0, "light aircraft"),
+    (r"(?:air|aero)planes?|helicopters?|gliders?|طائرة\s+مروحية", 1000.0, "light aircraft"),
     (r"suit|exo-?skeletons?|backpack|jacket|portable|بدلة|حقيبة|سترة|محمول", 10.0, "carried"),
     (
         r"cars?|vehicles?|motorcycles?|boats?|submarines?|robots?|سيارة|مركبة|غواصة|روبوت",
@@ -1186,7 +1266,7 @@ FUNCTIONS: list[Function] = [
     ),
     Function(
         "flies or hovers",
-        r"fl(?:y|ies|ying|oats?|oating)|hover\w*|levitat\w*|airborne|drones?|helicopters?|(?:quad|multi)-?(?:copters?|rotors?)|ornithopters?|aircraft|يطير|طائر\w*|يحلق|تحليق",
+        r"fl(?:y|ies|ying|oats?|oating)|(?:air|aero)planes?|hovercrafts?|hover\w*|levitat\w*|airborne|drones?|helicopters?|(?:quad|multi)-?(?:copters?|rotors?)|ornithopters?|aircraft|يطير|طائر\w*|يحلق|تحليق",
         lambda m: (m * G0) ** 1.5 / math.sqrt(2 * 1.225 * max(0.02, m / 20)) / 0.6,
         "Flight: air is pushed down; hover power is T^1.5/√(2ρA) over the figure of merit",
         "rotors or wing, drives, flight control",
@@ -1198,7 +1278,7 @@ FUNCTIONS: list[Function] = [
     ),
     Function(
         "moves on the ground",
-        r"mov(?:e|es|ing)|driv(?:e|es|ing)|walk\w*|crawl\w*|roll\w*|climb\w*|vehicle|car|يتحرك|يمشي|يسير|سيارة|مركبة",
+        r"bi?cycles?|bikes?|scooters?|trains?|trucks?|mov(?:e|es|ing)|driv(?:e|es|ing)|walk\w*|crawl\w*|roll\w*|climb\w*|vehicle|car|يتحرك|يمشي|يسير|سيارة|مركبة",
         _ground,
         "Rolling: force = Crr·m·g plus drag at speed",
         "drive motors, wheels or legs, steering",
@@ -1222,7 +1302,7 @@ FUNCTIONS: list[Function] = [
     ),
     Function(
         "heats or cools",
-        r"heat\w*|warm\w*|cool\w*|freez\w*|temperature|thermal|يسخن|يبرد|تبريد|تسخين|حرارة",
+        r"kettles?|ovens?|stoves?|fridges?|refrigerat\w*|مضخة\s+حرارية|غلاية|ثلاجة|heat\w*|warm\w*|cool\w*|freez\w*|temperature|thermal|يسخن|يبرد|تبريد|تسخين|حرارة",
         lambda m: max(10.0, 50 * m**0.5),
         "Heat pumping: work ≥ Q·(Th/Tc − 1); every watt used must leave through a surface",
         "heater or heat pump, heat sink, insulation",
@@ -1351,11 +1431,14 @@ def general(b: Any, concept: str) -> None:
     if powered:
         _budget(b, timed, m, found)
     else:
-        b.asks = [
+        if "runtime_h" in b.params:
+            b.p(3, "runtime_h", 1.0, "h", "Run time")
+        wanted = [
             ("mass_kg", "Device mass", "kg"),
             ("power_w", "Average useful power", "W"),
             ("runtime_h", "Run time", "h"),
         ]
+        b.asks = [w for w in wanted if w[0] not in b.params]
         why = (
             "the description gives no size or power to scale from"
             if found

@@ -121,8 +121,8 @@ def feasibility_tools() -> list[Tool]:
                 "classify it: established, difficult but feasible, requires a breakthrough, "
                 "unknown, or inconsistent with physical law. Categories: compact power source, "
                 "personal flight, protective self-healing material, smart adhesive fibre, "
-                "mid-air display, plus sixteen well-known concepts (space elevator, teleporter, "
-                "force field, flying car and others); any other concept gets a general "
+                "mid-air display, plus more than twenty well-known concepts (space elevator, "
+                "teleporter, force field, flying car and others); any other concept gets a general "
                 "order-of-magnitude screen from its functions. Optional numeric params "
                 "override the labelled assumptions.",
                 input_model=FeasibilityArgs,
@@ -130,7 +130,7 @@ def feasibility_tools() -> list[Tool]:
                 capabilities=(MODEL_CAP,),
                 risk=0,
                 side_effect="none",
-                version="0.3.0",
+                version="0.4.0",
                 status="implemented",
                 documentation="Pure computation with cited reference data; docs/feasibility.md.",
             ),

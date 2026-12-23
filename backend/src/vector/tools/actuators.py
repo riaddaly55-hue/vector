@@ -119,7 +119,7 @@ def _servo(a: ServoArgs) -> tuple[dict[str, Any], str]:
         a.gravity_nm,
     )
     mv = servo.Move(a.angle_deg, a.time_s, a.dwell_s, a.ramp)
-    size = servo.size(m, ax, mv, a.ambient_c)
+    size = servo.size(m, ax, mv, a.ambient_c, a.current_limit_a)
     sim = servo.simulate(m, ax, mv, a.bandwidth_hz, a.current_limit_a)
     bad = [k for k, ok in size["checks"].items() if not ok]
     margin = size["current_margin"]
@@ -129,11 +129,28 @@ def _servo(a: ServoArgs) -> tuple[dict[str, Any], str]:
         f"motor, RMS {size['rms_current_a']:.3g} A"
         + (f" ({margin:.2f}× margin to the continuous current)" if margin else "")
         + f", {size['voltage_needed_v']:.3g} V needed. "
-        + (f"Not feasible: {', '.join(bad)}. " if bad else "Voltage, heat and speed are fine. ")
+        + (
+            f"Not feasible, limit exceeded: {', '.join(bad)}. "
+            if bad
+            else "Current, voltage, heat and speed are fine. "
+        )
         + f"Simulated loop: largest error {sim['max_error_deg']:.3g}°, overshoot "
-        f"{sim['overshoot_deg']:.2g}°."
+        f"{sim['overshoot_deg']:.2g}°"
+        + (
+            f"; the drive is at its limit for {sim['saturated_share']:.0%} of the time."
+            if sim["saturated_share"] > 0
+            else "."
+        )
     )
-    return {"size": size, "simulation": sim}, text
+    return {
+        "size": size,
+        "simulation": sim,
+        "assumed": [
+            "voltage and energy with the winding resistance at its working temperature",
+            "the simulated loop uses the cold resistance and has no gear loss in the axis itself "
+            "(only in the feed-forward); play and elasticity are not included",
+        ],
+    }, text
 
 
 # ---- gears
@@ -160,7 +177,9 @@ class GearArgs(Args):
     x1: Num = _f(-1, 1.5, 0.0, "profile shift of the pinion")
     x2: Num = _f(-1, 1.5, 0.0)
     material: Literal["case_hardened", "through_hardened", "normalized"] = "case_hardened"
-    hardness: Num = _f(120, 800, 700.0, "HV; HBW for normalized steel")
+    hardness: Num = _f(
+        110, 800, 700.0, "case 660-800 HV, through-hardened 200-360 HV, normalized 110-210 HBW"
+    )
     application_factor: Num = _f(1, 3, 1.25, "KA")
     face_load_factor: Num = _f(1, 4, 1.3, "KHβ, from shaft and housing stiffness")
     quality: int = Field(default=6, ge=3, le=12, description="ISO 1328 grade")
@@ -175,9 +194,6 @@ def _gears(a: GearArgs) -> tuple[dict[str, Any], str]:
     g = gears.GearPair(
         a.z1, a.z2, a.module_mm, a.face_width_mm, a.pressure_angle_deg, a.helix_deg, a.x1, a.x2
     )
-    top = {"case_hardened": 800, "through_hardened": 650, "normalized": 210}[a.material]
-    if a.hardness > top:
-        raise ValueError(f"{a.material.replace('_', ' ')} steel is rated up to {top} here")
     mat = gears.GearMaterial(a.material, a.hardness)
     d = gears.iso6336(
         g,
@@ -209,6 +225,11 @@ def _gears(a: GearArgs) -> tuple[dict[str, Any], str]:
         f"{p['SH']:.2f}/{w['SH']:.2f}, root bending safety {p['SF']:.2f}/{w['SF']:.2f} "
         f"(pinion/wheel, ISO 6336 method B/C, {a.life_h:g} h); weakest: {d['weakest']}."
     )
+    if not d["kv_in_range"]:
+        text += (
+            " Warning: this speed is beyond the dynamic-factor method (tooth-mesh resonance), so "
+            "the safeties need a resonance analysis."
+        )
     if a.agma_j:
         if a.helix_deg or a.material == "case_hardened":
             raise ValueError("the AGMA comparison covers spur gears of through-hardened steel")
@@ -235,7 +256,8 @@ def _gears(a: GearArgs) -> tuple[dict[str, Any], str]:
         d["agma"] = r
         text += (
             f" AGMA 2001: SF {r['gears'][0]['SF']:.2f}/{r['gears'][1]['SF']:.2f}, "
-            f"SH {r['gears'][0]['SH']:.2f}/{r['gears'][1]['SH']:.2f}."
+            f"SH {r['gears'][0]['SH']:.2f}/{r['gears'][1]['SH']:.2f} (quality Qv 6, "
+            "90 % reliability)."
         )
     return d, text
 
@@ -597,7 +619,8 @@ def _shaft(a: ShaftArgs) -> tuple[dict[str, Any], str]:
     d["assumed"] = [
         "rotating shaft with fully reversed bending and steady torque",
         "keyways, press fits and threads are not included: add their notch factors",
-        "critical speed: Rayleigh, loads counted as masses, rigid bearings",
+        "critical speed: first bending mode, loads counted as masses, rigid bearings",
+        "keep plain sections that are only checked for the highest stress free of notches",
     ]
     return d, text
 
@@ -636,7 +659,7 @@ def _bearing(a: BearingArgs) -> tuple[dict[str, Any], str]:
     )
     text = (
         f"Equivalent load {d['equivalent_load_n']:.4g} N, L10 {d['L10_mrev']:.4g} million turns = "
-        f"{d['L10_h']:.4g} h; at {a.reliability} % reliability "
+        f"{d['L10_h']:.4g} h at {a.rpm:g} rpm; at {a.reliability} % reliability "
         + ("with lubrication " if d["aISO"] else "")
         + f"{d['life_h']:.4g} h. Static safety {d['static_safety']:.2f}."
     )
@@ -866,7 +889,7 @@ def actuator_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=20.0,
-                version="0.1.0",
+                version="0.2.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, sources and checks in docs/actuators.md.",
             ),

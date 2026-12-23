@@ -1137,7 +1137,9 @@ def analyze(
                 "models: " + ", ".join(CATEGORIES[c] for c in suggest) + ". Choose one to run it.",
             )
     exists = concepts.variant(cat, concept) if cat in concepts.MODELS else None
-    if exists:
+    if exists and not exists[0]:
+        b.opt("The version that exists", exists[1], f"{exists[2]}.")
+    elif exists:
         # the text names a version that is in use: that decides, not the science-fiction one
         assert cat is not None
         b.requirements.clear()
@@ -1146,13 +1148,13 @@ def analyze(
             math.nan,
             1.0,
             "",
-            exists[1],
             exists[2],
-            exists[0],
-            reason="in use" if exists[0] == "established" else "judgement",
+            exists[3],
+            exists[1],
+            reason="in use" if exists[1] == "established" else "judgement",
         )
         b.caveats.append(
-            f"{exists[1]}. The numbers in the steps belong to the general concept "
+            f"{exists[2]}. The numbers in the steps belong to the general concept "
             f"({LABELS[cat].lower()})."
         )
     others = [concepts.MODELS[k].label for k, _ in named if k != cat]

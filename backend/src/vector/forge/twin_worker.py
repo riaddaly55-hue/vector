@@ -37,6 +37,7 @@ import os
 import select
 import sys
 import time
+from bisect import bisect_right
 from typing import Any
 
 MAX_LINE = 2_000_000
@@ -221,7 +222,7 @@ class TwinState:
     def _targets(self, t: float) -> dict[str, float]:
         """The followed targets at time ``t``: held outside the keys, cosine ease between them."""
         keys = self.keys
-        k = max(1, next((i for i, key in enumerate(keys) if key[0] > t), len(keys)))
+        k = max(1, bisect_right(keys, t, key=lambda key: key[0]))
         t0, a = keys[k - 1]
         if k == len(keys):
             return a
@@ -229,21 +230,44 @@ class TwinState:
         u = 0.5 - 0.5 * math.cos(math.pi * min(1.0, max(0.0, (t - t0) / (t1 - t0))))
         return {n: a.get(n, b[n]) + (b[n] - a.get(n, b[n])) * u for n in b}
 
-    def _step(self, n: int) -> None:
+    def _step(self, n: int, budget_s: float = math.inf) -> int:
+        """Step ``n`` times (fewer when following a study takes longer than the budget)."""
         sim = self.sim
+        before = float(sim.d.time)
+        done = n
         if not self.keys:
             sim.mj.mj_step(sim.m, sim.d, nstep=n)
-            return
+            self._check(before, n)
+            return n
         names = [j.name for j in sim.joints]
         top = self.tau_max or [0.0] * len(names)
-        for _ in range(n):
+        stop = time.monotonic() + budget_s
+        for i in range(n):
             t = float(sim.d.time) - self.follow0
             sim.set_ctrl(self._targets(t))
             sim.mj.mj_step(sim.m, sim.d)
             top = [max(x, abs(sim.joint_force(j))) for x, j in zip(top, names, strict=True)]
+            if i % 100 == 99:
+                self._check(before, i + 1)
+                if time.monotonic() > stop:
+                    done = i + 1
+                    break
+        self._check(before, done)
         self.tau_max = top
         if float(sim.d.time) - self.follow0 > self.keys[-1][0] + 1.0:
             self.keys = []  # the last targets stay
+        return done
+
+    def _check(self, before: float, n: int) -> None:
+        """MuJoCo resets a state that has blown up, so its clock then runs behind the steps."""
+        d = self.sim.d
+        late = before + (n - 0.5) * self.sim.spec.timestep
+        if float(d.time) >= late and all(math.isfinite(float(x)) for x in d.qpos):
+            return
+        self.sim.reset()
+        self.running = False
+        self.keys, self.tau_max = [], None
+        raise FloatingPointError("the simulation diverged and was reset")
 
     def advance(self) -> None:
         """Step the physics up to the wall clock × speed (bounded work per call)."""
@@ -258,12 +282,10 @@ class TwinState:
             self.lag = True
             self.wall0 = time.monotonic()
             self.sim0 = float(sim.d.time) + n * dt
-        self._step(n)
-        if not math.isfinite(float(sim.d.time)) or not all(
-            math.isfinite(float(x)) for x in sim.d.qpos
-        ):
-            self.running = False
-            raise FloatingPointError("the simulation diverged; reset or reload")
+        if self._step(n, 0.1) < n:
+            self.lag = True
+            self.wall0 = time.monotonic()
+            self.sim0 = float(sim.d.time)
 
 
 def _parse(line: bytes) -> dict[str, Any]:

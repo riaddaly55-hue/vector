@@ -38,7 +38,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
             args = model.model_validate(body).model_dump(exclude_none=True)
         except ValidationError as exc:
             errors = exc.errors(include_url=False, include_input=False, include_context=False)
-            raise HTTPException(status_code=422, detail=errors) from exc
+            raise HTTPException(status_code=422, detail=errors[:20]) from exc
         try:
             rec = await c.tools.submit(
                 f"actuator.{tool}", args, actor=ACTOR, origin={"api": "actuators"}
