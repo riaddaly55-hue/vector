@@ -605,7 +605,7 @@ def _wireless_power(b: Any) -> None:
     else:
         kind = (5.0, 0.3, 60.0, 5.8e9)
     # a stated distance, or a word for one, beats the distance the device word suggests
-    said = _distance(text)
+    said = _distance(text, everyday=kind[0] < 1)
     orbit = said is not None and said >= 1e5
     everyday = kind[0] < 1
     if said is not None and everyday and said <= 4 * kind[0]:
@@ -728,11 +728,30 @@ def _wireless_power(b: Any) -> None:
     b.n(11, "Exposure limits against useful power; tracking; efficiency at range.")
 
 
-def _distance(text: str) -> float | None:
-    """Metres between the two ends, from a number with a unit or from a word for a place."""
+_COUNT = {"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10, "hundred": 100}
+# "at home", "in the city": where a charger stands, not how far it reaches
+_WHERE = re.compile(r"\b(?:at|in|inside)(?: (?!across|from|to)\w+){0,3} $")
+_ACROSS = re.compile(
+    r"\b(?:across|through|throughout|over|around|anywhere|everywhere|whole|entire)\b"
+)
+# what a phone or car lies on when it is charged "from" something
+_TOUCH = (
+    r"pads?|mats?|coils?|chargers?|docks?|stands?|cradles?|tables?|desks?|cases?|phones?|plates?|"
+    r"bases?|roads?|floors?|grid|mains|batter(?:y|ies)|laptops?|power ?banks?"
+)
+
+
+def _distance(text: str, everyday: bool = False) -> float | None:
+    """Metres between the two ends, from a number with a unit or from a word for a place.
+    ``everyday``: the words name a device that normally lies on its charger."""
+    text = re.sub(
+        rf"\b({'|'.join(_COUNT)}) (?=met(?:re|er)|kilomet|feet|miles?\b)",
+        lambda w: f"{_COUNT[w[1]]} ",
+        text,
+    )
     m = re.search(
         r"(\d+(?:\.\d+)?)\s*(mm|cm|km|m|millimet\w+|centimet\w+|kilomet\w+|met(?:re|er)s?|"
-        r"ft|feet|foot|miles?)\b",
+        r"ft|feet|foot|miles?)\b(?![- ](?:long|wide|tall|high|deep)\b)",
         text,
     )
     if m:
@@ -745,14 +764,24 @@ def _distance(text: str) -> float | None:
         )  # fmt: skip
         return max(1e-3, float(m.group(1)) * scale)
     for words, metres in (
-        (r"satellites?|orbit\w*|space|moon|lunar", 3.6e7),
-        (r"cit(?:y|ies)|towns?|countr\w+|worldwide|anywhere|everywhere|global\w*|long[- ]range", 1e3),
-        (r"streets?|buildings?|stadiums?|drones?|aircraft|beam\w*|far|remote\w*|"
+        (r"satellites?|orbit\w*|space|moon|lunar|قمر\s+(?:ال)?صناعي", 3.6e7),
+        (r"(?:from|to) (?:the )?(?:mars|venus|sun)", 1.5e11),
+        (r"cit(?:y|ies)|towns?|countr\w+|worldwide|anywhere|everywhere|global\w*|long[- ]range|"
+         r"continents?|towers?|masts?|(?:ال)?مدينة", 1e3),
+        (r"streets?|buildings?|stadiums?|drones?|aircraft|flying|beam\w*|far|remote\w*|"
          r"(?:long|large|great) distances?", 50.0),
-        (r"rooms?|houses?|homes?|offices?|over the air|through (?:the )?(?:air|walls?)", 5.0),
+        (r"rooms?|houses?|homes?|offices?|over the air|through (?:the )?(?:air|walls?)|"
+         r"wi-?fi|routers?|(?:ال)?غرفة", 5.0),
     ):  # fmt: skip
-        if re.search(rf"\b(?:{words})\b", text):
+        for hit in re.finditer(rf"\b(?:{words})\b", text):
+            before = text[: hit.start()]
+            if everyday and _WHERE.search(before) and not _ACROSS.search(before + hit.group()):
+                continue
             return metres
+    # charged "from" something that is not known to touch the device
+    source = re.search(r"\bfrom (?:an? |the |its |my )?(.{0,40})", text)
+    if everyday and source and not re.search(rf"\b(?:{_TOUCH})\b", source[1]):
+        return 5.0
     return None
 
 
@@ -1123,7 +1152,8 @@ _FILLER = (
 )
 _VARIANTS: dict[str, tuple[str, str, str, str, str | None]] = {
     "teleport": (
-        r"quantum (?:states?|information|bits?)|qubits?|photons?|(?:photon|qubit) states?",
+        r"quantum (?:states?|information|bits?)|qubits?|(?:(?<!using )(?<!with )(?<!by )photons?)|"
+        r"(?:photon|qubit) states?",
         r"teleport\w*|quantum|entangle\w*|state|link|network|satellite",
         "established",
         "Quantum states of photons were teleported over 143 km in 2012",
@@ -1138,8 +1168,9 @@ _VARIANTS: dict[str, tuple[str, str, str, str, str | None]] = {
         "bruintjes1999",
     ),
     "cryosleep": (
-        r"embryos?|sperm|oocytes?|eggs?|(?:blood|stem) cells?|cell lines?|tissue samples?",
-        r"cryo\w*|cryonics?|storage|stor(?:e|es|ing)|freez\w*|frozen|preserv\w*|human|animal|"
+        r"(?:(?:human|animal) )?(?:embryos?|sperm|oocytes?|eggs?|(?:blood|stem) cells?|cell lines?|"
+        r"tissue samples?)",
+        r"cryo\w*|cryonics?|storage|stor(?:e|es|ing)|freez\w*|frozen|preserv\w*|"
         r"liquid|nitrogen|bank|samples?|tank",
         "established",
         "Cells and embryos are stored in liquid nitrogen routinely",

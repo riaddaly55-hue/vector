@@ -25,6 +25,7 @@ from vector.tools.registry import RegistryError, ToolRegistry
 from vector.tools.robotics import robotics_tools
 from vector.tools.scholarly import ScholarlyBackend, scholarly_tools
 from vector.tools.science import ComputeService, science_tools
+from vector.tools.sensing import sensor_tools
 from vector.tools.service import ToolService
 from vector.tools.summarize import Summarizer
 from vector.tools.web import SearchBackend, web_tools
@@ -52,6 +53,7 @@ def builtin_tools() -> list[Tool]:
         *flight_tools(),
         *actuator_tools(),
         *robotics_tools(),
+        *sensor_tools(),
         *forge_tools(),
     ]
 
@@ -100,5 +102,6 @@ __all__ = [
     "reality_tools",
     "robotics_tools",
     "science_tools",
+    "sensor_tools",
     "web_tools",
 ]

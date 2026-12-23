@@ -4,6 +4,7 @@ import { studioAr, studioEn } from "./studioMessages";
 import { feasibilityAr, feasibilityEn } from "./feasibilityMessages";
 import { actuatorAr, actuatorEn } from "./actuatorMessages";
 import { robotAr, robotEn } from "./robotMessages";
+import { sensorAr, sensorEn } from "./sensorMessages";
 import { flightAr, flightEn } from "./flightMessages";
 import { forgeAr, forgeEn } from "./forgeMessages";
 import { previewAr, previewEn } from "./previewMessages";
@@ -171,6 +172,7 @@ export const messages = {
     ...flightEn,
     ...actuatorEn,
     ...robotEn,
+    ...sensorEn,
     ...forgeEn,
   },
   ar: {
@@ -327,6 +329,7 @@ export const messages = {
     ...flightAr,
     ...actuatorAr,
     ...robotAr,
+    ...sensorAr,
     ...forgeAr,
   },
 } as const;

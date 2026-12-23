@@ -21,7 +21,7 @@ certified ratings; every result says so.
 |---|---|
 | motor | linear DC model with a constant no-load current; copper resistance rises 0.393 %/K; two-body thermal model; friction and iron loss heat the housing |
 | servo | trapezoidal move, RMS current, hot-winding voltage, reflected inertia; a simulated current-limited position loop |
-| gear_pair | ISO 6336-2/-3: tooth form and stress correction (method B, 30° tangent), ZH, ZE, Zε, Zβ, KV (method C; held at its peak and flagged above the mesh resonance), KHα/KFα by quality and hardness, KFβ from KHβ, life and lubricant factors, material limits of ISO 6336-5 quality MQ. Hardness must lie in the range of the standard's strength lines. Optional AGMA 2001 comparison (Qv 6, 90 % reliability); the geometry factor J is an input, because it is read from charts |
+| gear_pair | ISO 6336-2/-3: tooth form and stress correction (method B, 30° tangent), ZH, ZE, Zε, Zβ, KV (method C; held at its peak and flagged beyond its range), KHα/KFα by quality and hardness, KFβ from KHβ, life and lubricant factors, material limits of ISO 6336-5 quality MQ. Hardness must lie in the range of the standard's strength lines. Optional AGMA 2001 comparison (Qv 6, 90 % reliability); the geometry factor J is an input, because it is read from charts |
 | planetary | speeds, torques, assembly and neighbour conditions; losses follow the rolling power relative to the carrier |
 | cycloidal | exact profile, undercut check, elastic load sharing between pins, Hertz pressure |
 | harmonic | ratio, cubic mean torque, bearing life scaled from the maker's rating, three-line stiffness |
@@ -31,7 +31,7 @@ certified ratings; every result says so.
 | shaft | bending by numerical integration over the steps in two planes, first critical speed by inverse iteration, notch factors, Goodman/Gerber/yield safety at every station |
 | bearing | ISO 281: equivalent load, L10, reliability, aISO with κ, cleanliness and the size reduction above 100 mm mean diameter |
 
-## Checks (`backend/tests/test_actuators.py`, 44 tests)
+## Checks (`backend/tests/test_actuators.py`, 60 tests)
 
 | Check | Reference | Here |
 |---|---|---|
@@ -60,7 +60,7 @@ certified ratings; every result says so.
   only the distributor figures above were compared. Continuous motor current is a few per cent
   optimistic (8 % for the one motor compared): leave a margin.
 - The rack-generated check covers external gears; ring gears are drawn, not rated.
-- Gears running at or above the tooth-mesh resonance need a resonance analysis (method B), which is
+- Fast gears beyond the range of KV method C need method B (mesh resonance), which is
   not included: the result says so.
 - The servo simulation has no gear loss, play or elasticity in the axis itself.
 - Ball-screw preload adds drag but does not shorten the calculated life.

@@ -249,6 +249,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Compute robot kinematics, motion plans and assembly-cell simulations on "
             "validated numbers; no code, files, network, processes or connected robots",
         ),
+        # Sensor models, calibration, fusion and placement (Directive #6 M4): pure computation
+        CapabilitySpec(
+            "sensor.model",
+            Risk.R0,
+            description="Compute sensor models, calibration, fusion and coverage on validated "
+            "numbers; no code, files, network, processes, cameras or connected sensors",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

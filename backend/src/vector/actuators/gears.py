@@ -236,8 +236,8 @@ def dynamic_factor(
 ) -> float:
     """KV, method C (ISO 6336-1): empirical, for solid steel gears below resonance.
 
-    The factor's own parabola turns over at q = 2.9 m/s: beyond that (resonance and above) it is
-    held at its peak, and ``iso6336`` reports that the method no longer applies."""
+    The factor's own parabola turns over at q = 2.9 m/s: beyond that it is held at its peak, and
+    ``iso6336`` reports that the method no longer applies."""
     u = g.z2 / g.z1
     line = max(100.0, ka * ft / g.b)
     q = min(KV_LIMIT, v * g.z1 / 100 * math.sqrt(u * u / (1 + u * u)))
@@ -388,8 +388,8 @@ def iso6336(
         "min_safety": limits[weak],
         "kv_in_range": not fast,
         "assumed": [
-            *(["KV: this speed is beyond method C (at or above the mesh resonance); the peak value "
-               "is used. Do a resonance analysis (method B) before relying on the safeties"]
+            *(["KV: this speed is beyond the range of method C; its peak value is used, maybe "
+               "too low near the mesh resonance. Rate it with method B before relying on this"]
               if fast else []),
             f"KA = {ka:g} (shocks from the machine), tooth quality ISO 1328 grade {quality}",
             f"KHβ = {khb:g} (face load): it depends on shaft and housing stiffness",

@@ -161,7 +161,7 @@ def test_dynamic_factor_never_falls_with_speed_and_says_when_it_ends() -> None:
     kv = [r["factors"]["KV"] for r in runs]
     assert all(b >= a - 1e-12 for a, b in pairwise(kv)) and kv[-1] > 1.4
     assert runs[0]["kv_in_range"] and not runs[-1]["kv_in_range"]
-    assert "resonance" in runs[-1]["assumed"][0]
+    assert "method C" in runs[-1]["assumed"][0]
 
 
 def test_load_sharing_and_hardness_ranges() -> None:
@@ -557,3 +557,16 @@ def test_other_sentences_are_left_to_the_planner(text: str) -> None:
 
     hit = read_intent(text)
     assert hit is None or not hit.tool_id.startswith("actuator.")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "planetary gearbox, ring fixed, sun 30 input, planet 18 on the carrier",
+        "planetary gearbox with sun 30 fixed and planet 18, ring input to carrier",
+    ],
+)
+def test_a_role_right_after_the_sun_teeth_goes_to_the_planner(text: str) -> None:
+    from vector.core.engines import read_intent
+
+    assert read_intent(text) is None

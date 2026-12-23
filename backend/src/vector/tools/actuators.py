@@ -138,7 +138,7 @@ def _servo(a: ServoArgs) -> tuple[dict[str, Any], str]:
         f"{sim['overshoot_deg']:.2g}°"
         + (
             f"; the drive is at its limit for {sim['saturated_share']:.0%} of the time."
-            if sim["saturated_share"] > 0
+            if sim["saturated_share"] >= 0.01
             else "."
         )
     )
@@ -227,8 +227,8 @@ def _gears(a: GearArgs) -> tuple[dict[str, Any], str]:
     )
     if not d["kv_in_range"]:
         text += (
-            " Warning: this speed is beyond the dynamic-factor method (tooth-mesh resonance), so "
-            "the safeties need a resonance analysis."
+            " Warning: this speed is beyond the range of the dynamic-factor method (ISO 6336-1 "
+            "method C), so the safeties need a method B analysis."
         )
     if a.agma_j:
         if a.helix_deg or a.material == "case_hardened":

@@ -1052,7 +1052,9 @@ _LINKS = (
         "What shared entanglement is good for: secret keys, sent along with an ordinary signal.",
     ),
 )
-_MESSAGE = re.compile(r"entangle|communicat|messag|signal|radio|phone|telegraph", re.I)
+_MESSAGE = re.compile(
+    r"entangle|communicat|messag|signal|radio|phone|telegraph|اتصال|رسائل|راديو|هاتف", re.I
+)
 
 
 def _violation(b: _B, key: str, phrase: str = "") -> None:

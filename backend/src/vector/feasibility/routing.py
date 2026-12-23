@@ -152,7 +152,7 @@ LAWS: dict[str, re.Pattern[str]] = {
         _w(
             r"(?:refrigerators?|fridges?|freezers?|heaters?|air conditioners?|machines?|motors?|"
             r"engines?|generators?) (?:that |which )?(?:needs?|uses?|requires?|consumes?) "
-            r"(?:no|zero) energy"
+            r"(?:no|zero) energy(?! (?:in|at|during|when|while|overnight|between)\b)"
         ),
         _w(
             r"all (?:of )?(?:the |its )?(?:\w+ )?heat\b.{0,40}\b(?:in)?to (?:useful |mechanical )?"
@@ -171,6 +171,18 @@ LAWS: dict[str, re.Pattern[str]] = {
             r"(?:only |just |tap |plain )?water (?:alone|instead of (?:petrol|gasoline|fuel))"
         ),
         _w(r"over-?unity"),
+        _w(
+            r"(?:batter(?:y|ies)|generators?|motors?|engines?|reactors?) with (?:infinite|endless|"
+            r"unlimited|limitless) (?:energy|power)"
+        ),
+        _w(
+            r"(?:generator|machine|motor|engine)s?\b.{0,12}\b(?:produc|generat|giv|deliver|mak)\w+ "
+            r"more (?:\w+ )?than (?:it |they )(?:uses?|consumes?|needs?|takes?)"
+        ),
+        _w(
+            r"(?:generator|machine|motor|engine)s?\b.{0,12}\boutput (?:is |power is |energy is )?"
+            r"(?:double|twice|triple|more than|greater than|exceeds) (?:its |the )?input"
+        ),
         _w(rf"(?:free|infinite|endless|unlimited|limitless)[- ]energy (?:\w+ )?(?:{_DEVICE})s?"),
         _w(
             r"(?:creat|mak|generat|produc|giv|deliver)(?:es?|ing) (?:\w+ )?(?:energy|power|"
@@ -191,6 +203,7 @@ LAWS: dict[str, re.Pattern[str]] = {
         ),
         _AR + r"حركة\s+(?:ال)?(?:دائمة|أبدية)",
         r"أبدية\s+(?:ال)?حركة",
+        _AR + r"محرك\s+(?:ال)?أبدي(?!\w)",
         _AR + r"طاقة\s+(?:لا\s+نهائية|من\s+(?:(?:ال)?عدم|لا\s*شيء))",
         _AR + r"(?:محرك|سيارة)\s+(?:[تي]عمل|[تي]سير)\s+ب(?:ال)?ماء"
         r"(?!\s+(?:ال)?(?:مضغوط|متدفق|جاري|جارٍ|ساقط))",
@@ -232,8 +245,9 @@ LAWS: dict[str, re.Pattern[str]] = {
             r"(?:shield(?:s|ing)?|cancell?(?:s|ing)?|block(?:s|ing)?|revers(?:es?|ing)|"
             r"(?:switch|turn)(?:es|s|ing)? off) gravity"
             r"(?! (?:compensat\w+|feed\w*|flow|sensors?|models?|modes?|settings?|terms?|support|"
-            r"assist\w*|loads?|waves?|maps?|dams?|walls?))"
+            r"assist\w*|loads?|waves?|maps?|dams?|walls?|conveyors?|chutes?|rollers?))"
         ),
+        _AR + r"[يت]لغي\s+(?:ال)?جاذبية",
         _AR + r"مضاد(?:ة)?\s+(?:ل)?(?:ل|ال)?جاذبية",
         _AR + r"عازل\s+(?:ال)?جاذبية",
     ),
@@ -243,6 +257,10 @@ LAWS: dict[str, re.Pattern[str]] = {
             r"(?:twice|double|triple|(?:two|three|four|five|ten|hundred|thousand)s? times|"
             r"(?<![\d.])(?:[2-9]|[1-9]\d+)(?:\.\d+)? ?(?:x|times)|beyond|above|exceed\w*) "
             r"the speed of light"
+        ),
+        _w(
+            r"(?:probe|ship|spacecraft|rocket)s?\b.{0,20}\b(?:reach|travel|fly|mov)\w* (?:at )?"
+            r"(?:1\.\d*[1-9]|[2-9]|[1-9]\d+)(?:\.\d+)? ?c"
         ),
         _w(r"ftl (?:drives?|travel|ships?|engines?|comm\w*|signals?|messag\w+|propulsion)"),
         _w(
@@ -262,6 +280,7 @@ LAWS: dict[str, re.Pattern[str]] = {
         _w(r"superluminal (?:travel|signals?|comm\w*|ships?|messag\w+)"),
         r"اتصال\s+(?:ال)?فوري\s+(?:مع|بين|ب)\s*(?:ال)?(?:مريخ|قمر|زهرة|مشتري|زحل|كواكب|كوكب|"
         r"نجوم|مجرات)",
+        _AR + r"(?:ضعف|أضعاف)\s+سرعة\s+(?:ال)?ضوء",
         _AR + r"أسرع\s+من\s+(?:سرعة\s+)?(?:ال)?ضوء",
         _AR + r"محرك\s+(?:ال)?(?:التواء|اعوجاج)",
     ),
@@ -271,7 +290,9 @@ LAWS: dict[str, re.Pattern[str]] = {
 # shines"); it does not excuse a claim of perpetual motion or of energy from nothing
 _SOURCE = _rx(
     _w(
-        r"solar|sun(?:light)?|wind|tidal|tides?|waves?|geothermal|hydro\w*|mills?|water-?wheels?|"
+        r"solar|sun(?:light)?|wind|tidal|tides?|waves?|geothermal|hydro\w*|mills?|"
+        r"water[- ]?wheels?|"
+        r"rivers?|streams?|waterfalls?|grid|mains|"
         r"heat pumps?|cop|air condition\w*|radioisotope|betavoltaic|nuclear|photovoltaic"
     ),
 )
@@ -382,7 +403,8 @@ def _over_100(text: str) -> str | None:
         return None
     number = r"(\d+(?:\.\d+)?) ?(?:%|percent\b)"
     for rx in (
-        rf"{number}[- ](?:energy |overall |total )?efficien(?:t|cy)\b",
+        rf"{number}[- ](?:energy |overall |total )?efficien(?:t|cy)\b"
+        r"(?! (?:improve|gain|increase|boost|rise|jump))",
         rf"\befficiency (?:of |is |at |= ?|above |over )?(?:about |up to )?{number}"
         r"(?! (?:more|higher|better))",
         rf"كفاءة\s+(?:تبلغ\s+)?{number}",

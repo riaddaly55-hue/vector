@@ -54,6 +54,7 @@ from vector.api import research as research_routes
 from vector.api import robotics as robotics_routes
 from vector.api import routing as routing_routes
 from vector.api import science as science_routes
+from vector.api import sensors as sensor_routes
 from vector.api import simulation_domains as simulation_domain_routes
 from vector.api import simulations as simulation_routes
 from vector.api import spatial as spatial_routes
@@ -807,6 +808,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(feasibility_routes.build_router(API, [Depends(require_token)]))
     app.include_router(actuator_routes.build_router(API, [Depends(require_token)]))
     app.include_router(robotics_routes.build_router(API, [Depends(require_token)]))
+    app.include_router(sensor_routes.build_router(API, [Depends(require_token)]))
     app.include_router(flight_routes.build_router(API, [Depends(require_token)]))
     app.include_router(reality_routes.build_router(API, [Depends(require_token)]))
     app.include_router(mission_routes.build_router(API, [Depends(require_token)]))

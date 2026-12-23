@@ -1213,6 +1213,12 @@ def _actuator(text: str) -> EngineIntent | None:
             r"\b(fixed|input|output|ring|carrier|sun(?!\s+(?:gear\s+)?(?:(?:of|with)\s+)?\d))\b",
             re.I,
         )
+        if re.search(
+            r"\bsun(?:\s+gear)?\s+(?:(?:of|with)\s+)?\d+\s*(?:teeth\s+)?(?:fixed|input|output)\b",
+            t,
+            re.I,
+        ):
+            return None  # "sun 30 input": the pairs below would slip by one word
         said = [w.lower() for w in words.findall(t)]
         roles: dict[str, str] = {}
         for pair in zip(said[::2], said[1::2], strict=False):
@@ -1403,6 +1409,94 @@ def _robot(text: str) -> EngineIntent | None:
     )
 
 
+# ---- sensors (vector.sensors): named library cameras and fully stated questions
+
+_CAMERAS: list[tuple[str, re.Pattern[str]]] = [
+    ("imx219", re.compile(r"\bimx219\b|\braspberry\s+pi\s+camera\s+(?:module\s+)?(?:v)?2\b", re.I)),
+    ("imx708", re.compile(r"\bimx708\b|\braspberry\s+pi\s+camera\s+(?:module\s+)?(?:v)?3\b", re.I)),
+    ("ov5647", re.compile(r"\bov5647\b|\braspberry\s+pi\s+camera\s+(?:module\s+)?(?:v)?1\b", re.I)),
+]
+_SENSOR_WORDS = frozenset(
+    """a an the of for to at in and on by is are what whats show me please calculate compute find
+    how many much does do give field view camera module sensor away distance m meter meters metre
+    metres
+    dew point humidity relative temperature air rh percent c celsius deg degrees
+    pt100 pt resistance ohm ohms resistor value rtd
+    place put position cameras sensors room area cover coverage choose best places need
+    ما هو هي احسب أوجد مجال الرؤية رؤية كاميرا لكاميرا الكاميرا على بعد من في عند و متر م
+    نقطة الندى ندى رطوبة ورطوبة نسبية حرارة درجة الحرارة مئوية بالمئة بالمائة مقاومة أوم
+    ضع وزع كاميرات مستشعرات غرفة مساحتها تغطية لتغطية""".split()  # noqa: SIM905
+)
+_NUM = r"([-+]?\d+(?:\.\d+)?)"
+
+
+def _sensor(text: str) -> EngineIntent | None:
+    """ "field of view of the IMX219 at 2 m", "dew point at 25 °C and 60 %", "Pt100 resistance at
+    100 °C", "place 3 cameras in an 8 x 6 m room" and the same in Arabic."""
+    line = _one_line(text)
+    if line is None:
+        return None
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-."))
+    if _SEQUENCE_WORD.search(t) or _FEA_EXPLAIN.search(t):
+        return None
+    args: dict[str, Any]
+    cams = [(k, p) for k, p in _CAMERAS if p.search(t)]
+    if len(cams) == 1 and re.search(r"\bfield\s+of\s+view\b|مجال\s+(?:ال)?رؤية", t, re.I):
+        t = cams[0][1].sub(" ", t)
+        args = {"part": cams[0][0]}
+        m = re.search(_NUM + r"\s*(?:m|met(?:er|re)s?|متر|م)(?!\w)", t, re.I)
+        if m:
+            args["distance_m"] = float(m[1])
+            t = t.replace(m[0], " ", 1)
+        tool, en, ar = "sensor.camera", "Camera model", "نموذج كاميرا"
+    elif re.search(r"\bdew\s+point\b|نقطة\s+الندى", t, re.I):
+        c = re.search(_NUM + r"\s*(?:°\s*c?\b|deg\w*\s*c?\b|c\b|درجة|°)", t, re.I)
+        h = re.search(_NUM + r"\s*(?:%|٪|percent|بالمئة|بالمائة)", t, re.I)
+        if not c or not h:
+            return None
+        args = {"quantity": "humidity", "temperature_c": float(c[1]), "humidity": float(h[1])}
+        t = t.replace(c[0], " ", 1).replace(h[0], " ", 1)
+        tool, en, ar = "sensor.environment", "Humidity and dew point", "الرطوبة ونقطة الندى"
+    elif re.search(r"\bpt\s?100\b", t, re.I):
+        t = re.sub(r"\bpt\s?100\b", " ", t, flags=re.I)
+        o = re.search(_NUM + r"\s*(?:Ω|ohms?\b|أوم)", t, re.I)
+        c = re.search(_NUM + r"\s*(?:°\s*c?\b|deg\w*\s*c?\b|c\b|درجة|°)", t, re.I)
+        if bool(o) == bool(c):
+            return None
+        args = {"quantity": "rtd", "ohm" if o else "temperature_c": float((o or c)[1])}  # type: ignore[index]
+        t = t.replace((o or c)[0], " ", 1)  # type: ignore[index]
+        tool, en, ar = "sensor.environment", "Pt100 thermometer", "مقياس حرارة Pt100"
+    else:
+        n = re.search(r"\b(\d)\s+(?:cameras|sensors)\b|(\d)\s+(?:كاميرات|مستشعرات)", t, re.I)
+        a = re.search(
+            _NUM
+            + r"\s*(?:m\b|متر|م\b)?\s*(?:x|×|by|في|على)\s*"
+            + _NUM
+            + r"\s*(?:m\b|met(?:er|re)s?\b|متر|م\b)",
+            t,
+            re.I,
+        )
+        if (
+            not n
+            or not a
+            or not re.search(r"\b(?:place|put|position|cover)\b|ضع|وزع|تغطية", t, re.I)
+        ):
+            return None
+        args = {
+            "count": int(n[1] or n[2]),
+            "area_m": [float(a[1]), float(a[2])],
+            "boxes": [],
+            "step_m": max(0.1, max(float(a[1]), float(a[2])) / 100),
+        }
+        if not 1 <= args["count"] <= 8 or not all(0.5 <= v <= 200 for v in args["area_m"]):
+            return None
+        t = t.replace(n[0], " ", 1).replace(a[0], " ", 1)
+        tool, en, ar = "sensor.coverage", "Sensor placement", "توزيع المستشعرات"
+    if re.search(r"\d", t) or set(re.findall(r"[^\W\d_]+", t.lower())) - _SENSOR_WORDS:
+        return None
+    return EngineIntent(tool, args, "sensor models", {"en": f"{en} (model)", "ar": ar})
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -1412,6 +1506,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _flight,
     _actuator,
     _robot,
+    _sensor,
     _home,
 ]
 

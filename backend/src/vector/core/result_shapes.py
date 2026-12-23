@@ -214,6 +214,38 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.cycles_per_hour", "throughput"),
         ("data.min_robot_gap_m", "smallest distance between two robots, m"),
     ],
+    "sensor.library": [_TEXT, ("data.parts[0].key", "key of the first part, for part=")],
+    "sensor.camera": [
+        _TEXT,
+        ("data.fov_deg.horizontal", "field of view, degrees; also vertical, diagonal"),
+        ("data.gsd_mm", "size of one pixel on the scene, mm"),
+        ("data.snr_db", "signal to noise ratio, dB"),
+    ],
+    "sensor.thermal": [
+        _TEXT,
+        ("data.netd_mk", "noise-equivalent temperature difference, mK"),
+        ("data.ranges_m.detection", "detection range, m; also recognition, identification"),
+    ],
+    "sensor.range": [_TEXT, ("data.max_range_m", "largest distance, m (not for tof)")],
+    "sensor.environment": [_TEXT],
+    "sensor.imu": [
+        _TEXT,
+        ("data.rms_deg.kalman", "attitude error of the Kalman filter, degrees RMS"),
+    ],
+    "sensor.fuse": [
+        _TEXT,
+        ("data.sd_m", "standard deviation; one number when readings were given"),
+    ],
+    "sensor.calibrate": [_TEXT, ("data.simulated", "true when no measured data was given")],
+    "sensor.diagnostics": [
+        _TEXT,
+        ("data.tones.outer_race", "bearing outer race frequency, Hz (kind bearing)"),
+    ],
+    "sensor.coverage": [
+        _TEXT,
+        ("data.share", "share of the free area covered, 0 to 1"),
+        ("data.blind_m2", "area not covered, m²"),
+    ],
     "feasibility.analyze": [
         _TEXT,
         ("data.classification.class", "feasibility class of the concept as described"),
@@ -476,6 +508,21 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "obstacles": [{"centre": [0.55, 0.2, 0.3], "size": [0.1, 0.1, 0.6]}],
     },
     "robot.cell": {"example": "two_arms"},
+    "sensor.library": {"kind": "imu"},
+    "sensor.camera": {"part": "imx219", "distance_m": 2},
+    "sensor.thermal": {"part": "lepton35", "distance_m": 10, "target_m": 0.5},
+    "sensor.range": {"method": "ultrasonic", "distance_m": 2, "freq_khz": 40},
+    "sensor.environment": {"quantity": "humidity", "temperature_c": 25, "humidity": 60},
+    "sensor.imu": {"part": "mpu6050", "seconds": 30},
+    "sensor.fuse": {
+        "sensors": [
+            {"name": "ultrasonic", "reading_m": 2.05, "sd_m": 0.03},
+            {"name": "time of flight", "reading_m": 2.01, "sd_m": 0.01},
+        ]
+    },
+    "sensor.calibrate": {"kind": "camera", "views": 10},
+    "sensor.diagnostics": {"kind": "bearing", "rpm": 1800, "fault": "outer_race"},
+    "sensor.coverage": {"area_m": [8, 6], "part": "ov5647", "count": 3},
     "feasibility.analyze": {"concept": "personal flight pack"},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},

@@ -711,3 +711,66 @@ def test_an_entanglement_radio_is_offered_real_links() -> None:
 )
 def test_naming_the_source_work_does_not_block_the_model(concept: str, key: str) -> None:
     assert analyze(concept)["category"] == key
+
+
+@pytest.mark.parametrize(
+    ("concept", "metres"),
+    [
+        ("Wireless charging pad for a phone at home", 0.005),
+        ("Wireless charging for an electric car in my home garage", 0.15),
+        ("Wireless charging of electric cars in the city", 0.15),
+        ("Wireless charging for a 5 m long bus", 0.15),
+        ("Wireless charging of a phone from a charging pad", 0.005),
+        ("Wireless charging of phones across the room", 5),
+        ("Wireless power to a phone from a Wi-Fi router", 5),
+        ("Wireless charging of phones from a radio tower", 1000),
+        ("Wireless power for a car battery from the Sun", 1.5e11),
+        ("Wireless electricity for flying vehicles", 50),
+        ("Wireless power for a lamp over two metres", 2),
+    ],
+)
+def test_the_distance_of_wireless_power_is_read_from_the_words(concept: str, metres: float) -> None:
+    a = analyze(concept)
+    assert _value(a, "Distance") == pytest.approx(metres)
+    assert (a["classification"]["class"] == "breakthrough") == (metres >= 5)
+
+
+@pytest.mark.parametrize(
+    "concept",
+    [
+        "Cryosleep of a human with stem cells",
+        "Cryosleep of a human using frozen blood cells",
+        "Cryonics for a human and embryos",
+        "Teleportation machine using photons",
+    ],
+)
+def test_a_real_means_does_not_make_the_object_real(concept: str) -> None:
+    assert analyze(concept)["classification"]["class"] != "established"
+
+
+@pytest.mark.parametrize(
+    ("concept", "claim"),
+    [
+        ("A water wheel that turns forever", False),
+        ("The wheel turns forever thanks to a river", False),
+        ("Motor running forever on grid power", False),
+        ("Passive house heater needs no energy in summer", False),
+        ("Freezer uses zero energy at night with phase change", False),
+        ("Engine 150% efficiency improvement", False),
+        ("Reversing gravity conveyor", False),
+        ("A battery with infinite energy", True),
+        ("Generator that produces more than it uses", True),
+        ("Engine whose output is double its input", True),
+        ("A probe reaching 1.5 c", True),
+        ("سفينة بضعف سرعة الضوء", True),
+        ("جهاز يلغي الجاذبية", True),
+        ("محرك أبدي", True),
+    ],
+)
+def test_law_claims_after_the_fifth_review(concept: str, claim: bool) -> None:
+    assert (analyze(concept)["classification"]["class"] == "inconsistent") is claim
+
+
+def test_freezing_human_embryos_exists() -> None:
+    for text in ("Cryonics storage of human embryos", "Cryonics storage of human stem cells"):
+        assert analyze(text)["classification"]["class"] == "established"
