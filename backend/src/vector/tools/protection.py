@@ -706,7 +706,7 @@ def _gasket(a: GasketArgs) -> tuple[dict[str, Any], str]:
             f"{_say(r['gasket_mpa'])} MPa crushes it (about {crush} MPa): take a stronger or wider "
             "gasket. "
         )
-    if tight:
+    if tight and not crushed:
         text += (
             "The screws do not fit side by side with room for a spanner: use fewer, larger ones. "
         )
@@ -764,7 +764,7 @@ def protection_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version={"gasket": "0.2.0", "strike": "0.4.0"}.get(key, "0.3.0"),
+                version={"gasket": "0.2.0", "strike": "0.5.0"}.get(key, "0.3.0"),
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/protection.md.",
             ),

@@ -168,11 +168,13 @@ def strike(
         else:
             on = False
         note(f1, float(u.sum()), float((u * bend).sum()) + extra * f1, step % 4 == 0)
-        if on or t - last < 2 * solid or t > 1.1 * period:
-            done = t > 1.1 * period and not on
+        if not on and t > 1.1 * period and v <= 0:
+            done = True  # a swing of the part is over and the ball is on its way back
+            continue
+        if on or t - last < 2 * solid:
             continue
         # free flight: the rest of the first swing at once, until the part meets the ball again
-        rest = np.linspace(0, max(1.1 * period - t, 0), 500)[1:]
+        rest = np.linspace(0, max(1.1 * period - t, 0.5 * period), 500)[1:]
         gap, t0 = rest[0], t
         for i, r in enumerate(rest):
             if i % 32 == 0:
@@ -188,7 +190,10 @@ def strike(
             t = t0 + r
             note(0.0, mid, float((un * bend).sum()), True)
         else:
-            done = True
+            x0 += v * float(rest[-1])
+            u, du = (u * np.cos(w * rest[-1]) + du / w * np.sin(w * rest[-1]),
+                     -u * w * np.sin(w * rest[-1]) + du * np.cos(w * rest[-1]))  # fmt: skip
+            done = v <= 0
     energy = mass * speed**2 / 2
     p0 = (6 * peak / math.pi**3 / radius**2) ** (1 / 3) * (kh * 0.75 / math.sqrt(radius)) ** (2 / 3)
     slow = math.sqrt(2 * energy / soft)
@@ -199,7 +204,7 @@ def strike(
     thin = max(1, len(T) // 700)
     return {
         "force_n": peak, "deflection": most_w, "stress": most_s, "contact_s": last,
-        "impulse": impulse, "rebound": -v, "energy_j": energy, "ball_kg": mass,
+        "impulse": impulse, "rebound": -v if done else speed, "energy_j": energy, "ball_kg": mass,
         "target_kg": whole, "contact_mpa": p0 / 1e6, "solid_contact_s": solid,
         "solid_force_n": solid_f, "slow_force_n": slow, "slow_stress": still, "followed": done,
         "hits": hits, "modes": int(w.size),

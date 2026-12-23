@@ -158,6 +158,29 @@ def test_heavy_ball_on_a_thin_part():
     # 25 modes integrated with LSODA: 3.94 mm; the ball chatters, so its force peaks scatter
     assert 1000 * r["deflection"] == pytest.approx(3.94, rel=0.01) and 0 < r["rebound"] <= 1
     assert r["slow_force_n"] < r["force_n"] < 5000
+    # third review: followed to the turning point of the ball, not to the end of the empty swing
+    for m, size, ball, v, mm, mpa in (
+        ("steel", (0.15, 0.02, 0.001), 0.05, 0.2, 5.79, 318),
+        ("steel", (0.2, 0.03, 0.001), 0.08, 0.2, 14.7, 455),
+        ("stainless", (0.1, 0.01, 0.0005), 0.05, 0.1, 6.52, 377),
+    ):
+        r = K.strike(K.BY_KEY[m], b, ball, v, "beam", *size)
+        assert 1000 * r["deflection"] == pytest.approx(mm, rel=0.03)
+        assert r["stress"] / 1e6 > 0.95 * mpa and r["rebound"] >= 0
+
+
+def test_random_heavy_balls_move_the_part_as_a_spring_would():
+    rng, b = np.random.default_rng(6), K.BY_KEY["steel_hard"]
+    for _ in range(40):
+        long, thick = rng.uniform(0.1, 0.4), rng.uniform(0.0008, 0.004)
+        shape = "beam" if rng.random() < 0.5 else "plate"
+        wide = 0.15 * long if shape == "beam" else long
+        r = K.strike(K.BY_KEY["steel"], b, rng.uniform(0.02, 0.08), rng.uniform(0.1, 2), shape,
+                     long, wide, thick)  # fmt: skip
+        assert r["rebound"] >= 0
+        if r["ball_kg"] > 5 * r["target_kg"]:
+            slow = r["slow_force_n"] * r["deflection"] / 2  # energy of the spring
+            assert slow == pytest.approx(r["energy_j"], rel=0.12)
 
 
 def test_long_calculations_can_be_stopped():
