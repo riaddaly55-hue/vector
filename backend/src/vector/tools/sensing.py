@@ -1795,7 +1795,13 @@ def _choose(a: ChooseArgs) -> tuple[dict[str, Any], str]:
             test("reach", a.value, most, most is not None and most >= (a.value or 0))
         if low:
             has = v.get(low)
-            test("least", a.least, has, has is not None and has <= (a.least or 0))
+            need = a.least
+            if need is None and a.value is not None:
+                # the largest value itself must not lie below the sensor's start; an unstated
+                # start matters near zero only
+                near = has is None and most is not None and a.value < 0.05 * most
+                need = a.value if near or (has is not None and has > a.value) else None
+            test("least", need, has, has is not None and need is not None and has <= need)
         test("error", a.error, error, error is not None and error <= (a.error or 0) * (1 + 1e-9))
         # noise is only a part of the error: offset and scale are not in the library
         if a.error is not None and how == "noise only" and "error" not in wrong + open_:

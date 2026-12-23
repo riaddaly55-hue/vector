@@ -185,7 +185,7 @@ class CrushArgs(Fall):
     size_mm: Num = _f(5, 1000, 50.0, "mean diameter or side")
     wall_mm: Num = _f(0.1, 30, 1.5)
     length_mm: Num = _f(5, 3000, 200.0)
-    mass_kg: Num = _f(0.01, 100000, 60.0)
+    mass_kg: Num = _f(0.01, 100000, 300.0)
 
     @model_validator(mode="after")
     def _ratio(self) -> CrushArgs:
@@ -633,7 +633,7 @@ def protection_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.1.0",
+                version="0.2.0" if key == "crush" else "0.1.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/protection.md.",
             ),

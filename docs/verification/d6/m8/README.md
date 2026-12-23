@@ -34,7 +34,9 @@ Times in process while a test suite was loading the machine (4 cores, `NUMBA_DIS
 
 It found LEDs giving more light than their power allows at small currents, a different beam in the studio than in the
 light lab (28 % more lux), a light pipe traced in two dimensions, and too much light from narrow spots in large rooms.
-Each fix has a test. The security audit passed with low risk; its input fixes are in.
+Each fix has a test. The second review gave PASS, 4/5. Its finding of 5 to 6 % too much light in two rooms came
+from the strip along the walls being rounded to whole squares; three rooms now agree with a separate ray trace within
+0.5 %. `cooling.jpg`, `chat_room.jpg` and `ar_lamp.jpg` show the first version. The security audit passed with low risk; its input fixes are in.
 
 Found and fixed while making this evidence: coloured LEDs were refused for having no colour temperature; an Arabic
 question that begins with "which" was sent to the model instead of the calculation; a clear sheet had a wrong haze.

@@ -208,7 +208,7 @@ export default function SensorWorkspace({ onClose }: { onClose: () => void }) {
           <dl className="vx-fl-tiles">{tiles.map(([path, label, unit, bad]) => {
             const v = pick(d, path);
             if (v === undefined || (v === null && unit !== "fault" && unit !== "m")) return null;
-            return <div key={path} data-bad={bad?.(v) || undefined}><dt>{t(label)}</dt><dd><bdi>{unit === "fault" ? t(v ? (`sn.o.${String(v)}` as MessageKey) : "sn.none") : v === null ? "∞" : typeof v === "boolean" ? t(v ? "sn.yes" : "sn.no") : typeof v === "string" ? v : show(n(v), unit)}</bdi></dd></div>;
+            return <div key={path} data-bad={bad?.(v) || undefined}><dt>{t(label)}</dt><dd><bdi>{unit === "fault" ? t(v ? (`sn.o.${String(v)}` as MessageKey) : (d.on_shaft_line as string[] | undefined)?.length ? "sn.unclear" : "sn.none") : v === null ? "∞" : typeof v === "boolean" ? t(v ? "sn.yes" : "sn.no") : typeof v === "string" ? v : show(n(v), unit)}</bdi></dd></div>;
           })}</dl>
           <p className="vx-fl-text" role="status" data-testid="sn-text" dir="ltr">{shown.text}</p>
           {mode === "coverage" && aim && mount && <section aria-label={t("sn.sensors")}><h3>{t("sn.sensors")}</h3>

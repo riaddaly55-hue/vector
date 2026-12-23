@@ -1,0 +1,6 @@
+.vx-pr-time { display: grid; grid-template-columns: auto 1fr 90px; gap: 12px; align-items: center; }
+.vx-pr-time input { accent-color: var(--vx-accent); width: 100%; }
+.vx-pr-time output { font-size: 12px; color: var(--vx-text-dim); text-align: end; }
+.vx-pr .vx-li-stack svg { max-height: 56vh; }
+.vx-pr .vx-fz-table tr[data-on] td { color: var(--vx-accent); }
+.vx-pr-wrong { margin: 0; padding-inline-start: 18px; font-size: 13px; color: var(--vx-orange); }

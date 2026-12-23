@@ -616,6 +616,9 @@ def test_library_values_reach_the_models_through_the_api(client: Any, auth: Any)
         ({"quantity": "gas", "value": 2000, "error": 70}, []),
         ({"quantity": "gas", "value": 2000, "error": 90}, ["scd30"]),
         ({"quantity": "humidity", "value": 95}, []),
+        ({"quantity": "distance", "value": 0.005}, []),
+        ({"quantity": "temperature", "value": -30}, []),
+        ({"quantity": "gas", "value": 100, "error": 50}, []),
         ({"quantity": "rotation", "value": 500, "error": 1}, []),
     ],
 )

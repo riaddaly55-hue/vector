@@ -39,10 +39,12 @@ export type NavCommand =
   | { kind: "headset" }
   /** the light lab: LEDs, drivers, cooling, diffusers, light guides, rooms */
   | { kind: "lighting" }
+  /** the protection lab: cushions, impact, laminates, insulation, spacing, seals */
+  | { kind: "protection" }
   | { kind: "close" }
   | { kind: "home" };
 
-type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility" | "flight" | "actuators" | "robotics" | "sensors" | "headset" | "lighting";
+type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility" | "flight" | "actuators" | "robotics" | "sensors" | "headset" | "lighting" | "protection";
 
 // every name a workspace answers to, lower case; Arabic names with and without the article
 const TARGETS: [string[], Target][] = [
@@ -73,6 +75,7 @@ const TARGETS: [string[], Target][] = [
   [["sensors", "sensor", "sensor lab", "sensing", "المستشعرات", "المستشعر", "الحساسات"], "sensors"],
   [["headset", "headset lab", "head display", "head-mounted display", "optics lab", "audio lab", "سماعة الرأس", "شاشة الرأس", "مختبر البصريات"], "headset"],
   [["light lab", "lighting", "lighting lab", "led lab", "lamps", "مختبر الإضاءة", "الإضاءة"], "lighting"],
+  [["protection lab", "protection", "impact lab", "insulation", "seals", "laminates", "مختبر الحماية", "الحماية"], "protection"],
   [["dashboard", "dash", "workspaces", "workspace", "اللوحة", "لوحة التحكم"], "dashboard"],
   [["home", "الرئيسية", "الشاشة الرئيسية"], "home"],
 ];
@@ -113,6 +116,7 @@ export function parseCommand(text: string): NavCommand | null {
     if (target === "sensors") return { kind: "sensors" };
     if (target === "headset") return { kind: "headset" };
     if (target === "lighting") return { kind: "lighting" };
+    if (target === "protection") return { kind: "protection" };
     return { kind: "open", ...target };
   }
   return null;

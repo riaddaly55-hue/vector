@@ -43,6 +43,9 @@ camera, sensors simulated at other rates than asked for, a calibration that igno
 reported for a loose shaft. Each fix has a test that failed before. Choice of a sensor, a general error budget and
 filters were missing and are new.
 
+The second review (3.5/5) found library values that did not reach the distance model through the API, sensors that "fit"
+beyond their range, a wrong delay of filters, and damage on a shaft line reported as none. The third gave PASS, 4/5.
+
 ## Found and fixed while making this evidence
 
 - The question "which thermal cameras can recognise a 0.5 m object at 15 m" was answered with one
