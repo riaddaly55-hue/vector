@@ -55,6 +55,7 @@ const HeadsetWorkspace = lazy(() => import("../../headset/HeadsetWorkspace"));
 const LightWorkspace = lazy(() => import("../../lighting/LightWorkspace"));
 const ProtectWorkspace = lazy(() => import("../../protection/ProtectWorkspace"));
 const TestlabWorkspace = lazy(() => import("../../testlab/TestlabWorkspace"));
+const VlabWorkspace = lazy(() => import("../../vlab/VlabWorkspace"));
 const FlightWorkspace = lazy(() => import("../../flight/FlightWorkspace"));
 const FeasibilityWorkspace = lazy(() => import("../../feasibility/FeasibilityWorkspace"));
 const StudioWorkspace = lazy(() => import("../../studio/StudioWorkspace"));
@@ -148,6 +149,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [lighting, setLighting] = useState(false);
   const [protection, setProtection] = useState(false);
   const [testlab, setTestlab] = useState(false);
+  const [vlab, setVlab] = useState(false);
   // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
   const [studio, setStudio] = useState<{ job: string | null; asked?: string; lamp?: Partial<Lamp> } | null>(null);
   useEffect(() => {
@@ -317,11 +319,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && !flight && !actuators && !robotics && !sensors && !headset && !lighting && !protection && !testlab && studio === null) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && !flight && !actuators && !robotics && !sensors && !headset && !lighting && !protection && !testlab && !vlab && studio === null) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, flight, actuators, robotics, sensors, headset, lighting, protection, testlab, studio, onHome, voice.client, browserVoice.speech]);
+  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, flight, actuators, robotics, sensors, headset, lighting, protection, testlab, vlab, studio, onHome, voice.client, browserVoice.speech]);
   const [draft, setDraft] = useState("");
   const close = useCallback(() => {
     setDrawer(null);
@@ -395,6 +397,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setTestlab(true);
         setCommandNote({ text: `${t("command.opening")} ${t("tl.title")}`, failed: false });
+      } else if (nav.kind === "vlab") {
+        setDrawer(null);
+        setVlab(true);
+        setCommandNote({ text: `${t("command.opening")} ${t("vl.title")}`, failed: false });
       } else if (nav.kind === "earth") {
         setDrawer(null);
         setEarth(true);
@@ -748,6 +754,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         {testlab && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("tl.loading")}</p>}>
             <TestlabWorkspace onClose={() => setTestlab(false)} />
+          </Suspense>
+        )}
+        {vlab && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("vl.loading")}</p>}>
+            <VlabWorkspace onClose={() => setVlab(false)} />
           </Suspense>
         )}
         {earth && (

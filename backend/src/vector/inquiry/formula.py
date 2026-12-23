@@ -82,22 +82,36 @@ def _check(node: ast.AST, line: int, depth: int = 0) -> None:
         _check(child, line, depth + 1)
 
 
-def _eval(node: ast.AST, v: dict[str, float]) -> float:
+Fn = Callable[[dict[str, float]], float]
+
+
+def _built(node: ast.AST) -> Fn:
+    """The checked expression as nested functions: nothing is ever run as Python code, and the
+    tree is read once, not at every time step."""
     match node:
         case ast.Constant(value=x):
-            return float(x)  # type: ignore[arg-type]
+            c = float(x)  # type: ignore[arg-type]
+            return lambda v: c
         case ast.Name(id=n):
-            return v[n]
+            return operator.itemgetter(n)
         case ast.BinOp(left=a, op=op, right=b):
-            return _BIN[type(op)](_eval(a, v), _eval(b, v))
+            f, p, q = _BIN[type(op)], _built(a), _built(b)
+            return lambda v: f(p(v), q(v))
         case ast.UnaryOp(op=op, operand=a):
-            return -_eval(a, v) if isinstance(op, ast.USub) else _eval(a, v)
+            p = _built(a)
+            return (lambda v: -p(v)) if isinstance(op, ast.USub) else p
         case ast.IfExp(test=t, body=a, orelse=b):
-            return _eval(a if _eval(t, v) else b, v)
+            r, p, q = _built(t), _built(a), _built(b)
+            return lambda v: p(v) if r(v) else q(v)
         case ast.Compare(left=a, ops=[op], comparators=[b]):
-            return float(_CMP[type(op)](_eval(a, v), _eval(b, v)))
-        case ast.Call(func=ast.Name(id=f), args=args):
-            return float(FUNCTIONS[f][1](*(_eval(a, v) for a in args)))
+            g, p, q = _CMP[type(op)], _built(a), _built(b)
+            return lambda v: float(g(p(v), q(v)))
+        case ast.Call(func=ast.Name(id=name), args=args):
+            h, inner = FUNCTIONS[name][1], [_built(a) for a in args]
+            if len(inner) == 1:
+                one = inner[0]
+                return lambda v: float(h(one(v)))
+            return lambda v: float(h(*[x(v) for x in inner]))
     raise FormulaError("unreadable expression")  # pragma: no cover - _check refused it
 
 
@@ -164,6 +178,10 @@ class Model:
             if lack:
                 raise FormulaError(f"{min(lack)} has no value: add '{min(lack)} = …'")
         self.order = self._sort()
+        self._value = {k: _built(x) for k, x in self.values.items()}
+        self._rate = {k: _built(x) for k, x in self.rates.items()}
+        # what does not change in time is calculated once for a course
+        self._moving = [k for k in self.order if self._late(k)]
 
     def _sort(self) -> list[str]:
         """Values so that each comes after what it needs."""
@@ -183,14 +201,15 @@ class Model:
         out = {}
         for k, tree in self.values.items():
             if not _names(tree) - set(CONSTANTS):
-                out[k] = _eval(tree, dict(CONSTANTS))
+                out[k] = _built(tree)(dict(CONSTANTS))
         return out
 
-    def _all(self, state: dict[str, float], changed: dict[str, float]) -> dict[str, float]:
-        v = {**CONSTANTS, **state}
-        for k in self.order:
+    def _all(self, state: dict[str, float], changed: dict[str, float],
+             held: dict[str, float] | None = None) -> dict[str, float]:  # fmt: skip
+        v = {**(held or CONSTANTS), **state}
+        for k in self._moving if held else self.order:
             try:
-                v[k] = changed[k] if k in changed else _eval(self.values[k], v)
+                v[k] = changed[k] if k in changed else self._value[k](v)
             except (ValueError, ZeroDivisionError, OverflowError) as exc:
                 raise FormulaError(f"{k} cannot be calculated: {exc}") from exc
             if not math.isfinite(v[k]):
@@ -209,19 +228,19 @@ class Model:
             return {"values": {k: v[k] for k in self.values}}
         names = list(self.rates)
         # start values may use the constants of the model, not the states
-        early = [k for k in self.order if not self._late(k)]
+        early = [k for k in self.order if k not in self._moving]
         v0 = {**CONSTANTS}
         for k in early:
-            v0[k] = changed.get(k, 0.0) if k in changed else _eval(self.values[k], v0)
+            v0[k] = self._start(k, changed, v0)
         try:
-            start = [_eval(self.starts[k], v0) for k in names]
+            start = [_built(self.starts[k])(v0) for k in names]
         except KeyError as exc:
             raise FormulaError(f"a start value uses {exc.args[0]}, which changes in time") from exc
 
         def rate(t: float, y: np.ndarray) -> list[float]:
             budget.check()
-            v = self._all({"t": t, **dict(zip(names, map(float, y), strict=True))}, changed)
-            return [_eval(self.rates[k], v) for k in names]
+            v = self._all({"t": t, **dict(zip(names, map(float, y), strict=True))}, changed, v0)
+            return [self._rate[k](v) for k in names]
 
         try:
             sol = solve_ivp(rate, (0, end), start, "LSODA", np.linspace(0, end, points),
@@ -231,10 +250,10 @@ class Model:
         if sol.status != 0 or not np.isfinite(sol.y).all():
             raise FormulaError("the course runs away or cannot be followed to the end")
         line: dict[str, list[float]] = {"t": sol.t.tolist()}
-        late = [k for k in self.order if self._late(k)]
+        late = self._moving
         for i, k in enumerate(names):
             line[k] = sol.y[i].tolist()
-        rows = [self._all({"t": t, **{k: line[k][i] for k in names}}, changed)
+        rows = [self._all({"t": t, **{k: line[k][i] for k in names}}, changed, v0)
                 for i, t in enumerate(line["t"])]  # fmt: skip
         for k in late:
             line[k] = [r[k] for r in rows]
@@ -244,6 +263,15 @@ class Model:
             "final": {k: line[k][-1] for k in shown}, "most": {k: max(line[k]) for k in shown},
             "least": {k: min(line[k]) for k in shown}, "line": line,
         }  # fmt: skip
+
+    def _start(self, k: str, changed: dict[str, float], v: dict[str, float]) -> float:
+        try:
+            x = changed[k] if k in changed else self._value[k](v)
+        except (ValueError, ZeroDivisionError, OverflowError) as exc:
+            raise FormulaError(f"{k} cannot be calculated: {exc}") from exc
+        if not math.isfinite(x):
+            raise FormulaError(f"{k} is not finite")
+        return x
 
     def _late(self, name: str) -> bool:
         """Does this value change in time?"""

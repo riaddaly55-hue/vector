@@ -541,26 +541,42 @@ def reduced(fs: list[Factor], outs: list[Output], n: int, seed: int = 1) -> Stud
                                        for j in range(8)])  # fmt: skip
                 kind = name + ("_log" if power else "")
                 tries.append(_tried(kind, miss, fit(slice(None)).tolist(), keys))
+                tries[-1]["miss"] = miss
+        if (v > 0).all() and all(f.low > 0 for f in fs) and len(z) >= k + 6:
+            # the form of most laws of physics: c·x^a·y^b
+            t = np.c_[np.ones(len(z)), np.log(np.array(_table(fs, u[ok]), float))]
+            w = np.log(v)
+            part = [np.linalg.lstsq(t[folds != j], w[folds != j], rcond=None)[0] for j in range(8)]
+            miss = np.concatenate([np.exp(t[folds == j] @ part[j]) - v[folds == j]
+                                   for j in range(8)])  # fmt: skip
+            full = np.linalg.lstsq(t, w, rcond=None)[0]
+            tries.append(_tried("power", miss, full.tolist(), [(), *((i,) for i in range(k))]))
+            tries[-1]["miss"] = miss
         if len(z) >= 3 * (k + 1):
             miss = np.concatenate([
                 np.asarray(RBFInterpolator(z[folds != j], v[folds != j], kernel="cubic", degree=1)(
                     z[folds == j])) - v[folds == j] for j in range(8)])  # fmt: skip
             tries.append(_tried("smooth", miss, [], []))
+            tries[-1]["miss"] = miss
         if not tries:
             raise ValueError("too few runs for these factors")
         for m in tries:
             m["share"] = m["rms"] / size
         tries.sort(key=lambda m: m["rms"])
-        plain = next((m for m in tries if m["coef"]), None)
-        chosen = plain if plain and plain["rms"] < 1.5 * tries[0]["rms"] else tries[0]
-        pred = None
-        if chosen["coef"]:
-            t, _ = _terms(z, chosen["kind"].startswith("square"))
-            p = t @ np.array(chosen["coef"])
-            pred = (np.exp(p) if chosen["kind"].endswith("_log") else p).tolist()
+        # the shortest formula that is about as good as the best, or good to a thousandth
+        fair = max(1.5 * tries[0]["rms"], 1e-3 * size)
+        short = sorted((m for m in tries if m["coef"] and m["rms"] <= fair),
+                       key=lambda m: (len(m["coef"]), m["kind"] != "power"))  # fmt: skip
+        chosen = short[0] if short else tries[0]
+        # what the formula said for each run while that run was left out of the fit
+        order = np.concatenate([np.flatnonzero(folds == j) for j in range(8)])
+        pred = np.empty(len(v))
+        pred[order] = v[order] + chosen["miss"]
+        for m in tries:
+            del m["miss"]
         models.append({"output": out.name, "chosen": chosen, "others": [
             {"kind": m["kind"], "share": m["share"]} for m in tries], "real": v.tolist(),
-            "fitted": pred, "range": [float(v.min()), float(v.max())]})  # fmt: skip
+            "fitted": pred.tolist(), "range": [float(v.min()), float(v.max())]})  # fmt: skip
     return {"models": models, "n": int(ok.sum()), "refused": int((~ok).sum()),
             "ranges": {f.name: [f.low, f.high] for f in fs}}  # fmt: skip
 
@@ -568,6 +584,10 @@ def reduced(fs: list[Factor], outs: list[Output], n: int, seed: int = 1) -> Stud
 def small(model: dict[str, Any], fs: list[Factor], x: list[float]) -> float:
     """Value of a reduced model with coefficients at a setting."""
     c = model["chosen"]
+    if c["kind"] == "power":
+        return math.exp(
+            c["coef"][0] + sum(a * math.log(v) for a, v in zip(c["coef"][1:], x, strict=True))
+        )
     z = np.array([[2 * f.share(v) - 1 for f, v in zip(fs, x, strict=True)]])
     t, _ = _terms(z, c["kind"].startswith("square"))
     v = float((t @ np.array(c["coef"]))[0])

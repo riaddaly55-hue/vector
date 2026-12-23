@@ -179,7 +179,8 @@ def test_reduced_model_and_its_honest_error():
     fs = [Factor("l", 0.5, 2, log=True), Factor("h", 0.01, 0.04, log=True)]
     r = drive(study.reduced(fs, [Output("mm")], 60), lambda x, h: [4e-5 * x**3 / h**3])
     m = r["models"][0]
-    assert m["chosen"]["kind"].endswith("_log") and m["chosen"]["share"] < 1e-6
+    assert m["chosen"]["kind"] == "power" and m["chosen"]["share"] < 1e-6
+    assert m["chosen"]["coef"][1:] == pytest.approx([3, -3])
     assert study.small(m, fs, [1.3, 0.021]) == pytest.approx(4e-5 * 1.3**3 / 0.021**3, rel=1e-6)
     r = drive(study.reduced([Factor("x", 0, 20)], [Output("y")], 24), lambda x: [math.sin(x)])
     assert min(q["share"] for q in r["models"][0]["others"]) > 0.05  # cannot be described: said

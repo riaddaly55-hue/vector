@@ -9,6 +9,7 @@ import { headsetAr, headsetEn } from "./headsetMessages";
 import { lightAr, lightEn } from "./lightMessages";
 import { protectAr, protectEn } from "./protectMessages";
 import { testlabAr, testlabEn } from "./testlabMessages";
+import { vlabAr, vlabEn } from "./vlabMessages";
 import { flightAr, flightEn } from "./flightMessages";
 import { forgeAr, forgeEn } from "./forgeMessages";
 import { previewAr, previewEn } from "./previewMessages";
@@ -181,6 +182,7 @@ export const messages = {
     ...lightEn,
     ...protectEn,
     ...testlabEn,
+    ...vlabEn,
     ...forgeEn,
   },
   ar: {
@@ -342,6 +344,7 @@ export const messages = {
     ...lightAr,
     ...protectAr,
     ...testlabAr,
+    ...vlabAr,
     ...forgeAr,
   },
 } as const;

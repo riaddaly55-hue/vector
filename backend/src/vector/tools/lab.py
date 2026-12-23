@@ -537,7 +537,7 @@ async def _study(a: StudyArgs, ctx: ToolContext) -> LabOut:
         "refusals": [{"why": k, "count": v} for k, v in rig.refused.items()],
         "base": {o.name: v for o, v in zip(outs, rig.pick(first, [o.name for o in outs]) or [],
                                            strict=False)},
-        "args": a.args, "model": a.model,
+        "args": a.args, "model": a.model, "end": a.end,
     }  # fmt: skip
     text = _tell(a, data) + (f"{plan['note']}. " if plan["note"] else "")
     if rig.refused:
@@ -625,7 +625,14 @@ def _tell(a: StudyArgs, d: dict[str, Any]) -> str:
     for m in r["models"][:3]:
         c = m["chosen"]
         off = f"off by {100 * c['share']:.2g} % of its range on runs left out of the fit"
+        if c["share"] < 1e-9:
+            off = "exact for every run"
         if c["coef"]:
+            if c["kind"] == "power":
+                law = "".join(f"·{f.name}^{_say(float(p))}"
+                              for f, p in zip(a.factors, c["coef"][1:], strict=True))  # fmt: skip
+                text += f"{m['output']} ≈ {_say(math.exp(c['coef'][0]))}{law}, {off}. "
+                continue
             how = "straight" if c["kind"].startswith("line") else "square"
             text += f"{m['output']}: a {how} formula with {len(c['coef'])} terms, {off}. "
         else:
@@ -793,6 +800,8 @@ def _kept(rec: Any) -> dict[str, Any]:
         settings = {k: v for k, v in args.items() if isinstance(v, str) and len(v) < 60}
         settings |= flat(args, 40)
         outputs = flat(body, 120)
+        if rec.tool_id == "lab.model":  # what was calculated comes before what was given
+            outputs = {k: outputs[k] for k in body.get("names", []) if k in outputs} | outputs
     ok = rec.status == "completed"
     return {
         "tool": rec.tool_id, "version": rec.tool_version, "execution": rec.id, "ok": ok,

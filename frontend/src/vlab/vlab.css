@@ -1,0 +1,104 @@
+.vx-vl-tabs { display: flex; gap: 4px; margin-inline-start: 18px; }
+.vx-vl-tabs button { border-color: transparent; font-size: 12px; }
+.vx-vl-tabs button[aria-pressed="true"], .vx-vl-two button[aria-pressed="true"] { border-color: var(--vx-accent); color: var(--vx-accent-bright); }
+.vx-ms.vx-fl.vx-vl[data-view="benchmarks"] { grid-template-columns: minmax(0, 1fr) 350px; }
+.vx-ms.vx-fl.vx-vl[data-view="sources"] { grid-template-columns: 320px minmax(0, 1fr); }
+.vx-ms.vx-fl.vx-vl[data-view="fields"], .vx-ms.vx-fl.vx-vl[data-view="computer"] { grid-template-columns: minmax(0, 1fr); }
+.vx-vl-main { display: block; overflow: auto; }
+.vx-vl-stack { display: flex; flex-direction: column; gap: 12px; }
+.vx-vl-stack svg { width: 100%; max-height: 62vh; direction: ltr; }
+.vx-vl figure { margin: 0; }
+.vx-vl-two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.vx-vl-form fieldset { display: grid; gap: 5px; margin: 0; padding: 8px 0 0; border: 0; }
+.vx-vl-form legend { color: var(--vx-accent); font-size: 12px; }
+.vx-vl-surface:not(:only-child) svg { max-height: 41vh; }
+.vx-vl-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) 18px; gap: 4px; }
+.vx-vl-row button { padding: 0; border-color: transparent; }
+.vx-vl-surface figcaption, .vx-vl-bars figcaption { display: flex; justify-content: space-between; gap: 16px; color: var(--vx-accent); font-size: 13px; min-height: 20px; }
+.vx-vl-surface figcaption span, .vx-vl-bars figcaption span { color: var(--vx-text); }
+.vx-vl-surface svg { cursor: grab; touch-action: none; }
+.vx-vl-surface svg:active { cursor: grabbing; }
+.vx-vl-surface polygon { stroke: rgba(10, 7, 3, 0.55); stroke-width: 0.8; }
+.vx-vl-surface polygon.floor { fill: rgba(220, 164, 60, 0.05); stroke: var(--vx-line-2); }
+.vx-vl-surface polygon[data-over] { fill-opacity: 0.32; stroke: var(--vx-orange); stroke-opacity: 0.55; }
+.vx-vl-surface polygon[data-on] { stroke: #fff0cc; stroke-width: 2.4; }
+.vx-vl-surface text, .vx-vl-bars text { fill: var(--vx-text-dim); font-size: 13px; }
+.vx-vl-surface text.name { fill: var(--vx-accent-bright); font-size: 15px; }
+.vx-vl-bars text { font-size: 14px; }
+.vx-vl-bars text.v { fill: var(--vx-text); }
+.vx-vl-bars text.s { font-size: 12px; }
+.vx-vl-bars .whole { fill: #a8691c; }
+.vx-vl-bars .alone { fill: #ffd27a; }
+.vx-vl-bars .bad { fill: var(--vx-orange); }
+.vx-vl-bars .floor { fill: rgba(220, 164, 60, 0.1); }
+.vx-vl-bars .axis, .vx-vl-bars .err { stroke: #fff0cc; stroke-width: 1.5; }
+.vx-vl-bars .limit { stroke: var(--vx-orange); stroke-width: 2; stroke-dasharray: 6 4; }
+.vx-vl-bars .now { stroke: #fff0cc; stroke-width: 2.5; }
+.vx-vl-formula { margin: 0; padding: 10px 14px; border-inline-start: 2px solid var(--vx-accent); background: var(--vx-surface); font-family: var(--vx-font-mono); font-size: 13px; line-height: 1.6; }
+.vx-vl-values { max-width: 460px; font-size: 14px !important; }
+.vx-vl-values tr[data-given] { color: var(--vx-text-dim); }
+.vx-vl-keep { margin-top: 14px; }
+.vx-vl-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.vx-vl-list button { display: grid; gap: 2px; width: 100%; text-align: start; }
+.vx-vl-list button[aria-pressed="true"] { border-color: var(--vx-accent); background: var(--vx-accent-soft); }
+.vx-vl-list strong { font-weight: 500; }
+.vx-vl-list span { color: var(--vx-text-dim); font-size: 11px; }
+.vx-vl-question { margin: 0 !important; color: var(--vx-text) !important; font-size: 17px !important; font-weight: 500; letter-spacing: 0 !important; text-transform: none !important; }
+.vx-vl-stages { display: grid; margin: 0; padding: 0; list-style: none; }
+.vx-vl-stages li { position: relative; padding: 0 0 12px; padding-inline-start: 26px; border-inline-start: 2px solid var(--vx-line-2); margin-inline-start: 7px; }
+.vx-vl-stages li[data-state="done"] { border-color: var(--vx-accent); }
+.vx-vl-stages header { display: flex; gap: 10px; align-items: baseline; color: var(--vx-accent-bright); font-size: 13px; }
+.vx-vl-stages li:not([data-state="done"]) header { color: var(--vx-text-dim); }
+.vx-vl-stages header i { position: absolute; inset-inline-start: -8px; top: 3px; width: 10px; height: 10px; border: 2px solid var(--vx-accent); border-radius: 50%; background: #0b0906; }
+.vx-vl-stages li[data-state="done"] header i { background: var(--vx-accent); }
+.vx-vl-stages li[data-state="open"] header i { border-color: var(--vx-line-2); }
+.vx-vl-stages em { font-style: normal; font-size: 11px; }
+.vx-vl-stages p { margin: 4px 0 0; line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; }
+.vx-vl-stages b { display: inline-block; margin-inline-end: 6px; padding: 0 7px; border: 1px solid var(--vx-line-2); border-radius: 3px; color: var(--vx-accent); font-size: 11px; font-weight: 500; }
+.vx-vl-stages b[data-label="validated"], .vx-vl-stages b[data-label="experimental"], .vx-vl-stages b[data-label="reproduced"] { background: var(--vx-accent); color: #14100b; }
+.vx-vl-fault { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--vx-orange); border-radius: var(--vx-radius); }
+.vx-vl-fault ol { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.vx-vl-fault li { display: grid; align-content: start; gap: 3px; padding-top: 7px; border-top: 3px solid var(--vx-line-2); color: var(--vx-text-dim); overflow-wrap: anywhere; }
+.vx-vl-fault li[data-on] { border-color: var(--vx-orange); color: var(--vx-text); }
+.vx-vl-inline { display: flex; gap: 6px; }
+.vx-vl-inline input { flex: 1; padding: 5px 8px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius); background: var(--vx-surface-raised); color: var(--vx-text); font: inherit; }
+.vx-vl tr[data-bad] td { color: var(--vx-orange); }
+.vx-vl-sources { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.vx-vl-sources small, .vx-vl-stages small { color: var(--vx-text-dim); }
+.vx-vl-standing { display: grid; gap: 4px; margin: 0 0 12px; padding: 12px; border: 1px solid var(--vx-accent); border-radius: var(--vx-radius); }
+.vx-vl-standing span { color: var(--vx-text-dim); }
+.vx-vl-standing strong { font-size: 16px; font-weight: 500; }
+.vx-vl-fold { margin-bottom: 8px; }
+.vx-vl-fold summary { cursor: pointer; padding: 6px 0; color: var(--vx-accent); }
+.vx-vl-fold > label { margin-bottom: 6px; }
+.vx-vl-danger { color: var(--vx-orange) !important; }
+.vx-vl-bench tbody tr { cursor: pointer; }
+.vx-vl-bench tr[data-on] { background: var(--vx-accent-soft); }
+.vx-vl-bench td { padding: 5px 8px; }
+.vx-vl-bench td:not(:first-child) { white-space: nowrap; }
+.vx-vl-error { width: 120px; height: 14px; }
+.vx-vl-error .floor { fill: rgba(220, 164, 60, 0.18); }
+.vx-vl-error .axis { stroke: var(--vx-text-dim); }
+.vx-vl-error circle { fill: #ffd27a; }
+.vx-vl-error[data-bad] circle { fill: var(--vx-orange); }
+.vx-vl-case p { margin: 4px 0; line-height: 1.45; }
+.vx-vl-fields { display: grid; gap: 18px; }
+.vx-vl-fields section > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.vx-vl-fields article { padding: 10px 12px; border: 1px solid rgba(220, 164, 60, 0.45); border-radius: 4px; background: var(--vx-surface); }
+.vx-vl-fields article[data-level="partly"] { border-style: dashed; }
+.vx-vl-fields article[data-level="reading"] { border-color: var(--vx-line-2); }
+.vx-vl-fields h4 { margin: 0 0 4px; color: var(--vx-accent-bright); font-size: 14px; font-weight: 500; }
+.vx-vl-fields p { margin: 3px 0; line-height: 1.4; }
+.vx-vl-fields article span { color: var(--vx-accent); }
+.vx-vl-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; max-width: 900px; }
+.vx-vl-gauge { display: grid; justify-items: center; gap: 2px; }
+.vx-vl-gauge svg { width: 160px !important; }
+.vx-vl-gauge path { fill: none; stroke-width: 10; stroke-linecap: round; }
+.vx-vl-gauge .floor { stroke: rgba(220, 164, 60, 0.15); }
+.vx-vl-gauge .on { stroke: var(--vx-accent); }
+.vx-vl-gauge .on[data-bad] { stroke: var(--vx-orange); }
+.vx-vl-gauge strong { font-size: 18px; font-weight: 500; }
+.vx-vl-gauge figcaption { color: var(--vx-text-dim); }
+.vx-vl-notes { margin: 0; padding-inline-start: 18px; line-height: 1.7; }
+.vx-vl-notes [data-bad] { color: var(--vx-orange); }
+@media (max-width: 1100px) { .vx-ms.vx-fl.vx-vl[data-view] { grid-template-columns: 1fr; } .vx-vl-tabs { flex-wrap: wrap; } }

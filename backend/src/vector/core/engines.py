@@ -1903,7 +1903,7 @@ _ASK_BENCH = re.compile(
 _ASK_FIELDS = re.compile(
     r"\b(?:what|which)\s+(?:scientific\s+|science\s+)?(?:fields|domains|sciences|disciplines)\b"
     r".{0,30}\b(?:cover|calculate|support|work)|"
-    r"(?:ما|أي)\s+(?:هي\s+)?(?:المجالات|التخصصات|العلوم|مجالات|تخصصات).{0,30}(?:تغط|تحسب|تدعم)",
+    r"(?:ما|أي)\s+(?:هي\s+)?(?:المجالات|التخصصات|العلوم|مجالات|تخصصات).{0,30}(?:تغط|تحسب|تدعم|الحساب|حسابها)",
     re.I,
 )
 _RATE = re.compile(r"\bd([A-Za-z_]\w*)\s*/\s*dt\s*=")

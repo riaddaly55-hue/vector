@@ -236,6 +236,7 @@ def test_rest_jobs_and_resources(client, auth):
         ("Compare your models with published values", "benchmarks", {}),
         ("Which fields can you calculate in?", "fields", {}),
         ("ما المجالات التي تغطيها؟", "fields", {}),
+        ("ما المجالات التي يمكنك الحساب فيها؟", "fields", {}),
         ("شغّل الاختبارات المرجعية", "benchmarks", {}),
     ],
 )  # fmt: skip
