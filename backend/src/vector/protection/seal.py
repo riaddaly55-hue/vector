@@ -187,17 +187,17 @@ def pressed(bar: float, length: float, width: float, thick: float, e_gpa: float)
     return w, 6 * max(mx, my) / thick**2
 
 
-#: gaskets: name, factor m, least seating stress y in MPa (ASME VIII, appendix 2), °C highest;
-#: typed from memory: to check
+#: gaskets: name, factor m, least seating stress y in MPa (ASME VIII, appendix 2), °C lowest and
+#: highest, stress it is crushed at in MPa; typed from memory: to check
 GASKETS = {
-    "rubber": ("rubber below 75 Shore A", 0.50, 0.0, 100),
-    "rubber_hard": ("rubber of 75 Shore A or more", 1.00, 1.4, 100),
-    "fibre": ("compressed fibre sheet, 1.5 mm", 2.75, 25.5, 250),
-    "fibre_thick": ("compressed fibre sheet, 3 mm", 2.00, 11.0, 250),
-    "graphite": ("expanded graphite sheet", 2.00, 17.0, 450),
-    "spiral": ("spiral wound, stainless steel and graphite", 3.00, 69.0, 450),
-    "aluminium": ("flat soft aluminium", 4.00, 60.7, 300),
-    "copper": ("flat soft copper", 4.75, 89.6, 350),
+    "rubber": ("rubber below 75 Shore A", 0.50, 0.0, -30, 100, 7),
+    "rubber_hard": ("rubber of 75 Shore A or more", 1.00, 1.4, -30, 100, 14),
+    "fibre": ("compressed fibre sheet, 1.5 mm", 2.75, 25.5, -100, 250, 140),
+    "fibre_thick": ("compressed fibre sheet, 3 mm", 2.00, 11.0, -100, 250, 90),
+    "graphite": ("expanded graphite sheet", 2.00, 17.0, -200, 450, 140),
+    "spiral": ("spiral wound, stainless steel and graphite", 3.00, 69.0, -200, 450, 300),
+    "aluminium": ("flat soft aluminium", 4.00, 60.7, -200, 300, 200),
+    "copper": ("flat soft copper", 4.75, 89.6, -200, 350, 300),
 }
 #: stress area of coarse threads, mm²
 THREADS = [(5, 14.2), (6, 20.1), (8, 36.6), (10, 58.0), (12, 84.3), (16, 157), (20, 245), (24, 353),
@@ -208,7 +208,7 @@ def gasket(kind: str, inner: float, outer: float, bar: float, screws: int, allow
     str, Any]:  # fmt: skip
     """Ring gasket inside the bolt circle, ASME VIII division 1 appendix 2: load to seat it and load
     to keep it tight under pressure; smallest thread whose stress stays under ``allowed`` MPa."""
-    _, m, y, _ = GASKETS[kind]
+    _, m, y, *_ = GASKETS[kind]
     n = (outer - inner) / 2
     b0 = n / 2
     b = b0 if b0 <= 6.35 else 2.52 * math.sqrt(b0)

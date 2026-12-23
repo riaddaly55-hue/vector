@@ -140,6 +140,26 @@ def test_large_thin_plate_and_slow_stress():
         K.strike(s, b, 0.01, 3.0, "plate", 5.0, 5.0, 0.0005)
 
 
+def test_heavy_ball_on_a_thin_part():
+    """Close to a slow load; the ball comes back and nothing gains energy (second review)."""
+    s, b, pc = K.BY_KEY["steel"], K.BY_KEY["steel_hard"], K.BY_KEY["pc"]
+    cases = [  # force and deflection of the reviewer's own solver
+        (s, 0.2, 0.001, 2.0, 1138, 19.9), (s, 0.1, 0.001, 1.0, 958, 5.01),
+        (pc, 0.1, 0.001, 1.0, 95, 45.8), (pc, 0.2, 0.003, 2.0, 576, 35.1),
+        (K.BY_KEY["al6061"], 0.2, 0.001, 1.0, 296, 17.1),
+    ]  # fmt: skip
+    for m, side, h, v, force, mm in cases:
+        r = K.strike(m, b, 0.05, v, "plate", side, side, h)
+        assert r["force_n"] == pytest.approx(force, rel=0.06), (m.key, side, h)
+        assert 1000 * r["deflection"] == pytest.approx(mm, rel=0.05)
+        assert r["force_n"] == pytest.approx(r["slow_force_n"], rel=0.45)
+        assert 0 < r["rebound"] <= v * 1.001
+    r = K.strike(s, b, 0.05, 1.0, "beam", 0.2, 0.02, 0.005)
+    # 25 modes integrated with LSODA: 3.94 mm; the ball chatters, so its force peaks scatter
+    assert 1000 * r["deflection"] == pytest.approx(3.94, rel=0.01) and 0 < r["rebound"] <= 1
+    assert r["slow_force_n"] < r["force_n"] < 5000
+
+
 def test_long_calculations_can_be_stopped():
     from vector.kernel import budget
 
@@ -313,7 +333,10 @@ def test_ring_gasket_by_hand():
     assert d["lift_n"] + d["grip_n"] == pytest.approx(
         math.pi / 4 * g * g + 2 * b * math.pi * g * 2.75, rel=1e-6
     )
-    assert d["thread"] == 10 and "ASME" in text
+    assert d["thread"] == 10 and "ASME" in text and not d["crushed"] and not d["no_room"]
+    assert "crushes it" in run("gasket", material="rubber", bar=400)[1]
+    assert "Too cold" in run("gasket", material="rubber", temp_c=-200)[1]
+    assert "side by side" in run("gasket", bar=100, screws=24)[1]
 
 
 # ---- tools and chat

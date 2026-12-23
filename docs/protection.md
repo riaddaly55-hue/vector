@@ -32,6 +32,7 @@ bore); everything else goes through the planner.
 | 20 mm steel ball, 1 m/s, steel plate 200 × 200 × 8 mm | about 1.39 kN (Karas' example as given in textbooks) | 1.4 kN, within 5 % |
 | Ball on a very thick plate | Hertz, closed form | within 5 % |
 | 10 mm radius steel ball, 3 m/s, steel plate 1 m × 1 m × 2 mm | endless plate (Zener 1941), own integration | within 4 % |
+| 50 mm radius ball on 1 mm steel, aluminium and 1 to 3 mm polycarbonate | the reviewer's own solver (force of each step by bisection) | force within 6 %, movement within 5 % |
 | Slow stress of a square plate | Roark | within 1 % |
 | Crush tubes | energy balance with the weight; square against 52.22 (c/t)^⅓ M0 | exact; within 15 % (order of Alexander's older formula for round tubes only) |
 | Laminate [0/30/−45] | A, B, D of Kaw's textbook, example 4.2 | A within 3 MN/m, B within 3 kN, D within 40 N·m |
@@ -53,6 +54,7 @@ These are closed forms and textbook examples typed from memory of the books; no 
   between makers and temperatures. Compare with the current documents before buying or building.
 - Cushion: the body is rigid and falls straight; no edges, no wrinkles, no layers of different foam. HIC describes the
   pulse of this rigid body, not the risk of a head injury.
+- Impact: a heavy ball on a thin part chatters: its force peaks are rough then, movement and stress are steadier.
 - Impact: elastic up to the first yield; after that only an estimate from the energy. Plates too large and thin for the
   blow are refused. One blow in the middle, simply
   supported edges. No cracks and no perforation. Glass breaks from flaws, so it is only flagged.

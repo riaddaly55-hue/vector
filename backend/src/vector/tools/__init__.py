@@ -31,6 +31,7 @@ from vector.tools.science import ComputeService, science_tools
 from vector.tools.sensing import sensor_tools
 from vector.tools.service import ToolService
 from vector.tools.summarize import Summarizer
+from vector.tools.testlab import testlab_tools
 from vector.tools.web import SearchBackend, web_tools
 from vector.tools.workspace import Workspace
 
@@ -60,6 +61,7 @@ def builtin_tools() -> list[Tool]:
         *headset_tools(),
         *lighting_tools(),
         *protection_tools(),
+        *testlab_tools(),
         *forge_tools(),
     ]
 
@@ -112,5 +114,6 @@ __all__ = [
     "robotics_tools",
     "science_tools",
     "sensor_tools",
+    "testlab_tools",
     "web_tools",
 ]

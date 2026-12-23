@@ -1786,6 +1786,108 @@ def _protect(text: str) -> EngineIntent | None:
     )
 
 
+_TEST_WORDS = frozenset(
+    """analyse analyze evaluate read check this these the my our a an of for from with data
+    test tests results result measured measurement measurements table csv tensile stress
+    strain curve
+    viscosity rheology flow peel t strap ageing aging accelerated relaxation creep
+    compare groups
+    please and at life c s use temperature in width wide mm
+    حلل اقرأ قيّم قيم هذا هذه بيانات البيانات اختبار الاختبار نتائج النتائج جدول الجدول
+    الشد شد اللزوجة
+    لزوجة التقشير تقشير التقادم تقادم الاسترخاء استرخاء قارن المجموعات عند درجة م من في
+    عمر العمر عرض مم""".split()  # noqa: SIM905
+)
+_MELT_WORDS = frozenset(
+    """melt spinning spin of pp pet pla polyester polypropylene fibre fiber fibres at m min
+    cooling time for a an the mm part wall thick thickness what is moulded molded injection
+    غزل صهر الغزل من البوليستر البولي بروبيلين ألياف بسرعة م د زمن تبريد قطعة سماكة مم ما
+    هو""".split()  # noqa: SIM905
+)
+_POLYMERS = (
+    (r"\bpp\b|polypropylene|بروبيلين", "pp"), (r"\bpet\b|polyester|بوليستر", "pet"),
+    (r"\bpla\b", "pla"),
+)  # fmt: skip
+
+
+def _pasted(text: str) -> EngineIntent | None:
+    """A pasted table of measurements, with at most a short line before it."""
+    lines = [x.strip() for x in text.strip().splitlines() if x.strip()]
+    first = next((i for i, x in enumerate(lines[:3]) if len(re.split(r"[,;\t]", x)) > 1), None)
+    if first is None or len(lines) - first < 5 or len(text) > 200_000:
+        return None
+    if not all(re.search(r"\d", x) and re.search(r"[,;\t]", x) for x in lines[first + 1 :]):
+        return None
+    intro, head = " ".join(lines[:first]), lines[first].lower()
+    if len(intro) > 200 or len(head) > 300:
+        return None
+    t = intro.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-.")).lower()
+    args: dict[str, Any] = {"csv": "\n".join(lines[first:])}
+
+    def has(*names: str) -> bool:
+        return all(re.search(n, head) for n in names)
+
+    warm, time = r"temp|حرارة", r"time|زمن"
+    take: tuple[str, str] | None = None
+    if has(r"rate|معدل", r"viscosity|لزوجة|stress|إجهاد"):
+        tool, en, ar = "rheology", "Viscosity data", "بيانات اللزوجة"
+    elif has(r"strain|elongation|انفعال", r"stress|إجهاد"):
+        tool, en, ar = "tensile", "Tensile test", "اختبار الشد"
+    elif has(time, r"modulus|معامل"):
+        tool, en, ar = "relax", "Relaxation and creep", "الاسترخاء والزحف"
+    elif has(warm, time):
+        tool, en, ar = "ageing", "Accelerated ageing", "التقادم المسرّع"
+        take = (r"\s*(?:°\s*c|c|°?\s*م)(?!\w)", "use_c")
+    elif has(r"travel|extension|displacement|إزاحة", r"force|load|قوة") and re.search(
+        r"\bpeel\b|تقشير", t
+    ):
+        tool, en, ar = "peel", "Peel test", "اختبار التقشير"
+        take = (r"\s*(?:mm|مم)", "width_mm")
+        if re.search(r"\bt[- ]?peel\b", t):
+            args["kind"] = "t"
+    elif has(r"^(?:group|series|material|treatment|مجموعة)") and re.search(r"compare|قارن", t):
+        tool, en, ar = "compare", "Compare groups", "مقارنة المجموعات"
+    else:
+        return None
+    if take and (m := re.search(_NUM + take[0], t)):
+        args[take[1]] = float(m[1])
+        t = t.replace(m[0], " ", 1)
+    if re.search(r"\d", t) or set(re.findall(r"[^\W\d_]+", t)) - _TEST_WORDS:
+        return None
+    return EngineIntent(f"testlab.{tool}", args, "test lab models", {"en": en, "ar": ar})
+
+
+def _testlab(text: str) -> EngineIntent | None:
+    """A pasted table; "melt spinning of PET at 1500 m/min"; "cooling time of a 3 mm PP part"."""
+    pasted = _pasted(text)
+    line = _one_line(text)
+    if pasted or line is None or _SEQUENCE_WORD.search(line):
+        return pasted
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-.")).lower()
+    kinds = [key for pattern, key in _POLYMERS if re.search(pattern, t)]
+    if len(kinds) != 1:
+        return None
+    args: dict[str, Any] = {"polymer": kinds[0]}
+    if re.search(r"\bmelt[- ]spin|غزل", t):
+        m = re.search(_NUM + r"\s*(?:m\s*/\s*min|م\s*/\s*د)(?!\w)", t)
+        if m is None or not 1 <= float(m[1]) <= 8000:
+            return None
+        args["speed_m_min"] = float(m[1])
+        tool, en, ar = "melt_spin", "Melt spinning (model)", "غزل الصهر"
+    elif re.search(r"\bcooling\s+time\b|زمن\s+تبريد", t):
+        m = re.search(_NUM + r"\s*(?:mm|مم)(?!\w)", t)
+        if m is None or not 0.1 <= float(m[1]) <= 50:
+            return None
+        args["wall_mm"] = float(m[1])
+        tool, en, ar = "process", "Cooling time (model)", "زمن التبريد"
+    else:
+        return None
+    t = t.replace(m[0], " ", 1)
+    if re.search(r"\d", t) or set(re.findall(r"[^\W\d_]+", t)) - _MELT_WORDS:
+        return None
+    return EngineIntent(f"testlab.{tool}", args, "test lab models", {"en": en, "ar": ar})
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -1799,6 +1901,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _headset,
     _light,
     _protect,
+    _testlab,
     _home,
 ]
 

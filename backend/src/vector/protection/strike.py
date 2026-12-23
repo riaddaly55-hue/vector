@@ -61,6 +61,25 @@ def _tail(x: float) -> float:
     return float(np.sum((y[1:] + y[:-1]) / 2 * np.diff(s)))
 
 
+def _force(kh: float, free: float, give: float, before: float) -> float:
+    """Contact force at the end of a step: f = kh·(free − give·(before + 2f)/3)^1.5, one root."""
+    top = free - give * before / 3
+    if top <= 0:
+        return 0.0
+    lo, hi = 0.0, min(kh * top**1.5, 1.5 * top / give)
+    f = hi / 2
+    for _ in range(60):
+        press = max(top - give * f * 2 / 3, 0.0)
+        miss = f - kh * press**1.5
+        lo, hi = (f, hi) if miss < 0 else (lo, f)
+        step = f - miss / (1 + kh * 1.5 * math.sqrt(press) * give * 2 / 3)
+        new = step if lo < step < hi else (lo + hi) / 2
+        if abs(new - f) <= 1e-12 * hi:
+            break
+        f = new
+    return float(f)
+
+
 def strike(
     target: Metal, ball: Metal, radius: float, speed: float, shape: str, length: float,
     width: float, thick: float, fine: float = 1.0,
@@ -114,6 +133,8 @@ def strike(
     dt = solid / 100
     period = 2 * math.pi / float(w.min())
     c, s = np.cos(w * dt), np.sin(w * dt)
+    lift, push = (1 - c) / gen / w**2, s / gen / w
+    give = float(lift.sum()) + dt**2 / 2 / mass
     u, du = np.zeros_like(w), np.zeros_like(w)
     x0, v, f, impulse, t = 0.0, speed, 0.0, 0.0, 0.0
     T, F, W, S = [0.0], [0.0], [0.0], [0.0]
@@ -133,16 +154,13 @@ def strike(
         step += 1
         if step % 128 == 0:
             budget.check()
-        fm, f1 = f, f
-        for _ in range(3):  # the mean force of the step, found by repetition
-            st = fm / gen / w**2
-            u1 = st + (u - st) * c + du / w * s
-            du1 = -(u - st) * w * s + du * c
-            x1 = x0 + v * dt - fm / mass * dt**2 / 2
-            press = x1 - float(u1.sum())
-            f1 = kh * press**1.5 if press > 0 else 0.0
-            fm = (f + f1) / 2
-        u, du, x0, v, f, t = u1, du1, x1, v - fm / mass * dt, f1, t + dt
+        # without a force in this step; every newton of it takes ``give`` off the pressing
+        u1, du1 = u * c + du / w * s, -u * w * s + du * c
+        free, x1 = x0 + v * dt - float(u1.sum()), x0 + v * dt
+        f1 = _force(kh, free, give, f)
+        fm = (f + 2 * f1) / 3  # a little past the middle: no ringing when the contact is stiff
+        u, du = u1 + fm * lift, du1 + fm * push
+        x0, v, f, t = x1 - fm / mass * dt**2 / 2, v - fm / mass * dt, f1, t + dt
         impulse += fm * dt
         if f1 > 0:
             hits += not on

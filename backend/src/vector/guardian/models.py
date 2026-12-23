@@ -277,6 +277,13 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Compute cushion, impact, laminate, insulation, spacing and seal "
             "models on validated numbers; no code, files, network, processes or devices",
         ),
+        # Materials test lab (Directive #6 M7): pure computation
+        CapabilitySpec(
+            "testlab.model",
+            Risk.R0,
+            description="Analyse test data given as text and compute polymer, spinning, joint and "
+            "ageing models and experiment plans; no code, files, network, processes or devices",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

@@ -168,7 +168,8 @@ def _strike(a: StrikeArgs) -> tuple[dict[str, Any], str]:
         f"{data['stress_mpa']:.0f} MPa against {strong:.0f} MPa yield at this speed. "
     )
     if r["hits"] > 1:
-        text += f"It touches the part {r['hits']} times in that time. "
+        text += f"It touches the part {r['hits']} times in that time"
+        text += "; the force peaks of such chatter are only rough. " if r["hits"] > 5 else ". "
     if m.key == "glass":
         text += "Glass breaks from flaws: treat this as likely to break. " if bends or local else ""
     elif bends:
@@ -641,7 +642,7 @@ def _enclosure(a: EnclosureArgs) -> tuple[dict[str, Any], str]:
     if bow:
         text += (
             f"The water presses the cover {bow:.2g} mm inwards in the middle, {stress:.3g} MPa "
-            "in the cover. "
+            "in the cover: compare with the strength of its material. "
         )
         if bow > a.cover_mm:
             text += "That is more than its thickness: use a thicker cover or ribs. "
@@ -668,15 +669,19 @@ class GasketArgs(Args):
 def _gasket(a: GasketArgs) -> tuple[dict[str, Any], str]:
     from vector.protection import seal as E
 
-    name, m, y, most = _of(E.GASKETS, a.material, "gasket")
+    name, m, y, least, most, crush = _of(E.GASKETS, a.material, "gasket")
     r = E.gasket(a.material, a.inner_mm, a.outer_mm, a.bar, a.screws, a.allowed_mpa)
     bars = [max(a.bar, 1.0) * f / 8 for f in range(21)]
     rows = [E.gasket(a.material, a.inner_mm, a.outer_mm, p, a.screws, a.allowed_mpa) for p in bars]
-    hot = a.temp_c > most
+    hot, cold = a.temp_c > most, a.temp_c < least
+    crushed = r["gasket_mpa"] > crush
     around = math.pi * (a.outer_mm + 2 * (r["thread"] or 64)) / a.screws
     wide = around > 8 * (r["thread"] or 64)
+    tight = around < 2.5 * (r["thread"] or 64)
     data = {
         **r, "name": name, "m": m, "y_mpa": y, "too_hot": hot, "pitch_mm": around, "wide": wide,
+        "too_cold": cold, "crushed": crushed, "crush_mpa": crush,
+        "no_room": tight,
         "sweep": {"bar": _list(bars), "need_n": _list(x["need_n"] for x in rows),
                   "seat_n": _list(x["seat_n"] for x in rows)},
     }  # fmt: skip
@@ -694,6 +699,19 @@ def _gasket(a: GasketArgs) -> tuple[dict[str, Any], str]:
         text += "The screws stand far apart: the flange can bow between them, use more. "
     if hot:
         text += f"Too hot for this gasket (up to {most} °C). "
+    if cold:
+        text += f"Too cold for this gasket (from {least} °C). "
+    if crushed:
+        text += (
+            f"{_say(r['gasket_mpa'])} MPa crushes it (about {crush} MPa): take a stronger or wider "
+            "gasket. "
+        )
+    if tight:
+        text += (
+            "The screws do not fit side by side with room for a spanner: use fewer, larger ones. "
+        )
+    if y == 0:
+        text += "Soft rubber needs little to seal, but squeeze it by 15 to 30%. "
     return data, text + (
         "Factors m and y of ASME VIII typed from memory: check them. A pressure vessel needs the "
         "full rules and an inspector."
@@ -746,7 +764,7 @@ def protection_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.1.0" if key == "gasket" else "0.3.0",
+                version={"gasket": "0.2.0", "strike": "0.4.0"}.get(key, "0.3.0"),
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/protection.md.",
             ),

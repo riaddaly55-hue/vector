@@ -12,7 +12,16 @@ from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from vector.api.data import Ctx
-from vector.tools import ToolError, actuators, headset, lighting, protection, robotics, sensing
+from vector.tools import (
+    ToolError,
+    actuators,
+    headset,
+    lighting,
+    protection,
+    robotics,
+    sensing,
+    testlab,
+)
 
 ACTOR = "user:owner"
 #: path: (prefix of the tool ids, argument model of each tool)
@@ -23,6 +32,7 @@ FAMILIES: dict[str, tuple[str, dict[str, Any]]] = {
     "headset": ("headset", dict(headset.ARGS)),
     "lighting": ("light", dict(lighting.ARGS)),
     "protection": ("protect", dict(protection.ARGS)),
+    "testlab": ("testlab", dict(testlab.ARGS)),
 }
 
 

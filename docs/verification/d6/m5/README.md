@@ -23,6 +23,9 @@ was tested in the real world. Before this work the HUD had no protection workspa
 First independent review 3/5. It found, among others: a face-groove O-ring calculated with a false stretch, a ring of any
 size accepted on a rod, the weight of the falling mass left out for crush tubes, forces on large thin plates that did not
 converge, condensation inside a layer missed, and the jet pressure of IP69 put on the whole cover. All are fixed and
-tested; a gasket tool was added. Security audit: PASS WITH FIXES, low risk (two calculations could not be stopped quickly; fixed).
+tested; a gasket tool was added. The second review (again 3/5) confirmed these and found one
+more: forces far too high for a heavy ball on a thin part, because the force of each step was found by plain repetition. It
+is now solved exactly. Warnings for crushed gaskets, cold and crowded screws were added.
+Security audit: PASS WITH FIXES, low risk (two calculations could not be stopped quickly; fixed).
 
 Methods, checks and limits: [`docs/protection.md`](../../../protection.md).
