@@ -159,6 +159,8 @@ def test_heavy_ball_on_a_thin_part():
     assert 1000 * r["deflection"] == pytest.approx(3.94, rel=0.01) and 0 < r["rebound"] <= 1
     assert r["slow_force_n"] < r["force_n"] < 5000
     # third review: followed to the turning point of the ball, not to the end of the empty swing
+    r = K.strike(K.BY_KEY["steel"], b, 0.05, 1, "beam", 0.5, 0.03, 0.003)
+    assert r["rebound"] == pytest.approx(0.95, abs=0.08)  # fourth review
     for m, size, ball, v, mm, mpa in (
         ("steel", (0.15, 0.02, 0.001), 0.05, 0.2, 5.79, 318),
         ("steel", (0.2, 0.03, 0.001), 0.08, 0.2, 14.7, 455),
@@ -179,6 +181,7 @@ def test_random_heavy_balls_move_the_part_as_a_spring_would():
                      long, wide, thick)  # fmt: skip
         assert r["rebound"] >= 0
         if r["ball_kg"] > 5 * r["target_kg"]:
+            assert r["rebound"] > 0.75 * (2 * r["energy_j"] / r["ball_kg"]) ** 0.5
             slow = r["slow_force_n"] * r["deflection"] / 2  # energy of the spring
             assert slow == pytest.approx(r["energy_j"], rel=0.12)
 

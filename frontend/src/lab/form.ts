@@ -3,7 +3,7 @@ import type { Mark, Series } from "../flight/LineChart";
 import type { MessageKey } from "../i18n/messages";
 import type { Data } from "../sensors/spec";
 
-export interface Field { key: string; init: string; options?: string[]; check?: boolean; list?: boolean; /** a list of any length, not a pair */ many?: boolean; rows?: number; when?: string[] }
+export interface Field { key: string; init: string; options?: string[]; check?: boolean; list?: boolean; /** a list of any length, not a pair */ many?: boolean; rows?: number; /** any text over several lines, sent as it is */ text?: boolean; when?: string[] }
 export const f = (key: string, init: string, more: Partial<Field> = {}): Field => ({ key, init, ...more });
 export const at = (when: string[], ...fields: Field[]) => fields.map((x) => ({ ...x, when }));
 export type Head = [path: string, unit: string, bad?: (v: number) => boolean];
@@ -16,6 +16,7 @@ export function fill(all: Field[], value: (f: Field) => string, numeric: Readonl
     const raw = value(x).trim();
     if (x.check) { body[x.key] = raw === "1"; continue; }
     if (raw === "") continue;
+    if (x.text) { body[x.key] = value(x); continue; }
     if (x.rows || x.list) {
       const rows = raw.split("\n").filter((l) => l.trim()).map((l) => l.trim().split(/[\s,;]+/).map(Number));
       if (rows.some((r) => (!x.many && r.length !== (x.rows ?? 2)) || r.some((n) => !Number.isFinite(n)))) return { wrong: x };

@@ -854,9 +854,8 @@ def _plan(a: PlanArgs) -> tuple[dict[str, Any], str]:
         "common": pl.COMMON, "checks": pl.checklist(len(x), times, a.blocks),
         "response": a.response,
     }  # fmt: skip
-    text = (
-        f"{len(x)} settings of {k} factor{'s' if k > 1 else ''}, {times} times each: {total} runs"
-    )
+    often = "once" if times == 1 else f"{times} times"
+    text = f"{len(x)} settings of {k} factor{'s' if k > 1 else ''}, {often} each: {total} runs"
     text += f" in {a.blocks} blocks" if a.blocks > 1 else ""
     text += ", in random order. "
     if chance is not None:

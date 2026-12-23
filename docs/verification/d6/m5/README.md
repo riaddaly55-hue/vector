@@ -26,6 +26,7 @@ converge, condensation inside a layer missed, and the jet pressure of IP69 put o
 tested; a gasket tool was added. The second and third reviews (again 3/5) confirmed these and found one
 more: forces far too high for a heavy ball on a thin part, because the force of each step was found by plain repetition. It
 is now solved exactly, and the run goes on until the ball has turned round. Warnings for crushed gaskets, cold and crowded screws were added.
+The fourth review: PASS, 4/5; the rebound of a heavy ball on a beam, which it found too low, is fixed and tested.
 Security audit: PASS WITH FIXES, low risk (two calculations could not be stopped quickly; fixed).
 
 Methods, checks and limits: [`docs/protection.md`](../../../protection.md).

@@ -202,7 +202,7 @@ function Live({ l }: { l: LiveRequest }) {
   );
 }
 
-function Composer({ autoFocus }: { autoFocus: boolean }) {
+function Composer({ autoFocus, draft = "" }: { autoFocus: boolean; draft?: string }) {
   const { t } = useI18n();
   const store = useChatStore();
   const connection = useChat((s) => s.connection);
@@ -210,7 +210,7 @@ function Composer({ autoFocus }: { autoFocus: boolean }) {
   // The running request of this conversation, if any (its id is a stable string).
   const running = useChat((s) => s.live.find((l) => !l.outcome && l.conversationId === s.activeId)?.requestId ?? null);
   const busy = running !== null;
-  const [text, setText] = useState("");
+  const [text, setText] = useState(draft);
   // "private / local only": stays on until switched off, so a private thought is never sent by accident
   const [localOnly, setLocalOnly] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -369,7 +369,8 @@ function ConnectionLine() {
   );
 }
 
-export function ConversationDrawer({ onClose }: { onClose: () => void }) {
+/** ``draft`` is put into the text field, not sent. */
+export function ConversationDrawer({ onClose, draft }: { onClose: () => void; draft?: string }) {
   const { t } = useI18n();
   return (
     <Drawer title={t("chat.title")} onClose={onClose} wide>
@@ -378,7 +379,7 @@ export function ConversationDrawer({ onClose }: { onClose: () => void }) {
         <section className="vx-chat-main">
           <ConnectionLine />
           <Log />
-          <Composer autoFocus />
+          <Composer autoFocus draft={draft} />
         </section>
       </div>
     </Drawer>

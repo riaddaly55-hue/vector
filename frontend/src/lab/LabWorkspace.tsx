@@ -98,7 +98,8 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
             if (f.check) return <label key={id} className="check"><input type="checkbox" checked={v === "1"} data-testid={test} onChange={(e) => on(f, e.target.checked ? "1" : "0")} /><span>{label}</span></label>;
             return <label key={id} className={f.rows ? "wide" : undefined}><span>{label}</span>
               {f.options ? <select value={v} data-testid={test} onChange={(e) => on(f, e.target.value)}>{f.options.map((o) => <option key={o} value={o}>{lab.plain(f) ? o.toUpperCase() : word(`o.${o}`)}</option>)}</select>
-                : f.rows ? <textarea dir="ltr" rows={3} value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
+                : f.rows ? <><textarea dir="ltr" rows={f.text ? 5 : 3} value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
+                  {f.text && <span className="vx-tl-file"><span className="vx-btn" aria-hidden>{word("open")}</span><input type="file" accept=".csv,.txt,.tsv,text/*" aria-label={word("open")} data-testid={tid("file")} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void file.text().then((s) => { const next = { ...values, [id]: s.slice(0, 200_000) }; setValues(next); void run(mode, next); }); }} /></span>}</>
                   : f.list ? <input dir="ltr" value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />
                     : <input type="number" step="any" value={v} data-testid={test} onChange={(e) => on(f, e.target.value)} />}
             </label>;

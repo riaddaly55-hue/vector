@@ -12,7 +12,7 @@ const rgb = (v: number) => { const [r, g, b] = heat(v); return `rgb(${r} ${g} ${
 const figure = (title: string, body: ReactNode) => <figure><figcaption>{title}</figcaption>{body}</figure>;
 
 /** A time from 0 to the end that runs once and can be moved by hand; opens at ``rest``. */
-function Player({ end, rest, unit, seconds = 3, children }: { end: number; rest: number; unit: string; seconds?: number; children: (t: number) => ReactNode }) {
+export function Player({ end, rest, unit, seconds = 3, children }: { end: number; rest: number; unit: string; seconds?: number; children: (t: number) => ReactNode }) {
   const { t } = useI18n(), [now, setNow] = useState(rest), [on, setOn] = useState(false), from = useRef(0);
   useEffect(() => { setNow(rest); setOn(false); }, [end, rest]);
   useEffect(() => {
@@ -120,7 +120,7 @@ export function CrushStage({ d, body }: { d: Data; body: Data }) {
   );
 }
 
-function Bars({ rows }: { rows: [string, number, number, string][] }) {
+export function Bars({ rows }: { rows: [string, number, number, string][] }) {
   const { t } = useI18n();
   return <ul className="vx-li-bars">{rows.map(([k, v, top, unit]) => <li key={k}><span>{t(k as MessageKey)}</span><i style={{ width: `${Math.min(100, (100 * v) / (top || 1))}%` }} /><b dir="ltr">{n3(v)} / {n3(top)} {unit}</b></li>)}</ul>;
 }

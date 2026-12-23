@@ -54,6 +54,7 @@ const SensorWorkspace = lazy(() => import("../../sensors/SensorWorkspace"));
 const HeadsetWorkspace = lazy(() => import("../../headset/HeadsetWorkspace"));
 const LightWorkspace = lazy(() => import("../../lighting/LightWorkspace"));
 const ProtectWorkspace = lazy(() => import("../../protection/ProtectWorkspace"));
+const TestlabWorkspace = lazy(() => import("../../testlab/TestlabWorkspace"));
 const FlightWorkspace = lazy(() => import("../../flight/FlightWorkspace"));
 const FeasibilityWorkspace = lazy(() => import("../../feasibility/FeasibilityWorkspace"));
 const StudioWorkspace = lazy(() => import("../../studio/StudioWorkspace"));
@@ -146,6 +147,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [headset, setHeadset] = useState(false);
   const [lighting, setLighting] = useState(false);
   const [protection, setProtection] = useState(false);
+  const [testlab, setTestlab] = useState(false);
   // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
   const [studio, setStudio] = useState<{ job: string | null; asked?: string; lamp?: Partial<Lamp> } | null>(null);
   useEffect(() => {
@@ -315,13 +317,15 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && !flight && !actuators && !robotics && !sensors && !headset && !lighting && !protection && studio === null) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && !flight && !actuators && !robotics && !sensors && !headset && !lighting && !protection && !testlab && studio === null) onHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, flight, actuators, robotics, sensors, headset, lighting, protection, studio, onHome, voice.client, browserVoice.speech]);
+  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, flight, actuators, robotics, sensors, headset, lighting, protection, testlab, studio, onHome, voice.client, browserVoice.speech]);
+  const [draft, setDraft] = useState("");
   const close = useCallback(() => {
     setDrawer(null);
+    setDraft("");
     chat.dismissAlert(); // the outcome has been seen in the conversation
   }, [chat]);
   const submitCommand = (e: FormEvent) => {
@@ -387,6 +391,10 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         setDrawer(null);
         setProtection(true);
         setCommandNote({ text: `${t("command.opening")} ${t("pr.title")}`, failed: false });
+      } else if (nav.kind === "testlab") {
+        setDrawer(null);
+        setTestlab(true);
+        setCommandNote({ text: `${t("command.opening")} ${t("tl.title")}`, failed: false });
       } else if (nav.kind === "earth") {
         setDrawer(null);
         setEarth(true);
@@ -630,6 +638,15 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
               setCommand(e.target.value);
               if (commandNote?.failed) setCommandNote(null);
             }}
+            onPaste={(e) => {
+              // one line cannot hold a table: several lines go to the chat's text field, unsent
+              const lines = e.clipboardData.getData("text/plain");
+              if (!chatUsable || !/\S\r?\n\s*\S/.test(lines)) return;
+              e.preventDefault();
+              setDraft(command.trim() ? `${command.trim()}\n${lines}` : lines);
+              setCommand("");
+              setDrawer("chat");
+            }}
             placeholder={voiceNote || t("command.placeholder")}
             aria-label={t("command.placeholder")}
             aria-describedby="vx-cmd-note"
@@ -726,6 +743,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         {protection && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("pr.loading")}</p>}>
             <ProtectWorkspace onClose={() => setProtection(false)} />
+          </Suspense>
+        )}
+        {testlab && (
+          <Suspense fallback={<p className="vx-sr" role="status">{t("tl.loading")}</p>}>
+            <TestlabWorkspace onClose={() => setTestlab(false)} />
           </Suspense>
         )}
         {earth && (
@@ -835,7 +857,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         </Drawer>
       </Presence>
       <Presence show={drawer === "chat"}>
-        <ConversationDrawer onClose={close} />
+        <ConversationDrawer onClose={close} draft={draft} />
       </Presence>
       <Presence show={drawer === "graph" && !!bigGraph}>
         {bigGraph && (

@@ -764,7 +764,7 @@ def protection_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version={"gasket": "0.2.0", "strike": "0.5.0"}.get(key, "0.3.0"),
+                version={"gasket": "0.2.0", "strike": "0.5.1"}.get(key, "0.3.0"),
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/protection.md.",
             ),

@@ -5,12 +5,13 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
-## Checkpoint (2026-12-23, later: M6 passed, M8 built)
+## Checkpoint (2026-12-23, evening: M5 passed, M7 built)
 
-- M6 passed (audit low risk, second review 4/5). M8 built: light lab and studio lamps; review and audit running.
-- Next: fix what the M8 reviews find; first review of M4; re-review of D5 A; then **M5 (protection) and M7
-  (materials tests)**, then #8, then the robot-arm integration test.
-- Open: LED, display and sensor values were typed from memory and must be compared with the data sheets.
+- M1 to M6, M8 and M9 passed their reviews (4/5). M7 built: materials test lab; audit and review running.
+- Next: fix what they find; then **#8** (research from idea to report, with evidence labels), then the robot-arm
+  integration test. Re-review of D5 A is open.
+- Open: material, sensor and LED values were typed from memory and must be compared with data sheets; foams with
+  published drop tests; planner runs with the newest tools.
 
 ## Checkpoint (2026-12-23: M9, M1, M3 passed; M2, M4, D5 A in review)
 

@@ -132,6 +132,8 @@ def strike(
     soft = float((1 / gen / w**2).sum())  # movement per slow force
     dt = solid / 100
     period = 2 * math.pi / float(w.min())
+    # a swing of the empty part, and the half swing with the ball riding on it
+    until = max(1.1 * period, 0.9 * math.pi * math.sqrt(mass * soft))
     c, s = np.cos(w * dt), np.sin(w * dt)
     lift, push = (1 - c) / gen / w**2, s / gen / w
     give = float(lift.sum()) + dt**2 / 2 / mass
@@ -168,13 +170,13 @@ def strike(
         else:
             on = False
         note(f1, float(u.sum()), float((u * bend).sum()) + extra * f1, step % 4 == 0)
-        if not on and t > 1.1 * period and v <= 0:
-            done = True  # a swing of the part is over and the ball is on its way back
+        if not on and t > until and v <= 0:
+            done = True  # the part has swung back and the ball is on its way
             continue
         if on or t - last < 2 * solid:
             continue
         # free flight: the rest of the first swing at once, until the part meets the ball again
-        rest = np.linspace(0, max(1.1 * period - t, 0.5 * period), 500)[1:]
+        rest = np.linspace(0, max(until - t, 0.5 * period), 500)[1:]
         gap, t0 = rest[0], t
         for i, r in enumerate(rest):
             if i % 32 == 0:
