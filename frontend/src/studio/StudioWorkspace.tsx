@@ -23,6 +23,8 @@ import { DimensionLayer, EditableValue, type Dimension, type DimensionValue } fr
 import { withGearbox, type TwinModelFile } from "../twin/designTwin";
 import type { TwinDesign } from "../twin/TwinPanel";
 import { duration, explodeStudy, jointSweepStudy, sample, sortKeys, type Keyframe } from "./motion";
+import { StudioAsk } from "./StudioAsk";
+import type { ChatStore } from "../chat/store";
 import "../missions/missions.css";
 import "./studio.css";
 
@@ -31,6 +33,10 @@ export interface StudioWorkspaceProps {
   /** open an existing forge.design job (from the chat) instead of building the default */
   job?: string | null;
   design?: string;
+  /** the words that made this job, for the timeline */
+  asked?: string;
+  /** the conversation: words typed here change the open model */
+  chat?: ChatStore;
 }
 
 interface Param { name: string; value: number; default: number; min: number; max: number; unit: string; label: string }
@@ -110,7 +116,7 @@ export function nodeLinks(nodes: { name: string; extras: Record<string, unknown>
   return out;
 }
 
-export default function StudioWorkspace({ onClose, job: initialJob = null, design = "arm6" }: StudioWorkspaceProps) {
+export default function StudioWorkspace({ onClose, job: initialJob = null, design = "arm6", chat, asked }: StudioWorkspaceProps) {
   const { t, lang } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const r = useRef<StudioRenderer | null>(null);
@@ -149,6 +155,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [ready, setReady] = useState<StudioRenderer | null>(null);
   const [keys, setKeys] = useState<Keyframe[]>([]);
   const [playT, setPlayT] = useState<number | null>(null);
+  const [flip, setFlip] = useState(false);
   const [scrubT, setScrubT] = useState(0);
   const playing = useRef<{ raf: number } | null>(null);
   const [twin, setTwin] = useState(false);
@@ -159,6 +166,8 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [exportInfo, setExportInfo] = useState("");
   const resultRef = useRef<DesignResult | null>(null);
   const anglesRef = useRef<Record<string, number>>({});
+  /** the pose on the screen: the joint sliders', a study's or the physics twin's */
+  const shown = useRef<Record<string, number>>({});
   const [, force] = useState(0);
   const nodesOf = useRef<Map<string, string>>(new Map());
   const measureRef = useRef(measure);
@@ -206,11 +215,12 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     setBrep(null);
   }, [selMode]);
   useEffect(() => r.current?.setExplode(explode), [explode]);
-  useEffect(() => r.current?.setSection(section, offset), [section, offset]);
+  useEffect(() => r.current?.setSection(section, offset, flip), [section, offset, flip]);
 
   const pose = useCallback((res: DesignResult, a: Record<string, number>) => {
     const rr = r.current;
     if (!rr) return;
+    shown.current = a;
     const mats = linkMatrices(res.links, res.joints, a);
     const list: [string, THREE.Matrix4][] = [];
     for (const [node, link] of nodesOf.current) if (mats[link]) list.push([node, mats[link]!]);
@@ -225,12 +235,12 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     await rr.load(glb);
     nodesOf.current = nodeLinks(rr.nodeList(), res.tree);
     pose(res, a);
-    rr.setSection(section, offset);
+    rr.setSection(section, offset, flip);
     setBrep(null);
     setSelected(null);
     setPoints([]);
     setLoaded((n) => n + 1);
-  }, [pose, section, offset]);
+  }, [pose, section, offset, flip]);
 
   // the state being built towards (edits made during a build start from it) and the last one built
   const wanted = useRef<StudioState>({ params: {}, angles: {}, parts: [] });
@@ -318,11 +328,12 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           setStatus({ kind: "busy", text: t("studio.loading") });
           const full = await loadDesign(initialJob);
           if (cancelled) return;
+          setLimited(null);
           const state = adopt(initialJob, full, history.current ? anglesRef.current : undefined);
           await show(initialJob, full, state.angles);
           if (history.current) history.current.push(state);
           else history.current = new History(state);
-          setTimeline((tl) => [...tl, { at: new Date().toLocaleTimeString(), label: t("studio.from_chat"), seconds: null, job: initialJob, ok: true, state }].slice(-40));
+          setTimeline((tl) => [...tl, { at: new Date().toLocaleTimeString(), label: asked ? `“${asked.slice(0, 60)}”` : t("studio.from_chat"), seconds: null, job: initialJob, ok: true, state }].slice(-40));
           setStatus({ kind: "idle", text: t("studio.from_chat") });
           return;
         } catch (e) {
@@ -372,6 +383,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
 
   const applyState = async (s: StudioState | null, label: string) => {
     if (!s || !result) return;
+    setLimited(null);
     const key = (x: StudioState) => JSON.stringify([Object.entries(x.params).sort(), x.parts ?? []]);
     if (key(s) === key(good.current)) {
       const a = clampAngles(result.joints, result.coupled_limits, s.angles);
@@ -755,12 +767,13 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           {result && (
             <DimensionLayer
               renderer={ready} dims={showDims && explode === 0 && playT === null ? result.dimensions ?? NO_DIMS : NO_DIMS} values={values}
-              matrices={() => linkMatrices(result.links, result.joints, anglesRef.current)} onCommit={setParam} points={measure ? points : NO_POINTS}
+              matrices={() => linkMatrices(result.links, result.joints, shown.current)} onCommit={setParam} points={measure ? points : NO_POINTS}
             />
           )}
           {limited && <p className="vx-studio-status vx-studio-error vx-studio-limited" role="status" dir="ltr" data-testid="studio-limited">{limited}</p>}
           {status.text && <p className={`vx-studio-status vx-studio-${status.kind}`} role="status" data-testid="studio-status">{status.text}</p>}
         </div>
+        {chat && <StudioAsk chat={chat} model={() => ({ design, params: wanted.current.params, added: wanted.current.parts ?? [] })} />}
         <div className="vx-studio-tools" aria-label={t("studio.tools")}>
           <label>{t("studio.select_mode")}
             <select value={selMode} data-testid="studio-select-mode" onChange={(e) => setSelMode(e.target.value as SelectMode)}>
@@ -780,6 +793,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
               <span>{offset} mm</span>
             </label>
           )}
+          {section && <button type="button" aria-pressed={flip} data-testid="studio-flip" onClick={() => setFlip((x) => !x)}>{t("studio.section_flip")}</button>}
           <label>{t("studio.explode")}
             <input type="range" min={0} max={1.5} step={0.01} value={explode} data-testid="studio-explode" onChange={(e) => setExplode(Number(e.target.value))} />
           </label>

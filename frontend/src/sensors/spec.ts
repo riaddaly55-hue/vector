@@ -30,7 +30,7 @@ export const SPEC: Record<Exclude<Mode, "library">, Field[]> = {
     ...at(["ultrasonic"], f("freq_khz", "40"), f("source_db", "117"), f("floor_db", "45"), f("target_db", "0"), f("air_c", "20"), f("humidity", "50"), f("face_mm", "13")),
     ...at(["radar"], f("freq_ghz", "77"), f("bandwidth_mhz", "1000"), f("power_dbm", "12"), f("rcs_m2", "1"), f("chirp_us", "40"), f("chirp_period_us", "60"), f("chirps", "128"), f("antennas", "8"), f("noise_figure_db", "14"))],
   imu: [f("part", "mpu6050", { part: "imu" }), f("magnetometer", "1", { check: true }), f("seconds", "60"), f("rate_hz", "100"), f("acceleration", "0.5"), f("gyro_bias_dps", "0.3"), f("gyro_drift_dph", "10"), f("magnetic_error_deg", "1"), f("gyro_noise_dps", ""), f("acc_noise_ug", ""), f("seed", "0")],
-  fuse: [f("sensors", "ultrasonic 0.03 15 0.05 4 0.05\nToF 0.015 30 0.05 3.5 0.01\nradar 0.06 20 0.3 20 0", { rows: 6 }), f("near_m", "0.6"), f("far_m", "5"), f("period_s", "10"), f("seconds", "20"), f("seed", "0")],
+  fuse: [f("sensors", "ultrasonic 0.03 15 0.05 4 0.05\nToF 0.015 30 0.05 3.5 0.01\nradar 0.06 20 0.3 20 0", { rows: 6 }), f("near_m", "0.6"), f("far_m", "5", { label: "sn.f.farthest" }), f("period_s", "10"), f("seconds", "20"), f("seed", "0")],
   calibrate: [f("kind", "camera", { options: ["camera", "accelerometer", "magnetometer"] }),
     ...at(["camera"], f("views", "10"), f("noise", "0.2"), f("width", "1280"), f("height", "960"), f("focal_px", "1000"), f("distortion", "-0.25 0.08", { list: true }), f("radial_terms", "2")),
     ...at(["accelerometer", "magnetometer"], f("readings", "", { rows: 3 })), f("seed", "0")],

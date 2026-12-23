@@ -7,7 +7,7 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
-Arr = NDArray[np.float64]
+type Arr = NDArray[np.float64]
 H, C0, KB = 6.62607015e-34, 299792458.0, 1.380649e-23
 SIGMA = 5.670374419e-8
 

@@ -67,6 +67,7 @@ from vector.api.security import GatewaySecurityMiddleware
 from vector.core import CoreConfig, CoreEngine
 from vector.core.toolplanner import ToolPlanner
 from vector.earth import EarthService
+from vector.forge import ask as studio_ask
 from vector.guardian import (
     USER,
     ActionRequest,
@@ -515,6 +516,7 @@ def build_context(settings: Settings) -> AppContext:
     core.engines = engine_routes.ToolEnginePort(
         tools, guardian, enabled=settings.tools_enabled, home=home_svc
     )
+    core.studio = studio_ask  # words about the model open in the engineering studio
     # a plan run still marked running was cut off by a stop or crash: it can be resumed from
     # its first step without an output (completed steps keep theirs)
     core.planruns.interrupt_running()

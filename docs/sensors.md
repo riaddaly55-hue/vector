@@ -1,0 +1,61 @@
+# Sensors (Directive #6 M4)
+
+Models of cameras, thermal cameras, distance, environment, motion and diagnostic sensors, with
+calibration, fusion and 3D placement. Pure computation: no sensor is read. Every answer says that
+it is a model and not a measurement; simulated readings are labelled. Package `vector.sensors`, tools
+`sensor.*` (Guardian capability `sensor.model`, R0), REST `POST /api/v1/sensors/{tool}`, HUD: type
+"open sensors" (العربية: «افتح المستشعرات»).
+
+| Tool | What it does | Method |
+|---|---|---|
+| `sensor.library` | 48 common parts with typical values and the maker's document named | table; arithmetic checks between related values |
+| `sensor.camera` | field of view, distortion, pixels on a target, depth of field, exposure, noise, motion blur | Brown-Conrady lens; thin lens; EMVA 1288 linear noise model |
+| `sensor.thermal` | apparent temperature, NETD in other conditions, spot size, detection ranges, simulated picture | Planck band integral; F² scaling of NETD; Johnson criteria |
+| `sensor.range` | time of flight, lidar, ultrasonic, radar: noise, range, ambiguity, resolution | four-phase demodulation (Lange & Seitz 2001); lidar range equation; sonar equation with ISO 9613-1 absorption; FMCW radar equation |
+| `sensor.environment` | temperature, humidity, pressure, gas, particles | IEC 60751, type K tables, Steinhart-Hart; Magnus (Sonntag 1990); standard atmosphere; power law and Beer-Lambert; Poisson counting |
+| `sensor.imu` | simulated movement, gyro alone, simple filter and Kalman filter, Allan deviation | multiplicative extended Kalman filter (Markley 2003) |
+| `sensor.fuse` | combine range readings, or follow a moving target | inverse-variance mean with a chi-square test; constant-velocity Kalman filter with outlier gate |
+| `sensor.calibrate` | camera from a flat target, accelerometer from still readings, magnetometer hard and soft iron | Zhang 2000 with least squares on pixel errors; least squares on the length of gravity; ellipsoid fit |
+| `sensor.diagnostics` | current shunt, voltage divider, bearing damage, vibration | error budget; envelope spectrum; velocity RMS and ISO 20816-3 zones |
+| `sensor.coverage` | what a set of sensors sees around obstacles, or where to put them | fields of view and slab tests on a grid; greedy cover |
+
+Calibration and diagnostics take measured data (`views_px`, `readings`, `acceleration`); without it a
+simulated set shows the method and says so.
+
+## Checks
+
+`backend/tests/test_sensors.py`; reference numbers in `tests/fixtures/sensors_reference.json`, made with
+OpenCV and allantools in a separate environment (they are not dependencies):
+
+- lens projection and its inverse, and the calibration optimum, against OpenCV;
+- calibration errors against their own stated uncertainty over repeated simulations;
+- Allan deviation against allantools;
+- blackbody band integral against numerical integration and the Stefan-Boltzmann total;
+- sound absorption against values of ISO 9613-1;
+- time-of-flight noise formula against a Monte Carlo simulation of the four phases;
+- platinum and type K tables, dew point, standard atmosphere against tabulated values;
+- line of sight against marching along the line; seen areas against closed forms; chosen places
+  against the best of all combinations in small cases;
+- bearing tones against the textbook formulas, damage found in simulated signals and not found in a
+  healthy one.
+
+Comparing with references found two errors in the first version: the time-of-flight noise was half of
+the right value, and the accelerometer calibration accepted readings from too few orientations.
+
+## Limits
+
+- **Library values are typical and were typed from memory of the data sheets**; the makers' sites are not
+  reachable from the build machine. Every entry is marked "to check". Compare with the current data sheet
+  before buying or building.
+- Cameras: no lens blur (MTF), vignetting, rolling shutter or colour filter losses beyond one factor.
+- Thermal: the air is one transmission number; Johnson ranges are the half-chance ranges for a trained
+  observer and a clear background.
+- Ranging: noise only. Multipath, crosstalk, glass, rain and laser eye safety are not modelled.
+- Gas: the power law of metal-oxide sensors drifts with humidity and age; readings are indicative.
+- IMU and fusion results come from simulated movement; vibration, temperature drift and scale errors in
+  flight are not included.
+- ISO 20816-3 zones apply to the machine groups of the standard, measured on the bearing housing.
+- Coverage is geometry: light, contrast and detection quality are not included. The greedy choice is not
+  proven to be the best.
+- Time: the largest input each tool accepts ends in about 10 s on this machine (time limits 10 to 60 s); two
+  calculations run at once.

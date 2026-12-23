@@ -88,3 +88,10 @@
 .vx-studio-added .vx-studio-row > button:only-of-type { margin-inline-start: auto; }
 .vx-studio-added li[data-status="lost"] small, .vx-studio-overlap { color: var(--vx-warn); }
 .vx-studio-overlap { display: block; }
+.vx-studio-main { grid-template-rows: 1fr auto auto auto; }
+.vx-studio-ask { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; }
+.vx-studio-ask input { padding: 8px 12px; border: var(--vx-hair) solid var(--vx-gold-600); border-radius: var(--vx-radius); background: var(--vx-surface); color: var(--vx-text); font: inherit; font-size: 13px; }
+.vx-studio-ask input:focus-visible { outline: 1px solid var(--vx-accent-bright); }
+.vx-studio-ask button { padding: 7px 16px; font-size: 12px; }
+.vx-studio-ask p { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--vx-gold-200); overflow-wrap: anywhere; }
+.vx-studio-ask p[data-outcome="failed"], .vx-studio-ask p[data-outcome="blocked"] { color: var(--vx-danger); }

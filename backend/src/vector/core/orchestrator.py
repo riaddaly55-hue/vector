@@ -19,7 +19,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal, cast
+from typing import Any, Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -119,6 +119,25 @@ def reasoning_refs(reasoning: Any) -> dict[str, str] | None:
     return refs
 
 
+class StudioModel(BaseModel):
+    """The model open in the engineering studio: chat requests about it start from these values.
+    The tool validates them again before anything is built."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    design: str = Field(pattern=r"^[a-z0-9_]{1,24}$")
+    params: dict[str, float] = Field(default_factory=dict, max_length=16)
+    added: list[dict[str, Any]] = Field(default_factory=list, max_length=40)
+
+
+class StudioPort(Protocol):
+    """Reads words about the open model (vector.forge.ask, injected by the API)."""
+
+    def read(self, text: str, studio: dict[str, Any] | None) -> Any: ...
+
+    def context(self, studio: dict[str, Any] | None) -> str | None: ...
+
+
 class ChatCommand(BaseModel):
     """One user request. ``request_id`` is client-generated and makes retries idempotent."""
 
@@ -134,6 +153,7 @@ class ChatCommand(BaseModel):
     output_format: OutputFormat | None = None
     max_output_tokens: int | None = Field(default=None, ge=1, le=200_000)
     mode: Mode = "auto"
+    studio: StudioModel | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +194,10 @@ class _Handle:
         return TaskState(self.record.state)
 
 
+def _open_studio(cmd: ChatCommand) -> dict[str, Any] | None:
+    return cmd.studio.model_dump() if cmd.studio is not None else None
+
+
 class CoreEngine:
     def __init__(
         self,
@@ -200,6 +224,8 @@ class CoreEngine:
         # Model planner for engine missions (Supervisor Directive #1): injected by the API.
         # Used only when no rule recogniser matched and the request looks like an engine task.
         self.toolplanner: Any = None
+        # the engineering studio's words (Directive #5 item A): injected by the API
+        self.studio: StudioPort | None = None
         self.planruns = PlanRuns(store)  # durable plan runs (pause/resume, restart)
         self._resuming: set[str] = set()
         # Camera perception (Day 5, Phase C): injected by the API; observations come from the
@@ -436,6 +462,23 @@ class CoreEngine:
                 intent = MODELING.read(cmd.content, self._pending_model(h, user_msg))
                 if intent is not None:
                     return await self._model(h, u, intent, actor, started)
+            # words about the model open in the studio change that model, not a new one
+            if self.studio is not None and self.engines is not None and cmd.mode == "auto":
+                edit = self.studio.read(cmd.content, _open_studio(cmd))
+                if edit is not None and edit.arguments is None:
+                    text = _msg(u, edit.text["en"], edit.text["ar"])
+                    return await self._notice(
+                        h,
+                        TaskState.WAITING_FOR_CLARIFICATION,
+                        "clarification",
+                        text,
+                        {"code": "studio_question", "message": text},
+                    )
+                if edit is not None and self.engines.available("forge.design"):
+                    intent_ = ENGINES.EngineIntent(
+                        "forge.design", edit.arguments, "CAD (OpenCascade B-rep)", edit.text
+                    )
+                    return await self._engine(h, u, intent_, actor, started)
             # a multi-part engine request ("... then ...") goes to the model planner first: a
             # single-operation rule would run only its own part and drop the rest
             plan_tried = False  # the planner is asked at most once per request
@@ -2273,6 +2316,9 @@ class CoreEngine:
             )
         text = ENGINES.reply(intent, res, lang)
         h.parts.append(text)
+        job = (res.output.get("data") or {}).get("job")
+        if isinstance(job, str):  # the HUD opens the solver job (e.g. in the studio)
+            await self._send(h, {"type": "engine.result", "tool_id": intent.tool_id, "job": job})
         await self._send(h, {"type": "chat.delta", "text": text})
         await self._transition(h, TaskState.VERIFYING)
         message = self._store_message(
@@ -2338,7 +2384,7 @@ class CoreEngine:
             actor=actor,
             conversation_id=h.record.conversation_id,
             privacy=privacy,
-            context=self._plan_context(h, cmd.content, privacy),
+            context=self._studio_context(cmd) + self._plan_context(h, cmd.content, privacy),
         )
         summary = report.to_dict()
         await self._event(
@@ -2525,6 +2571,13 @@ class CoreEngine:
                 },
             )
         return self._outcome(h, text)
+
+    def _studio_context(self, cmd: ChatCommand) -> list[dict[str, Any]]:
+        """What is open in the studio, for the planner."""
+        line = self.studio.context(_open_studio(cmd)) if self.studio is not None else None
+        if line is None:
+            return []
+        return [{"id": "studio", "kind": "open model", "content": line, "epistemic": "fact"}]
 
     def _plan_context(self, h: _Handle, objective: str, privacy: str) -> list[dict[str, Any]]:
         """Project memory relevant to a planned mission, given to the planner as CONTEXT (never

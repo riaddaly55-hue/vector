@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-Arr = NDArray[np.float64]
+type Arr = NDArray[np.float64]
 
 
 def combine(values: list[float], sds: list[float], limit: float = 3.0) -> dict[str, Any]:

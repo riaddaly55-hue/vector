@@ -56,6 +56,8 @@ export interface LiveRequest {
   /** Set by `engine.intent`: the answer is an engine's result selected by rules, not a model's text. */
   engine?: string;
   understanding?: Understanding;
+  /** what was open in the studio when the request was sent (a re-send carries the same) */
+  studio?: StudioModel;
   verification?: VerificationResult;
   error?: TaskError | null;
   notice?: string;
@@ -103,6 +105,8 @@ export interface ChatState {
    * real events only (outcome, verification, plan); `verified` is null when nothing was checked.
    */
   recent?: RecentRequest | null;
+  /** the solver job the last finished engine request left (the studio opens it) */
+  engineResult?: { toolId: string; job: string; requestId: string; asked: string } | null;
 }
 
 export interface RecentRequest {
@@ -143,7 +147,9 @@ export interface ChatOptions {
 
 export type SendResult = { ok: true; requestId: string } | { ok: false; reason: "empty" | "busy" | "unavailable" };
 
-type Outbound = { type: "chat.send"; request_id: string; content: string; conversation_id?: string; project_id?: string; privacy?: "confidential" };
+/** The model open in the engineering studio, sent with a request so that words can change it. */
+export interface StudioModel { design: string; params: Record<string, number>; added: unknown[] }
+type Outbound = { studio?: StudioModel; type: "chat.send"; request_id: string; content: string; conversation_id?: string; project_id?: string; privacy?: "confidential" };
 
 const defaultUrl = () => {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
@@ -374,6 +380,7 @@ export class ChatStore {
     if (l.conversationId) msg.conversation_id = l.conversationId;
     // marked private / local only: the Core never sends it (or its answer) to a hosted model
     if (l.localOnly) msg.privacy = "confidential";
+    if (l.studio) msg.studio = l.studio;
     return msg;
   }
 
@@ -391,6 +398,9 @@ export class ChatStore {
     return this.state.live.some((l) => !l.outcome && l.conversationId === conversationId);
   }
 
+  /** Set by the shell while the engineering studio is open. */
+  studio: (() => StudioModel | null) | null = null;
+
   send(content: string, opts: { localOnly?: boolean } = {}): SendResult {
     const text = content.trim();
     if (!text) return { ok: false, reason: "empty" };
@@ -401,7 +411,8 @@ export class ChatStore {
     // One request at a time per conversation: a second Enter or click cannot submit twice.
     if (this.busy(activeId)) return { ok: false, reason: "busy" };
     const requestId = this.newRequestId();
-    const live: LiveRequest = { requestId, conversationId: activeId, content: text, phase: "waiting", phases: ["waiting"], text: "", ...(opts.localOnly ? { localOnly: true } : {}) };
+    const studio = this.studio?.() ?? undefined;
+    const live: LiveRequest = { ...(studio ? { studio } : {}), requestId, conversationId: activeId, content: text, phase: "waiting", phases: ["waiting"], text: "", ...(opts.localOnly ? { localOnly: true } : {}) };
     this.set({ live: [...this.state.live, live], alert: null });
     const msg = this.outbound(live);
     if (!activeId && this.state.draftProjectId) msg.project_id = this.state.draftProjectId;
@@ -559,6 +570,9 @@ export class ChatStore {
         return;
       case "engine.intent":
         this.patchLive(id, { engine: typeof ev.engine === "string" ? ev.engine : "engine" });
+        return;
+      case "engine.result":
+        if (typeof ev.tool_id === "string" && typeof ev.job === "string") this.set({ engineResult: { toolId: ev.tool_id, job: ev.job, requestId: id, asked: this.liveById(id)?.content ?? "" } });
         return;
       case "task.route":
         this.patchLive(id, {

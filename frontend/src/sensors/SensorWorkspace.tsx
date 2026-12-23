@@ -3,11 +3,12 @@
  * data-sheet library. Every run goes through Guardian (``sensor.*``); no sensor is read. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
-import { LineChart, type Series } from "../flight/LineChart";
+import { LineChart } from "../flight/LineChart";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
 import { SensorPicture } from "./SensorPicture";
-import { createSensorScene, TINTS, type Eye, type SceneInput, type SensorScene } from "./sensorScene";
+import { TrackChart } from "./TrackChart";
+import { createSensorScene, enlarged, TINTS, type Eye, type SceneInput, type SensorScene } from "./sensorScene";
 import type { Block, Mount, V3 } from "./sight";
 import { bodyOf, headsOf, list, MODES, pick, plots, SPEC, visible, type Data, type Field, type Mode } from "./spec";
 import "../missions/missions.css";
@@ -66,7 +67,7 @@ function Stage({ r, chosen, onPick, onMove }: { r: Result; chosen: number; onPic
       <div className="vx-fl-stage">
         <canvas ref={canvas} data-testid="sn-canvas" role="img" aria-label={t(`sn.mode.${r.mode}`)} />
         <div className="vx-sn-views">{(["iso", "top", "front"] as const).map((k) => <button key={k} type="button" className="vx-btn" data-testid={`sn-view-${k}`} onClick={() => scene.current?.view(k)}>{t(`rb.view.${k}`)}</button>)}</div>
-        <p className="vx-fl-legend">{t(note as MessageKey)}</p>
+        <p className="vx-fl-legend">{t(note as MessageKey).replace("{n}", input.kind === "sphere" ? String(enlarged(input)) : "")}</p>
         {!ok && <p role="status">{t("rb.nowebgl")}</p>}
       </div>
       {moving && <div className="vx-fl-transport">
@@ -74,7 +75,7 @@ function Stage({ r, chosen, onPick, onMove }: { r: Result; chosen: number; onPic
         <input type="range" min={0} max={0.999} step={0.001} value={time} aria-label={t("rb.time")} data-testid="sn-time" onChange={(e) => { setPlaying(false); setTime(Number(e.target.value)); }} />
         <output><bdi>{input.kind === "attitude" ? `${(time * span).toFixed(1)} / ${span} s` : `${((time < 0.5 ? time : 1 - time) * 2 * n(r.body.distance_m)).toFixed(2)} m`}</bdi></output>
       </div>}
-      {input.kind === "room" && <p className="vx-sn-key">{([["sn.k.blind", "#3b1506"], ["sn.k.once", "#8f6420"], ["sn.k.more", "#ffc75a"]] as const).map(([k, c]) => <span key={k}><i style={{ background: c }} />{t(k)}</span>)}</p>}
+      {input.kind === "room" && <p className="vx-sn-key">{([["sn.k.blind", "#5a200a"], ["sn.k.once", "#8f6420"], ["sn.k.more", "#ffc75a"]] as const).map(([k, c]) => <span key={k}><i style={{ background: c }} />{t(k)}</span>)}</p>}
       {input.kind === "attitude" && <p className="vx-sn-key">{([["sn.k.real", "#dca43c"], ["sn.k.kalman", "#ffd27a"], ["sn.k.gyro", "#ef792f"]] as const).map(([k, c]) => <span key={k}><i style={{ background: c }} />{t(k)}</span>)}</p>}
       {input.kind === "sphere" && <p className="vx-sn-key">{([["sn.k.raw", "#ef792f"], ["sn.k.fixed", "#ffd27a"]] as const).map(([k, c]) => <span key={k}><i style={{ background: c }} />{t(k)}</span>)}</p>}
     </>
@@ -154,7 +155,7 @@ export default function SensorWorkspace({ onClose }: { onClose: () => void }) {
   const use = (p: Part) => { const m = TARGET[p.kind]!, next = { ...values, [`${m}.part`]: p.key }; setValues(next); setMode(m); void run(m, next); };
   const charts = shown ? plots(mode, shown.first, d, t) : [], tiles = shown ? headsOf(mode, shown.first) : [], flat = shown && !sceneOf(shown, 0);
   const track = mode === "fuse" && shown?.data.kind === "track" ? shown.data : null, rows = track ? (track.sensors as { name: string; readings: [number, number][]; rms_m: number | null; count: number }[]) : [];
-  const fused: Series[] = track ? [{ name: t("sn.c.truth"), x: list(track, "t"), y: list(track, "truth_m"), dashed: true }, { name: t("sn.c.fused"), x: list(track, "t"), y: list(track, "estimate_m") }] : [];
+  const lines = useMemo(() => track && { t: list(track, "t"), truth: list(track, "truth_m"), fused: list(track, "estimate_m"), sd: list(track, "sd_m"), sensors: track.sensors as { name: string; readings: [number, number][] }[] }, [track]);
   const mount = aim?.[chosen];
 
   return (
@@ -186,7 +187,8 @@ export default function SensorWorkspace({ onClose }: { onClose: () => void }) {
       <main className="vx-ms-main vx-fl-main">
         {mode === "library" ? <Library parts={parts} use={use} /> : !shown ? <p className="vx-ms-dim">{t(busy ? "sn.running" : "sn.empty")}</p>
           : flat ? <div className="vx-sn-plots" data-testid="sn-plots">
-            {track && <LineChart title={`${t("sn.c.track")} (m)`} xLabel="s" series={fused} testId="sn-chart-track" />}
+            {lines && <TrackChart {...lines} />}
+            {lines && <LineChart title={`${t("sn.c.off")} (mm)`} xLabel="s" series={[{ name: t("sn.c.off"), x: lines.t, y: lines.fused.map((v, i) => (v - lines.truth[i]!) * 1000) }]} testId="sn-chart-off" />}
             {charts.slice(0, 2).map((c) => <LineChart key={c.id} title={c.unit ? `${t(c.title)} (${c.unit})` : t(c.title)} xLabel={c.x} series={c.series} marks={c.marks} testId={`sn-chart-${c.id}`} />)}
           </div>
             : <Stage key={mode} r={shown} chosen={chosen} onPick={setChosen} onMove={(i, at) => change({ at }, i)} />}

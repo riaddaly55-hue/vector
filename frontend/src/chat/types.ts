@@ -81,6 +81,7 @@ export interface ServerEvent {
   /** `engine.intent`: the Core selected an engine by rules (no model); docs/core.md. */
   engine?: string;
   tool_id?: string;
+  job?: string;
   /** `mission.started`: the Core launched a mission (Mission Engine v0); the workspace opens on it. */
   mission_id?: string;
   max_concurrent?: number;

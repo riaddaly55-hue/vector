@@ -1,4 +1,4 @@
-import { STUDIO_EVENT } from "../chat/View3D";
+import { STUDIO_EVENT, STUDIO_TOOLS } from "../chat/View3D";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
 import type { ApprovalItem, CapabilitiesResponse, SystemStatus } from "../../api/types";
@@ -140,7 +140,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [robotics, setRobotics] = useState(false);
   const [sensors, setSensors] = useState(false);
   // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
-  const [studio, setStudio] = useState<{ job: string | null } | null>(null);
+  const [studio, setStudio] = useState<{ job: string | null; asked?: string } | null>(null);
   useEffect(() => {
     const onStudio = (e: Event) => {
       const job = (e as CustomEvent<{ job?: string }>).detail?.job ?? null;
@@ -149,6 +149,13 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     window.addEventListener(STUDIO_EVENT, onStudio);
     return () => window.removeEventListener(STUDIO_EVENT, onStudio);
   }, []);
+  // an engine request that built a design: show it in the studio (open or not)
+  const engineResult = useSyncExternalStore(chat.subscribe, () => chat.getState().engineResult ?? null);
+  useEffect(() => {
+    if (!engineResult || !STUDIO_TOOLS.has(engineResult.toolId)) return;
+    setDrawer(null); // the conversation would cover the model
+    setStudio({ job: engineResult.job, asked: engineResult.asked });
+  }, [engineResult]);
   const [missions, setMissions] = useState<{ missionId: string | null; planId?: string | null } | null>(null);
   const cameraView = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [accent, setAccentState] = useState(storedAccent);
@@ -390,7 +397,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
       return undefined;
     }
     const sent = command.trim() ? chat.send(command) : null;
-    setDrawer("chat");
+    if (!studio) setDrawer("chat"); // in the studio the answer is the model itself, and its note
     return sent?.ok ? sent.requestId : undefined;
   }
   const screenActions: ScreenActions = {
@@ -657,7 +664,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         )}
         {studio && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("studio.loading")}</p>}>
-            <StudioWorkspace job={studio.job} onClose={() => setStudio(null)} />
+            <StudioWorkspace job={studio.job} asked={studio.asked} chat={chat} onClose={() => setStudio(null)} />
           </Suspense>
         )}
         {feasibility && (

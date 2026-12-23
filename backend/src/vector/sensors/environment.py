@@ -8,7 +8,7 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
-Arr = NDArray[np.float64]
+type Arr = NDArray[np.float64]
 
 # ---- temperature
 

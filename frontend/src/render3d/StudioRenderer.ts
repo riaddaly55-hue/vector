@@ -67,6 +67,28 @@ export const DEFAULT_OPTIONS: RenderOptions = {
 
 const HOLO = new THREE.Color("#ffb347");
 
+/**
+ * Show where a section plane cuts a solid: the inside of its far wall, seen through the cut, is drawn as a
+ * flat hatched face, which is what the cut surface of a closed solid looks like.
+ */
+function cutFace(m: THREE.Material, on: boolean): void {
+  if ((m.userData.cut ?? false) === on) return;
+  if (on) m.userData.side = m.side;
+  m.side = on ? THREE.DoubleSide : ((m.userData.side as THREE.Side | undefined) ?? m.side);
+  m.userData.cut = on;
+  m.onBeforeCompile = on
+    ? (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace("#include <opaque_fragment>", `#include <opaque_fragment>
+          if (!gl_FrontFacing) {
+            float hatch = step(1.6, mod(gl_FragCoord.x + gl_FragCoord.y, 11.0));
+            gl_FragColor = vec4(mix(vec3(0.16, 0.065, 0.012), mix(vec3(0.62, 0.3, 0.06), diffuseColor.rgb, 0.22), hatch), 1.0);
+          }`);
+      }
+    : () => undefined;
+  m.customProgramCacheKey = () => (on ? "cut" : "");
+  m.needsUpdate = true;
+}
+
 export class StudioRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -100,6 +122,7 @@ export class StudioRenderer {
   private fitted = { center: new THREE.Vector3(), radius: 100 };
   private explode = 0;
   private section: THREE.Plane | null = null;
+  private sectionAxis: { axis: string; sign: number } | null = null;
   private selected: string | null = null;
   private radius = 100;
   private center = new THREE.Vector3();
@@ -463,6 +486,8 @@ export class StudioRenderer {
         }
         m = own;
       }
+      cutFace(m, this.section !== null && opacity >= 1 && this.opts.look !== "hologram");
+      m.clippingPlanes = this.section ? [this.section] : null; // the parts only: the floor stays whole
       mesh.material = m;
       mesh.castShadow = opacity > 0.5;
       if (old?.userData?.own) old.dispose();
@@ -554,19 +579,23 @@ export class StudioRenderer {
     this.invalidate();
   }
 
-  /** Section plane along an axis of the model (mm, Z up); null removes it. */
-  setSection(axis: "x" | "y" | "z" | null, offsetMm = 0): void {
+  /** Section plane along an axis of the model (mm, Z up); null removes it. The half on the camera's side is
+   *  taken away when the axis is chosen, so the cut can be seen; ``flip`` keeps that half instead. */
+  setSection(axis: "x" | "y" | "z" | null, offsetMm = 0, flip = false): void {
     if (axis === null) {
       this.section = null;
-      this.renderer.clippingPlanes = [];
+      this.sectionAxis = null;
     } else {
-      const n = { x: new THREE.Vector3(-1, 0, 0), y: new THREE.Vector3(0, 0, 1), z: new THREE.Vector3(0, -1, 0) }[axis];
-      const p = this.center.clone();
-      const along = { x: new THREE.Vector3(offsetMm, 0, 0), y: new THREE.Vector3(0, 0, -offsetMm), z: new THREE.Vector3(0, offsetMm, 0) }[axis];
-      p.add(along);
-      this.section = new THREE.Plane().setFromNormalAndCoplanarPoint(n, p);
-      this.renderer.clippingPlanes = [this.section];
+      const along = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 0, -1), z: new THREE.Vector3(0, 1, 0) }[axis];
+      if (this.sectionAxis?.axis !== axis) {
+        const side = this.camera.position.clone().sub(this.center).dot(along);
+        this.sectionAxis = { axis, sign: side > 0 ? -1 : 1 };
+      }
+      const n = along.clone().multiplyScalar(this.sectionAxis.sign * (flip ? -1 : 1));
+      this.section = new THREE.Plane().setFromNormalAndCoplanarPoint(n, this.center.clone().addScaledVector(along, offsetMm));
     }
+    for (const name of this.nodes.keys()) this.styleNode(name);
+    for (const m of [EDGE_LINE, HOLO_LINE]) m.clippingPlanes = this.section ? [this.section] : null;
     this.invalidate();
   }
 
@@ -816,6 +845,7 @@ export class StudioRenderer {
   }
 
   dispose(): void {
+    this.setSection(null); // the materials are shared: leave them as they were
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.resize?.disconnect();

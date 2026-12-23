@@ -103,6 +103,8 @@ export function TwinPanel({ design, auto = false, onPose }: {
   const bounds = useRef<Box2 | null>(null);
   const geoms = useRef<Loaded["geoms"]>([]);
   const [, force] = useState(0);
+  /** the largest distance of a joint from where the driven study wants it (degrees) */
+  const [lag, setLag] = useState<{ joint: string; deg: number } | null>(null);
   const [peaks, setPeaks] = useState<Record<string, number>>({});
   const joints = useRef<string[]>([]);
   const limitsRef = useRef(limits);
@@ -124,7 +126,7 @@ export function TwinPanel({ design, auto = false, onPose }: {
       setHistory([]);
       bounds.current = null;
       geoms.current = e.geoms;
-      setPeaks({});
+      setPeaks({}); setLag(null);
       joints.current = e.joints.map((j) => j.name);
       if (autoRef.current && own.current) client.current?.send({ cmd: "run", rate_hz: 50 });
       setTargets(Object.fromEntries(e.joints.map((j) => [j.name, j.initial])));
@@ -146,6 +148,10 @@ export function TwinPanel({ design, auto = false, onPose }: {
       if (at !== null && studyRef.current) {
         const now = studyRef.current.at(at);
         setTargets((s) => ({ ...s, ...now }));
+        joints.current.forEach((j, i) => {
+          const deg = now[j] === undefined ? 0 : Math.abs((e.q[i] ?? 0) - now[j]) * (180 / Math.PI);
+          setLag((l) => (!l || deg > l.deg ? { joint: j, deg } : l));
+        });
       }
       if (own.current) {
         setPeaks((p) => trackPeaks(p, joints.current, e.tau_max ?? e.tau, limitsRef.current));
@@ -223,7 +229,7 @@ export function TwinPanel({ design, auto = false, onPose }: {
     if (!st || !model) return;
     const known = new Set(model.joints.map((j) => j.name));
     send({ cmd: "run", rate_hz: 50 });
-    setPeaks({});
+    setPeaks({}); setLag(null);
     send({ cmd: "follow", keys: st.keys.map((k) => ({ t: k.t, targets: Object.fromEntries(Object.entries(k.angles).filter(([j]) => known.has(j))) })) });
   };
 
@@ -260,7 +266,7 @@ export function TwinPanel({ design, auto = false, onPose }: {
             <button type="button" className="vx-btn" disabled={!open} onClick={() => send({ cmd: "step", n: Math.max(1, Math.round(0.02 / model.timestep)) })} data-testid="twin-step">
               {t("twin.step")}
             </button>
-            <button type="button" className="vx-btn" disabled={!open} onClick={() => { setPeaks({}); send({ cmd: "reset" }); }} data-testid="twin-reset">
+            <button type="button" className="vx-btn" disabled={!open} onClick={() => { setPeaks({}); setLag(null); send({ cmd: "reset" }); }} data-testid="twin-reset">
               {t("twin.reset")}
             </button>
             {design?.study && preset === DESIGN && (
@@ -278,6 +284,7 @@ export function TwinPanel({ design, auto = false, onPose }: {
                 const [j, v] = Object.entries(peaks).sort((a, b) => b[1] - a[1])[0]!;
                 return `${t("twin.peak")}: ${j} ${Math.round(100 * v)} % ${t("twin.of_limit")} · ${v >= 0.97 ? t("twin.cannot_hold") : t("twin.holds")}`;
               })()}
+              {lag && <span data-testid="twin-lag"> · {t("twin.farthest")}: {lag.joint} {lag.deg.toFixed(1)}°</span>}
             </p>
           )}
           <div className="vx-twin-scroll">

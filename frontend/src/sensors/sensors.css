@@ -27,3 +27,13 @@
 .vx-sn-lib td:last-child span { display: inline-block; margin-inline-end: 12px; white-space: nowrap; }
 .vx-sn-lib td small { color: var(--vx-text-dim); }
 @media (max-width: 1100px) { .vx-ms.vx-fl.vx-sn[data-sim] { grid-template-columns: 1fr; } }
+.vx-sn-plots .vx-fl-chart { margin: 0; }
+.vx-sn-plots .vx-fl-chart svg text { font-size: 5px; }
+.vx-sn-plots .vx-fl-chart polyline { stroke-width: 0.8; }
+.vx-sn-plots .vx-sn-track svg text { font-size: 12px; }
+.vx-sn-plots .vx-sn-track polyline { stroke-width: 2; }
+.vx-sn-track .dot { width: 8px; height: 8px; border: 0; border-radius: 50%; }
+.vx-sn .vx-fl-form label { grid-template-columns: minmax(80px, 1fr) minmax(110px, 0.95fr); }
+.vx-sn .vx-fl-form label.wide { grid-template-columns: 1fr; }
+.vx-sn .vx-fl-form label.check { grid-template-columns: 16px 1fr; }
+.vx-sn-lib input[type="search"] { padding: 5px 8px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius); background: var(--vx-surface-raised); color: var(--vx-text); }

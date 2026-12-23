@@ -240,6 +240,103 @@ def _holes(c: Component) -> list[tuple[float, float]]:
     return out
 
 
+# What stands on each board: name, material, then x, y, length, width and height (mm) from the
+# board's corner. Main connectors and chips only, with approximate sizes and places typed from
+# the boards' usual drawings; the outline and the mounting holes come from the catalogue.
+_GPIO = 2.54
+_ON_BOARD: dict[str, list[tuple[str, str, float, float, float, float, float]]] = {
+    "arduino_uno": [
+        ("usb_b", "steel_polished", -6.2, 32.0, 16.2, 12.0, 10.9),
+        ("power_jack", "plastic_black", -1.8, 3.3, 14.2, 9.0, 11.0),
+        ("mcu_dip28", "plastic_black", 29.5, 13.0, 35.6, 7.5, 4.6),
+        ("usb_chip", "plastic_black", 17.5, 34.5, 5.0, 5.0, 0.9),
+        ("crystal", "steel_polished", 13.0, 27.0, 11.0, 4.5, 3.5),
+        ("header_digital_1", "plastic_black", 18.8, 49.4, 25.4, _GPIO, 8.5),
+        ("header_digital_2", "plastic_black", 44.7, 49.4, 20.3, _GPIO, 8.5),
+        ("header_power", "plastic_black", 27.9, 1.3, 20.3, _GPIO, 8.5),
+        ("header_analog", "plastic_black", 50.8, 1.3, 15.2, _GPIO, 8.5),
+        ("reset", "gold", 5.0, 46.5, 6.0, 6.0, 3.5),
+    ],
+    "arduino_nano": [
+        ("usb_mini", "steel_polished", -1.5, 5.2, 9.2, 7.6, 3.9),
+        ("mcu", "plastic_black", 19.0, 5.5, 7.0, 7.0, 1.0),
+        ("reset", "gold", 28.5, 7.2, 3.6, 3.6, 2.0),
+        ("header_1", "plastic_black", 3.5, 0.2, 38.1, 2.4, 2.5),
+        ("header_2", "plastic_black", 3.5, 15.4, 38.1, 2.4, 2.5),
+    ],
+    "esp32_devkitc": [
+        ("usb_micro", "steel_polished", -0.8, 10.2, 5.8, 7.5, 2.7),
+        ("module", "pcb_black", 28.9, 4.95, 25.5, 18.0, 0.8),
+        ("module_can", "steel_polished", 29.9, 6.05, 17.6, 15.8, 3.1),
+        ("usb_chip", "plastic_black", 12.0, 11.5, 5.0, 5.0, 0.9),
+        ("button_en", "gold", 3.0, 4.2, 4.0, 3.0, 2.0),
+        ("button_boot", "gold", 3.0, 20.7, 4.0, 3.0, 2.0),
+        ("header_1", "plastic_black", 3.0, 0.1, 48.3, _GPIO, 2.5),
+        ("header_2", "plastic_black", 3.0, 25.26, 48.3, _GPIO, 2.5),
+    ],
+    "rpi4": [
+        ("ethernet", "steel_polished", 66.0, 37.7, 21.3, 16.0, 13.5),
+        ("usb_3", "steel_polished", 70.0, 20.4, 17.5, 13.2, 16.0),
+        ("usb_2", "steel_polished", 70.0, 2.4, 17.5, 13.2, 16.0),
+        ("soc", "steel_polished", 21.8, 25.0, 15.0, 15.0, 2.4),
+        ("memory", "plastic_black", 40.5, 25.5, 10.0, 14.0, 1.0),
+        ("usb_c", "steel_polished", 6.7, -1.3, 9.0, 7.4, 3.2),
+        ("hdmi_0", "steel_polished", 22.8, -1.4, 6.5, 7.5, 3.0),
+        ("hdmi_1", "steel_polished", 36.3, -1.4, 6.5, 7.5, 3.0),
+        ("audio", "plastic_black", 50.3, -2.0, 7.0, 14.5, 6.0),
+        ("gpio", "plastic_black", 7.1, 50.0, 50.8, 5.08, 2.5),
+    ],
+    "rpi_zero2w": [
+        ("sip", "plastic_black", 20.0, 8.0, 15.0, 15.0, 1.2),
+        ("radio_can", "steel_polished", 45.0, 11.5, 9.0, 9.0, 1.6),
+        ("sd_slot", "steel_polished", 1.0, 9.0, 12.0, 13.0, 1.4),
+        ("hdmi_mini", "steel_polished", 6.8, -0.7, 11.2, 7.5, 3.3),
+        ("usb_micro", "steel_polished", 37.6, -1.0, 7.6, 5.6, 2.6),
+        ("usb_power", "steel_polished", 50.2, -1.0, 7.6, 5.6, 2.6),
+        ("gpio_pads", "gold", 7.1, 24.0, 50.8, 5.08, 0.05),
+    ],
+    "rpi_pico": [
+        ("usb_micro", "steel_polished", -1.3, 6.7, 5.8, 7.6, 2.6),
+        ("mcu", "plastic_black", 22.5, 7.0, 7.0, 7.0, 0.9),
+        ("flash", "plastic_black", 33.0, 6.0, 5.0, 4.0, 0.8),
+        ("button", "gold", 11.0, 12.5, 4.6, 3.6, 1.8),
+        ("pads_1", "gold", 1.4, 0.0, 48.3, 1.6, 0.05),
+        ("pads_2", "gold", 1.4, 19.4, 48.3, 1.6, 0.05),
+    ],
+}
+
+
+def _populated(c: Component, pcb: Any) -> list[Piece]:
+    cq = _cq()
+    t = c.dims["pcb_t"]
+    out: list[Piece] = [("pcb", pcb.val(), "pcb_black")]
+    for name, look, x, y, dx, dy, dz in _ON_BOARD[c.id]:
+        body = cq.Workplane("XY", origin=(x, y, t)).box(dx, dy, dz, centered=False)
+        if dz > 0.6 and not name.startswith(("header", "gpio")):
+            body = _fillet(body, "|Z", min(0.5, dy * 0.1))
+        out.append((name, body.val(), look))
+        rows = 2 if name == "gpio" else 1
+        if (name.startswith("gpio") and dz > 0.6) or (
+            name.startswith("header") and c.id != "arduino_uno"
+        ):
+            pins = (
+                cq.Workplane("XY", origin=(x + 1.27, y + dy / rows / 2, t + dz))
+                .rarray(_GPIO, _GPIO, int(dx / _GPIO + 0.01), rows, center=False)
+                .rect(0.64, 0.64)
+                .extrude(6.0)
+            )
+            out.append((name + "_pins", pins.val(), "gold"))
+        elif name.startswith("header"):  # a socket strip: one hole per pin
+            holes = (
+                cq.Workplane("XY", origin=(x + 1.27, y + dy / 2, t + dz))
+                .rarray(_GPIO, 1, int(dx / _GPIO + 0.01), 1, center=False)
+                .rect(0.9, 0.9)
+                .extrude(-6.0)
+            )
+            out[-1] = (name, body.cut(holes).val(), look)
+    return out
+
+
 def board(c: Component) -> list[Piece]:
     cq = _cq()
     L, W, t = c.dims["length"], c.dims["width"], c.dims["pcb_t"]
@@ -248,6 +345,8 @@ def board(c: Component) -> list[Piece]:
     holes = _holes(c)
     if holes:
         pcb = pcb.faces(">Z").workplane(origin=(0, 0, t)).pushPoints(holes).hole(c.dims["hole_d"])
+    if c.id in _ON_BOARD:
+        return _populated(c, pcb)
     chip_s = min(W, L) * 0.28
     chip = cq.Workplane("XY", origin=(L * 0.45, W * 0.5, t)).box(
         chip_s, chip_s, 1.2, centered=(True, True, False)

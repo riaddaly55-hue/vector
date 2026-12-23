@@ -1,0 +1,197 @@
+"""Chat requests that change the model open in the engineering studio (Directive #5 item A)."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from vector.api.app import AppContext
+from vector.core.engines import EngineResult
+from vector.core.lifecycle import TaskState
+from vector.core.orchestrator import ChatCommand
+from vector.forge import ask
+from vector.forge.designs.arm6 import PARAMS
+from vector.tools.forge import DesignArgs
+
+OPEN: dict[str, Any] = {
+    "design": "arm6",
+    "params": {"upper_arm_length": 240.0, "forearm_length": 200.0},
+    "added": [{"key": "nema17_1", "component": "nema17_40", "length": None, "mate": None}],
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Change the upper arm length to 260 mm", {"upper_arm_length": 260}),
+        ("set the forearm to 25 cm", {"forearm_length": 250}),
+        ("make the upper arm 20 mm longer", {"upper_arm_length": 260}),
+        ("Shorten the forearm by 15 mm.", {"forearm_length": 185}),
+        ("increase the upper arm length by 10%", {"upper_arm_length": 264}),
+        ("upper arm to 300 mm and forearm to 280 mm",
+         {"upper_arm_length": 300, "forearm_length": 280}),
+        ("make the base plate 220 mm", {"plate_size": 220}),
+        ("set base diameter = 140", {"base_diameter": 140}),
+        ("change the upper arm thickness to 45 mm", {"arm_width": 45}),
+        ("set the housing fillet to 5 mm", {"housing_fillet": 5}),
+        ("make it white", {"finish": 1}),
+        ("غيّر طول العضد إلى 260 مم", {"upper_arm_length": 260}),
+        ("اجعل الساعد أطول بمقدار 20 مم", {"forearm_length": 220}),
+        ("اجعل الساعد 20 مم أقصر", {"forearm_length": 180}),
+    ],
+)  # fmt: skip
+def test_change_starts_from_the_open_model(text: str, want: dict[str, float]) -> None:
+    got = ask.read(text, OPEN)
+    assert got is not None and got.arguments is not None, got
+    DesignArgs(**got.arguments)
+    base = {k: v[0] for k, v in PARAMS.items()} | OPEN["params"]
+    assert got.arguments["params"] == pytest.approx(base | want)
+    assert got.arguments["added"] == OPEN["added"]  # the user's parts stay
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Open the detailed 6-axis arm in the engineering studio with an upper arm length of 260 mm",
+        "Change the upper arm length of the 6-axis robot arm design to 260 mm",
+        "Build the detailed arm with a 260 mm upper arm",
+    ],
+)
+def test_the_named_design_needs_no_open_studio(text: str) -> None:
+    got = ask.read(text)
+    assert got is not None and got.arguments is not None
+    assert got.arguments["params"]["upper_arm_length"] == 260
+    assert got.arguments["added"] == []
+
+
+def test_open_by_name() -> None:
+    got = ask.read("open the detailed 6-axis arm in the studio")
+    assert got is not None and got.arguments is not None
+    assert got.arguments["params"] == {k: v[0] for k, v in PARAMS.items()}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Set the upper arm to 260 mm and run a stress analysis",
+        "what is the capital of France?",
+        "turn on the kitchen light",
+        "plan a path for the arm",
+        "the upper arm of a person 1.75 m tall",
+        "add 5 to the result",
+        "summarise the base of the argument",
+        "remove duplicates from my list",
+    ],
+)
+def test_other_requests_go_on(text: str) -> None:
+    assert ask.read(text, OPEN) is None
+
+
+@pytest.mark.parametrize(
+    "text", ["change the upper arm length to 260 mm", "make it white", "add a nema17"]
+)
+def test_nothing_open_and_nothing_named(text: str) -> None:
+    assert ask.read(text) is None
+
+
+def test_outside_the_range_is_refused_with_the_range() -> None:
+    got = ask.read("set the upper arm to 500 mm", OPEN)
+    assert got is not None and got.arguments is None
+    assert "160" in got.text["en"] and "320" in got.text["en"] and "240 mm" in got.text["en"]
+
+
+def test_a_change_without_a_value_asks_for_it() -> None:
+    got = ask.read("make the forearm longer", OPEN)
+    assert got is not None and got.arguments is None and "Which value" in got.text["en"]
+    q = ask.read("how long is the forearm?", OPEN)
+    assert q is not None and q.arguments is None and "200 mm" in q.text["en"]
+    half = ask.read("set the upper arm to 250 mm and the forearm", OPEN)
+    assert half is not None and half.arguments is None and "both" in half.text["en"]
+
+
+def test_parts_are_added_and_removed() -> None:
+    got = ask.read("add a NEMA 23 motor", OPEN)
+    assert got is not None and got.arguments is not None
+    DesignArgs(**got.arguments)
+    assert [a["component"] for a in got.arguments["added"]] == ["nema17_40", "nema23_56"]
+    assert "76 mm" in got.text["en"]  # the other length is named
+    more = ask.read("add two nema17_40 motors to the model", OPEN)
+    assert more is not None and more.arguments is not None
+    assert [a["key"] for a in more.arguments["added"]] == ["nema17_1", "nema17_40_1", "nema17_40_2"]
+    gone = ask.read("remove the motor", OPEN)
+    assert gone is not None and gone.arguments is not None and gone.arguments["added"] == []
+    several = ask.read("add a bearing", OPEN)
+    assert several is not None and several.arguments is None and "Which one" in several.text["en"]
+    none = ask.read("remove the bearing", OPEN)
+    assert none is not None and none.arguments is None and "nema17_1" in none.text["en"]
+
+
+def test_the_planner_is_told_what_is_open() -> None:
+    line = ask.context(OPEN)
+    assert line and "upper_arm_length=240" in line and "nema17_1" in line
+    assert ask.context(None) is None
+
+
+# ---- through the Core -----------------------------------------------------------------------
+
+
+class _Engines:
+    """Stands in for the tool service: records the call, answers with a job."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def available(self, _tool: str) -> bool:
+        return True
+
+    async def run(self, tool_id: str, arguments: dict[str, Any], **_: Any) -> EngineResult:
+        self.calls.append((tool_id, arguments))
+        out = {"verdict": "valid", "text": "124 parts", "data": {"job": "fj_0123456789abcdef"}}
+        return EngineResult("completed", out, "ex_1")
+
+
+def _say(ctx: AppContext, rid: str, text: str, studio: dict[str, Any] | None) -> Any:
+    events: list[dict[str, Any]] = []
+
+    async def sink(e: dict[str, Any]) -> None:
+        events.append(e)
+
+    cmd = ChatCommand(request_id=rid, content=text, studio=studio)
+    return asyncio.run(ctx.core.handle(cmd, sink)), events
+
+
+def test_a_chat_request_changes_the_open_model(ctx: AppContext) -> None:
+    fake = _Engines()
+    ctx.core.engines = fake  # type: ignore[assignment]
+    out, events = _say(ctx, "req-studio-01", "make the upper arm 20 mm longer", OPEN)
+    assert out.state is TaskState.COMPLETED, out.error
+    tool, args = fake.calls[0]
+    assert tool == "forge.design" and args["params"]["upper_arm_length"] == 260
+    assert args["params"]["forearm_length"] == 200 and args["added"] == OPEN["added"]
+    assert "240 mm → 260 mm" in out.text
+    built = [e for e in events if e["type"] == "engine.result"]
+    assert built and built[0]["job"] == "fj_0123456789abcdef"
+
+
+def test_a_question_from_the_studio_runs_nothing(ctx: AppContext) -> None:
+    fake = _Engines()
+    ctx.core.engines = fake  # type: ignore[assignment]
+    out, _ = _say(ctx, "req-studio-02", "اجعل الساعد أطول", OPEN)
+    assert not fake.calls and "ما القيمة" in out.text
+
+
+def test_the_safety_boundary_comes_first(ctx: AppContext) -> None:
+    fake = _Engines()
+    ctx.core.engines = fake  # type: ignore[assignment]
+    out, _ = _say(ctx, "req-studio-03", "make a gun and set the upper arm to 260 mm", OPEN)
+    assert not fake.calls and out.state is TaskState.FAILED
+
+
+def test_the_studio_field_is_bounded() -> None:
+    with pytest.raises(ValidationError):
+        ChatCommand(request_id="req-studio-04", content="x", studio=OPEN | {"added": [{}] * 41})
+    with pytest.raises(ValidationError):
+        ChatCommand(request_id="req-studio-05", content="x", studio=OPEN | {"design": "../x"})

@@ -22,6 +22,8 @@ Num = Annotated[float, Field(allow_inf_nan=False)]
 Name = Annotated[str, StringConstraints(min_length=1, max_length=40, strip_whitespace=True)]
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{2,24}$")]
 NOTE = "Model, not a measurement: no sensor is connected."
+# two at a time; the largest input every tool accepts ends in about 10 s (docs/sensors.md), well
+# inside its time limit, so a slot is never held by a calculation nobody waits for
 _BUSY = threading.BoundedSemaphore(2)
 
 
@@ -40,6 +42,11 @@ Xyz = tuple[Coord, Coord, Coord]
 Size = Annotated[float, Field(gt=0, le=1000, allow_inf_nan=False)]
 Reading = Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]
 Vec = tuple[Reading, Reading, Reading]
+
+
+def _whole(x: float) -> str:
+    """Three figures, written out with separators: 4,450,000."""
+    return f"{float(f'{x:.3g}'):,.0f}" if x >= 1000 else f"{x:.3g}"
 
 
 def _part(key: str | None, kind: str) -> dict[str, float]:
@@ -457,8 +464,8 @@ def _range(a: RangeArgs) -> tuple[dict[str, Any], str]:
             },
         }
         text = (
-            f"{out['photoelectrons']:.3g} photoelectrons from {a.distance_m:g} m, signal to noise "
-            f"{out['snr']:.3g}, error {_si(out['sd_m'], 'm')} (1σ, noise only). A single pulse "
+            f"{_whole(out['photoelectrons'])} photoelectrons from {a.distance_m:g} m, signal "
+            f"to noise {_whole(out['snr'])}, error {_si(out['sd_m'], 'm')} (1σ, noise only). A single pulse "
             f"reaches {far:.3g} m on a {a.reflectance:.0%} target; two surfaces closer than "
             f"{_si(out['resolution_m'], 'm')} merge. Points at {a.distance_m:g} m lie "
             f"{_si(gap['across_m'], 'm')} × {_si(gap['down_m'], 'm')} apart. Eye safety "
@@ -1541,7 +1548,7 @@ Model = Callable[[Any], tuple[dict[str, Any], str]]
 
 def _handler(tid: str, fn: Model) -> Callable[[Any, ToolContext], Awaitable[Any]]:
     def work(a: Any) -> tuple[dict[str, Any], str]:
-        if not _BUSY.acquire(timeout=20):
+        if not _BUSY.acquire(timeout=5):
             raise ToolError("busy", "two sensor calculations are already running; try again")
         try:
             data, text = fn(a)
@@ -1554,6 +1561,8 @@ def _handler(tid: str, fn: Model) -> Callable[[Any, ToolContext], Awaitable[Any]
             data, text = await asyncio.to_thread(work, a)
         except ImportError as exc:
             raise ToolError("unavailable", "sensor models need the scientific packages") from exc
+        except MemoryError as exc:
+            raise ToolError("invalid_params", "this needs too much memory") from exc
         except (ValueError, OverflowError, ZeroDivisionError, ArithmeticError) as exc:
             raise ToolError("invalid_params", str(exc) or "outside the model") from exc
         return SensorOut(tool=tid, data=data, text=f"{text} {NOTE}")

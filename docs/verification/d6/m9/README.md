@@ -2,7 +2,7 @@
 
 These captures were made on 2026-12-23, at the commit that adds this line, on branch `claude/clever-fermi-cvtjzg`:
 - the HUD in try mode, driven by Playwright with headless Chromium at 1600×900 and software WebGL;
-- the run log is in `hud_run.log`.
+- the run log is in `hud_run.txt`.
 
 The benchmarks are typed into the workspace; they are not product presets.
 
@@ -27,7 +27,7 @@ The benchmarks are typed into the workspace; they are not product presets.
 
 ## Benchmarks (HUD round trip through Guardian)
 
-Times are from `hud_run.log`. They include the 2.5 s the scene is given to settle before the capture, and the
+Times are from `hud_run.txt`. They include the 2.5 s the scene is given to settle before the capture, and the
 scene is drawn by a software renderer without a GPU, which takes most of the rest.
 
 | Concept | Model used | As described | Best known path | Requirements / refs | Time |

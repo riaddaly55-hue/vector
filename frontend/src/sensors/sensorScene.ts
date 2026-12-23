@@ -16,6 +16,11 @@ export type SceneInput =
   | { kind: "boards"; poses: number[][]; target: V2[]; hfov: number; vfov: number }
   | { kind: "sphere"; raw: V3[]; fixed: V3[]; length: number };
 type V2 = [number, number];
+/** How many times larger the errors of a calibration are drawn, so that they can be seen. */
+export function enlarged(d: { raw: V3[]; length: number }): number {
+  const most = d.raw.reduce((m, v) => Math.max(m, Math.abs(Math.hypot(...v) / d.length - 1)), 1e-9);
+  return Math.max(1, Math.min(50, Math.round(0.4 / most)));
+}
 export interface Eye { from: V3; to: V3 }
 export interface SensorScene { seek: (share: number) => void; resize: () => void; dispose: () => void; view: (k: "iso" | "top" | "front") => void; eye: () => Eye }
 const metal = (color: number, roughness = 0.36, metalness = 0.82) => new THREE.MeshStandardMaterial({ color, metalness, roughness });
@@ -82,12 +87,12 @@ export function createSensorScene(canvas: HTMLCanvasElement, d: SceneInput, touc
     const [lx, ly] = d.area, room: V3 = [lx, ly, d.top];
     see([0, 0, 0], [lx, ly, d.top]);
     plain = false;
-    const [ny, nx] = d.grid, px = new Uint8Array(nx * ny * 4), dark = new THREE.Color(0x3b1506), ok = [new THREE.Color(0x8f6420), new THREE.Color(0xc48a2c), new THREE.Color(0xffc75a)];
-    d.seen.forEach((n, i) => { const c = n < 0 ? new THREE.Color(0x100c08) : n < d.need ? (n === 0 ? dark : new THREE.Color(0x5c2d0c)) : ok[Math.min(2, n - d.need)]!; const s = c.clone().convertLinearToSRGB(); px.set([s.r * 255, s.g * 255, s.b * 255, 255], i * 4); });
+    const [ny, nx] = d.grid, px = new Uint8Array(nx * ny * 4), dark = new THREE.Color(0x5a200a), ok = [new THREE.Color(0x8f6420), new THREE.Color(0xc48a2c), new THREE.Color(0xffc75a)];
+    d.seen.forEach((n, i) => { const c = n < 0 ? new THREE.Color(0x181210) : n < d.need ? (n === 0 ? dark : new THREE.Color(0x74380f)) : ok[Math.min(2, n - d.need)]!; const s = c.clone().convertLinearToSRGB(); px.set([s.r * 255, s.g * 255, s.b * 255, 255], i * 4); });
     const tex = new THREE.DataTexture(px, nx, ny);
     tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true; tex.magFilter = THREE.NearestFilter;
-    const sheet = add(scene, new THREE.PlaneGeometry(lx, ly), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8, metalness: 0.05, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.55 }));
-    sheet.position.set(lx / 2, ly / 2, d.height + 0.002); sheet.castShadow = false;
+    const sheet = add(scene, new THREE.PlaneGeometry(lx, ly), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    sheet.position.set(lx / 2, ly / 2, d.height + 0.002); sheet.castShadow = sheet.receiveShadow = false;
     // the room: a frame and two low see-through walls
     const c = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z), k: V2[] = [[0, 0], [lx, 0], [lx, ly], [0, ly]];
     for (const z of [0, d.top]) line(scene, [...k, k[0]!].map(([x, y]) => c(x, y, z)), z ? 0x6b5227 : GOLD, z ? 0.5 : 0.9);
@@ -181,11 +186,14 @@ export function createSensorScene(canvas: HTMLCanvasElement, d: SceneInput, touc
     floor = -th - far * 0.03;
     see([0, -tw, -th], [far, tw, th]);
   } else {
-    const k = 1 / d.length, dots = (p: V3[], color: number) => scene.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(p.map((v) => new THREE.Vector3(...v).multiplyScalar(k))), new THREE.PointsMaterial({ color, size: 0.045 })));
-    dots(d.raw, ORANGE); dots(d.fixed, LIGHT);
+    const k = 1 / d.length;
+    const n = enlarged(d), off = (v: V3): V3 => { const r = Math.hypot(...v) || 1, s = Math.max(0.1, 1 + n * (r * k - 1)) / (r * k); return [v[0] * s, v[1] * s, v[2] * s]; };
+    const raw = d.raw.map(off), fixed = d.fixed.map(off);
+    raw.forEach((v, i) => { const w = fixed[i]; if (w) line(scene, [new THREE.Vector3(...v).multiplyScalar(k), new THREE.Vector3(...w).multiplyScalar(k)], ORANGE, 0.5); });
+    for (const [set, color, size] of [[raw, ORANGE, 0.032], [fixed, LIGHT, 0.024]] as const) for (const v of set) add(scene, new THREE.SphereGeometry(size, 16, 12), new THREE.MeshBasicMaterial({ color })).position.set(v[0] * k, v[1] * k, v[2] * k);
     scene.add(new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.SphereGeometry(1, 24, 16)), new THREE.LineBasicMaterial({ color: GOLD, transparent: true, opacity: 0.2 })));
     [[1.35, 0, 0], [0, 1.35, 0], [0, 0, 1.35]].forEach((v) => line(scene, [new THREE.Vector3(), new THREE.Vector3(...v)], STEEL, 0.9));
-    for (const v of d.raw) see([v[0] * k, v[1] * k, v[2] * k]);
+    for (const v of raw) see([v[0] * k, v[1] * k, v[2] * k]);
     see([-1, -1, -1], [1, 1, 1]);
     floor = Math.min(-1.15, box.min.z - 0.1);
   }
