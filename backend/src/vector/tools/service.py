@@ -108,6 +108,7 @@ class ToolService:
         # running executions: (nesting depth, tool ids of the chain from the top-level call)
         self._lineage: dict[str, tuple[int, tuple[str, ...]]] = {}
         self._children: dict[str, int] = {}
+        self._inside: dict[str, set[str]] = {}  # running calls made by a running call
         self._cancels: dict[str, asyncio.Event] = {}
         self.max_concurrent = max(1, min(max_concurrent, 4))
 
@@ -259,6 +260,8 @@ class ToolService:
             self._children[within] = self._children.get(within, 0) + 1
             lineage = (depth + 1, (*chain, tool_id))
             origin = {**(origin or {}), "parent_execution": within}
+            if self.get_record(within).tainted:  # what a tainted call starts is tainted as well
+                derived_from = [*(derived_from or []), within]
         rec = self.propose(
             tool_id,
             arguments,
@@ -268,11 +271,14 @@ class ToolService:
             idempotency_key=idempotency_key,
         )
         if rec.status == "proposed":
-            if lineage is not None:
+            if lineage is not None and within is not None:
                 self._lineage[rec.id] = lineage
+                self._inside.setdefault(within, set()).add(rec.id)
             try:
                 return await self._run(rec, nested=within is not None)
             finally:
+                if within is not None:
+                    self._inside.get(within, set()).discard(rec.id)
                 self._lineage.pop(rec.id, None)
         return rec
 
@@ -515,6 +521,7 @@ class ToolService:
             self._tasks.pop(rec.id, None)
             self._lineage.pop(rec.id, None)
             self._children.pop(rec.id, None)
+            self._inside.pop(rec.id, None)
 
     async def _execute(
         self,
@@ -557,12 +564,14 @@ class ToolService:
                     out = runner.result()
                 else:
                     runner.cancel()
+                    self._stop_inside(rec.id)
                     status, error = (
                         "cancelled",
                         {"code": "cancelled", "message": "cancelled by the user"},
                     )
             except TimeoutError:
                 runner.cancel()
+                self._stop_inside(rec.id)
                 status, error = (
                     "timed_out",
                     {"code": "timeout", "message": f"no result within {d.timeout_s:g}s"},
@@ -573,6 +582,11 @@ class ToolService:
                 status, error = "failed", {"code": "internal_error", "message": type(exc).__name__}
             finally:
                 waiter.cancel()
+            if status == "failed" and cancel.is_set():  # it stopped itself because it was told to
+                status, error = (
+                    "cancelled",
+                    {"code": "cancelled", "message": "cancelled by the user"},
+                )
             metrics = {
                 "duration_ms": int((time.monotonic() - t0) * 1000),
                 "max_rss_kb_before": rss0,
@@ -650,6 +664,12 @@ class ToolService:
             self._cancels.pop(rec.id, None)
             return rec
 
+    def _stop_inside(self, execution_id: str) -> None:
+        """A call that ends early takes the calls it made with it."""
+        for child in list(self._inside.get(execution_id, ())):
+            if child in self._tasks:
+                self._cancels.setdefault(child, asyncio.Event()).set()
+
     # ---- control -------------------------------------------------------------------------
 
     def cancel(self, execution_id: str, *, by: str) -> ToolExecutionRecord:
@@ -673,6 +693,25 @@ class ToolService:
                 }
             ),
             ("cancelled", {"by": by}),
+        )
+
+    def withdraw(self, execution_id: str, why: str) -> None:
+        """A nested call that waits for an approval nobody will use any more. This only takes a
+        question away from the user; it never grants anything."""
+        rec = self.get_record(execution_id)
+        if rec.status != "awaiting_approval" or not rec.origin.get("parent_execution"):
+            return
+        if rec.approval_id:
+            self.guardian.withdraw(rec.approval_id, why)
+        self._save(
+            rec.model_copy(
+                update={
+                    "status": "expired",
+                    "finished_at": self._clock(),
+                    "error": {"code": "withdrawn", "message": why},
+                }
+            ),
+            ("expired", {"reason": why}),
         )
 
     def mark_untrusted(self, scope: str, ref: str, kind: str) -> None:

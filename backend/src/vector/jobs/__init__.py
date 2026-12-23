@@ -265,16 +265,29 @@ class Worker:
     poll_s: float = 1.0
     handlers: dict[str, Handler] = field(default_factory=dict)
     running: dict[str, asyncio.Task[Any]] = field(default_factory=dict)
+    alone: dict[str, str] = field(default_factory=dict)  # kind that runs one at a time: job
     _stop: bool = False
 
-    def register(self, kind: str, handler: Handler) -> None:
+    def register(self, kind: str, handler: Handler, *, alone: bool = False) -> None:
+        """``alone``: never two of this kind at once, so other kinds keep a free place."""
         self.handlers[kind] = handler
+        if alone:
+            self.alone[kind] = ""
 
     def start_now(self, job: JobRow) -> asyncio.Task[Any]:
         """Run a job this process has just claimed (see ``JobQueue.claim_id``)."""
         task = asyncio.get_running_loop().create_task(self._execute(job))
         self.running[job.id] = task
-        task.add_done_callback(lambda _t: self.running.pop(job.id, None))
+        if job.kind in self.alone:
+            self.alone[job.kind] = job.id
+
+        def done(_t: Any) -> None:
+            self.running.pop(job.id, None)
+            if self.alone.get(job.kind) == job.id:
+                self.alone[job.kind] = ""
+                self.queue.wakeup.set()
+
+        task.add_done_callback(done)
         return task
 
     async def _execute(self, job: JobRow) -> None:
@@ -291,7 +304,7 @@ class Worker:
         """Poll for queued jobs of the registered kinds until ``stop``."""
         while not self._stop:
             if len(self.running) < self.concurrency:
-                job = self.queue.claim(sorted(self.handlers))
+                job = self.queue.claim(sorted(k for k in self.handlers if not self.alone.get(k)))
                 if job is not None:
                     self.start_now(job)
                     continue

@@ -31,16 +31,31 @@ LABELS = {
         Label("invention", "candidate invention", "the search for earlier work, or that none was "
               "made; whether it is new is never decided here"),
         Label("simulated", "simulated result", "a finished run"),
-        Label("experimental", "experimental result", "a measurement entered by the owner"),
+        Label("experimental", "experimental result", "a measurement and a statement, both "
+              "by the owner"),
         Label("reproduced", "reproduced result", "two measurements from different sets that agree"),
-        Label("validated", "validated result", "a passed check of a run against a source or a "
-              "measurement"),
+        Label("validated", "validated result", "a passed check of a run, within 20 % or less, "
+              "against a measurement or a source that the owner named"),
     )
 }  # fmt: skip
 
 
 class LabelError(ValueError):
     pass
+
+
+#: a wider agreement than this shows nothing
+CLOSE_PCT = 20.0
+
+
+def owner(item: dict[str, Any]) -> bool:
+    """Was this written by the owner, not by a model or an agent? (Kept since version 0.2.)"""
+    return str(item.get("by", "user:owner")).startswith("user:")
+
+
+def confirmed(check: dict[str, Any]) -> bool:
+    """A passed check that counts: close, and against a reference the owner stands for."""
+    return bool(check["passed"]) and owner(check) and check["tolerance_pct"] <= CLOSE_PCT
 
 
 def allow(
@@ -72,15 +87,15 @@ def allow(
     elif label in ("hypothesis", "invention"):
         need(bool(text))
     elif label == "principle":
-        need(any(checks[r]["passed"] for r in refs if r in checks))
+        need(any(confirmed(checks[r]) for r in refs if r in checks))
     elif label == "simulated":
         need(any(runs[r]["ok"] for r in refs if r in runs))
     elif label == "experimental":
-        need(_some(refs, measured))
+        need(_some(refs, measured) and owner(entry))
     elif label == "reproduced":
-        need(agree([measured[r] for r in refs if r in measured]))
+        need(owner(entry) and agree([measured[r] for r in refs if r in measured]))
     elif label == "validated":
-        need(any(checks[r]["passed"] for r in refs if r in checks))
+        need(any(confirmed(checks[r]) for r in refs if r in checks))
 
 
 def _some(refs: Iterable[str], held: dict[str, Any]) -> bool:

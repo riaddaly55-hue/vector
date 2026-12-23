@@ -15,5 +15,6 @@ export const getJobs = () => api.get<{ jobs: Job[] }>("/lab/jobs").then((r) => r
 export const stopJob = (id: string) => api.delete<Job>(`/lab/jobs/${id}`);
 export const resources = () => api.get<Any>("/lab/resources");
 export const measure = (body: Any) => api.post<Any>("/lab/measurements", body);
+export const investigation = (id: string) => api.get<Any>(`/lab/investigations/${id}`);
 export const remove = (id: string) => api.delete<Any>(`/lab/investigations/${id}`);
 export const say = (e: unknown) => (e instanceof Error ? e.message : String(e));

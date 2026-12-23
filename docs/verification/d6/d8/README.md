@@ -1,0 +1,58 @@
+# #8 Virtual laboratory: evidence
+
+HUD in try mode, 2026-12-23, driven by Playwright with headless Chromium at 1600×900. Before this work the HUD had no
+place for experiments on a model of one's own and no record from question to report. Everything shown is simulated; nothing was measured.
+
+| File | Shows |
+|---|---|
+| `lab.mp4` | 27 s: reaction, rotor, beam, then an investigation that fails, is explained, repaired and run again, and the reference cases. |
+| `beam.jpg`, `ar_beam.jpg` | Two dimensions of a beam changed together; faded where the bend breaks its limit. The same in Arabic. |
+| `spring.jpg` | One value changed, with the course in time for three of its settings. |
+| `epidemic.jpg` | Which value matters, with 95 % ranges. |
+| `reaction.jpg` | Best temperature of a reaction A → B → C. |
+| `heater.jpg` | Effect of scatter: how often a chip gets hotter than 85 °C. |
+| `gears.jpg` | Room before failure of a gear pair, on VECTOR's own gear calculation. |
+| `rotor.jpg` | A small formula found for VECTOR's rotor calculation: power ∝ m^1.5 / D. |
+| `whole.jpg` | An investigation from idea to report, checked against a published value. |
+| `repair_1.jpg`, `repair.jpg`, `ar_investigations.jpg` | FAILED → ANALYZED → REPAIR → RETEST. The "published" 9 mm in this run is made up to force a failure. |
+| `benchmarks.jpg`, `sources.jpg`, `fields.jpg` | Reference cases, source library, fields covered. |
+| `background.jpg` | An experiment in the background and the state of the computer. |
+| `chat_en.jpg`, `chat_bench.jpg`, `chat_ar.jpg` | Equations, reference cases and fields in chat, answered by rules. |
+
+## Reference cases
+
+| Case | Tool | VECTOR | Reference | Absolute error | Relative error | Allowed | Compared with | Source | What it does not show |
+|---|---|---|---|---|---|---|---|---|---|
+| Periodic orbit of a spacecraft between Earth and Moon: position after one period | `lab.model` | 0.993999 | 0.994 Earth-Moon distances | -1.4e-06 | -0.00014 % | ±0.1 % | published value | Hairer, Nørsett and Wanner, Solving Ordinary Differential Equations I, section II.0 | circular restricted three-body problem: no Sun, no thrust |
+| Thrust coefficient of a 10 × 7 inch propeller at rest, 4409 rpm | `flight.propeller` | 0.10853 | 0.105 | 0.0035 | 3.4 % | ±10 % | measurement | Brandt and Selig, Propeller Performance Data at Low Reynolds Numbers, AIAA 2011-1255; UIUC Propeller Data Site, file apce_10x7_static | one propeller family; slow-flyer blades and the 19 × 12 are off by 20 % and more (docs/flight.md) |
+| Power coefficient of the same propeller | `flight.propeller` | 0.05267 | 0.0533 | -0.00063 | -1.2 % | ±10 % | measurement | Brandt and Selig, Propeller Performance Data at Low Reynolds Numbers, AIAA 2011-1255; UIUC Propeller Data Site, file apce_10x7_static | as above |
+| Efficiency of an ideal gas turbine cycle, pressure ratio 8 | `flight.brayton` | 0.447955 | 0.448 | -4.5e-05 | -0.01 % | ±0.5 % | published value | Çengel and Boles, Thermodynamics, simple ideal Brayton cycle with constant specific heats | cold air: with real specific heats the same cycle reaches 42.6 % |
+| Boundary layer on a flat plate: stream function at η = 10 | `lab.model` | 8.27921 | 8.27921 | 2.3e-06 | 2.8e-05 % | ±0.05 % | published value | Howarth 1938; Schlichting, Boundary-Layer Theory (displacement 1.7208) | laminar flow without a pressure gradient |
+| Three reactions with very different speeds: second substance after 40 s | `lab.model` | 9.18553e-06 | 9.1855e-06 | 3.5e-11 | 0.00038 % | ±0.1 % | published value | Robertson 1966; Hairer and Wanner, Solving Ordinary Differential Equations II, section IV.10 | constant temperature, ideal mixing |
+| Share of a population that is infected in the end, R0 = 2 | `lab.model` | 0.796812 | 0.79681 | 2.2e-06 | 0.00027 % | ±0.05 % | closed form | Kermack and McKendrick 1927: r = 1 − exp(−R0·r) | even mixing, no births, no measures |
+| Radioactive chain: second nuclide after 5 time units | `lab.model` | 0.655557 | 0.655557 | 7.7e-08 | 1.2e-05 % | ±0.01 % | closed form | Bateman 1910 | two members |
+| Pendulum let go at 90°: speed after a quarter of its period | `lab.model` | -1.41421 | -1.41421 | 3.6e-08 | 2.5e-06 % | ±0.01 % | closed form | period 4·K(sin 45°) = 7.4163 (complete elliptic integral); energy gives √2 | no friction |
+| Overshoot of a second-order system with damping 0.5 | `lab.model` | 1.16303 | 1.16303 | -7.3e-07 | -6.2e-05 % | ±0.01 % | closed form | Ogata, Modern Control Engineering: 1 + exp(−πζ/√(1−ζ²)) | linear system |
+| Elliptic membrane, stress at point D | `forge.fea` | 92.6502 | 92.7 MPa | -0.05 | -0.054 % | ±3 % | published value | NAFEMS, The Standard NAFEMS Benchmarks, LE1 | linear elastic, small movement |
+| Deflection of a cantilever with an end load | `science.simulate_structural` | -0.0166667 | -0.0166667 m | 3.3e-08 | 0.0002 % | ±0.01 % | closed form | F·L³/3EI, any strength of materials text | slender beam, no shear |
+| Torque to raise 6.4 kN with a 32 × 4 mm two-start screw and collar | `actuator.lead_screw` | 26.177 | 26.18 N·m | -0.003 | -0.012 % | ±0.2 % | published value | Shigley's Mechanical Engineering Design, example 8-1 | friction must be known |
+| Force of a 20 mm steel ball at 1 m/s on a steel plate 200 × 200 × 8 mm | `protect.strike` | 1378.2 | 1390 N | -12 | -0.85 % | ±5 % | published value | Karas 1939, as given in Goldsmith, Impact | elastic; read from a published curve, so the reference itself is only known to some % |
+| Height of the hand of a Puma 560 in a given posture | `robot.kinematics` | 0.723575 | 0.723575 m | -1.9e-09 | -2.7e-07 % | ±0.001 % | published value | Corke, Robotics Toolbox for Python 1.4.4, run separately | rigid links |
+| Resistance of a Pt100 at 100 °C | `sensor.environment` | 138.505 | 138.51 Ω | -0.005 | -0.0036 % | ±0.02 % | published value | IEC 60751, table for Pt100 | the ideal curve, not one sensor |
+| Clearance for 230 V mains, category II, degree 2 | `protect.spacing` | 1.5 | 1.5 mm | 0 | 0 % | ±0.1 % | published value | IEC 60664-1, impulse 2500 V | basic insulation at sea level |
+| Voltage of a type K thermocouple at 100 °C | `sensor.environment` | 4.09623 | 4.096 mV | 0.00023 | 0.0056 % | ±0.05 % | published value | NIST ITS-90 table, type K | the ideal curve |
+| Loss of a 2.44 GHz link over 100 m of free space | `headset.radio` | 80.1956 | 80.196 dB | -0.0004 | -0.0005 % | ±0.05 % | closed form | Friis 1946: 20·log10(4πd/λ) | no ground, no walls |
+| Light through a scattering sheet of optical depth 2 | `light.diffuser` | 0.657163 | 0.66096 | -0.0038 | -0.57 % | ±1.5 % | published value | van de Hulst, Multiple Light Scattering, table 35 | same index inside and outside; random rays, so it scatters by some 0.3 % |
+| Heat index at 90 °F and 70 % humidity | `headset.surroundings` | 41.0677 | 41.1 °C | -0.032 | -0.079 % | ±1.5 % | published value | US National Weather Service heat index chart: 106 °F | in the shade, light wind, a person in light work |
+| Two sleeping drugs: p value of the Welch test | `testlab.compare` | 0.0793941 | 0.07939 | 4.1e-06 | 0.0052 % | ±0.05 % | published value | Student 1908; help page of t.test in R | groups taken as independent |
+| Plant yield under three treatments: F of the Welch analysis | `testlab.compare` | 5.18097 | 5.181 | -3e-05 | -0.00058 % | ±0.05 % | published value | Dobson 1983; PlantGrowth and oneway.test in R | normal scatter in each group |
+| Pressure loss of a melt that follows Newton in a pipe | `lab.model` | 50.9296 | 50.9296 bar | -1.8e-05 | -3.6e-05 % | ±0.01 % | closed form | Hagen-Poiseuille | checks the equation solver, not a polymer |
+| Hardening exponent read from a tensile curve with σ = 600·ε^0.2 | `testlab.tensile` | 0.2 | 0.2 | 0 | 0 % | ±2.5 % | closed form | Considère 1885: necking starts at ε = n | a curve without scatter |
+| Effective temperature of the Earth | `earth.energy_balance` | 254.578 | 254.58 K | -0.0019 | -0.00075 % | ±0.05 % | closed form | Stefan-Boltzmann with 1361 W/m² and albedo 0.3 | one temperature for the whole planet |
+| Forcing of twice the CO₂ | `earth.energy_balance` | 3.7083 | 3.708 W/m² | 0.0003 | 0.0081 % | ±0.1 % | published value | Myhre et al. 1998: 5.35·ln 2 | simplified expression; newer values are near 3.9 |
+
+27 of 27 within their tolerance. Only two compare with a measurement; the others test the calculation, not the physics.
+Relative error is the error divided by the reference. The cases run again from the tab "Reference cases" or with "run the benchmarks".
+
+## Reviews
+

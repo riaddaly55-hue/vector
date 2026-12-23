@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import time
 from typing import Any, Literal
@@ -17,7 +18,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from vector.api.data import Ctx
-from vector.inquiry import cost, record
+from vector.api.safety_gate import guard
+from vector.inquiry import cost, record, report
 from vector.jobs import TERMINAL, JobError, Worker
 from vector.kernel.hardware import detect
 from vector.tools import ToolError
@@ -27,6 +29,8 @@ KIND = "lab.run"
 OWNER = "user:owner"
 #: waiting and running experiments at once; each one uses a processor fully
 MOST = 20
+#: characters of the arguments of one waiting experiment
+MOST_ARGS = 64_000
 
 
 class JobBody(BaseModel):
@@ -52,6 +56,15 @@ def register(worker: Worker, service: Any) -> None:
     """Let the gateway's worker run experiments; the job keeps only the execution id."""
 
     async def run(job: Any) -> dict[str, Any]:
+        while True:
+            try:
+                return await once(job)
+            except JobError as exc:
+                if exc.code != "busy":  # an experiment in the foreground is running: wait for it
+                    raise
+            await asyncio.sleep(2)
+
+    async def once(job: Any) -> dict[str, Any]:
         work = asyncio.ensure_future(
             service.submit(
                 job.payload["tool"], job.payload["args"], actor=OWNER, origin={"job": job.id}
@@ -75,7 +88,7 @@ def register(worker: Worker, service: Any) -> None:
             raise JobError(str((rec.error or {}).get("code") or rec.status), str(why))
         return {"execution": rec.id}
 
-    worker.register(KIND, run)
+    worker.register(KIND, run, alone=True)
 
 
 def _estimate(tool: str, args: Any) -> float:
@@ -113,6 +126,10 @@ def build_router(api_prefix: str, deps: list[Any], lab: Lab) -> APIRouter:
         except ValidationError as exc:
             errors = exc.errors(include_url=False, include_input=False, include_context=False)
             raise HTTPException(422, errors[:20]) from exc
+        given = args.model_dump(exclude_unset=True, exclude_none=True)
+        guard(c, given, f"lab.{body.tool}")
+        if len(json.dumps(given)) > MOST_ARGS:
+            raise HTTPException(422, {"code": "too_large", "message": "the experiment is too long"})
         if len(c.jobs.jobs(statuses=["queued", "running"], kinds=[KIND], limit=MOST)) >= MOST:
             raise HTTPException(429, {"code": "busy", "message": "too many experiments wait"})
         needs = _estimate(body.tool, args)
@@ -120,7 +137,7 @@ def build_router(api_prefix: str, deps: list[Any], lab: Lab) -> APIRouter:
             KIND,
             {
                 "tool": f"lab.{body.tool}",
-                "args": args.model_dump(exclude_unset=True, exclude_none=True),
+                "args": given,
                 "estimate_s": needs,
             },
             priority=cost.priority(needs),
@@ -161,6 +178,7 @@ def build_router(api_prefix: str, deps: list[Any], lab: Lab) -> APIRouter:
     @router.post("/measurements", status_code=201)
     def measure(body: Measured, c: Ctx) -> dict[str, Any]:
         """The owner's own measurement. No tool does this, so no model can."""
+        guard(c, body.model_dump(), "lab.measurement")
         try:
             state, kept = lab.store.change(
                 body.id,
@@ -174,6 +192,16 @@ def build_router(api_prefix: str, deps: list[Any], lab: Lab) -> APIRouter:
             OWNER, "lab.measurement", "ok", {"investigation": body.id, "measurement": kept["id"]}
         )
         return {"id": body.id, "state": state, "standing": record.standing(state), "kept": kept}
+
+    @router.get("/investigations/{key}")
+    def read(key: str) -> dict[str, Any]:
+        """One investigation with its report; reading it leaves no copy in the tool history."""
+        try:
+            state = lab.store.get(key)
+        except ValueError as exc:
+            raise _gone("investigation") from exc
+        return {"id": key, "state": state, "standing": record.standing(state),
+                "report": report.write(state)}  # fmt: skip
 
     @router.delete("/investigations/{key}")
     def delete(key: str, c: Ctx) -> dict[str, Any]:

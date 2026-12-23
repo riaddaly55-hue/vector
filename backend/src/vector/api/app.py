@@ -437,7 +437,7 @@ async def in_daemon_thread(fn: Callable[[], Any], name: str) -> Any:
 def memory_index_worker(queue: JobQueue, memory: MemoryService) -> Worker:
     """The gateway's job worker. ``memory.index_sync`` prunes and embeds the semantic index off
     the request path; retrieval stays lexical for rows not yet embedded."""
-    worker = Worker(queue)  # two at once: an experiment never holds up the index
+    worker = Worker(queue)  # two at once, but only one experiment: it never holds up the index
 
     async def sync(_job: Any) -> dict[str, Any]:
         counts: dict[str, int] = await in_daemon_thread(memory.sync_index, "memory-index")

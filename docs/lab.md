@@ -14,7 +14,7 @@ beam, a spring, an infection, a reaction, a cooled chip, a gear pair and a hover
 | `lab.investigate` | R1 | the whole way in one request: sources, equations, values, runs, analysis, check, report |
 | `lab.record` | R1 | adds to an investigation; not offered to the planner |
 
-`POST /lab/jobs` runs a tool in the background (cancelling it stops the calculation), `GET /lab/resources` shows
+`POST /lab/jobs` runs a tool in the background (one at a time; cancelling it stops the calculation and everything it started), `GET /lab/resources` shows
 processor, memory, disk and graphics processor, `POST /lab/measurements` takes the owner's own measurement.
 
 ## The way of an investigation
@@ -24,8 +24,8 @@ opens a failure: FAILED → ANALYZED → REPAIR → RETEST. It closes only when 
 the same check are recorded; until then the investigation reads "Failed, not repaired yet".
 
 Every entry has one of 13 evidence labels, and each label must bring something: a "known fact" a source, a "simulated
-result" a finished run, a "validated result" a passed check of a run against a source. "Experimental result" needs a measurement that
-the owner typed in. That is a route for the owner, not a tool, so no model and no agent can enter one. Runs in a record are taken
+result" a finished run, "Experimental result" needs a measurement that
+the owner typed in, and only the owner can write the statement about it. That is a route for the owner, not a tool, so no model and no agent can enter one. A "validated result" needs an agreement of 20 % or closer with a reference that the owner named: when the assistant chose the reference, the investigation reads "compared with a value the owner has not confirmed". Runs in a record are taken
 from the stored executions of VECTOR; a run cannot be typed in. Whether an idea is new is never decided.
 
 ## How the calculations work
@@ -33,7 +33,7 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 - **Equations** are parsed into a small set of operations and functions; nothing is run as Python code. Rates are solved by
   LSODA (relative tolerance 1e-8).
 - **Which value matters**: Sobol shares by Saltelli's scheme (first order and with partners), with 95 % ranges by resampling.
-- **Best setting**: differential evolution, then a local search; the answer says that a slightly better one may exist.
+- **Best setting**: a surface through all runs so far proposes the next ones (radial basis functions), then a local search; the answer says that a slightly better one may exist.
 - **Small formula**: power law, straight line, squares (also of the logarithm) or a smooth surface; the error is measured on runs that
   were left out of the fit. The shortest formula that is about as good as the best is shown.
 - **Resources**: a study measures its first run and then takes as many runs as fit the time allowed; when it must take

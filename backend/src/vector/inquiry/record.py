@@ -86,6 +86,7 @@ def add(
     refs: list[str] | None = None,
     because: str = "",
     waive: str = "",
+    by: str = "user:owner",
 ) -> dict[str, Any]:
     if not text.strip():
         raise RecordError("an entry needs a text")
@@ -98,6 +99,7 @@ def add(
         "sources": sources or [],
         "refs": refs or [],
         "because": because.strip()[:1000],
+        "by": by,
     }
     evidence.allow(label, entry, state)
     if stage == "documentation" and open_failures(state):
@@ -178,7 +180,7 @@ def measure(state: dict[str, Any], what: str, value: float, unit: str, how: str,
 
 
 def check(state: dict[str, Any], run_id: str, output: str, reference: float, tolerance_pct: float,
-          against: str, note: str = "") -> dict[str, Any]:  # fmt: skip
+          against: str, note: str = "", by: str = "user:owner") -> dict[str, Any]:  # fmt: skip
     """Compare a number of a run with a reference (a source S… or a measurement M…)."""
     r = _find(state, "runs", run_id)
     held = r.get("outputs", {})
@@ -186,6 +188,8 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
         raise RecordError(f"{run_id} has no output {output[:60]!r}")
     what = "measurements" if against.startswith("M") else "sources"
     base = _find(state, what, against)
+    if what == "measurements" and not by.startswith("user:"):
+        raise RecordError("only the owner compares with the owner's measurements")
     if what == "measurements":
         reference = base["value"]
     if not math.isfinite(reference) or not 0 < tolerance_pct <= 100:
@@ -197,7 +201,7 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
         "run": run_id, "output": output, "value": value, "reference": reference, "against": against,
         "absolute": off, "relative": off / abs(reference) if reference else None,
         "tolerance_pct": tolerance_pct, "passed": abs(off) <= room, "note": note.strip()[:1000],
-        "kind": "experiment" if what == "measurements" else base["kind"],
+        "by": by, "kind": "experiment" if what == "measurements" else base["kind"],
     })  # fmt: skip
     fault = next((f for f in state["failures"] if f["retest"] == run_id and f["check"]), None)
     if not kept["passed"]:
@@ -216,13 +220,18 @@ def standing(state: dict[str, Any]) -> str:
     """The most that can be said about the model of this investigation, in one phrase."""
     if open_failures(state):
         return "failed, not repaired yet"
-    passed = [c for c in state["checks"] if c["passed"]]
+    near = [c for c in state["checks"] if c["passed"]]
+    passed = [c for c in near if evidence.confirmed(c)]
     if any(c["kind"] == "experiment" for c in passed):
         return "checked against a measurement"
     if any(c["kind"] == "dataset" for c in passed):
         return "checked against published measurements"
     if passed:
         return "checked against a published value"
+    if any(evidence.owner(c) for c in near):
+        return "compared only roughly"
+    if near:
+        return "compared with a value the owner has not confirmed"
     if any(r["ok"] for r in state["runs"]):
         return "simulated only, not checked"
     return "nothing calculated yet"

@@ -14,7 +14,7 @@ from vector.inquiry.record import KINDS, RecordError
 
 MOST_INVESTIGATIONS = 2000
 MOST_SOURCES = 5000
-MAX_STATE = 4_000_000
+MAX_STATE = 1_500_000
 
 
 def _now() -> str:

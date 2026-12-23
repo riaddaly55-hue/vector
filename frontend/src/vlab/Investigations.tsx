@@ -1,6 +1,6 @@
 /** Investigations: from the question to the report, with every failure kept in view. */
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { lab, measure, remove, say } from "./api";
+import { investigation, lab, measure, remove, say } from "./api";
 import { n3 } from "../testlab/Graph";
 import { SOURCE_KINDS, STAGES, study, target, type Any, type Run, type Setup } from "./setup";
 
@@ -13,7 +13,7 @@ const text = (d: FormData, k: string) => String(d.get(k) ?? "").trim();
 export function Keep({ w, run, onKept }: { w: Word; run: Run; onKept: (id: string) => void }) {
   const [all, setAll] = useState<Brief[]>([]), [to, setTo] = useState(""), [faults, setFaults] = useState<Any[]>([]), [note, setNote] = useState<string | null>(null);
   useEffect(() => { void investigations().then((d) => setAll(d.investigations)).catch(() => setAll([])); }, []);
-  useEffect(() => { setFaults([]); if (to) void lab("records", { id: to }).then((r) => setFaults((r.data.state.failures as Any[]).filter((f) => f.status === "repaired"))).catch(() => undefined); }, [to]);
+  useEffect(() => { setFaults([]); if (to) void investigation(to).then((r) => setFaults((r.state.failures as Any[]).filter((f) => f.status === "repaired"))).catch(() => undefined); }, [to]);
   const keep = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const d = new FormData(e.currentTarget);
@@ -38,7 +38,7 @@ function Fold({ title, id, children }: { title: string; id: string; children: Re
 export function Investigations({ w, setup, open, setOpen }: { w: Word; setup: Setup; open: string; setOpen: (id: string) => void }) {
   const [all, setAll] = useState<Brief[]>([]), [labels, setLabels] = useState<{ id: string; name: string; needs: string }[]>([]), [got, setGot] = useState<Any | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [label, setLabel] = useState("design"), [checkRun, setCheckRun] = useState(""), [sure, setSure] = useState(false);
   const list = useCallback(() => investigations().then((d) => { setAll(d.investigations); setLabels(d.labels); return d.investigations; }), []);
-  const load = useCallback((id: string) => lab("records", { id }).then((r) => setGot(r.data)), []);
+  const load = useCallback((id: string) => investigation(id).then(setGot), []);
   useEffect(() => { void list().then((x) => { if (!open && x[0]) setOpen(x[0].id); }).catch((e) => setError(say(e))); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setGot(null); setSure(false); if (open) void load(open).catch((e) => setError(say(e))); }, [open, load]);
   const act = async (work: () => Promise<unknown>) => { setError(null); setBusy(true); try { await work(); } catch (e) { setError(say(e)); } finally { setBusy(false); } };

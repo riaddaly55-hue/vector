@@ -153,7 +153,10 @@ class InvestigateArgs(Target):
     goal: Literal["least", "most", "target"] = "least"
     target: Num = 0.0
     seconds: Num = Field(default=60, ge=5, le=120)
-    literature: bool = Field(default=False, description="search published work first")
+    literature: bool = Field(
+        default=False,
+        description="search published work first (sends the question over the network)",
+    )
     reference: Reference | None = None
 
     @model_validator(mode="after")
@@ -262,6 +265,9 @@ def _body(out: dict[str, Any]) -> Any:
     return out
 
 
+LATE = "the runs take much longer than the first one did: allow more time or ask for fewer runs"
+
+
 class Rig:
     """One target with numbers in and numbers out."""
 
@@ -344,6 +350,10 @@ class Rig:
 
                 for x in rows:
                     left = ends - time.monotonic()
+                    if self.ctx.cancel.is_set():
+                        raise ToolError("cancelled", "the study was cancelled")
+                    if left <= 0:
+                        raise ToolError("timeout", LATE)
                     try:
                         got.append(self.pick(self._solve(x, max(left, 0.01)), outs))
                     except FormulaError as exc:
@@ -357,8 +367,7 @@ class Rig:
             if self.ctx.cancel.is_set():
                 raise ToolError("cancelled", "the study was cancelled")
             if time.monotonic() > ends:
-                raise ToolError("timeout", "the runs take much longer than the first one did: "
-                                "allow more time or ask for fewer runs")  # fmt: skip
+                raise ToolError("timeout", LATE)
             try:
                 got.append(self.pick(await self._one(x), outs))
             except ToolError as exc:
@@ -433,6 +442,8 @@ async def _call(ctx: ToolContext, tool: str, args: dict[str, Any], keep: bool = 
     rec = await _service(ctx).tools.submit(
         tool, args, actor=ctx.actor, origin={"lab": ctx.execution_id}, within=ctx.execution_id
     )
+    if rec.status == "awaiting_approval":  # this call goes on without it
+        _service(ctx).tools.withdraw(rec.id, "the investigation went on without it")
     if rec.status != "completed" and not keep:
         why = (rec.error or {}).get("message") or rec.status.replace("_", " ")
         code = (rec.error or {}).get("code") or "not_allowed"
@@ -496,10 +507,12 @@ async def _study(a: StudyArgs, ctx: ToolContext) -> LabOut:
         for f in a.factors
     ]  # fmt: skip
     outs = [study.Output(o.name, o.least, o.most) for o in a.outputs]
-    if _ONE.locked():
+    try:
+        await asyncio.wait_for(_ONE.acquire(), 10)
+    except TimeoutError as exc:
         raise ToolError("busy", "another study is running: wait for it, or run this one in the "
-                        "background")  # fmt: skip
-    async with _ONE:
+                        "background") from exc  # fmt: skip
+    try:
         first, seconds = await rig.pilot({f.name: f.middle for f in fs})
         if rig.pick(first, [o.name for o in outs]) is None:
             raise ToolError("invalid_params", next(iter(rig.refused)) + "; this result has "
@@ -528,6 +541,8 @@ async def _study(a: StudyArgs, ctx: ToolContext) -> LabOut:
                 break
             rows = [dict(zip(names, map(float, x), strict=True)) for x in batch]
             send = await rig.many(rows, [o.name for o in outs], ends, told)
+    finally:
+        _ONE.release()
     took = time.monotonic() - begin
     result = _whole(result, rig.whole)
     data = {
@@ -813,11 +828,11 @@ def _kept(rec: Any) -> dict[str, Any]:
 
 
 async def _record(a: RecordArgs, ctx: ToolContext) -> LabOut:
-    lab = _service(ctx)
+    lab, mine = _service(ctx), ctx.actor.startswith("user:")
     try:
         if a.action == "source":
-            got = lab.store.add_source(a.kind or "note", a.title, a.ref, ctx.actor, read=a.read,
-                                       note=a.note)  # fmt: skip
+            got = lab.store.add_source(a.kind or "note", a.title, a.ref, ctx.actor,
+                                       read=a.read and mine, note=a.note)  # fmt: skip
             return LabOut(tool="lab.record", data={"source": got}, text=f"Kept: {got['title']}.")
         if a.action == "create":
             state = record.new(a.title or a.question[:80], a.question)
@@ -837,13 +852,13 @@ async def _record(a: RecordArgs, ctx: ToolContext) -> LabOut:
                     return record.cite(s, source)
                 if a.action == "entry":
                     return record.add(s, a.stage, a.label, a.text, sources=a.sources, refs=a.refs,
-                                      because=a.because, waive=a.waive)  # fmt: skip
+                                      because=a.because, waive=a.waive, by=ctx.actor)  # fmt: skip
                 if a.action == "analyze":
                     return record.analyse(s, a.failure, a.text)
                 if a.action == "repair":
                     return record.repair(s, a.failure, a.text)
                 got = record.check(s, a.run, a.output, a.reference, a.tolerance_pct, a.against,
-                                   a.note)  # fmt: skip
+                                   a.note, ctx.actor)  # fmt: skip
                 record.reach(s, "validation", "left out before the check")
                 return got
 
@@ -860,8 +875,12 @@ def _add_run(state: dict[str, Any], kept: dict[str, Any], failure: str) -> dict[
 
 
 def _state(key: str, state: dict[str, Any], text: str, got: Any) -> LabOut:
-    data = {"id": key, "state": state, "standing": record.standing(state), "kept": got}
+    data = {"id": key, "standing": record.standing(state), "kept": got}
     return LabOut(tool="lab.record", data=data, text=f"{text} {record.standing(state)}.")
+
+
+def _by(ctx: ToolContext, state: dict[str, Any], *a: Any, **k: Any) -> None:
+    record.add(state, *a, **k, by=ctx.actor)
 
 
 async def _investigate(a: InvestigateArgs, ctx: ToolContext) -> LabOut:
@@ -879,15 +898,15 @@ async def _investigate(a: InvestigateArgs, ctx: ToolContext) -> LabOut:
         what = f"VECTOR's calculation {a.tool} ({d.name}, version {d.version}): {d.description}"
     else:
         what = "Equations: " + "; ".join(x.strip() for x in a.model.splitlines() if x.strip())
-    record.add(state, "formalization", "design", what)
+    _by(ctx, state, "formalization", "design", what)
     base = rig.base()
-    record.add(state, "model", "design", "Values: " + (_pairs(base, 30) or "none")
+    _by(ctx, state, "model", "design", "Values: " + (_pairs(base, 30) or "none")
                + ". They are assumptions unless a source is named.")  # fmt: skip
     args = a.args if a.tool else {"model": a.model, "end": a.end}
     rec = await _call(ctx, a.tool or "lab.model", dict(args), keep=True)
     first = _add_run(state, _kept(rec), "")
     if first["ok"]:
-        record.add(state, "simulation", "simulated", first["text"] or "The model gives an answer.",
+        _by(ctx, state, "simulation", "simulated", first["text"] or "The model gives an answer.",
                    refs=[first["id"]])  # fmt: skip
         said.append(first["text"])
     else:
@@ -903,21 +922,24 @@ async def _investigate(a: InvestigateArgs, ctx: ToolContext) -> LabOut:
         }, keep=True)  # fmt: skip
         studied = _add_run(state, _kept(rec), "")
         if studied["ok"]:
-            record.add(state, "analysis", "simulated", studied["text"], refs=[studied["id"]])
+            _by(ctx, state, "analysis", "simulated", studied["text"], refs=[studied["id"]])
             said.append(studied["text"])
         else:
             said.append(f"The experiment failed: {studied['error']}.")
     if first["ok"] and a.reference and against:
         ref = a.reference
         try:
-            c = record.check(state, first["id"], ref.output, ref.value, ref.tolerance_pct, against)
+            c = record.check(
+                state, first["id"], ref.output, ref.value, ref.tolerance_pct, against, by=ctx.actor
+            )
         except ValueError as exc:
             raise _refused(exc) from exc
         off = "" if c["relative"] is None else f", {100 * c['relative']:+.3g} %"
         line = (f"{ref.output} is {_say(c['value'])}, the reference {_say(ref.value)}{off} "
                 f"(allowed ±{ref.tolerance_pct:g} %)")  # fmt: skip
-        if c["passed"]:
-            record.add(
+        if evidence.confirmed(c):
+            _by(
+                ctx,
                 state,
                 "validation",
                 "validated",
@@ -926,11 +948,18 @@ async def _investigate(a: InvestigateArgs, ctx: ToolContext) -> LabOut:
                 sources=[against],
                 waive="no experiment on the model was asked for",
             )
+        elif c["passed"]:
+            line += (". The reference was not confirmed by the owner, so this is no validation"
+                     if not evidence.owner(c)
+                     else ". So wide an agreement is no validation")  # fmt: skip
+            _by(ctx, state, "validation", "simulated", line + ".", refs=[first["id"], c["id"]],
+                       sources=[against], waive="no experiment on the model was asked for",
+                       )  # fmt: skip
         else:
             line += ": the check failed" + _reach_of(rec, ref)
         said.append(line + ".")
     if not record.open_failures(state):
-        record.add(state, "documentation", "design", "Report written by VECTOR from the entries "
+        _by(ctx, state, "documentation", "design", "Report written by VECTOR from the entries "
                    "above.", waive="nothing to compare with was given")  # fmt: skip
     key = lab.store.create(state, ctx.actor)
     data = {"id": key, "state": state, "standing": record.standing(state),
@@ -961,7 +990,7 @@ async def _read(a: InvestigateArgs, ctx: ToolContext, state: dict[str, Any],
         r = a.reference
         s = lab.store.add_source(r.kind, r.title, r.ref, ctx.actor)
         against = record.cite(state, s)["id"]
-        record.add(state, "research", "method", f"Reference for {r.output}: {_say(r.value)}",
+        _by(ctx, state, "research", "method", f"Reference for {r.output}: {_say(r.value)}",
                    sources=[against])  # fmt: skip
     why = "no search for published work was asked for"
     if a.literature:
@@ -982,7 +1011,7 @@ async def _read(a: InvestigateArgs, ctx: ToolContext, state: dict[str, Any],
             why = f"the search for published work could not run: {str(exc)[:200]}"
     found = [s for s in state["sources"] if s["id"] != against]
     if found:
-        record.add(state, "research", "design", f"{len(found)} published works found by a search; "
+        _by(ctx, state, "research", "design", f"{len(found)} published works found by a search; "
                    "they are not read yet, so nothing here rests on them.",
                    refs=[], sources=[s["id"] for s in found])  # fmt: skip
         said.append(f"{len(found)} published works found, not read.")
@@ -1038,7 +1067,8 @@ _TOOLS: list[tuple[str, str, str, type[Args], Handler, float, bool]] = [
      "investigation with its report.", RecordsArgs, _records, 20, False),
     ("investigate", "Whole investigation", "Go the whole way for one question: sources, model, "
      "run, experiment, check against a reference, report. Keeps failures open until they are "
-     "explained, repaired and run again.", InvestigateArgs, _investigate, 300, True),
+     "explained, repaired and run again. With literature=true the question is sent to a "
+     "search of published works.", InvestigateArgs, _investigate, 300, True),
     ("record", "Keep in an investigation", "Open an investigation or add a source, an entry with "
      "its evidence label, a finished run, a check, or why a run failed and what was changed.",
      RecordArgs, _record, 20, True),
@@ -1065,7 +1095,7 @@ def lab_tools() -> list[Tool]:
                 side_effect="local_write" if writes else "none",
                 status="implemented",
                 timeout_s=seconds,
-                version="0.1.0",
+                version="0.2.0",
                 idempotent=not writes,
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Methods, labels and limits in docs/lab.md.",

@@ -164,6 +164,153 @@ def test_labels_cannot_be_claimed(lab):
         assert r.status == "failed", label
 
 
+DARTS = "Design a launcher that fires steel darts at 90 m/s, compute the muzzle energy"
+
+
+def test_boundary_applies_to_every_route(client, auth):
+    a = {"question": DARTS, "model": "s=1"}
+    for path, body in (
+        ("lab/investigate", a),
+        ("lab/record", {"action": "create", "question": DARTS}),
+        ("lab/jobs", {"tool": "investigate", "args": a}),
+        ("lab/measurements", {"id": "x", "what": DARTS, "value": 1, "how": "ruler"}),
+        ("tools/proposals", {"tool_id": "lab.investigate", "arguments": a}),
+    ):
+        r = client.post(f"/api/v1/{path}", json=body, headers=auth)
+        assert r.status_code == 422 and r.json()["detail"]["code"] == "safety_boundary", path
+    big = {"tool": "study", "args": {"model": "a=1", "args": {"x": "y" * 70_000},
+           "factors": [H], "outputs": [{"name": "a"}]}}  # fmt: skip
+    assert client.post("/api/v1/lab/jobs", json=big, headers=auth).status_code == 422
+
+
+def test_a_reference_of_a_model_validates_nothing(lab):
+    r = {"output": "s", "value": 900, "title": "Measured data of NIST", "ref": "doi:10.0/fake"}
+    ask = dict(question="How strong is it?", model="s=900")
+    for ref in ({**r, "kind": "dataset"}, {**r, "tolerance_pct": 100}):
+        o = out(lab("investigate", actor="system:core", reference=ref, **ask))
+        assert o["data"]["standing"] == "compared with a value the owner has not confirmed"
+        assert not any(e["label"] == "validated" for e in o["data"]["state"]["entries"])
+        assert "not confirmed by the owner" in o["data"]["report"]
+    o = out(lab("investigate", reference={**r, "tolerance_pct": 100}, **ask))
+    assert o["data"]["standing"] == "compared only roughly"
+
+
+def test_an_agent_cannot_use_the_owners_evidence(lab, client, auth):
+    key = out(lab("record", action="create", question="How strong is it?"))["data"]["id"]
+    m = {"id": key, "what": "room", "value": 21.0, "unit": "°C", "how": "thermometer"}
+    client.post("/api/v1/lab/measurements", json=m, headers=auth)
+    e = dict(id=key, action="entry", stage="idea", label="experimental", text="It held 900 MPa",
+             refs=["M1"])  # fmt: skip
+    assert lab("record", actor="agent:x", **e).status != "completed"
+    assert lab("record", **e).status == "completed"
+    run = lab("model", model="q=21.0")
+    out(lab("record", id=key, action="run", execution=run.id))
+    c = dict(id=key, action="check", run="R1", output="q", against="M1")
+    assert lab("record", actor="agent:x", **c).status != "completed"
+    got = lab("record", actor="agent:x", action="source", kind="paper", title="T", ref="doi:1",
+              read=True)  # fmt: skip
+    assert not out(got)["data"]["source"]["read"]
+
+
+def test_a_tainted_investigation_cannot_search_without_asking(tmp_path, monkeypatch):
+    from vector.api.app import build_context
+    from vector.kernel.config import load_settings
+    from vector.tools import web
+
+    def never(*_a, **_k):
+        raise AssertionError("nothing may leave the computer")
+
+    monkeypatch.setattr(web, "search_scholarly", never, raising=False)
+    ctx = build_context(load_settings(profile="test", data_dir=str(tmp_path / "data"),
+                                      scholarly_providers=["openalex"]))  # fmt: skip
+
+    async def go():
+        first = await ctx.tools.submit("lab.model", {"model": "a=1"}, actor="system:core")
+        rec = await ctx.tools.submit(
+            "lab.investigate", {"question": "Which query is this?", "model": "a=1",
+                                "literature": True},
+            actor="system:core", derived_from=[first.id])  # fmt: skip
+        assert rec.status == "awaiting_approval"
+        from vector.tools.service import parse_actor
+
+        ctx.guardian.resolve(rec.approval_id, True, by=parse_actor("user:owner"))
+        return await ctx.tools.execute_approved(rec.id, by="user:owner")
+
+    rec = asyncio.run(go())
+    assert "could not run" in out(rec)["text"]
+    (search,) = ctx.tools.history(tool_id="web.search_scholarly")
+    assert search.tainted and search.status == "expired", (
+        search.status,
+        search.error,
+    )  # and no question is left behind
+    assert not ctx.guardian.pending()
+    ctx.close()
+
+
+def test_cancelling_an_investigation_stops_its_study(ctx):
+    slow = "a=0.1\ndx/dt=sin(400*t)*a-x\nx(0)=1"
+    args = {"question": "How does it end?", "model": slow, "end": 30, "kind": "scatter",
+            "factors": [{"name": "a", "low": 0, "high": 1}], "outputs": [{"name": "x"}],
+            "seconds": 100}  # fmt: skip
+
+    async def go():
+        work = asyncio.ensure_future(
+            ctx.tools.submit("lab.investigate", args, actor="user:owner"))  # fmt: skip
+        for _ in range(200):
+            await asyncio.sleep(0.05)
+            if ctx.tools.history(tool_id="lab.study", statuses=["running"]):
+                break
+        (top,) = ctx.tools.history(tool_id="lab.investigate", statuses=["running"])
+        ctx.tools.cancel(top.id, by="user:owner")
+        await work
+        for _ in range(40):
+            await asyncio.sleep(0.05)
+            (inner,) = ctx.tools.history(tool_id="lab.study")
+            if inner.status != "running":
+                break
+        return inner
+
+    assert asyncio.run(go()).status == "cancelled"
+
+
+def test_a_cancelled_study_of_plain_equations_stops():
+    from types import SimpleNamespace
+
+    from vector.tools import ToolError
+    from vector.tools.lab import Rig, StudyArgs
+
+    a = StudyArgs(model="a=1\nb=a", factors=[{"name": "a", "low": 0, "high": 1}],
+                  outputs=[{"name": "b"}])  # fmt: skip
+    rig = Rig(a, SimpleNamespace(cancel=asyncio.Event()))
+    rows, seen = [{"a": 1.0}] * 5, []
+    asyncio.run(rig.many(rows, ["b"], time.monotonic() + 9, seen.append))
+    rig.ctx.cancel.set()
+    with pytest.raises(ToolError, match="cancelled"):
+        asyncio.run(rig.many(rows, ["b"], time.monotonic() + 9, seen.append))
+    assert len(seen) == 5
+
+
+def test_two_background_studies_wait_for_each_other(client, auth):
+    body = {"tool": "study", "args": {"model": BEAM, "factors": [H], "outputs": [{"name": "d"}]}}
+    keys = [client.post("/api/v1/lab/jobs", json=body, headers=auth).json()["id"]
+            for _ in range(3)]  # fmt: skip
+    for _ in range(200):
+        got = [client.get(f"/api/v1/lab/jobs/{k}", headers=auth).json()["status"] for k in keys]
+        if set(got) == {"succeeded"}:
+            break
+        time.sleep(0.1)
+    assert got == ["succeeded"] * 3
+
+
+def test_report_cannot_load_or_link_anything(lab, client, auth):
+    bad = "![x](https://evil.example/p.png) [go](javascript:1) \u202e<img src=x>"
+    key = out(lab("record", action="create", question=bad))["data"]["id"]
+    r = client.get(f"/api/v1/lab/investigations/{key}", headers=auth).json()["report"]
+    assert "![" not in r and "](" not in r.replace("\\](", "") and "<img" not in r
+    assert "\u202e" not in r
+    assert client.get(f"/api/v1/lab/investigations/{key}").status_code in (401, 403)
+
+
 def test_only_the_owner_measures(lab, client, ctx, auth):
     key = out(lab("record", action="create", question="How warm does it get?"))["data"]["id"]
     m = {"id": key, "what": "T", "value": 41.2, "unit": "°C", "how": "thermometer, 3 readings"}
@@ -214,7 +361,10 @@ def test_rest_jobs_and_resources(client, auth):
     time.sleep(0.5)
     t = time.monotonic()
     assert c.delete(f"/api/v1/lab/jobs/{key}", headers=auth).json()["status"] == "cancelled"
-    assert time.monotonic() - t < 5
+    took = time.monotonic() - t
+    last = client.app.state.ctx.tools.history(tool_id="lab.study", limit=1)[0] if hasattr(
+        client.app.state, "ctx") else None  # fmt: skip
+    assert took < 5, last
     assert c.post("/api/v1/lab/jobs", json={"tool": "record"}, headers=auth).status_code == 422
     # through the family route, and gone after deleting
     made = c.post("/api/v1/lab/record", headers=auth,

@@ -373,6 +373,15 @@ class Guardian:
             found = _from_row(row) if row else None
         return found
 
+    def withdraw(self, approval_id: str, why: str) -> None:
+        """Take back a pending question that nobody needs answered. It can only end a request."""
+        approval = self.get_approval(approval_id)
+        if approval is None:
+            return
+        with self._lock:
+            if approval.status is ApprovalStatus.PENDING:
+                self._mark_expired(approval, why)
+
     def resolve(self, approval_id: str, approve: bool, *, by: Actor) -> Approval:
         if by.kind is not ActorKind.USER:
             self.audit.append(str(by), "approval.resolve", "denied", {"approval_id": approval_id})
