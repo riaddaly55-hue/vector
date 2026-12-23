@@ -372,3 +372,44 @@ def test_whole_numbers_come_equally_often():
     got = [f.at(u) for u in np.linspace(0, 1, 3000, endpoint=False)]
     assert [got.count(k) for k in (2, 3, 4)] == [1000, 1000, 1000]
     assert [f.at(f.share(k)) for k in (2, 3, 4)] == [2, 3, 4]
+
+
+@pytest.mark.parametrize("many", [1, 2, 10, 50])
+def test_every_one_of_many_short_events_counts(many):
+    """Bumps of a road, by place and not by time: each has the area w·√π."""
+    m = formula.Model("ds/dt=1; F=exp(-((s%20-10)/0.1)^2); dW/dt=F; s(0)=0; W(0)=0")
+    got = m.run({}, 20 * many)["final"]["W"]
+    assert got == pytest.approx(many * 0.1 * math.sqrt(math.pi), rel=2e-6)
+
+
+@pytest.mark.parametrize("width", [0.05, 0.2, 0.5, 1])
+def test_events_of_every_width_and_a_plain_sawtooth(width):
+    m = formula.Model(f"dx/dt=1; p=x%10-5; dy/dt=exp(-(p/{width})^2); x(0)=0; y(0)=0")
+    assert m.run({}, 600)["final"]["y"] == pytest.approx(60 * width * math.sqrt(math.pi), rel=2e-6)
+
+
+def test_short_events_without_a_jump():
+    from scipy.special import ive
+
+    m = formula.Model("dx/dt=1; dy/dt=exp(500*(cos(2*pi*x/10)-1)); x(0)=5; y(0)=0")
+    for end in (20, 200, 2000):
+        assert m.run({}, end)["final"]["y"] == pytest.approx(end * ive(0, 500), rel=5e-6)
+
+
+def test_a_surface_through_points_on_one_line():
+    a = np.c_[np.ones(6), np.linspace(0, 1, 6)]
+    got = study._surface(a, a[:, 1:] * 2)(np.array([[1, 0.5]]))
+    assert float(got[0, 0]) == pytest.approx(1, abs=0.01)
+
+
+def test_a_name_of_a_constant_that_the_owner_uses_himself():
+    from vector.core.engines import _lab
+
+    got = _lab("dc/dt = -0.1*c, c0 = 5, c(0) = c0, for 3 hours")
+    assert got.arguments["end"] == 3 and got.arguments["unit"] == "h"
+
+
+def test_a_value_beyond_all_numbers_says_what_to_do():
+    m = formula.Model("dx/dt=1; y=exp(x); dz/dt=y; x(0)=0; z(0)=0")
+    with pytest.raises(formula.FormulaError, match="limit it"):
+        m.run({}, 1000)

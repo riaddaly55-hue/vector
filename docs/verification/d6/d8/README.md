@@ -67,5 +67,9 @@ Relative error is the error divided by the reference. The cases run again from t
   `tests/test_lab.py`), as was believed then.
 - Second review (47fc32a): **3/5, rejected**. Most of it held, but: short events that depend on a state were still passed over, and a
   small seed that arrives late got a wrong size; on a border `>` counted as `>=`; chat read "for 5 ms" as t = 5; and a failed check could
-  still be closed by a detour over a crash, a shifted reference, a renamed input or an unrelated model. Fixed, each with a test
-  against a closed form or a second solver. Third review: open.
+  still be closed by a detour over a crash, a shifted reference, a renamed input or an unrelated model. Fixed.
+- Third review (d284bca): **3/5, rejected**. All earlier cases right, but: of many short events that depend on a state only the first few
+  counted (50 bumps gave the result of one); "room before failure" crashed whenever a value had no break; `c0` of the owner's own
+  was read as the speed of light; a result that happens to equal an input could not be checked and the investigation was lost;
+  "find the best" could end in a matrix error. Fixed, each with a test; a wrongly typed reference can now be corrected.
+  Fourth review: open.

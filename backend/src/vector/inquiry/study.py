@@ -381,6 +381,7 @@ def limits(fs: list[Factor], outs: list[Output], n: int) -> Study:
             "down": None,
             "up": None,
             "tried": 0,
+            "range": [f.low, f.high],
             "way": [[base[i], float(y0[0, held[0]])]],
         }
         for i, f in enumerate(fs)
@@ -464,6 +465,14 @@ def limits(fs: list[Factor], outs: list[Output], n: int) -> Study:
 # ---- best values
 
 
+def _surface(a: Arr, q: Arr, **more: Any) -> RBFInterpolator:
+    """A smooth surface through the runs. Points that lie on one line or face carry no plane."""
+    try:
+        return RBFInterpolator(a, q, kernel="cubic", degree=1, **more)
+    except (np.linalg.LinAlgError, ValueError):
+        return RBFInterpolator(a, q, kernel="linear", degree=0, **more)
+
+
 def best(fs: list[Factor], outs: list[Output], n: int, goal: str = "least",
          target: float = 0.0, seed: int = 1) -> Study:  # fmt: skip
     """Best setting for the first output that keeps every limit. A spread-out start, then settings
@@ -501,7 +510,7 @@ def best(fs: list[Factor], outs: list[Output], n: int, goal: str = "least",
         near = np.argsort(np.linalg.norm(a - top, axis=1))[: max(12, 6 * k)]
         scale = q[near].std(axis=0)
         scale[scale == 0] = 1
-        fine = RBFInterpolator(a[near], q[near] / scale, kernel="cubic", degree=1)
+        fine = _surface(a[near], q[near] / scale)
 
         def aim(x: Arr) -> float:
             v = float(fine(x[None])[0, 0])
@@ -543,7 +552,7 @@ def best(fs: list[Factor], outs: list[Output], n: int, goal: str = "least",
         scale = q.std(axis=0)
         scale[scale == 0] = 1
         near_by = 120 if len(a) > 300 else None
-        rough = RBFInterpolator(a, q / scale, kernel="cubic", degree=1, neighbors=near_by)
+        rough = _surface(a, q / scale, neighbors=near_by)
         guess = np.asarray(rough(pool)) * scale
         fake = rank(np.r_[q, guess])[len(q) :]
         new: list[Arr] = []
@@ -744,7 +753,7 @@ def reduced(fs: list[Factor], outs: list[Output], n: int, seed: int = 1) -> Stud
             tries[-1]["miss"] = miss
         if len(z) >= 3 * (k + 1):
             miss = np.concatenate([
-                np.asarray(RBFInterpolator(z[folds != j], v[folds != j], kernel="cubic", degree=1)(
+                np.asarray(_surface(z[folds != j], v[folds != j])(
                     z[folds == j])) - v[folds == j] for j in range(8)])  # fmt: skip
             tries.append(_tried("smooth", miss, [], []))
             tries[-1]["miss"] = miss

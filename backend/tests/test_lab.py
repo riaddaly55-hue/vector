@@ -548,3 +548,53 @@ def test_whole_numbers_stay_whole_in_a_study(lab):
         )
     )
     assert o["data"]["result"]["x"] == [18, 19, 20, 21]
+
+
+def test_no_break_is_a_result(lab):
+    o = out(lab("study", kind="limits", model="F=100\nh=5\ny=2*F",
+                factors=[{"name": "F", "low": 50, "high": 900}, {"name": "h", "low": 1, "high": 9}],
+                outputs=[{"name": "y", "most": 1000}]))  # fmt: skip
+    assert "h (now 5)" in o["text"] and "no break found in" in o["text"]
+
+
+def test_a_result_that_equals_an_input_can_be_checked(lab):
+    for model, output, ref in (
+        ("V=20\nR1=10\nR2=10\nVout=V*R2/(R1+R2)", "Vout", 10),
+        ("k=100\nm=1\ndx/dt=v\ndv/dt=(100-k*x-20*v)/m\nx(0)=0\nv(0)=0", "x", 1),
+    ):
+        o = out(lab("investigate", question="What comes out?", model=model,
+                    reference={**REF, "output": output, "value": ref}))  # fmt: skip
+        assert o["data"]["standing"] == "checked against a published value", model
+    # an input under another name or in another unit is still an input, and the work is kept
+    for line in ("f2=F*1.000001", "f2=F/1000", "f2=F+0", "a=F\nf2=a*1"):
+        o = out(lab("investigate", question="What comes out?", model=f"F=100\n{line}",
+                    reference={**REF, "output": "f2", "value": 100}))  # fmt: skip
+        assert "Not checked: f2 is a number that was put" in o["text"]
+        assert o["data"]["standing"] == "simulated only, not checked"
+
+
+def test_a_fitted_value_in_another_unit_stays_fitted(lab):
+    m = "F=100\nk=50\nd=F/k"
+    rec, fix, f = _failed(lab, m)
+    fix(f)
+    new = m.replace("k=50", "k=11.111111") + "\nu=1000\ndm=d/1000\ndu=d/u\ne=F/k\nw=d^2"
+    run = out(rec("run", execution=lab("model", model=new).id, failure=f))["data"]["kept"]["id"]
+    for output, ref, fitted in (("dm", 0.009, 1), ("du", 0.009, 1), ("e", 9, 1), ("w", 81, 0)):
+        got = out(rec("check", run=run, output=output, reference=ref, tolerance_pct=1,
+                      against="S1"))  # fmt: skip
+        assert got["data"]["kept"]["fitted"] == bool(fitted), output
+
+
+def test_a_wrongly_typed_reference_can_be_corrected(lab):
+    rec, _, f = _failed(lab, "F=100\nk=50\nd=F/k", 20)
+    assert "same reference" in why(rec("correct", failure=f, reference=20, text="typo"))
+    assert "say what was wrong" in why(rec("correct", failure=f, reference=2))
+    got = out(rec("correct", failure=f, reference=2, text="a digit too many"))["data"]
+    assert got["standing"] == "agrees with a reference that was corrected after the check failed"
+    # both values stay in the record, and it is no validation
+    kept = out(lab("records", id=got["id"]))["data"]["state"]
+    assert [c["reference"] for c in kept["checks"]] == [20, 2]
+    assert "from 20 to 2: a digit too many" in kept["failures"][0]["change"]
+    ok = dict(stage="validation", label="validated", text="agrees", sources=["S1"], refs=["C2"])
+    assert rec("entry", **ok).status == "failed"
+    assert "no open check" in why(rec("correct", failure=f, reference=3, text="again"))

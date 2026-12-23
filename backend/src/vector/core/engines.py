@@ -1965,7 +1965,10 @@ def _lab(text: str) -> EngineIntent | None:
     if end is not None:
         args["end"] = end
         kind = next((k for k, rule in _TIME_UNITS if re.match(rule, unit)), None) if unit else None
-        if kind and any(re.search(rf"\b{k}\b", text) for k in _SI_CONSTANTS):
+        if kind and any(
+            re.search(rf"\b{k}\b", text) and not any(re.match(rf"{k}\b", x) for x in lines)
+            for k in _SI_CONSTANTS
+        ):
             args["end"] = end * _IN_SECONDS[kind]  # g0 and the like are written in seconds
             en, ar = f"{en}, t in seconds", f"{ar}، الزمن بالثواني"
         elif kind:  # rates per minute or per second? The tool answers both ways

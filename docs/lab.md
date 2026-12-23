@@ -24,8 +24,11 @@ opens a failure: FAILED → ANALYZED → REPAIR → RETEST. It closes only when 
 model are recorded and that run passes the same check: the same result, the same reference, no wider tolerance. A retest that
 crashes hands the unmet check on to the next failure, and a run of another model repairs nothing. Until then
 the investigation reads "Failed, not repaired yet". An agreement reached that way is marked: the model was changed to meet this
-value, so it is no validation, under whatever name or reference the value is checked again; that needs a check of another
-result. A number that was put into the model (a given value, a start value) cannot be checked, also not under another name.
+value, so it is no validation; that needs a check of another result. The mark follows the value under another name, in another
+unit (`dm = d/1000`) or against a slightly shifted reference; it does not follow a longer calculation from it (`d^2`). A number
+that was put into the model (a given value, a start value) cannot be checked, also not under another name or in another unit.
+A result that merely has the same number as an input can. A reference that was typed in wrongly can be corrected by the owner
+with a reason: both values stay in the record, and agreement with the corrected one is not counted as a validation.
 What was changed and why is the owner's own statement: VECTOR checks that the model did change, not whether the reason is true.
 
 Every entry has one of 13 evidence labels, and each label must bring something: a "known fact" a source, a "simulated
@@ -39,7 +42,8 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
   LSODA (relative tolerance 1e-9; 1e-8 in studies, 1e-6 for shares and scatter), each quantity on its own scale, set anew
   after every jump. Jumps by the clock (pulses, doses, pulse width control) are found beforehand and the solver stops at each;
   jumps that depend on the course (contact, `sign(x)`) are located while it runs. Then the course is looked at again at 20,000
-  points or more: a step that passed over a switch or a short event is thrown away and taken again in small steps. Exactly on a
+  points or more. Where a rate bends sharply inside a step, the rates are added up over that step; when the sum does not give the
+  change of the course, the step passed over an event, is thrown away and taken again in small steps. Exactly on a
   border `>` and `>=` differ as written. A switch without a band between on and off is refused with a hint.
   Largest and smallest values are searched on the solution itself, not on the points of the picture.
 - **Constants** (`g0`, `c0`, …) that a model uses without giving them are named in the answer. `R` and `e` mean several things

@@ -215,6 +215,34 @@ def repair(state: dict[str, Any], failure: str, change: str) -> dict[str, Any]:
     return fault
 
 
+def correct(state: dict[str, Any], failure: str, reference: float, why: str,
+            by: str = "user:owner") -> dict[str, Any]:  # fmt: skip
+    """The reference was written down wrongly, the model stays as it is. Both values are kept,
+    and agreement with the corrected one is no independent check."""
+    fault = _find(state, "failures", failure)
+    if not by.startswith("user:"):
+        raise RecordError("only the owner corrects a reference")
+    if not why.strip():
+        raise RecordError("say what was wrong with the reference")
+    if not fault["check"] or fault["status"] in ("retested", "failed again"):
+        raise RecordError(f"{failure} is no open check against a reference")
+    old = _find(state, "checks", fault["check"])
+    if old["against"].startswith("M"):
+        raise RecordError("a measurement is not corrected: enter the new one")
+    if _near(old["reference"], reference):
+        raise RecordError("this is the same reference")
+    kept = check(state, old["run"], old["output"], reference, old["tolerance_pct"], old["against"],
+                 f"reference corrected from {old['reference']:.6g}", by)  # fmt: skip
+    kept["corrected"] = old["reference"]
+    fault["why"] = fault["why"] or why.strip()[:2000]
+    fault["change"] = f"reference corrected from {old['reference']:.6g} to {reference:.6g}: {why}"[
+        :2000
+    ]
+    fault["retest"] = old["run"]
+    fault["status"] = "retested" if kept["passed"] else "failed again"
+    return kept
+
+
 def open_failures(state: dict[str, Any]) -> list[dict[str, Any]]:
     """Failures that were not repaired and run again. One that failed again is followed by its
     own successor."""
@@ -243,8 +271,8 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
     if not r["ok"] or output not in held:
         raise RecordError(f"{run_id} has no output {output[:60]!r}")
     if _put_in(r, output):
-        raise RecordError(f"{output[:60]} was put into the model, or is a number that was put "
-                          "into it, not calculated by it: a check of it says nothing")  # fmt: skip
+        raise RecordError(f"{output[:60]} is a number that was put into the model, not one "
+                          "that it calculated: a check of it says nothing")  # fmt: skip
     what = "measurements" if against.startswith("M") else "sources"
     base = _find(state, what, against)
     if what == "measurements" and not by.startswith("user:"):
@@ -265,7 +293,7 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
         "absolute": off, "relative": off / abs(reference) if reference else None,
         "tolerance_pct": tolerance_pct, "passed": abs(off) <= room, "note": note.strip()[:1000],
         "by": by, "kind": "experiment" if what == "measurements" else base["kind"],
-        "fitted": _aimed(state, value, reference, output),
+        "fitted": _aimed(state, r, output, reference),
     })  # fmt: skip
     if not kept["passed"]:
         _put(state, "failures", "F", {
@@ -279,16 +307,34 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
     return kept
 
 
-def _aimed(state: dict[str, Any], value: float, reference: float, output: str) -> bool:
-    """Was the model changed to give this value? It is so when an earlier check failed and the
-    result now lies where that check wanted it, whatever reference or name is used now."""
+def _root(run: dict[str, Any], output: str) -> tuple[str, float]:
+    """The value of which this output is only a multiple, and the factor."""
+    name, _, end = output.partition(".")
+    far, times = run.get("roots", {}).get(name, (name, 1.0))
+    if times < 0:
+        end = {"most": "least", "least": "most"}.get(end, end)
+    return (f"{far}.{end}" if end else far), float(times)
+
+
+def _aimed(state: dict[str, Any], run: dict[str, Any], output: str, reference: float) -> bool:
+    """Was the model changed to give this value? It is so when an earlier check of the same thing
+    failed (under this name, another name, or in another unit) and the result now lies where that
+    check wanted it."""
+    root, times = _root(run, output)
+    value = float(run["outputs"][output])
     for c in state["checks"]:
         if c["passed"]:
             continue
+        old, scale = _root(_find(state, "runs", c["run"]), c["output"])
+        there = run["outputs"].get(c["output"])
+        if root == old:
+            unit = scale / times
+        elif there is not None and _near(float(there), value):
+            unit = 1.0
+        else:
+            continue
         room = c["tolerance_pct"] / 100 * abs(c["reference"])
-        if abs(value - c["reference"]) <= room or (
-            c["output"] == output and abs(reference - c["reference"]) <= room
-        ):
+        if min(abs(x * unit - c["reference"]) for x in (value, reference)) <= room:
             return True
     return False
 
@@ -304,15 +350,27 @@ def _same(failed: dict[str, Any], output: str, reference: float, tolerance_pct: 
 
 
 def _put_in(run: dict[str, Any], output: str) -> bool:
-    """Is this output only an input handed back, under its own or another name?"""
-    if output in run.get("given", []) or output.startswith("values."):
+    """Is this output only an input handed back, under its own or another name or unit?
+
+    Decided by how the output is made and not by its number: a result may well be equal to
+    something that was given."""
+    given = run.get("given", [])
+    if output in given or output.startswith("values."):
         return True
     value = float(run["outputs"][output])
-    name = output.rsplit(".", 1)[-1]
-    # a default of the tool counts only under its own name: 300 points are no result of 300
-    named = [d[name] for d in (run.get("settings", {}), run.get("defaults", {})) if name in d]
-    put = [*run.get("inputs", {}).values(), *named]
-    return any(isinstance(x, (int, float)) and _near(float(x), value) for x in put)
+    root, times = _root(run, output)
+    if root in given:
+        tens = math.log10(abs(times))
+        return abs(tens - round(tens)) < 1e-3
+    name, _, end = root.partition(".")
+    if end in ("most", "least") and name in run.get("starts", {}):
+        return _near(float(run["starts"][name]) * times, value)  # never went beyond its start
+    if run.get("equations"):
+        return False
+    # another tool: the same name and the same number
+    last = output.rsplit(".", 1)[-1]
+    named = [d[last] for d in (run.get("settings", {}), run.get("defaults", {})) if last in d]
+    return any(isinstance(x, (int, float)) and _near(float(x), value) for x in named)
 
 
 def standing(state: dict[str, Any]) -> str:
@@ -327,6 +385,8 @@ def standing(state: dict[str, Any]) -> str:
         return "checked against published measurements"
     if passed:
         return "checked against a published value"
+    if any(evidence.owner(c) and "corrected" in c for c in near):
+        return "agrees with a reference that was corrected after the check failed"
     if any(evidence.owner(c) and c.get("fitted") for c in near):
         return "agrees after a repair that aimed at this value, not checked independently"
     if any(evidence.owner(c) for c in near):

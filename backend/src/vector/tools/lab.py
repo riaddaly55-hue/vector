@@ -189,7 +189,8 @@ class InvestigateArgs(Target):
 
 class RecordArgs(Args):
     id: str = Field(default="", max_length=40)
-    action: Literal["create", "source", "cite", "entry", "run", "analyze", "repair", "check"]
+    action: Literal["create", "source", "cite", "entry", "run", "analyze", "repair", "correct",
+                    "check"]  # fmt: skip
     title: str = Field(default="", max_length=400)
     question: Text = ""
     # source
@@ -625,7 +626,8 @@ async def _study(a: StudyArgs, ctx: ToolContext) -> LabOut:
         "seconds": took, "plan": plan, "goal": a.goal, "aim": a.target,
         "refusals": [{"why": k, "count": v} for k, v in rig.refused.items()],
         "base": {o.name: v for o, v in zip(outs, now, strict=True)},
-        "args": a.args, "model": a.model, "end": a.end, "held": held,
+        "args": a.args, "model": a.model, "end": a.end,
+        "starts": rig.model.begins() if rig.model is not None else {},
     }  # fmt: skip
     text = _tell(a, data) + (f"{plan['note']}. " if plan["note"] else "")
     if rig.refused:
@@ -793,7 +795,8 @@ def _limit_text(r: dict[str, Any]) -> str:
         text += f"{row['factor']} (now {_say(row['base'])}): " + (
             "; ".join(parts)
             or f"no break found in {row['tried']} settings over its range (one narrower than "
-            f"about {_say((row['high'] - row['low']) / max(1, row['tried']))} may be missed)"
+            f"about {_say((row['range'][1] - row['range'][0]) / max(1, row['tried']))} may be "
+            "missed)"
         ) + ". "  # fmt: skip
     return text + "Each factor alone, the others as they are now. "
 
@@ -899,6 +902,19 @@ def _full(ctx: ToolContext, rec: Any) -> dict[str, Any]:
         return dict(rec.arguments)
 
 
+def _made_of(text: str) -> tuple[list[str], dict[str, tuple[str, float]]]:
+    """Given names of a model, and values that are only multiples of another."""
+    if not text.strip():
+        return [], {}
+    from vector.inquiry.formula import Model
+
+    try:
+        m = Model(text)
+        return list(m.given()), m.roots()
+    except ValueError:
+        return [], {}
+
+
 def _kept(rec: Any, full: dict[str, Any] | None = None) -> dict[str, Any]:
     """A run as the investigation keeps it, taken from the stored tool execution."""
     args = dict(rec.arguments)
@@ -909,23 +925,20 @@ def _kept(rec: Any, full: dict[str, Any] | None = None) -> dict[str, Any]:
         settings = {"kind": args.get("kind", "sweep"), "of": args.get("tool") or "equations", **{
             f["name"]: f"{f['low']:g} to {f['high']:g}" for f in args["factors"]}}  # fmt: skip
         outputs = flat(body.get("base", {}))
-        put = flat(body.get("held", {}))
     else:
         settings = {k: v for k, v in args.items() if isinstance(v, str) and len(v) < 60}
         settings |= flat(args, 40)
         outputs = flat(body, 120)
-        put = {**flat(body.get("values", {})), **flat(body.get("starts", {}))}
-        if rec.tool_id != "lab.model":
-            put = flat(args)
         if rec.tool_id == "lab.model":  # what was calculated comes before what was given
             outputs = {k: outputs[k] for k in body.get("names", []) if k in outputs} | outputs
     ok = rec.status == "completed"
+    text = str(args.get("model") or "")
+    given, roots = _made_of(text) if ok else ([], {})
     return {
         "tool": rec.tool_id, "version": rec.tool_version, "execution": rec.id, "ok": ok,
         "error": "" if ok else str((rec.error or {}).get("message") or rec.status)[:500],
-        "settings": settings, "given": list(body.get("values", {})) if rec.tool_id == "lab.model"
-        else [], "inputs": put, "defaults": flat(full or {}),
-        "equations": str(args.get("model", ""))[:4000], "outputs": outputs,
+        "settings": settings, "given": given, "roots": roots, "defaults": flat(full or {}),
+        "starts": flat(body.get("starts", {})), "equations": text[:4000], "outputs": outputs,
         "text": str(out.get("text", ""))[:2000],
     }  # fmt: skip
 
@@ -960,6 +973,8 @@ async def _record(a: RecordArgs, ctx: ToolContext) -> LabOut:
                     return record.analyse(s, a.failure, a.text)
                 if a.action == "repair":
                     return record.repair(s, a.failure, a.text)
+                if a.action == "correct":
+                    return record.correct(s, a.failure, a.reference, a.text, ctx.actor)
                 got = record.check(s, a.run, a.output, a.reference, a.tolerance_pct, a.against,
                                    a.note, ctx.actor)  # fmt: skip
                 record.reach(s, "validation", "left out before the check")
@@ -1029,14 +1044,16 @@ async def _investigate(a: InvestigateArgs, ctx: ToolContext) -> LabOut:
             said.append(studied["text"])
         else:
             said.append(f"The experiment failed: {studied['error']}.")
-    if first["ok"] and a.reference and against:
-        ref = a.reference
+    c, ref = None, a.reference
+    if first["ok"] and ref and against:
         try:
             c = record.check(
                 state, first["id"], ref.output, ref.value, ref.tolerance_pct, against, by=ctx.actor
             )
-        except ValueError as exc:
-            raise _refused(exc) from exc
+        except ValueError as exc:  # what was calculated is kept without the check
+            c = None
+            said.append(f"Not checked: {exc}.")
+    if c is not None and ref is not None:
         off = "" if c["relative"] is None else f", {100 * c['relative']:+.3g} %"
         line = (f"{ref.output} is {_say(c['value'])}, the reference {_say(ref.value)}{off} "
                 f"(allowed ±{ref.tolerance_pct:g} %)")  # fmt: skip
@@ -1198,7 +1215,7 @@ def lab_tools() -> list[Tool]:
                 side_effect="local_write" if writes else "none",
                 status="implemented",
                 timeout_s=seconds,
-                version="0.4.0",
+                version="0.5.0",
                 idempotent=not writes,
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Methods, labels and limits in docs/lab.md.",

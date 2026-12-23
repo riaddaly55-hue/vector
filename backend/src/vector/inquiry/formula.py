@@ -251,6 +251,7 @@ class Model:
             course.many(p) for t in trees for p in course.smooth_parts(t, moving, bound)
         ]
 
+        self._full = [course.many(x) for x in self.rates.values()]
         self._wild = [course.many(p) for t in trees for p in course.wild_terms(t, moving, bound)]
 
     def _sort(self) -> list[str]:
@@ -273,6 +274,28 @@ class Model:
             if not _names(tree) - set(self.constants):
                 out[k] = _built(tree)(dict(CONSTANTS))
         return out
+
+    def roots(self) -> dict[str, tuple[str, float]]:
+        """Values that are only another value times a plain number ("w = d/1000"): that value and
+        the number. Given numbers count as plain, unless the value is made of nothing else."""
+        given = self.given()
+        near: dict[str, tuple[str, float]] = {}
+        for k in self.order:
+            used = _names(self.values[k]) - set(self.constants)
+            made = used - set(given) or used
+            if len(made) != 1 or "t" in used or k in given:
+                continue
+            (of,) = made
+            fn, held = _built(self.values[k]), {**CONSTANTS, **given}
+            try:
+                y = [fn({**held, of: x}) for x in (1.0, 2.0, 3.7, -1.3)]
+            except (ValueError, ZeroDivisionError, OverflowError, KeyError):
+                continue
+            if y[0] and all(math.isclose(a, b * y[0], rel_tol=1e-12)
+                            for a, b in zip(y, (1.0, 2.0, 3.7, -1.3), strict=True)):  # fmt: skip
+                far, times = near.get(of, (of, 1.0))
+                near[k] = (far, times * y[0])
+        return near
 
     def run(
         self, changed: dict[str, float], end: float = 10.0, points: int = 300, rtol: float = 1e-9,
@@ -302,12 +325,16 @@ class Model:
                 try:
                     v[k] = fixed[k] if k in fixed else self._tight[k](v)
                 except (ValueError, ZeroDivisionError, OverflowError) as exc:
-                    raise FormulaError(f"{k} cannot be calculated: {exc}") from exc
+                    hint = f": {exc}"
+                    if "range" in hint or isinstance(exc, OverflowError):
+                        hint = (": a value grows beyond all numbers; limit it, for example "
+                                "exp(min(x, 50)) instead of exp(x)")  # fmt: skip
+                    raise FormulaError(f"{k} cannot be calculated{hint}") from exc
             return [self._rate[k](v) for k in states]
 
         s = course.System(
             states, start, rate, wide, v0, [(k, f) for k, f in wide if k in dict(self._clock)],
-            self._jumps, self._forced, self._wild,
+            self._jumps, self._forced, self._wild, self._full,
         )  # fmt: skip
         shown = [*states, *self._moving]
         try:
@@ -340,6 +367,14 @@ class Model:
             "line": {"t": t.tolist(), **{k: np.asarray(line[k]).tolist() for k in shown}},
             "jumps": max(0, len(seen) - 2), "starts": dict(zip(states, start, strict=True)),
         }  # fmt: skip
+
+    def begins(self) -> dict[str, float]:
+        """The states and their start values."""
+        v0 = {k: x for k, x in CONSTANTS.items() if k not in self.rates}
+        for k in self.order:
+            if k not in self._moving:
+                v0[k] = self._start(k, {}, v0)
+        return dict(zip(self.rates, self._starts(v0), strict=True))
 
     def _starts(self, v0: dict[str, float]) -> list[float]:
         """Start values; one may use the start of another."""

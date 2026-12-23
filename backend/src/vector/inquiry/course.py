@@ -163,6 +163,7 @@ class System:
     jumps: list[Jump]
     forced: list[Callable[[Table], Any]]  # smooth functions of time in the equations
     wild: list[Callable[[Table], Any]]  # summands that may change faster than the states
+    full: list[Callable[[Table], Any]]  # the rate of each state over many times
 
 
 @dataclass
@@ -350,7 +351,9 @@ class _Follow:
         self.pieces, self.seen = Pieces(), list(cuts)
         self.free = [(i, j) for i, j in enumerate(s.jumps) if not j.fixed]
         self.flips = self.quick = self.stuck = 0
-        self.doubt = [6] * len(s.wild)  # looks again that changed nothing, still allowed
+        self.doubt = [6.0] * len(s.wild)  # looks again that changed nothing, still allowed
+        self.loud = [0.0] * len(s.wild)  # largest value of each summand so far
+        self.events, self.last = 0, -math.inf  # short events found, and the last jump
         self.lo = self.hi = 0.0
         self.modes: dict[int, float] = {}
 
@@ -411,6 +414,8 @@ class _Follow:
             while now < b0:
                 to, step, deep = (small[-1][0], small[-1][1], small[-1][2]) if small else (
                     b0, most, 0)  # fmt: skip
+                if self.events > 5:  # many events: no use in solving to the end after each
+                    to = min(to, now + self.end / 50)
                 way, hit = self.stretch(now, to, step)
                 found = self.audit(way, hit, deep)
                 if isinstance(found, _Event):
@@ -418,6 +423,7 @@ class _Follow:
                     self.keep(way, found.start)
                     until = min(found.until, to)
                     hasty = way.at(np.array([until]))[:, 0]
+                    self.events += 1
                     small.append((until, min(step, found.step), deep + 1, found.which, hasty))
                     if found.opens > found.start:
                         small.append((found.opens, step, deep + 1, -1, hasty))
@@ -426,8 +432,9 @@ class _Follow:
                 hit = found
                 if hit is None:
                     self.keep(way, to)
+                    self.doubt = [min(6.0, n + 100 * (to - now) / self.end) for n in self.doubt]
                     now = to
-                    if small:
+                    if small and now >= small[-1][0]:
                         *_, which, hasty = small.pop()
                         off = np.abs(self.y - hasty)
                         if (
@@ -437,13 +444,16 @@ class _Follow:
                             ).all()
                         ):
                             self.doubt[which] -= 1
+                        elif which >= 0:
+                            self.doubt[which] = 6
                     while small and now >= small[-1][0]:
                         small.pop()
                     continue
                 at, i, side = hit
                 self.keep(way, at)
                 self.flips += 1
-                self.quick = self.quick + 1 if at - now < 1e-9 * self.end else 0
+                self.quick = self.quick + 1 if at - self.last < 1e-9 * self.end else 0
+                self.last = at
                 if self.quick > 8 or self.flips > MOST_JUMPS:
                     raise CourseError(
                         f"at t = {at:.6g} a switch flips back and forth without end, because it "
@@ -524,10 +534,33 @@ class _Follow:
                 hit = at, i, side
         return hit
 
+    def gaps(self, way: Pieces, v: Table, ts: Arr, x: Arr, step: Any, first: Any, n: Any) -> Arr:
+        """How far each step is from what its own rates add up to, against what is allowed. A step
+        that saw everything agrees; one that passed over an event does not."""
+        out = np.zeros(len(n))
+        wide = np.diff(ts, append=ts[-1])
+        wide[first[1:] - 1] = 0  # between two steps
+        ends = x[:, first[1:] - 1] - x[:, first[:-1]]
+        for k, f in enumerate(self.s.full):
+            r = np.broadcast_to(np.asarray(f(v), float), ts.shape)
+            pair = (r + np.append(r[1:], r[-1])) / 2 * wide
+            total = np.add.reduceat(pair, first[:-1])
+            # Richardson: the same with every other point, where the count allows it
+            rough = np.add.reduceat(np.abs(pair), first[:-1])
+            h = wide[first[:-1]]
+            slope = np.gradient(r)
+            total = total - h / 12 * (slope[first[1:] - 1] - slope[first[:-1]])
+            most = np.maximum(self.size[k], np.maximum.accumulate(np.abs(x[k]))[first[1:] - 1])
+            room = np.maximum(1e-5 * rough, 100 * self.rtol * most)
+            with np.errstate(all="ignore"):
+                part = np.abs(total - ends[k]) / room
+            out = np.maximum(out, np.where(np.isfinite(part), part, np.where(rough > 0, 2, 0)))
+        return out
+
     def audit(self, way: Pieces, hit: tuple[float, int, float] | None, deep: int
               ) -> tuple[float, int, float] | _Event | None:  # fmt: skip
         """Look at the course found much closer than the solver did."""
-        wild = [i for i, n in enumerate(self.doubt) if n > 0] if deep < 4 else []
+        wild = [i for i, n in enumerate(self.doubt) if n >= 1] if deep < 4 else []
         if not way.of or not (self.free or wild):
             return hit
         a, b = np.array(way.t0), np.array(way.t1)
@@ -544,6 +577,7 @@ class _Follow:
             if sooner is not None and (hit is None or sooner[0] < hit[0]):
                 hit = sooner
         event: _Event | None = None
+        gap: Arr | None = None
         if wild:
             v = self.look(ts, x)
         for i in wild:
@@ -551,6 +585,7 @@ class _Follow:
             large = np.abs(q).max()
             if not np.isfinite(large) or large == 0:
                 continue
+            large = self.loud[i] = max(self.loud[i], float(large))
             span = np.maximum.reduceat(q, first[:-1]) - np.minimum.reduceat(q, first[:-1])
             found: tuple[float, float, float, float] | None = None
             m = 1  # bends of every width, from two looks to a sixteenth of the step
@@ -563,6 +598,10 @@ class _Follow:
                        > np.maximum(0.01 * span[mid], 1e-9 * large))
                     & (span[mid] > 1e-9 * large)
                 )  # fmt: skip
+                if len(off):
+                    if gap is None:
+                        gap = self.gaps(way, v, ts, x, step, first, n)
+                    off = off[gap[step[off + m]] > 1]
                 if len(off):
                     at = off + m
                     k = step[at[0]]
@@ -647,7 +686,7 @@ def extremes(s: System, p: Pieces, seen: list[float], shown: list[str]
             x = sign * np.asarray(v[k])
             i = int(np.argmax(x))
             top, at = float(x[i]), float(t[i])
-            for m in _tops(x, i):
+            for m in _tops(x, t, i):
                 lo, hi = float(t[max(0, m - 1)]), float(t[min(len(t) - 1, m + 1)])
                 for _ in range(3):
                     if hi - lo <= 8 * math.ulp(hi):
@@ -663,13 +702,16 @@ def extremes(s: System, p: Pieces, seen: list[float], shown: list[str]
     return most, least, when
 
 
-def _tops(x: Arr, best: int) -> list[int]:
+def _tops(x: Arr, t: Arr, best: int) -> list[int]:
     """The largest value and the few other peaks that may be higher between two looks."""
     a, b, c = x[:-2], x[1:-1], x[2:]
     peak = np.flatnonzero((b >= a) & (b > c)) if len(x) > 2 else np.array([], int)
     if len(peak) < 2:
         return [best]
-    bend = np.maximum(2 * b[peak] - a[peak] - c[peak], 1e-300)
-    guess = b[peak] + bend / 4  # no parabola through the three rises further
-    near = peak[np.argsort(-guess)[:6]] + 1
+    # top of the parabola through the three looks, which are not evenly spaced
+    h, k = t[peak + 1] - t[peak], t[peak + 2] - t[peak + 1]
+    up, down = (b[peak] - a[peak]) / h, (c[peak] - b[peak]) / k
+    slope, bend = (up * k + down * h) / (h + k), np.maximum(2 * (up - down) / (h + k), 1e-300)
+    guess = b[peak] + slope**2 / (2 * bend)
+    near = peak[np.argsort(-guess)[:8]] + 1
     return [best, *(int(m) for m in near if m != best)]
