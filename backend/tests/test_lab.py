@@ -1,6 +1,7 @@
 """Virtual laboratory (Directive #8): tools, investigations, jobs and chat rules."""
 
 import asyncio
+import math
 import time
 
 import pytest
@@ -435,6 +436,92 @@ def test_only_the_same_check_closes_a_failure(lab):
     got = out(rec("check", run=run, output="d", reference=9, tolerance_pct=REF["tolerance_pct"],
                   against="S1"))  # fmt: skip
     assert got["data"]["standing"] != "failed, not repaired yet"
+
+
+def _failed(lab, model, value=9):
+    """An investigation whose first check failed, and a way to add to it."""
+    o = out(lab("investigate", question="How far does it move?", model=model,
+                reference={**REF, "value": value}))  # fmt: skip
+    key = o["data"]["id"]
+
+    def rec(action, **a):
+        return lab("record", id=key, action=action, **a)
+
+    def fix(failure):
+        out(rec("analyze", failure=failure, text="because"))
+        out(rec("repair", failure=failure, text="changed"))
+
+    return rec, fix, o["data"]["state"]["failures"][0]["id"]
+
+
+def test_a_crash_does_not_close_the_check_before_it(lab):
+    m = "F=100\nk=50\nd=F/k\ns=F*3"
+    rec, fix, f = _failed(lab, m)
+    fix(f)
+    crash = lab("model", model=m.replace("F/k", "F/0"))
+    out(rec("run", execution=crash.id, failure=f))
+    fix("F2")
+    # the first model again would close the crash and leave the check behind
+    assert "nothing was changed" in why(rec("run", execution=lab("model", model=m).id,
+                                            failure="F2"))  # fmt: skip
+    other = lab("model", model=m.replace("50", "49"))
+    got = out(rec("run", execution=other.id, failure="F2"))
+    assert got["data"]["standing"] == "failed, not repaired yet"
+    out(rec("check", run=got["data"]["kept"]["id"], output="s", reference=300, against="S1"))
+    r = rec("entry", stage="documentation", label="design", text="report")
+    assert "still open" in why(r)
+
+
+def test_another_model_repairs_nothing(lab):
+    key = out(lab("record", action="create", question="What is b?"))["data"]["id"]
+    out(lab("record", id=key, action="run", execution=lab("model", model="a=0\nb=1/a").id))
+    for a in ("analyze", "repair"):
+        out(lab("record", id=key, action=a, failure="F1", text="because"))
+    z = lab("model", model="z=1\nq=z*7")
+    assert "another model" in why(lab("record", id=key, action="run", execution=z.id, failure="F1"))
+    good = lab("model", model="a=2\nb=1/a")
+    got = out(lab("record", id=key, action="run", execution=good.id, failure="F1"))
+    assert got["data"]["standing"] == "simulated only, not checked"
+
+
+def test_a_fitted_value_stays_fitted_under_any_reference_and_name(lab):
+    m = "F=100\nk=50\nd=F/k"
+    rec, fix, f = _failed(lab, m)
+    fix(f)
+    new = m.replace("k=50", "k=11.111111") + "\nway=d*1"
+    run = out(rec("run", execution=lab("model", model=new).id, failure=f))["data"]["kept"]["id"]
+    for output, ref in (("d", 9), ("d", 9.001), ("way", 9.002)):
+        got = out(rec("check", run=run, output=output, reference=ref, tolerance_pct=1,
+                      against="S1"))  # fmt: skip
+        assert got["data"]["kept"]["fitted"], (output, ref)
+        assert "not checked independently" in got["data"]["standing"]
+
+
+def test_what_was_put_in_cannot_be_checked_under_another_name(lab):
+    key = out(lab("record", action="create", question="What does it show?"))["data"]["id"]
+    s = out(lab("record", action="source", title="Book", ref="p. 1", kind="textbook"))
+    out(lab("record", id=key, action="cite", source=s["data"]["source"]["key"]))
+    study_args = dict(kind="sweep", model="F=100\ny=2*F",
+                      factors=[{"name": "F", "low": 50, "high": 150}],
+                      outputs=[{"name": "F"}, {"name": "y"}])  # fmt: skip
+    for r, output, ref in (
+        (lab("model", model="F=100\nf2=F"), "f2", 100),
+        (lab("model", model="dx/dt=-x\nx(0)=5"), "x.most", 5),
+        (lab("study", **study_args), "F", 100),
+        (lab("study", **study_args), "runs", 41),
+    ):
+        run = out(lab("record", id=key, action="run", execution=r.id))["data"]["kept"]["id"]
+        c = lab("record", id=key, action="check", run=run, output=output, reference=ref,
+                against="S1")  # fmt: skip
+        assert "put into the model" in why(c) or "no output" in why(c)
+    good = lab("record", id=key, action="check", run="R3", output="y", reference=200, against="S1")
+    assert out(good)["data"]["kept"]["passed"]
+
+
+def test_both_readings_of_a_time_unit(lab):
+    o = out(lab("model", model="R=1000\nC=1e-6\ndq/dt=-q/(R*C)\nq(0)=1", end=5, unit="ms"))
+    assert o["data"]["in_seconds"]["final"]["q"] == pytest.approx(math.exp(-5), rel=1e-6)
+    assert "0.006738" in o["text"] and "do not say in which unit" in o["text"]
 
 
 def test_todays_value_and_names_of_constants(lab):

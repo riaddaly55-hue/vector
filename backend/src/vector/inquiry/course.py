@@ -4,7 +4,9 @@ A solver that chooses its own steps passes over short pulses, and values looked 
 miss their peaks. So every place where an expression jumps is found first (``step``, ``sign``,
 ``%``, ``a if x > y else b``): times that are fixed beforehand by solving for them, jumps that
 depend on the course itself while it is calculated. Between jumps the equations are smooth and are
-solved with LSODA; largest and smallest values are searched on the solution itself."""
+solved with LSODA. Then the course found is looked at again closely (``_Follow.audit``): a step that
+passed over a switch or a short event is thrown away and taken again in small steps. Largest and
+smallest values are searched on the solution itself."""
 
 from __future__ import annotations
 
@@ -83,6 +85,7 @@ class Jump:
     where: Callable[[Table], Any]
     whole: bool  # % jumps at every whole number
     fixed: bool  # depends on time only
+    border: float = 1.0  # the place held exactly on the border: 1 above, 0 below, 0.5 neither
 
 
 def jumps(tree: ast.AST, moving: set[str], bound: set[str]) -> list[Jump]:
@@ -91,19 +94,21 @@ def jumps(tree: ast.AST, moving: set[str], bound: set[str]) -> list[Jump]:
     for child in ast.iter_child_nodes(tree):
         out += jumps(child, moving, bound)
     parts: tuple[ast.AST, ast.AST] | None = None
-    whole = False
+    whole, border = False, 1.0
     match tree:
-        case ast.Compare(left=a, comparators=[b]):
+        case ast.Compare(left=a, ops=[op], comparators=[b]):
             parts = a, b
-        case ast.Call(func=ast.Name(id="step" | "sign"), args=[a]):
+            border = 0.0 if isinstance(op, (ast.Gt, ast.LtE)) else 1.0
+        case ast.Call(func=ast.Name(id="step" | "sign" as f), args=[a]):
             parts = a, ast.Constant(0.0)
+            border = 1.0 if f == "step" else 0.5
         case ast.BinOp(left=a, op=ast.Mod(), right=b):
             parts, whole = (a, b), True
     if parts is None or not names(tree) & moving:
         return out
     p, q = many(parts[0]), many(parts[1])
     where = (lambda v: np.divide(p(v), q(v))) if whole else (lambda v: np.subtract(p(v), q(v)))
-    return [*out, Jump(tree, where, whole, not names(tree) & bound)]
+    return [*out, Jump(tree, where, whole, not names(tree) & bound, border)]
 
 
 def smooth_parts(tree: ast.AST, moving: set[str], bound: set[str]) -> list[ast.AST]:
@@ -114,6 +119,33 @@ def smooth_parts(tree: ast.AST, moving: set[str], bound: set[str]) -> list[ast.A
     if not n & bound:
         return [tree]
     return [x for c in ast.iter_child_nodes(tree) for x in smooth_parts(c, moving, bound)]
+
+
+def wild_terms(tree: ast.AST, moving: set[str], bound: set[str]) -> list[ast.AST]:
+    """The summands of an expression that can change much faster than the states they are made of:
+    those with a function, or a division by or a power of something moving."""
+    match tree:
+        case ast.BinOp(left=a, op=ast.Add() | ast.Sub(), right=b):
+            return [*wild_terms(a, moving, bound), *wild_terms(b, moving, bound)]
+        case ast.UnaryOp(operand=a):
+            return wild_terms(a, moving, bound)
+    if not names(tree) & bound:
+        return []
+    for n in ast.walk(tree):
+        match n:
+            case ast.Call(func=ast.Name(id=f), args=args) if f not in ("sign", "step"):
+                quick = any(names(a) & moving for a in args)
+            case ast.BinOp(op=ast.Div(), right=b):
+                quick = bool(names(b) & moving)
+            case ast.BinOp(left=a, op=ast.Pow(), right=b):
+                quick = bool(names(n) & moving) and not (
+                    isinstance(b, ast.Constant) and b.value in (1, 2, 3, 4)
+                )
+            case _:
+                quick = False
+        if quick:
+            return [tree]
+    return []
 
 
 @dataclass
@@ -130,7 +162,7 @@ class System:
     clock: list[tuple[str, Callable[[Table], Any]]]  # moving values that depend on time only
     jumps: list[Jump]
     forced: list[Callable[[Table], Any]]  # smooth functions of time in the equations
-    lone: bool  # some value depends on time only: look at it closely, too
+    wild: list[Callable[[Table], Any]]  # summands that may change faster than the states
 
 
 @dataclass
@@ -290,116 +322,287 @@ def solve(s: System, end: float, rtol: float = 1e-9) -> tuple[Pieces, list[float
     """The course, times of all jumps, and the states at the end."""
     budget.check()
     cuts, longest = quick_places(s, clock_jumps(s, end), end)
-    y0 = np.array(s.start, float)
-    with np.errstate(all="ignore"):
-        slope = np.abs(np.array(s.rate(_inside(0, cuts[1])[0], y0, {}), float))
-    # how small a value may matter: each state on its own scale
-    near = np.minimum(np.where(y0 != 0, np.abs(y0), np.inf),
-                      np.where(slope > 0, slope * end, np.inf))  # fmt: skip
-    atol = 1e-10 * np.clip(np.where(np.isfinite(near), near, 1.0), 1e-280, 1.0)
+    top = np.full(len(s.start), np.inf)  # greatest absolute tolerance, once sizes are known
     for _ in range(3):
-        got = _follow(s, cuts, longest, y0, rtol, atol)
-        size = got[3]
-        coarse = (size > 0) & (atol > 1e-7 * size)
+        f = _Follow(s, cuts, longest, rtol, top)
+        f.go()
+        coarse = (f.size > 0) & (f.used > 1e3 * rtol * f.size) & (f.used > 1e-300)
         if not coarse.any():
             break
-        atol = np.where(coarse, 1e-11 * size, atol)
-    return got[0], got[1], got[2]
+        top = np.where(coarse, 0.01 * rtol * f.size, top)
+    return f.pieces, sorted(f.seen), f.y
 
 
-def _follow(s: System, cuts: list[float], longest: list[float], y0: Arr, rtol: float,
-            atol: Arr) -> tuple[Pieces, list[float], Arr, Arr]:  # fmt: skip
-    pieces, seen = Pieces(), list(cuts)
-    y, size = y0, np.abs(y0)
-    free = [(i, j) for i, j in enumerate(s.jumps) if not j.fixed]
-    end = cuts[-1]
-    flips = quick = stuck = 0
+#: looks at a course: this many over the whole time, and at least this many in each step
+LOOKS, IN_STEP = 20_000, 33
 
-    def look(t: Arr, x: Arr) -> Table:
-        v: Table = {**s.held, "t": t, **dict(zip(s.states, x, strict=True))}
+
+class _Follow:
+    """One way through the time, from cut to cut."""
+
+    def __init__(self, s: System, cuts: list[float], longest: list[float], rtol: float,
+                 top: Arr) -> None:  # fmt: skip
+        self.s, self.cuts, self.longest, self.rtol, self.top = s, cuts, longest, rtol, top
+        self.end = cuts[-1]
+        self.y = np.array(s.start, float)
+        self.size = np.abs(self.y)  # largest so far
+        self.used = np.zeros(len(self.y))  # largest absolute tolerance used
+        self.pieces, self.seen = Pieces(), list(cuts)
+        self.free = [(i, j) for i, j in enumerate(s.jumps) if not j.fixed]
+        self.flips = self.quick = self.stuck = 0
+        self.doubt = [6] * len(s.wild)  # looks again that changed nothing, still allowed
+        self.lo = self.hi = 0.0
+        self.modes: dict[int, float] = {}
+
+    def look(self, t: Arr, x: Arr) -> Table:
+        s = self.s
+        v: Table = {**s.held, "t": np.clip(t, self.lo, self.hi)}
+        v.update(zip(s.states, x, strict=True))
         for k, f in s.values:
             v[k] = f(v)
         return v
 
-    for a0, b0, most in zip(cuts[:-1], cuts[1:], longest, strict=True):
-        lo, hi = _inside(a0, b0)
-        if hi <= lo:
-            continue
-        now = a0
-        modes: dict[int, float] = {}
-        if free:
-            v0 = look(np.array([lo]), y[:, None])
-            for i, j in free:
-                x = float(np.asarray(j.where(v0)).ravel()[0])
-                modes[i] = math.floor(x) if j.whole else float(x >= 0)
-        while now < b0:
+    def rate(self, t: float, x: Arr) -> list[float]:
+        budget.check()
+        return self.s.rate(min(max(t, self.lo), self.hi), x, self.modes)
 
-            def rate(t: float, x: Arr, lo: float = lo, hi: float = hi,
-                     modes: dict[int, float] = modes) -> list[float]:  # fmt: skip
-                budget.check()
-                return s.rate(min(max(t, lo), hi), x, modes)
+    def tolerance(self, a: float, b: float) -> Arr:
+        """How small a value may matter from here on: each state on its own scale. A state at rest
+        gets the size that its rate, or the states that move it, will soon give it."""
+        y, size = np.abs(self.y), self.size
+        scale = np.maximum(y, 1e-3 * size)
+        if (y < 1e-3 * size).any() or not y.all():
+            move = np.zeros(len(y))
+            for _ in range(len(y)):
+                before = move
+                for t in np.linspace(a, b, 9)[1:-1]:
+                    try:
+                        f = np.abs(np.array(self.rate(t, self.y + before / 16), float))
+                    except ValueError:  # outside the model there: nothing to learn
+                        continue
+                    # a state whose size is already known is not guessed again
+                    f = np.where(np.isfinite(f) & (before == 0), f, 0)
+                    move = np.maximum(move, f * (b - a))
+                if ((move > 0) == (before > 0)).all():
+                    break
+            scale = np.where(y > 0, np.maximum(scale, 1e-6 * move), np.maximum(scale, move))
+        scale = np.where(scale > 0, scale, 1.0)
+        out: Arr = np.minimum(0.1 * self.rtol * np.clip(scale, 1e-270, 1e30), self.top)
+        self.used = np.maximum(self.used, out)
+        return out
 
-            solver = LSODA(rate, now, y, b0, max_step=min(most, b0 - now), rtol=rtol, atol=atol)
-            hit: tuple[float, int, float] | None = None
-            while solver.status == "running" and hit is None:
-                solver.step()
-                if solver.status == "failed" or not np.isfinite(solver.y).all():
-                    raise CourseError("the course runs away or cannot be followed to the end")
-                of, t0, t1 = solver.dense_output(), float(solver.t_old), float(solver.t)
-                stuck = stuck + 1 if t1 - t0 < 1e-13 * end else 0
-                if stuck > 1000:
-                    raise CourseError(
-                        f"the course cannot be followed beyond t = {t1:.6g}: something there "
-                        "changes without bound"
+    def go(self) -> None:
+        for a0, b0, most in zip(self.cuts[:-1], self.cuts[1:], self.longest, strict=True):
+            self.lo, self.hi = _inside(a0, b0)
+            if self.hi <= self.lo:
+                continue
+            if self.free:
+                v0 = self.look(np.array([self.lo]), self.y[:, None])
+                self.modes = {}
+                for i, j in self.free:
+                    x = float(np.asarray(j.where(v0)).ravel()[0])
+                    self.modes[i] = (
+                        math.floor(x) if j.whole else j.border if x == 0 else float(x > 0)
                     )
-                if free:
-                    ts = np.linspace(t0, t1, 9)
-                    v = look(np.clip(ts, lo, hi), of(ts))
-                    for i, j in free:
-                        q = np.broadcast_to(np.asarray(j.where(v), float), ts.shape)
-                        got = _crossed(q, modes[i], j.whole)
-                        if got is None:
-                            continue
-                        k, level, side = got
+            now = a0
+            # short events found by looking again: until when, longest step, how often refined,
+            # which summand showed it, and the states the hasty way had given there
+            small: list[tuple[float, float, int, int, Arr]] = []
+            while now < b0:
+                to, step, deep = (small[-1][0], small[-1][1], small[-1][2]) if small else (
+                    b0, most, 0)  # fmt: skip
+                way, hit = self.stretch(now, to, step)
+                found = self.audit(way, hit, deep)
+                if isinstance(found, _Event):
+                    # the whole step is taken again: up to the event, then through it
+                    self.keep(way, found.start)
+                    until = min(found.until, to)
+                    hasty = way.at(np.array([until]))[:, 0]
+                    small.append((until, min(step, found.step), deep + 1, found.which, hasty))
+                    if found.opens > found.start:
+                        small.append((found.opens, step, deep + 1, -1, hasty))
+                    now = found.start
+                    continue
+                hit = found
+                if hit is None:
+                    self.keep(way, to)
+                    now = to
+                    if small:
+                        *_, which, hasty = small.pop()
+                        off = np.abs(self.y - hasty)
+                        if (
+                            which >= 0
+                            and (
+                                off <= 100 * self.rtol * np.maximum(np.abs(hasty), self.size)
+                            ).all()
+                        ):
+                            self.doubt[which] -= 1
+                    while small and now >= small[-1][0]:
+                        small.pop()
+                    continue
+                at, i, side = hit
+                self.keep(way, at)
+                self.flips += 1
+                self.quick = self.quick + 1 if at - now < 1e-9 * self.end else 0
+                if self.quick > 8 or self.flips > MOST_JUMPS:
+                    raise CourseError(
+                        f"at t = {at:.6g} a switch flips back and forth without end, because it "
+                        "has no band between on and off: let it change gradually, for example "
+                        "tanh(v/0.01) instead of sign(v), or min(1, max(0, (20 - T)/0.1)) instead "
+                        "of 1 if T < 20 else 0"
+                    )
+                self.modes = {**self.modes, i: side}
+                self.seen.append(at)
+                now = at
+                while small and now >= small[-1][0]:
+                    small.pop()
 
-                        def g(t: float, j: Jump = j, level: float = level, of: Any = of) -> float:
-                            one = look(np.array([min(max(t, lo), hi)]), of(np.array([t])))  # noqa: B023
-                            return float(np.asarray(j.where(one)).ravel()[0]) - level
-
-                        ga, gb = g(ts[k - 1]), g(ts[k])
-                        at = float(ts[k - 1])
-                        if ga * gb < 0:
-                            at = brentq(g, ts[k - 1], ts[k], xtol=1e-15 * end)
-                        if hit is None or at < hit[0]:
-                            hit = at, i, side
-                stop = t1 if hit is None else hit[0]
-                if stop > t0:
-                    pieces.t0.append(t0)
-                    pieces.t1.append(stop)
-                    pieces.of.append(of)
-                y = np.asarray(of(stop) if hit else solver.y, float)
-                size = np.maximum(size, np.abs(y))
-            if hit is None:
+    def keep(self, way: Pieces, until: float) -> None:
+        """Take over what was calculated up to here."""
+        p = self.pieces
+        for a, b, of in zip(way.t0, way.t1, way.of, strict=True):
+            if a >= until:
                 break
-            at, i, side = hit
-            flips += 1
-            quick = quick + 1 if at - now < 1e-9 * end else 0
-            if quick > 8 or flips > MOST_JUMPS:
+            p.t0.append(a)
+            p.t1.append(min(b, until))
+            p.of.append(of)
+        if way.of and until > way.t0[0]:
+            self.y = np.asarray(way.at(np.array([until]))[:, 0], float)
+            ends = way.at(np.minimum(np.array(way.t1), until))
+            self.size = np.maximum(self.size, np.abs(ends).max(axis=1))
+
+    def stretch(self, a: float, b: float, most: float
+                ) -> tuple[Pieces, tuple[float, int, float] | None]:  # fmt: skip
+        """Solve until ``b`` or until something jumps."""
+        way = Pieces()
+        solver = LSODA(self.rate, a, self.y, b, max_step=min(most, b - a), rtol=self.rtol,
+                       atol=self.tolerance(a, b))  # fmt: skip
+        while solver.status == "running":
+            solver.step()
+            if solver.status == "failed" or not np.isfinite(solver.y).all():
+                raise CourseError("the course runs away or cannot be followed to the end")
+            t0, t1 = float(solver.t_old), float(solver.t)
+            self.stuck = self.stuck + 1 if t1 - t0 < 1e-13 * self.end else 0
+            if self.stuck > 1000:
                 raise CourseError(
-                    "a switch flips back and forth without end, because it has no band between on "
-                    "and off: let it change gradually, for example min(1, max(0, (20 - T)/0.1)) "
-                    "instead of 1 if T < 20 else 0"
+                    f"the course cannot be followed beyond t = {t1:.6g}: the steps needed there "
+                    "become too small, as when a value grows without bound"
                 )
-            modes[i] = side
-            seen.append(at)
-            now = at
-    return pieces, sorted(seen), y, size
+            if t1 <= t0:
+                continue
+            way.t0.append(t0)
+            way.t1.append(t1)
+            way.of.append(solver.dense_output())
+            if self.free:
+                ts = np.linspace(t0, t1, 9)
+                hit = self.first(way, ts, way.of[-1](ts))
+                if hit is not None:
+                    return way, hit
+        return way, None
+
+    def first(self, way: Pieces, ts: Arr, x: Arr) -> tuple[float, int, float] | None:
+        """The first jump over these times."""
+        v = self.look(ts, x)
+        hit: tuple[float, int, float] | None = None
+        for i, j in self.free:
+            q = np.broadcast_to(np.asarray(j.where(v), float), ts.shape)
+            # so near behind the last jump rounding decides, not the course
+            q = np.where(ts - ts[0] < 1e-12 * self.end, q[0], q)
+            got = _crossed(q, self.modes[i], j.whole)
+            if got is None:
+                continue
+            k, level, side = got
+
+            def g(t: float, j: Jump = j, level: float = level) -> float:
+                at = np.array([t])
+                return float(np.asarray(j.where(self.look(at, way.at(at)))).ravel()[0]) - level
+
+            at, ga, gb = float(ts[k - 1]), g(ts[k - 1]), g(ts[k])
+            if ga * gb < 0:
+                at = float(brentq(g, ts[k - 1], ts[k], xtol=1e-15 * self.end))
+            if hit is None or at < hit[0]:
+                hit = at, i, side
+        return hit
+
+    def audit(self, way: Pieces, hit: tuple[float, int, float] | None, deep: int
+              ) -> tuple[float, int, float] | _Event | None:  # fmt: skip
+        """Look at the course found much closer than the solver did."""
+        wild = [i for i, n in enumerate(self.doubt) if n > 0] if deep < 4 else []
+        if not way.of or not (self.free or wild):
+            return hit
+        a, b = np.array(way.t0), np.array(way.t1)
+        if hit is not None:
+            b = np.minimum(b, hit[0])
+        n = np.maximum(IN_STEP, np.ceil((b - a) / self.end * LOOKS)).astype(int)
+        first = np.r_[0, np.cumsum(n)]
+        step = np.repeat(np.arange(len(n)), n)
+        u = (np.arange(first[-1]) - first[step]) / (n[step] - 1)
+        ts = a[step] + (b - a)[step] * u
+        x = way.at(ts)
+        if self.free:
+            sooner = self.first(way, ts, x)
+            if sooner is not None and (hit is None or sooner[0] < hit[0]):
+                hit = sooner
+        event: _Event | None = None
+        if wild:
+            v = self.look(ts, x)
+        for i in wild:
+            q = np.broadcast_to(np.asarray(self.s.wild[i](v), float), ts.shape)
+            large = np.abs(q).max()
+            if not np.isfinite(large) or large == 0:
+                continue
+            span = np.maximum.reduceat(q, first[:-1]) - np.minimum.reduceat(q, first[:-1])
+            found: tuple[float, float, float, float] | None = None
+            m = 1  # bends of every width, from two looks to a sixteenth of the step
+            while IN_STEP * m <= n.max():
+                mid = step[m:-m]
+                off = np.flatnonzero(
+                    (step[: -2 * m] == step[2 * m :])
+                    & (n[mid] >= IN_STEP * m)
+                    & (np.abs(q[m:-m] - (q[: -2 * m] + q[2 * m :]) / 2)
+                       > np.maximum(0.01 * span[mid], 1e-9 * large))
+                    & (span[mid] > 1e-9 * large)
+                )  # fmt: skip
+                if len(off):
+                    at = off + m
+                    k = step[at[0]]
+                    group = at[step[at] == k]
+                    wide = np.flatnonzero(np.diff(group) > 8 * m)
+                    last = group[wide[0]] if len(wide) else group[-1]
+                    width = last - group[0] + 6 * m  # and its tails on both sides
+                    found = (
+                        float(ts[max(first[k], group[0] - 2 * width)]),
+                        float(ts[min(first[k + 1] - 1, last + 2 * width)]),
+                        float((ts[first[k] + 1] - ts[first[k]]) * width / 16),
+                        float(ts[first[k]]),
+                    )
+                    break
+                m *= 4
+            if found is None:
+                continue
+            lo, hi, pace, begin = found
+            if hi - lo < 1e-12 * self.end or (hit is not None and lo >= hit[0]):
+                continue
+            if event is None or lo < event.opens:
+                event = _Event(begin, lo, hi, pace, i)
+        return hit if event is None else event
+
+
+@dataclass
+class _Event:
+    """A short event that a step passed over."""
+
+    start: float  # of the step
+    opens: float
+    until: float
+    step: float
+    which: int
 
 
 def _crossed(x: Arr, mode: float, whole: bool) -> tuple[int, float, float] | None:
     """First point beyond the place where the jump is held: its index, the level crossed and the
     new place. The start itself does not count: right after a jump it lies on the border."""
-    x = np.r_[mode + 0.5 if whole else 0.0, x[1:]]
+    x = np.where(x == x[0], mode + 0.5 if whole else 0.0, x)
     if whole:
         up, down = np.flatnonzero(x > mode + 1), np.flatnonzero(x < mode)
         first = min((a[0] for a in (up, down) if len(a)), default=None)
@@ -407,8 +610,8 @@ def _crossed(x: Arr, mode: float, whole: bool) -> tuple[int, float, float] | Non
             return None
         rises = bool(x[first] > mode + 1)
         return int(first), mode + rises, mode + 1 if rises else mode - 1
-    away = np.flatnonzero(x < 0 if mode else x > 0)
-    return (int(away[0]), 0.0, 1.0 - mode) if len(away) else None
+    away = np.flatnonzero(x != 0 if mode == 0.5 else x < 0 if mode else x > 0)
+    return (int(away[0]), 0.0, float(x[away[0]] > 0)) if len(away) else None
 
 
 def table(s: System, p: Pieces, t: Arr, at: Arr | None = None) -> Table:
@@ -432,27 +635,41 @@ def extremes(s: System, p: Pieces, seen: list[float], shown: list[str]
     # both sides of every jump
     d = np.maximum(1e-9 * np.r_[np.diff(edge), 0], 4 * np.spacing(np.abs(edge)))
     sides = np.r_[edge[:-1] + d[:-1], edge[1:] - d[:-1]]
-    more = [_spread(0, b[-1], 20_000)] if s.lone else []
+    # a state is as smooth as the steps; what is calculated from it need not be
+    more = [_spread(0, b[-1], LOOKS)] if set(shown) - set(s.states) else []
     t = np.unique(np.clip(np.concatenate([t, sides, *more]), 0, b[-1]))
     v = table(s, p, t)
     most: dict[str, float] = {}
     least: dict[str, float] = {}
     when: list[float] = []
     for k in shown:
-        x = np.asarray(v[k])
         for sign, out in ((1.0, most), (-1.0, least)):
-            i = int(np.argmax(sign * x))
+            x = sign * np.asarray(v[k])
+            i = int(np.argmax(x))
             top, at = float(x[i]), float(t[i])
-            lo, hi = float(t[max(0, i - 1)]), float(t[min(len(t) - 1, i + 1)])
-            for _ in range(3):
-                if hi - lo <= 8 * math.ulp(hi):
-                    break
-                fine = np.linspace(lo, hi, 41)
-                y = np.asarray(table(s, p, fine)[k])
-                m = int(np.argmax(sign * y))
-                if sign * y[m] > sign * top:
-                    top, at = float(y[m]), float(fine[m])
-                lo, hi = float(fine[max(0, m - 1)]), float(fine[min(40, m + 1)])
-            out[k] = top
+            for m in _tops(x, i):
+                lo, hi = float(t[max(0, m - 1)]), float(t[min(len(t) - 1, m + 1)])
+                for _ in range(3):
+                    if hi - lo <= 8 * math.ulp(hi):
+                        break
+                    fine = np.linspace(lo, hi, 41)
+                    y = sign * np.asarray(table(s, p, fine)[k])
+                    n = int(np.argmax(y))
+                    if y[n] > top:
+                        top, at = float(y[n]), float(fine[n])
+                    lo, hi = float(fine[max(0, n - 1)]), float(fine[min(40, n + 1)])
+            out[k] = sign * top
             when.append(at)
     return most, least, when
+
+
+def _tops(x: Arr, best: int) -> list[int]:
+    """The largest value and the few other peaks that may be higher between two looks."""
+    a, b, c = x[:-2], x[1:-1], x[2:]
+    peak = np.flatnonzero((b >= a) & (b > c)) if len(x) > 2 else np.array([], int)
+    if len(peak) < 2:
+        return [best]
+    bend = np.maximum(2 * b[peak] - a[peak] - c[peak], 1e-300)
+    guess = b[peak] + bend / 4  # no parabola through the three rises further
+    near = peak[np.argsort(-guess)[:6]] + 1
+    return [best, *(int(m) for m in near if m != best)]

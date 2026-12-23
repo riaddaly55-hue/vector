@@ -301,5 +301,74 @@ def test_chat_reads_the_time_and_the_prime_notation():
         10 * math.exp(-0.5)
     )
     got = _lab("dT/dt = -0.1*(T-20), T(0)=90 for 5 minutes")
-    assert got.arguments["end"] == 5 and "t in minutes" in got.summary["en"]
+    # rates per minute or per second? The tool calculates both, nothing is assumed
+    assert got.arguments["end"] == 5 and got.arguments["unit"] == "min"
+    # the gravity of the constants is in seconds, so there is no doubt
+    got = _lab("dv/dt = -g0, v(0)=100, for 1 minute")
+    assert got.arguments["end"] == 60 and "unit" not in got.arguments
     assert _lab("x' = -x until 5") is None  # no start value: nothing is guessed
+
+
+BELL = 0.02 * math.sqrt(math.pi)  # area under exp(-((x-5)/0.02)^2)
+
+
+def _grown(k, a, t0, t1, end):
+    """dx/dt = k·x with a seed a between t0 and t1."""
+    return a / k * (math.exp(k * (t1 - t0)) - 1) * math.exp(k * (end - t1))
+
+
+@pytest.mark.parametrize(
+    ("text", "end", "name", "right"),
+    [
+        # a short event that depends on a state, not on the clock
+        ("dx/dt=1; dy/dt=exp(-((x-5)/0.02)^2)-0.1*y; x(0)=0; y(0)=0", 10, "y",
+         BELL * math.exp(-0.5 + 0.01 * 0.02**2 / 4)),
+        # on and off within one step of the solver
+        ("dh/dt=v; dv/dt=-10; dc/dt=1 if h>4.9999 else 0; h(0)=0; v(0)=10; c(0)=0", 2, "c",
+         2 * math.sqrt(2 * 1e-4 / 10)),
+        ("dx/dt=1; dy/dt=1000 if abs(x-5)<0.0005 else 0; x(0)=0; y(0)=0", 10, "y", 1),
+        ("dp/dt=w; dw/dt=-p; dc/dt=1 if abs(p)<0.003 else 0; p(0)=1; w(0)=0; c(0)=0", 20, "c",
+         12 * math.asin(0.003)),
+        # a small seed that arrives late and grows
+        ("dx/dt=2*x+(1e-9 if (t>1)*(t<1.1) else 0); x(0)=0", 15, "x", _grown(2, 1e-9, 1, 1.1, 15)),
+        ("dx/dt=3*x+(1e-13 if (t>1)*(t<2) else 0); x(0)=0", 12, "x", _grown(3, 1e-13, 1, 2, 12)),
+        # exactly on the border the comparison is taken as it is written
+        ("dT/dt=0; dq/dt=1 if T>20 else 0; T(0)=20; q(0)=0", 10, "q", 0),
+        ("dT/dt=0; dq/dt=1 if T>=20 else 0; T(0)=20; q(0)=0", 10, "q", 10),
+        ("dp/dt=0; dx/dt=1 if p<=0.5 else 0; p(0)=0.5; x(0)=0", 10, "x", 10),
+        ("dp/dt=0; dx/dt=1 if p<0.5 else 0; p(0)=0.5; x(0)=0", 10, "x", 0),
+        ("dx/dt=1 if x>0 else 0; x(0)=0", 10, "x", 0),
+        ("dv/dt=-sign(v); v(0)=0", 10, "v", 0),  # a block at rest stays there
+    ],
+)  # fmt: skip
+def test_events_that_the_course_itself_brings(text, end, name, right):
+    got = formula.Model(text).run({}, end)["final"][name]
+    assert got == pytest.approx(right, rel=2e-6, abs=1e-12)
+
+
+def test_wheel_over_a_bump_against_small_steps():
+    """Reference: DOP853 of SciPy with steps of at most 1 ms."""
+    from scipy.integrate import solve_ivp
+
+    m = formula.Model("u=5; ds/dt=u; bump=0.05*exp(-((s-100)/0.2)^2); dx/dt=v; "
+                      "dv/dt=-400*(x-bump)-8*v; s(0)=0; x(0)=0; v(0)=0")  # fmt: skip
+    for u, end in ((20, 6), (40, 3)):
+        ref = solve_ivp(
+            lambda t, y, u=u: [y[1], -400 * (y[0] - 0.05 * np.exp(-(((u * t - 100) / 0.2) ** 2)))
+                               - 8 * y[1]],
+            (0, end), [0, 0], method="DOP853", max_step=1e-3, rtol=1e-10, atol=1e-13)  # fmt: skip
+        assert m.run({"u": u}, end * 5)["most"]["x"] == pytest.approx(ref.y[0].max(), rel=2e-4)
+
+
+def test_peak_of_a_fast_function_of_a_state():
+    r = formula.Model("dx/dt=1; x(0)=0; v=sin(300*x)*exp(-(x-5)^2)").run({}, 10)
+    x = np.linspace(4.9, 5.1, 2_000_001)
+    assert r["most"]["v"] == pytest.approx((np.sin(300 * x) * np.exp(-((x - 5) ** 2))).max(),
+                                           rel=1e-6)  # fmt: skip
+
+
+def test_whole_numbers_come_equally_often():
+    f = study.Factor("n", 2, 4, whole=True)
+    got = [f.at(u) for u in np.linspace(0, 1, 3000, endpoint=False)]
+    assert [got.count(k) for k in (2, 3, 4)] == [1000, 1000, 1000]
+    assert [f.at(f.share(k)) for k in (2, 3, 4)] == [2, 3, 4]

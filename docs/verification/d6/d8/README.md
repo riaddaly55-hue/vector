@@ -64,4 +64,8 @@ Relative error is the error divided by the reference. The cases run again from t
 - Independent review (1f6b932): **2/5, rejected**. The solver passed over short pulses, took largest values only from the points of the
   picture, lost very small quantities and filled in constants silently; a wrong "today's value"; "free in its whole range" after nine
   settings; a failure could be closed by a meaningless check. All fixed with tests that use closed forms (`tests/test_inquiry.py`,
-  `tests/test_lab.py`). Second review: open.
+  `tests/test_lab.py`), as was believed then.
+- Second review (47fc32a): **3/5, rejected**. Most of it held, but: short events that depend on a state were still passed over, and a
+  small seed that arrives late got a wrong size; on a border `>` counted as `>=`; chat read "for 5 ms" as t = 5; and a failed check could
+  still be closed by a detour over a crash, a shifted reference, a renamed input or an unrelated model. Fixed, each with a test
+  against a closed form or a second solver. Third review: open.

@@ -36,7 +36,10 @@ class Factor:
     whole: bool = False  # only whole numbers
 
     def at(self, u: float) -> float:
-        """Value at the share ``u`` of the range."""
+        """Value at the share ``u`` of the range. Whole numbers have equal shares of it."""
+        if self._counted:
+            lo, hi = math.ceil(self.low), math.floor(self.high)
+            return float(min(max(lo + math.floor(u * (hi - lo + 1)), lo), hi))
         if self.log:
             x = float(self.low * (self.high / self.low) ** u)
         else:
@@ -53,7 +56,14 @@ class Factor:
         some = np.unique(np.round(np.linspace(lo, hi, min(n, hi - lo + 1))))
         return np.array([self.share(float(v)) for v in some])
 
+    @property
+    def _counted(self) -> bool:
+        return self.whole and not self.log and not self.normal and self.low <= math.floor(self.high)
+
     def share(self, x: float) -> float:
+        if self._counted:
+            lo, hi = math.ceil(self.low), math.floor(self.high)
+            return (x - lo + 0.5) / (hi - lo + 1)
         if self.log:
             return math.log(x / self.low) / math.log(self.high / self.low)
         return (x - self.low) / (self.high - self.low)

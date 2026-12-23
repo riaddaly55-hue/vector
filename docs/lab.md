@@ -21,9 +21,12 @@ processor, memory, disk and graphics processor, `POST /lab/measurements` takes t
 
 IDEA → RESEARCH → FORMALIZATION → MODEL → SIMULATION → ANALYSIS → VALIDATION → DOCUMENTATION. A check outside its tolerance
 opens a failure: FAILED → ANALYZED → REPAIR → RETEST. It closes only when the cause, the change and a later run of a changed
-model are recorded and that run passes the same check: the same result, the same reference, no wider tolerance. Until then
+model are recorded and that run passes the same check: the same result, the same reference, no wider tolerance. A retest that
+crashes hands the unmet check on to the next failure, and a run of another model repairs nothing. Until then
 the investigation reads "Failed, not repaired yet". An agreement reached that way is marked: the model was changed to meet this
-value, so it is no validation; that needs another check. A value that was put into the model cannot be checked at all.
+value, so it is no validation, under whatever name or reference the value is checked again; that needs a check of another
+result. A number that was put into the model (a given value, a start value) cannot be checked, also not under another name.
+What was changed and why is the owner's own statement: VECTOR checks that the model did change, not whether the reason is true.
 
 Every entry has one of 13 evidence labels, and each label must bring something: a "known fact" a source, a "simulated
 result" a finished run, "Experimental result" needs a measurement that
@@ -33,12 +36,16 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 ## How the calculations work
 
 - **Equations** are parsed into a small set of operations and functions; nothing is run as Python code. Rates are solved by
-  LSODA (relative tolerance 1e-9; 1e-8 in studies, 1e-6 for shares and scatter), each quantity on its own scale. Jumps by
-  the clock (pulses, doses, pulse width control) are found beforehand and the solver stops at each; jumps that depend on the
-  course (contact, `sign(x)`) are located while it runs. A switch without a band between on and off is refused with a hint.
+  LSODA (relative tolerance 1e-9; 1e-8 in studies, 1e-6 for shares and scatter), each quantity on its own scale, set anew
+  after every jump. Jumps by the clock (pulses, doses, pulse width control) are found beforehand and the solver stops at each;
+  jumps that depend on the course (contact, `sign(x)`) are located while it runs. Then the course is looked at again at 20,000
+  points or more: a step that passed over a switch or a short event is thrown away and taken again in small steps. Exactly on a
+  border `>` and `>=` differ as written. A switch without a band between on and off is refused with a hint.
   Largest and smallest values are searched on the solution itself, not on the points of the picture.
 - **Constants** (`g0`, `c0`, …) that a model uses without giving them are named in the answer. `R` and `e` mean several things
   and must be given.
+- **Time units**: "for 5 ms" does not say whether the rates count per millisecond or per second. Both are calculated and
+  shown; with constants such as `g0` the time is in seconds.
 - After a run the course is repeated with a hundredfold coarser tolerance; when the end values differ by more than 0.1 %
   the answer says that the course cannot be followed that far.
 - **Which value matters**: Sobol shares by Saltelli's scheme (first order and with partners), with 95 % ranges by resampling.
@@ -56,8 +63,9 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 
 - "Checked against a published value" means that one result of one setting agrees with a number that was typed in with its
   source. VECTOR does not read whether the source really says so.
-- Smooth events shorter than about 1/20,000 of the whole time can be missed, and so can a break that is narrower than the
-  steps of a walk. Something that switches more than 20,000 times is refused.
+- Something that is on for less than about 1/20,000 of the whole time can be missed. A
+  quantity that dies away is known to about 1e-10 of its start, not closer. Missed can also be a break that is narrower than the
+  steps of a walk; the answer gives the step. Something that switches more than 20,000 times is refused.
 - Units in equations are labels; they are not checked.
 - Only 2 of the 27 reference cases compare with a measurement (one propeller); the others compare with published or exact
   values, which tests the calculation and not the physics.

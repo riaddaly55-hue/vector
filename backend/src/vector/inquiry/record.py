@@ -4,6 +4,7 @@ workflow. The state is plain JSON; every change goes through a function that kee
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -130,13 +131,18 @@ def run(state: dict[str, Any], item: dict[str, Any], retests: str = "") -> dict[
         raise RecordError(f"{retests} needs a reason and a change before the retest")
     if fault is not None:
         old = _find(state, "runs", fault["run"])
-        if old["ok"] and all(old.get(k) == item.get(k) for k in ("tool", "equations", "outputs")):
-            raise RecordError(f"nothing was changed since {fault['run']}: the same run again "
-                              "repairs nothing")  # fmt: skip
+        for seen in _failed_runs(state, fault):
+            if _unchanged(seen, item):
+                raise RecordError(f"nothing was changed since {seen['id']}: the same run again "
+                                  "repairs nothing")  # fmt: skip
+        if item["ok"]:
+            _related(state, fault, old, item)
     kept = _put(state, "runs", "R", {**item, "retests": retests})
     if not kept["ok"]:
-        _put(state, "failures", "F", {"run": kept["id"], "check": "", "what": kept["error"],
-             "why": "", "change": "", "retest": "", "status": "failed"})  # fmt: skip
+        # a check that was not met before stays to be met
+        _put(state, "failures", "F", {"run": kept["id"], "check": fault["check"] if fault else "",
+             "what": kept["error"], "why": "", "change": "", "retest": "", "after":
+             fault["id"] if fault else "", "status": "failed"})  # fmt: skip
         if fault is not None:
             fault["retest"], fault["status"] = kept["id"], "failed again"
     elif fault is not None:
@@ -144,6 +150,51 @@ def run(state: dict[str, Any], item: dict[str, Any], retests: str = "") -> dict[
         # a failed check is closed by the next check, a failed run by a run that works
         fault["status"] = "retested" if not fault["check"] else "to be checked"
     return kept
+
+
+def _failed_runs(state: dict[str, Any], fault: dict[str, Any]) -> list[dict[str, Any]]:
+    """The runs that failed before this one, back to the first."""
+    out: list[dict[str, Any]] = []
+    now: dict[str, Any] | None = fault
+    while now is not None:
+        out.append(_find(state, "runs", now["run"]))
+        if now["check"]:
+            out.append(_find(state, "runs", _find(state, "checks", now["check"])["run"]))
+        now = _find(state, "failures", now["after"]) if now.get("after") else None
+    return out
+
+
+def _unchanged(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    if old["tool"] != new["tool"] or old.get("equations") != new.get("equations"):
+        return False
+    if old["ok"] and new["ok"]:
+        return bool(old.get("outputs") == new.get("outputs"))
+    return bool(old.get("settings") == new.get("settings"))
+
+
+_LEFT = re.compile(r"^\s*(?:d(\w+)\s*/\s*dt|(\w+))\s*'?\s*=", re.M)
+
+
+def names(equations: str) -> set[str]:
+    """What a model written as equations calculates or is given."""
+    return {a or b for a, b in _LEFT.findall(equations.replace(";", "\n"))}
+
+
+def _related(state: dict[str, Any], fault: dict[str, Any], old: dict[str, Any],
+             new: dict[str, Any]) -> None:  # fmt: skip
+    """A retest calculates the same thing again; another model that works repairs nothing."""
+    had, has = names(old.get("equations", "")), names(new.get("equations", ""))
+    if had:
+        if 2 * len(had & has) < len(had):
+            raise RecordError(f"this run is of another model: it has too little in common with "
+                              f"{old['id']} ({', '.join(sorted(had - has)[:6])} are missing)"
+                              )  # fmt: skip
+    elif old["tool"] != new["tool"]:
+        raise RecordError(f"{old['id']} was {old['tool']}: run that again, not {new['tool']}")
+    if fault["check"]:
+        wanted = _find(state, "checks", fault["check"])["output"]
+        if wanted not in new.get("outputs", {}):
+            raise RecordError(f"this run has no {wanted[:60]}, which missed its reference")
 
 
 def analyse(state: dict[str, Any], failure: str, why: str) -> dict[str, Any]:
@@ -192,8 +243,8 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
     if not r["ok"] or output not in held:
         raise RecordError(f"{run_id} has no output {output[:60]!r}")
     if _put_in(r, output):
-        raise RecordError(f"{output[:60]} was put into the model, not calculated by it: a check of "
-                          "it says nothing")  # fmt: skip
+        raise RecordError(f"{output[:60]} was put into the model, or is a number that was put "
+                          "into it, not calculated by it: a check of it says nothing")  # fmt: skip
     what = "measurements" if against.startswith("M") else "sources"
     base = _find(state, what, against)
     if what == "measurements" and not by.startswith("user:"):
@@ -214,9 +265,7 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
         "absolute": off, "relative": off / abs(reference) if reference else None,
         "tolerance_pct": tolerance_pct, "passed": abs(off) <= room, "note": note.strip()[:1000],
         "by": by, "kind": "experiment" if what == "measurements" else base["kind"],
-        # the model was changed because it missed this very value
-        "fitted": any(_near(c["reference"], reference) and c["output"] == output and not c["passed"]
-                      for c in state["checks"]),
+        "fitted": _aimed(state, value, reference, output),
     })  # fmt: skip
     if not kept["passed"]:
         _put(state, "failures", "F", {
@@ -230,6 +279,20 @@ def check(state: dict[str, Any], run_id: str, output: str, reference: float, tol
     return kept
 
 
+def _aimed(state: dict[str, Any], value: float, reference: float, output: str) -> bool:
+    """Was the model changed to give this value? It is so when an earlier check failed and the
+    result now lies where that check wanted it, whatever reference or name is used now."""
+    for c in state["checks"]:
+        if c["passed"]:
+            continue
+        room = c["tolerance_pct"] / 100 * abs(c["reference"])
+        if abs(value - c["reference"]) <= room or (
+            c["output"] == output and abs(reference - c["reference"]) <= room
+        ):
+            return True
+    return False
+
+
 def _near(a: float, b: float) -> bool:
     return math.isclose(a, b, rel_tol=1e-9)
 
@@ -241,12 +304,15 @@ def _same(failed: dict[str, Any], output: str, reference: float, tolerance_pct: 
 
 
 def _put_in(run: dict[str, Any], output: str) -> bool:
-    """Is this output only an input handed back?"""
+    """Is this output only an input handed back, under its own or another name?"""
     if output in run.get("given", []) or output.startswith("values."):
         return True
+    value = float(run["outputs"][output])
     name = output.rsplit(".", 1)[-1]
-    x = run.get("settings", {}).get(name)
-    return isinstance(x, (int, float)) and _near(float(x), float(run["outputs"][output]))
+    # a default of the tool counts only under its own name: 300 points are no result of 300
+    named = [d[name] for d in (run.get("settings", {}), run.get("defaults", {})) if name in d]
+    put = [*run.get("inputs", {}).values(), *named]
+    return any(isinstance(x, (int, float)) and _near(float(x), value) for x in put)
 
 
 def standing(state: dict[str, Any]) -> str:

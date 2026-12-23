@@ -57,10 +57,19 @@ class LabOut(Out):
     text: str
 
 
+SECONDS = {"ms": 1e-3, "min": 60.0, "h": 3600.0, "day": 86400.0}
+UNIT = {"ms": "millisecond", "min": "minute", "h": "hour", "day": "day"}
+
+
 class ModelArgs(Args):
     model: str = Field(min_length=3, max_length=8000, description="equations, one on each line: "
                        "'name = expression', 'dx/dt = expression', 'x(0) = value'")  # fmt: skip
     end: Num = Field(default=10, gt=0, le=1e9, description="end time, when there are rates")
+    unit: Literal["ms", "min", "h", "day"] | None = Field(
+        default=None,
+        description="unit in which the end time was given, when it is not known whether the "
+        "rates are written for it or for seconds: both are then calculated",
+    )
     points: int = Field(default=300, ge=20, le=2000)
     values: dict[Path, Num] = Field(default_factory=dict, max_length=60,
                                     description="other values for given names")  # fmt: skip
@@ -502,14 +511,34 @@ async def _model(a: ModelArgs, ctx: ToolContext) -> LabOut:
             return m, r
 
     m, r = await asyncio.to_thread(work)
+    other = None
+    if a.unit and m.rates:
+        # the same time in seconds, for rates written in SI units
+        seconds = a.end * SECONDS[a.unit]
+        try:
+            b = await asyncio.to_thread(
+                lambda: m.run(dict(a.values), seconds, 20, peaks=set(m.rates)))  # fmt: skip
+            other = {"end": seconds, "final": b["final"]}
+        except (ValueError, TimeoutError) as exc:
+            other = {"end": seconds, "final": None, "why": str(exc)[:200]}
     out = solved(r)
     shown = r.get("final") or {k: v for k, v in r["values"].items() if k not in m.given()}
     data = {**out, "values": {**m.given(), **a.values}, "units": m.units,
             "names": list(shown or r["values"]), "line": r.get("line"), "end": a.end,
             "constants": m.constants, "jumps": r.get("jumps"),
-            "steady": r.get("steady")}  # fmt: skip
-    if m.rates:
+            "steady": r.get("steady"), "unit": a.unit, "in_seconds": other,
+            "starts": r.get("starts", {})}  # fmt: skip
+    if m.rates and other:
+        si = _pairs(other["final"]) if other["final"] else f"no result ({other['why']})"
+        text = (
+            f"Your equations do not say in which unit t counts, and it changes the result. If the "
+            f"rates are per {UNIT[a.unit or 'ms']}, then after {a.end:g} {a.unit}: "
+            f"{_pairs(shown)}. If they are per second (SI units), then after {other['end']:g} s: "
+            f"{si}. The picture shows the first reading. "
+        )
+    elif m.rates:
         text = f"At the end of the course (t = {a.end:g}): {_pairs(shown)}. "
+    if m.rates:
         first = next(iter(m.rates))
         text += f"{first} runs from {_say(r['least'][first])} to {_say(r['most'][first])}. "
     else:
@@ -596,7 +625,7 @@ async def _study(a: StudyArgs, ctx: ToolContext) -> LabOut:
         "seconds": took, "plan": plan, "goal": a.goal, "aim": a.target,
         "refusals": [{"why": k, "count": v} for k, v in rig.refused.items()],
         "base": {o.name: v for o, v in zip(outs, now, strict=True)},
-        "args": a.args, "model": a.model, "end": a.end,
+        "args": a.args, "model": a.model, "end": a.end, "held": held,
     }  # fmt: skip
     text = _tell(a, data) + (f"{plan['note']}. " if plan["note"] else "")
     if rig.refused:
@@ -763,7 +792,8 @@ def _limit_text(r: dict[str, Any]) -> str:
                 parts.append(f"{word} to {_say(got['value'])}{far}, then {got['breaks']} breaks")
         text += f"{row['factor']} (now {_say(row['base'])}): " + (
             "; ".join(parts)
-            or f"no break found in {row['tried']} settings over its range"
+            or f"no break found in {row['tried']} settings over its range (one narrower than "
+            f"about {_say((row['high'] - row['low']) / max(1, row['tried']))} may be missed)"
         ) + ". "  # fmt: skip
     return text + "Each factor alone, the others as they are now. "
 
@@ -859,7 +889,17 @@ async def _records(a: RecordsArgs, ctx: ToolContext) -> LabOut:
         text=text + ".")  # fmt: skip
 
 
-def _kept(rec: Any) -> dict[str, Any]:
+def _full(ctx: ToolContext, rec: Any) -> dict[str, Any]:
+    """The arguments with the defaults that the tool added: they were put in as well."""
+    try:
+        tool = _service(ctx).tools.registry.get(rec.tool_id)
+        full: dict[str, Any] = tool.input_model(**rec.arguments).model_dump()
+        return full
+    except (ToolError, ValueError, AttributeError):
+        return dict(rec.arguments)
+
+
+def _kept(rec: Any, full: dict[str, Any] | None = None) -> dict[str, Any]:
     """A run as the investigation keeps it, taken from the stored tool execution."""
     args = dict(rec.arguments)
     out = (rec.result or {}).get("output") or {}
@@ -868,11 +908,15 @@ def _kept(rec: Any) -> dict[str, Any]:
         # a study is told by its factors and by the results at the starting values
         settings = {"kind": args.get("kind", "sweep"), "of": args.get("tool") or "equations", **{
             f["name"]: f"{f['low']:g} to {f['high']:g}" for f in args["factors"]}}  # fmt: skip
-        outputs = {**flat(body.get("base", {})), "runs": float(body.get("runs", 0))}
+        outputs = flat(body.get("base", {}))
+        put = flat(body.get("held", {}))
     else:
         settings = {k: v for k, v in args.items() if isinstance(v, str) and len(v) < 60}
         settings |= flat(args, 40)
         outputs = flat(body, 120)
+        put = {**flat(body.get("values", {})), **flat(body.get("starts", {}))}
+        if rec.tool_id != "lab.model":
+            put = flat(args)
         if rec.tool_id == "lab.model":  # what was calculated comes before what was given
             outputs = {k: outputs[k] for k in body.get("names", []) if k in outputs} | outputs
     ok = rec.status == "completed"
@@ -880,7 +924,7 @@ def _kept(rec: Any) -> dict[str, Any]:
         "tool": rec.tool_id, "version": rec.tool_version, "execution": rec.id, "ok": ok,
         "error": "" if ok else str((rec.error or {}).get("message") or rec.status)[:500],
         "settings": settings, "given": list(body.get("values", {})) if rec.tool_id == "lab.model"
-        else [],
+        else [], "inputs": put, "defaults": flat(full or {}),
         "equations": str(args.get("model", ""))[:4000], "outputs": outputs,
         "text": str(out.get("text", ""))[:2000],
     }  # fmt: skip
@@ -901,7 +945,7 @@ async def _record(a: RecordArgs, ctx: ToolContext) -> LabOut:
             rec = lab.tools.get_record(a.execution)
             if rec.status in ("proposed", "running", "awaiting_approval"):
                 raise ToolError("invalid_params", "this run has not finished")
-            kept = _kept(rec)
+            kept = _kept(rec, _full(ctx, rec))
             state, got = lab.store.change(a.id, lambda s: _add_run(s, kept, a.failure))
         else:
             source = lab.store.source(a.source) if a.action == "cite" else None
@@ -963,7 +1007,7 @@ async def _investigate(a: InvestigateArgs, ctx: ToolContext) -> LabOut:
                + ". They are assumptions unless a source is named.")  # fmt: skip
     args = a.args if a.tool else {"model": a.model, "end": a.end}
     rec = await _call(ctx, a.tool or "lab.model", dict(args), keep=True)
-    first = _add_run(state, _kept(rec), "")
+    first = _add_run(state, _kept(rec, _full(ctx, rec)), "")
     if first["ok"]:
         _by(ctx, state, "simulation", "simulated", first["text"] or "The model gives an answer.",
                    refs=[first["id"]])  # fmt: skip
@@ -1154,7 +1198,7 @@ def lab_tools() -> list[Tool]:
                 side_effect="local_write" if writes else "none",
                 status="implemented",
                 timeout_s=seconds,
-                version="0.3.0",
+                version="0.4.0",
                 idempotent=not writes,
                 limits=Limits(max_output_bytes=4_000_000),
                 documentation="Methods, labels and limits in docs/lab.md.",

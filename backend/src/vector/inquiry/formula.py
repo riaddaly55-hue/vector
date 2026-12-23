@@ -151,6 +151,7 @@ def _still(node: ast.AST, held: dict[int, int], modes: list[dict[int, float]]) -
             return rest
         case ast.Compare(ops=[op]):
             up = isinstance(op, (ast.Gt, ast.GtE))
+            # held exactly on the border the mode says which side the comparison counts it to
             return lambda v: plain(v) if i not in modes[0] else float(bool(modes[0][i]) == up)
         case ast.Call(func=ast.Name(id="sign")):
             return lambda v: plain(v) if i not in modes[0] else 2 * modes[0][i] - 1
@@ -250,6 +251,8 @@ class Model:
             course.many(p) for t in trees for p in course.smooth_parts(t, moving, bound)
         ]
 
+        self._wild = [course.many(p) for t in trees for p in course.wild_terms(t, moving, bound)]
+
     def _sort(self) -> list[str]:
         """Values so that each comes after what it needs."""
         left = {k: _names(v) & set(self.values) for k, v in self.values.items()}
@@ -304,7 +307,7 @@ class Model:
 
         s = course.System(
             states, start, rate, wide, v0, [(k, f) for k, f in wide if k in dict(self._clock)],
-            self._jumps, self._forced, bool(self._clock),
+            self._jumps, self._forced, self._wild,
         )  # fmt: skip
         shown = [*states, *self._moving]
         try:
@@ -335,7 +338,7 @@ class Model:
             "values": {k: v0[k] for k in self.values if k not in self._moving},
             "final": final, "most": most, "least": least,
             "line": {"t": t.tolist(), **{k: np.asarray(line[k]).tolist() for k in shown}},
-            "jumps": max(0, len(seen) - 2),
+            "jumps": max(0, len(seen) - 2), "starts": dict(zip(states, start, strict=True)),
         }  # fmt: skip
 
     def _starts(self, v0: dict[str, float]) -> list[float]:

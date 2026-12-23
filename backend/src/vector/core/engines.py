@@ -1911,6 +1911,9 @@ _UNTIL = re.compile(
     r"^(?:until|up\s+to|to|for|over|from\s+t?\s*=?\s*0\s+to|حتى|لمدة|إلى)\s+(?:t\s*=\s*)?"
     r"(\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*(s|seconds?|sec|time\s+units|ms|milliseconds?|min|minutes?|"
     r"h|hours?|days?|ثانية|ثوان|دقيقة|دقائق|ساعة|ساعات|يوم|أيام)?$", re.I)  # fmt: skip
+_TIME_UNITS = (("ms", r"ms|milli"), ("min", r"min|دق"), ("h", r"h|ساع"), ("day", r"day|يوم|أيام"))
+_IN_SECONDS = {"ms": 1e-3, "min": 60.0, "h": 3600.0, "day": 86400.0}
+_SI_CONSTANTS = ("g0", "c0", "kB", "h_planck", "sigma_sb", "G_newton", "q_e", "eps0", "mu0")
 _LEAD = re.compile(
     r"^\s*(?:please\s+)?(?:simulate|solve|model|integrate|run|plot|حاكِ?|حل[ّ]?|ارسم|احسب)\b[^=:\n]*?:?"
     r"(?=\s*(?:\n|d?[A-Za-z_]\w*(?:\s*/\s*dt|\(0\)|')?\s*=))", re.I)  # fmt: skip
@@ -1958,11 +1961,15 @@ def _lab(text: str) -> EngineIntent | None:
     if {m[1] or m[2] for x in lines if (m := _RATE.match(x))} - started or end == 0:
         return None  # a start value is missing: nothing is guessed
     args: dict[str, Any] = {"model": "\n".join(lines)}
+    en, ar = "Model (equations)", "نموذج المعادلات"
     if end is not None:
         args["end"] = end
-    en, ar = "Model (equations)", "نموذج المعادلات"
-    if unit and not re.match(r"s|time|ث", unit):  # the rates are read in the unit of the time
-        en, ar = f"Model (equations, t in {unit})", f"نموذج المعادلات، الزمن بوحدة {unit}"
+        kind = next((k for k, rule in _TIME_UNITS if re.match(rule, unit)), None) if unit else None
+        if kind and any(re.search(rf"\b{k}\b", text) for k in _SI_CONSTANTS):
+            args["end"] = end * _IN_SECONDS[kind]  # g0 and the like are written in seconds
+            en, ar = f"{en}, t in seconds", f"{ar}، الزمن بالثواني"
+        elif kind:  # rates per minute or per second? The tool answers both ways
+            args["unit"] = kind
     return EngineIntent("lab.model", args, "virtual laboratory", {"en": en, "ar": ar})
 
 
