@@ -96,7 +96,8 @@ TEMP = Column(
 )
 TIME = Column("time", r"time|زمن|وقت|^t(?![a-z])", TIME_S, "h")
 MODULUS = Column("modulus", r"modulus|stiffness|معامل|صلابة", STRESS, "mpa")
-PROPERTY = Column("value", r"value|property|strength|retention|toughness|result|response|"
+PROPERTY = Column("value", r"value|property|strength|elongation|strain|hardness|retention|"
+                  r"toughness|result|response|"
                   r"قيمة|خاصية|مقاومة",
                   {}, "")  # fmt: skip
 
@@ -146,6 +147,20 @@ def split(text: str) -> tuple[list[list[str]], bool]:
     if len(rows[0]) > 200 or max(map(len, rows[0])) > 200:
         raise ValueError("at most 200 columns, each with a heading of at most 200 characters")
     return rows, comma
+
+
+def _below(text: str, wanted: list[Column]) -> str:
+    """Without the lines a machine writes above the table (specimen, date, width): from the first
+    line that names two of the wanted columns."""
+    lines = [x for x in text.replace("\r", "\n").split("\n") if x.strip()]
+    for i, line in enumerate(lines[:40]):
+        cells = [c.strip(' "') for c in re.split(r"[\t;,]", line)]
+        if len(cells) > 1 and all(_PLAIN.fullmatch(c) for c in cells if c):
+            return text  # numbers before any heading
+        bare = [re.sub(r"[\[(].*", "", c).replace("_", " ").strip() for c in cells]
+        if sum(any(re.search(c.names, b, re.I) for b in bare) for c in wanted) >= 2:
+            return "\n".join(lines[i:])
+    return text
 
 
 def _split(text: str) -> tuple[list[list[str]], bool]:
@@ -217,7 +232,7 @@ def _norm(unit: str) -> str:
     """One way to write a unit: small letters, no blanks around signs. Capitals tell mega from
     milli."""
     u = unit.strip().replace("º", "°").replace("µ", "µ").replace("μ", "µ")
-    u = re.sub(r"\s*([/*·.^])\s*", r"\1", u)
+    u = re.sub(r"\s*([/*·.^])\s*", r"\1", u.replace("⋅", "·"))
     if u in ("MN", "mPa"):
         return {"MN": "meganewton", "mPa": "millipascal"}[u]
     big = re.fullmatch(r"MPa[ .*·-]?s", u)
@@ -279,7 +294,7 @@ def _joined(rows: list[list[str]], found: dict[str, int], cols: dict[str, Column
 
 def read(text: str, wanted: list[Column], order: tuple[str, ...] = ()) -> Table:
     """The wanted columns that exist. ``order``: what the columns are when there is no heading."""
-    rows, comma = split(text)
+    rows, comma = split(_below(text, wanted))
     out, by_key = Table(), {c.key: c for c in wanted}
     first = [_number(c, comma) for c in rows[0]]
     if all(v is not None for v in first) and order:
@@ -313,6 +328,12 @@ def read(text: str, wanted: list[Column], order: tuple[str, ...] = ()) -> Table:
             unit = c.usual
             if c.units and c.usual != "?":
                 out.notes.append(f"{key} read in {SHOWN.get(c.usual, c.usual)}")
+        if unit == "millipascal" and c.units is STRESS:
+            unit = "mpa"  # nobody pulls plastic with a thousandth of a pascal
+            out.notes.append(f"{key} in mPa read as MPa")
+        elif unit in ("millipascal", "megapa.s"):
+            big = unit == "megapa.s"
+            out.notes.append(f"{key} read in {'megapascal seconds' if big else 'millipascal'}")
         scale[key] = c.units.get(unit, 1.0) if unit != "?" else -1.0
         if key == "temp" and unit in ("k", "°k", "kelvin"):
             scale[key] = -2.0

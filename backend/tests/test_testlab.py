@@ -677,7 +677,7 @@ def test_stiffness_with_noise_and_few_points():
     e = np.arange(0, 0.1, 0.002)
     s = np.where(e <= 0.002, 200e3 * e, 400 + (e - 0.002) * 1000)
     d, text = run("tensile", csv=csv("strain (-),stress (MPa)", e, s))
-    assert d["coarse"] and "cannot be used" in text
+    assert d["coarse"] and "come out too low" in text
 
 
 def test_percent_without_a_unit_is_guessed_from_the_stiffness():
@@ -887,3 +887,42 @@ def test_top_names_only_what_matters():
         ]
     _, text = run("effects", csv="\n".join(rows))
     assert "Highest by this model: a " in text and ", b " not in text
+
+
+# ---- small points of the third review
+
+
+def test_slips_and_machine_exports_are_read():
+    e = np.linspace(0, 5, 26)
+    rows = "\n".join(f"{x:.3g},{10 * x:.4g}" for x in e)
+    d, text = run("tensile", csv="strain (%),stress (mPa)\n" + rows)
+    assert d["strength_mpa"] == pytest.approx(50) and "mPa read as MPa" in text
+    above = "Specimen;PA6 no 4\nWidth;10\nOperator;-\n"
+    machine = above + "strain;stress\n(%);(MPa)\n" + rows.replace(",", ";")
+    assert run("tensile", csv=machine)[0]["strength_mpa"] == pytest.approx(50)
+    t = table.read("viscosity (MPa·s)\tnote\n5\ta\n6\tb", [table.VISCOSITY])
+    assert t.numbers["viscosity"][0] == 5e6 and "megapascal" in t.notes[0]
+
+
+def test_an_oven_that_drifts_is_one_temperature():
+    rng = np.random.default_rng(2)
+    rows = [
+        f"{level + rng.normal(0, 0.05):.2f},{h},{300 * math.exp(-h * k):.1f}"
+        for level, k in ((100, 1e-3), (120, 4e-3))
+        for h in (0, 200, 500, 900)
+    ]
+    d, _ = run("ageing", csv="temp (°C),time (h),elongation at break (%)\n" + "\n".join(rows))
+    assert d["levels"] == pytest.approx([100, 120], abs=0.2)
+
+
+def test_exact_data_has_no_phantom_effects():
+    rows = [f"{a},{b},{10 + 3 * a}" for a in (-1, 1) for b in (-1, 1) for _ in "xy"]
+    _, text = run("effects", csv="a,b,y\n" + "\n".join(rows))
+    assert "a +6" in text and "b +" not in text and "b -" not in text
+
+
+def test_scatter_is_not_called_damping():
+    t = np.logspace(0, 4, 40)
+    e = 1000 * (1 + 0.01 * np.random.default_rng(3).normal(size=40))
+    _, text = run("relax", csv=csv("time (s),modulus (MPa)", t, e))
+    assert "relaxation" in text and ("Hardly" in text or "No relaxation" in text)

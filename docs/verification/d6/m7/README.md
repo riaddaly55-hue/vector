@@ -35,6 +35,8 @@ materials test workspace. All data shown are calculated examples or small made-u
 - Second review (c194698): 3/5. The old blockers were fixed; four new ones: a row of units below the headings, thousands in
   tab tables, broad relaxation curves without noise, a plan without repeats hiding its large pair. All fixed with tests, as
   well as the smaller points on headings, noise and wording.
-- Third review: running.
+- Third review (4ca3de2): **4/5, pass**, no blocker. Most small points fixed afterwards (mPa typed for MPa, lines above
+  the headings, drifting ovens, wording of effects, exact data). Left: German headings, `‰` and `mil`; damping up to twice too
+  high at 3 % noise.
 
 Methods, checks and limits: [`docs/testlab.md`](../../../testlab.md).

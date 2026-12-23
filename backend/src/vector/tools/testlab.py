@@ -180,8 +180,8 @@ def _tensile(a: TensileArgs) -> tuple[dict[str, Any], str]:
     )
     if data["coarse"]:
         text += (
-            "Too few points in the straight part: the stiffness comes out too low and cannot be "
-            "used, nor the proof stress. "
+            "Few points in the straight part: the stiffness and the proof stress are only right if "
+            "it ends after the last of them; else they come out too low. "
         )
     elif means["e_err"] > 0.03:
         sure = 200 * means["e_err"]
@@ -714,6 +714,10 @@ def _ageing(a: AgeingArgs) -> tuple[dict[str, Any], str]:
     if set(t.numbers) != {"temp", "time", "value"}:
         raise ValueError("the table needs temperature, time and a property (value or strength)")
     temp, time = np.array(t.numbers["temp"]), np.array(t.numbers["time"]) / 3600
+    # an oven that drifts by some tenths of a degree is one temperature
+    order = np.argsort(temp)
+    for run_ in np.split(order, np.nonzero(np.diff(temp[order]) > 1.0)[0] + 1):
+        temp[run_] = round(float(temp[run_].mean()), 2)
     if len({round(float(x), 2) for x in temp}) > 20:
         raise ValueError("at most 20 temperatures")
     r = age.analyse(temp, time, np.array(t.numbers["value"]), a.limit, a.use_c, a.kind)
@@ -817,6 +821,8 @@ def _relax(a: RelaxArgs) -> tuple[dict[str, Any], str]:
     }  # fmt: skip
     text = "" if own else SHOWN
     count = len(r["tau"])
+    if count and float(np.std(e) / np.mean(e)) < 1.5 * r["rms"]:
+        text += "Hardly any relaxation: the loss is no larger than the scatter. "
     if not count:
         text += "No relaxation can be seen: the stiffness stays the same within the scatter. "
     text += (
@@ -1114,7 +1120,9 @@ def _effects(a: EffectsArgs) -> tuple[dict[str, Any], str]:
     if blocks > 50:
         raise ValueError("at most 50 blocks")
     r = cp.effects(names, m[:, :-1], m[:, -1], named if days else None)
-    sure = [q for q in r["rows"] if q["p"] < 0.05]
+    # without any scatter rounding errors would count as effects
+    floor = 1e-9 * max((abs(q["effect"]) for q in r["rows"]), default=0.0)
+    sure = [q for q in r["rows"] if q["p"] < 0.05 and abs(q["effect"]) > floor]
     order = np.argsort(m[:, -1])
     best = m[int(order[-1])]
     notes = [f"{skipped} rows without a result left out"] if skipped else []
@@ -1139,7 +1147,8 @@ def _effects(a: EffectsArgs) -> tuple[dict[str, Any], str]:
     text = "" if own else SHOWN
     text += f"{len(m)} runs. "
     text += (
-        "Real effects from the lowest to the highest setting: " + "; ".join(
+        "Effects that stand out from the scatter, from the lowest to the highest setting: "
+        + "; ".join(
             f"{q['name']} {q['effect']:+.3g} ± {q['range']:.2g} ({_p(q['p'])})" for q in sure[:8]
         ) + ". "
         if sure
@@ -1238,7 +1247,7 @@ def testlab_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.3.0",
+                version="0.3.1",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/testlab.md.",
             ),
