@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import itertools
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -32,8 +34,10 @@ class Table:
 
 STRESS = {"mpa": 1, "n/mm2": 1, "n/mm²": 1, "n/mm^2": 1, "megapascal": 1, "kpa": 1e-3, "pa": 1e-6,
           "gpa": 1e3, "bar": 0.1, "psi": 0.00689476, "ksi": 6.89476, "msi": 6894.76,
-          "kn/mm2": 1e3, "kgf/mm2": 9.80665, "kg/mm2": 9.80665}  # fmt: skip
-FORCE = {"n": 1.0, "newton": 1.0, "newtons": 1.0, "kn": 1e3, "mn": 1e-3, "lbf": 4.44822,
+          "kn/mm2": 1e3, "millipascal": 1e-9, "kgf/mm2": 9.80665, "kg/mm2": 9.80665}  # fmt: skip
+FORCE = {"n": 1.0, "newton": 1.0, "newtons": 1.0, "kn": 1e3, "mn": 1e-3, "meganewton": 1e6,
+         "dan": 10.0,
+         "lbs": 4.44822, "lbf": 4.44822,
          "lb": 4.44822, "kgf": 9.80665, "kg": 9.80665, "gf": 0.00980665, "نيوتن": 1.0}  # fmt: skip
 LENGTH = {"mm": 1.0, "cm": 10.0, "m": 1e3, "µm": 1e-3, "um": 1e-3, "in": 25.4, "inch": 25.4,
           "inches": 25.4, "ft": 304.8, "مم": 1.0}  # fmt: skip
@@ -48,10 +52,10 @@ SHOWN = {"mpa": "MPa", "n": "N", "c": "°C", "pa.s": "Pa·s", "pa": "Pa"}
 #: short words in a heading that are no unit
 WORDS = frozenset(
     """true eng test max min. mean avg no nr at of raw data oven air set real load
-    head axis abs rel log corr""".split()  # noqa: SIM905
+    head axis abs rel log corr cell peel lap load drop deg""".split()  # noqa: SIM905
 )
 
-STRAIN = Column("strain", r"strain(?![\s_]*rate)|elongation|انفعال|استطالة",
+STRAIN = Column("strain", r"strain(?![\s_]*rate)|elongation|انفعال|استطالة|^ε",
                 {"%": 0.01, "percent": 0.01, "pct": 0.01, "mm/mm": 1, "m/m": 1, "in/in": 1,
                  "-": 1, "1": 1, "µε": 1e-6, "ue": 1e-6, "microstrain": 1e-6}, "?")  # fmt: skip
 SIGMA = Column("stress", r"stress(?![\s_]*rate)|إجهاد|sigma|σ", STRESS, "mpa")
@@ -63,13 +67,16 @@ SPECIMEN = Column("specimen", r"specimen|sample|عينة|test\s*no", {}, text=Tr
 RATE = Column(
     "rate",
     r"shear[\s_]*rate|(?<!strain )(?<!strain_)rate|معدل",
-    {"1/s": 1, "s-1": 1, "s^-1": 1, "s⁻¹": 1, "/s": 1, "1/min": 1 / 60},
+    {"1/s": 1, "sec-1": 1, "1/sec": 1, "s-1": 1, "s^-1": 1, "s⁻¹": 1, "/s": 1, "1/min": 1 / 60},
     "1/s",
 )
 VISCOSITY = Column("viscosity", r"viscosity|لزوجة|eta|η",
                    {"pa.s": 1, "pa·s": 1, "pas": 1, "pa s": 1, "mpa.s": 1e-3, "mpa·s": 1e-3,
-                    "mpas": 1e-3, "cp": 1e-3, "p": 0.1, "kpa.s": 1e3}, "pa.s")  # fmt: skip
-SHEAR = Column("shear", r"stress|إجهاد|tau|τ", {"pa": 1, "kpa": 1e3, "mpa": 1e6}, "pa")
+                    "mpas": 1e-3, "cp": 1e-3, "cps": 1e-3, "megapa.s": 1e6,
+                    "p": 0.1, "kpa.s": 1e3}, "pa.s")  # fmt: skip
+SHEAR = Column(
+    "shear", r"stress|إجهاد|tau|τ", {"pa": 1, "kpa": 1e3, "mpa": 1e6, "millipascal": 1e-3}, "pa"
+)
 TEMP = Column(
     "temp",
     r"temp(?:erature)?|درجة|حرارة|^t(?![a-z])",
@@ -87,7 +94,7 @@ TEMP = Column(
     },
     "c",
 )
-TIME = Column("time", r"time|زمن|وقت", TIME_S, "h")
+TIME = Column("time", r"time|زمن|وقت|^t(?![a-z])", TIME_S, "h")
 MODULUS = Column("modulus", r"modulus|stiffness|معامل|صلابة", STRESS, "mpa")
 PROPERTY = Column("value", r"value|property|strength|retention|toughness|result|response|"
                   r"قيمة|خاصية|مقاومة",
@@ -167,7 +174,7 @@ def _split(text: str) -> tuple[list[list[str]], bool]:
     point = comma = 0
     for cells in rows[1:200]:
         for c in cells:
-            if not re.fullmatch(r"[+\-\u2212]?[\d.,]+([eE][+-]?\d+)?", c):
+            if not _PLAIN.fullmatch(c):
                 continue
             if "," in c and "." in c:
                 comma += 9 * (c.rfind(",") > c.rfind("."))
@@ -176,36 +183,98 @@ def _split(text: str) -> tuple[list[list[str]], bool]:
                 comma += 1 if sign != "," or not _GROUPS.fullmatch(c) else 0
             else:
                 point += "." in c
+    if comma > point and sign != ",":
+        dots = [[c for r in rows[1:200] if i < len(r) and _PLAIN.fullmatch(c := r[i])]
+                for i in range(len(rows[0]))]  # fmt: skip
+        with_comma = [c for col in dots for c in col if "," in c]
+        if all(_GROUPS.fullmatch(c) for c in with_comma):
+            return rows, _smoother(dots)
     return rows, comma > point
+
+
+_PLAIN = re.compile(r"[+\-\u2212]?[\d.,]+([eE][+-]?\d+)?")
+
+
+def _smoother(cols: list[list[str]]) -> bool:
+    """Every comma could divide thousands or be a decimal sign: take the reading in which the
+    numbers of a column follow each other more closely. True: decimal sign."""
+    jumps = [0.0, 0.0]
+    for col in cols:
+        if not any("," in c for c in col):
+            continue
+        for way in (0, 1):
+            v = [abs(_number(c, way == 1) or 0.0) for c in col]
+            v = [x for x in v if x > 0]
+            jumps[way] += sum(abs(math.log(b / a)) for a, b in itertools.pairwise(v))
+    if abs(jumps[0] - jumps[1]) < 0.5:
+        raise ValueError(
+            "the commas can divide thousands or be decimal signs: write 1250 or 1.25 instead"
+        )
+    return jumps[1] < jumps[0]
+
+
+def _norm(unit: str) -> str:
+    """One way to write a unit: small letters, no blanks around signs. Capitals tell mega from
+    milli."""
+    u = unit.strip().replace("º", "°").replace("µ", "µ").replace("μ", "µ")
+    u = re.sub(r"\s*([/*·.^])\s*", r"\1", u)
+    if u in ("MN", "mPa"):
+        return {"MN": "meganewton", "mPa": "millipascal"}[u]
+    big = re.fullmatch(r"MPa[ .*·-]?s", u)
+    u = re.sub(r"^deg\.? ?([cfk])$", r"°\1", u.lower())
+    if re.fullmatch(r"[mk]?pa[ .*·-]?s(ec)?", u):
+        u = re.sub(r"[ .*·-]?s(ec)?$", ".s", u)
+    return "megapa.s" if big else u
+
+
+def _brackets(head: str) -> list[str]:
+    return [_norm(m) for m in re.findall(r"[\[(]([^\[(\])]{0,40})[\])]", head) if m.strip()]
 
 
 def _unit(head: str, col: Column) -> str:
     """Unit in the heading, "" without one; a short word that may be an unknown unit is refused."""
-    m = re.search(r"[\[(]([^\[(\])]{0,40})[\])]", head)
-    if m:
-        unit = m[1].strip().lower()
+    held = _brackets(head)
+    for unit in held:
         if unit in col.units:
             return unit
-        if unit:
-            raise ValueError(f"unit {clean(unit)!r} of the column {col.key} is not known; use one "
-                             "of " + ", ".join(col.units))  # fmt: skip
-    bare = re.sub(r"[\[(].*", "", head).replace("_", " ").strip().lower()
+    known = ", ".join(col.units)
+    strange = [u for u in held if u not in WORDS]
+    if strange and len(held) == 1:
+        raise ValueError(
+            f"unit {clean(strange[0])!r} of the column {col.key} is not known; use one of {known}"
+        )
+    bare = re.sub(r"[\[(].*", "", head).replace("_", " ").strip()
     rest = re.sub(col.names, " ", bare, count=1, flags=re.I).strip(" ,:-/=")
-    if rest in col.units and rest not in ("", "1", "-"):
-        return rest
-    words = [w for w in re.split(r"[\s,:=]+", rest) if w]
+    if (whole := _norm(rest)) in col.units and whole not in ("1", "-"):
+        return whole
+    words = [w for w in map(_norm, re.split(r"[\s,:=]+", rest)) if w]
     for w in reversed(words):
         if w in col.units and w not in ("1", "-"):
             return w
     for w in words:
-        short = len(w) <= 4 and not w.isdigit() and w not in WORDS
+        short = 1 < len(w) <= 4 and not re.fullmatch(r"(ch|no)?\.?\d+", w) and w not in WORDS
         if short or re.search(r"[/²^%°·]", w):
-            known = ", ".join(col.units)
             raise ValueError(
                 f"is {clean(w)!r} in the heading of {col.key} a unit? It is not known: write one "
                 f"in brackets, of {known}"
             )
     return ""
+
+
+def _joined(rows: list[list[str]], found: dict[str, int], cols: dict[str, Column]) -> bool:
+    """Is the row below the headings a row of units? Then it is joined to them."""
+    below = rows[1]
+    cells = {k: _norm(below[i].strip("[]() ")) for k, i in found.items()
+             if i < len(below) and cols[k].units and below[i].strip()}  # fmt: skip
+    if not cells or any(re.fullmatch(r"[-+]?[\d.,]+", c) and c != "1" for c in cells.values()):
+        return False
+    sure = any(u in cols[k].units and u not in ("1", "-") for k, u in cells.items())
+    if not sure and not any(below[found[k]].lstrip()[:1] in ("(", "[") for k in cells):
+        return False
+    for k in cells:
+        i = found[k]
+        rows[0][i] = f"{rows[0][i]} ({below[i].strip().strip('[]()')})"
+    return True
 
 
 def read(text: str, wanted: list[Column], order: tuple[str, ...] = ()) -> Table:
@@ -223,9 +292,17 @@ def read(text: str, wanted: list[Column], order: tuple[str, ...] = ()) -> Table:
         for c in wanted:
             for i, h in enumerate(heads):
                 bare = re.sub(r"[\[(].*", "", h).replace("_", " ").strip().lower()
-                if i not in found.values() and re.search(c.names, bare, re.I):
-                    found[c.key] = i
-                    break
+                if i in found.values() or not re.search(c.names, bare, re.I):
+                    continue
+                # "t (h)" is a time, not a temperature: another column knows this unit
+                other = [u for u in _brackets(h) if u not in c.units]
+                if other and any(re.search(q.names, bare, re.I) and set(other) & set(q.units)
+                                 for q in wanted if q is not c):  # fmt: skip
+                    continue
+                found[c.key] = i
+                break
+        if len(rows) > 2 and _joined(rows, found, by_key):
+            heads, body = rows[0], rows[2:]
     scale: dict[str, float] = {}
     for key, i in found.items():
         c = by_key[key]

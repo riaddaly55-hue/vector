@@ -1816,7 +1816,9 @@ def pasted_table(text: str) -> EngineIntent | None:
     first = next((i for i, x in enumerate(lines[:3]) if len(re.split(r"[,;\t]", x)) > 1), None)
     if first is None or len(lines) - first < 5 or len(text) > 200_000:
         return None
-    if not all(re.search(r"\d", x) and re.search(r"[,;\t]", x) for x in lines[first + 1 :]):
+    units = not re.search(r"\d", re.sub(r"\d(?=[)\]])|1/", "", lines[first + 1]))
+    if not all(re.search(r"\d", x) and re.search(r"[,;\t]", x)
+               for x in lines[first + 1 + units :]):  # fmt: skip
         return None
     intro, head = " ".join(lines[:first]), lines[first].lower()
     if len(intro) > 200 or len(head) > 300:

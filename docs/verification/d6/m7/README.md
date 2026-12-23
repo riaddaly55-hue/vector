@@ -31,6 +31,10 @@ materials test workspace. All data shown are calculated examples or small made-u
   blanks; melt spinning ran on after its time limit; a recognised table with words such as "then" in a cell went to the
   planner first; formulas in factor names reached the exported sheet. All fixed with tests; the chat now says where a pasted
   table can go.
-- Second review: running.
+- Second audit (c194698): pass; three small points fixed.
+- Second review (c194698): 3/5. The old blockers were fixed; four new ones: a row of units below the headings, thousands in
+  tab tables, broad relaxation curves without noise, a plan without repeats hiding its large pair. All fixed with tests, as
+  well as the smaller points on headings, noise and wording.
+- Third review: running.
 
 Methods, checks and limits: [`docs/testlab.md`](../../../testlab.md).

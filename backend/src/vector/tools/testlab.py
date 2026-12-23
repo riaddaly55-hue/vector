@@ -793,17 +793,20 @@ def _relax(a: RelaxArgs) -> tuple[dict[str, Any], str]:
     back, comply = rx.relax(r, grid), rx.creep(r, grid)
     w = np.geomspace(1 / last, 1 / first, 90)
     stored, lost = rx.swing(r, w)
+    fine = np.geomspace(1 / last, 1 / first, 3000)
+    s1, l1 = rx.swing(r, fine)
     ask = np.array([a.hours * 3600])
     e_at, j_at = float(rx.relax(r, ask)[0]), float(rx.creep(r, ask)[0])
     i = _thin(len(x), 400)
     damp = lost / stored
-    top = int(np.argmax(damp))
+    top = int(np.argmax(l1 / s1))
     out = ask[0] > last * 1.01
     data = {
         "start_mpa": r["start"], "rest_mpa": r["rest"], "rms": r["rms"], "at_mpa": e_at,
         "kept": e_at / r["start"], "creep_pct": 100 * j_at * a.stress_mpa,
-        "creep_factor": j_at * r["start"], "outside": bool(out), "damping": float(damp[top]),
-        "damping_hz": float(w[top]) / 2 / math.pi, "tau_s": _list(r["tau"]),
+        "creep_factor": j_at * r["start"], "outside": bool(out),
+        "damping": float(l1[top] / s1[top]),
+        "damping_hz": float(fine[top]) / 2 / math.pi, "tau_s": _list(r["tau"]),
         "parts_mpa": _list(r["parts"]),
         "points": {"log_s": _list(np.log10(np.maximum(x[i], first))), "mpa": _list(e[i])},
         "line": {"log_s": _list(np.log10(grid)), "mpa": _list(back),
@@ -813,14 +816,18 @@ def _relax(a: RelaxArgs) -> tuple[dict[str, Any], str]:
         "example": not own, "notes": t.notes,
     }  # fmt: skip
     text = "" if own else SHOWN
+    count = len(r["tau"])
+    if not count:
+        text += "No relaxation can be seen: the stiffness stays the same within the scatter. "
     text += (
-        f"Springs and dampers with {len(r['tau'])} times, off by {100 * r['rms']:.1f}%: the "
+        f"Springs and dampers with {count} time{'' if count == 1 else 's'}, off by "
+        f"{100 * r['rms']:.1f}%: the "
         f"stiffness falls from {_say(r['start'])} to {_say(e_at)} MPa in {_say(a.hours)} h. Under "
         f"a constant {a.stress_mpa:g} MPa it stretches by {_say(data['creep_pct'])}% in that time. "
         f"Most damping (tan δ {_say(data['damping'])}) near {_say(data['damping_hz'])} Hz. "
     )
-    if r["rms"] > 0.03:
-        text += "The springs and dampers fit badly: damping and creep are rough. "
+    if r["rms"] > 0.025:
+        text += "The points scatter or fit badly: damping and creep are rough. "
     if out:
         text += "This time was not measured: a guess. "
     return data, text + "Only for small strains and this temperature. " + _notes(t.notes)
@@ -945,6 +952,8 @@ def _plan(a: PlanArgs) -> tuple[dict[str, Any], str]:
         text += "Single effects and pairs can be told apart, only from higher ones not. "
     elif level:
         text += "Pairs of factors are mixed with each other in this fraction. "
+    if two and times == 1 and k > 2:
+        text += "Without repeats a pair of factors shows only when it is large. "
     text += f"Method: {standard}. "
     if times < 3:
         text += "Fewer than 3 repeats say little about the scatter. "
@@ -1121,7 +1130,8 @@ def _effects(a: EffectsArgs) -> tuple[dict[str, Any], str]:
         "best_value": float(best[-1]), "fit": _list(r["fit"][:400]), "measured": _list(m[:400, -1]),
         "z": [_list(q) for q in r["z"][:400]], "b": _list(r["b"]), "labels": r["labels"],
         "ranges": [[float(m[:, j].min()), float(m[:, j].max())] for j in range(len(names))],
-        "example": not own, "notes": notes, "lack_p": r["lack_p"], "repeat_s": r["repeat_s"],
+        "example": not own, "notes": notes, "lack_p": r["lack_p"], "searched": r["searched"],
+        "repeat_s": r["repeat_s"],
         "blocks": r["blocks"], "block_range": r["block_range"], "top": r["top"],
         "top_value": r["top_value"],
     }  # fmt: skip
@@ -1133,11 +1143,19 @@ def _effects(a: EffectsArgs) -> tuple[dict[str, Any], str]:
             f"{q['name']} {q['effect']:+.3g} ± {q['range']:.2g} ({_p(q['p'])})" for q in sure[:8]
         ) + ". "
         if sure
-        else "" if missed else "No effect is larger than the scatter. "
+        else "" if missed
+        else "No single effect stands out from the scatter. " if r["searched"] or r["mixed"]
+        else "No effect is larger than the scatter. "
     )  # fmt: skip
     if any(str(q["name"]).endswith("²") for q in sure):
         text += "A square (²) tells how far both ends lie above the middle. "
-    if missed:
+    curved = any(str(n).endswith("²") for n in r["labels"])
+    if missed and (curved or r["r2"] > 0.95) and sure:
+        text += (
+            f"A little more than the scatter of the repeats is left ({_p(r['lack_p'])}), small "
+            "against these effects. "
+        )
+    elif missed:
         text += (
             f"The settings differ by more than their repeats explain ({_p(r['lack_p'])}): these "
             "effects miss something, such as a bend. Do not conclude from them; add settings "
@@ -1148,13 +1166,21 @@ def _effects(a: EffectsArgs) -> tuple[dict[str, Any], str]:
             f"Differences between the {r['blocks']} blocks (up to {_say(r['block_range'])}) are "
             "taken out. "
         )
-    if r["top"] and (sure or missed):
+    if r["searched"]:
+        text += (
+            "Too few runs to test every pair of factors"
+            + (" and every bend" if any(q.endswith("²") for q in r["searched"]) else "")
+            + ": only one that stands out clearly is shown, a smaller one hides in the scatter. "
+            "Repeat the plan to test them. "
+        )
+    if r["top"] and sure:
+        told = {n for q in sure for n in str(q["name"]).rstrip("²").split(" × ")}
         text += (
             "Highest by this model: "
-            + ", ".join(f"{k} {_say(v)}" for k, v in r["top"].items())
+            + ", ".join(f"{k} {_say(v)}" for k, v in r["top"].items() if k in told)
             + f" with {_say(r['top_value'])}. "
         )
-    text += f"Scatter {_say(r['s'])}, {100 * r['r2']:.0f}% of the spread explained. "
+    text += f"Scatter {_say(r['s'])}, {100 * r['r2']:.3g}% of the spread explained. "
     if r["df"] < 3:
         text += "Very few spare runs: the ranges are wide, repeat the plan. "
     if r["mixed"]:
@@ -1212,7 +1238,7 @@ def testlab_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.2.0",
+                version="0.3.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/testlab.md.",
             ),

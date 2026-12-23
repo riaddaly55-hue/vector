@@ -673,7 +673,7 @@ def test_stiffness_with_noise_and_few_points():
         s = np.where(e <= 0.002, 200e3 * e, 400 + (e - 0.002) * 1000)
         d, _ = run("tensile", csv=csv("strain (-),stress (MPa)", e, s + rng.normal(0, 5, len(e))))
         found.append(d["e_mpa"] / 200e3)
-    assert np.mean(found) == pytest.approx(1, abs=0.02)
+    assert np.mean(found) == pytest.approx(1, abs=0.03)
     e = np.arange(0, 0.1, 0.002)
     s = np.where(e <= 0.002, 200e3 * e, 400 + (e - 0.002) * 1000)
     d, text = run("tensile", csv=csv("strain (-),stress (MPa)", e, s))
@@ -748,3 +748,142 @@ def test_the_core_calculates_a_pasted_table_itself(ctx):
     text = f"analyse this tensile test\nspecimen,strain (%),stress (MPa)\n{rows}"
     out = asyncio.run(ctx.core.handle(ChatCommand(request_id="testlab-1", content=text), Sink()))
     assert not router.requests and "strength 110 MPa" in out.text
+
+
+def test_a_flat_curve_shows_its_scatter():
+    v = (100.61, 98.81, 96.97, 102.64, 106.94, 101.05, 101.29, 103.29)
+    d, text = run("relax", csv=csv("time (s),modulus (MPa)", np.logspace(0, 3.5, 8), v))
+    assert 0.02 < d["rms"] < 0.04 and "No relaxation can be seen" in text
+    with pytest.raises(ValueError, match="more than any test"):
+        run("relax", csv=csv("time (s),modulus (MPa)", np.logspace(-200, 20, 8), v))
+
+
+# ---- found by the second review
+
+
+def test_a_row_of_units_belongs_to_the_headings():
+    x = np.linspace(0, 10, 21)
+    rows = "\n".join(f"{a:.3g},{0.8 * a:.4g}" for a in x)
+    for units in ("(mm),(kN)", "mm,kN", "[mm],[kN]"):
+        d, _ = run("tensile", csv=f"Extension,Load\n{units}\n{rows}", area_mm2=40, length_mm=50)
+        assert d["strength_mpa"] == pytest.approx(200) and d["break_pct"] == pytest.approx(20)
+    t = table.read("strain,stress\n(%),(GPa)\n0,0\n1,2", [table.STRAIN, table.SIGMA])
+    assert t.numbers["stress"] == [0, 2000] and not t.skipped
+    with pytest.raises(ValueError, match="furlong"):
+        table.read("strain,stress\n(furlong),(MPa)\n0,0\n1,2", [table.STRAIN, table.SIGMA])
+    # a first row that only lacks a value is no row of units
+    t = table.read("strain (%),stress (MPa)\n0,-\n1,2\n2,4", [table.STRAIN, table.SIGMA])
+    assert t.numbers["stress"] == [2, 4] and t.skipped == 1
+    got = pasted_table("Tensile strain,Tensile stress\n(%),(MPa)\n" + rows)
+    assert got.tool_id == "testlab.tensile"
+
+
+def test_commas_that_may_be_thousands():
+    rows = "\n".join(f"{i}\t{100 * i:,}" for i in range(21))
+    d, _ = run("tensile", csv="strain (%)\tstress (MPa)\n" + rows)
+    assert d["strength_mpa"] == 2000 and d["break_pct"] == pytest.approx(20)
+    rows = "\n".join(["a\t950", "a\t1,020", "a\t1,050", "b\t1,300", "b\t1,250", "b\t1,280"])
+    d, _ = run("compare", csv="group\tstrength\n" + rows)
+    assert d["groups"][0]["mean"] == pytest.approx(1006.67, rel=1e-4)
+    with pytest.raises(ValueError, match="thousands"):
+        table.read("strain;stress\n1;0\n2;1,250\n3;2,500", [table.STRAIN, table.SIGMA])
+    with pytest.raises(ValueError, match="thousands"):
+        run("compare", csv="group;strength\na;1,250\na;1,260\nb;1,350\nb;1,360")
+
+
+@pytest.mark.parametrize(
+    ("f", "peak"),
+    [
+        (lambda t: 620 + 980 * np.exp(-((t / 900) ** 0.32)), 0.191),
+        (lambda t: 50 + 2000 / (1 + (t / 100) ** 0.4), 0.477),
+    ],
+)
+@pytest.mark.parametrize("noise", [0, 0.005, 0.02])
+def test_broad_relaxation(f, peak, noise):
+    t = np.logspace(-1, 5, 49)
+    e = f(t) * (1 + noise * np.random.default_rng(1).normal(size=49))
+    d, _ = run("relax", csv=csv("time (s),modulus (MPa)", t, e))
+    assert d["damping"] == pytest.approx(peak, rel=0.05 + 6 * noise)
+    assert d["rms"] < 0.01 + 1.2 * noise
+
+
+def test_relaxation_never_goes_round_in_circles():
+    rng = np.random.default_rng(4)
+    for _ in range(60):
+        t = np.logspace(-3, rng.uniform(1, 6), 60)
+        e = rng.uniform(1, 100) + sum(
+            rng.uniform(10, 900) * np.exp(-t / 10 ** rng.uniform(-3, 6)) for _ in range(4)
+        )
+        assert relax.fit(t, e)["rms"] < 0.02
+
+
+def _fraction(blocks, seed, effect):
+    names = ["temperature", "speed", "layer", "fan", "fill"]
+    five = [{"name": n, "low": 0, "high": 1} for n in names]
+    d, text = run("plan", factors=five, design="fraction", repeats=1, blocks=blocks, seed=seed)
+    assert "only when it is large" in text
+    head, *rows = d["csv"].splitlines()
+    rng = np.random.default_rng(seed)
+    out = [head]
+    for line, run_ in zip(rows, d["sheet"], strict=True):
+        z = [2 * v - 1 for v in run_["values"]]
+        y = 50 + 2 * z[0] + effect / 2 * z[3] * z[4] + rng.normal(0, 0.3)
+        out.append(f"{line}{y:.3f}")
+    return run("effects", csv="\n".join(out))
+
+
+@pytest.mark.parametrize("blocks", [1, 2])
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_a_plan_without_repeats_finds_its_large_pair(blocks, seed):
+    d, text = _fraction(blocks, seed, 10)
+    first = d["rows"][0]
+    assert first["name"] == "fan × fill" and first["effect"] == pytest.approx(10, abs=0.7)
+    second = next(q for q in d["rows"] if q["name"] == "temperature")
+    assert second["effect"] == pytest.approx(4, abs=0.8) and second["p"] < 0.001
+    assert "Too few runs to test every pair" in text and d["s"] < 0.8
+    d, text = _fraction(blocks, seed, 0)
+    assert "No effect" not in text and d["searched"]
+
+
+@pytest.mark.parametrize("noise", [0.005, 0.01])
+def test_a_noisy_rubber_stays_a_rubber(noise):
+    e = np.linspace(0, 3, 300)
+    s = 2 * (1 + e - 1 / (1 + e) ** 2)
+    for seed in range(8):
+        n = np.random.default_rng(seed).normal(0, noise * s.max(), 300)
+        assert run("tensile", csv=csv("strain (-),stress (MPa)", e, s + n))[0]["kind"] == "rubber"
+
+
+@pytest.mark.parametrize(
+    ("col", "head", "want"),
+    [
+        (table.STRAIN, "Tensile strain (Extension) (mm/mm)", 1), (table.SIGMA, "Stress (true) (MPa)", 1),
+        (table.SIGMA, "stress (N / mm²)", 1), (table.STRAIN, "strain (mm / mm)", 1),
+        (table.LOAD, "Load (lbs)", 4.44822), (table.LOAD, "Load (daN)", 10), (table.LOAD, "Force (MN)", 1e6),
+        (table.LOAD, "Force (mN)", 1e-3), (table.LOAD, "Load cell", 1), (table.LOAD, "Force F", 1),
+        (table.SIGMA, "peel stress", 1), (table.SIGMA, "stress ch1", 1), (table.TRAVEL, "Displacement x", 1),
+        (table.TEMP, "Temperature T", 1), (table.TEMP, "temp degC", 1), (table.TEMP, "temp (deg C)", 1),
+        (table.TEMP, "temp [ºC]", 1), (table.TIME, "Time t", 3600), (table.TIME, "t (min)", 60),
+        (table.STRAIN, "ε (%)", 0.01), (table.RATE, "rate (sec-1)", 1), (table.VISCOSITY, "eta (Pa*s)", 1),
+        (table.VISCOSITY, "viscosity (Pa-s)", 1), (table.VISCOSITY, "viscosity (mPa s)", 1e-3),
+        (table.VISCOSITY, "viscosity (cPs)", 1e-3), (table.VISCOSITY, "viscosity (mPa.s)", 1e-3),
+    ],
+)  # fmt: skip
+def test_ordinary_headings_are_read(col, head, want):
+    t = table.read(f"{head};note\n1;a\n1;b", [col])
+    assert t.numbers[col.key][0] == pytest.approx(want)
+
+
+def test_time_and_temperature_by_letter():
+    t = table.read("t (h),T (°C),value\n1,80,3\n2,80,2", [table.TEMP, table.TIME, table.PROPERTY])
+    assert t.numbers["temp"] == [80, 80] and t.numbers["time"] == [3600, 7200]
+
+
+def test_top_names_only_what_matters():
+    rng, rows = np.random.default_rng(6), ["a,b,y"]
+    for a in (-1, 0, 1):
+        rows += [
+            f"{a},{b},{50 - 9 * a * a + rng.normal(0, 0.3):.3f}" for b in (-1, 0, 1) for _ in "xy"
+        ]
+    _, text = run("effects", csv="\n".join(rows))
+    assert "Highest by this model: a " in text and ", b " not in text

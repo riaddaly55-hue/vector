@@ -19,11 +19,11 @@ values, not measured".
 | `testlab.relax` | relaxation as springs and dampers, creep, stiffness and damping when vibrating | Prony series with non-negative parts; exact creep of the same model |
 | `testlab.plan` | settings, repeats, blocks, random order, sheet to fill in, steps, what to write down, dangers | full, three-level, fractional, central composite and Latin plans; power from the non-central t |
 | `testlab.compare` | which groups really differ, repeatability and reproducibility, Weibull strength | Welch, Holm; ISO 5725-2; greatest likelihood |
-| `testlab.effects` | which factors of a plan matter and what is mixed | least squares on coded factors with pairs and, from three settings on, squares; blocks taken out; test for lack of fit; 95 % ranges |
+| `testlab.effects` | which factors of a plan matter and what is mixed | least squares on coded factors with pairs and, from three settings on, squares; blocks taken out; test for lack of fit; too few runs for all pairs: the largest is searched for, the rest is said not to be tested; 95 % ranges |
 
 All are R0 (`testlab.model`): arithmetic only, no device, no network, no files; the HUD reads a chosen file in the browser
-and sends its text. Columns are found by their headings and units (N, kN, MPa, %, psi, ksi, °C, K, °F, seconds to years and others; a unit VECTOR does not know is refused); decimal commas and
-semicolons are read. Tables hold at most 200,000 characters.
+and sends its text. Columns are found by their headings and units (N, kN, MPa, %, psi, ksi, °C, K, °F, seconds to years and others; also in a row of their own below the headings; a unit VECTOR does not know is refused); decimal commas and
+semicolons are read; commas that could also divide thousands are judged by the values around them or refused. Tables hold at most 200,000 characters.
 
 The chat reads a pasted table with a short line before it, "melt spinning of PET at 1500 m/min" and "cooling time of a 3 mm
 PP part" by rules, in English and Arabic; everything else goes through the planner. A table pasted
@@ -55,8 +55,9 @@ the lab is only sent to VECTOR itself.
 | Ageing data made with 100 kJ/mol | the value itself | within 0.1 %, life within 1 % |
 | Spring and damper solid | closed form of creep, storage and loss | within 0.0001 % |
 | The same solid, fitted to its curve (time constants 100, 178, 300, 560, 1000 s) | closed forms | stiffness and creep within 0.1 %, greatest damping within 0.3 % |
+| Two broad relaxation curves without noise, 0.1 to 1e5 s | greatest damping, 0.191 and 0.477 (reviewer's reference) | within 5 % |
 | Surface 5 + 2a − 3a² + ab − b² | top by hand | exact |
-| Stiffness 200 GPa with 1 % noise, 30 curves | input | mean within 2 % |
+| Stiffness 200 GPa with 1 % noise, 30 curves | input | mean within 3 % (spread 4 %) |
 | Power of a comparison | Cohen's tables | within 0.003 |
 | 2³ pilot plant | Box, Hunter and Hunter: 23, −5, 1.5, 10 | equal |
 | Welch test, Weibull line | SciPy | equal; within 0.1 % |

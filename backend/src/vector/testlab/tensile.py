@@ -36,7 +36,7 @@ def stiffness(e: Arr, s: Arr, method: str = "auto") -> dict[str, float]:
     peak = float(s[top])
     n = top + 1
     found: list[tuple[float, float, float, int, int, float]] = []
-    coarse = False
+    coarse = int(np.sum((s[:n] > 0.02 * peak) & (s[:n] <= 0.5 * peak))) <= 3
     for share in (0.2, 0.3, 0.4):
         for i in np.unique(np.linspace(0, max(n - 3, 0), 80).astype(int)):
             # first point that much of the peak higher; at least five points
@@ -46,14 +46,13 @@ def stiffness(e: Arr, s: Arr, method: str = "auto") -> dict[str, float]:
             j = i + max(int(up[0]) + 1, 5)
             if j > n or (s[j - 1] > 0.6 * peak and found):
                 break
-            coarse = coarse or (not found and bool(s[j - 1] > 0.6 * peak))
             k, c, r2 = slope(e[i:j], s[i:j])
             found.append((k, c, r2, int(i), int(j), _doubt(j - i, r2)))
     if not found or max(f[0] for f in found) <= 0:
         raise ValueError("no rising straight part in the curve")
     best = max(found, key=lambda f: f[0] * f[2])
     # noise makes the steepest stretch too steep: take the longest one that fits it within its doubt
-    same = [f for f in found if f[0] * (1 + 2 * f[5]) >= best[0] * (1 - 2 * best[5])
+    same = [f for f in found if f[0] >= best[0] * (1 - 1.5 * math.hypot(f[5], best[5]))
             and f[5] <= best[5] and f[2] > 0.9 * best[2]]  # fmt: skip
     if same:
         best = max(same, key=lambda f: s[f[4] - 1] - s[f[3]])
@@ -99,10 +98,12 @@ def analyse(e: Arr, s: Arr, method: str = "auto", offset: float = 0.002) -> dict
     # yield as the first maximum (plastics): the stress falls at least 2 % of the peak, then goes on
     first = None
     high, where = float(s[0]), 0
+    # scatter of single points, from their distance to the middle of both neighbours
+    noise = float(np.median(np.abs(s[1:-1] - (s[:-2] + s[2:]) / 2))) / 0.6745 / 1.2247
     for i in range(len(s)):
         if s[i] > high:
             high, where = float(s[i]), i
-        elif s[i] < high - 0.02 * peak and high > 0.3 * peak:
+        elif s[i] < high - max(0.02 * peak, 6 * noise) and high > 0.3 * peak:
             first = where
             break
     if first == top and k > 10_000:

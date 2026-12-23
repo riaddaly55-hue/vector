@@ -203,7 +203,7 @@ function Live({ l }: { l: LiveRequest }) {
 }
 
 /** Five or more lines with separated numbers: measurements, most likely. */
-export const isTable = (s: string) => s.length > 20 && s.split("\n").filter((x) => /\d\s*[,;\t]|[,;\t]\s*[-\d]/.test(x)).length >= 4;
+export const isTable = (s: string) => s.length > 20 && s.split("\n").filter((x) => /\d *[,;\t]|[,;\t] *[-\d]/.test(x.slice(0, 200))).length >= 4;
 
 function Composer({ autoFocus, draft = "" }: { autoFocus: boolean; draft?: string }) {
   const { t } = useI18n();

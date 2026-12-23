@@ -122,20 +122,46 @@ def effects(names: list[str], x: Arr, y: Arr, blocks: list[str] | None = None) -
         shares = [np.array([b == q for b in blocks], dtype=float) for q in kinds[1:]]
         if full([*cols, *shares]):
             days = [q - q.mean() for q in shares]
-    mixed = []
+    mixed: list[str] = []
+    more: list[tuple[str, Arr]] = []
     for i, j in itertools.combinations(range(k), 2):
-        if full([*cols, *days, z[:, i] * z[:, j]], 2):
-            cols.append(z[:, i] * z[:, j])
-            labels.append(f"{names[i]} × {names[j]}")
+        name, col = f"{names[i]} × {names[j]}", z[:, i] * z[:, j]
+        if full([*cols, *days, col], 0) and _free([*cols, *days, *(c for _, c in more), col], n):
+            more.append((name, col))
         else:
-            mixed.append(f"{names[i]} × {names[j]}")
+            mixed.append(name)
     many = [i for i in range(k) if len(np.unique(np.round(z[:, i], 6))) > 2]
-    curved = bool(many) and full([*cols, *days, *(z[:, i] ** 2 for i in many)])
-    if curved:
-        cols += [z[:, i] ** 2 for i in many]
-        labels += [f"{names[i]}²" for i in many]
-    elif many:
-        mixed += [f"{names[i]}²" for i in many]
+    squares = [(f"{names[i]}²", z[:, i] ** 2) for i in many]
+    if squares and not _free([*cols, *days, *(c for _, c in squares)], n):
+        mixed += [name for name, _ in squares]
+        squares = []
+    found: list[tuple[str, Arr]] = [*more, *squares]
+    searched: list[str] = []
+    if found and not full([*cols, *days, *(c for _, c in found)], 2):
+        # too few runs for all of them: take in the one that explains most, while it stands out
+        # among all candidates (Bonferroni)
+        left, found = found, []
+        while left and len(cols) + len(days) + len(found) + 1 <= n - 2:
+            a = np.column_stack([*cols, *days, *(c for _, c in found)])
+            before = float(np.sum((y - a @ np.linalg.lstsq(a, y, rcond=None)[0]) ** 2))
+            tries = []
+            for q, (_, col) in enumerate(left):
+                b1 = np.column_stack([a, col])
+                if np.linalg.matrix_rank(b1, tol=1e-7 * n) == b1.shape[1]:
+                    after = float(np.sum((y - b1 @ np.linalg.lstsq(b1, y, rcond=None)[0]) ** 2))
+                    tries.append((after, q))
+            if not tries:
+                break
+            after, q = min(tries)
+            spare = n - a.shape[1] - 1
+            f = (before - after) / max(after / spare, 1e-300)
+            if float(stats.f.sf(f, 1, spare)) * len(left) > 0.05:
+                break
+            found.append(left.pop(q))
+        searched = [name for name, _ in left]
+    curved = any(name.endswith("²") for name, _ in found)
+    cols += [c for _, c in found]
+    labels += [name for name, _ in found]
     a = np.column_stack([*cols, *days])
     b, *_ = np.linalg.lstsq(a, y, rcond=None)
     rest = y - a @ b
@@ -165,12 +191,19 @@ def effects(names: list[str], x: Arr, y: Arr, blocks: list[str] | None = None) -
     shift = np.r_[0.0, b[len(labels) :]] if days else np.zeros(0)
     return {"rows": sorted(rows, key=lambda r: -abs(float(r["effect"]))), "mean": float(b[0]),
             "s": math.sqrt(s2), "df": df, "r2": 1 - float(rest @ rest) / ss if ss else 0.0,
-            "mixed": mixed, "fit": a @ b, "z": z, "b": b[: len(labels)], "labels": labels,
+            "mixed": mixed, "searched": searched, "fit": a @ b, "z": z, "b": b[: len(labels)],
+            "labels": labels,
             "lack_p": lack, "repeat_s": math.sqrt(pure / pure_df) if pure_df else None,
             "blocks": len(kinds) if days else 0, "block_range": float(np.ptp(shift)) if days else 0,
             "top": {n: float(lo[i] + (top[0][i] + 1) / 2 * (hi[i] - lo[i]))
                     for i, n in enumerate(names)} if top else None,
             "top_value": top[1] if top else None}  # fmt: skip
+
+
+def _free(cols: list[Arr], n: int) -> bool:
+    """Can all of these be told apart, whatever the number of runs left?"""
+    a = np.column_stack(cols)
+    return bool(np.linalg.matrix_rank(a, tol=1e-7 * n) == min(a.shape[1], n))
 
 
 def _top(k: int, z: Arr, b: Arr, labels: list[str], names: list[str]) -> tuple[Arr, float]:
