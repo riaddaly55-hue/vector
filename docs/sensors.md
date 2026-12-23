@@ -10,7 +10,7 @@ it is a model and not a measurement; simulated readings are labelled. Package `v
 |---|---|---|
 | `sensor.library` | 48 common parts with typical values and the maker's document named | table; arithmetic checks between related values |
 | `sensor.camera` | field of view, distortion, pixels on a target, depth of field, exposure, noise, motion blur | Brown-Conrady lens; thin lens; EMVA 1288 linear noise model |
-| `sensor.thermal` | apparent temperature, NETD in other conditions, spot size, detection ranges, simulated picture | Planck band integral; F² scaling of NETD; Johnson criteria |
+| `sensor.thermal` | every thermal camera of the library against the same target; apparent temperature, NETD in other conditions, spot size, detection ranges, simulated picture | Planck band integral; F² scaling of NETD; Johnson criteria |
 | `sensor.range` | time of flight, lidar, ultrasonic, radar: noise, range, ambiguity, resolution | four-phase demodulation (Lange & Seitz 2001); lidar range equation; sonar equation with ISO 9613-1 absorption; FMCW radar equation |
 | `sensor.environment` | temperature, humidity, pressure, gas, particles | IEC 60751, type K tables, Steinhart-Hart; Magnus (Sonntag 1990); standard atmosphere; power law and Beer-Lambert; Poisson counting |
 | `sensor.imu` | simulated movement, gyro alone, simple filter and Kalman filter, Allan deviation | multiplicative extended Kalman filter (Markley 2003) |

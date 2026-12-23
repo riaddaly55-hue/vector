@@ -31,7 +31,7 @@ The saturated set is a reading at one moment and varies: an earlier run also sho
 screenshots carry an outdated note ("not done yet"), corrected after the capture.
 
 Honest limits: the 50:1 gearbox is an assumption, not part of the drawn design; a planar face mate places the part's box bottom centre at the click with +Z along the
-normal (no rotation about the normal, no edge or axis mates yet).
+normal (no rotation about the normal, concentric mates came with the third capture).
 
 ## Third capture, 2026-12-23 (after the 3/5 review)
 
@@ -57,5 +57,28 @@ after the server starts is not included: 8.6 s.
 | `third_twin_1.jpg`, `third_twin_geared.jpg`, `third_twin_bare.jpg` | the physics twin follows the study; with gearboxes the peak load is 17 % of the torque limit (J2), without them J1, J2, J3 and J5 reach it |
 
 Honest limits: distances and faces are measured on the draft mesh of the exact CAD model
-(±0.12 mm), not on the exact surfaces. A change asked for in the chat starts from the design's
-defaults plus the named change.
+(±0.12 mm), not on the exact surfaces.
+
+## Fourth capture, 2026-12-23 (after the second 3/5 review): chat edits the open model
+
+The reviewer's blocker was that a chat request started again from the design's defaults. Now every
+request carries the open model (parameters and added parts). The studio has its own request line; the
+command bar works as well. Fixed rules read the request; what they do not understand goes to the
+planner, which is told what is open. Run in the HUD at 9f0458a:
+
+| Request | Result |
+|---|---|
+| "Open the detailed 6-axis arm in the engineering studio with an upper arm length of 260 mm" | opens with 260 mm (`fourth_chat_open.jpg`) |
+| "make the forearm 30 mm longer" | 215 → 245 mm, the 260 mm stay (`fourth_chat_forearm.jpg`) |
+| "add a NEMA 23 motor" | added to the model, mass and parts list follow (`fourth_chat_add.jpg`) |
+| "set the upper arm to 500 mm" | refused with the allowed range (`fourth_chat_limit.jpg`) |
+| "make it white" in Arabic | finish changes, everything else stays (`fourth_chat_white.jpg`) |
+| "remove the motor", then Undo | the motor goes, then comes back |
+
+| File | What it shows |
+|---|---|
+| `fourth_section.jpg`, `fourth_section_flip.jpg` | cut faces are closed and hatched; the other side with one click |
+| `fourth_explode.jpg` | exploded view |
+| `fourth_boards.jpg` | the six electronics boards with their own layouts. Connector and chip places were typed from the usual board drawings and are approximate |
+
+Tests: `backend/tests/test_studio_chat.py` (37).

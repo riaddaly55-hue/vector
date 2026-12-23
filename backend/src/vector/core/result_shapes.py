@@ -227,6 +227,12 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         _TEXT,
         ("data.netd_mk", "noise-equivalent temperature difference, mK"),
         ("data.ranges_m.detection", "detection range, m; also recognition, identification"),
+        (
+            "data.library[0].name",
+            "every thermal camera of the library for this target, farthest first, with "
+            "recognition_m, detection_m and identification_m; one call without part answers "
+            "'which camera can …'",
+        ),
     ],
     "sensor.range": [_TEXT, ("data.max_range_m", "largest distance, m (not for tof)")],
     "sensor.environment": [_TEXT],

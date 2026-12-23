@@ -103,6 +103,20 @@ def test_planck_band_and_thermal_camera() -> None:
 # ---- ranging
 
 
+def test_thermal_cameras_are_compared_for_the_same_target() -> None:
+    data, text = run("thermal", target_m=0.5, distance_m=15)
+    ranges = [r["recognition_m"] for r in data["library"]]
+    assert ranges == sorted(ranges, reverse=True) and data["part"] == data["library"][0]["part"]
+    able = [r["name"] for r in data["library"] if r["recognition_m"] >= 15]
+    assert (f"{len(able)} of {len(ranges)}" if able else "No thermal camera") in text
+    assert all(n in text for n in able)
+    assert f"{len(ranges)} of {len(ranges)}" in run("thermal", target_m=0.5, distance_m=0.5)[1]
+    # one part's own answer and its row agree
+    one = run("thermal", part="lepton35", target_m=0.5, distance_m=15)[0]
+    row = next(r for r in one["library"] if r["part"] == "lepton35")
+    assert row["recognition_m"] == pytest.approx(one["ranges_m"]["recognition"])
+
+
 def test_sound_absorption_matches_iso_9613_1() -> None:
     # table 1 of ISO 9613-1, 70 % humidity, dB per km
     assert rg.absorption(1000, 20, 70) * 1000 == pytest.approx(4.98, rel=0.02)

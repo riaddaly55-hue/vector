@@ -283,12 +283,28 @@ class ThermalArgs(Args):
         return self
 
 
+def _thermal_library(target_m: float) -> list[dict[str, Any]]:
+    """Johnson ranges of every thermal camera of the library for one target, farthest first."""
+    from vector.sensors.library import search
+    from vector.sensors.thermal import johnson_ranges
+
+    rows: list[dict[str, Any]] = []
+    for s in search("thermal"):
+        ifov = 2000 * math.tan(math.radians(s.spec["h_fov_deg"]) / 2) / s.spec["width"]
+        reach = {f"{k}_m": r for k, r in johnson_ranges(target_m, ifov).items()}
+        rows.append({"part": s.key, "name": s.name, **reach})
+    return sorted(rows, key=lambda r: -r["recognition_m"])
+
+
 def _thermal(a: ThermalArgs) -> tuple[dict[str, Any], str]:
     import numpy as np
 
     from vector.sensors import thermal as th
 
-    v = _need(_part(a.part, "thermal"), a, "width", "height", "h_fov_deg", "netd_mk", "f_number")
+    others = _thermal_library(a.target_m)
+    own = (a.width, a.height, a.h_fov_deg, a.netd_mk, a.f_number)
+    part = a.part or (str(others[0]["part"]) if own == (None,) * 5 else None)
+    v = _need(_part(part, "thermal"), a, "width", "height", "h_fov_deg", "netd_mk", "f_number")
     ifov = 2000 * math.tan(math.radians(v["h_fov_deg"]) / 2) / v["width"]
     around = a.around_c + 273.15
     netd = th.netd_at(
@@ -321,6 +337,8 @@ def _thermal(a: ThermalArgs) -> tuple[dict[str, Any], str]:
         "h_fov_deg": v["h_fov_deg"],
         "width": v["width"],
         "height": v["height"],
+        "part": part,
+        "library": others,
         "probability": {"distance_m": d, **chance},
         "netd_curve": {
             "scene_c": t - 273.15,
@@ -346,6 +364,14 @@ def _thermal(a: ThermalArgs) -> tuple[dict[str, Any], str]:
     )
     if px < 3:
         text += " Fewer than 3 pixels: the temperature reading is not reliable."
+    able = [r for r in others if r["recognition_m"] >= a.distance_m]
+    text += (
+        f" In the library {len(able)} of {len(others)} thermal cameras can recognise it there: "
+        f"{', '.join(r['name'] for r in able)}."
+        if able
+        else f" No thermal camera of the library can recognise it there; {others[0]['name']} "
+        f"reaches farthest, {others[0]['recognition_m']:.3g} m."
+    )
     return data, text
 
 
@@ -465,9 +491,9 @@ def _range(a: RangeArgs) -> tuple[dict[str, Any], str]:
         }
         text = (
             f"{_whole(out['photoelectrons'])} photoelectrons from {a.distance_m:g} m, signal "
-            f"to noise {_whole(out['snr'])}, error {_si(out['sd_m'], 'm')} (1σ, noise only). A single pulse "
-            f"reaches {far:.3g} m on a {a.reflectance:.0%} target; two surfaces closer than "
-            f"{_si(out['resolution_m'], 'm')} merge. Points at {a.distance_m:g} m lie "
+            f"to noise {_whole(out['snr'])}, error {_si(out['sd_m'], 'm')} (1σ, noise only). "
+            f"A single pulse reaches {far:.3g} m on a {a.reflectance:.0%} target; two surfaces "
+            f"closer than {_si(out['resolution_m'], 'm')} merge. Points at {a.distance_m:g} m lie "
             f"{_si(gap['across_m'], 'm')} × {_si(gap['down_m'], 'm')} apart. Eye safety "
             "is not checked."
         )
