@@ -61,6 +61,17 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.reference.difference_pct", "difference from the closed form, % (may be null)"),
         ("data.mesh.nodes", "mesh size"),
     ],
+    "forge.drawing": [
+        ("verdict", "'verified' when the views have the size of the solid"),
+        ("data.holes[0].diameter", "first hole, mm"),
+        ("artifacts[0].name", "file name of the drawing"),
+    ],
+    "forge.make": [
+        ("text", "problems, time and cost in words"),
+        ("data.can_be_made", "true when no problem was found"),
+        ("data.cost_usd", "rough cost of one part, USD"),
+        ("data.minutes", "rough time of one part, minutes"),
+    ],
     "forge.optimize": [
         ("verdict", "'verified' when every check passed (incl. the benchmark reference)"),
         (
@@ -621,6 +632,15 @@ _MOTOR: dict[str, Any] = {
 }
 
 # One argument set per tool that produces every path above (used by the test only).
+_PLATE: dict[str, Any] = {
+    "name": "plate",
+    "material": "al6061-t6",
+    "features": [
+        {"op": "box", "x": 100, "y": 60, "z": 10},
+        {"op": "hole", "diameter": 10, "points": [[-35, -20], [35, -20], [-35, 20], [35, 20]]},
+    ],
+}
+
 EXAMPLES: dict[str, dict[str, Any]] = {
     "math.solve": {"equations": ["x**2 - 4 = 0"]},
     "math.integrate": {"expression": "x*exp(x)", "variable": "x", "lower": "0", "upper": "1"},
@@ -709,6 +729,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "forge.design": {"action": "library", "query": "nema17"},
     "forge.body": {"action": "shoulder_load", "height_m": 1.75, "mass_kg": 70, "payload_kg": 5},
     "forge.cad_assembly": {"template": "two_bar_linkage", "sweep_samples": 0},
+    "forge.drawing": {"part": _PLATE},
+    "forge.make": {"part": _PLATE},
     "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},
     "forge.optimize": {"kind": "truss", "truss": {"benchmark": "three_bar"}},
     "forge.multibody": {"kind": "benchmark", "benchmark": {"name": "slider_crank"}},

@@ -591,3 +591,6 @@ button:disabled { cursor: not-allowed; }
 .vx-fz-gap-axis small { position: absolute; transform: translateX(-50%); opacity: 0.65; }
 .vx-fz-caveat { margin: 6px 0; padding: 6px 10px; border-inline-start: 2px solid var(--vx-gold-300); font-size: 0.86em; }
 .vx-fz-stage-label, .vx-fz-watermark { background: rgba(0, 0, 0, 0.62); padding: 3px 8px; border-radius: 4px; }
+.vx-drawing { margin: 6px 0 0; }
+.vx-drawing img { width: 100%; display: block; filter: invert(1); border: 1px solid var(--vx-line, currentColor); }
+.vx-drawing figcaption { display: flex; gap: 6px; margin-top: 6px; }

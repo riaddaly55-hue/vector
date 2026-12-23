@@ -59,6 +59,8 @@ MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
     "forge.save_artifact",
 )
 FEA = "forge.fea"
+DRAWING = "forge.drawing"
+MAKE = "forge.make"
 OPTIMIZE = "forge.optimize"
 BODY = "forge.body"
 MULTIBODY = "forge.multibody"
@@ -238,6 +240,29 @@ class AssemblyArgs(Args):
     params: dict[str, float | str] = Field(default_factory=dict, max_length=24)
     sweep_samples: int = Field(default=7, ge=0, le=19)
     profile: Profile = "standard"
+
+
+class DrawingArgs(Args):
+    """A drawing of one part; the fields are those of ``vector.forge.making_spec.DrawingSpec``."""
+
+    part: dict[str, Any]
+    title: str = Field(default="", max_length=60)
+    tolerance: Literal["f", "m", "c"] = "m"
+    fits: dict[str, Literal["H6", "H7", "H8", "H9"]] = Field(default_factory=dict, max_length=12)
+    sheet: Literal["A3", "A4"] = "A3"
+
+
+class MakeArgs(Args):
+    """Can a part be made, and at what cost; ``vector.forge.making_spec.MakeSpec``."""
+
+    part: dict[str, Any]
+    process: Literal["milling", "printing"] = "milling"
+    quantity: int = Field(default=1, ge=1, le=10_000)
+    rate_per_h: float = Field(default=60.0, ge=1, le=1000)
+    setup_min: float = Field(default=20.0, ge=0, le=600)
+    prepare_min: float = Field(default=45.0, ge=0, le=6000)
+    smallest_tool_mm: float = Field(default=3.0, ge=0.2, le=20)
+    thinnest_wall_mm: float | None = Field(default=None, ge=0.1, le=20)
 
 
 class FeaArgs(Args):
@@ -615,6 +640,50 @@ async def _part(a: PartArgs, ctx: ToolContext) -> Out:
     )
 
 
+def _drawing_text(r: dict[str, Any]) -> str:
+    table = r.get("holes") or []
+    return (
+        f"drawing of {r.get('name')}, three views on {r.get('sheet')}, general tolerance "
+        f"{r.get('tolerance')}, {len(table)} holes and slots; a draft, not released"
+        + (f"; not drawn: {', '.join(map(str, r['not_drawn']))}" if r.get("not_drawn") else "")
+    )
+
+
+async def _drawing(a: DrawingArgs, ctx: ToolContext) -> Out:
+    from vector.forge.making_spec import DrawingSpec
+
+    spec = a.model_dump()
+    try:
+        DrawingSpec.model_validate(spec)
+    except ValueError as exc:
+        raise ToolError("invalid_input", f"drawing: {exc}"[:1500], status=422) from exc
+    return await _run_cad(ctx, DRAWING, "cad.drawing", {"drawing": spec}, "standard", _drawing_text)
+
+
+async def _make(a: MakeArgs, ctx: ToolContext) -> Out:
+    from vector.forge.making_spec import MakeSpec
+
+    spec = a.model_dump()
+    try:
+        MakeSpec.model_validate(spec)
+    except ValueError as exc:
+        raise ToolError("invalid_input", f"manufacture: {exc}"[:1500], status=422) from exc
+    out = await _run_cad(ctx, MAKE, "cad.make", {"make": spec}, "standard", lambda r: "")
+    if out.verdict == "failed":
+        return out
+    r = out.data
+    bad = [f"{f['text']} ({f['fix']})" for f in r["findings"] if not f["ok"]]
+    # the findings are measured, the cost is a rough estimate: neither is a verification
+    out.verdict = "data"
+    out.text = (
+        f"{r['name']} by {r['process']}: "
+        + ("nothing found against it" if not bad else "problems: " + "; ".join(bad))
+        + f". About {r['minutes']:.0f} minutes and {r['cost_usd']:.0f} USD each for "
+        f"{r['quantity']}; a first estimate with typical rates, not a quotation."
+    )
+    return out
+
+
 def _assembly_spec(a: AssemblyArgs) -> dict[str, Any]:
     if (a.assembly is None) == (a.template is None):
         raise ToolError("invalid_input", "give exactly one of 'assembly' or 'template'", status=422)
@@ -959,6 +1028,18 @@ def forge_tools() -> list[Tool]:
          "interference checks at check poses and over sampled joint ranges, assembly STEP.",
          AssemblyArgs, _assembly, _compute_scope(CAD_ASSEMBLY), (CAPABILITY,), 0, "compute",
          _cad_health, 150.0),
+        (DRAWING, "Forge Drawing",
+         "Workshop drawing of one part (same part specification as forge.cad_part): three views "
+         "in first-angle projection with hidden lines from the solid, overall sizes, table of "
+         "holes and slots with positions, ISO 2768-1 general tolerances, ISO 286 hole fits "
+         "(fits: nominal diameter to H6-H9), title block with mass; SVG and DXF.",
+         DrawingArgs, _drawing, _compute_scope(DRAWING), (CAPABILITY,), 0, "compute",
+         _cad_health, 150.0),
+        (MAKE, "Forge Manufacture Check",
+         "Can a part be milled or printed, and roughly at what cost: walls, sharp inner corners, "
+         "cutter radius, deep holes, overhangs measured on the solid, with a remedy for each "
+         "problem; clampings, block, time and cost for a quantity. No tool paths.",
+         MakeArgs, _make, _compute_scope(MAKE), (CAPABILITY,), 0, "compute", _cad_health, 150.0),
         (FEA, "Forge 3D FEA",
          "3D finite-element analysis (gmsh second-order tetrahedra, CalculiX): linear static "
          "(displacement, von Mises stress, reactions, safety factor on yield) or modal "

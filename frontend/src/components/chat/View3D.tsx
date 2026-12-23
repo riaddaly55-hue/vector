@@ -71,6 +71,29 @@ export function ViewFea({ executionId }: { executionId: string }) {
   );
 }
 
+const DrawingView = lazy(() => import("../../forge/DrawingView"));
+
+/** Workshop drawings of one part, kept as SVG and DXF in the artifact store. */
+export const DRAWING_TOOLS: ReadonlySet<string> = new Set(["forge.drawing"]);
+
+/** "View drawing" for one forge drawing. */
+export function ViewDrawing({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="view-drawing" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? t("drawing.hide") : t("drawing.show")}
+      </button>
+      {open && (
+        <Suspense fallback={<p className="vx-chat-meta">{t("forge.loading")}</p>}>
+          <DrawingView executionId={executionId} />
+        </Suspense>
+      )}
+    </div>
+  );
+}
+
 const OptView = lazy(() => import("../../forge/OptView"));
 
 /** Forge structural optimization runs: the optimal design and its checks are kept in the artifact store. */

@@ -135,12 +135,38 @@ def text(expr: Any) -> str:
     return s
 
 
+def _plain_roots(expr: Any, digits: int) -> Any:
+    """Roots without a closed form as numbers. SymPy finds them by halving intervals, which takes
+    seconds; all roots at once by iteration take milliseconds. The interval that isolates a root
+    says which of them it is; when that is not clear the expression stays as it is."""
+    sp = sympy()
+    swap = {}
+    for r in expr.atoms(sp.CRootOf) if hasattr(expr, "atoms") else ():
+        try:
+            box = r._get_interval()
+            low, high = (box.a, box.b) if r.is_real else ((box.ax, box.ay), (box.bx, box.by))
+            hits = []
+            for z in r.poly.nroots(n=digits + 10, maxsteps=200):
+                re, im = z.as_real_imag()
+                if r.is_real:
+                    hit = im == 0 and low <= re <= high
+                else:
+                    hit = low[0] <= re <= high[0] and low[1] <= im <= high[1]
+                if hit:
+                    hits.append(z)
+        except (AttributeError, TypeError, ValueError, ArithmeticError):
+            continue
+        if len(hits) == 1:
+            swap[r] = hits[0]
+    return expr.xreplace(swap) if swap else expr
+
+
 def numeric(expr: Any, digits: int = DIGITS) -> str | None:
     sp = sympy()
     try:
         if not getattr(expr, "is_number", False):
             return None
-        v = sp.N(expr, digits)
+        v = sp.N(_plain_roots(expr, digits), digits)
         if v.has(sp.zoo, sp.nan) or v.has(sp.oo, -sp.oo):
             return str(v)
         return str(v).replace("*I", "*i")
@@ -477,7 +503,7 @@ def solve(spec: SolveSpec, limits: ComputeLimits) -> OpResult:
             exact_all = False
             # numerically: substitute 50-digit approximations (evaluating an exact zero to a
             # fixed precision can loop forever on algebraic roots)
-            approx = {k: sp.N(v, 50) for k, v in s.items()}
+            approx = {k: sp.N(_plain_roots(v, 50), 50) for k, v in s.items()}
             r = _eval(e, approx)
             scale = _eval(sum((abs(t) for t in sp.Add.make_args(e)), sp.Integer(0)), approx)
             if r is not None and abs(complex(r)) <= 1e-25 * max(1.0, abs(complex(scale or 1))):

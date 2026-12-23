@@ -105,7 +105,7 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 # Untyped engine bindings used by the forge worker (OpenCascade, meshing, multibody).
 module = ["OCP", "OCP.*", "gmsh", "mujoco", "mujoco.*", "control", "control.*", "scipy", "scipy.*",
-          "cadquery", "cadquery.*", "numpy", "numpy.*"]
+          "cadquery", "cadquery.*", "ezdxf", "ezdxf.*", "numpy", "numpy.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

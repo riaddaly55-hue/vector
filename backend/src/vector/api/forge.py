@@ -23,7 +23,9 @@ from vector.tools.forge import (
     CAD_ASSEMBLY,
     CAD_PART,
     DESIGN,
+    DRAWING,
     FEA,
+    MAKE,
     MATERIALS,
     MULTIBODY,
     OPTIMIZE,
@@ -33,8 +35,10 @@ from vector.tools.forge import (
     AssemblyArgs,
     BodyArgs,
     DesignArgs,
+    DrawingArgs,
     FeaArgs,
     ForgeService,
+    MakeArgs,
     MaterialsArgs,
     MultibodyArgs,
     OptimizeArgs,
@@ -138,6 +142,14 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/cad/assembly")
     async def assembly(body: AssemblyArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, CAD_ASSEMBLY, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/drawing")
+    async def drawing(body: DrawingArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, DRAWING, body.model_dump(mode="json"))
+
+    @router.post("/make")
+    async def make(body: MakeArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, MAKE, body.model_dump(mode="json", exclude_none=True))
 
     @router.post("/fea")
     async def fea(body: FeaArgs, c: Ctx) -> dict[str, Any]:
