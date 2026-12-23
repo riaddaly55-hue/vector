@@ -1,0 +1,70 @@
+# HUD chat at eab915c. The first request is recognised by rules; the other two were planned by Gemini (free tier).
+=== r_cell
+---
+ENGINE RESULT · SELECTED BY RULES, NO MODEL
+
+Assembly-cell simulation (simulation) (engine: robot models, tool robot.cell)
+
+6 parts, 2 robots: cycle 18.9 s (190 per hour). right arm is busiest at 92%. The robots stay at least 158 mm apart; working together is 1.48× as fast as one after the other. Simulation only: no robot is connected.
+
+Integrity checks passed · Integrity only — not a check of correctness.
+
+=== r_ik
+---
+MODEL ANSWER
+
+The inverse kinematics for the Puma 560 at the target position yield valid solutions, with the first solution configuration being [0.005208771807986567, -23.942265126087836, 5.573341950808313, 0.0, -71.6197243913529, 0.0] and verified x-position 0.55 m.
+✓ s1 robot.kinematics (compute): completed; tool verification: not reported
+✓ s2 robot.kinematics (verify): completed; tool verification: not reported
+✓ s1.data.solutions nonempty: value [[0.005208771807986567, -23.942265126087836, 5.573341950808313, 0.0, -71.6197243913529, 0.0], [0.005208771807986567, -23.942265126087836, 5.573341950808313, 41.674706740777076, -61.17404542184129, 13.
+✓ s2.data.position_m[0] approx: 0.55 vs 0.55 ± 0.01
+Planned by gemini/gemini-3.5-flash-lite · 2 steps · verified
+
+PLAN
+Plan finished — checks passed (verified)
+Planned by gemini/gemini-3.5-flash-lite
+
+Compute the inverse kinematics of a Puma 560 robot for the target position (0.55, -0.15, 0.9) m and verify the achievable tool position.
+
+s1 robot.kinematicsdone · 9.38 s
+
+Compute the inverse kinematics of the Puma 560 robot at the specified Cartesian target.
+
+s2 robot.kinematicsVERIFICATION STEPdone · 0.01 s
+
+Compute the forward kinematics using the first inverse kinematics solution to verify the resulting x coordinate.
+
+CHECKS
+✓ s1.data.solutions nonempty — value [[0.005208771807986567, -23.942265126087836, 5.573341950808313, 0.0, -71.6197243913529, 0.0], [0.005208771807986567, -23.942265126087836, 5.573341950808313, 41.674706740777076, -61.17404542184129, 13.
+✓ s2.data.position_m[0] approx — 0.55 vs 0.55 ± 0.01
+
+Verified result saved to memory 3bd7d5b2 Forget
+
+Integrity checks passed · Integrity only — not a check of correctness.
+
+=== r_ar
+---
+MODEL ANSWER
+
+أقصى نطاق وصول لذراع سكارا هو 0.737205 متر، بحجم تغطية يبلغ 0.202478 متر مكعب.
+✓ s1 robot.workspace (compute): completed; تحقق الأداة: غير مذكور
+✓ s1.data.max_reach_m gt: 0.737205 > 0
+الخطة من gemini/gemini-3.5-flash-lite · 1 خطوات · تم التحقق
+
+PLAN
+Plan finished — checks passed (verified)
+Planned by gemini/gemini-3.5-flash-lite
+
+حساب نطاق الوصول لذراع الروبوت من نوع سكارا.
+
+s1 robot.workspacedone · 10.10 s
+
+حساب نطاق الوصول وحجم المساحة المغطاة لذراع سكارا
+
+CHECKS
+✓ s1.data.max_reach_m gt — 0.737205 > 0
+
+Verified result saved to memory 4f0d325f Forget
+
+Integrity checks passed · Integrity only — not a check of correctness.
+

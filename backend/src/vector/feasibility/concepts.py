@@ -607,11 +607,14 @@ def _wireless_power(b: Any) -> None:
     # a stated distance, or a word for one, beats the distance the device word suggests
     said = _distance(text)
     orbit = said is not None and said >= 1e5
-    if said is not None and said > 4 * kind[0]:
+    everyday = kind[0] < 1
+    if said is not None and everyday and said <= 4 * kind[0]:
+        kind = (said, *kind[1:])
+    elif said is not None and said <= 5:  # across a room: tuned coils, as in the 2007 experiment
+        kind = (said, 0.6, kind[2], 6.78e6)
+    elif said is not None:
         size = 1000.0 if orbit else max(kind[1], 0.3)
         kind = (said, size, kind[2], 2.45e9 if orbit else 5.8e9)
-    elif said is not None:
-        kind = (said, *kind[1:])
     d = b.p(1, "distance_m", kind[0], "m", "Distance")
     a = b.p(5, "aperture_m", kind[1], "m", "Diameter of each antenna or coil")
     pw = b.p(4, "power_w", kind[2], "W", "Power delivered")
@@ -678,9 +681,9 @@ def _wireless_power(b: Any) -> None:
     b.req(
         "Transmitted power per watt delivered",
         src / pw,
-        3.3,
+        2.0,
         "",
-        f"vs an end-to-end efficiency of 30 % (chosen target), over {d:g} m",
+        f"vs an end-to-end efficiency of 50 % (chosen target), over {d:g} m",
     )
     if "distance_m" not in b.params:
         origin = "read from the description" if said is not None else "assumed"
@@ -1036,7 +1039,8 @@ MODELS: dict[str, Concept] = {
     ),
     "wireless_power": Concept(
         "Wireless power at a distance",
-        r"wireless (?:electricity|(?:power|energy) (?:transfer|transmission|beams?|beaming|delivery|grid|across|through|over|at a distance))|power beaming|(?:ال)?كهرباء\s+(?:ال)?لاسلكية|(?:ال)?طاقة\s+(?:ال)?لاسلكية",
+        r"wireless (?:electricity|(?:power|energy) (?:transfer|transmission|beams?|beaming|delivery|grid|across|through|over|at a distance|for|to|from|between|without))|"
+        r"wireless(?:ly)? (?:charg\w*|power(?:ed|ing)|recharg\w*)|power beaming|(?:ال)?كهرباء\s+(?:ال)?لاسلكية|(?:ال)?طاقة\s+(?:ال)?لاسلكية",
         _wireless_power,
     ),
     "weather": Concept(

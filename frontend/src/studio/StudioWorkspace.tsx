@@ -339,11 +339,13 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   }, [initialJob]);
 
   // ---- edits
+  const [limited, setLimited] = useState<string | null>(null);
   const setParam = (name: string, v: number) => {
     const spec = result?.parameters.find((x) => x.name === name);
     if (!spec) return;
     const clamped = Math.min(spec.max, Math.max(spec.min, v));
     setDraft((d) => { const n = { ...d }; delete n[name]; return n; });
+    setLimited(clamped === v ? null : `${spec.label}: ${t("studio.limited")} ${spec.min}–${spec.max} ${spec.unit} (${v} → ${clamped})`);
     if (clamped === wanted.current.params[name]) return;
     void build({ ...wanted.current, angles: {}, params: { ...wanted.current.params, [name]: clamped } }, `${spec.label} = ${clamped} ${spec.unit}`);
   };
@@ -642,7 +644,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
                 const spec = f.drives?.[k] ? values[f.drives[k]!] : undefined;
                 return (
                   <span key={k}>{i ? " · " : ""}{spec
-                    ? <EditableValue className="vx-studio-dimlink" text={`${k} ${v}`} value={spec.value} spec={spec} testId={`feature-${f.name}-${k}`} onCommit={(x) => setParam(f.drives![k]!, x)} />
+                    ? <EditableValue className="vx-studio-dimlink" text={`${k} ${v}`} value={spec.value} spec={spec} testId={`feature-${f.name}-${k}`} report onCommit={(x) => setParam(f.drives![k]!, x)} />
                     : `${k} ${v}`}</span>
                 );
               })}</small>
@@ -756,6 +758,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
               matrices={() => linkMatrices(result.links, result.joints, anglesRef.current)} onCommit={setParam} points={measure ? points : NO_POINTS}
             />
           )}
+          {limited && <p className="vx-studio-status vx-studio-error vx-studio-limited" role="status" dir="ltr" data-testid="studio-limited">{limited}</p>}
           {status.text && <p className={`vx-studio-status vx-studio-${status.kind}`} role="status" data-testid="studio-status">{status.text}</p>}
         </div>
         <div className="vx-studio-tools" aria-label={t("studio.tools")}>

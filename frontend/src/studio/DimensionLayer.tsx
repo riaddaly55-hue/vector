@@ -38,14 +38,16 @@ export function spread(points: P[], width = 74, gap = 20): P[] {
 }
 
 /** A value that turns into an input when clicked: Enter commits, Escape or leaving cancels or commits. */
-export function EditableValue({ text, value, spec, onCommit, testId, className, title }: {
+export function EditableValue({ text, value, spec, onCommit, testId, className, title, report }: {
   text: string; value: number; spec: DimensionValue; onCommit: (v: number) => void; testId?: string; className?: string; title?: string;
+  /** hand over values outside the range too: the receiver limits them and says so */
+  report?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     const v = Number(draft);
     setDraft(null);
-    if (draft?.trim() && Number.isFinite(v)) onCommit(Math.min(spec.max, Math.max(spec.min, v)));
+    if (draft?.trim() && Number.isFinite(v)) onCommit(report ? v : Math.min(spec.max, Math.max(spec.min, v)));
   };
   if (draft === null) {
     return (
@@ -121,7 +123,7 @@ export function DimensionLayer({ renderer, dims, values, matrices, onCommit, poi
         const v = values[d.param]!;
         return (
           <div key={d.param} className="vx-dim-label" style={{ left: labels[i]!.x, top: labels[i]!.y }}>
-            <EditableValue text={`${PREFIX[d.kind]}${v.value}`} value={v.value} spec={v} testId={`dim-${d.param}`} onCommit={(x) => onCommit(d.param, x)} />
+            <EditableValue text={`${PREFIX[d.kind]}${v.value}`} value={v.value} spec={v} testId={`dim-${d.param}`} report onCommit={(x) => onCommit(d.param, x)} />
           </div>
         );
       })}

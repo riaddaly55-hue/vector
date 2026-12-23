@@ -32,3 +32,30 @@ screenshots carry an outdated note ("not done yet"), corrected after the capture
 
 Honest limits: the 50:1 gearbox is an assumption, not part of the drawn design; a planar face mate places the part's box bottom centre at the click with +Z along the
 normal (no rotation about the normal, no edge or axis mates yet).
+
+## Third capture, 2026-12-23 (after the 3/5 review)
+
+HUD at 6b4f625, three CAD workers kept warm on four or more CPUs.
+
+**Rebuild after a click on a dimension** (minimum: under 5 s), one run, edits made one after the
+other without pauses: upper arm 220→260 mm 3.2 s, forearm 215→250 mm 3.2 s, base diameter 124→160 mm 3.1 s, arm
+thickness 40→56 mm 3.1 s (70 was typed; 56 is the limit), fillet 8→5 mm 3.1 s, plate 190→230 mm
+3.2 s, the same edit from the feature tree 3.2 s, finish 3.2 s, three undos 3.1 / 4.0 / 3.5 s,
+version restored 3.1 s. Edits with library parts on the model took 3.5 to 4.1 s. The first build
+after the server starts is not included: 8.6 s.
+
+| File | What it shows |
+|---|---|
+| `third_dims.jpg`, `third_dims_after.jpg` | six dimensions on the model; the same after all six were changed |
+| `third_drag_in.mp4` | dragging a servo and a screw from the library onto the model (downscaled) |
+| `third_placing.jpg` | the outline of the part while it is dragged |
+| `third_added_servo.jpg`, `third_added_screw.jpg` | servo flush on the upper arm; screw concentric with a base-plate hole. Overlaps with existing parts are reported with their volume |
+| `third_added_posed.jpg`, `third_added_after_rebuild.jpg` | the added parts follow the joints and survive a rebuild |
+| `third_measure.jpg` | two points measured on the model, 199.12 mm |
+| `third_section.jpg`, `third_opacity.jpg`, `third_hidden.jpg` | section plane; one link transparent; one link hidden |
+| `third_versions.jpg` | a saved version restored |
+| `third_twin_1.jpg`, `third_twin_geared.jpg`, `third_twin_bare.jpg` | the physics twin follows the study; with gearboxes the peak load is 17 % of the torque limit (J2), without them J1, J2, J3 and J5 reach it |
+
+Honest limits: distances and faces are measured on the draft mesh of the exact CAD model
+(±0.12 mm), not on the exact surfaces. A change asked for in the chat starts from the design's
+defaults plus the named change.

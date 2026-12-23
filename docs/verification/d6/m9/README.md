@@ -1,6 +1,6 @@
 # M9 fiction-to-feasibility analyzer: evidence
 
-These captures were made at commit 1f0e43c on branch `claude/clever-fermi-cvtjzg`:
+These captures were made on 2026-12-23, at the commit that adds this line, on branch `claude/clever-fermi-cvtjzg`:
 - the HUD in try mode, driven by Playwright with headless Chromium at 1600×900 and software WebGL;
 - the run log is in `hud_run.log`.
 
@@ -18,6 +18,8 @@ The benchmarks are typed into the workspace; they are not product presets.
 | `suggest.jpg` | "Plasma lamp": no confident match, so nearby models are offered instead of one being forced. |
 | `lib_elevator.jpg`, `lib_car.jpg`, `lib_time.jpg` | Three concepts from the library, with the gap chart. |
 | `general.jpg` | "Smart glove that translates sign language": the general screen, with its caveat beside the verdict. |
+| `new_wireless_near.jpg`, `new_wireless_far.jpg` | The same idea over 2 m and from a satellite: the distance is read from the words and decides the physics and the verdict. |
+| `new_dyson.jpg` | One of the six models added after the third review. |
 | `law.jpg` | "Quantum entanglement communicator": the physics screen. |
 | `chat_run.txt` | The fusion concept asked in the HUD chat; recognised by rules, no model used. |
 | `before.jpg` | The HUD before the workspace opens. |
@@ -36,6 +38,13 @@ scene is drawn by a software renderer without a GPU, which takes most of the res
 | Smart adhesive fibre | Smart adhesive fibre (material and attachment only) | Established | Established: mechanical anchors | 3 / 4 | 7.7 s |
 | Gesture-controlled holographic display | Mid-air display | Inconsistent with established physical laws | Established: head-mounted AR or aerial real-image display | 3 / 4 | 9.8 s |
 
+## Found while making these captures
+
+- "Wireless power for a lamp 2 m away" was not recognised, only "wireless power transfer" and
+  similar. It is now, and distances up to 5 m use tuned coils (6.78 MHz) instead of a beam.
+- The efficiency asked of wireless power is now 50 % from end to end (it was 30 %): the 2007
+  experiment, 40 % over 2 m, is "difficult but feasible", no longer "established".
+
 ## Changes after the fourth independent review (3/5, one blocker)
 
 1. **A real version no longer lends its verdict to fiction.** "Quantum teleportation of a car" and
@@ -51,7 +60,7 @@ scene is drawn by a software renderer without a GPU, which takes most of the res
 5. A run time that is given is used and not asked for again.
 
 The 16 reported fiction inputs and the new true and false claims are tests in
-`backend/tests/test_feasibility.py`. The images below were made before this change.
+`backend/tests/test_feasibility.py`. The images were made again after this change.
 
 ## Changes after the third independent review (3/5)
 

@@ -10,6 +10,7 @@
 .vx-studio-status { position: absolute; inset: auto 10px 10px 10px; margin: 0; font-size: 11px; color: var(--vx-text-2); z-index: 2; }
 .vx-studio-busy { color: var(--vx-accent-bright); }
 .vx-studio-error { color: var(--vx-danger); }
+.vx-studio-limited { bottom: 28px; }
 .vx-studio-awaiting { color: var(--vx-warn); }
 .vx-studio-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11px; color: var(--vx-text-2); }
 .vx-studio-tools label { display: inline-flex; align-items: center; gap: 6px; }

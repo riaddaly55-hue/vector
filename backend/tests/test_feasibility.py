@@ -592,6 +592,16 @@ def test_wireless_verdict_names_its_distance_and_checks_the_coil_power() -> None
     assert big["classification"]["class"] != "established"
 
 
+def test_wireless_power_across_a_room_is_the_2007_experiment() -> None:
+    a = analyze("Wireless power for a lamp 2 m away")
+    assert a["model"]["name"].startswith("Wireless power")
+    link = next(v for s in a["steps"] for v in s["values"] if v["name"].startswith("Best link"))
+    assert link["value"] == pytest.approx(0.40, abs=0.05)
+    assert a["classification"]["class"] == "difficult"
+    for text, ours in (("wirelessly charging a phone", True), ("Wireless power bank", False)):
+        assert analyze(text)["model"]["name"].startswith("Wireless power") is ours
+
+
 def test_time_travel_reads_the_direction() -> None:
     assert analyze("Time travel to the future")["classification"]["class"] == "breakthrough"
     assert analyze("Time travel to the past")["classification"]["class"] == "unknown"
@@ -651,7 +661,8 @@ def test_wireless_power_uses_the_near_field_when_the_coils_are_close() -> None:
     )
     eta = _value(a, "Best link efficiency, U²/(1+√(1+U²))², U = kQ")
     assert eta == pytest.approx(0.40, abs=0.05)
-    assert a["classification"]["class"] == "established"
+    # shown once in a laboratory, below the 50 % asked of a useful system
+    assert a["classification"]["class"] == "difficult"
     far = analyze("wireless power transfer", params={"distance_m": 20, "frequency_hz": 5.8e9})
     assert far["classification"]["class"] == "breakthrough"
 
