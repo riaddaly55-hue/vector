@@ -58,7 +58,7 @@ jobs:
       - name: System libraries for the forge engines (OpenCascade, gmsh) and solvers
         run: >-
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends
-          libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx ngspice prusa-slicer
+          libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx ngspice prusa-slicer gcc-avr avr-libc libsimavr2
       - name: Install (with sympy, numpy, scipy, pint and the forge engines)
         run: uv sync --python 3.12 --locked --extra scientific --extra forge --extra vault
       - name: Type check

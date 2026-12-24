@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import math
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +90,29 @@ def test_specs_reject_code_like_selectors_and_bad_trees() -> None:
 
 
 # ---- worker ---------------------------------------------------------------------------------
+
+
+def test_a_solver_out_of_time_is_ended_and_says_so(tmp_path: Path) -> None:
+    code = """
+import os
+from vector.forge import worker as w
+w._JOB_DIR[0] = os.getcwd()
+w.arm((), {})
+w._SOLVER_PATHS["sleep"] = os.path.realpath("/bin/sleep")
+w._SOLVER_REAL.add(w._SOLVER_PATHS["sleep"])
+try:
+    w.run_solver("sleep", ["30"], 0.3)
+except w.SolverError as exc:
+    print(exc.code)
+try:
+    os.kill(os.getppid(), 0)
+except PermissionError:
+    print("refused")
+"""
+    done = subprocess.run(  # noqa: S603 - fixed code
+        [sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=20
+    )
+    assert done.stdout.split() == ["solver_timeout", "refused"], done.stderr
 
 
 def test_worker_isolation_probe(runner: ForgeRunner) -> None:

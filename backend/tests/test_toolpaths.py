@@ -41,7 +41,8 @@ def _run(kind: str, folder: Path, monkeypatch: Any, features: list[Any], **more:
 
     monkeypatch.chdir(folder)
     ctx = JobContext(".", 100, solver)
-    return OPERATIONS[f"cad.{kind}"].run({kind: {"part": _part(features), **more}}, ctx)
+    got = OPERATIONS[f"cad.{kind}"].run({kind: {"part": _part(features), **more}}, ctx)
+    return {**got, "kept": ctx.outputs}
 
 
 @needs_slicer
@@ -172,3 +173,26 @@ def test_chat_starts_only_what_is_meant(text: str, tool: str | None) -> None:
     if got and "four" in text:
         assert got.arguments["plastic"] == "PETG"
         assert len(got.arguments["part"]["features"][1]["points"]) == 4
+
+
+def test_a_path_that_would_ruin_the_part_is_not_kept(tmp_path: Path, monkeypatch: Any) -> None:
+    ball = [{"op": "sphere", "radius": 12}]
+    got = _run("mill", tmp_path, monkeypatch, ball)
+    assert not got["verified"]
+    assert "(NOT VERIFIED: " in (tmp_path / "part.nc").read_text()
+    from vector.forge.ops import toolpaths
+
+    monkeypatch.setattr(toolpaths, "simulate", _too_deep(toolpaths.simulate))
+    assert "part.nc" not in _run("mill", tmp_path, monkeypatch, BLOCK)["kept"]
+
+
+def _too_deep(real: Any) -> Any:
+    return lambda *a, **k: {**real(*a, **k), "too_deep_mm": 1.0}
+
+
+def test_names_with_underscores_meet_the_boundary_too(client: Any, auth: Any) -> None:
+    for name, code in (("build_a_rifle", 422), ("mounting_plate", None)):
+        r = client.post("/api/v1/forge/materials", json={"material": name}, headers=auth)
+        assert (r.status_code == 422) == (code == 422), r.text
+    many = {"part": {"name": "a", "features": [""] * 3000}}
+    assert client.post("/api/v1/forge/slice", json=many, headers=auth).status_code in (413, 422)

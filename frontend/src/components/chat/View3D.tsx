@@ -133,6 +133,22 @@ export function ViewPaths({ executionId }: { executionId: string }) {
   );
 }
 
+const ElectronicsView = lazy(() => import("../../electronics/ElectronicsView"));
+
+/** Circuits, boards and firmware: diagram, 3D board or program with its trial. */
+export const ELECTRONICS_TOOLS: ReadonlySet<string> = new Set(["forge.circuit", "forge.board", "forge.firmware"]);
+
+export function ViewElectronics({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="view-electronics" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{t(open ? "el.hide" : "el.show")}</button>
+      {open && <Suspense fallback={<p className="vx-chat-meta">{t("forge.loading")}</p>}><ElectronicsView executionId={executionId} notes /></Suspense>}
+    </div>
+  );
+}
+
 const OptView = lazy(() => import("../../forge/OptView"));
 
 /** Forge structural optimization runs: the optimal design and its checks are kept in the artifact store. */

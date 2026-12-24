@@ -16,16 +16,21 @@ from fastapi.responses import FileResponse
 
 from vector.api.data import Ctx
 from vector.api.free_text import guard_arguments
+from vector.electronics.firmware import FirmwareSpec
+from vector.electronics.spec import BoardSpec, CircuitSpec
 from vector.forge import materials
 from vector.forge.runner import MEDIA
 from vector.tools import ToolError
 from vector.tools.forge import (
+    BOARD,
     BODY,
     CAD_ASSEMBLY,
     CAD_PART,
+    CIRCUIT,
     DESIGN,
     DRAWING,
     FEA,
+    FIRMWARE,
     MAKE,
     MATERIALS,
     MILL,
@@ -76,7 +81,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
                 detail={"code": "tools_disabled", "message": "tools are disabled in this profile"},
             )
         forge(c)
-        guard_arguments(c, args, tool_id)
+        await guard_arguments(c, args, tool_id)
         try:
             rec = await c.tools.submit(tool_id, args, actor=ACTOR, origin={"api": "forge"})
         except ToolError as exc:
@@ -164,6 +169,18 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/mill")
     async def mill_route(body: MillArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, MILL, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/circuit")
+    async def circuit(body: CircuitSpec, c: Ctx) -> dict[str, Any]:
+        return await run(c, CIRCUIT, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/board")
+    async def board(body: BoardSpec, c: Ctx) -> dict[str, Any]:
+        return await run(c, BOARD, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/firmware")
+    async def firmware(body: FirmwareSpec, c: Ctx) -> dict[str, Any]:
+        return await run(c, FIRMWARE, body.model_dump(mode="json"))
 
     @router.post("/fea")
     async def fea(body: FeaArgs, c: Ctx) -> dict[str, Any]:

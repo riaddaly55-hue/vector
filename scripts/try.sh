@@ -21,13 +21,14 @@ mkdir -p "$VECTOR_DATA_DIR"
 
 # Scientific tools (SymPy, Pint, NumPy/SciPy) are optional extras; the missions need them.
 # Re-synced only when the lock file changed since the last run.
-LOCK_REV="$(sha256sum "$ROOT/backend/uv.lock" | cut -c1-16)"
+# this script too: it names the system packages
+LOCK_REV="$(cat "$ROOT/backend/uv.lock" "$ROOT/scripts/try.sh" | sha256sum | cut -c1-16)"
 if [[ "$(cat "$VECTOR_DATA_DIR/deps-rev" 2>/dev/null)" != "$LOCK_REV" ]]; then
   echo "==> Installing backend with the scientific and forge extras (first run only)"
   # Forge (CadQuery/OpenCascade, gmsh) needs a few system GL/X libraries; CalculiX is the FEA
   # solver. They are installed automatically only inside a codespace or dev container (or when
   # VECTOR_INSTALL_SYSTEM_DEPS=1); elsewhere the script only says what to install.
-  FORGE_PKGS="libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx prusa-slicer"
+  FORGE_PKGS="libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx prusa-slicer ngspice gcc-avr avr-libc libsimavr2"
   if [[ -n "${CODESPACES:-}${REMOTE_CONTAINERS:-}" || "${VECTOR_INSTALL_SYSTEM_DEPS:-}" == 1 ]] \
     && command -v apt-get >/dev/null && sudo -n true 2>/dev/null; then
     echo "    installing system packages for forge: $FORGE_PKGS"

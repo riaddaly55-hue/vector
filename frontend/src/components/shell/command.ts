@@ -44,11 +44,12 @@ export type NavCommand =
   /** the materials test lab: tensile, viscosity, spinning, joints, ageing, experiment plans */
   | { kind: "testlab" }
   | { kind: "machine" }
+  | { kind: "electronics" }
   | { kind: "vlab" }
   | { kind: "close" }
   | { kind: "home" };
 
-type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility" | "flight" | "actuators" | "robotics" | "sensors" | "headset" | "lighting" | "protection" | "testlab" | "machine" | "vlab";
+type Target = { screen: ScreenId; label: MessageKey } | "dashboard" | "home" | "modeling" | "spatial" | "missions" | "researchLab" | "preview" | "earth" | "studio" | "feasibility" | "flight" | "actuators" | "robotics" | "sensors" | "headset" | "lighting" | "protection" | "testlab" | "machine" | "electronics" | "vlab";
 
 // every name a workspace answers to, lower case; Arabic names with and without the article
 const TARGETS: [string[], Target][] = [
@@ -81,6 +82,7 @@ const TARGETS: [string[], Target][] = [
   [["light lab", "lighting", "lighting lab", "led lab", "lamps", "مختبر الإضاءة", "الإضاءة"], "lighting"],
   [["protection lab", "protection", "impact lab", "insulation", "seals", "laminates", "مختبر الحماية", "الحماية"], "protection"],
   [["machine lab", "machine design", "machines", "systems lab", "robot arm design", "مختبر الآلات", "تصميم الآلات"], "machine"],
+  [["electronics lab", "electronics", "circuit lab", "circuits", "circuit board", "pcb", "firmware", "مختبر الإلكترونيات", "الإلكترونيات", "الدوائر", "لوحة مطبوعة"], "electronics"],
   [["materials test lab", "test lab", "testlab", "materials lab", "polymer lab", "experiment plan", "مختبر المواد", "مختبر اختبار المواد"], "testlab"],
   [["virtual laboratory", "virtual lab", "vlab", "laboratory", "experiments", "investigations", "benchmarks", "المختبر الافتراضي", "المختبر", "التجارب", "التحقيقات"], "vlab"],
   [["dashboard", "dash", "workspaces", "workspace", "اللوحة", "لوحة التحكم"], "dashboard"],
@@ -125,6 +127,7 @@ export function parseCommand(text: string): NavCommand | null {
     if (target === "lighting") return { kind: "lighting" };
     if (target === "protection") return { kind: "protection" };
     if (target === "machine") return { kind: "machine" };
+    if (target === "electronics") return { kind: "electronics" };
     if (target === "testlab") return { kind: "testlab" };
     if (target === "vlab") return { kind: "vlab" };
     return { kind: "open", ...target };

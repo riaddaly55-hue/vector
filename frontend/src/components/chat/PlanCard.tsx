@@ -4,7 +4,7 @@ import { useI18n } from "../../i18n/I18n";
 import { decidePlanStep, forgetMemory, resumePlan } from "../../chat/planActions";
 import { messages as table, type MessageKey } from "../../i18n/messages";
 import { planHeadline, type PlanView } from "../../chat/plan";
-import { DRAWING_TOOLS, FEA_TOOLS, FORGE_TOOLS, MACHINE_TOOLS, MB_TOOLS, OPT_TOOLS, OpenStudio, PART_TOOLS, STUDIO_TOOLS, View3D, ViewDrawing, ViewFea, ViewForge, ViewMachine, ViewMultibody, ViewOpt } from "./View3D";
+import { DRAWING_TOOLS, ELECTRONICS_TOOLS, FEA_TOOLS, FORGE_TOOLS, MACHINE_TOOLS, MB_TOOLS, OPT_TOOLS, OpenStudio, PART_TOOLS, PATH_TOOLS, STUDIO_TOOLS, View3D, ViewDrawing, ViewElectronics, ViewFea, ViewForge, ViewMachine, ViewMultibody, ViewPaths, ViewOpt } from "./View3D";
 import { SIM_TOOLS, ViewSimulation } from "./ViewSimulation";
 
 const has = (key: string): key is MessageKey => key in table.en;
@@ -114,6 +114,8 @@ export function PlanCard({ plan, onChanged }: { plan: PlanView; onChanged?: () =
               {s.state === "completed" && s.executionId && FEA_TOOLS.has(s.toolId) && <ViewFea executionId={s.executionId} />}
               {s.state === "completed" && s.executionId && DRAWING_TOOLS.has(s.toolId) && <ViewDrawing executionId={s.executionId} />}
               {s.state === "completed" && s.executionId && MACHINE_TOOLS.has(s.toolId) && <ViewMachine executionId={s.executionId} />}
+              {s.state === "completed" && s.executionId && PATH_TOOLS.has(s.toolId) && <ViewPaths executionId={s.executionId} />}
+              {s.state === "completed" && s.executionId && ELECTRONICS_TOOLS.has(s.toolId) && <ViewElectronics executionId={s.executionId} />}
               {s.state === "completed" && s.executionId && OPT_TOOLS.has(s.toolId) && <ViewOpt executionId={s.executionId} />}
               {s.state === "completed" && s.executionId && SIM_TOOLS.has(s.toolId) && <ViewSimulation executionId={s.executionId} />}
               {s.state === "completed" && s.executionId && MB_TOOLS.has(s.toolId) && <ViewMultibody executionId={s.executionId} />}

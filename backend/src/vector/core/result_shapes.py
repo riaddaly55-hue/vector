@@ -93,6 +93,25 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.feed_mm_min", "feed, mm/min"),
         ("data.left_mm3", "material left where the cutter does not reach, mm³"),
     ],
+    "forge.circuit": [
+        ("verdict", "'verified' when every check passed (also no part above its limit)"),
+        ("data.measured.mean", "time, dc: mean voltage of the output node, V"),
+        ("data.measured.ripple", "time: ripple at the end, V"),
+        ("data.high_edge_hz", "frequency: 3 dB less above this, Hz (may be null)"),
+        ("data.stress[0].amps_rms", "time, dc: current of the first part, A"),
+    ],
+    "forge.board": [
+        ("verdict", "'verified' when the finished files passed every check"),
+        ("data.size_mm[0]", "length of the board, mm"),
+        ("data.parts", "number of parts"),
+        ("data.track_mm", "length of all traces, mm"),
+    ],
+    "forge.firmware": [
+        ("verdict", "'verified' when the program passed every check on the simulated chip"),
+        ("data.flash", "size of the program, bytes"),
+        ("data.load", "longest step as a share of the time between samples"),
+        ("data.end", "value at the end, sensor units (not for monitor)"),
+    ],
     "forge.optimize": [
         ("verdict", "'verified' when every check passed (incl. the benchmark reference)"),
         (
@@ -755,6 +774,9 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "forge.make": {"part": _PLATE},
     "forge.slice": {"part": _PLATE},
     "forge.mill": {"part": _PLATE},
+    "forge.circuit": {"circuit": "V1 in 0 step 0 5 0.1m\nR1 in out 1k\nC1 out 0 100n"},
+    "forge.board": {"circuit": "V1 in 0 5\nR1 in a 180\nD1 a 0 led_red"},
+    "forge.firmware": {"run_s": 2.0},
     "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},
     "forge.optimize": {"kind": "truss", "truss": {"benchmark": "three_bar"}},
     "forge.multibody": {"kind": "benchmark", "benchmark": {"name": "slider_crank"}},

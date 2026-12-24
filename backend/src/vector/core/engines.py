@@ -12,6 +12,7 @@ New engines add a recogniser here (structured arguments only, validated by the t
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -1987,6 +1988,98 @@ def _workshop(text: str) -> EngineIntent | None:
     )  # fmt: skip
 
 
+_CIRCUIT_LINE = re.compile(r"^[RCLVIDQMSU][A-Za-z_]{0,8}\d[A-Za-z0-9_]{0,3}\s+\S+\s+\S+")
+_CIRCUIT_WORDS = """a an the this that of for with to and me please can you simulate simulation run
+    analyse analyze calculate check circuit frequency response in over time dc board pcb make lay
+    out layout design create gerber files schematic
+    حاكي حاك احسب افحص هذه هذا الدائرة دائرة التالية استجابة التردد ارسم صمم لوحة إلكترونية
+    الكترونية مطبوعة لهذه"""
+_FILTER_WORDS = """a an the of for with to and me please can you simulate design calculate make show
+    rc low pass filter cut off cutoff corner frequency at first order simple khz hz
+    مرشح مرر ترددات منخفضة تمرير منخفض تردد قطع عند صمم احسب كيلوهرتز هرتز"""
+_FIRMWARE_WORDS = """a an the of for with to and that which me please can you write make create
+    generate firmware program code controller speed motor hold holds holding keep keeps at rpm pid
+    microcontroller arduino atmega in c constant
+    اكتب برنامج متحكم للتحكم التحكم في سرعة محرك المحرك بسرعة عند دورة الدقيقة دقيقة ثابتة"""
+
+
+def _known(left: str, words: str) -> bool:
+    return not re.search(r"\d", left) and not set(re.findall(r"[^\W\d_]+", left)) - set(
+        words.split()
+    )
+
+
+def _electronics(text: str) -> EngineIntent | None:
+    """A circuit as text ("Simulate this circuit: V1 in 0 12; R1 in out 1k; …"), "RC low-pass filter
+    at 1 kHz", "firmware that holds a motor at 1500 rpm"."""
+    from vector.electronics.circuit import CircuitError, parse
+
+    if len(text) > 7000:
+        return None
+    parts: list[str] = []
+    rest: list[str] = []
+    for piece in re.split(r"[\n;]|(?<=[^\d\s]):(?=\s)", text.strip()):
+        line = piece.strip().rstrip(".")
+        (parts if _CIRCUIT_LINE.match(line) else rest).append(line)
+    if len(parts) >= 2:
+        said = " ".join(rest).lower()
+        try:
+            parse("\n".join(parts))
+        except CircuitError:
+            return None
+        if not _known(said, _CIRCUIT_WORDS):
+            return None
+        args: dict[str, Any] = {"circuit": "\n".join(parts)}
+        if re.search(r"\bboard\b|\bpcb\b|\bgerber\b|لوحة", said):
+            return EngineIntent(
+                "forge.board", args, "ngspice and VECTOR's board layout",
+                {"en": "Circuit board", "ar": "لوحة إلكترونية"},
+            )  # fmt: skip
+        if re.search(r"frequency|التردد", said):
+            args["analysis"] = "frequency"
+        elif re.search(r"\bdc\b", said):
+            args["analysis"] = "dc"
+        return EngineIntent("forge.circuit", args, "ngspice",
+                            {"en": "Circuit simulation", "ar": "محاكاة دائرة"})  # fmt: skip
+    line = _one_line(text)
+    if line is None or _SEQUENCE_WORD.search(line):
+        return None
+    t = line.translate(_AR_NUM).lower()
+    if re.search(r"\blow[\s-]?pass\b|مرشح.*منخفض", t):
+        m = re.search(_NUM + r"\s*(khz|hz|كيلوهرتز|هرتز)(?!\w)", t)
+        if m is None or not _known(t.replace(m[0], " ", 1), _FILTER_WORDS):
+            return None
+        hz = float(m[1]) * (1000 if m[2] in ("khz", "كيلوهرتز") else 1)
+        if not 1 <= hz <= 1e6:
+            return None
+        # a resistor between 1 and 10 kΩ, the capacitor a power of ten
+        farad = 10.0 ** math.floor(math.log10(1 / (2 * math.pi * 1000 * hz)))
+        ohm = 1 / (2 * math.pi * hz * farad)
+        deck = f"V1 in 0 0\nR1 in out {ohm:.4g}\nC1 out 0 {farad * 1e9:.4g}n"
+        return EngineIntent(
+            "forge.circuit",
+            {"circuit": deck, "analysis": "frequency", "low_hz": hz / 100, "high_hz": hz * 100},
+            "ngspice", {"en": "RC low-pass filter", "ar": "مرشح تمرير منخفض"},
+        )  # fmt: skip
+    if re.search(r"\bfirmware\b|\b(?:program|code)\b.*\bcontroller\b|برنامج.*(?:متحكم|تحكم)", t):
+        m = re.search(_NUM + r"\s*(?:rpm|دورة)(?!\w)", t)
+        if m is None or not _known(t.replace(m[0], " ", 1), _FIRMWARE_WORDS):
+            return None
+        rpm = float(m[1])
+        if not 100 <= rpm <= 20_000:
+            return None
+        # the sensor gives 2 V at the target, the motor reaches twice the target at full output
+        gain = rpm / 50
+        return EngineIntent(
+            "forge.firmware",
+            {"target": rpm, "per_volt": rpm / 1.5, "gain": gain, "push": -rpm / 5,
+             "kp": 0.9 / gain, "ki": 12 / gain},
+            "avr-gcc and simavr",
+            {"en": "Firmware for a speed controller", "ar": "برنامج متحكم سرعة"},
+        )  # fmt: skip
+    return None
+
+
 def _machine(text: str) -> EngineIntent | None:
     """ "Design a small robot arm with 450 mm reach for 1 kg"; "battery for 60 W at 24 V for 3
     hours"; "stopping distance from 1.5 m/s with 4 m/s²"; "FMEA of a motor, gearbox and brake"."""
@@ -2165,6 +2258,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _plate,
     _machine,
     _workshop,
+    _electronics,
     _forge,
     _dataset,
     _feasibility,

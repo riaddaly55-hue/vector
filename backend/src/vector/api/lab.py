@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from vector.api.data import Ctx
+from vector.api.free_text import guard_arguments
 from vector.api.safety_gate import guard
 from vector.inquiry import cost, record, report
 from vector.jobs import TERMINAL, JobError, Worker
@@ -127,9 +128,9 @@ def build_router(api_prefix: str, deps: list[Any], lab: Lab) -> APIRouter:
             errors = exc.errors(include_url=False, include_input=False, include_context=False)
             raise HTTPException(422, errors[:20]) from exc
         given = args.model_dump(exclude_unset=True, exclude_none=True)
-        guard(c, given, f"lab.{body.tool}")
         if len(json.dumps(given)) > MOST_ARGS:
             raise HTTPException(422, {"code": "too_large", "message": "the experiment is too long"})
+        await guard_arguments(c, given, f"lab.{body.tool}")
         if len(c.jobs.jobs(statuses=["queued", "running"], kinds=[KIND], limit=MOST)) >= MOST:
             raise HTTPException(429, {"code": "busy", "message": "too many experiments wait"})
         needs = _estimate(body.tool, args)

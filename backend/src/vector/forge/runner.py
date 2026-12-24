@@ -38,6 +38,9 @@ MEDIA = {
     ".svg": "image/svg+xml",
     ".dxf": "image/vnd.dxf",
     ".net": "text/plain",
+    ".c": "text/plain",
+    ".hex": "text/plain",
+    ".zip": "application/zip",
     ".cir": "text/plain",
     ".md": "text/markdown",
     ".png": "image/png",
@@ -186,7 +189,8 @@ class ArtifactStore:
 
 # operation families whose worker may start a solver binary (see ``worker.SOLVERS``); "opt"
 # runs CalculiX for FEA sizing
-SOLVER_OPERATIONS = frozenset({"fea", "opt", "design"})
+SOLVER_OPERATIONS = frozenset({"fea", "opt", "design", "circuit", "firmware"})
+SOLVER_SINGLE = frozenset({"cad.slice"})
 
 
 def new_job_id() -> str:
@@ -230,7 +234,7 @@ class ForgeRunner:
         job: str | None = None,
     ) -> dict[str, Any]:
         limits = ForgeLimits.for_profile(profile)
-        if operation.split(".", 1)[0] in SOLVER_OPERATIONS:
+        if operation.split(".", 1)[0] in SOLVER_OPERATIONS or operation in SOLVER_SINGLE:
             limits = limits.model_copy(update={"reserve_memory_mb": 2 * limits.memory_mb})
         job = job if job and _JOB_RE.fullmatch(job) else new_job_id()
         meta = {

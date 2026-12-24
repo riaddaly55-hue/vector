@@ -36,7 +36,9 @@ from typing import Any
 MAX_REQUEST = 4_000_000
 
 # solver binaries a job may start (by basename), resolved on the OS PATH
-SOLVERS = ("ccx", "ngspice", "prusa-slicer", "CuraEngine", "ffmpeg")
+SOLVERS = (
+    "ccx", "ngspice", "prusa-slicer", "CuraEngine", "ffmpeg", "avr-gcc", "avr-objcopy", "avr-size",
+)  # fmt: skip
 # Blender runs from its own Python 3.13 virtual environment (bpy is a cp313-only wheel), installed
 # by scripts/setup.sh with VECTOR_BLENDER=1. Only the venv interpreter at these fixed places runs,
 # and only with the copied cycles_scene.py script (see ops/design.py).
@@ -50,7 +52,6 @@ _BLOCKED_PREFIXES = (
     "os.fork",
     "os.forkpty",
     "os.system",
-    "os.kill",
     "os.killpg",
     "os.symlink",
     "os.link",
@@ -65,6 +66,7 @@ _BLOCKED_PREFIXES = (
     "smtplib.",
 )
 _JOB_DIR = [""]
+_CHILDREN: set[int] = set()  # solvers running now
 _SOLVER_PATHS: dict[str, str] = {}
 _SOLVER_REAL: set[str] = set()
 _NET_ENFORCED = [False]  # set when the empty network namespace is in place
@@ -102,6 +104,10 @@ def _audit(event: str, args: tuple[Any, ...]) -> None:
         for p in args[:2]:
             if isinstance(p, str | bytes) and not _inside_job(p):
                 raise IsolationViolation(f"blocked by the forge worker policy: {event} outside job")
+    elif event == "os.kill":
+        # subprocess ends a solver that is out of time; nothing else may be stopped
+        if not args or args[0] not in _CHILDREN:
+            raise IsolationViolation("blocked by the forge worker policy: os.kill")
     elif event == "subprocess.Popen":
         exe = args[0] if args else None
         if exe is None or os.path.realpath(str(exe)) not in _SOLVER_REAL:
@@ -203,6 +209,26 @@ def blender_python() -> str | None:
     return None
 
 
+def _run(argv: list[str], stdin: str | None, timeout_s: float, cwd: str,
+         env: dict[str, str]) -> subprocess.CompletedProcess[str]:  # fmt: skip
+    """``subprocess.run`` that notes its child, so that only this one may be killed."""
+    pipe = subprocess.PIPE
+    with subprocess.Popen(  # noqa: S603 - fixed allowlisted binary, no shell
+        argv, stdin=pipe if stdin is not None else subprocess.DEVNULL, stdout=pipe, stderr=pipe,
+        text=True, cwd=cwd, env=env,
+    ) as child:  # fmt: skip
+        _CHILDREN.add(child.pid)
+        try:
+            out, err = child.communicate(stdin, timeout=timeout_s)
+        except BaseException:
+            child.kill()
+            child.wait()
+            raise
+        finally:
+            _CHILDREN.discard(child.pid)
+    return subprocess.CompletedProcess(argv, child.returncode, out, err)
+
+
 class SolverError(RuntimeError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -225,12 +251,10 @@ def run_solver(name: str, args: list[str], timeout_s: float, stdin: str | None =
             "not allow",
         )
     try:
-        done = subprocess.run(  # noqa: S603 - fixed allowlisted binary, no shell
+        done = _run(
             [path, *args],
-            input=stdin,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
+            stdin,
+            timeout_s,
             cwd=_JOB_DIR[0],
             env={
                 "PATH": os.defpath,
@@ -239,7 +263,6 @@ def run_solver(name: str, args: list[str], timeout_s: float, stdin: str | None =
                 "HOME": _JOB_DIR[0],
                 "TMPDIR": _JOB_DIR[0],
             },
-            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise SolverError("solver_timeout", f"{name} did not finish within {timeout_s:g}s") from exc

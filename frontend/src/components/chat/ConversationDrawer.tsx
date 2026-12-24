@@ -9,7 +9,7 @@ import { IconSend } from "../icons";
 import { Drawer } from "../panels/Drawer";
 import { planFromStored } from "../../chat/plan";
 import { PlanCard } from "./PlanCard";
-import { DRAWING_TOOLS, FEA_TOOLS, FORGE_TOOLS, MACHINE_TOOLS, MB_TOOLS, OPT_TOOLS, OpenStudio, PART_TOOLS, PATH_TOOLS, STUDIO_TOOLS, View3D, ViewDrawing, ViewFea, ViewForge, ViewMachine, ViewMultibody, ViewOpt, ViewPaths } from "./View3D";
+import { DRAWING_TOOLS, ELECTRONICS_TOOLS, FEA_TOOLS, FORGE_TOOLS, MACHINE_TOOLS, MB_TOOLS, OPT_TOOLS, OpenStudio, PART_TOOLS, PATH_TOOLS, STUDIO_TOOLS, View3D, ViewDrawing, ViewElectronics, ViewFea, ViewForge, ViewMachine, ViewMultibody, ViewOpt, ViewPaths } from "./View3D";
 
 const has = (key: string): key is MessageKey => key in table.en;
 
@@ -137,6 +137,9 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
       )}
       {meta.kind === "engine.result" && status === "completed" && PATH_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
         <ViewPaths executionId={meta.execution_id} />
+      )}
+      {meta.kind === "engine.result" && status === "completed" && ELECTRONICS_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
+        <ViewElectronics executionId={meta.execution_id} />
       )}
       {meta.kind === "engine.result" && status === "completed" && MACHINE_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
         <ViewMachine executionId={meta.execution_id} />

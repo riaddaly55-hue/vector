@@ -5,6 +5,12 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-24: slicing, milling and electronics built)
+
+- Built since: print layers and milling paths (`docs/machine.md`), electronics lab (`docs/electronics.md`), robot arm in one request.
+- Running: seventh review of #8. Open: audit and review of the electronics tools; one review of robot arm, `system.*`, drawings,
+  slicing and milling; then capabilities 9 (telemetry link), 15 (long projects), 16 (deep research) and 17 of directive 4.
+
 ## Checkpoint (2026-12-23, late night: #8 reworked, machine systems built)
 
 - #8: first review 2/5; equation solver, limits, best value and failure rules rewritten. Second review is the open step.

@@ -22,6 +22,7 @@ result, with meshes, from the artifact store).
 from __future__ import annotations
 
 import asyncio
+import ctypes.util
 import hashlib
 import importlib.util
 import posixpath
@@ -33,6 +34,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
+from vector.electronics.firmware import FirmwareSpec
+from vector.electronics.spec import BoardSpec, CircuitSpec
 from vector.forge import body, materials, templates
 from vector.forge.added import MAX_ADDED, AddedSpec, unique_keys
 from vector.forge.runner import ArtifactStore, ForgeRunner, new_job_id
@@ -63,6 +66,9 @@ FEA = "forge.fea"
 DRAWING = "forge.drawing"
 MAKE = "forge.make"
 SLICE = "forge.slice"
+CIRCUIT = "forge.circuit"
+BOARD = "forge.board"
+FIRMWARE = "forge.firmware"
 MILL = "forge.mill"
 OPTIMIZE = "forge.optimize"
 BODY = "forge.body"
@@ -388,7 +394,7 @@ def _strip_meshes(result: dict[str, Any]) -> dict[str, Any]:
     out = {
         k: v
         for k, v in result.items()
-        if k not in ("display", "density", "history")
+        if k not in ("display", "density", "history", "course")
         and not (k == "mesh" and (v is None or "positions_b64" in v))
     }
     if isinstance(out.get("parts"), dict):
@@ -765,6 +771,72 @@ async def _mill(a: MillArgs, ctx: ToolContext) -> Out:
     return await _run_cad(ctx, MILL, "cad.mill", {"mill": spec}, "standard", _mill_text)
 
 
+class CircuitArgs(CircuitSpec, Args):
+    pass
+
+
+class BoardArgs(BoardSpec, Args):
+    pass
+
+
+class FirmwareArgs(FirmwareSpec, Args):
+    pass
+
+
+def _circuit_text(r: dict[str, Any]) -> str:
+    out = r["output"]
+    if r["analysis"] == "frequency":
+        said = f"gain at {out} {r['gain_most_db']:.2f} dB at most (at {r['peak_hz']:.4g} Hz)"
+        for key, word in (("low_edge_hz", "below"), ("high_edge_hz", "above")):
+            if r.get(key):
+                said += f", 3 dB less {word} {r[key]:.4g} Hz"
+        return said + "; simulated, not measured"
+    m = r["measured"]
+    said = f"{out} is at {m['mean']:.4g} V"
+    if r["analysis"] == "time":
+        said += f" on average in the last part of {r['end_s']:.3g} s, ripple {m['ripple']:.3g} V"
+        said += "" if r["settled"] else "; it has not settled yet, simulate longer"
+    warnings = [x["text"] for x in r["rules"]]
+    return said + "".join(f"; {w}" for w in warnings[:3]) + "; simulated, not measured"
+
+
+def _board_text(r: dict[str, Any]) -> str:
+    w, h = r["size_mm"]
+    return (
+        f"{w:g} x {h:g} mm board with {r['parts']} parts, {len(r['nets'])} nets, two layers, "
+        f"{r['vias']} vias, {r['track_mm']:.0f} mm of traces; the finished Gerber and drill files "
+        "were read again and checked; nothing was made"
+        + (f"; not connected: {', '.join(r['missing'])}" if r["missing"] else "")
+    )
+
+
+def _firmware_text(r: dict[str, Any]) -> str:
+    said = (
+        f"program for {r['chip']}: {r['flash']} bytes, longest step {r['step_us']:.0f} µs "
+        f"({r['load']:.0%} of the time)"
+    )
+    if r["mode"] != "monitor":
+        said += (
+            f"; the machine stands at {r['end']:.4g} after the disturbance, target {r['target']:g}"
+        )
+    return said + "; compiled and run on a simulated chip, not on hardware"
+
+
+async def _circuit(a: CircuitArgs, ctx: ToolContext) -> Out:
+    spec = a.model_dump(exclude_none=True)
+    return await _run_cad(ctx, CIRCUIT, "circuit.run", {"circuit": spec}, "standard", _circuit_text)
+
+
+async def _board(a: BoardArgs, ctx: ToolContext) -> Out:
+    spec = a.model_dump(exclude_none=True)
+    return await _run_cad(ctx, BOARD, "circuit.board", {"board": spec}, "standard", _board_text)
+
+
+async def _firmware(a: FirmwareArgs, ctx: ToolContext) -> Out:
+    spec = {"firmware": a.model_dump()}
+    return await _run_cad(ctx, FIRMWARE, "firmware.build", spec, "standard", _firmware_text)
+
+
 def _assembly_spec(a: AssemblyArgs) -> dict[str, Any]:
     if (a.assembly is None) == (a.template is None):
         raise ToolError("invalid_input", "give exactly one of 'assembly' or 'template'", status=422)
@@ -996,6 +1068,24 @@ def _slice_health(ctx: ToolContext) -> tuple[str, list[str]]:
     return status, notes
 
 
+def _needs(*programs: tuple[str, str]) -> Callable[[ToolContext], tuple[str, list[str]]]:
+    def health(ctx: ToolContext) -> tuple[str, list[str]]:
+        if ctx.forge is None:
+            return "unavailable", ["the forge is not configured"]
+        if importlib.util.find_spec("numpy") is None:
+            return "unavailable", ["numpy not installed (backend 'forge' extra)"]
+        gone = [f"{p} not installed (system package {k})" for p, k in programs if not _there(p)]
+        return ("unavailable", gone) if gone else ("available", [])
+
+    return health
+
+
+def _there(program: str) -> bool:
+    if program.startswith("lib"):
+        return ctypes.util.find_library(program[3:]) is not None
+    return shutil.which(program) is not None
+
+
 def _fea_health(ctx: ToolContext) -> tuple[str, list[str]]:
     status, notes = _cad_health(ctx)
     if status != "available":
@@ -1142,6 +1232,31 @@ def forge_tools() -> list[Tool]:
          "and compared with the part: cut too deep, material left, rapid moves through "
          "material, overhangs. Starts no machine.",
          MillArgs, _mill, _compute_scope(MILL), (CAPABILITY,), 0, "compute", _cad_health, 150.0),
+        (CIRCUIT, "Circuit Simulation",
+         "Simulates a circuit given as text, one part per line (ngspice): over time, frequency "
+         "response or direct current. Lines: 'R1 a b 1k', 'C1 a b 100n', 'L1 a b 10u', "
+         "'V1 plus minus 12' or '... sine 1 1k' / 'pulse 0 5 20k 0.5' / 'step 0 5 1m', "
+         "'D1 anode cathode 1N4148', 'Q1 collector base emitter 2N3904', "
+         "'M1 drain gate source nmos_logic', 'S1 a b 100k 0.42' (ideal switch: Hz, duty), "
+         "'U1 out plus minus opamp'; node 0 is ground. Checks the wiring, repeats the run finer, "
+         "compares linear circuits with a second solver, balances the power, and holds every part "
+         "against its limits.",
+         CircuitArgs, _circuit, _compute_scope(CIRCUIT), (CAPABILITY,), 0, "compute",
+         _needs(("ngspice", "ngspice")), 150.0),
+        (BOARD, "Circuit Board",
+         "Lays out a two-layer board for a circuit (same text as forge.circuit): footprints, "
+         "placement, traces as wide as the simulated currents need, ground area, Gerber and "
+         "drill files, parts list. The finished files are read again and checked: nets in one "
+         "piece, shorts, distances, edge, rings, warming of the traces. Orders nothing.",
+         BoardArgs, _board, _compute_scope(BOARD), (CAPABILITY,), 0, "compute",
+         _needs(("ngspice", "ngspice")), 150.0),
+        (FIRMWARE, "Firmware For A Controller",
+         "Writes a C program for an ATmega328P (PID, on/off switch with a band, or readings only) "
+         "with sensor check, watchdog and serial frames, compiles it, and runs the machine code on "
+         "a simulated chip against a first-order machine: timing, output compared with a "
+         "reference, broken sensor, target held. Flashes no device.",
+         FirmwareArgs, _firmware, _compute_scope(FIRMWARE), (CAPABILITY,), 0, "compute",
+         _needs(("avr-gcc", "gcc-avr"), ("libsimavr", "libsimavr2")), 150.0),
         (FEA, "Forge 3D FEA",
          "3D finite-element analysis (gmsh second-order tetrahedra, CalculiX): linear static "
          "(displacement, von Mises stress, reactions, safety factor on yield) or modal "

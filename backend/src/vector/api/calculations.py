@@ -67,7 +67,7 @@ def build_router(api_prefix: str, deps: list[Any], family: str) -> APIRouter:
         except ValidationError as exc:
             errors = exc.errors(include_url=False, include_input=False, include_context=False)
             raise HTTPException(status_code=422, detail=errors[:20]) from exc
-        guard_arguments(c, args, f"{prefix}.{tool}")  # names and questions, not only numbers
+        await guard_arguments(c, args, f"{prefix}.{tool}")  # names and questions, not only numbers
         try:
             rec = await c.tools.submit(
                 f"{prefix}.{tool}", args, actor=ACTOR, origin={"api": family}

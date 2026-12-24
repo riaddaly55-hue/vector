@@ -171,6 +171,7 @@ def _section(tri: Any, z: float) -> float:
 
 def op_slice(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     spec = SliceSpec.model_validate(args.get("slice") or {})
+    _known(spec.part.material)
     _, solid = build_part(spec.part)
     _engines(ctx)
     shape = _laid(solid, spec.up)
@@ -380,6 +381,8 @@ class _Code:
         """Up, across, down to just above."""
         if self.at:
             self.go(self.at[0], self.at[1], self.safe)
+        else:  # where the tool stands is not known: first straight up
+            self.lines.append(f"G0 Z{self.safe:.3f}")
         self.go(x, y, self.safe)
         self.go(x, y, z)
 
@@ -436,14 +439,19 @@ def _cut_level(code: _Code, room: Any, before: float, z: float, step: float, too
                 code.go(*q, z, feed)
 
 
-def _speeds(spec: MillSpec) -> tuple[str, float, float, float, float]:
+def _known(material: str | None) -> Any:
+    """The material of the database, or None when none is given."""
     from vector.forge.materials import get
 
-    mat = get(spec.part.material) if spec.part.material else None
-    if mat is None:
-        words = "aluminium" if not spec.part.material else spec.part.material
-    else:
-        words = f"{mat.name} {mat.category}"
+    mat = get(material) if material else None
+    if material and mat is None:
+        raise OperationError("unknown_material", f"no material {material!r}")
+    return mat
+
+
+def _speeds(spec: MillSpec) -> tuple[str, float, float, float, float]:
+    mat = _known(spec.part.material)
+    words = f"{mat.name} {mat.category}" if mat else "aluminium"
     if mat is not None and "composite" in mat.category:
         raise OperationError("invalid_spec", "fibre composites need other tools: not covered")
     for word, vc, fz, ap, kc in CUTTING:
@@ -521,7 +529,7 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     head = [
         f"({spec.part.name}: three-axis milling, {spec.up} up, {word})",
         "(zero: middle of the part, top of the block)",
-        "(made by calculation and checked by simulation only: try it in air first)",
+        "(not checked)",  # replaced once it was simulated
         "G21 G90 G17 G94",
     ]
     tools = [(1, tool, "flat end mill", paths, rpm)]
@@ -551,7 +559,6 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     text.append("M30")
     with open("part.nc", "w", encoding="ascii", errors="replace") as fh:
         fh.write("\n".join(text) + "\n")
-    ctx.keep("part.nc")
 
     # --- the finished file, read on its own
     edge = r + step + 2
@@ -576,6 +583,15 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         _check("from_one_side", under <= 0.005 * solid.Volume() + 1,
                f"{max(0.0, under):.0f} mm³ lie under an overhang and need another clamping"),
     ]  # fmt: skip
+    bad = [c["name"] for c in checks if c["status"] != "passed"]
+    if not {"not_too_deep", "rapid_moves"} & set(
+        bad
+    ):  # a file that would ruin the part is not kept
+        text[2] = (f"(NOT VERIFIED: {' '.join(bad)} failed in the simulation)" if bad else
+                   "(checked by simulation only: try it in air first)")  # fmt: skip
+        with open("part.nc", "w", encoding="ascii", errors="replace") as fh:
+            fh.write("\n".join(text) + "\n")
+        ctx.keep("part.nc")
     levels = _mill_levels(moves)
     ctx_json(ctx, "paths.json", {
         "kind": "mill", "size": size, "levels": _picture(levels), "surface": sim["surface"],
