@@ -8,6 +8,7 @@ import { sensorAr, sensorEn } from "./sensorMessages";
 import { headsetAr, headsetEn } from "./headsetMessages";
 import { lightAr, lightEn } from "./lightMessages";
 import { protectAr, protectEn } from "./protectMessages";
+import { telemetryAr, telemetryEn } from "./telemetryMessages";
 import { electronicsAr, electronicsEn } from "./electronicsMessages";
 import { machineAr, machineEn } from "./machineMessages";
 import { testlabAr, testlabEn } from "./testlabMessages";
@@ -186,6 +187,7 @@ export const messages = {
     ...testlabEn,
     ...machineEn,
     ...electronicsEn,
+    ...telemetryEn,
     ...vlabEn,
     ...forgeEn,
   },
@@ -350,6 +352,7 @@ export const messages = {
     ...testlabAr,
     ...machineAr,
     ...electronicsAr,
+    ...telemetryAr,
     ...vlabAr,
     ...forgeAr,
   },

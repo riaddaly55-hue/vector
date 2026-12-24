@@ -44,6 +44,8 @@ export interface Lab<M extends string> {
   big: (m: M) => number;
   stage: (m: M, r: Result) => ReactNode;
   more?: (m: M, r: Result) => ReactNode;
+  /** views that are no calculation: they bring their own columns and get the buttons of the views */
+  live?: Partial<Record<M, (tabs: ReactNode) => ReactNode>>;
 }
 
 export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; onClose: () => void }) {
@@ -78,9 +80,9 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
     }
   }, [t, lab, P]);
   // each view opens with a worked generic example
-  useEffect(() => { if (!res[mode] && !lab.slow?.includes(mode)) void run(mode, values); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!res[mode] && !lab.slow?.includes(mode) && !lab.live?.[mode]) void run(mode, values); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const first = values[`${mode}.${SPEC[mode][0]!.key}`] ?? SPEC[mode][0]!.init, r = res[mode], d = r?.data ?? {}, charts = r ? lab.plots(mode, d, t) : [], big = lab.big(mode);
+  const top = SPEC[mode][0], first = top ? values[`${mode}.${top.key}`] ?? top.init : "", r = res[mode], d = r?.data ?? {}, charts = r ? lab.plots(mode, d, t) : [], big = lab.big(mode);
   const on = (f: Field, v: string) => {
     const next = { ...values, [`${mode}.${f.key}`]: v };
     // another kind needs other sizes: start from a set that works
@@ -89,6 +91,7 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
     setValues(next);
     if (f.options || f.check) void run(mode, next);
   };
+  const tabs = <div className="vx-fl-modes" role="group">{lab.modes.map((m) => <button key={m} type="button" className="vx-btn" aria-pressed={mode === m} data-testid={tid(`mode-${m}`)} onClick={() => { setMode(m); setError(null); }}>{word(`mode.${m}`)}</button>)}</div>;
   return (
     <section className={`vx-ms vx-fl vx-sn vx-hs vx-${P}`} data-sim="" role="dialog" aria-label={word("title")} data-testid={lab.name} dir={lang === "ar" ? "rtl" : "ltr"}>
       <header className="vx-ms-head">
@@ -97,8 +100,9 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
         <span className="vx-ms-note">{word("note")}</span>
         <button type="button" className="vx-ms-x" aria-label={word("close")} onClick={onClose}>×</button>
       </header>
+      {lab.live?.[mode] ? lab.live[mode]!(tabs) : <>
       <aside className="vx-ms-side">
-        <div className="vx-fl-modes" role="group">{lab.modes.map((m) => <button key={m} type="button" className="vx-btn" aria-pressed={mode === m} data-testid={tid(`mode-${m}`)} onClick={() => { setMode(m); setError(null); }}>{word(`mode.${m}`)}</button>)}</div>
+        {tabs}
         <form className="vx-fl-form" onSubmit={(e) => { e.preventDefault(); void run(mode, values); }}>
           {visible(mode, first).map((f) => {
             const id = `${mode}.${f.key}`, v = values[id] ?? f.init, test = tid(f.key), label = word(`f.${f.key}`);
@@ -130,6 +134,7 @@ export function LabWorkspace<M extends string>({ lab, onClose }: { lab: Lab<M>; 
           {lab.more?.(mode, r)}
         </>}
       </aside>
+      </>}
     </section>
   );
 }

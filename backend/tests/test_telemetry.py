@@ -234,7 +234,7 @@ def test_live_view_of_a_simulated_device(client: TestClient, ctx: AppContext) ->
             rows += e["rows"]
             assert len(e["real"]) == 2
         for r in rows:
-            assert r[5] == pytest.approx(Head.at(Head.YAW, r[0] + 0.01)[0], abs=0.02)
+            assert r[5] == pytest.approx(Head.at(Head.YAW, r[0])[0], abs=0.02)
         ws.send_text(json.dumps({"cmd": "link", "link": {"kind": "radio", "loss": 0.5}}))
         _until(ws, "data", lambda e: e["stats"]["missing"] > 5)
         ws.send_text(json.dumps({"cmd": "machine", "fault": "sensor"}))
@@ -323,3 +323,14 @@ def test_bench_channels_fit_their_ranges() -> None:
         m.step(0.01)
         for c, v in zip(BENCH, m.read()[0], strict=True):
             assert v is not None and c.low <= v <= c.high, c.name
+
+
+def test_firmware_frames_in_one_piece_are_spread_over_time() -> None:
+    def one(n: int) -> bytes:
+        body = struct.pack("<BBfH", n, 0, 1.0, 100)
+        return b"\xaa\x55" + body + struct.pack("<H", crc16(body))
+
+    d = FirmwareDecoder()
+    first = d.feed(one(1), 1.0)
+    rest = d.feed(one(2) + one(3) + one(4) + one(5), 1.2)
+    assert [f.t_us for f in first + rest] == [1_000_000, 1_050_000, 1_100_000, 1_150_000, 1_200_000]

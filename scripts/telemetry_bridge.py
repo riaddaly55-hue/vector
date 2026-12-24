@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Pass the bytes of a device on a serial port (or a file) to the live telemetry view of the HUD.
 
-    cd backend && uv run python ../scripts/telemetry_bridge.py CODE /dev/ttyUSB0 --baud 115200 --firmware
+    cd backend
+    uv run python ../scripts/telemetry_bridge.py CODE /dev/ttyUSB0 --baud 115200 --firmware
 
 CODE comes from "Connect a device" in the HUD: it works once, for ten minutes, for one device, and
 only for sending readings. --firmware is for programs made by VECTOR's electronics lab; other
-devices send frames as in docs/telemetry.md and are described with --channels:
+devices send frames as in docs/telemetry.md and are described
+with --channels:
 
     --channels "speed rpm 0 6000, temperature °C -40 200"
 
-Linux and macOS, standard library plus websockets (part of VECTOR). Nothing is written to the port."""
+Linux and macOS, standard library plus websockets (part of VECTOR). Nothing is written to the
+port."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import stat
@@ -78,7 +82,7 @@ async def main() -> None:
             await ws.send(json.dumps(hello))
             print("connected; Ctrl+C ends it")
             while True:
-                data = await loop.run_in_executor(None, os.read, fd, 512)
+                data = await loop.run_in_executor(None, os.read, fd, 512 if serial else 48)
                 if not data:
                     break
                 await ws.send(data)
@@ -91,7 +95,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(main())
-    except KeyboardInterrupt:
-        pass

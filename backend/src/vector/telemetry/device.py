@@ -59,7 +59,8 @@ class Bench:
         out: list[float | None] = [max(0.0, rpm + g(0, 4)), torque + g(0, 0.01),
                                     self.amps + g(0, 0.08),
                max(0.0, self.volts + g(0, 0.03)), hot, abs(shake * (1 + g(0, 0.06)))]  # fmt: skip
-        return out, (SENSOR_BROKEN if hot is None else 0) | (TOO_HOT if self.temp > 130 else 0)
+        # without its sensor the device cannot know that it is hot
+        return out, SENSOR_BROKEN if hot is None else TOO_HOT if hot > 130 else 0
 
 
 class Head:

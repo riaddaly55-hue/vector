@@ -174,9 +174,10 @@ class Session:
         if due - self.count > self.rate_hz:  # the server slept: go on from here
             self.count = due
         while self.count < due:
-            self.sim.step(dt)
-            vals, state = self.sim.read()
             t = self.count * dt
+            self.sim.step(dt)
+            self.sim.t = t  # the clock of its frames, also after a pause
+            vals, state = self.sim.read()
             data = encode(self.sim.chans, 1, self.count, round(t * 1e6), state, vals)
             got = self.link.send(t, data)
             if got:

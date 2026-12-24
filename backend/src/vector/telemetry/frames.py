@@ -9,7 +9,7 @@ import binascii
 import math
 import re
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 SYNC = b"\xaa\x55"
 STEPS = 65534
@@ -120,7 +120,8 @@ class Decoder:
 
 class FirmwareDecoder:
     """The 12-byte frames of a program made by ``forge.firmware``: reading and output in percent.
-    They carry no time, so the time they come stands for it."""
+    They carry no time, so the time they come stands for it; frames
+    that come in one piece are spread over the time since the piece before."""
 
     LONG = 12
 
@@ -128,6 +129,7 @@ class FirmwareDecoder:
         self.chans = [Channel("reading", "", -1e6, 1e6), Channel("output", "%", 0, 100)]
         self.good = self.damaged = self.stray = 0
         self._held, self._count = bytearray(), -1
+        self._before = -1.0
 
     def feed(self, data: bytes, now: float = 0.0) -> list[Frame]:
         out: list[Frame] = []
@@ -154,4 +156,12 @@ class FirmwareDecoder:
             self.good += 1
             i += self.LONG
         del b[:i]
+        if len(out) > 1 and self._before >= 0:
+            since, n = min(0.5, now - self._before), len(out)
+            out = [
+                replace(f, t_us=round((now - since * (1 - k / n)) * 1e6) & 0xFFFFFFFF)
+                for k, f in enumerate(out, 1)
+            ]
+        if out:
+            self._before = now
         return out
