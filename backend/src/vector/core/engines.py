@@ -1894,6 +1894,9 @@ _BATTERY_WORDS = """a an the for of and with at on in what which size sized batt
     is pack choose pick design that runs run running supply supplying load drive motor machine
     to me give ما حجم البطارية بطارية المطلوبة مطلوبة أحتاج احتاج لحمل حمل على عند لمدة مع
     جهد بجهد قدرة بقدرة صمم اختر تشغل لتشغيل محرك و"""
+_FAILURE_WORDS = """a an the for of and with in on fmea analysis analyse analyze do make show list
+    give me please what are is possible usual effects effect machine table its their to from
+    أنماط العطل الفشل الأعطال وآثارها آثار تحليل ما هي في من مع و اعرض لي حلل"""
 _ARM_WORDS = """a an the and with for of on in to at that which can its it please me my small simple
     desktop robot robotic arm manipulator design make build create plan develop complete full whole
     new
@@ -1966,7 +1969,12 @@ def _machine(text: str) -> EngineIntent | None:
                  (r"grippers?|قابض", "gripper"), (r"software|برمجيات", "software"),
                  (r"frame|structure|هيكل", "structure")]  # fmt: skip
         found = [k for p, k in kinds if re.search(r"(?<!\w)[ولب]?(?:ال)?(?:" + p + r")(?!\w)", t)]
-        if not found or re.search(r"\d", t):
+        left = t
+        for p, _ in kinds:
+            left = re.sub(r"(?<!\w)[ولب]?(?:ال)?(?:" + p + r")(?!\w)", " ", left)
+        left = re.sub(r"\bfailure\s+modes?\b", " ", left)
+        words = set(re.findall(r"[^\W\d_]+", left)) - set(_FAILURE_WORDS.split())
+        if not found or words or re.search(r"\d", t):  # what it does not know, the Core answers
             return None
         return EngineIntent(
             "system.failures", {"parts": "; ".join(f"{k}, {k}" for k in found)},

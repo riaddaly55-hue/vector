@@ -67,13 +67,13 @@ class ArtifactStore:
         self.max_total_mb = max_total_mb
 
     def path(self, job: str, name: str) -> Path | None:
-        if not _JOB_RE.match(job) or not _NAME_RE.match(name) or ".." in name:
+        if not _JOB_RE.fullmatch(job) or not _NAME_RE.fullmatch(name) or ".." in name:
             return None
         p = self.root / job / name
         return p if p.is_file() else None
 
     def manifest(self, job: str) -> dict[str, Any] | None:
-        if not _JOB_RE.match(job):
+        if not _JOB_RE.fullmatch(job):
             return None
         m = self.root / job / "_manifest.json"
         return json.loads(m.read_text()) if m.is_file() else None
@@ -82,7 +82,7 @@ class ArtifactStore:
         total = 0
         if self.root.is_dir():
             for d in self.root.iterdir():
-                if d.is_dir() and _JOB_RE.match(d.name):
+                if d.is_dir() and _JOB_RE.fullmatch(d.name):
                     total += sum(f.stat().st_size for f in d.iterdir() if f.is_file())
         return total
 
@@ -96,7 +96,7 @@ class ArtifactStore:
         if used + incoming <= limit or not self.root.is_dir():
             return 0
         jobs = sorted(
-            (d for d in self.root.iterdir() if d.is_dir() and _JOB_RE.match(d.name)),
+            (d for d in self.root.iterdir() if d.is_dir() and _JOB_RE.fullmatch(d.name)),
             key=lambda d: d.stat().st_mtime,
         )
         removed = 0
@@ -119,13 +119,13 @@ class ArtifactStore:
         incoming = 0
         for name in names:
             src = os.path.join(workdir, name)
-            if _NAME_RE.match(name) and os.path.isfile(src):
+            if _NAME_RE.fullmatch(name) and os.path.isfile(src):
                 incoming += os.path.getsize(src)
         self.make_room(min(incoming, cap_mb * 1024 * 1024), job)
         kept: list[dict[str, Any]] = []
         budget = cap_mb * 1024 * 1024
         for name in names:
-            if not _NAME_RE.match(name):
+            if not _NAME_RE.fullmatch(name):
                 continue
             src = os.path.join(workdir, name)
             try:
@@ -155,13 +155,17 @@ class ArtifactStore:
 
     def put_json(self, job: str, name: str, obj: Any) -> dict[str, Any] | None:
         """Keep a JSON document produced by the parent (e.g. the full result with meshes)."""
-        if not _JOB_RE.match(job) or not _NAME_RE.match(name) or not name.endswith(".json"):
+        if not _JOB_RE.fullmatch(job) or not _NAME_RE.fullmatch(name) or not name.endswith(".json"):
             return None
         return self._put(job, name, json.dumps(obj, separators=(",", ":")).encode("utf-8"))
 
     def put_text(self, job: str, name: str, text: str) -> dict[str, Any] | None:
         """Keep a report (Markdown) or table (CSV) written by the parent."""
-        if not _JOB_RE.match(job) or not _NAME_RE.match(name) or not name.endswith((".md", ".csv")):
+        if (
+            not _JOB_RE.fullmatch(job)
+            or not _NAME_RE.fullmatch(name)
+            or not name.endswith((".md", ".csv"))
+        ):
             return None
         return self._put(job, name, text.encode("utf-8"))
 
@@ -210,7 +214,7 @@ class ForgeRunner:
     def _collect(self, workdir: str, response: dict[str, Any]) -> None:
         job = response.get("_job_echo") or ""
         meta = self._pending.get(job)
-        if meta is None or not _JOB_RE.match(job):
+        if meta is None or not _JOB_RE.fullmatch(job):
             return
         names = [n for n in response.get("outputs", []) if isinstance(n, str)]
         meta.append(
@@ -227,7 +231,7 @@ class ForgeRunner:
         limits = ForgeLimits.for_profile(profile)
         if operation.split(".", 1)[0] in SOLVER_OPERATIONS:
             limits = limits.model_copy(update={"reserve_memory_mb": 2 * limits.memory_mb})
-        job = job if job and _JOB_RE.match(job) else new_job_id()
+        job = job if job and _JOB_RE.fullmatch(job) else new_job_id()
         meta = {
             "job": job,
             "operation": operation,

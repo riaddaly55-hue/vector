@@ -360,7 +360,7 @@ def test_rest_jobs_and_resources(client, auth):
     took = time.monotonic() - t
     last = client.app.state.ctx.tools.history(tool_id="lab.study", limit=1)[0] if hasattr(
         client.app.state, "ctx") else None  # fmt: skip
-    assert took < 5, last
+    assert took < 3, last
     assert c.post("/api/v1/lab/jobs", json={"tool": "record"}, headers=auth).status_code == 422
     # through the family route, and gone after deleting
     made = c.post("/api/v1/lab/record", headers=auth,

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,6 +22,8 @@ from vector.tools.sensing import Num, _f, _health, _sources
 
 CAP = "system.model"
 TID = "machine.arm"
+SEARCH = "web.search_scholarly"
+PATIENCE = 20.0  # seconds to wait for the owner once the design is ready
 NOTE = "Calculated and simulated, not built or measured."
 
 
@@ -40,6 +43,10 @@ class ArmArgs(Args):
     )
 
 
+#: one design at a time, so that the second place for tools stays free
+_ONE = threading.Lock()
+
+
 class _Run:
     """The course of one design: every stage with what was called, found and checked."""
 
@@ -47,6 +54,7 @@ class _Run:
         self.ctx = ctx
         self.stages: list[dict[str, Any]] = []
         self.checks: list[dict[str, Any]] = []
+        self.finished = False
         self.gate = asyncio.Semaphore(2)  # solver processes at a time
 
     def stage(self, key: str, title: str) -> dict[str, Any]:
@@ -112,22 +120,58 @@ class _Run:
         )
 
 
-async def _sources_stage(run: _Run, a: ArmArgs) -> None:
+async def _literature(run: _Run, s: dict[str, Any]) -> None:
+    """A search in OpenAlex beside the design. The question waits for the owner until the design
+    is finished and a little longer; then it is taken back."""
+    tools = run.ctx.lab.tools
+    try:
+        rec = await tools.submit(
+            "web.search_scholarly",
+            {"query": "lightweight robot arm design actuator sizing", "provider": "openalex",
+             "max_results": 5},
+            actor=run.ctx.actor, origin={"machine": run.ctx.execution_id},
+            within=run.ctx.execution_id,
+        )  # fmt: skip
+    except ToolError as exc:
+        s["calls"].append({"tool": SEARCH, "status": "refused", "why": exc.message})
+        s["status"], s["text"] = "skipped", f"No literature search: {exc.message}."
+        return
+    late = math.inf
+    try:
+        while rec.status in ("awaiting_approval", "proposed", "running"):
+            now = asyncio.get_running_loop().time()
+            if run.finished:
+                late = min(late, now + PATIENCE)
+            if now > late or run.ctx.cancel.is_set():
+                break
+            await asyncio.sleep(0.5)
+            rec = tools.get_record(rec.id)
+    finally:
+        if tools.get_record(rec.id).status == "awaiting_approval":
+            tools.withdraw(rec.id, "the design was finished without it")
+    call: dict[str, Any] = {"tool": SEARCH, "id": rec.id, "status": rec.status}
+    s["calls"].append(call)
+    if rec.status == "completed" and rec.result:
+        found = rec.result["output"].get("results", [])
+        s["literature"] = [{k: w.get(k) for k in ("title", "url", "published")} for w in found]
+        s["text"] = f"{len(found)} titles from OpenAlex, for reading: nothing was taken from them."
+        return
+    call["why"] = (rec.error or {}).get("message") or (
+        "nobody allowed the search in time"
+        if rec.status == "awaiting_approval" else rec.status.replace("_", " ")
+    )  # fmt: skip
+    s["status"], s["text"] = "skipped", f"No literature search: {call['why']}."
+
+
+async def _sources_stage(run: _Run) -> dict[str, Any]:
     s = run.stage("sources", "Sources")
     found: dict[str, Any] | None
     s["found"] = []
     for word in ("beam", "motor", "robot"):
         found = await run.call(s, "lab.records", {"sources": True, "find": word}, optional=True)
         s["found"] += [x for x in (found or {}).get("sources", [])[:3] if x not in s["found"]]
-    if a.literature:
-        found = await run.call(
-            s, "web.search_scholarly",
-            {"query": "lightweight robot arm design actuator sizing", "provider": "openalex",
-             "limit": 5}, optional=True,
-        )  # fmt: skip
-        s["text"] = "Literature found." if found else "Literature search not allowed or not set up."
-    else:
-        s["text"] = "Own source library only; no literature search was asked for."
+    s["text"] = "Own source library only; no literature search was asked for."
+    return s
 
 
 async def _material(run: _Run) -> arm.Metal:
@@ -168,14 +212,16 @@ async def _section(run: _Run, d: arm.Design) -> None:
     p = arm.tip_load(d)
     allowed = d.need.sag_mm - arm.column(d)["sag_mm"]
     guess = d.height_mm
-    got = await run.call(
-        s, "forge.optimize",
-        {"kind": "fea_sizing", "sizing": {
-            "params": {"length": d.need.reach_mm, "width": d.thick_mm, "load_n": p},
-            "material": d.metal.id, "limit": allowed, "lower": max(5.0, guess * 0.75),
-            "upper": guess * 1.3, "tolerance_pct": 2.0}},
-    )  # fmt: skip
-    if got:
+    got = None
+    if guess > 16:  # else the smallest bar made is stiff enough: nothing to search
+        got = await run.call(
+            s, "forge.optimize",
+            {"kind": "fea_sizing", "sizing": {
+                "params": {"length": d.need.reach_mm, "width": d.thick_mm, "load_n": p},
+                "material": d.metal.id, "limit": allowed, "lower": max(5.0, guess * 0.75),
+                "upper": guess * 1.3, "tolerance_pct": 2.0}},
+        )  # fmt: skip
+    if got and got.get("objective"):
         d.height_mm = max(16.0, arm.even(got["objective"]["value"]))
         s["runs"] = got["runs"]
     fea = await _whole(run, s, d)
@@ -331,6 +377,7 @@ async def _motion(run: _Run, d: arm.Design, axes: dict[str, Any]) -> None:
     s["text"] = (
         f"Pick and place in {plan['seconds']:.1f} s with {d.need.payload_kg:g} kg: largest torque "
         f"{sim['max_abs_tau']['upper_arm']:.3g} N·m at the shoulder."
+        + (f" The part lies on a stand of {plan['stand_mm']:.0f} mm." if plan["stand_mm"] else "")
     )
 
 
@@ -476,14 +523,7 @@ async def _workshop(run: _Run, d: arm.Design) -> dict[str, Any]:
     return made
 
 
-async def _arm(a: ArmArgs, ctx: ToolContext) -> ForgeOut:
-    if ctx.lab is None or ctx.lab.tools is None or ctx.forge is None:
-        raise ToolError("unavailable", "the design chain is not configured", status=503)
-    need = arm.Need(
-        a.reach_mm, a.payload_kg, a.move_s, a.hours, a.sag_mm or a.reach_mm / 500, a.safety
-    )
-    run = _Run(ctx)
-    await _sources_stage(run, a)
+async def _design(run: _Run, need: arm.Need, a: ArmArgs) -> tuple[Any, ...]:
     metal = await _material(run)
     try:
         d = arm.first(need, metal)
@@ -496,6 +536,32 @@ async def _arm(a: ArmArgs, ctx: ToolContext) -> ForgeOut:
     battery = await _electrics(run, d, axes)
     await _safety(run, d, a)
     made = await _workshop(run, d)
+    return d, metal, cad, battery, made
+
+
+async def _arm(a: ArmArgs, ctx: ToolContext) -> ForgeOut:
+    if ctx.lab is None or ctx.lab.tools is None or ctx.forge is None:
+        raise ToolError("unavailable", "the design chain is not configured", status=503)
+    need = arm.Need(
+        a.reach_mm, a.payload_kg, a.move_s, a.hours, a.sag_mm or a.reach_mm / 500, a.safety
+    )
+    if not _ONE.acquire(blocking=False):  # it keeps the solvers busy for a minute
+        raise ToolError("busy", "another arm is being designed; try again in a minute")
+    search: asyncio.Task[None] | None = None
+    run = _Run(ctx)
+    try:
+        s = await _sources_stage(run)
+        if a.literature:
+            search = asyncio.create_task(_literature(run, s))
+        d, metal, cad, battery, made = await _design(run, need, a)
+        run.finished = True
+        if search is not None:
+            await search
+    finally:
+        if search is not None and not search.done():
+            search.cancel()
+            await asyncio.gather(search, return_exceptions=True)
+        _ONE.release()
     rows = arm.bom(d, made, cad, battery)
     kg, usd = arm.total(rows)
     ok = all(c["ok"] for c in run.checks) and all(s["status"] != "failed" for s in run.stages)

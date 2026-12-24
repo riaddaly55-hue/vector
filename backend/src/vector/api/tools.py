@@ -96,7 +96,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/proposals", status_code=201)
     async def propose(c: Ctx, body: ProposalBody) -> dict[str, Any]:
         require_enabled(c)
-        if body.tool_id.startswith("lab."):
+        if body.tool_id.startswith(("lab.", "system.", "machine.", "forge.")):
             guard(c, body.arguments, body.tool_id)
         try:
             rec = await svc(c).submit(

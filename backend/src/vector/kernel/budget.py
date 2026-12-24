@@ -33,10 +33,16 @@ def check() -> None:
     now = getattr(_now, "limit", None)
     if now is None:
         return
-    if time.monotonic() > now[0]:
+    t = time.monotonic()
+    if t > now[0]:
         raise TooLong("the calculation took too long: use a smaller or simpler problem")
     if now[1]():
         raise TooLong("the calculation was cancelled")
+    if t > getattr(_now, "rest", 0.0):
+        # let the other threads work: without this each step of a request waits milliseconds for
+        # its turn, and stopping a calculation took many seconds
+        time.sleep(5e-5)
+        _now.rest = time.monotonic() + 2e-3
 
 
 def count(n: float, what: str) -> int:

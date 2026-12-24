@@ -11,6 +11,8 @@ from typing import Any
 
 import numpy as np
 
+from vector.kernel import budget
+
 SIGMA = 5.670374e-8
 
 
@@ -124,6 +126,7 @@ def steady(net: Net, heat: np.ndarray | None = None) -> dict[str, Any]:
     q = np.array([p.watts * p.share for p in net.parts]) if heat is None else heat
     temp = np.full(len(q), net.air_c + 10.0)
     for _ in range(300):
+        budget.check()
         g = _conduct(net, temp)
         m, r = _matrix(net, g)
         new = np.linalg.solve(m, r + q)
@@ -165,6 +168,7 @@ def course(net: Net, end_s: float, points: int = 240) -> dict[str, Any]:
     most = temp.copy()
     every = max(1, n // points)
     for i in range(n):
+        budget.check()
         now = (i + 0.5) * dt
         q = np.array(
             [

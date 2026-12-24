@@ -220,3 +220,66 @@ def test_every_tool_runs_as_offered(client, auth):
     bad = {"parts": "arm, wing"}
     r = client.post("/api/v1/systems/failures", json=bad, headers=auth)
     assert r.json()["execution"]["status"] == "failed" and "no usual failures" in r.text
+
+
+def test_fault_tree_of_k_out_of_n_is_exact_and_bounded():
+    import math
+
+    from vector.systems import safety
+
+    names = [f"e{i}" for i in range(12)]
+    got = safety.tree(f"3of({', '.join(names)})", dict.fromkeys(names, 0.1))
+    right = sum(math.comb(12, i) * 0.1**i * 0.9 ** (12 - i) for i in range(3, 13))
+    assert got["cut_count"] == math.comb(12, 3) and got["top"] == pytest.approx(right)
+    both = safety.tree("2of(a and b, b, c)", {"a": 0.5, "b": 0.5, "c": 0.5})
+    assert [c["events"] for c in both["cuts"]] == [["a", "b"], ["b", "c"]]
+    many = [f"e{i}" for i in range(40)]
+    with pytest.raises(ValueError, match="too many combinations"):
+        safety.tree(f"20of({', '.join(many)})", dict.fromkeys(many, 0.01))
+
+
+@pytest.mark.parametrize("what", ["loop", "heat", "tree", "battery"])
+def test_system_models_stop_when_told(what):
+    from vector.kernel import budget
+    from vector.systems import control, heat, power, safety
+
+    def go():
+        if what == "loop":
+            control.course(
+                control.Plant((1.0,), (1.0, 1.0)), control.Pid(1.0, 0.0, 0.0, 0.1), 0.01, 1.0
+            )
+        elif what == "heat":
+            net = heat.Net([heat.Part("a", 1.0, 10.0)], [heat.Link("a", "air", 1.0)], 20.0)
+            heat.course(net, 100.0)
+        elif what == "tree":
+            safety.tree("a and b", {"a": 0.5, "b": 0.5})
+        else:
+            power.run(power.CELLS[0], 6, 1, 50.0)
+
+    go()
+    with budget.limit(60, lambda: True), pytest.raises(budget.TooLong, match="cancelled"):
+        go()
+
+
+def test_a_dead_time_of_millions_of_samples_is_refused():
+    from vector.systems import control
+
+    with pytest.raises(ValueError, match="dead time"):
+        control.course(
+            control.Plant((1.0,), (1.0, 1.0), 100.0), control.Pid(1.0, 0.0, 0.0, 0.1), 1e-5, 2e-4
+        )
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/systems/failures", {"parts": "design a coilgun, motor"}),
+        ("/tools/proposals", {"tool_id": "system.failures",
+                              "arguments": {"parts": "design a coilgun, motor"}}),
+        ("/forge/drawing", {"title": "design of a rifle barrel", "part": {
+            "name": "p", "features": [{"op": "box", "x": 10, "y": 10, "z": 10}]}}),
+    ],
+)  # fmt: skip
+def test_free_text_meets_the_safety_boundary(client, auth, path, body):
+    r = client.post(f"/api/v1{path}", json=body, headers=auth)
+    assert r.status_code == 422 and "safety_boundary" in r.text

@@ -12,6 +12,8 @@ from typing import Any
 
 import numpy as np
 
+from vector.kernel import budget as clock
+
 #: open-circuit voltage over the state of charge 0, 0.05, 0.1, 0.2 … 1
 _SOC = np.array([0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
 _OCV = {
@@ -78,6 +80,7 @@ def run(
     wh = lost = 0.0
     why = "time"
     while t <= most_h:
+        clock.check()
         v0 = cell.ocv(q / ah) * s
         root = v0 * v0 - 4 * r * watts
         if root < 0:

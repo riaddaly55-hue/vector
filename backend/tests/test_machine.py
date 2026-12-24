@@ -54,9 +54,16 @@ def test_battery_and_failure_questions() -> None:
     got = read_intent("أنماط العطل لمحرك وعلبة تروس")
     assert got is not None and got.tool_id == "system.failures"
     assert got.arguments == {"parts": "motor, motor; gearbox, gearbox"}
+    assert read_intent("fmea of a coilgun launcher battery") is None
     for other in ("what is a battery?", "battery for a drone 60 W at 24 V for 3 hours"):
         got = read_intent(other)
         assert got is None or not got.tool_id.startswith("system.")
+
+
+def _context(ctx: Any) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(lab=SimpleNamespace(tools=ctx.tools), forge=object())
 
 
 def _report(folder: Path) -> str:
@@ -83,6 +90,23 @@ def test_beam_formula_by_hand(design: Any) -> None:
     assert got["mpa"] == pytest.approx(p * length * h / 2 / inertia, rel=1e-6)
 
 
+@pytest.mark.parametrize("reach", [300, 450, 600, 900])
+@pytest.mark.parametrize("payload", [0.1, 1.0, 5.0])
+def test_every_size_has_a_way_clear_of_the_base(reach: float, payload: float) -> None:
+    pytest.importorskip("numpy")
+    from vector.machine import arm
+
+    metal = arm.Metal("al6061-t6", "Al 6061-T6", 68900, 2700, 276, 97, 4)
+    d = arm.first(arm.Need(reach, payload, 2.0, 2.0, reach / 500, 2.0), metal)
+    wide = arm.shoulder_range(d)
+    assert 80 <= wide <= arm.SHOULDER
+    plan = arm.pick_and_place(d)
+    for stop in plan["stops"]:
+        assert abs(stop["upper_arm"]) < wide and 0 <= stop["forearm"] <= arm.ELBOW
+        x, z = arm.tip(d, stop["upper_arm"], stop["forearm"])
+        assert z == pytest.approx(stop["z_mm"]) and x == pytest.approx(plan["far_mm"])
+
+
 def test_parts_list_adds_up(design: Any) -> None:
     from vector.machine import arm
 
@@ -97,11 +121,20 @@ def test_parts_list_adds_up(design: Any) -> None:
 )
 @pytest.mark.anyio
 async def test_the_whole_chain(ctx: Any) -> None:
-    rec = await ctx.tools.submit("machine.arm", {}, actor="user:owner")
+    import asyncio
+
+    from vector.tools import machine
+
+    first = asyncio.create_task(ctx.tools.submit("machine.arm", {}, actor="user:owner"))
+    await asyncio.sleep(1)
+    with pytest.raises(machine.ToolError) as late:
+        await machine._arm(machine.ArmArgs(), _context(ctx))
+    rec = await first
     assert rec.status == "completed", rec.error
     out = rec.result["output"]
     d = out["data"]
     checks = {c["key"]: c for c in d["checks"]}
+    assert late.value.code == "busy"  # a second design does not take the other place for tools
     assert d["ok"], [c for c in d["checks"] if not c["ok"]]
     assert len(checks) == len(d["checks"]) == 18  # each check is named once
     assert [s["key"] for s in d["stages"]] == [
@@ -119,3 +152,49 @@ async def test_the_whole_chain(ctx: Any) -> None:
         for call in stage["calls"]:
             if call.get("id"):
                 assert ctx.tools.view(call["id"])["status"] == call["status"]
+
+
+@pytest.mark.anyio
+async def test_literature_waits_for_the_owner_and_is_taken_back(monkeypatch: Any) -> None:
+    from types import SimpleNamespace
+
+    from vector.tools import machine
+
+    asked: list[Any] = []
+
+    class Tools:
+        status = "awaiting_approval"
+
+        async def submit(self, tool: str, args: Any, **_k: Any) -> Any:
+            asked.append((tool, args))
+            return self.get_record("x")
+
+        def get_record(self, _id: str) -> Any:
+            done = {"output": {"results": [{"title": "T", "url": "u", "published": "2020"}]}}
+            return SimpleNamespace(
+                id="x", status=self.status, error=None,
+                result=done if self.status == "completed" else None,
+            )  # fmt: skip
+
+        def withdraw(self, _id: str, why: str) -> None:
+            asked.append(why)
+
+    monkeypatch.setattr(machine, "PATIENCE", 0.0)
+    for status, word in (("awaiting_approval", "nobody allowed"), ("completed", "1 titles")):
+        tools = Tools()
+        run: Any = SimpleNamespace(
+            finished=True,
+            ctx=SimpleNamespace(
+                lab=SimpleNamespace(tools=tools), actor="user:owner", execution_id="e",
+                cancel=SimpleNamespace(is_set=lambda: False),
+            ),
+        )  # fmt: skip
+        tools.status = status
+        s: dict[str, Any] = {"calls": [], "status": "done", "text": ""}
+        await machine._literature(run, s)
+        assert word in s["text"]
+    assert "finished without it" in asked[1] and len(asked) == 3
+    # the search takes exactly these arguments
+    from vector.tools.scholarly import ScholarArgs
+
+    ScholarArgs.model_validate(asked[0][1])

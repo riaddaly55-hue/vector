@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import itertools
 import math
 import re
 from dataclasses import dataclass
 from typing import Any
+
+from vector.kernel import budget
 
 # ---- FMEA
 
@@ -319,46 +320,55 @@ def events(g: Gate) -> list[str]:
     return sorted({e for x in g.items for e in events(x)})
 
 
+MANY = "the tree has too many combinations: split it"
+
+
 def cuts(g: Gate, most: int = 5000) -> list[frozenset[str]]:
     """Smallest groups of events that bring the top event."""
     if g.kind == "event":
         return [frozenset(g.items)]
     parts = [cuts(x, most) for x in g.items]
-    if g.kind == "or":
-        got = {c for p in parts for c in p}
-    else:
-        got = set()
-        groups = [parts] if g.kind == "and" else list(itertools.combinations(parts, g.k))
-        for grp in groups:
-            acc: set[frozenset[str]] = {frozenset()}
-            for p in grp:
-                acc = _small({a | b for a in acc for b in p}, most)
-            got |= acc
-    return sorted(_small(got, most), key=lambda c: (len(c), sorted(c)))
+    # groups that bring j of the parts so far; "or" is one of them, "and" all of them
+    need = {"or": 1, "and": len(parts)}.get(g.kind, g.k)
+    if math.comb(len(parts), need) > most and len({e for p in parts for c in p for e in c}) > 20:
+        raise ValueError(MANY)
+    got: list[set[frozenset[str]]] = [{frozenset()}, *(set() for _ in range(need))]
+    for i, p in enumerate(parts):
+        # j parts are only of use when the rest can still make up the number
+        for j in range(min(need, i + 1), max(0, need - len(parts) + i), -1):
+            if len(got[j - 1]) * len(p) > 40 * most:
+                raise ValueError(MANY)
+            got[j] = _small(got[j] | {a | b for a in got[j - 1] for b in p}, most)
+    return sorted(got[need], key=lambda c: (len(c), sorted(c)))
 
 
 def _small(sets: set[frozenset[str]], most: int) -> set[frozenset[str]]:
     out: list[frozenset[str]] = []
     for c in sorted(sets, key=len):
+        budget.check()
         if not any(o <= c for o in out):
             out.append(c)
             if len(out) > most:
-                raise ValueError("the tree has too many combinations: split it")
+                raise ValueError(MANY)
     return set(out)
 
 
 def chance(groups: list[frozenset[str]], p: dict[str, float]) -> float:
     """Exact probability of the top event, events independent; shared events are counted once."""
     memo: dict[frozenset[frozenset[str]], float] = {}
+    held = 0
 
     def go(sets: frozenset[frozenset[str]]) -> float:
+        nonlocal held
         if not sets:
             return 0.0
         if frozenset() in sets:
             return 1.0
         if sets in memo:
             return memo[sets]
-        if len(memo) > 200_000:
+        budget.check()
+        held += len(sets)
+        if held > 2_000_000:
             raise ValueError("the tree is too entangled for an exact result: split it")
         count: dict[str, int] = {}
         for c in sets:
@@ -446,6 +456,7 @@ def _area(f: Any) -> float:
     h = 1 / n
     total = 0.0
     for i in range(n + 1):
+        budget.check()
         x = i * h
         w = 1 if i in (0, n) else 4 if i % 2 else 2
         total += w * f(hi * x**3) * 3 * hi * x * x

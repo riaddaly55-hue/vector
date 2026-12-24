@@ -10,7 +10,7 @@ Reach 300 to 900 mm, payload with gripper 0.1 to 5 kg, three driven axes (yaw, s
 
 | Step | Tools | What is decided |
 |---|---|---|
-| Sources | `lab.records`, on wish `web.search_scholarly` | own source library; literature only after approval |
+| Sources | `lab.records`, on wish `web.search_scholarly` | own source library; a wished literature search waits for your approval while the design runs, and is taken back 20 s after its end |
 | Material | `forge.materials` | cheapest metal within 25 % of the best stiffness for its weight |
 | Sizing | `forge.optimize`, `forge.fea` | height of the bars, then both links with holes and slots, stretched out |
 | Assembly | `forge.cad_assembly` | parts with masses from the solids, touching parts looked for in several positions |
@@ -25,6 +25,9 @@ Reach 300 to 900 mm, payload with gripper 0.1 to 5 kg, three driven axes (yaw, s
 
 Each step is a tool run of its own under Guardian, kept with its result. The answer has 18 checks with value and limit, a
 parts list (CSV) and a report (Markdown). A step that fails is shown as failed and its checks count as not met.
+
+Only one arm is designed at a time. Tried from 300 mm with 0.1 or 5 kg to 900 mm with 0.2, 1 or 5 kg: all checks met. A short arm
+puts the part on a stand, because its shoulder is too high for the table.
 
 **Assumed or left out:** drives, battery and prices are typical for their size, not a maker's data; gear play, bearings,
 seals and pins are not designed; no gripper; the emergency stop needs a competent person. The report lists these.

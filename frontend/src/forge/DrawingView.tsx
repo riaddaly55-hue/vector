@@ -24,7 +24,7 @@ export function DrawingView({ job, executionId }: { job?: string; executionId?: 
   const save = (name: string) => void download(on.job, name).catch((e: Error) => setProblem(e.message));
   return (
     <figure className="vx-drawing" data-testid="drawing">
-      <a href={on.url} target="_blank" rel="noreferrer"><img src={on.url} alt={t("drawing.alt")} /></a>
+      <img src={on.url} alt={t("drawing.alt")} />
       <figcaption>
         <button type="button" className="vx-btn" onClick={() => save("drawing.svg")}>SVG</button>
         <button type="button" className="vx-btn" onClick={() => save("drawing.dxf")}>DXF</button>

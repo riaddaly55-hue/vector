@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from vector.api.data import Ctx
+from vector.api.safety_gate import guard
 from vector.forge import materials
 from vector.forge.runner import MEDIA
 from vector.tools import ToolError
@@ -71,6 +72,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
                 detail={"code": "tools_disabled", "message": "tools are disabled in this profile"},
             )
         forge(c)
+        guard(c, args, tool_id)
         try:
             rec = await c.tools.submit(tool_id, args, actor=ACTOR, origin={"api": "forge"})
         except ToolError as exc:

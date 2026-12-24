@@ -156,6 +156,9 @@ def loads(d: Design, rows: list[tuple[str, float, float]] | None = None) -> dict
 def choose(load: dict[str, float], move_s: float, least_nm: float = 0.0) -> tuple[Drive, float]:
     """Lightest drive that holds and moves the axis, with the ratio that heats it least."""
     move = servo.Move(90.0, move_s, move_s / 2)
+    # a loop that swings a little asks for more than the plan; most for an axis without weight,
+    # whose whole torque comes from the motion
+    spare = 1.35 if load["hold_nm"] else 1.5
     for d in DRIVES:
         best: tuple[float, float] | None = None
         for r in RATIOS:
@@ -166,7 +169,7 @@ def choose(load: dict[str, float], move_s: float, least_nm: float = 0.0) -> tupl
                 s["ok"]
                 and (s["current_margin"] or 0) >= MARGIN
                 and s["voltage_needed_v"] <= 0.9 * d.motor.voltage_v
-                and max(peak * 1.2, least_nm) <= d.peak_nm
+                and max(peak * spare, least_nm) <= d.peak_nm
             )
             if ok and (best is None or s["rms_current_a"] < best[0]):
                 best = (s["rms_current_a"], r)
@@ -334,6 +337,27 @@ def parts(d: Design) -> dict[str, dict[str, Any]]:
     }
 
 
+def shoulder_range(d: Design) -> float:
+    """Range of the shoulder to both sides, degrees: as far as the payload keeps clear of the base
+    at every angle of the elbow."""
+    radius, top = d.base_mm
+    half = d.need.cube_mm * 0.71 + 3
+
+    def clear(q1: float) -> bool:
+        for q2 in range(0, int(ELBOW) + 1, 5):
+            x, z = tip(d, q1, q2)
+            if z - half < top and abs(x) - half < radius:
+                return False
+        return True
+
+    good = 0.0
+    for q1 in range(0, int(SHOULDER) + 1, 5):
+        if not clear(q1):
+            break
+        good = float(q1)
+    return good
+
+
 def assembly(d: Design) -> dict[str, Any]:
     p, n, t, a = parts(d), d.need, d.thick_mm, d.column_mm
     cube = n.cube_mm
@@ -342,6 +366,7 @@ def assembly(d: Design) -> dict[str, Any]:
     def fixed(x: float, y: float, z: float) -> dict[str, Any]:
         return {"type": "fixed", "origin": [x, y, z]}
 
+    wide = shoulder_range(d)
     first_pin = a + GAP + t + 1  # through the column and the link
     second = 2 * t + GAP + 1
     r = d.pin_mm / 2 - 0.05
@@ -381,8 +406,8 @@ def assembly(d: Design) -> dict[str, Any]:
                 "joint": {
                     **turn,
                     "origin": [0, a / 2 + GAP + t / 2, d.shoulder_z],
-                    "lower": -SHOULDER,
-                    "upper": SHOULDER,
+                    "lower": -wide,
+                    "upper": wide,
                     "value": 30.0,
                 },
             },
@@ -435,8 +460,8 @@ def assembly(d: Design) -> dict[str, Any]:
             },
         ],
         "check_poses": [
-            {"turret": 90.0, "upper_arm": -SHOULDER, "forearm": ELBOW},
-            {"turret": -90.0, "upper_arm": SHOULDER, "forearm": -ELBOW},
+            {"turret": 90.0, "upper_arm": -wide, "forearm": ELBOW},
+            {"turret": -90.0, "upper_arm": wide, "forearm": -ELBOW},
         ],
     }
 
@@ -506,16 +531,24 @@ def angles(d: Design, x: float, z: float) -> tuple[float, float]:
 
 def pick_and_place(d: Design) -> dict[str, Any]:
     """Way points (degrees) and key frames of one cycle, moved as the drives were sized for."""
-    n, low = d.need, d.need.cube_mm / 2 + 5
-    lift = 0.25 * n.reach_mm
-    far = next(  # the nearest place that keeps away from the ends of the joints
-        (
-            x * n.reach_mm
-            for x in (0.7, 0.75, 0.8, 0.85, 0.9)
-            if angles(d, x * n.reach_mm, low)[0] < SHOULDER - 5
-        ),
-        0.9 * n.reach_mm,
-    )
+    n = d.need
+    lift, wide = 0.25 * n.reach_mm, shoulder_range(d) - 5
+
+    def fits(x: float, z: float) -> bool:
+        try:
+            return all(angles(d, x, h)[0] < wide for h in (z, z + lift))
+        except ValueError:
+            return False
+
+    # the nearest place that keeps away from the ends of the joints; a short arm needs a stand
+    spots = [
+        (0.01 * x * n.reach_mm, 0.05 * h * n.reach_mm) for h in range(15) for x in range(70, 96, 5)
+    ]
+    found = next(((x, h) for x, h in spots if fits(x, h + n.cube_mm / 2 + 5)), None)
+    if found is None:
+        raise ValueError("no place for the payload is within the range of the joints")
+    far, stand = found
+    low = stand + n.cube_mm / 2 + 5
     stops = []
     for what, yaw, z in (
         ("above the part", -45.0, low + lift),
@@ -547,6 +580,7 @@ def pick_and_place(d: Design) -> dict[str, Any]:
         "seconds": round(t, 3),
         "lowest_mm": lowest,
         "far_mm": far,
+        "stand_mm": stand,
     }
 
 

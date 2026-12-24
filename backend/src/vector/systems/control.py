@@ -7,6 +7,7 @@ dead time; the course in time uses the exact discretisation of the plant (zero-o
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +15,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.linalg import expm, solve_continuous_are
 from scipy.signal import tf2ss
+
+from vector.kernel import budget
 
 type Arr = NDArray[np.float64]
 type Wave = NDArray[np.complex128]
@@ -152,6 +155,7 @@ def _fine(q: Plant, c: Pid, plus: float, low: bool = False) -> tuple[Arr, Wave]:
     if low:
         w = np.concatenate([np.geomspace(w[0] * 1e-4, w[0], 200)[:-1], w])
     while True:  # a loop close to its limit turns within a hair's breadth
+        budget.check()
         f = plus + q.at(w) * c.at(w)
         gaps = np.flatnonzero(np.abs(np.diff(np.unwrap(np.angle(f)))) > 0.4)
         if not len(gaps) or len(w) > 60_000:
@@ -241,17 +245,20 @@ def course(
     sub = max(1, min(20, 400 // n + 1))
     dt = sample_s / sub
     ad, bd, cd = discrete(p, dt)
-    lag = [0.0] * (math.ceil(p.dead_s / dt - 1e-9) + delay_samples * sub)
+    late = math.ceil(p.dead_s / dt - 1e-9)
+    if late > 200_000:
+        raise ValueError("the dead time is too long for this sampling: take fewer readings")
     x = np.zeros(len(ad))
     t, y, u = [0.0], [0.0], [0.0]
     ctrl = Digital(c, sample_s, limit)
     held = 0.0
-    line = lag[:]
+    line = deque([0.0] * (late + delay_samples * sub))
     for k in range(n):
+        budget.check()
         held = ctrl.step(target, float(cd @ x))
         for j in range(sub):
             line.append(held)
-            v = line.pop(0)
+            v = line.popleft()
             now = (k + (j + 1) / sub) * sample_s
             x = ad @ x + bd * (v + (push if now > end_s / 2 else 0.0))
             t.append(now)
