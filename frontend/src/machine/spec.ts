@@ -4,9 +4,34 @@ import type { MessageKey } from "../i18n/messages";
 import { at, f, fill, type Field, type Head, type Plot } from "../lab/form";
 import { list, pick, type Data } from "../sensors/spec";
 
-export const MODES = ["arm", "control", "feedback", "power", "heat", "failures", "faults", "reliability", "stop"] as const;
+export const MODES = ["arm", "control", "feedback", "power", "heat", "failures", "faults", "reliability", "stop", "slice", "mill"] as const;
 export type Mode = (typeof MODES)[number];
 const rows = (key: string, init: string, short = 6) => f(key, init, { rows: short, text: true, short });
+
+/** Generic workpieces of the workshop views, by their main sizes. */
+export const SHAPES = ["plate", "bracket", "pocket", "bushing"] as const;
+const piece = [f("shape", "plate", { options: [...SHAPES] }), ...at(["plate", "bracket", "pocket"], f("length_mm", "60"), f("width_mm", "40")), ...at(["bushing"], f("outer_mm", "40")),
+  f("height_mm", "12"), ...at(["bracket"], f("wall_mm", "6")), ...at(["plate", "pocket", "bushing"], f("bore_mm", "16")), ...at(["plate", "bracket"], f("hole_mm", "5"))];
+const SIDES = ["+z", "-z", "+x", "-x", "+y", "-y"];
+
+/** The part of a workshop form, as the CAD tools take it. */
+export function partOf(b: Data): Data {
+  const n = (k: string) => Number(b[k] ?? 0), [l, w, h, bore, hole] = [n("length_mm"), n("width_mm"), n("height_mm"), n("bore_mm"), n("hole_mm")];
+  const features: Data[] = [], drill = (d: number, points: number[][], more: Data = {}) => { if (d > 0) features.push({ op: "hole", diameter: d, points, ...more }); };
+  if (b.shape === "bushing") features.push({ op: "cylinder", radius: n("outer_mm") / 2, height: h });
+  else features.push({ op: "box", x: l, y: w, z: h });
+  if (b.shape === "bracket") {
+    // everything above the foot goes, but for the wall at one end
+    const wall = n("wall_mm");
+    features.push({ op: "extrude", profile: { kind: "rect", width: l - wall, height: w, center: [wall / 2, 0] }, offset: -h / 2 + wall, distance: h, mode: "cut" });
+    drill(hole, [[l / 4, -w / 4], [l / 4, w / 4]]);
+  }
+  if (b.shape === "plate") { const e = Math.max(1.5 * hole, 5); drill(hole, [-1, 1].flatMap((i) => [-1, 1].map((j) => [i * (l / 2 - e), j * (w / 2 - e)]))); }
+  if (b.shape === "pocket") features.push({ op: "extrude", profile: { kind: "rect", width: l * 0.7, height: w * 0.6 }, offset: h / 2 - h * 0.6, distance: h, mode: "cut" });
+  if (b.shape !== "bracket") drill(bore, [[0, 0]]);
+  return { name: String(b.shape), features };
+}
+const PIECE = new Set(piece.map((x) => x.key));
 
 export const SPEC: Record<Mode, Field[]> = {
   arm: [f("reach_mm", "450"), f("payload_kg", "1"), f("move_s", "1"), f("hours", "2"), f("sag_mm", ""), f("safety", "2"), f("person_m", "1.75"), f("literature", "0", { check: true })],
@@ -22,8 +47,15 @@ export const SPEC: Record<Mode, Field[]> = {
   reliability: [rows("blocks", "motor, 5\ngearbox, 3\ndriver, 8\ncontroller, 4\nencoder, 10, 1, 2\nbattery, 12", 7), f("hours", "2000")],
   stop: [f("speed", "1"), f("brake", "4"), rows("delays_ms", "30, 20, 50", 1), f("allowed", ""),
     rows("states", "off, enable, ready\nready, start, moving\nmoving, done, ready\nmoving, fault, stopped\nmoving, stop, stopped\nready, fault, stopped\nready, stop, stopped\noff, fault, off\noff, stop, off\nstopped, reset, ready", 10)],
+  slice: [...piece, f("plastic", "PLA", { options: ["PLA", "PETG", "ABS", "ASA", "TPU", "PA"] }), f("layer_mm", "0.2"), f("walls", "3"), f("infill", "0.2"), f("pattern", "gyroid", { options: ["gyroid", "grid", "cubic", "honeycomb", "rectilinear"] }), f("up", "+z", { options: SIDES }), f("supports", "0", { check: true })],
+  mill: [...piece, f("material", "al6061-t6", { options: ["al6061-t6", "steel-1018", "pom"] }), f("tool_mm", "6"), f("flutes", "2"), f("step_down_mm", ""), f("up", "+z", { options: SIDES }), f("tabs", "1", { check: true })],
 };
-export const bodyOf = (m: Mode, value: (f: Field) => string) => fill(SPEC[m], value);
+export function bodyOf(m: Mode, value: (f: Field) => string): ReturnType<typeof fill> {
+  const made = fill(SPEC[m], value);
+  if ("wrong" in made || (m !== "slice" && m !== "mill")) return made;
+  const { material, ...rest } = Object.fromEntries(Object.entries(made.body).filter(([k]) => !PIECE.has(k)));
+  return { body: { ...rest, part: { ...partOf(made.body), ...(material ? { material } : {}) } } };
+}
 
 const low = (limit: number) => (v: number) => v < limit;
 export const HEADS: Record<Mode, Head[]> = {
@@ -36,8 +68,10 @@ export const HEADS: Record<Mode, Head[]> = {
   faults: [["top", ""], ["cut_count", ""]],
   reliability: [["survives", "%", low(0.9)], ["mean_life_h", "h"]],
   stop: [["stop_s", "s"], ["way", ""], ["way_delay", ""], ["logic.checked", ""]],
+  slice: [["layers", ""], ["minutes", "min"], ["grams", "g"], ["metres", "m"], ["cost_usd", "USD"], ["share_filled", "%"]],
+  mill: [["minutes", "min"], ["levels", ""], ["rpm", "1/min"], ["feed_mm_min", "mm/min"], ["power_kw", "kW"], ["left_mm3", "mm³", (v) => v > 5]],
 };
-export const SHARE = /^(facts\.overshoot|survives)$/;
+export const SHARE = /^(facts\.overshoot|survives|share_filled)$/;
 
 export function plots(m: Mode, d: Data, name: (k: MessageKey) => string): Plot[] {
   const one = (label: MessageKey, x: string, y: string, dashed = false, k = 1): Series => ({ name: name(label), x: list(d, x), y: list(d, y).map((v) => v * k), dashed });

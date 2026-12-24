@@ -693,6 +693,23 @@ def _finding(rule: str, ok: bool, text: str, fix: str = "") -> dict[str, Any]:
     return {"rule": rule, "ok": ok, "text": text, "fix": "" if ok else fix}
 
 
+def hanging(shape: Any) -> float:
+    """Share of the surface that hangs over by more than 45°, the underside left out."""
+    verts, tris = shape.tessellate(0.1, 0.3)
+    low = bbox(shape)[0][2]
+    hang = total = 0.0
+    for t in tris:
+        a, b, c = (verts[i] for i in t)
+        n = (b - a).cross(c - a)
+        area = n.Length / 2
+        if area <= 0:
+            continue
+        total += area
+        if n.z / n.Length < -math.sin(math.radians(45)) and max(a.z, b.z, c.z) > low + 0.2:
+            hang += area
+    return hang / total if total else 0.0
+
+
 def op_make(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     from vector.forge.materials import get
 
@@ -766,18 +783,7 @@ def op_make(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         if mat and mat.category != "polymer":
             raise OperationError("invalid_spec", "printing is covered for plastics only")
         least = spec.thinnest_wall_mm or 1.2
-        verts, tris = shape.tessellate(0.1, 0.3)
-        low = mp["bbox_mm"]["min"][2]
-        hang = total = 0.0
-        for t in tris:
-            a, b, c = (verts[i] for i in t)
-            n = (b - a).cross(c - a)
-            area = n.Length / 2
-            if area <= 0:
-                continue
-            total += area
-            if n.z / n.Length < -math.sin(math.radians(45)) and max(a.z, b.z, c.z) > low + 0.2:
-                hang += area
+        hang = hanging(shape)
         shell = min(volume, mp["surface_area_mm2"] * 1.2)
         solid = shell + (volume - shell) * spec.infill
         minutes = (solid / spec.flow_mm3_s / 60 + size[2] / 0.2 * 0.05
@@ -788,14 +794,14 @@ def op_make(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                      "no opposite flat walls" if thin is None else
                      f"thinnest wall {thin:.2f} mm, at least {least:g} mm wanted",
                      "make the wall thicker"),
-            _finding("overhangs", hang <= 0.02 * total,
-                     f"{hang / total * 100:.0f} % of the surface hangs over more than 45°",
+            _finding("overhangs", hang <= 0.02,
+                     f"{hang * 100:.0f} % of the surface hangs over more than 45°",
                      "turn the part or add supports"),
             _finding("small holes", all(h["radius"] >= 1 for h in round_),
                      f"{sum(h['radius'] < 1 for h in round_)} holes under 2 mm",
                      "print smaller and drill"),
         ]  # fmt: skip
-        out = {"printed_g": raw * 1000, "minutes": minutes, "overhang_share": hang / total}
+        out = {"printed_g": raw * 1000, "minutes": minutes, "overhang_share": hang}
         assumed = [f"{spec.infill:.0%} filling, walls of 1.2 mm, {spec.flow_mm3_s:g} mm³/s"]
     rate_h = spec.rate_per_h if spec.process == "milling" else min(spec.rate_per_h, 4.0)
     material = raw * price * 1.3 if price else None  # 30 % for the saw cut and scrap

@@ -27,7 +27,7 @@ if [[ "$(cat "$VECTOR_DATA_DIR/deps-rev" 2>/dev/null)" != "$LOCK_REV" ]]; then
   # Forge (CadQuery/OpenCascade, gmsh) needs a few system GL/X libraries; CalculiX is the FEA
   # solver. They are installed automatically only inside a codespace or dev container (or when
   # VECTOR_INSTALL_SYSTEM_DEPS=1); elsewhere the script only says what to install.
-  FORGE_PKGS="libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx"
+  FORGE_PKGS="libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx prusa-slicer"
   if [[ -n "${CODESPACES:-}${REMOTE_CONTAINERS:-}" || "${VECTOR_INSTALL_SYSTEM_DEPS:-}" == 1 ]] \
     && command -v apt-get >/dev/null && sudo -n true 2>/dev/null; then
     echo "    installing system packages for forge: $FORGE_PKGS"

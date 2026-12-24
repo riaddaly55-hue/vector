@@ -591,6 +591,13 @@ button:disabled { cursor: not-allowed; }
 .vx-fz-gap-axis small { position: absolute; transform: translateX(-50%); opacity: 0.65; }
 .vx-fz-caveat { margin: 6px 0; padding: 6px 10px; border-inline-start: 2px solid var(--vx-gold-300); font-size: 0.86em; }
 .vx-fz-stage-label, .vx-fz-watermark { background: rgba(0, 0, 0, 0.62); padding: 3px 8px; border-radius: 4px; }
+.vx-paths-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.vx-paths-row label { flex: 1; display: flex; gap: 10px; align-items: center; min-width: 220px; }
+.vx-paths-row label span { white-space: nowrap; min-width: 180px; }
+.vx-paths-row input[type="range"] { flex: 1; accent-color: var(--vx-accent); }
+.vx-paths-kind { display: inline-flex; gap: 6px; align-items: center; }
+.vx-paths-kind i { width: 14px; height: 4px; border-radius: 2px; }
+.vx-paths-kind[aria-pressed="false"] { opacity: 0.45; }
 .vx-drawing { margin: 6px 0 0; }
 .vx-drawing img { width: 100%; display: block; filter: invert(1); border: 1px solid var(--vx-line, currentColor); }
 .vx-drawing figcaption { display: flex; gap: 6px; margin-top: 6px; }

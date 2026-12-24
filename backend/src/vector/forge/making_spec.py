@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from vector.forge.cad_spec import PartSpec
 
@@ -67,3 +67,70 @@ class MakeSpec(_M):
     thinnest_wall_mm: Annotated[float, Field(ge=0.1, le=20)] | None = None
     infill: Annotated[float, Field(ge=0.05, le=1)] = 0.4  # printing
     flow_mm3_s: Annotated[float, Field(ge=0.5, le=100)] = 8.0  # printing
+
+
+Up = Literal["+z", "-z", "+x", "-x", "+y", "-y"]
+Plastic = Literal["PLA", "PETG", "ABS", "ASA", "TPU", "PA"]
+#: nozzle °C, bed °C, density g/cm³, usual price USD/kg, cooling fan: typical values of rolls
+PLASTICS: dict[str, tuple[int, int, float, float, bool]] = {
+    "PLA": (210, 60, 1.24, 20, True),
+    "PETG": (240, 80, 1.27, 22, True),
+    "ABS": (245, 100, 1.04, 20, False),
+    "ASA": (250, 100, 1.07, 27, False),
+    "TPU": (225, 45, 1.21, 32, True),
+    "PA": (260, 80, 1.12, 45, False),
+}
+#: words of the material name: cutting speed m/min, feed per tooth as share of the cutter
+#: diameter, step down as share of it, cutting pressure N/mm²: usual values for carbide end mills
+CUTTING: list[tuple[str, float, float, float, float]] = [
+    ("stainless", 60, 0.004, 0.15, 2300),
+    ("titanium", 45, 0.004, 0.15, 1700),
+    ("steel", 90, 0.005, 0.2, 1900),
+    ("brass", 150, 0.007, 0.4, 900),
+    ("copper", 150, 0.006, 0.3, 1100),
+    ("alumin", 220, 0.008, 0.5, 800),
+    ("magnesium", 250, 0.009, 0.5, 500),
+    ("polymer", 200, 0.015, 0.8, 150),
+]
+
+
+class SliceSpec(_M):
+    """Layers for a filament printer."""
+
+    part: PartSpec
+    plastic: Plastic = "PLA"
+    up: Up = "+z"  # the side of the part that looks up on the printer
+    layer_mm: Annotated[float, Field(ge=0.05, le=0.6)] = 0.2
+    nozzle_mm: Annotated[float, Field(ge=0.2, le=1.2)] = 0.4
+    walls: Annotated[int, Field(ge=1, le=20)] = 3
+    infill: Annotated[float, Field(ge=0, le=1)] = 0.2
+    pattern: Literal["grid", "gyroid", "cubic", "honeycomb", "rectilinear"] = "gyroid"
+    supports: bool = False
+    brim_mm: Annotated[float, Field(ge=0, le=20)] = 0.0
+    speed_mm_s: Annotated[float, Field(ge=5, le=300)] = 60.0
+    bed_mm: tuple[
+        Annotated[float, Field(ge=50, le=1000)],
+        Annotated[float, Field(ge=50, le=1000)],
+        Annotated[float, Field(ge=50, le=1000)],
+    ] = (220.0, 220.0, 250.0)
+
+    @model_validator(mode="after")
+    def _fits(self) -> SliceSpec:
+        if self.layer_mm > 0.8 * self.nozzle_mm:
+            raise ValueError("a layer can be at most 0.8 of the nozzle")
+        return self
+
+
+class MillSpec(_M):
+    """Tool paths for a three-axis mill, one clamping, flat end mill."""
+
+    part: PartSpec
+    up: Up = "+z"
+    tool_mm: Annotated[float, Field(ge=1, le=25)] = 6.0
+    flutes: Annotated[int, Field(ge=1, le=8)] = 2
+    step_down_mm: Annotated[float, Field(ge=0.05, le=20)] | None = None
+    step_over: Annotated[float, Field(ge=0.05, le=0.5)] = 0.4  # share of the diameter
+    face_mm: Annotated[float, Field(ge=0, le=5)] = 1.0  # block higher than the part
+    max_rpm: Annotated[float, Field(ge=500, le=60_000)] = 18_000.0
+    tabs: bool = True
+    drill: bool = True

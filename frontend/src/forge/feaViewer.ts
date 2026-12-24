@@ -29,6 +29,8 @@ export class FeaViewer {
   constructor(
     private host: HTMLElement,
     d: DecodedFea,
+    /** the model stands on its z axis but works lying down: z to the right, x up */
+    lying = false,
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -41,7 +43,8 @@ export class FeaViewer {
     this.geo.setIndex(new THREE.BufferAttribute(d.indices, 1));
     this.geo.computeVertexNormals();
     const root = new THREE.Group();
-    root.rotation.x = -Math.PI / 2; // engine is Z up, three.js is Y up
+    if (lying) root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)));
+    else root.rotation.x = -Math.PI / 2; // engine is Z up, three.js is Y up
     root.add(new THREE.Mesh(this.geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
     // the undeformed outline, faint, so the deformation reads against the original shape
     const ref = new THREE.BufferGeometry();
@@ -88,7 +91,12 @@ export class FeaViewer {
     this.resize = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fit()) : null;
     this.resize?.observe(host);
     this.fit();
-    this.frameFor(this.camera.aspect);
+    if (lying) {
+      // a long low model: its length fills the width
+      const half = Math.tan(((this.camera.fov / 2) * Math.PI) / 180) * this.camera.aspect;
+      const far = box.getSize(new THREE.Vector3()).x / 2 / half;
+      this.camera.position.copy(centre).add(new THREE.Vector3(0.3, 0.35, 1).normalize().multiplyScalar(far * 1.25));
+    } else this.frameFor(this.camera.aspect);
   }
 
   /** Show or hide the mesh lines of the solved surface. */

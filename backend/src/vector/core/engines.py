@@ -1910,6 +1910,83 @@ _ARM_WORDS = """a an the and with for of on in to at that which can its it pleas
     و من في على إلى لي"""
 
 
+_PLASTIC = r"\b(?:pla|petg|abs|asa|tpu|pa)\b"
+_METALS = (
+    (r"alumini?um|الألمنيوم|ألمنيوم|الومنيوم", "al6061-t6"),
+    (r"steel|فولاذ|صلب", "steel-1018"),
+)
+_WORKSHOP_WORDS = """a an the of for in with by to and please can you me mm x hole holes drilled
+    corner corners plate block part piece bar slice slicing sliced print printing printed printer
+    d filament gcode g code tool toolpath toolpaths path paths mill milling milled machine
+    machining cnc make create generate show calculate prepare layers
+    شرائح قطع قطعة لوح لوحة للوح للوحة كتلة اطبع طباعة للطباعة ثلاثية الأبعاد
+    مسارات مسار الأداة تفريز فرز
+    اصنع احسب مم مع في من و ثقب ثقوب أربعة ×"""
+
+
+def _workshop(text: str) -> EngineIntent | None:
+    """ "Slice a 60 x 40 x 10 mm plate with four 5 mm holes in PETG"; "tool paths for a 60 x 40 x 10
+    mm aluminium plate with a 10 mm hole"."""
+    line = _one_line(text)
+    if line is None or _SEQUENCE_WORD.search(line):
+        return None
+    t = line.translate(_AR_NUM).lower()
+    printing = re.search(r"\bslic(?:e|ing|ed)\b|\b3d[\s-]?print|\bg-?code\b.*\bprint|طباعة|اطبع", t)
+    milling = re.search(r"\btool\s?paths?\b|\bmill(?:ing|ed)?\b|\bcnc\b|مسارات?\s+الأداة|تفريز", t)
+    if bool(printing) == bool(milling):
+        return None
+    size = re.search(
+        _NUM + r"\s*(?:mm)?\s*[x×*]\s*" + _NUM + r"\s*(?:mm)?\s*[x×*]\s*" + _NUM + r"\s*(?:mm|مم)",
+        t,
+    )
+    if size is None:
+        return None
+    x, y, z = (float(size[i]) for i in (1, 2, 3))
+    left = t.replace(size[0], " ", 1)
+    count = {"a": 1, "one": 1, "two": 2, "four": 4, "1": 1, "2": 2, "4": 4, "ثقبين": 2, "أربعة": 4}
+    hole = re.search(
+        r"\b(a|one|two|four|1|2|4)\s+(?=[^,]*\bholes?\b)(?:holes?\s+of\s+)?" + _NUM
+        + r"\s*mm(?:\s+(?:corner\s+)?holes?)?", left,
+    ) or re.search(r"()(?:ثقب|قطر)\s+(?:قطره\s+)?" + _NUM + r"\s*مم", left)  # fmt: skip
+    features: list[dict[str, Any]] = [{"op": "box", "x": x, "y": y, "z": z}]
+    if hole:
+        n, d = count.get(hole[1], 1), float(hole[2])
+        left = left.replace(hole[0], " ", 1)
+        a, b = x / 2 - max(1.5 * d, 5), y / 2 - max(1.5 * d, 5)
+        spots = {1: [[0, 0]], 2: [[-a, 0], [a, 0]], 4: [[i, j] for i in (-a, a) for j in (-b, b)]}
+        if d >= 0.9 * min(x, y) or (n > 1 and a <= d / 2) or (n == 4 and b <= d / 2):
+            return None
+        features.append({"op": "hole", "diameter": d, "points": spots[n]})
+    plastic = re.search(_PLASTIC, left)
+    metal = next((k for rule, k in _METALS if re.search(rule, left)), None)
+    left = re.sub(_PLASTIC, " ", left)
+    for rule, _ in _METALS:
+        left = re.sub(rule, " ", left)
+    left = re.sub(r"\b3d\b", " ", left)
+    if re.search(r"\d", left) or set(re.findall(r"[^\W\d_]+", left)) - set(_WORKSHOP_WORDS.split()):
+        return None
+    if (
+        (printing and metal)
+        or (milling and plastic)
+        or not (max(x, y, z) <= 600 and min(x, y, z) > 0)
+    ):
+        return None
+    part: dict[str, Any] = {"name": "plate", "features": features}
+    if printing:
+        args: dict[str, Any] = {"part": part}
+        if plastic:
+            args["plastic"] = plastic[0].upper()
+        return EngineIntent(
+            "forge.slice", args, "PrusaSlicer, checked against the solid",
+            {"en": "Layers for a filament printer", "ar": "شرائح للطباعة ثلاثية الأبعاد"},
+        )  # fmt: skip
+    part["material"] = metal or "al6061-t6"
+    return EngineIntent(
+        "forge.mill", {"part": part}, "milling paths, checked by simulation",
+        {"en": "Tool paths for a three-axis mill", "ar": "مسارات أداة لمفرزة ثلاثية المحاور"},
+    )  # fmt: skip
+
+
 def _machine(text: str) -> EngineIntent | None:
     """ "Design a small robot arm with 450 mm reach for 1 kg"; "battery for 60 W at 24 V for 3
     hours"; "stopping distance from 1.5 m/s with 4 m/s²"; "FMEA of a motor, gearbox and brake"."""
@@ -2087,6 +2164,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
     _machine,
+    _workshop,
     _forge,
     _dataset,
     _feasibility,

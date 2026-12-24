@@ -58,7 +58,7 @@ jobs:
       - name: System libraries for the forge engines (OpenCascade, gmsh) and solvers
         run: >-
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends
-          libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx ngspice
+          libglu1-mesa libxcursor1 libxinerama1 libxft2 calculix-ccx ngspice prusa-slicer
       - name: Install (with sympy, numpy, scipy, pint and the forge engines)
         run: uv sync --python 3.12 --locked --extra scientific --extra forge --extra vault
       - name: Type check
@@ -68,7 +68,8 @@ jobs:
           uv run pytest tests/test_scientific.py tests/test_scientific_ops.py tests/test_simulation.py
           tests/test_engineering.py tests/test_missions.py tests/test_missions_team.py
           tests/test_missions_restart.py tests/test_vault.py tests/test_result_shapes.py
-          tests/test_forge.py tests/test_forge_api.py tests/test_forge_fea.py -v
+          tests/test_forge.py tests/test_forge_api.py tests/test_forge_fea.py
+          tests/test_toolpaths.py -v
       - name: Propulsion and flight tests (UIUC data, simulations)
         run: uv run pytest -q tests/test_flight.py
       - name: Headset, lighting and protection tests (ray tracing, audio, radio, LEDs, impact, laminates, test data)

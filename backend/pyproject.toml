@@ -40,6 +40,7 @@ forge = [
     "mujoco>=3.2,<4.3",
     "control>=0.10,<0.11",
     "optiland>=0.7,<0.8",
+    "shapely>=2.0,<3",
 ]
 # Voice (Phase C Day 3) is optional too: speech recognition (faster-whisper on CTranslate2), voice
 # activity detection and the Supertonic 3 voice (both ONNX Runtime). Model weights are never installed by
@@ -104,7 +105,7 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 # Untyped engine bindings used by the forge worker (OpenCascade, meshing, multibody).
-module = ["OCP", "OCP.*", "gmsh", "mujoco", "mujoco.*", "control", "control.*", "scipy", "scipy.*",
+module = ["OCP", "OCP.*", "shapely", "shapely.*", "gmsh", "mujoco", "mujoco.*", "control", "control.*", "scipy", "scipy.*",
           "cadquery", "cadquery.*", "ezdxf", "ezdxf.*", "numpy", "numpy.*"]
 ignore_missing_imports = true
 

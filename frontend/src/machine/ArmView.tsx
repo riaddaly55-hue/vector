@@ -65,7 +65,7 @@ export function ArmView({ data, executionId, checks = true }: { data?: Arm; exec
       <div className="vx-mc-view" role="tabpanel">
         <Suspense fallback={<p className="vx-chat-meta">{t("mc.loading")}</p>}>
           {tab === "model" && <AssemblyView job={arm.job} />}
-          {tab === "strength" && (fea ? <FeaView key={fea} job={fea} /> : <p>{t("mc.none")}</p>)}
+          {tab === "strength" && (fea ? <FeaView key={fea} job={fea} lying /> : <p>{t("mc.none")}</p>)}
           {tab === "motion" && (motion ? <MultibodyView key={motion} job={motion} start="xz" /> : <p>{t("mc.none")}</p>)}
           {tab === "drawings" && (sheets[sheet] ? <>
             <div className="vx-mc-tabs">{sheets.map((s, i) => <button key={s.part} type="button" className="vx-btn" aria-pressed={i === sheet} onClick={() => setSheet(i)}>{s.part.replace("_", " ")}</button>)}</div>

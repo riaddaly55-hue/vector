@@ -49,6 +49,7 @@ _VERSIONS = {
     "forge.fea": "0.5.0",
     "forge.body": "0.2.0",
     "forge.design": "0.2.1",
+    "forge.make": "0.1.1",
 }
 RENDER_CAPABILITY = "forge.render"
 
@@ -61,6 +62,8 @@ MATERIALS, CAD_PART, CAD_ASSEMBLY, SAVE = (
 FEA = "forge.fea"
 DRAWING = "forge.drawing"
 MAKE = "forge.make"
+SLICE = "forge.slice"
+MILL = "forge.mill"
 OPTIMIZE = "forge.optimize"
 BODY = "forge.body"
 MULTIBODY = "forge.multibody"
@@ -263,6 +266,39 @@ class MakeArgs(Args):
     prepare_min: float = Field(default=45.0, ge=0, le=6000)
     smallest_tool_mm: float = Field(default=3.0, ge=0.2, le=20)
     thinnest_wall_mm: float | None = Field(default=None, ge=0.1, le=20)
+
+
+class SliceArgs(Args):
+    """Layers for a filament printer; ``vector.forge.making_spec.SliceSpec``."""
+
+    part: dict[str, Any]
+    plastic: Literal["PLA", "PETG", "ABS", "ASA", "TPU", "PA"] = "PLA"
+    up: Literal["+z", "-z", "+x", "-x", "+y", "-y"] = "+z"
+    layer_mm: float = Field(default=0.2, ge=0.05, le=0.6)
+    nozzle_mm: float = Field(default=0.4, ge=0.2, le=1.2)
+    walls: int = Field(default=3, ge=1, le=20)
+    infill: float = Field(default=0.2, ge=0, le=1)
+    pattern: Literal["grid", "gyroid", "cubic", "honeycomb", "rectilinear"] = "gyroid"
+    supports: bool = False
+    brim_mm: float = Field(default=0.0, ge=0, le=20)
+    speed_mm_s: float = Field(default=60.0, ge=5, le=300)
+    bed_mm: list[float] = Field(default_factory=lambda: [220.0, 220.0, 250.0], min_length=3,
+                                max_length=3)  # fmt: skip
+
+
+class MillArgs(Args):
+    """Paths for a three-axis mill; ``vector.forge.making_spec.MillSpec``."""
+
+    part: dict[str, Any]
+    up: Literal["+z", "-z", "+x", "-x", "+y", "-y"] = "+z"
+    tool_mm: float = Field(default=6.0, ge=1, le=25)
+    flutes: int = Field(default=2, ge=1, le=8)
+    step_down_mm: float | None = Field(default=None, ge=0.05, le=20)
+    step_over: float = Field(default=0.4, ge=0.05, le=0.5)
+    face_mm: float = Field(default=1.0, ge=0, le=5)
+    max_rpm: float = Field(default=18_000.0, ge=500, le=60_000)
+    tabs: bool = True
+    drill: bool = True
 
 
 class FeaArgs(Args):
@@ -684,6 +720,51 @@ async def _make(a: MakeArgs, ctx: ToolContext) -> Out:
     return out
 
 
+def _hm(seconds: float) -> str:
+    m = round(seconds / 60)
+    return f"{m // 60} h {m % 60} min" if m >= 60 else f"{m} min"
+
+
+def _slice_text(r: dict[str, Any]) -> str:
+    return (
+        f"{r['name']} in {r['plastic']}: {r['layers']} layers of {r['layer_mm']:g} mm, "
+        f"{_hm(r['seconds'])}, {r['grams']:.1f} g ({r['metres']:.1f} m of filament, about "
+        f"{r['cost_usd']:.2f} USD); sliced and read again, not printed"
+    )
+
+
+def _mill_text(r: dict[str, Any]) -> str:
+    tools = ", ".join(f"{t['kind']} {t['diameter_mm']:g} mm" for t in r["tools"])
+    return (
+        f"{r['name']} with {tools}: {r['levels']} levels, {_hm(r['seconds'])}, "
+        f"{r['rpm']:.0f} rpm, {r['feed_mm_min']:.0f} mm/min, {r['power_kw']:.2g} kW in a full "
+        f"slot; {r['left_mm3']:.0f} mm³ left in places the cutter does not reach; simulated, "
+        "not machined"
+    )
+
+
+async def _slice(a: SliceArgs, ctx: ToolContext) -> Out:
+    from vector.forge.making_spec import SliceSpec
+
+    spec = a.model_dump()
+    try:
+        SliceSpec.model_validate(spec)
+    except ValueError as exc:
+        raise ToolError("invalid_input", f"slicing: {exc}"[:1500], status=422) from exc
+    return await _run_cad(ctx, SLICE, "cad.slice", {"slice": spec}, "standard", _slice_text)
+
+
+async def _mill(a: MillArgs, ctx: ToolContext) -> Out:
+    from vector.forge.making_spec import MillSpec
+
+    spec = a.model_dump(exclude_none=True)
+    try:
+        MillSpec.model_validate(spec)
+    except ValueError as exc:
+        raise ToolError("invalid_input", f"milling: {exc}"[:1500], status=422) from exc
+    return await _run_cad(ctx, MILL, "cad.mill", {"mill": spec}, "standard", _mill_text)
+
+
 def _assembly_spec(a: AssemblyArgs) -> dict[str, Any]:
     if (a.assembly is None) == (a.template is None):
         raise ToolError("invalid_input", "give exactly one of 'assembly' or 'template'", status=422)
@@ -908,6 +989,13 @@ def _cad_health(ctx: ToolContext) -> tuple[str, list[str]]:
     return "available", []
 
 
+def _slice_health(ctx: ToolContext) -> tuple[str, list[str]]:
+    status, notes = _cad_health(ctx)
+    if status == "available" and shutil.which("prusa-slicer") is None:
+        return "unavailable", ["PrusaSlicer not installed (system package prusa-slicer)"]
+    return status, notes
+
+
 def _fea_health(ctx: ToolContext) -> tuple[str, list[str]]:
     status, notes = _cad_health(ctx)
     if status != "available":
@@ -1038,8 +1126,22 @@ def forge_tools() -> list[Tool]:
         (MAKE, "Forge Manufacture Check",
          "Can a part be milled or printed, and roughly at what cost: walls, sharp inner corners, "
          "cutter radius, deep holes, overhangs measured on the solid, with a remedy for each "
-         "problem; clampings, block, time and cost for a quantity. No tool paths.",
+         "problem; clampings, block, time and cost for a quantity. "
+         "Tool paths: forge.mill, forge.slice.",
          MakeArgs, _make, _compute_scope(MAKE), (CAPABILITY,), 0, "compute", _cad_health, 150.0),
+        (SLICE, "Forge Slicer",
+         "Layers and G-code of one part for a filament printer (PrusaSlicer): plastic, layer, "
+         "nozzle, walls, infill, supports, brim, side up; printing time and weight of plastic. "
+         "The finished file is read again and its outlines are compared with sections of the "
+         "solid. Starts no printer.",
+         SliceArgs, _slice, _compute_scope(SLICE), (CAPABILITY,), 0, "compute", _slice_health,
+         150.0),
+        (MILL, "Forge Milling Paths",
+         "Tool paths and G-code of one part for a three-axis mill, one clamping, flat end mill "
+         "and drills: levels, speeds, feed, time. The finished file is simulated on a height map "
+         "and compared with the part: cut too deep, material left, rapid moves through "
+         "material, overhangs. Starts no machine.",
+         MillArgs, _mill, _compute_scope(MILL), (CAPABILITY,), 0, "compute", _cad_health, 150.0),
         (FEA, "Forge 3D FEA",
          "3D finite-element analysis (gmsh second-order tetrahedra, CalculiX): linear static "
          "(displacement, von Mises stress, reactions, safety factor on yield) or modal "

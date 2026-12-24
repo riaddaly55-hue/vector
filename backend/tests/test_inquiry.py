@@ -447,3 +447,36 @@ def test_pulses_of_different_width_all_count(pulses, rtol):
 def test_a_weight_is_a_calculation_and_a_change_of_unit_is_not():
     roots = formula.Model("m=80; W=m*g0; g=m*1000").roots()
     assert "W" not in roots and roots["g"] == ("m", 1000)
+
+
+@pytest.mark.parametrize("beats", [20, 90, 100, 120, 1500])
+@pytest.mark.parametrize("rtol", [1e-8, 1e-6])
+@pytest.mark.parametrize(("rate", "part"), [("^2", 0.25), ("", 1 / math.pi)])
+def test_pulses_that_are_on_half_the_time(beats: int, rtol: float, rate: str, part: float) -> None:
+    text = f"q = 400\nT = 0.8\ndV/dt = q*max(0, sin(2*pi*t/T)){rate}\nV(0) = 0"
+    r = formula.Model(text).run({}, beats * 0.8, 20, rtol)
+    assert r["final"]["V"] == pytest.approx(400 * beats * 0.8 * part, rel=2e-3)
+    assert r["sure"]
+
+
+def test_two_thousand_smooth_pulses() -> None:
+    text = "dQ/dt = exp(8*(cos(2*pi*(t + 0.5)) - 1))\nQ(0) = 0"
+    r = formula.Model(text).run({}, 2000, 20, 1e-6)
+    assert r["final"]["Q"] == pytest.approx(286.9, rel=2e-3)
+
+
+def test_a_course_that_missed_something_says_so() -> None:
+    # each pulse is on for less than 1/20,000 of the time
+    r = formula.Model("dQ/dt = exp(5000*(cos(2*pi*(t + 0.5)) - 1))\nQ(0) = 0").run(
+        {}, 650, 20, 1e-6
+    )
+    assert not r["sure"]
+
+
+@pytest.mark.parametrize(("rate", "value"), [
+    ("max(0, 1 - abs(t - 30)/0.9) + exp(-((t - 74)/2)^2)", 4.4449),
+    ("0.1*max(0, t - 40) + exp(-((t - 80)/2)^2)", 183.545),
+])  # fmt: skip
+def test_a_corner_before_a_wide_bell_is_followed(rate: str, value: float) -> None:
+    r = formula.Model(f"dQ/dt = {rate}\nQ(0) = 0").run({}, 100, 20)
+    assert r["final"]["Q"] == pytest.approx(value, rel=1e-4)

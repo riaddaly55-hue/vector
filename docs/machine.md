@@ -10,7 +10,7 @@ Reach 300 to 900 mm, payload with gripper 0.1 to 5 kg, three driven axes (yaw, s
 
 | Step | Tools | What is decided |
 |---|---|---|
-| Sources | `lab.records`, on wish `web.search_scholarly` | own source library; a wished literature search waits for your approval while the design runs, and is taken back 20 s after its end |
+| Sources | `lab.records`, on wish `web.search_scholarly` | own source library; on wish one fixed search is sent to OpenAlex (Guardian lets yours pass and asks you for an agent's; a waiting one is taken back 20 s after the design) |
 | Material | `forge.materials` | cheapest metal within 25 % of the best stiffness for its weight |
 | Sizing | `forge.optimize`, `forge.fea` | height of the bars, then both links with holes and slots, stretched out |
 | Assembly | `forge.cad_assembly` | parts with masses from the solids, touching parts looked for in several positions |
@@ -31,6 +31,20 @@ puts the part on a stand, because its shoulder is too high for the table.
 
 **Assumed or left out:** drives, battery and prices are typical for their size, not a maker's data; gear play, bearings,
 seals and pins are not designed; no gripper; the emergency stop needs a competent person. The report lists these.
+
+## Workshop: print layers and milling paths (`forge.slice`, `forge.mill`)
+
+Views "3D print" and "Milling" of the lab, or in chat: "Slice a 60 x 40 x 10 mm plate with four 5 mm holes in PETG",
+"Tool paths for a 60 x 40 x 10 mm aluminium plate with a 16 mm hole". Any part of the CAD tools can be given.
+
+- **Print** runs PrusaSlicer in the sandbox and reads its G-code back: number of layers, outline, the area inside the outline of five
+  layers against the section of the solid (3 % allowed), plastic, time (the slicer's estimate) and overhangs without support.
+- **Milling** makes rings on every level around the part seen from above, with ramps, holding bridges and drilling, then
+  moves the cutter over a height map of the block: nothing cut too deep, no rapid move through material, nothing left
+  standing, reachable from one side. A part that fails a check is shown as failed.
+- The picture shows every layer or level; the G-code can be saved. Speeds are usual starting values from tables, not tuned for a
+  machine. The G-code was never run on a real printer or mill: check it in the machine's own simulator first.
+- Limits: straight levels only (no smooth 3D finishing), one side per run, no clamps and no holder in the simulation.
 
 ## Systems one by one (`system.*`)
 

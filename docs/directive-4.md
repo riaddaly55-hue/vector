@@ -94,7 +94,7 @@ polymer/rheology/adhesion materials → experiments → long projects → deep r
 | 12 | Safety and reliability | built, not yet reviewed: `system.failures`, `faults`, `reliability`, `stop`, machine lab |
 | 9 | Sensors, fusion, telemetry | sensor models, fusion and placement done with M4 of directive 6; telemetry link missing |
 | 13 | Wearable-device HUD simulation (generic) | partly: optics, audio and wireless done with M6 of directive 6 |
-| 4 | Manufacturing | partly: drawings, hole tables, milling checks, time and cost (`forge.drawing`, `forge.make`), parts list with the arm; slicing and tool paths missing |
+| 4 | Manufacturing | built: drawings, hole tables, milling checks, time and cost (`forge.drawing`, `forge.make`), parts list with the arm, print layers (`forge.slice`, PrusaSlicer) and three-axis tool paths (`forge.mill`, checked by simulation); audit and review of the last two open |
 | 14 | Polymer, rheology and adhesion materials science | done with M7 of directive 6 (materials test lab) |
 | 17 | Experiment design and test data | partly: `testlab.plan`, `lab.study`; test data import in the test lab |
 | 15 | Long projects (empty system + generic demo project) | planned |

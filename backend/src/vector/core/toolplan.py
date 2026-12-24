@@ -66,6 +66,8 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "forge.cad_assembly",
     "forge.drawing",
     "forge.make",
+    "forge.slice",
+    "forge.mill",
     "forge.fea",
     "forge.optimize",
     "forge.body",

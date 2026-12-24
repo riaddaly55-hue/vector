@@ -98,7 +98,7 @@ type Viewer = {
 };
 
 /** A stress-coloured, deformable 3D view of a forge FEA result, with its checks and reference. */
-export function FeaView({ job, executionId }: { job?: string; executionId?: string }) {
+export function FeaView({ job, executionId, lying }: { job?: string; executionId?: string; lying?: boolean }) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
@@ -166,7 +166,7 @@ export function FeaView({ job, executionId }: { job?: string; executionId?: stri
     import("./feaViewer")
       .then(({ FeaViewer }) => {
         if (live && host.current) {
-          viewer.current = new FeaViewer(host.current, decoded);
+          viewer.current = new FeaViewer(host.current, decoded, lying);
           paint();
         }
       })
@@ -176,7 +176,7 @@ export function FeaView({ job, executionId }: { job?: string; executionId?: stri
       viewer.current?.dispose();
       viewer.current = null;
     };
-  }, [decoded]);
+  }, [decoded, lying]);
 
   useEffect(paint, [field, factor, mode, auto, meshLines, marker]);
 

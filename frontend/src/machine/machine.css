@@ -24,3 +24,8 @@ tr[data-bad] td { color: var(--vx-orange); }
 .vx-mc-progress ol { margin: 0; font-size: 12px; color: var(--vx-text-dim); max-height: 60vh; overflow: hidden; }
 .vx-mc-progress li[data-on] { color: var(--vx-text); }
 .vx-mcv select { background: var(--vx-bg); color: var(--vx-text); border: 1px solid var(--vx-line-2); border-radius: 4px; padding: 4px 8px; }
+.vx-mc-found { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12.5px; }
+.vx-mc-found li { border-inline-start: 2px solid var(--vx-accent); padding-inline-start: 8px; }
+.vx-mc-found li[data-bad] { border-color: var(--vx-orange); color: var(--vx-orange); }
+.vx-mc .vx-ms-main .vx-paths { display: flex; flex-direction: column; height: 100%; margin: 0; }
+.vx-mc .vx-ms-main .vx-paths .vx-part-canvas { flex: 1; height: auto; min-height: 260px; }

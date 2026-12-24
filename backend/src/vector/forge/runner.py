@@ -34,6 +34,7 @@ MEDIA = {
     ".json": "application/json",
     ".csv": "text/csv",
     ".gcode": "text/x-gcode",
+    ".nc": "text/x-gcode",
     ".svg": "image/svg+xml",
     ".dxf": "image/vnd.dxf",
     ".net": "text/plain",

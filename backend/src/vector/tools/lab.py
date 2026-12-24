@@ -287,6 +287,8 @@ def _body(out: dict[str, Any]) -> Any:
     return out
 
 
+UNSURE = ("the course found does not agree with its own equations, so the solver passed over "
+          "something short; take a shorter time")  # fmt: skip
 LATE = "the runs take much longer than the first one did: allow more time or ask for fewer runs"
 
 
@@ -365,6 +367,10 @@ class Rig:
 
         with budget.limit(seconds, self.ctx.cancel.is_set):
             r = self.model.run(change, self.a.end, 2, self.rtol, self.peaks)
+        if not r.get("sure", True):
+            from vector.inquiry.formula import FormulaError
+
+            raise FormulaError(UNSURE)
         return solved(r)
 
     async def many(self, rows: list[dict[str, float]], outs: list[str], ends: float,
@@ -480,7 +486,9 @@ async def _call(ctx: ToolContext, tool: str, args: dict[str, Any], keep: bool = 
 
 
 def _say(x: Any) -> str:
-    return f"{x:.4g}" if isinstance(x, float) else str(x)
+    if not isinstance(x, float):
+        return str(x)
+    return f"{0.0 if abs(x) < 1e-300 else x:.4g}"
 
 
 def _pairs(x: dict[str, Any], most: int = 8) -> str:
@@ -527,7 +535,8 @@ async def _model(a: ModelArgs, ctx: ToolContext) -> LabOut:
     data = {**out, "values": {**m.given(), **a.values}, "units": m.units,
             "names": list(shown or r["values"]), "line": r.get("line"), "end": a.end,
             "constants": m.constants, "jumps": r.get("jumps"),
-            "steady": r.get("steady"), "unit": a.unit, "in_seconds": other,
+            "steady": r.get("steady"), "sure": r.get("sure", True),
+            "unit": a.unit, "in_seconds": other,
             "starts": r.get("starts", {})}  # fmt: skip
     if m.rates and other:
         si = _pairs(other["final"]) if other["final"] else f"no result ({other['why']})"
@@ -547,7 +556,9 @@ async def _model(a: ModelArgs, ctx: ToolContext) -> LabOut:
     if m.constants:
         text += "Taken as known: " + ", ".join(
             f"{k} = {_say(x)} ({MEANING[k]})" for k, x in m.constants.items()) + ". "  # fmt: skip
-    if m.rates and (r.get("steady") is None or r["steady"] > 1e-3):
+    if m.rates and not r["sure"]:
+        text += f"Do not rely on these numbers: {UNSURE}. "
+    elif m.rates and (r.get("steady") is None or r["steady"] > 1e-3):
         text += ("The numbers at the end depend on the accuracy of the solution: the course is "
                  "too sensitive to be followed that far. ")  # fmt: skip
     units = {k: u for k, u in m.units.items() if u}

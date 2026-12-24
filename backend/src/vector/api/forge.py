@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from vector.api.data import Ctx
-from vector.api.safety_gate import guard
+from vector.api.free_text import guard_arguments
 from vector.forge import materials
 from vector.forge.runner import MEDIA
 from vector.tools import ToolError
@@ -28,10 +28,12 @@ from vector.tools.forge import (
     FEA,
     MAKE,
     MATERIALS,
+    MILL,
     MULTIBODY,
     OPTIMIZE,
     RENDER,
     SAVE,
+    SLICE,
     TEMPLATES,
     AssemblyArgs,
     BodyArgs,
@@ -41,11 +43,13 @@ from vector.tools.forge import (
     ForgeService,
     MakeArgs,
     MaterialsArgs,
+    MillArgs,
     MultibodyArgs,
     OptimizeArgs,
     PartArgs,
     RenderArgs,
     SaveArgs,
+    SliceArgs,
 )
 
 ACTOR = "user:owner"
@@ -72,7 +76,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
                 detail={"code": "tools_disabled", "message": "tools are disabled in this profile"},
             )
         forge(c)
-        guard(c, args, tool_id)
+        guard_arguments(c, args, tool_id)
         try:
             rec = await c.tools.submit(tool_id, args, actor=ACTOR, origin={"api": "forge"})
         except ToolError as exc:
@@ -152,6 +156,14 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     @router.post("/make")
     async def make(body: MakeArgs, c: Ctx) -> dict[str, Any]:
         return await run(c, MAKE, body.model_dump(mode="json", exclude_none=True))
+
+    @router.post("/slice")
+    async def slice_route(body: SliceArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, SLICE, body.model_dump(mode="json"))
+
+    @router.post("/mill")
+    async def mill_route(body: MillArgs, c: Ctx) -> dict[str, Any]:
+        return await run(c, MILL, body.model_dump(mode="json", exclude_none=True))
 
     @router.post("/fea")
     async def fea(body: FeaArgs, c: Ctx) -> dict[str, Any]:

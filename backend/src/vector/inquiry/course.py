@@ -318,6 +318,17 @@ def _short(t: Arr, x: Arr) -> list[tuple[float, float]]:
     return marks
 
 
+def _joined(marks: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The same event found at several distances is one event."""
+    out: list[tuple[float, float]] = []
+    for a, b in sorted(marks):
+        if out and a <= out[-1][1]:
+            out[-1] = out[-1][0], max(b, out[-1][1])
+        else:
+            out.append((a, b))
+    return out
+
+
 def quick_places(s: System, breaks: list[float], end: float) -> tuple[list[float], list[float]]:
     """Short smooth events (a narrow bell curve): borders around them, and the longest step
     allowed in each piece."""
@@ -333,20 +344,60 @@ def quick_places(s: System, breaks: list[float], end: float) -> tuple[list[float
             for f in s.forced:
                 x = np.broadcast_to(np.asarray(f(v), float), t.shape)
                 marks += _short(t, x)
-    if len(marks) > 3000:
-        marks = []
+    if len(_joined(marks)) > 3000:
+        marks = []  # ``solve`` then sees that something is missing and takes short steps
     cuts = _merge([*breaks[1:-1], *(x for m in marks for x in m)], end)
-    steps = []
-    for a, b in itertools.pairwise(cuts):
-        mid = (a + b) / 2
-        steps.append((b - a) / 16 if any(m[0] < mid < m[1] for m in marks) else np.inf)
-    return cuts, steps
+    edges = np.array(cuts)
+    mid = (edges[1:] + edges[:-1]) / 2
+    opened = np.searchsorted(np.sort([m[0] for m in marks]), mid)
+    closed = np.searchsorted(np.sort([m[1] for m in marks]), mid)
+    steps: Arr = np.where(opened > closed, np.diff(edges) / 16, np.inf)
+    return cuts, steps.tolist()
 
 
-def solve(s: System, end: float, rtol: float = 1e-9) -> tuple[Pieces, list[float], Arr]:
-    """The course, times of all jumps, and the states at the end."""
+def solve(s: System, end: float, rtol: float = 1e-9) -> tuple[Pieces, list[float], Arr, bool]:
+    """The course, times of all jumps, the states at the end, and whether the course agrees with
+    its own rates. If not, something was passed over: it is followed again in shorter steps."""
     budget.check()
     cuts, longest = quick_places(s, clock_jumps(s, end), end)
+    f = _follow(s, cuts, longest, rtol)
+    off = _missing(s, f, end)
+    for step in (end / 1_000, end / 10_000):
+        if off <= 1:
+            break
+        try:
+            again = _follow(s, cuts, [min(x, step) for x in longest], rtol)
+        except CourseError:
+            break
+        now = _missing(s, again, end)
+        if now < off:
+            f, off = again, now
+    return f.pieces, sorted(f.seen), f.y, off <= 1
+
+
+def _missing(s: System, f: _Follow, end: float) -> float:
+    """What each rate adds up to along the course found, against how far the state moved, as a
+    multiple of what the coarse sum can explain."""
+    t = _spread(0, end, 60_001)
+    v = table(s, f.pieces, t)
+    wide = np.diff(t)
+    worst = 0.0
+    for k, rate in enumerate(s.full):
+        r = np.broadcast_to(np.asarray(rate(v), float), t.shape)
+        if not np.isfinite(r).all():
+            continue
+        total = float(((r[1:] + r[:-1]) / 2 * wide).sum())
+        whole = float((np.abs(r[1:] + r[:-1]) / 2 * wide).sum())
+        # a jump lies anywhere between two looks: such errors add up like random ones
+        jumps = float(np.sqrt((np.square(np.diff(r) * wide)).sum()))
+        moved = float(f.y[k] - s.start[k])
+        room = 1e-3 * max(whole, float(f.size[k])) + 2 * jumps
+        if room > 0:
+            worst = max(worst, abs(total - moved) / room)
+    return worst
+
+
+def _follow(s: System, cuts: list[float], longest: list[float], rtol: float) -> _Follow:
     top = np.full(len(s.start), np.inf)  # greatest absolute tolerance, once sizes are known
     for _ in range(3):
         f = _Follow(s, cuts, longest, rtol, top)
@@ -355,7 +406,7 @@ def solve(s: System, end: float, rtol: float = 1e-9) -> tuple[Pieces, list[float
         if not coarse.any():
             break
         top = np.where(coarse, 0.01 * rtol * f.size, top)
-    return f.pieces, sorted(f.seen), f.y
+    return f
 
 
 #: looks at a course: this many over the whole time, and at least this many in each step
@@ -395,24 +446,24 @@ class _Follow:
 
     def tolerance(self, a: float, b: float) -> Arr:
         """How small a value may matter from here on: each state on its own scale. A state at rest
+        or still nearly at rest,
         gets the size that its rate, or the states that move it, will soon give it."""
         y, size = np.abs(self.y), self.size
         scale = np.maximum(y, 1e-3 * size)
-        if (y < 1e-3 * size).any() or not y.all():
-            move = np.zeros(len(y))
-            for _ in range(len(y)):
-                before = move
-                for t in np.linspace(a, b, 9)[1:-1]:
-                    try:
-                        f = np.abs(np.array(self.rate(t, self.y + before / 16), float))
-                    except ValueError:  # outside the model there: nothing to learn
-                        continue
-                    # a state whose size is already known is not guessed again
-                    f = np.where(np.isfinite(f) & (before == 0), f, 0)
-                    move = np.maximum(move, f * (b - a))
-                if ((move > 0) == (before > 0)).all():
-                    break
-            scale = np.where(y > 0, np.maximum(scale, 1e-6 * move), np.maximum(scale, move))
+        move = np.zeros(len(y))
+        for _ in range(len(y)):
+            before = move
+            for t in np.linspace(a, b, 9)[1:-1]:
+                try:
+                    f = np.abs(np.array(self.rate(t, self.y + before / 16), float))
+                except ValueError:  # outside the model there: nothing to learn
+                    continue
+                # a state whose size is already known is not guessed again
+                f = np.where(np.isfinite(f) & (before == 0), f, 0)
+                move = np.maximum(move, f * (b - a))
+            if ((move > 0) == (before > 0)).all():
+                break
+        scale = np.where(y > 0, np.maximum(scale, 1e-6 * move), np.maximum(scale, move))
         scale = np.where(scale > 0, scale, 1.0)
         out: Arr = np.minimum(0.1 * self.rtol * np.clip(scale, 1e-270, 1e30), self.top)
         self.used = np.maximum(self.used, out)

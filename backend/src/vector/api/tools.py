@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from vector.api.data import Ctx
-from vector.api.safety_gate import guard
+from vector.api.free_text import guard_arguments
 from vector.tools import ToolError, ToolService
 
 ACTOR = "user:owner"
@@ -97,7 +97,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     async def propose(c: Ctx, body: ProposalBody) -> dict[str, Any]:
         require_enabled(c)
         if body.tool_id.startswith(("lab.", "system.", "machine.", "forge.")):
-            guard(c, body.arguments, body.tool_id)
+            guard_arguments(c, body.arguments, body.tool_id)
         try:
             rec = await svc(c).submit(
                 body.tool_id,

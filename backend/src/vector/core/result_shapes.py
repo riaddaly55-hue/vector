@@ -80,6 +80,19 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.cost_usd", "rough cost of one part, USD"),
         ("data.minutes", "rough time of one part, minutes"),
     ],
+    "forge.slice": [
+        ("verdict", "'verified' when the sliced layers match the solid"),
+        ("data.seconds", "printing time, s"),
+        ("data.grams", "plastic, g"),
+        ("data.layers", "number of layers"),
+    ],
+    "forge.mill": [
+        ("verdict", "'verified' when the simulated paths leave exactly the part"),
+        ("data.seconds", "machining time, s"),
+        ("data.rpm", "spindle speed, 1/min"),
+        ("data.feed_mm_min", "feed, mm/min"),
+        ("data.left_mm3", "material left where the cutter does not reach, mm³"),
+    ],
     "forge.optimize": [
         ("verdict", "'verified' when every check passed (incl. the benchmark reference)"),
         (
@@ -740,6 +753,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "forge.drawing": {"part": _PLATE},
     "machine.arm": {},
     "forge.make": {"part": _PLATE},
+    "forge.slice": {"part": _PLATE},
+    "forge.mill": {"part": _PLATE},
     "forge.fea": {"analysis": "static", "template": "cantilever", "convergence": False},
     "forge.optimize": {"kind": "truss", "truss": {"benchmark": "three_bar"}},
     "forge.multibody": {"kind": "benchmark", "benchmark": {"name": "slider_crank"}},

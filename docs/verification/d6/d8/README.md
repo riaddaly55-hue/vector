@@ -77,4 +77,10 @@ Relative error is the error divided by the reference. The cases run again from t
   through a coil) was lost at coarse accuracy; the marks "corrected" and "fitted" could be shaken off by checking again or by a new
   name, and a state that never moves could be checked. Fixed, each with a test. While checking this we found one more ourselves: pulses
   given as a function of time and about 1/400 of the run long were missed at coarse accuracy; fixed, tested at ten widths from
-  1/50,000 to 1/50. Fifth review: open.
+  1/50,000 to 1/50. Fifth review (3c436e5 with fixes): **3.5/5, rejected**.
+- Sixth review (0221241): **3/5, rejected**. The pulses of the fifth review are right. New: a pump that ejects half the time
+  (`max(0, sin(2*pi*t/T))^2`, 100 beats) gave 2160 instead of 8000, and studies said nothing; over about 1000 smooth pulses
+  gave a third too little. Fixed: the course found is checked against its own rates in `lab.model` and in every run of
+  `lab.study`, followed again in shorter steps when they disagree, and refused when they still do. 66 cases (5 to 3000 beats,
+  three periods, three tolerances) within 0.3 %, 270 random pulse sums within 0.2 %. Also fixed: a corner followed by a wide
+  bell was refused. Seventh review: open.

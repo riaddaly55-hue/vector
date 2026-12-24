@@ -39,7 +39,7 @@ class ArmArgs(Args):
     person_m: Num = _f(1.4, 2.1, 1.75, "body height of the person beside it")
     literature: bool = Field(
         default=False,
-        description="also search OpenAlex for literature (external request, needs approval)",
+        description="also search OpenAlex for literature (one fixed search; Guardian decides)",
     )
 
 
@@ -624,7 +624,7 @@ def machine_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=300.0,
-                version="0.1.0",
+                version="0.2.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Every step is a tool call of its own, decided by Guardian. "
                 "Methods, checks and limits in docs/machine.md.",

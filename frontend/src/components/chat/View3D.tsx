@@ -116,6 +116,23 @@ export function ViewDrawing({ executionId }: { executionId: string }) {
   );
 }
 
+const PathsView = lazy(() => import("../../forge/PathsView"));
+
+/** Print layers and milling paths, kept with the machine code in the artifact store. */
+export const PATH_TOOLS: ReadonlySet<string> = new Set(["forge.slice", "forge.mill"]);
+
+/** "View tool paths" for one sliced or milled part. */
+export function ViewPaths({ executionId }: { executionId: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="vx-view3d">
+      <button type="button" className="vx-btn" data-testid="view-paths" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{t(open ? "paths.hide" : "paths.show")}</button>
+      {open && <Suspense fallback={<p className="vx-chat-meta">{t("forge.loading")}</p>}><PathsView executionId={executionId} /></Suspense>}
+    </div>
+  );
+}
+
 const OptView = lazy(() => import("../../forge/OptView"));
 
 /** Forge structural optimization runs: the optimal design and its checks are kept in the artifact store. */

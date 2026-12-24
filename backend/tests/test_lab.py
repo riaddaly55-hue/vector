@@ -636,3 +636,19 @@ def test_a_state_that_moves_late_was_calculated():
     ends = {"W": 15.0, "W.most": 15.0, "W.least": 0.0, "x": 5.0, "x.most": 5.0, "x.least": 5.0}
     given, _ = _made_of(text, ends, {"W": 0.0, "x": 5.0})
     assert "W" not in given and {"P", "x"} <= set(given)
+
+
+def test_a_study_says_what_the_solver_missed_instead_of_a_number(lab):
+    model = "a = 1\ndQ/dt = a*exp(5000*(cos(2*pi*(t + 0.5)) - 1))\nQ(0) = 0"
+    assert "Do not rely on these numbers" in out(lab("model", model=model, end=650))["text"]
+    study = {"model": model, "end": 650, "kind": "scatter", "outputs": [{"name": "Q"}]}
+    study["factors"] = [{"name": "a", "low": 0.9, "high": 1.1}]
+    rec = lab("study", **study)
+    assert rec.status == "failed" and "passed over" in str(rec.error)
+
+
+def test_a_study_counts_every_heartbeat(lab):
+    model = "q = 400\ndV/dt = q*max(0, sin(2*pi*t/0.8))^2\nV(0) = 0"
+    d = out(lab("study", model=model, end=80, kind="sweep", outputs=[{"name": "V"}],
+                factors=[{"name": "q", "low": 300, "high": 500}]))["data"]  # fmt: skip
+    assert d["base"]["V"] == pytest.approx(8000, rel=2e-3)

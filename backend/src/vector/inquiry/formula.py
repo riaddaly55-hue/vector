@@ -342,7 +342,7 @@ class Model:
         shown = [*states, *self._moving]
         try:
             with np.errstate(all="ignore"):
-                p, seen, last = course.solve(s, end, rtol)
+                p, seen, last, sure = course.solve(s, end, rtol)
                 most, least, when = course.extremes(
                     s, p, seen, shown if peaks is None else [k for k in shown if k in peaks]
                 )
@@ -369,6 +369,7 @@ class Model:
             "final": final, "most": most, "least": least,
             "line": {"t": t.tolist(), **{k: np.asarray(line[k]).tolist() for k in shown}},
             "jumps": max(0, len(seen) - 2), "starts": dict(zip(states, start, strict=True)),
+            "sure": sure,
         }  # fmt: skip
 
     def still(self) -> list[str]:

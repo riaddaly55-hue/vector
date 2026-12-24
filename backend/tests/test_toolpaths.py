@@ -1,0 +1,174 @@
+"""Slicing and milling: the finished machine code against solids known in advance."""
+
+from __future__ import annotations
+
+import importlib.util
+import math
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vector.core.engines import read_intent
+
+pytestmark = pytest.mark.skipif(
+    any(importlib.util.find_spec(m) is None for m in ("cadquery", "shapely", "scipy")),
+    reason="needs the forge group",
+)
+needs_slicer = pytest.mark.skipif(
+    shutil.which("prusa-slicer") is None, reason="needs the package prusa-slicer"
+)
+BLOCK = [{"op": "box", "x": 40, "y": 30, "z": 20}]
+POCKET = [*BLOCK, {"op": "hole", "diameter": 10, "points": [[0, 0]], "depth": 8}]
+
+
+def _part(features: list[Any]) -> dict[str, Any]:
+    return {"name": "piece", "material": "al6061-t6", "features": features}
+
+
+def _run(kind: str, folder: Path, monkeypatch: Any, features: list[Any], **more: Any) -> Any:
+    import subprocess
+
+    from vector.forge.catalog import OPERATIONS, JobContext
+
+    def solver(name: str, args: list[str], timeout: float, stdin: str | None = None) -> str:
+        done = subprocess.run(  # noqa: S603 - a fixed name
+            [name, *args], capture_output=True, text=True, timeout=timeout
+        )
+        assert done.returncode == 0, done.stderr[-500:]
+        return done.stdout
+
+    monkeypatch.chdir(folder)
+    ctx = JobContext(".", 100, solver)
+    return OPERATIONS[f"cad.{kind}"].run({kind: {"part": _part(features), **more}}, ctx)
+
+
+@needs_slicer
+def test_sliced_layers_are_the_sections_of_the_solid(tmp_path: Path, monkeypatch: Any) -> None:
+    got = _run("slice", tmp_path, monkeypatch, POCKET)
+    assert got["verified"] and got["layers"] == 100
+    low, high = got["compared"][0], got["compared"][-1]
+    assert low["sliced_mm2"] == pytest.approx(1200, rel=2e-3)
+    assert high["sliced_mm2"] == pytest.approx(1200 - math.pi * 25, rel=3e-3)
+
+
+@needs_slicer
+def test_a_solid_print_pushes_out_the_volume_of_the_part(tmp_path: Path, monkeypatch: Any) -> None:
+    got = _run("slice", tmp_path, monkeypatch, BLOCK, infill=1.0)
+    assert got["share_filled"] == pytest.approx(1, abs=0.03)
+    assert got["grams"] == pytest.approx(24 * 1.24, rel=0.03)
+
+
+@needs_slicer
+def test_an_overhang_fails_without_supports_and_needs_more_with(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    tee = [{"op": "box", "x": 10, "y": 10, "z": 20},
+           {"op": "extrude", "distance": 5, "offset": 5,
+            "profile": {"kind": "rect", "width": 40, "height": 10}}]  # fmt: skip
+    bare = _run("slice", tmp_path, monkeypatch, tee)
+    held = _run("slice", tmp_path, monkeypatch, tee, supports=True)
+    assert [c["name"] for c in bare["checks"] if c["status"] != "passed"] == ["overhangs"]
+    assert bare["compared"][-1]["solid_mm2"] == pytest.approx(400)
+    assert held["cm3"]["support"] > 0.1 and held["verified"]
+    turned = _run("slice", tmp_path, monkeypatch, tee, up="-z")
+    assert turned["size_mm"] == pytest.approx(bare["size_mm"])
+
+
+def test_milled_paths_leave_the_part(tmp_path: Path, monkeypatch: Any) -> None:
+    got = _run("mill", tmp_path, monkeypatch, POCKET)
+    assert got["verified"], got["checks"]
+    assert got["left_mm3"] < 5 and got["too_deep_mm"] <= 0.03
+    assert got["cutting_speed_m_min"] == pytest.approx(220)
+    text = (tmp_path / "part.nc").read_text()
+    assert "G21 G90" in text and text.rstrip().endswith("M30")
+    assert (
+        "-21.200" in text and "Z-21.3" not in text
+    )  # 1 mm facing, 20 mm part, 0.2 mm into the board
+
+
+def test_the_simulation_finds_a_cut_too_deep_and_a_rapid_through_material(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    import numpy as np
+
+    from vector.forge.ops import toolpaths
+
+    # a flat square plate 20 × 20, top at -1, bottom at -6
+    a, b, c, d = ([-10, -10, -1], [10, -10, -1], [10, 10, -1], [-10, 10, -1])
+    tri = np.array([[a, b, c], [a, c, d]], float)
+    block = [-15.0, -15.0, 15.0, 15.0]
+
+    def sim(depth: float, head: str = "G1") -> dict[str, Any]:
+        rows = [("G0", -12, y, 5.0, 0, 0, "T1") for y in (-12,)]
+        for i, y in enumerate(range(-12, 13, 2)):
+            ends = (-12, 12) if i % 2 == 0 else (12, -12)
+            rows += [(head, x, y, depth, 0, 600, "T1") for x in ends]
+        return toolpaths.simulate(rows, {"T1": 4.0}, tri, block, -6.0)
+
+    good, deep, thin = sim(-1.0), sim(-1.5), sim(-0.6)
+    assert abs(good["too_deep_mm"]) < 1e-9 and good["left_mm3"] == 0
+    assert deep["too_deep_mm"] == pytest.approx(0.5)
+    assert thin["left_mm"] == pytest.approx(0.4)
+    assert thin["left_mm3"] == pytest.approx(0.4 * 400, rel=0.05)
+    assert sim(-1.0, "G0")["rapid_hits"] > 0
+
+
+def test_what_a_cutter_cannot_do_is_said(tmp_path: Path, monkeypatch: Any) -> None:
+    ball = _run("mill", tmp_path, monkeypatch, [{"op": "sphere", "radius": 12}])
+    failed = {c["name"] for c in ball["checks"] if c["status"] != "passed"}
+    assert failed == {"all_cut", "from_one_side"}
+    # under the ball's equator: cylinder minus half ball
+    r = 12
+    note = next(c for c in ball["checks"] if c["name"] == "from_one_side")["detail"]
+    assert float(note.split()[0]) == pytest.approx(math.pi * r**3 * (1 - 2 / 3), rel=0.03)
+
+
+def test_small_holes_are_drilled(tmp_path: Path, monkeypatch: Any) -> None:
+    holes = [*BLOCK, {"op": "hole", "diameter": 5, "points": [[-14, -9], [14, 9]]},
+             {"op": "hole", "diameter": 3, "points": [[10, 0]], "depth": 6}]  # fmt: skip
+    got = _run("mill", tmp_path, monkeypatch, holes)
+    assert got["holes_drilled"] == 3 and len(got["tools"]) == 3 and got["verified"], got["checks"]
+    without = _run("mill", tmp_path, monkeypatch, holes, drill=False)
+    assert len(without["holes_too_narrow"]) == 3 and without["left_mm3"] > 600
+
+
+@needs_slicer
+def test_rest_slices_and_mills(client: Any, auth: Any) -> None:
+    for tool, name in (("slice", "part.gcode"), ("mill", "part.nc")):
+        r = client.post(f"/api/v1/forge/{tool}", json={"part": _part(BLOCK)}, headers=auth)
+        out = r.json()["output"]
+        assert r.status_code == 200 and out["verdict"] == "verified", r.text[:500]
+        file = client.get(f"/api/v1/forge/artifacts/{out['data']['job']}/{name}", headers=auth)
+        assert file.status_code == 200 and "G1" in file.text
+    bad = client.post(
+        "/api/v1/forge/slice", headers=auth,
+        json={"part": _part([{"op": "box", "x": 400, "y": 30, "z": 20}])},
+    ).json()  # fmt: skip
+    assert "does not fit" in bad["output"]["text"]
+
+
+def test_text_that_no_tool_needs_is_refused_at_once(client: Any, auth: Any) -> None:
+    long = {"part": {"name": "a", "x": "1 " * 12_000}}
+    assert client.post("/api/v1/forge/drawing", json=long, headers=auth).status_code == 413
+    body = {"tool_id": "system.stop", "arguments": {"x": "1 " * 12_000}}
+    assert client.post("/api/v1/tools/proposals", json=body, headers=auth).status_code == 413
+
+
+@pytest.mark.parametrize(("text", "tool"), [
+    ("Slice a 60 x 40 x 10 mm plate with four 5 mm holes in PETG", "forge.slice"),
+    ("Tool paths for a 60 x 40 x 10 mm aluminium plate with a 16 mm hole", "forge.mill"),
+    ("اطبع لوح 60 × 40 × 10 مم مع ثقب 5 مم", "forge.slice"),
+    ("مسارات الأداة للوح 60 × 40 × 10 مم", "forge.mill"),
+    ("slice a 60 x 40 x 10 mm rifle receiver", None),
+    ("slice 60x40x10 mm bread", None),
+    ("print a 60 x 40 x 10 mm steel plate", None),
+    ("what is milling?", None),
+])  # fmt: skip
+def test_chat_starts_only_what_is_meant(text: str, tool: str | None) -> None:
+    got = read_intent(text)
+    assert (got.tool_id if got else None) == tool
+    if got and "four" in text:
+        assert got.arguments["plastic"] == "PETG"
+        assert len(got.arguments["part"]["features"][1]["points"]) == 4
