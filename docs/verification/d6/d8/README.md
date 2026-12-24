@@ -84,3 +84,19 @@ Relative error is the error divided by the reference. The cases run again from t
   `lab.study`, followed again in shorter steps when they disagree, and refused when they still do. 66 cases (5 to 3000 beats,
   three periods, three tolerances) within 0.3 %, 270 random pulse sums within 0.2 %. Also fixed: a corner followed by a wide
   bell was refused. Seventh review: open.
+
+## Seventh review (3.5 of 5) and what changed
+
+Blocker: pulses were missed without a warning when a state starts at a large value (steel at 293.15 K, a full tank, a vessel at
+101,325 Pa), because step size and check were measured against the size of the state. Both now use how far the state has moved.
+
+| Case | Right | Before | Now (accuracy of studies) |
+|---|---|---|---|
+| Steel warmed by a pulsed current, 125 pulses | 0.2174 K | 0.1896 | 0.21739 |
+| Tank of 5000 kg with 100 doses | 4 kg | 2.72 | 3.999 |
+| Vessel at 101,325 Pa, 100 pulses | 75 Pa | 67.49 | 75.03 |
+| The same, 20 pulses | 15 Pa | 13.50 | 15.004 |
+
+False alarms on steep fronts (Van der Pol with μ = 1000 up to t = 3000, autocatalysis) are gone: the check now also looks where
+the solver took its steps. Own trial: 259 random periodic models (6 pulse shapes, starts from 0 to −4 million, 3 to 400 periods, with
+and without a leak) against direct sums: none wrong without a warning, 3 with one.

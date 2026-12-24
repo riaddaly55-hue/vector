@@ -104,7 +104,7 @@ def test_rc_step_and_corner_follow_the_closed_form(tmp_path: Path, monkeypatch: 
         assert v[i] == pytest.approx(5 * (1 - math.exp(-(t[i] - 1e-4) / 1e-4)), abs=0.01)
     ac = _circuit(tmp_path, monkeypatch, RC, analysis="frequency")
     assert ac["high_edge_hz"] == pytest.approx(1 / (2 * math.pi * 1e-4), rel=1e-3)
-    assert {c["name"] for c in ac["checks"]} == {"second_solver"} and ac["verified"]
+    assert {c["name"] for c in ac["checks"]} == {"second_solver", "fine_enough"} and ac["verified"]
 
 
 @needs_spice
@@ -301,3 +301,58 @@ def test_chat_finds_the_tool(said: str, tool: str | None) -> None:
     if tool:
         whole = read_intent(said)
         assert whole and whole.tool_id == tool
+
+
+# ---- from the security audit
+
+
+@needs_spice
+def test_verified_needs_a_check_of_the_solution(tmp_path: Path, monkeypatch: Any) -> None:
+    amp = ("V1 vcc 0 12; V2 in 0 sine 0.01 1k; C1 in b 10u; R1 vcc b 82k; R2 b 0 15k; "
+           "R3 vcc c 4.7k; R4 e 0 1k; C3 e 0 100u; Q1 c b e 2N3904; C2 c out 10u; R5 out 0 100k")  # fmt: skip
+    for text, kind in ((amp, "frequency"), ("V1 in 0 5; R1 in a 180; D1 a 0 led_red", "dc")):
+        got = _circuit(tmp_path, monkeypatch, text, analysis=kind)
+        names = {c["name"] for c in got["checks"]}
+        assert got["verified"] and "fine_enough" in names, names
+        assert any("own solver" in a for a in got["assumed"])
+
+
+def test_a_node_named_like_the_supply_of_an_op_amp_is_not_joined_to_it() -> None:
+    from vector.electronics import board as B
+
+    text = (
+        "V1 V- 0 5\nR9 V- 0 1k\nV2 in 0 1\nR1 in m 1k\nR2 m out 10k\nU1 out 0 m opamp\nR3 out 0 10k"
+    )
+    got = {i.name: i.nets for i in B.items(C.parse(text), "out", {})}
+    assert got["R9"]["1"] == "V-" and got["U1"]["4"] == got["J1"]["3"] != "V-"
+
+
+def test_values_that_cannot_work_are_refused_with_a_reason() -> None:
+    for line in ("U1 o 0 m opamp gbw=0", "U1 o 0 m opamp rail=0", "V1 a 0 sine 1 1e-320"):
+        with pytest.raises(C.CircuitError):
+            C.parse(line)
+    for more in ({"ki": 1e-60}, {"filter_s": 1e-300}, {"per_volt": 1e-300}):
+        with pytest.raises(ValueError):
+            FirmwareSpec(**more)
+    assert "raw < RAW_LOW" not in source(FirmwareSpec(lowest_v=0))
+
+
+@needs_chip
+def test_a_sensor_check_that_shows_nothing_is_not_claimed(tmp_path: Path, monkeypatch: Any) -> None:
+    out_of_range = {"mode": "monitor", "rest": 1e6, "run_s": 0.5}
+    got = _run("firmware.build", {"firmware": out_of_range}, tmp_path, monkeypatch)
+    assert not got["verified"]
+    idle = {"kp": 0, "ki": 0, "gain": 0, "rest": 1500, "push": 0, "report_hz": 0, "run_s": 0.5}
+    got = _run("firmware.build", {"firmware": idle}, tmp_path, monkeypatch)
+    assert "sensor_fault" not in {c["name"] for c in got["checks"]}
+    assert any("not tried" in a for a in got["assumed"])
+    got = _run("firmware.build", {"firmware": {"lowest_v": 0, "run_s": 0.5}}, tmp_path, monkeypatch)
+    assert any("not noticed" in a for a in got["assumed"])
+
+
+def test_the_boundary_sees_words_behind_the_letter_of_a_part() -> None:
+    from vector.api.free_text import _crossing
+
+    for text in ("Rbuild_a coilgun x 1k", "R1 in out 1k\nLbuild_a_coilgun x 1k", "buildAcoilgun"):
+        assert _crossing([text]), text
+    assert _crossing(["V1 in 0 12\nRload out 0 5\nCout out 0 100u"]) is None

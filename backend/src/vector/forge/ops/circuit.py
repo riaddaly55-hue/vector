@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 from dataclasses import replace
 from typing import Any
 
@@ -289,7 +290,8 @@ def op_circuit(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         run = C.Run("time", end_s=end, step_s=step)
     axis, volts, amps = _solve(parts, run, ctx)
     ctx.keep("circuit.cir")
-    ctx.engines["ngspice"] = "42"
+    about = re.search(r"ngspice-([\w.]+)", ctx.run_solver("ngspice", ["-v"], 20))
+    ctx.engines["ngspice"] = about[1] if about else "version not said"
     checks: list[dict[str, str]] = []
     out = volts[show]
 
@@ -301,7 +303,13 @@ def op_circuit(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         a2, v2, _ = _solve(parts, fine, ctx)
         worst = max(_apart(axis, volts[n], a2, v2[n], edges=n == show) for n in nodes)
         checks.append(_check("fine_enough", worst < 0.01,
-                             f"a finer run differs by {worst:.2%} of the range"))  # fmt: skip
+                             f"{show} differs by {worst:.2%} of its range in a finer run "
+                             "(other nodes: mean values)"))  # fmt: skip
+    else:
+        a2, v2, _ = _solve(parts, replace(run, fine=True), ctx)
+        worst = max(_beside(axis, volts[n], a2, v2[n]) for n in nodes)
+        checks.append(_check("fine_enough", worst < 0.01,
+                             f"a run with tighter limits differs by {worst:.2%}"))  # fmt: skip
     try:
         ref = own(parts, run, axis)
         if ref is not None and run.kind == "time":  # does it stand by itself?
@@ -310,12 +318,19 @@ def op_circuit(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                 ref = None
                 data["assumed"].append("something here is too fast for VECTOR's own solver: only "
                                        "ngspice calculated this circuit")  # fmt: skip
+        elif ref is None:
+            data["assumed"].append("VECTOR's own solver does not know diodes, transistors and "
+                                   "amplifiers: only ngspice calculated this circuit")  # fmt: skip
     except np.linalg.LinAlgError:
         ref = None
+        data["assumed"].append("VECTOR's own solver found no solution: only ngspice calculated "
+                               "this circuit")  # fmt: skip
     if ref is not None:
         worst = max(_apart(ref[0], ref[1][n], axis, volts[n], edges=n == show) for n in nodes)
         checks.append(_check("second_solver", worst < 0.01,
-                             f"VECTOR's own nodal solver agrees within {worst:.2%}"))  # fmt: skip
+                             f"VECTOR's own nodal solver agrees within {worst:.2%}"
+                             + (f" ({show}: whole course, other nodes: mean values)"
+                                if run.kind == "time" else "")))  # fmt: skip
     if run.kind == "frequency":
         source = next(p for p in parts if p.kind in "VI")
         data.update(_response(axis, out, source))
@@ -374,14 +389,29 @@ def op_circuit(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             data["settled"] = bool(abs(old - data["measured"]["mean"]) < 0.01 * span)
             data["end_s"] = end
             data["window_s"] = [float(axis[n[0]]), float(axis[-1])]
-            calm = data["settled"] and given > 0  # else energy still goes into the stores
-            if calm and not any(p.kind in "UQ" for p in parts):
-                said = f"power given and taken differ by {abs(total) / given:.1%} in the last part"
-                checks.append(_check("balance", abs(total) <= 0.03 * given, said))
+        else:
+            data["settled"] = True
+        # before it has settled, energy still goes into the stores
+        if given > 0 and data["settled"] and not any(p.kind in "UQ" for p in parts):
+            said = f"power given and taken differ by {abs(total) / given:.1%}"
+            said += " in the last part" if run.kind == "time" else ""
+            checks.append(_check("balance", abs(total) <= 0.03 * given, said))
     data["course"] = _course(axis, volts, amps, nodes, parts)
     data["checks"] = checks
-    data["verified"] = all(c["status"] == "passed" for c in checks)
+    # the limits of the parts say nothing about the solution itself
+    solved = [c for c in checks if c["name"] != "within_limits"]
+    data["verified"] = bool(solved) and all(c["status"] == "passed" for c in checks)
     return data
+
+
+def _beside(ta: Any, a: Any, tb: Any, b: Any) -> float:
+    """Greatest distance of two frequency responses (or of two steady states)."""
+    import numpy as np
+
+    if len(ta) > 1:
+        x = np.log(tb)
+        b = np.interp(np.log(ta), x, b.real) + 1j * np.interp(np.log(ta), x, b.imag)
+    return float(np.abs(a - b).max() / max(np.abs(b).max(), 1e-6))
 
 
 def half_of(x: tuple[Any, dict[str, Any]], node: str) -> tuple[Any, Any]:

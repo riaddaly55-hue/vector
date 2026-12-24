@@ -175,6 +175,9 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "system.faults",
     "system.reliability",
     "system.stop",
+    # data link of a device, tag on a wearable display (docs/telemetry.md)
+    "telemetry.link",
+    "telemetry.display",
     # virtual laboratory (docs/lab.md): any model as equations, experiments, reference cases
     "lab.model",
     "lab.study",

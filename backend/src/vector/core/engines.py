@@ -2080,6 +2080,49 @@ def _electronics(text: str) -> EngineIntent | None:
     return None
 
 
+_LINK_WORDS = """a an the of for with to and over at per is it can does do i me please check test
+    simulate calculate telemetry data link serial cable line uart radio channels channel values
+    sensors sensor signals times second baud hz khz ms frames rate loss lost packets packet carry
+    send enough fast % delay
+    هل وصلة بيانات قياس عن بعد قنوات قناة مرة في الثانية بسرعة باود احسب افحص محاكاة حاك هرتز"""
+
+
+def _telemetry(text: str) -> EngineIntent | None:
+    """ "Telemetry of 8 channels at 100 Hz over 115200 baud"; "radio telemetry of 6 channels at
+    50 Hz with 3 % loss"."""
+    line = _one_line(text)
+    if line is None or _SEQUENCE_WORD.search(line):
+        return None
+    t = line.translate(_AR_NUM).lower()
+    chans = re.search(r"(\d{1,2})\s*(?:channels?|values|sensors|signals|قنوات|قناة)(?!\w)", t)
+    rate = re.search(_NUM + r"\s*(?:hz|times (?:a|per) second|هرتز|مرة في الثانية)(?!\w)", t)
+    if chans is None or rate is None:
+        return None
+    baud = re.search(r"(\d{3,8})\s*(?:baud|باود)(?!\w)", t)
+    radio = re.search(r"\bradio\b", t)
+    if not (baud or radio) or (baud and radio):
+        return None
+    args: dict[str, Any] = {"channels": int(chans[1]), "rate_hz": float(rate[1])}
+    left = t.replace(chans[0], " ", 1).replace(rate[0], " ", 1)
+    if baud:
+        args["baud"] = int(baud[1])
+        left = left.replace(baud[0], " ", 1)
+    else:
+        args["kind"] = "radio"
+    for key, pat in (("loss", _NUM + r"\s*%\s*(?:loss|lost|of (?:the )?packets lost)?"),
+                     ("delay_ms", _NUM + r"\s*ms(?: delay)?")):  # fmt: skip
+        m = re.search(pat, left)
+        if m and (key != "loss" or radio):
+            args[key] = float(m[1]) / 100 if key == "loss" else float(m[1])
+            left = left.replace(m[0], " ", 1)
+    ok = 1 <= args["channels"] <= 32 and 0.4 <= args["rate_hz"] <= 1000
+    ok = ok and 300 <= args.get("baud", 300) <= 12_000_000 and args.get("loss", 0) <= 0.9
+    if not ok or args.get("delay_ms", 0) > 5000 or not _known(left, _LINK_WORDS):
+        return None
+    return EngineIntent("telemetry.link", args, "VECTOR's link model",
+                        {"en": "Telemetry link", "ar": "وصلة قياس عن بعد"})  # fmt: skip
+
+
 def _machine(text: str) -> EngineIntent | None:
     """ "Design a small robot arm with 450 mm reach for 1 kg"; "battery for 60 W at 24 V for 3
     hours"; "stopping distance from 1.5 m/s with 4 m/s²"; "FMEA of a motor, gearbox and brake"."""
@@ -2259,6 +2302,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _machine,
     _workshop,
     _electronics,
+    _telemetry,
     _forge,
     _dataset,
     _feasibility,

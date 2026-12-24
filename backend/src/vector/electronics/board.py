@@ -114,6 +114,10 @@ def items(parts: list[Part], output: str, watts: dict[str, float]) -> list[Item]
     """Footprints for a circuit. Sources become terminals; an output terminal is added."""
     out: list[Item] = []
     supply = False
+    # the supply of an op amp is a net of its own, also when a node of the circuit has its name;
+    # no node can have a space in its name
+    taken = {n for p in parts for n in p.nodes}
+    plus, minus = ("op amp V+", "op amp V-") if taken & {"V+", "V-"} else ("V+", "V-")
     for p in parts:
         a = p.nodes
         if p.kind == "S":
@@ -140,13 +144,13 @@ def items(parts: list[Part], output: str, watts: dict[str, float]) -> list[Item]
             foot, nets = TO220, {"D": a[0], "G": a[1], "S": a[2]}
         elif p.kind == "U":
             foot = SOIC
-            nets = {"6": a[0], "3": a[1], "2": a[2], "7": "V+", "4": "V-"}
+            nets = {"6": a[0], "3": a[1], "2": a[2], "7": plus, "4": minus}
             supply = True
         else:
             foot, nets = _plug(2), {"1": a[0], "2": a[1]}
         out.append(Item(p.name, foot, nets))
     if supply:
-        out.append(Item("J1", _plug(3), {"1": "V+", "2": "0", "3": "V-"}, "op amp supply"))
+        out.append(Item("J1", _plug(3), {"1": plus, "2": "0", "3": minus}, "op amp supply"))
     fed = {n for p in parts if p.kind in "VI" for n in p.nodes}
     if output and output not in fed and output != "0":
         out.append(Item("J2", _plug(2), {"1": output, "2": "0"}, "output"))

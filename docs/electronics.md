@@ -19,8 +19,9 @@ One part per line: name, nodes, value. Node `0` is ground. The first letter says
 ngspice calculates the course over time, the frequency response or the direct current. Then VECTOR checks:
 
 - the wiring before the run: ground, open ends, nodes without a way to ground, sources against each other;
-- the same run with finer steps (within 1 %);
-- circuits of R, L, C, sources and switches with a second solver of its own (within 1 %);
+- the same run with finer steps or tighter limits (within 1 %);
+- circuits of R, L, C, sources and switches with a second solver of its own (within 1 %); for diodes, transistors and
+  amplifiers only ngspice calculates, and the answer says so;
 - power given and taken (within 3 %, when the circuit has settled);
 - every part against its limits.
 
@@ -59,3 +60,7 @@ Not covered: other chips, noise, real drivers. Try it on the bench with a safe l
 
 28 step-down converters (5 to 95 % duty, 20 to 500 kHz, 1 to 100 Ω) were tried in a row: all were solved.
 Diode, transistor and amplifier models hold typical values typed from memory of data sheets, not of a measured part.
+
+**Licence note.** simavr is, as far as known here, under the GPL 3; VECTOR loads it as a library in its sandbox, while ngspice and
+avr-gcc run as programs of their own. This matters only if VECTOR is ever passed on to others; then simavr should become a
+separate program too.

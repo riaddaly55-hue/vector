@@ -42,15 +42,17 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 ## How the calculations work
 
 - **Equations** are parsed into a small set of operations and functions; nothing is run as Python code. Rates are solved by
-  LSODA (relative tolerance 1e-9; 1e-8 in studies, 1e-6 for shares and scatter), each quantity on its own scale, set anew
-  after every jump. Jumps by the clock (pulses, doses, pulse width control) are found beforehand and the solver stops at each,
+  LSODA (relative tolerance 1e-9; 1e-8 in studies, 1e-7 for shares and scatter), each quantity on its own scale, set anew
+  at every step: its size or how far it has moved, whichever is less, so that small changes of a large value (kelvin, a full
+  tank) count as much as those of a value that starts at zero. Jumps by the clock (pulses, doses, pulse width control) are found beforehand and the solver stops at each,
   short smooth ones too, down to the limit given below, also several of different width in one expression;
   jumps that depend on the course (contact, `sign(x)`) are located while it runs. Then the course is looked at again at 20,000
   points or more. Where a rate bends sharply inside a step, the rates are added up along that step; when the sum differs anywhere
   from the course (also in the middle, for an event that pushes and pulls alike), the step passed over an event, is thrown away and taken again in small steps. Exactly on a
   border `>` and `>=` differ as written. A switch without a band between on and off is refused with a hint.
   Largest and smallest values are searched on the solution itself, not on the points of the picture.
-- **Nothing passed over**: at the end what the rates add up to along the course is compared with how far each quantity moved. When
+- **Nothing passed over**: at the end what the rates add up to along the course is compared with how far each quantity moved, within
+  0.1 % of all that flowed in and out, however large the quantity itself is. When
   they disagree the course is followed again in shorter steps; when they still disagree the answer says not to rely on the
   numbers, and a study gives no value for that run.
 - **Constants** (`g0`, `c0`, …) that a model uses without giving them are named in the answer. `R` and `e` mean several things
@@ -79,6 +81,8 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 - Something that is on for less than about 1/20,000 of the whole time can be missed; usually the answer then says so. A
   quantity that dies away is known to about 1e-10 of its start, not closer. Missed can also be a break that is narrower than the
   steps of a walk; the answer gives the step. Something that switches more than 20,000 times is refused.
+- Models with many short events take time (a bell of a heartbeat over 20 minutes: about ten seconds a run), so studies of them take
+  fewer runs or are refused.
 - Units in equations are labels; they are not checked.
 - Only 2 of the 27 reference cases compare with a measurement (one propeller); the others compare with published or exact
   values, which tests the calculation and not the physics.

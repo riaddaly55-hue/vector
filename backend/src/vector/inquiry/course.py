@@ -378,7 +378,11 @@ def solve(s: System, end: float, rtol: float = 1e-9) -> tuple[Pieces, list[float
 def _missing(s: System, f: _Follow, end: float) -> float:
     """What each rate adds up to along the course found, against how far the state moved, as a
     multiple of what the coarse sum can explain."""
-    t = _spread(0, end, 60_001)
+    # evenly, and where the solver took its steps: a steep front needs looks of its own
+    a, b = np.array(f.pieces.t0), np.array(f.pieces.t1)
+    if len(a) > 100_000:
+        a = b = np.zeros(0)
+    t = np.unique(np.r_[_spread(0, end, 60_001), *(a + (b - a) * u for u in (0, 0.25, 0.5, 0.75))])
     v = table(s, f.pieces, t)
     wide = np.diff(t)
     worst = 0.0
@@ -391,7 +395,8 @@ def _missing(s: System, f: _Follow, end: float) -> float:
         # a jump lies anywhere between two looks: such errors add up like random ones
         jumps = float(np.sqrt((np.square(np.diff(r) * wide)).sum()))
         moved = float(f.y[k] - s.start[k])
-        room = 1e-3 * max(whole, float(f.size[k])) + 2 * jumps
+        # against what flowed, not against the size: a full tank must not hide a missed dose
+        room = 1e-3 * whole + 1e-12 * float(f.size[k]) + 2 * jumps + 100 * float(f.used[k])
         if room > 0:
             worst = max(worst, abs(total - moved) / room)
     return worst
@@ -399,13 +404,23 @@ def _missing(s: System, f: _Follow, end: float) -> float:
 
 def _follow(s: System, cuts: list[float], longest: list[float], rtol: float) -> _Follow:
     top = np.full(len(s.start), np.inf)  # greatest absolute tolerance, once sizes are known
-    for _ in range(3):
+    failed = False
+    for _ in range(4):
         f = _Follow(s, cuts, longest, rtol, top)
-        f.go()
-        coarse = (f.size > 0) & (f.used > 1e3 * rtol * f.size) & (f.used > 1e-300)
+        try:
+            f.go()
+        except CourseError:
+            if failed:
+                raise
+            # the sizes were guessed: too coarse a guess can drive a stiff course away
+            failed, top = True, np.where(f.used > 0, 1e-4 * f.used, top)
+            continue
+        real = f.reach(f.low, f.high, f.size)
+        coarse = (real > 0) & (f.used > 1e3 * rtol * real) & (f.used > 1e-13 * f.size)
+        coarse &= f.used > 1e-300
         if not coarse.any():
             break
-        top = np.where(coarse, 0.01 * rtol * f.size, top)
+        top = np.where(coarse, 0.01 * rtol * real, top)
     return f
 
 
@@ -422,6 +437,7 @@ class _Follow:
         self.end = cuts[-1]
         self.y = np.array(s.start, float)
         self.size = np.abs(self.y)  # largest so far
+        self.low, self.high = self.y.copy(), self.y.copy()
         self.used = np.zeros(len(self.y))  # largest absolute tolerance used
         self.pieces, self.seen = Pieces(), list(cuts)
         self.free = [(i, j) for i, j in enumerate(s.jumps) if not j.fixed]
@@ -431,6 +447,7 @@ class _Follow:
         self.events, self.last = 0, -math.inf  # short events found, and the last jump
         self.lo = self.hi = 0.0
         self.modes: dict[int, float] = {}
+        self.move: Arr = np.zeros(len(self.y))  # how far each state may go in this stretch
 
     def look(self, t: Arr, x: Arr) -> Table:
         s = self.s
@@ -446,12 +463,10 @@ class _Follow:
 
     def tolerance(self, a: float, b: float) -> Arr:
         """How small a value may matter from here on: each state on its own scale. A state at rest
-        or still nearly at rest,
-        gets the size that its rate, or the states that move it, will soon give it."""
-        y, size = np.abs(self.y), self.size
-        scale = np.maximum(y, 1e-3 * size)
-        move = np.zeros(len(y))
-        for _ in range(len(y)):
+        or still nearly at rest gets the size that its rate, or the states that move it, will soon
+        give it. What counts for a large value is how far it moves (a temperature in kelvin)."""
+        move = np.zeros(len(self.y))
+        for _ in range(len(move)):
             before = move
             for t in np.linspace(a, b, 9)[1:-1]:
                 try:
@@ -463,11 +478,21 @@ class _Follow:
                 move = np.maximum(move, f * (b - a))
             if ((move > 0) == (before > 0)).all():
                 break
+        self.move = move
+        y = self.reach(self.low, self.high, np.abs(self.y), move)
+        size = self.reach(self.low, self.high, self.size, move)
+        scale = np.maximum(y, 1e-3 * size)
         scale = np.where(y > 0, np.maximum(scale, 1e-6 * move), np.maximum(scale, move))
         scale = np.where(scale > 0, scale, 1.0)
         out: Arr = np.minimum(0.1 * self.rtol * np.clip(scale, 1e-270, 1e30), self.top)
         self.used = np.maximum(self.used, out)
         return out
+
+    @staticmethod
+    def reach(low: Arr, high: Arr, size: Arr, move: Arr | float = 0.0) -> Arr:
+        """The size of a value, or how far it moves, whichever is less."""
+        way = np.maximum(high - low, move)
+        return np.where(way > 1e-13 * size, np.minimum(size, way), size)
 
     def go(self) -> None:
         for a0, b0, most in zip(self.cuts[:-1], self.cuts[1:], self.longest, strict=True):
@@ -515,7 +540,7 @@ class _Follow:
                         if (
                             which >= 0
                             and (
-                                off <= 100 * self.rtol * np.maximum(np.abs(hasty), self.size)
+                                off <= 100 * self.rtol * self.reach(self.low, self.high, self.size)
                             ).all()
                         ):
                             self.doubt[which] -= 1
@@ -555,15 +580,26 @@ class _Follow:
             self.y = np.asarray(way.at(np.array([until]))[:, 0], float)
             ends = way.at(np.minimum(np.array(way.t1), until))
             self.size = np.maximum(self.size, np.abs(ends).max(axis=1))
+            self.low = np.minimum(self.low, ends.min(axis=1))
+            self.high = np.maximum(self.high, ends.max(axis=1))
 
     def stretch(self, a: float, b: float, most: float
                 ) -> tuple[Pieces, tuple[float, int, float] | None]:  # fmt: skip
         """Solve until ``b`` or until something jumps."""
         way = Pieces()
-        solver = LSODA(self.rate, a, self.y, b, max_step=min(most, b - a), rtol=self.rtol,
-                       atol=self.tolerance(a, b))  # fmt: skip
+        base = self.tolerance(a, b)
+        low, high = self.low.copy(), self.high.copy()
+        # the solver would take its accuracy from the size of a value; here it comes from how far
+        # the value has moved, so it is given anew for every step (the solver reads this array)
+        allowed = base.copy()
+        solver = LSODA(self.rate, a, self.y, b, max_step=min(most, b - a), rtol=3e-14,
+                       atol=allowed)  # fmt: skip
+        solver._lsoda_solver._integrator.call_args[1] = allowed
         while solver.status == "running":
+            near = self.reach(low, high, np.abs(solver.y), self.move)
+            allowed[:] = base + self.rtol * near + 1e-13 * np.abs(solver.y)
             solver.step()
+            low, high = np.minimum(low, solver.y), np.maximum(high, solver.y)
             if solver.status == "failed" or not np.isfinite(solver.y).all():
                 raise CourseError("the course runs away or cannot be followed to the end")
             t0, t1 = float(solver.t_old), float(solver.t)
@@ -628,7 +664,11 @@ class _Follow:
             h = wide[first[:-1]]
             slope = np.gradient(r)
             total = total - np.repeat(h, np.diff(first)) / 12 * (slope - slope[begin])
-            most = np.maximum(self.size[k], np.maximum.accumulate(np.abs(x[k]))[first[1:] - 1])
+            ends = first[1:] - 1
+            most = np.maximum(self.size[k], np.maximum.accumulate(np.abs(x[k]))[ends])
+            low = np.minimum(self.low[k], np.minimum.accumulate(x[k])[ends])
+            high = np.maximum(self.high[k], np.maximum.accumulate(x[k])[ends])
+            most = self.reach(low, high, most)
             room = np.maximum(1e-5 * rough, 100 * self.rtol * most)
             with np.errstate(all="ignore"):
                 part = np.maximum.reduceat(np.abs(total - moved[k]), first[:-1]) / room

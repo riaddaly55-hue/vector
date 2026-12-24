@@ -480,3 +480,27 @@ def test_a_course_that_missed_something_says_so() -> None:
 def test_a_corner_before_a_wide_bell_is_followed(rate: str, value: float) -> None:
     r = formula.Model(f"dQ/dt = {rate}\nQ(0) = 0").run({}, 100, 20)
     assert r["final"]["Q"] == pytest.approx(value, rel=1e-4)
+
+
+@pytest.mark.parametrize("rtol", [1e-9, 1e-8, 1e-7])
+@pytest.mark.parametrize(
+    ("text", "end", "name", "right"),
+    [
+        ("m=2\nc=460\nP=8\nT=0.8\ndK/dt=P*max(0,sin(2*pi*t/T))^2/(m*c)\nK(0)=293.15\nr=K-293.15",
+         100, "r", 200 / 920),
+        ("q=0.2\nT=0.8\ndM/dt=-q*max(0,sin(2*pi*t/T))^2\nM(0)=5000\nr=5000-M", 80, "r", 4),
+        ("a=3\nT=1\ndp/dt=a*max(0,sin(2*pi*t/T))^2\np(0)=101325\nr=p-101325", 100, "r", 75),
+        ("a=3\nT=1\ndp/dt=a*max(0,sin(2*pi*t/T))^2\np(0)=101325\nr=p-101325", 20, "r", 15),
+        # steep fronts narrower than the looks of the check: right, and said to be
+        ("dx/dt=v\ndv/dt=1000*(1-x^2)*v-x\nx(0)=2\nv(0)=0", 3000, "x", -1.5106069),
+        ("k=1e7\ndx/dt=-k*x*y^2\ndy/dt=k*x*y^2-0.5*y\nx(0)=1\ny(0)=1e-6", 10, "y", 0.00709258),
+        ("dx/dt=-0.04*x+1e4*y*z\ndy/dt=0.04*x-1e4*y*z-3e7*y^2\ndz/dt=3e7*y^2\nx(0)=1\ny(0)=0\nz(0)=0",
+         1e5, "x", 0.01786592),
+    ],
+    ids=["steel", "tank", "vessel", "vessel-short", "van-der-pol", "autocatalysis", "robertson"],
+)  # fmt: skip
+def test_small_changes_of_large_values_and_steep_fronts(
+    text: str, end: float, name: str, right: float, rtol: float
+) -> None:
+    got = formula.Model(text).run({}, end=end, rtol=rtol)
+    assert got["sure"] and got["final"][name] == pytest.approx(right, rel=4e-3)

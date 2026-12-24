@@ -533,6 +533,19 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.at_mpa", "stiffness after the asked time, MPa"),
         ("data.creep_pct", "creep strain after that time, %"),
     ],
+    "telemetry.link": [
+        _TEXT,
+        ("data.load", "share of the time the line is busy (none for radio)"),
+        ("data.useful", "share of the frames that come in time"),
+        ("data.delay_ms.p99", "delay of 99 % of the frames, ms"),
+        ("data.rate_most_hz", "most frames per second (none for radio)"),
+        ("data.ok", "all checks passed"),
+    ],
+    "telemetry.display": [
+        _TEXT,
+        ("data.p95_deg", "error of the tag 95 % of the time, degrees"),
+        ("data.delay_ms", "age of the picture, ms"),
+    ],
     "testlab.plan": [
         _TEXT,
         ("data.total", "number of runs"),
@@ -932,6 +945,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "testlab.lap": {},
     "testlab.ageing": {},
     "testlab.relax": {},
+    "telemetry.link": {"channels": 6, "seconds": 5},
+    "telemetry.display": {"seconds": 5},
     "testlab.plan": {},
     "testlab.compare": {},
     "testlab.effects": {},

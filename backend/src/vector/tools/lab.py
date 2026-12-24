@@ -288,7 +288,8 @@ def _body(out: dict[str, Any]) -> Any:
 
 
 UNSURE = ("the course found does not agree with its own equations, so the solver passed over "
-          "something short; take a shorter time")  # fmt: skip
+          "something short or too steep; take another time, or make sudden "
+          "things more gradual")  # fmt: skip
 LATE = "the runs take much longer than the first one did: allow more time or ask for fewer runs"
 
 
@@ -308,7 +309,7 @@ class Rig:
 
             self.model = Model(a.model)
             # shares and spreads need less accuracy than a best value
-            self.rtol = 1e-6 if getattr(a, "kind", "") in ("sensitivity", "scatter") else 1e-8
+            self.rtol = 1e-7 if getattr(a, "kind", "") in ("sensitivity", "scatter") else 1e-8
             #: only these need their largest and smallest value
             self.peaks = {n.rsplit(".", 1)[0] for o in getattr(a, "outputs", [])
                           if (n := o.name).endswith((".most", ".least"))}  # fmt: skip
@@ -559,8 +560,9 @@ async def _model(a: ModelArgs, ctx: ToolContext) -> LabOut:
     if m.rates and not r["sure"]:
         text += f"Do not rely on these numbers: {UNSURE}. "
     elif m.rates and (r.get("steady") is None or r["steady"] > 1e-3):
-        text += ("The numbers at the end depend on the accuracy of the solution: the course is "
-                 "too sensitive to be followed that far. ")  # fmt: skip
+        text += ("The numbers at the end depend on the accuracy of the solution, so do not "
+                 "trust them beyond that: the course is very sensitive, or has many very short "
+                 "events. ")  # fmt: skip
     units = {k: u for k, u in m.units.items() if u}
     if units:
         text += "Units as you wrote them, not checked. "

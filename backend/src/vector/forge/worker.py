@@ -53,6 +53,8 @@ _BLOCKED_PREFIXES = (
     "os.forkpty",
     "os.system",
     "os.killpg",
+    "signal.pidfd_send_signal",
+    "signal.pthread_kill",
     "os.symlink",
     "os.link",
     "os.chown",

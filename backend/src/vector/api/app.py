@@ -56,6 +56,7 @@ from vector.api import science as science_routes
 from vector.api import simulation_domains as simulation_domain_routes
 from vector.api import simulations as simulation_routes
 from vector.api import spatial as spatial_routes
+from vector.api import telemetry as telemetry_routes
 from vector.api import tools as tool_routes
 from vector.api import twin as twin_routes
 from vector.api import vault as vault_routes
@@ -826,6 +827,8 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(voice_routes.build_router(API, [Depends(require_token)]))
     app.add_api_websocket_route(f"{API}/chat", chat_routes.chat_socket)
     app.add_api_websocket_route(f"{API}/twin/ws", twin_routes.twin_socket)
+    app.add_api_websocket_route(f"{API}/telemetry/ws", telemetry_routes.view_socket)
+    app.add_api_websocket_route(f"{API}/telemetry/device", telemetry_routes.device_socket)
     app.add_api_websocket_route(f"{API}/voice", voice_routes.voice_socket)
 
     dist = settings.frontend_dist or _default_dist()

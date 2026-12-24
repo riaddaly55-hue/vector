@@ -53,6 +53,7 @@ _VERSIONS = {
     "forge.body": "0.2.0",
     "forge.design": "0.2.1",
     "forge.make": "0.1.1",
+    "forge.firmware": "0.1.1",
 }
 RENDER_CAPABILITY = "forge.render"
 

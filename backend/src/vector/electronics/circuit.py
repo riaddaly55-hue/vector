@@ -149,6 +149,8 @@ def _part(words: list[str]) -> Part:
         if kind == "U":
             if model != "opamp" or len(rest) > 1:
                 raise wrong("the only model is opamp")
+            if not 1 <= extra.get("gbw", 1e6) <= 1e11 or not 0.1 <= extra.get("rail", 12.0) <= 1e3:
+                raise wrong("gbw from 1 Hz to 100 GHz, rail from 0.1 to 1000 V")
             return Part(name, kind, nodes, model=model, extra=extra)
         if model not in MODELS or MODELS[model][0] != kind or len(rest) > 1:
             known = ", ".join(k for k, v in MODELS.items() if v[0] == kind)
@@ -158,8 +160,8 @@ def _part(words: list[str]) -> Part:
         if len(rest) != 2:
             raise wrong("a switch needs its rate and duty")
         hz, duty = number(rest[0]), number(rest[1])
-        if not 0 < hz <= 5e6 or not 0 < duty < 1:
-            raise wrong("rate up to 5 MHz, duty between 0 and 1")
+        if not 1e-3 <= hz <= 5e6 or not 0 < duty < 1:
+            raise wrong("rate from 1 mHz to 5 MHz, duty between 0 and 1")
         if extra.get("ron", 1.0) <= 0:
             raise wrong("ron must be above zero")
         return Part(name, kind, nodes, wave=(hz, duty), extra=extra)
@@ -169,10 +171,10 @@ def _part(words: list[str]) -> Part:
         need = {"sine": (2, 3), "pulse": (4, 4), "step": (3, 3)}[shape]
         if not need[0] <= len(given) <= need[1]:
             raise wrong(f"{shape} needs {need[0]} numbers")
-        if shape == "sine" and not 0 < given[1] <= 1e9:
-            raise wrong("the frequency must be above zero")
-        if shape == "pulse" and (not 0 < given[2] <= 1e8 or not 0 < given[3] < 1):
-            raise wrong("the frequency must be above zero, the duty between 0 and 1")
+        if shape == "sine" and not 1e-3 <= given[1] <= 1e9:
+            raise wrong("the frequency must lie between 1 mHz and 1 GHz")
+        if shape == "pulse" and (not 1e-3 <= given[2] <= 1e8 or not 0 < given[3] < 1):
+            raise wrong("frequency from 1 mHz to 100 MHz, duty between 0 and 1")
         if shape == "step" and given[2] < 0:
             raise wrong("the step must not lie before the start")
         return Part(name, kind, nodes, wave=(shape, *given))

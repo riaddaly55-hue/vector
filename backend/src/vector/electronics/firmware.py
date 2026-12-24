@@ -23,7 +23,7 @@ class FirmwareSpec(BaseModel):
     kp: float = Field(0.03, ge=-1e6, le=1e6, description="% output per unit of error")
     ki: float = Field(0.4, ge=-1e6, le=1e6, description="% per unit and second")
     kd: float = Field(0.0, ge=-1e6, le=1e6)
-    filter_s: float = Field(0.02, gt=0, le=100, description="filter of the derivative")
+    filter_s: float = Field(0.02, ge=1e-4, le=100, description="filter of the derivative")
     band: float = Field(1.0, ge=0, le=1e6, description="switch: on below target - band/2")
     zero_v: float = Field(0.5, ge=0, le=5, description="sensor voltage at value 0")
     per_volt: float = Field(1000.0, ge=-1e6, le=1e6, description="sensor units per volt")
@@ -44,6 +44,9 @@ class FirmwareSpec(BaseModel):
     def _fits(self) -> Self:
         if self.per_volt == 0:
             raise ValueError("per_volt must not be zero")
+        for key in ("target", "kp", "ki", "kd", "band", "zero_v", "per_volt"):
+            if 0 < abs(getattr(self, key)) < 1e-9:  # float32 on the chip has no such steps
+                raise ValueError(f"{key} is too close to zero: use 0 or at least 1e-9")
         if self.lowest_v >= self.highest_v:
             raise ValueError("lowest_v must lie below highest_v")
         volts = self.zero_v + self.target / self.per_volt
@@ -198,6 +201,7 @@ def source(s: FirmwareSpec) -> str:
     low = max(0, int(-(-s.lowest_v * 1024 // 5)))
     high = min(1023, int(s.highest_v * 1024 / 5))
     slow = {64: 4, 256: 6, 1024: 7}[scale]
+    broken = "raw < RAW_LOW || raw > RAW_HIGH" if low else "raw > RAW_HIGH"
     return f"""/* Made by VECTOR for an ATmega328P at 16 MHz, reference voltage 5 V.
    Sensor on A0, output on PB1 (pin 9), PB5 is high while a step is calculated, frames on TX.
    Tried on a simulated chip only: begin on the bench with a safe load and an emergency stop. */
@@ -300,7 +304,7 @@ int main(void)
         PORTB |= _BV(PORTB5);
         uint16_t raw = reading();
         float y = (raw * VOLT - ZERO_V) * PER_VOLT, out = 0.0f;
-        uint8_t broken = raw < RAW_LOW || raw > RAW_HIGH;
+        uint8_t broken = {broken};
         if (broken) {{ {reset} }}
         else out = control(y);
         set_output(out);

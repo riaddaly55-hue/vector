@@ -8,7 +8,9 @@ not here. The mapping from the final vision to the catalog is in
 ## Checkpoint (2026-12-24: slicing, milling and electronics built)
 
 - Built since: print layers and milling paths (`docs/machine.md`), electronics lab (`docs/electronics.md`), robot arm in one request.
-- Running: seventh review of #8. Open: audit and review of the electronics tools; one review of robot arm, `system.*`, drawings,
+- #8: seventh review 3.5/5 (small changes of large values); fixed, eighth review running. Electronics: audit passed after ten fixes.
+- Telemetry link and wearable display: calculations, live channel and bridge built; the HUD view is next.
+- Owner, later: simavr is GPL 3 as far as known (only matters if VECTOR is passed on). Open: review of the electronics tools; one review of robot arm, `system.*`, drawings,
   slicing and milling; then capabilities 9 (telemetry link), 15 (long projects), 16 (deep research) and 17 of directive 4.
 
 ## Checkpoint (2026-12-23, late night: #8 reworked, machine systems built)

@@ -201,11 +201,11 @@ def _check(name: str, ok: bool, detail: str) -> dict[str, str]:
 def op_build(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     s = FirmwareSpec.model_validate(args.get("firmware") or {})
     code, size = build(s, ctx)
-    ctx.engines["simavr"] = "libsimavr.so.2"
+    ctx.engines["simavr"] = "libsimavr.so.2 (says no version)"
     chip = Chip(code, s)
     chip.run()
     # the same with a sensor that breaks off at a third of a short run
-    n = min(s.run_s, max(0.12, 30 * s.step_s))
+    n = min(6.0, max(0.12, 30 * s.step_s, 9 * s.every * s.step_s))
     short = s.model_copy(update={"run_s": n, "push": 0.0, "report_hz": 0})
     broken = Chip(code, short, broken_from=n / 3)
     broken.run()
@@ -224,6 +224,13 @@ def op_build(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     load = max(chip.busy) / CLOCK / dt
     rate = 1 / dt
     after = [x for t, _, _, x in broken.samples if t > (n / 3 + 2.5 * dt) * CLOCK]
+    low, high = s.lowest_v * 1024 / 5, s.highest_v * 1024 / 5
+    odd = sum(not low - 1 <= raw <= high + 1 for _, _, raw, _ in chip.samples)
+    # what can show that the program noticed: its output going off, or the flag in its frames
+    drove = max((x for t, _, _, x in broken.samples if t < n / 3 * CLOCK), default=0.0) > 0
+    flags = [g[1] for g in frames(bytes(broken.bytes))[0]]
+    flagged = len(flags) >= 3 and flags[0] == 0 and flags[-1] == 1
+    unseen = not drove and not (len(flags) >= 3 and flags[0] == 0) and not low < 1
     due = int(s.run_s / dt) // s.every if s.every else 0
     checks = [
         _check("fits", size["flash_share"] <= 0.95 and size["ram_share"] <= 0.75,
@@ -235,9 +242,22 @@ def op_build(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         _check("same_as_model", worst <= allowed,
                f"output within {worst:.2f} % points of the same controller in double precision "
                f"({allowed:.2g} allowed)"),
-        _check("sensor_fault", bool(after) and max(after) == 0,
-               "output off within three samples after the sensor breaks off"),
+        _check("sensor_in_range", not odd,
+               f"{odd} of {len(chip.samples)} readings lay outside the range of a whole sensor"),
     ]  # fmt: skip
+    notes: list[str] = []
+    if low < 1:
+        notes.append("a sensor that breaks off to 0 V is not noticed: lowest_v is 0")
+    elif unseen:
+        notes.append("not tried whether a broken sensor is noticed: the output was off before, and "
+                     "no frames were there to say it")  # fmt: skip
+    else:
+        seen = [*(["output off within three samples"] if drove else []),
+                *(["frames say so"] if flagged else [])]  # fmt: skip
+        quiet = bool(after) and max(after) == 0
+        checks.append(_check("sensor_fault", quiet and (flagged or len(flags) < 3),
+                             "after the sensor breaks off: " + (", ".join(seen) if quiet
+                             and seen else "the program does not notice")))  # fmt: skip
     if s.every:
         checks.append(_check("frames", lost <= FRAME and len(good) >= due - 1
                              and all(a[0] == k & 255 for k, a in enumerate(good))
@@ -260,6 +280,7 @@ def op_build(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             "the machine is a first-order model: gain, time constant and one disturbance",
             "chip, converter and sensor without noise; pulse length from the timer's register",
             "ran on a simulated chip (simavr), never on hardware",
+            *notes,
         ],
     }  # fmt: skip
     if s.mode != "monitor":

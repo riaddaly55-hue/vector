@@ -291,6 +291,20 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Compute control loops, batteries, wiring, heat networks, failure analysis "
             "and stop logic on validated input; no code, files, network, processes or devices",
         ),
+        # Telemetry (Directive #4: 9, 13): the link model, and the live feed
+        CapabilitySpec(
+            "telemetry.model",
+            Risk.R0,
+            description="Compute a simulated data link and the error of a tag on a wearable "
+            "display on validated numbers; no code, files, network, processes or devices",
+        ),
+        CapabilitySpec(
+            "telemetry.feed",
+            Risk.R1,
+            description="Live feed of readings into the HUD for minutes: from a simulated device, "
+            "or received from one device of the owner that shows a code made for this session. "
+            "Receive only: nothing is ever sent to the device; readings are kept in memory only",
+        ),
         # Virtual laboratory (Directive #8)
         CapabilitySpec(
             "lab.compute",
