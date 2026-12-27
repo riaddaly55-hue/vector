@@ -2296,6 +2296,80 @@ def _lab(text: str) -> EngineIntent | None:
     return EngineIntent("lab.model", args, "virtual laboratory", {"en": en, "ar": ar})
 
 
+_TASK = r"(?:the\s+)?(?:task\s+|المهمة\s+|مهمة\s+)?(T\d{1,4})"
+_IN_PROJECT = r"(?:\s+(?:in|of|to)\s+(?:the\s+)?project\s+(?P<p>[^:]{1,120}?)|\s+(?:في|إلى)\s+(?:ال)?مشروع\s+(?P<q>[^:]{1,120}?))?"  # noqa: E501
+_STATES = (
+    ("done", r"done|finished|completed?|ready|تمت|انتهت|منجزة|مكتملة"),
+    ("doing", r"started|running|in progress|بدأت|جارية"),
+    ("blocked", r"blocked|stuck|متوقفة|معطلة"),
+    ("dropped", r"dropped|cancell?ed|not needed|ملغاة"),
+)
+_PROJECT_STATE = re.compile(
+    rf"^(?:please\s+)?(?:mark\s+|set\s+)?{_TASK}\s+(?:is\s+|as\s+|to\s+|has\s+|now\s+)*"
+    rf"(?P<s>{'|'.join(p for _, p in _STATES)}){_IN_PROJECT}"
+    r"(?:\s*(?:,|because|since|:|لأن|بسبب)\s*(?P<why>.{3,500}))?$", re.I)  # fmt: skip
+_PROJECT_BOARD = re.compile(
+    r"^(?:(?:please\s+)?(?:show|open|what\s+is|what's|give\s+me|how\s+is|where\s+is)\s+(?:me\s+)?)?"
+    r"(?:the\s+)?(?:(?:project\s+(?:board|status|forecast|plan))(?:\s+(?:of|for)\s+(?P<p>.{1,120}))?"
+    r"|(?:status|board|forecast|plan|next(?:\s+(?:task|tasks|step|steps))?)\s+(?:of|in|for)\s+"
+    r"(?:the\s+)?project(?:\s+(?P<q>.{1,120}))?|my\s+projects)$"
+    r"|^(?:اعرض\s+)?(?:لوحة|حالة|توقعات)\s+(?:ال)?مشروع(?:\s+(?P<r>.{1,120}))?$", re.I)  # fmt: skip
+_PROJECT_NEW = re.compile(
+    r"^(?:please\s+)?(?:create|open|start|begin)\s+(?:a\s+)?(?:new\s+)?project\s+"
+    r"(?:called|named)\s+(?P<p>[^\n:]{1,200}?)\s*(?::\s*(?P<l>.+))?$"
+    r"|^(?:أنشئ|افتح|ابدأ)\s+مشروع(?:ا|اً)?\s+(?:جديد(?:ا|اً)?\s+)?(?:باسم|اسمه)\s+"
+    r"(?P<q>[^\n:]{1,200}?)\s*(?::\s*(?P<m>.+))?$", re.I | re.S)  # fmt: skip
+_PROJECT_DECIDE = re.compile(
+    r"^(?:decision|decided|we\s+decided|record\s+(?:the|a)\s+decision)\s+(?:in|for)\s+(?:the\s+)?"
+    r"project\s+(?P<p>[^:\n]{1,120}):\s*(?P<w>.{3,900}?)\s*,?\s+(?:because|since)\s+(?P<y>.{3,900})$"
+    r"|^قرار\s+في\s+(?:ال)?مشروع\s+(?P<q>[^:\n]{1,120}):\s*(?P<v>.{3,900}?)\s*،?\s+(?:لأن|بسبب)\s+"
+    r"(?P<z>.{3,900})$", re.I | re.S)  # fmt: skip
+_PROJECT_ADD = re.compile(
+    r"^(?:please\s+)?add\s+(?:a\s+|the\s+)?task\s+[\"“']?(?P<t>[^\"”\n]{2,200}?)[\"”']?"
+    r"(?:,?\s+(?:taking|for|of|\()\s*(?P<d>\d+(?:\.\d+)?)\s*(?:working\s+)?days?\)?)?"
+    r"(?:,?\s+after\s+(?P<n>T\d{1,4}(?:\s*(?:,|and)\s*T\d{1,4})*))?"
+    r"\s+to\s+(?:the\s+)?project(?:\s+(?P<p>.{1,120}))?$", re.I)  # fmt: skip
+
+
+def _project(text: str) -> EngineIntent | None:
+    """ "Project status of Pump test"; "T12 is done"; "decision in project Pump test: ... because
+    ..."; "create a project called Pump test: task | 3 | #1". Tasks are named by their id."""
+    s = text.translate(_AR_NUM).strip().rstrip(".!؟?").strip()
+    if not s or len(s) > 8000:
+        return None
+
+    def made(tool: str, args: dict[str, Any], en: str, ar: str) -> EngineIntent:
+        args = {k: v for k, v in args.items() if v}
+        return EngineIntent(f"project.{tool}", args, "long projects", {"en": en, "ar": ar})
+
+    def first(m: re.Match[str], *names: str) -> str:
+        return next((m[n].strip(" \"“”'") for n in names if m[n]), "")
+
+    if m := _PROJECT_NEW.match(s):
+        return made("edit", {"action": "create", "name": first(m, "p", "q"),
+                             "lines": first(m, "l", "m")}, "New project", "مشروع جديد")  # fmt: skip
+    if m := _PROJECT_DECIDE.match(s):
+        return made("edit", {"action": "decide", "project": first(m, "p", "q"),
+                             "what": first(m, "w", "v"), "why": first(m, "y", "z")},
+                    "Decision kept", "حفظ القرار")  # fmt: skip
+    if "\n" in s or _SEQUENCE_WORD.search(s):
+        return None
+    if m := _PROJECT_STATE.match(s):
+        state = next(k for k, p in _STATES if re.fullmatch(p, m["s"], re.I))
+        return made("edit", {"action": "state", "task": m[1].upper(), "status": state,
+                             "project": first(m, "p", "q"), "why": (m["why"] or "").strip()},
+                    f"{m[1].upper()}: {state}", f"تحديث {m[1].upper()}")  # fmt: skip
+    if m := _PROJECT_ADD.match(s):
+        task = {"title": m["t"].strip(), "needs": re.findall(r"T\d+", m["n"] or "", re.I)}
+        if m["d"]:
+            task["days"] = float(m["d"])
+        return made("edit", {"action": "add", "project": first(m, "p"), "tasks": [task]},
+                    "New task", "مهمة جديدة")  # fmt: skip
+    if m := _PROJECT_BOARD.match(s):
+        return made("board", {"project": first(m, "p", "q", "r")}, "Project board", "لوحة المشروع")
+    return None
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -2315,6 +2389,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _protect,
     _testlab,
     _lab,
+    _project,
     _home,
 ]
 

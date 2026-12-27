@@ -8,7 +8,7 @@ from typing import Any
 
 from vector.telemetry.device import HEAD, Head
 from vector.telemetry.frames import Channel, Decoder, encode, size
-from vector.telemetry.link import Link, LinkSpec, Receiver
+from vector.telemetry.link import WINDOW, Link, LinkSpec, Receiver
 
 FRAMES = 60_000
 
@@ -38,6 +38,11 @@ def study(s: LinkSpec, channels: int, rate_hz: float, seconds: float, buffer_ms:
     n = int(rate_hz * seconds)
     if not 20 <= n <= FRAMES:
         raise ValueError(f"rate times length must give 20 to {FRAMES} frames, not {n}")
+    if s.kind == "radio" and s.jitter_ms / 1000 * rate_hz * 12 > WINDOW:
+        raise ValueError(
+            f"at {rate_hz:g} frames a second a delay of {s.jitter_ms:g} ms brings frames so late "
+            "that their count could be mistaken; send less often"
+        )
     chans = [Channel(f"c{i}", "", -1, 1) for i in range(channels)]
     long, link = size(channels), Link(s, seed)
     decoder, rx = Decoder(chans), Receiver(timeout_ms / 1000)

@@ -13,7 +13,7 @@ export type Event =
   | { type: "data"; now: number; rows: Row[]; skipped: number; stale: boolean; quiet_ms: number | null; stats: Stats; real?: [number, number] };
 export type Command = { cmd: "start"; device: "bench" | "head"; rate_hz: number; link: Way } | { cmd: "link"; link: Way } | { cmd: "machine"; target?: number; load?: number; fault?: string } | { cmd: "pair" } | { cmd: "stop" };
 
-export const WINDOW_S = 20, MOST_ROWS = 120_000;
+export const WINDOW_S = 20, MOST_ROWS = 120_000, MOST_BACK = 2000;
 /** Seconds that a turning rate is trusted for: after that a tag stands still. */
 const AHEAD_S = 0.3;
 export interface Look { now: number; real: [number, number]; plain: [number, number]; ahead: [number, number] }
@@ -40,7 +40,9 @@ export class Course {
     this.now = e.now; this.at = clock; this.stale = e.stale; this.quiet = e.quiet_ms ?? 0; this.stats = e.stats; this.skipped += e.skipped;
     for (const r of e.rows) {
       let i = this.rows.length;
-      while (i > 0 && this.rows[i - 1]![0] > r[0]) i--;
+      // a late frame lands near the end; one from far back would make every message slow
+      if (i > MOST_BACK && this.rows[i - MOST_BACK]![0] > r[0]) { this.skipped++; continue; }
+      if (i && this.rows[i - 1]![0] > r[0]) i = this.from(r[0], true);
       if (i === this.rows.length) { this.rows.push(r); } else this.rows.splice(i, 0, r);
       if (r[4]) this.last = r;
     }
@@ -55,9 +57,9 @@ export class Course {
     if (this.looks.length > 250) this.looks.splice(0, 50);
   }
   /** First row of the last seconds. */
-  from(t: number): number {
+  from(t: number, after = false): number {
     let a = 0, b = this.rows.length;
-    while (a < b) { const m = (a + b) >> 1; if (this.rows[m]![0] < t) a = m + 1; else b = m; }
+    while (a < b) { const m = (a + b) >> 1; if (this.rows[m]![0] < t || (after && this.rows[m]![0] === t)) a = m + 1; else b = m; }
     return a;
   }
   /** Share of frames missing over the last ten seconds, not since the start: a link may have got better or worse. */

@@ -185,6 +185,9 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "lab.fields",
     "lab.investigate",
     "lab.records",
+    # long projects (docs/projects.md)
+    "project.board",
+    "project.edit",
     "discovery.analyze_dataset",
     "web.search_scholarly",
     "home.list",
@@ -240,6 +243,7 @@ ENGINE_OF = {
     "system": "machine systems",
     "machine": "machine design",
     "lab": "virtual laboratory",
+    "project": "long projects",
     "feasibility": "feasibility",
     "discovery": "discovery",
     "web": "research",

@@ -239,7 +239,7 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "experiments and investigations are pure: no Guardian, storage, tools, web layer, HTTP or processes"
 type = "forbidden"
-source_modules = ["vector.inquiry"]
+source_modules = ["vector.inquiry", "vector.projects"]
 forbidden_modules = [
     "vector.guardian", "vector.persistence", "vector.tools", "vector.api", "vector.cli",
     "vector.core", "vector.agents", "fastapi", "uvicorn", "httpx", "socket", "subprocess",
@@ -275,6 +275,7 @@ layers = [
     "vector.systems",
     "vector.telemetry",
     "vector.inquiry",
+    "vector.projects",
     "vector.sensors",
     "vector.geometry",
     "vector.design",

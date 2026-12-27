@@ -24,6 +24,7 @@
 .vx-tm-row { display: flex; gap: 8px; margin: 14px 0; }
 .vx-tm-code { margin-top: 12px; font-size: 12px; }
 .vx-tm-code pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; border: 1px solid var(--vx-line-2); border-radius: 4px; font-size: 11px; user-select: all; }
+.vx-tm-warn { color: var(--vx-orange); }
 .vx-tm-pick.low { margin-top: 12px; }
 .vx-tm-strips[data-few] { flex: none; grid-auto-rows: 230px; }
 .vx-tm .vx-ms-side > .vx-btn { margin-top: 12px; }

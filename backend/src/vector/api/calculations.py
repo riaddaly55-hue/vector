@@ -2,7 +2,7 @@
 
 ``POST /{family}/{tool}`` runs one tool through the tool service, so Guardian decides it (R0
 capabilities: actuator, robot, sensor, headset, light and protection models, ``forge.compute``;
-keeping an investigation is R1).
+keeping an investigation or a project is R1).
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from vector.tools import (
     lab,
     lighting,
     machine,
+    projects,
     protection,
     robotics,
     sensing,
@@ -43,6 +44,7 @@ FAMILIES: dict[str, tuple[str, dict[str, Any]]] = {
     "telemetry": ("telemetry", dict(telemetry.ARGS)),
     "machine": ("machine", dict(machine.ARGS)),
     "lab": ("lab", dict(lab.ARGS)),
+    "project-board": ("project", dict(projects.ARGS)),
 }
 
 

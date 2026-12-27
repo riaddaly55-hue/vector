@@ -1,0 +1,23 @@
+/** Words of the project board. */
+const W = {
+  title: ["Projects", "المشاريع"], note: ["tasks, what they need, decisions, and a forecast from your own estimates", "المهام وما تحتاج إليه والقرارات وتوقع مبني على تقديراتك"], close: ["Close", "إغلاق"], back: ["Back to the overview", "العودة إلى النظرة العامة"], loading: ["Opening the projects…", "جارٍ فتح المشاريع…"],
+  projects: ["Projects", "المشاريع"], none: ["No project yet.", "لا يوجد مشروع بعد."], start_here: ["Open a project at the left, or look at the example first.", "افتح مشروعًا من الجانب، أو انظر إلى المثال أولًا."],
+  "v.board": ["Board", "اللوحة"], "v.plan": ["Plan", "الخطة"], "v.decisions": ["Decisions", "القرارات"], "v.log": ["History", "السجل"],
+  "c.waiting": ["Waiting", "تنتظر"], "c.ready": ["Can start", "يمكن أن تبدأ"], "c.doing": ["Running", "جارية"], "c.blocked": ["Blocked", "متوقفة"], "c.done": ["Done", "منجزة"], "c.dropped": ["Dropped", "ملغاة"],
+  "to.open": ["Reopen", "إعادة فتح"], "to.doing": ["Start", "ابدأ"], "to.done": ["Done", "تمت"], "to.blocked": ["Blocked", "متوقفة"], "to.dropped": ["Drop", "إلغاء"],
+  find: ["Find a task", "ابحث عن مهمة"], more: ["Show all", "عرض الكل"], after: ["after", "بعد"], until: ["until", "حتى"], d: ["d", "يوم"], no_part: ["Other", "أخرى"], no_tasks: ["No tasks yet.", "لا توجد مهام بعد."],
+  "k.chain": ["Holds the end", "تحدد النهاية"], "k.open": ["Has slack", "لها فسحة"], today: ["Today", "اليوم"], planned_end: ["Planned end", "النهاية المخططة"], likely_end: ["80 % chance by", "باحتمال 80 % قبل"], due: ["Due", "الموعد"], planned: ["Planned", "المخطط"],
+  progress: ["Work done", "العمل المنجز"], days_left: ["Working days left", "أيام العمل المتبقية"], milestones: ["Milestones", "المراحل"], likely: ["80 % by", "80 % قبل"], chance: ["chance", "احتمال"], next: ["Can start now", "يمكن أن تبدأ الآن"], holds: ["What holds the end", "ما يحدد النهاية"], holds_note: ["A delay here moves the end.", "أي تأخير هنا يؤخر النهاية."],
+  pace: ["Finished tasks took this many times their estimate; it is counted in:", "استغرقت المهام المنجزة هذا المضاعف من تقديرها، وهو محسوب:"], no_pace: ["Your own pace is counted in after five finished tasks with their real time.", "تُحسب وتيرتك بعد خمس مهام منجزة مع وقتها الفعلي."], from_runs: ["Chances come from drawn durations, runs:", "الاحتمالات من مدد عشوائية، عدد المرات:"],
+  report: ["Save report", "حفظ التقرير"], delete: ["Delete project", "حذف المشروع"], delete_sure: ["Delete for good?", "حذف نهائي؟"],
+  add_task: ["Add a task", "إضافة مهمة"], add_many: ["Add many tasks", "إضافة مهام كثيرة"], add: ["Add", "إضافة"], task: ["Task", "المهمة"], days: ["Working days", "أيام العمل"], low: ["At least", "على الأقل"], high: ["At most", "على الأكثر"], needs: ["Needs", "تحتاج"], part: ["Part", "الجزء"], milestone: ["Milestone", "المرحلة"], note_of: ["Note", "ملاحظة"],
+  lines: ["Tasks, one a line", "المهام، واحدة في كل سطر"], lines_note: ["title | days or least-likely-most | needs | part | milestone. #2 is the second line.", "العنوان | الأيام أو أقل-مرجح-أكثر | تحتاج | الجزء | المرحلة. ‎#2 هو السطر الثاني."],
+  which: ["Which", "أيها"], new: ["New", "جديدة"], name: ["Name", "الاسم"], settings: ["Settings", "الإعدادات"], start: ["Start", "البداية"], people: ["Side by side", "مهام متوازية"], week: ["Working days", "أيام العمل"], free: ["Free days", "أيام العطلة"],
+  new_project: ["New project", "مشروع جديد"], goal: ["Goal", "الهدف"], create: ["Open project", "فتح المشروع"], example: ["Open the example", "فتح المثال"], save: ["Save", "حفظ"], change: ["Change", "تعديل"],
+  add_link: ["Link a result", "ربط نتيجة"], kind: ["Kind", "النوع"], "l.address": ["Web address", "عنوان ويب"], "l.execution": ["Tool run", "تشغيل أداة"], "l.investigation": ["Investigation", "تحقيق"], ref: ["Address or number", "العنوان أو الرقم"], title_of: ["Title", "العنوان"], results: ["Results", "النتائج"],
+  still_waits: ["Still waits for", "ما زالت تنتظر"], spent: ["Days it took", "الأيام الفعلية"], why: ["Reason", "السبب"], slack: ["Slack", "الفسحة"], holds_end: ["none: holds the end", "لا شيء: تحدد النهاية"], often: ["Holds the end in", "تحدد النهاية في"], then: ["Then", "ثم"],
+  what: ["What was decided", "ما تقرر"], reason: ["Why", "لماذا"], instead: ["Not taken", "البديل المتروك"], about: ["Tasks", "المهام"], replaces: ["Replaces", "يحل محل"], replaced_by: ["Replaced by", "حل محله"], decide: ["Keep decision", "حفظ القرار"], not_taken: ["Not taken:", "لم يؤخذ:"], no_decisions: ["No decisions yet.", "لا توجد قرارات بعد."],
+} satisfies Record<string, [string, string]>;
+const side = (i: 0 | 1) => Object.fromEntries(Object.entries(W).map(([k, v]) => [`pj.${k}`, v[i]])) as Record<`pj.${keyof typeof W}`, string>;
+export const projectEn = side(0);
+export const projectAr = side(1);

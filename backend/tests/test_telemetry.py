@@ -334,3 +334,88 @@ def test_firmware_frames_in_one_piece_are_spread_over_time() -> None:
     first = d.feed(one(1), 1.0)
     rest = d.feed(one(2) + one(3) + one(4) + one(5), 1.2)
     assert [f.t_us for f in first + rest] == [1_000_000, 1_050_000, 1_100_000, 1_150_000, 1_200_000]
+
+
+# ---- from the security audit --------------------------------------------------------------------
+@pytest.mark.parametrize("step", [1, 2001, 32767, -1, 7919])
+def test_odd_counts_do_not_slow_the_server(step: int) -> None:
+    data = [encode(TWO, 1, i * step % 65536, i * 100, 0, [1.0, 0.5]) for i in range(4000)]
+    d, r = Decoder(TWO), Receiver()
+    began = time.process_time()
+    for x in data:
+        for f in d.feed(x):
+            r.take(f, 0.0)
+    assert time.process_time() - began < 1.0  # it was 30 s of work for one second of data
+    assert r.missing >= 0
+
+
+def test_a_device_that_starts_again_is_followed() -> None:
+    r = Receiver()
+    for i in range(40000, 40010):
+        r.take(_f(i, i / 100), i / 100)
+    now = 400.1
+    assert not r.take(_f(0, 0.0), now)[0]  # once can be a stray frame
+    got = [r.take(_f(i, i / 100), now + i / 100) for i in (1, 2, 3)]
+    assert [fresh for fresh, _ in got] == [True] * 3 and r.missing == 0 and r.outages == 1
+    assert got[0][1] == pytest.approx(now + 0.01, abs=0.02)  # its time goes on from here
+    r.take(_f(2, 0.02), now)
+    assert r.again == 2
+
+
+def test_a_quick_start_again_inside_the_window_is_followed_too() -> None:
+    r = Receiver()
+    for i in range(5000):
+        r.take(_f(i, i / 100), i / 100)
+    got = [r.take(_f(i, i / 100), 50 + i / 100)[0] for i in range(20)]
+    assert got == [False] * 9 + [True] * 11 and r.missing == 0
+
+
+def test_frames_that_come_far_too_late_are_refused_in_words() -> None:
+    with pytest.raises(ValueError, match="send less often"):
+        study(LinkSpec(kind="radio", jitter_ms=2000, delay_ms=5000), 8, 2000, 30, 50, 200)
+
+
+def test_a_viewer_that_does_not_read_is_closed(
+    client: TestClient, ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector.api import telemetry as T
+
+    monkeypatch.setattr(T, "SEND_S", 0.1)
+    real, stuck = T.WebSocket.send_text, {"on": False}
+
+    async def slow(self: Any, data: str) -> None:
+        if stuck["on"]:
+            await T.asyncio.sleep(60)
+        await real(self, data)
+
+    monkeypatch.setattr(T.WebSocket, "send_text", slow)
+    began = time.monotonic()
+    with _open(client, ctx) as ws:
+        ws.send_text(json.dumps({"cmd": "start"}))
+        _until(ws, "channels")
+        stuck["on"] = True
+        with pytest.raises(WebSocketDisconnect):
+            while True:
+                ws.receive_text()
+    assert time.monotonic() - began < 15
+    assert "telemetry.close" in {e.action for e in ctx.guardian.audit.recent()}
+
+
+def test_refused_devices_are_counted_in_one_entry(client: TestClient, ctx: AppContext) -> None:
+    for _ in range(30):
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+            DEVICE, subprotocols=["vector.telemetry.device.v1", f"code.{'x' * 32}"]):  # fmt: skip
+            pass
+    assert sum(e.action == "telemetry.device" for e in ctx.guardian.audit.recent()) == 1
+
+
+@pytest.mark.parametrize("second", [
+    '{"cmd":"x"}', None])  # fmt: skip
+def test_what_a_device_did_wrong_is_said(client: TestClient, ctx: AppContext, second: Any) -> None:
+    one = {"name": "a", "unit": "V", "low": -10, "high": 10}
+    with _open(client, ctx) as ws, client.websocket_connect(DEVICE, subprotocols=_pair(ws)) as dev:
+        dev.send_text(json.dumps({"channels": [one] if second else [one, {**one, "name": "A"}]}))
+        if second:
+            dev.send_text(second)
+        said = _until(ws, "gone")["message"]
+        assert ("as bytes" if second else "same name") in said

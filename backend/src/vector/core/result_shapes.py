@@ -595,6 +595,14 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.standing", "how far the model is checked"),
         ("data.id", "id of the investigation"),
     ],
+    "project.board": [
+        _TEXT,
+        ("data.forecast.end", "planned end of the project"),
+        ("data.forecast.p80", "day by which it is done with 80 % chance"),
+        ("data.forecast.ready", "ids of the tasks that can start now"),
+        ("data.projects", "id, name, tasks and done of each project"),
+    ],
+    "project.edit": [_TEXT, ("data.id", "id of the project"), ("data.changed", "ids changed")],
     "lab.records": [_TEXT, ("data.investigations", "id, title, status and stage of each")],
     "feasibility.analyze": [
         _TEXT,
@@ -964,6 +972,12 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "model": "L=1\nT=2*pi*sqrt(L/9.81)",
     },
     "lab.records": {},
+    "project.board": {},
+    "project.edit": {
+        "action": "create",
+        "name": "Pump test",
+        "lines": "Choose the sensor | 1-2-3\nBuild the rig | 5 | #1",
+    },
     "feasibility.analyze": {"concept": "personal flight pack"},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},

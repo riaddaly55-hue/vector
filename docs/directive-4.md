@@ -92,12 +92,12 @@ polymer/rheology/adhesion materials → experiments → long projects → deep r
 | 8 | Electronics, power, PCB, firmware | built and audited (ten fixes made), not yet reviewed: `forge.circuit` (ngspice, second solver), `forge.board` (two layers, finished Gerber files read back and checked), `forge.firmware` (compiled, run on a simulated chip), electronics lab ([`electronics.md`](electronics.md)); battery, wire and fuse in `system.power` |
 | 11 | System thermal | built, not yet reviewed: `system.heat`, machine lab |
 | 12 | Safety and reliability | built, not yet reviewed: `system.failures`, `faults`, `reliability`, `stop`, machine lab |
-| 9 | Sensors, fusion, telemetry | sensor models, fusion and placement done with M4 of directive 6; telemetry built, not yet audited or reviewed: live view with a simulated or an own device, `telemetry.link` ([`telemetry.md`](telemetry.md)); no real device tried |
+| 9 | Sensors, fusion, telemetry | sensor models, fusion and placement done with M4 of directive 6; telemetry built, security audit done and its findings fixed, not yet reviewed: live view with a simulated or an own device, `telemetry.link` ([`telemetry.md`](telemetry.md)); no real device tried |
 | 13 | Wearable-device HUD simulation (generic) | optics, audio and wireless done with M6 of directive 6; display fed by live telemetry with the error of its tags built (`telemetry.display`), not yet reviewed |
 | 4 | Manufacturing | built: drawings, hole tables, milling checks, time and cost (`forge.drawing`, `forge.make`), parts list with the arm, print layers (`forge.slice`, PrusaSlicer) and three-axis tool paths (`forge.mill`, checked by simulation); last two audited (fixes made), review open |
 | 14 | Polymer, rheology and adhesion materials science | done with M7 of directive 6 (materials test lab) |
 | 17 | Experiment design and test data | partly: `testlab.plan`, `lab.study`; test data import in the test lab |
-| 15 | Long projects (empty system + generic demo project) | planned |
+| 15 | Long projects (empty system + generic demo project) | built, not yet audited or reviewed: board, plan, forecast, decisions, chat ([`projects.md`](projects.md), [evidence](verification/d4-projects/README.md)) |
 | 16 | Deep research | planned |
 | — | Final integration test (generic small robotic arm) | built, not yet reviewed: `machine.arm`, one sentence runs 12 steps in about a minute with 18 checks, HUD window, drawings, parts list and report (docs/machine.md) |
 

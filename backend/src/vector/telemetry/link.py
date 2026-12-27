@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -87,6 +87,10 @@ class Link:
         return t + s.delay_ms / 1000 + late, data
 
 
+#: frames that may come later than newer ones and still find their place
+WINDOW = 16_384
+
+
 @dataclass
 class Receiver:
     """Follows the count and the clock of a device: what is missing, how old the newest value is."""
@@ -102,51 +106,64 @@ class Receiver:
     arrived: float | None = None
     _high: int | None = None
     _first: int = 0
-    _time: int = 0
-    _gone: set[int] = field(default_factory=set)
+    _time: int = 0  # unwrapped, microseconds
+    _raw: int = 0  # the same moment as the device wrote it
+    #: bit k is set when the frame k before the newest one came; the work per frame is bounded
+    _came: int = 0
+    _odd: int | None = None
+    _odds: int = 0
     _least: float | None = None
 
     def take(self, f: Frame, now: float) -> tuple[bool, float]:
         """(newest so far, seconds on the clock of the device since it started, wraps undone)."""
+        quiet = 0.0 if self.arrived is None else now - self.arrived
         if self._high is None:
             self._high = self._first = f.count
-            self._time = f.t_us
-            fresh, ahead = True, 1
+            self._time = self._raw = f.t_us
+            self._came, ahead = 1, 0
+            fresh, t_us = True, f.t_us
         else:
             ahead = (f.count - self._high + 0x8000) % 0x10000 - 0x8000
-            fresh = ahead > 0
-        long = self._high + ahead if self.seen else f.count
-        if fresh:
-            if self.seen:
-                self._gone.update(range(max(self._high + 1, long - 2000), long))
+            fresh, far = ahead > 0, abs(ahead) > WINDOW
+            if far or (not fresh and self._came & (1 << -ahead)):
+                # not the next, not late, or here already. Once is a stray frame; some in a row
+                # are a device that began to count anew
+                follows = self._odd is not None and 0 < (f.count - self._odd) % 0x10000 <= 64
+                self._odd, self._odds = f.count, self._odds + 1 if follows else 1
+                if self._odds < (2 if far else 10):
+                    self.again += 1
+                    return False, (self._time - (self._raw - f.t_us) % 0x100000000) / 1e6
+                self._high += 1
+                self._high += (f.count - self._high) % 0x10000
+                self._first, self._came, fresh = self._high, 1, True
+                self._time += round(quiet * 1e6)
+                self.outages += quiet <= self.timeout_s  # a longer pause is counted below
+            elif fresh:
                 self.missing += ahead - 1
-                self._time += (f.t_us - self._time) % 0x100000000
-            self._high = long
-            t_us = self._time
-            self.newest = f
-        else:
-            t_us = self._time - (self._time - f.t_us) % 0x100000000
-            if long in self._gone:
-                self._gone.discard(long)
-                self.missing -= 1
-            elif long < self._first:  # sent before the first one that came
-                self._gone.update(range(long + 1, self._first))
-                self.missing += self._first - long - 1
-                self._first = long
+                self._high += ahead
+                self._came = ((self._came << ahead) | 1) & ((2 << WINDOW) - 1)
+                self._time += (f.t_us - self._raw) % 0x100000000
+            if fresh:
+                self._odd, self._raw, t_us = None, f.t_us, self._time
             else:
-                self.again += 1
-                return False, t_us / 1e6
-            self.late += 1
+                t_us = self._time - (self._raw - f.t_us) % 0x100000000
+                place = self._high + ahead
+                self._came |= 1 << -ahead
+                if place < self._first:  # sent before the first one that came
+                    self.missing += self._first - place - 1
+                    self._first = place
+                else:
+                    self.missing -= 1
+                self.late += 1
+        if fresh:
+            self.newest = f
         if self.arrived is not None:
-            quiet = now - self.arrived
             self.longest_s = max(self.longest_s, quiet)
             self.outages += quiet > self.timeout_s
         self.arrived = now
         self.seen += 1
         off = now - t_us / 1e6
         self._least = off if self._least is None else min(self._least, off)
-        if len(self._gone) > 4000:
-            self._gone = {n for n in self._gone if n > long - 2000}
         return fresh, t_us / 1e6
 
     def older_than_best_s(self, t_dev: float, now: float) -> float:

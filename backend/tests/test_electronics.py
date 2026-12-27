@@ -24,7 +24,8 @@ needs_spice = pytest.mark.skipif(
     not (HAS_NUMPY and shutil.which("ngspice")), reason="ngspice not installed"
 )
 needs_chip = pytest.mark.skipif(
-    not (shutil.which("avr-gcc") and find_library("simavr")), reason="no simulated chip"
+    not (HAS_NUMPY and shutil.which("avr-gcc") and find_library("simavr")),
+    reason="no simulated chip",
 )
 
 RC = "V1 in 0 step 0 5 0.1m\nR1 in out 1k\nC1 out 0 100n"

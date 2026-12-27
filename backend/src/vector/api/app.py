@@ -48,6 +48,7 @@ from vector.api import perception as perception_routes
 from vector.api import planruns as planrun_routes
 from vector.api import plans as plan_routes
 from vector.api import programming as programming_routes
+from vector.api import project_board as board_routes
 from vector.api import reality as reality_routes
 from vector.api import reasoning as reasoning_routes
 from vector.api import research as research_routes
@@ -129,6 +130,7 @@ from vector.tools import (
 from vector.tools.earth import earth_fetcher
 from vector.tools.home import build_home, home_tools
 from vector.tools.lab import Lab
+from vector.tools.projects import Projects
 from vector.tools.proxy import ProxyConfig, from_environment, parse_proxy_url
 from vector.tools.scholarly import PROVIDERS, ScholarlyBackend
 from vector.tools.spatial import spatial_tools
@@ -345,6 +347,7 @@ def build_tools(
     geometry = GeometryService(db)
     reality = RealityService(db)
     lab = Lab(db)
+    projects = Projects(db)
     forge = ForgeService(
         settings.data_dir / "artifacts" / "forge",
         enabled=settings.forge_enabled,
@@ -378,6 +381,7 @@ def build_tools(
             ),
             forge=forge,
             lab=lab,
+            projects=projects,
         ),
     )
     engineering.tools = service
@@ -386,6 +390,7 @@ def build_tools(
     design.tools = service
     geometry.tools = service
     lab.tools = service
+    projects.tools = service
     return service
 
 
@@ -553,6 +558,8 @@ def build_context(settings: Settings) -> AppContext:
         tools.base.design.memory = core.memory  # user-initiated design memory references
     if tools.base.geometry is not None:
         tools.base.geometry.memory = core.memory  # user-initiated geometry memory references
+    if tools.base.projects is not None:
+        tools.base.projects.memory = core.memory  # the owner's decisions stay in memory too
     recovered_tools = tools.recover()
     if any(recovered_tools.values()):
         log.warning("tool executions after restart: %s", recovered_tools)
@@ -814,6 +821,7 @@ def create_app(settings: Settings, ctx: AppContext | None = None) -> FastAPI:
     app.include_router(feasibility_routes.build_router(API, [Depends(require_token)]))
     # before the families: its fixed paths would match "/lab/{tool}"
     app.include_router(lab_routes.build_router(API, [Depends(require_token)], ctx.tools.base.lab))
+    app.include_router(board_routes.build_router(API, [Depends(require_token)]))
     for family in calculations.FAMILIES:
         app.include_router(calculations.build_router(API, [Depends(require_token)], family))
     app.include_router(flight_routes.build_router(API, [Depends(require_token)]))

@@ -1,7 +1,7 @@
 /** Words of the telemetry workspace. */
 export const telemetryEn = {
   "tm.title": "Telemetry",
-  "tm.note": "simulated unless a device of yours is connected; nothing is sent to a device",
+  "tm.note": "simulated unless a device of yours is connected; no data is sent to a device",
   "tm.close": "Close",
   "tm.loading": "Opening the live channel…",
   "tm.run": "Calculate",
@@ -83,6 +83,7 @@ export const telemetryEn = {
   "tm.own.pair": "Connect a device",
   "tm.own.end": "Disconnect",
   "tm.own.good": "This code works once, for ten minutes, and only for sending readings.",
+  "tm.own.restart": "No data is sent to the device, but opening its port can start the program of some boards again. Take care when a motor hangs on it.",
   "tm.own.usb": "Choose the USB port",
   "tm.own.script": "Or pass the port on with the script, on the computer where VECTOR runs:",
   "tm.l.scene": "Picture of the worn display",
@@ -128,7 +129,7 @@ export const telemetryEn = {
 } as const;
 export const telemetryAr: Record<keyof typeof telemetryEn, string> = {
   "tm.title": "القياس عن بعد",
-  "tm.note": "محاكاة ما لم يوصَل جهاز لك؛ لا يُرسَل شيء إلى أي جهاز",
+  "tm.note": "محاكاة ما لم يوصَل جهاز لك؛ لا تُرسَل بيانات إلى أي جهاز",
   "tm.close": "إغلاق",
   "tm.loading": "جارٍ فتح القناة الحية…",
   "tm.run": "احسب",
@@ -210,6 +211,7 @@ export const telemetryAr: Record<keyof typeof telemetryEn, string> = {
   "tm.own.pair": "وصل جهاز",
   "tm.own.end": "فصل",
   "tm.own.good": "يعمل هذا الرمز مرة واحدة خلال عشر دقائق، ولإرسال القراءات فقط.",
+  "tm.own.restart": "لا تُرسل أي بيانات إلى الجهاز، لكن فتح منفذه قد يعيد تشغيل برنامج بعض اللوحات. احذر إن كان محرك موصولًا بها.",
   "tm.own.usb": "اختر منفذ USB",
   "tm.own.script": "أو مرّر المنفذ بالبرنامج النصي على الحاسوب الذي يعمل عليه VECTOR:",
   "tm.l.scene": "صورة الشاشة القابلة للارتداء",

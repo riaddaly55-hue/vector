@@ -11,8 +11,9 @@ with --channels:
 
     --channels "speed rpm 0 6000, temperature °C -40 200"
 
-Linux and macOS, standard library plus websockets (part of VECTOR). Nothing is written to the
-port."""
+Linux and macOS, standard library plus websockets (part of VECTOR). No data is written to the port,
+but opening one sets its control lines: some boards (Arduino Uno, many ESP32 boards) start their
+program again."""
 
 from __future__ import annotations
 

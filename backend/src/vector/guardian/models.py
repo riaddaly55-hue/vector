@@ -318,6 +318,16 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             Risk.R1,
             description="Keep investigations and sources in the local database",
         ),
+        # Long projects (Directive #4, capability 15)
+        CapabilitySpec(
+            "project.read", Risk.R0, description="Read projects, their tasks and the forecast"
+        ),
+        CapabilitySpec(
+            "project.write",
+            Risk.R1,
+            description="Open projects and change their tasks, milestones and decisions in the "
+            "local database; deleting a project is left to the owner",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

@@ -1,7 +1,9 @@
 # Telemetry: live readings, links, tags on a worn display
 
 Open "telemetry" in the HUD. Three views: **Live**, **Link**, **Worn display**. Device and link are simulated unless you connect a
-device of your own. VECTOR only receives: nothing is ever sent to a device.
+device of your own. VECTOR only receives: no data is ever sent to a device. Opening a serial port sets its
+control lines, though, and some boards (Arduino Uno, many ESP32 boards) then start their program again: take care when a motor
+hangs on such a board.
 
 ## Live
 

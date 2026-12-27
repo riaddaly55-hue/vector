@@ -114,7 +114,7 @@ export function LiveView({ tabs }: { tabs: ReactNode }) {
   );
 
   function own() {
-    const flags = format === "firmware" ? "--firmware" : `--channels "${names.replace(/["\\$`]/g, "")}"`;
+    const flags = format === "firmware" ? "--firmware" : `--channels "${names.replace(/[^\p{L}\p{N} ,_.\-°%/²³·]/gu, "")}"`;
     return <>
       <h3>{w("own.sends")}</h3>
       <div className="vx-tm-pick two" role="group" aria-label={w("own.sends")}>{(["firmware", "frames"] as const).map((x) => <button key={x} type="button" className="vx-btn" aria-pressed={format === x} data-testid={`tm-format-${x}`} onClick={() => setFormat(x)}>{w(`own.${x}`)}</button>)}</div>
@@ -124,6 +124,7 @@ export function LiveView({ tabs }: { tabs: ReactNode }) {
         : <button type="button" className="vx-btn vx-btn--primary" data-testid="tm-pair" onClick={() => { setNote(null); feed.send({ cmd: "pair" }); }}>{w("own.pair")}</button>}
       {code && !plug && <div className="vx-tm-code">
         <p>{w("own.good")}</p>
+        <p className="vx-tm-warn">{w("own.restart")}</p>
         {canCable() && <button type="button" className="vx-btn vx-btn--primary" data-testid="tm-usb" onClick={usb}>{w("own.usb")}</button>}
         <p className="vx-ms-dim">{w("own.script")}</p>
         <pre dir="ltr" data-testid="tm-command">{`cd backend && uv run python ../scripts/telemetry_bridge.py ${code} /dev/ttyUSB0 --baud ${baud} ${flags}`}</pre>

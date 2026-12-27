@@ -51,6 +51,8 @@ TICK_S = 0.04
 #: bytes a second from a device, and in one message
 RATE, CHUNK = 200_000, 65_536
 ROWS = 1000
+#: a viewer that does not read for this long is gone; refused devices: one audit entry each ...
+SEND_S, AUDIT_S, WAITING = 5.0, 10.0, 20
 
 
 class _Cmd(BaseModel):
@@ -232,7 +234,7 @@ async def _drop_device(s: Session, reason: str) -> None:
     s.code, dev, s.device = "", s.device, None
     if dev is not None and dev.client_state is WebSocketState.CONNECTED:
         with contextlib.suppress(Exception):
-            await dev.close(code=1000, reason=reason)
+            await asyncio.wait_for(dev.close(code=1000, reason=reason), SEND_S)
 
 
 async def view_socket(ws: WebSocket) -> None:
@@ -252,8 +254,11 @@ async def view_socket(ws: WebSocket) -> None:
     async def send(event: dict[str, Any]) -> None:
         if ws.client_state is not WebSocketState.CONNECTED:
             raise ConnectionError("socket closed")
-        async with lock:
-            await ws.send_text(json.dumps(event, ensure_ascii=False))
+        try:
+            async with asyncio.timeout(SEND_S), lock:
+                await ws.send_text(json.dumps(event, ensure_ascii=False))
+        except TimeoutError as exc:
+            raise ConnectionError("the viewer does not read") from exc
 
     why = _refused(c, "show live readings in the HUD, simulated or from one device of the owner")
     if why is None and len(everyone) >= VIEWERS:
@@ -275,17 +280,18 @@ async def view_socket(ws: WebSocket) -> None:
         pass
     finally:
         everyone.discard(s)
+        if pump.done() and not pump.cancelled() and (broke := pump.exception()) is not None:
+            log.error("the live feed broke", exc_info=broke)
+            reason = f"broke: {type(broke).__name__}"
         pump.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await pump
-        await _drop_device(s, "the viewer closed")
         c.guardian.audit.append(
             "user:owner", "telemetry.close", "ok",
             {"reason": reason, "frames": s.frames, "seconds": round(time.monotonic() - s.started)},
         )  # fmt: skip
+        await _drop_device(s, "the viewer closed")
         if ws.client_state is WebSocketState.CONNECTED:
             with contextlib.suppress(Exception):
-                await ws.close(code=1000)
+                await asyncio.wait_for(ws.close(code=1000), SEND_S)
 
 
 async def _pump(s: Session) -> None:
@@ -347,7 +353,7 @@ async def _commands(ws: WebSocket, c: Any, s: Session, pump: asyncio.Task[None])
         elif isinstance(cmd, Pair):
             await _drop_device(s, "a new code was made")
             s.decoder = s.sim = s.link = None
-            s.code, s.code_until = secrets.token_urlsafe(18), time.monotonic() + CODE_S
+            s.code, s.code_until = secrets.token_hex(16), time.monotonic() + CODE_S
             c.guardian.audit.append("user:owner", "telemetry.pair", "ok", {})
             await s.send({"type": "pair", "code": s.code, "seconds": CODE_S,
                           "path": str(ws.url.path).replace("/ws", "/device")})  # fmt: skip
@@ -355,6 +361,34 @@ async def _commands(ws: WebSocket, c: Any, s: Session, pump: asyncio.Task[None])
             await _drop_device(s, "the viewer stopped")
             s.decoder = s.sim = s.link = None
             await s.send({"type": "stopped"})
+
+
+@dataclass
+class _Refusals:
+    """Refused devices: anyone who reaches the port can cause them, so they are counted together."""
+
+    told: float = -1e9
+    since: int = 0
+    waiting: int = 0
+
+
+async def _refuse(ws: WebSocket, c: Any) -> None:
+    r = getattr(ws.app.state, "telemetry_refusals", None)
+    if r is None:
+        r = ws.app.state.telemetry_refusals = _Refusals()
+    r.since += 1
+    if time.monotonic() - r.told >= AUDIT_S:
+        c.guardian.audit.append(
+            "device", "telemetry.device", "denied", {"reason": "code", "attempts": r.since}
+        )
+        r.told, r.since = time.monotonic(), 0
+    if r.waiting < WAITING and any(x.code for x in _sessions(ws.app)):
+        r.waiting += 1
+        try:
+            await asyncio.sleep(0.3)
+        finally:
+            r.waiting -= 1
+    await ws.close(code=1008, reason="no such code")
 
 
 async def device_socket(ws: WebSocket) -> None:
@@ -368,9 +402,7 @@ async def device_socket(ws: WebSocket) -> None:
             ):  # fmt: skip
                 s = x
     if s is None:
-        c.guardian.audit.append("device", "telemetry.device", "denied", {"reason": "code"})
-        await asyncio.sleep(0.3)
-        await ws.close(code=1008, reason="no such code")
+        await _refuse(ws, c)
         return
     s.code, s.device = "", ws  # good once
     await ws.accept(subprotocol=DEVICE)
@@ -385,16 +417,24 @@ async def device_socket(ws: WebSocket) -> None:
         else:
             if not hello.channels:
                 raise TelemetryError("name the channels")
+            if len({x.name.casefold() for x in hello.channels}) < len(hello.channels):
+                raise TelemetryError("two channels have the same name")
             made = Decoder([Channel(x.name, x.unit, x.low, x.high) for x in hello.channels])
         if s.device is not ws:
             return
         s.reset(made)
-        c.guardian.audit.append("user:owner", "telemetry.device", "ok",
+        c.guardian.audit.append("device", "telemetry.device", "ok",
                                 {"channels": len(made.chans), "format": hello.format})  # fmt: skip
         await s.send(_describe(made.chans, "device"))
         room, last = float(RATE), time.monotonic()
         while s.device is ws:
-            data = await ws.receive_bytes()
+            got = await ws.receive()
+            if got["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(got.get("code", 1000))
+            data = got.get("bytes")
+            if data is None:
+                reason = "after the first message only frames are read, as bytes"
+                break
             t = time.monotonic()
             room = min(float(RATE), room + (t - last) * RATE) - len(data)
             last = t
