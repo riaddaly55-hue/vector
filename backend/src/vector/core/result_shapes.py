@@ -64,6 +64,7 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
     "forge.drawing": [
         ("verdict", "'verified' when the views have the size of the solid"),
         ("data.holes[0].diameter", "first hole, mm"),
+        ("data.sheets", "number of sheets"),
         ("artifacts[0].name", "file name of the drawing"),
     ],
     "machine.arm": [
@@ -91,7 +92,7 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.seconds", "machining time, s"),
         ("data.rpm", "spindle speed, 1/min"),
         ("data.feed_mm_min", "feed, mm/min"),
-        ("data.left_mm3", "material left where the cutter does not reach, mm³"),
+        ("data.left_mm3", "material left in corners and places not cut, mm³"),
     ],
     "forge.circuit": [
         ("verdict", "'verified' when every check passed (also no part above its limit)"),

@@ -337,7 +337,8 @@ def lqr(a: Arr, b: Arr, q: Arr, r: Arr) -> dict[str, Any]:
         "k": k.tolist(),
         "poles": [[float(z.real), float(z.imag)] for z in poles],
         "cost": x.tolist(),
-        "stable": bool(poles.real.max() < 0),
+        # a pole on the border comes out as ±1e-17
+        "stable": bool(poles.real.max() < -1e-9 * (np.abs(poles).max() + 1e-300)),
         "reachable": rank,
         "states": n,
         "residual": float(np.abs(left).max() / (np.abs(q).max() + 1e-300)),

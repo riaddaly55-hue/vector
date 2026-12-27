@@ -14,23 +14,25 @@ Reach 300 to 900 mm, payload with gripper 0.1 to 5 kg, three driven axes (yaw, s
 | Material | `forge.materials` | cheapest metal within 25 % of the best stiffness for its weight |
 | Sizing | `forge.optimize`, `forge.fea` | height of the bars, then both links with holes and slots, stretched out |
 | Assembly | `forge.cad_assembly` | parts with masses from the solids, touching parts looked for in several positions |
-| Drives | `actuator.servo` | motor size and gear for holding, moving and warming up |
+| Drives | `actuator.servo` | motor size and gear for holding, moving and warming up: winding, gearbox and idle losses, housing at most 75 °C in the choice |
 | Motion | `forge.multibody` | holding torque against the sum of the levers; a full pick and place |
-| Controller | `system.control` | position loop of the shoulder with its margins, code in C |
+| Controller | `system.control` | position loop of the shoulder with its margins, for the arm folded and empty up to stretched and loaded; code in C |
 | Battery | `system.power` | cells, wire and fuse from the load of the cycle |
 | Heat | `system.heat` | windings and housings after hours of work |
-| Person | `forge.body`, `system.stop` | stopping way and the distance to keep; an estimate, no safety approval |
+| Person | `forge.body`, `system.stop` | stopping way with all axes running, and how far away a device must notice people; the design has no such device. An estimate, no safety approval |
 | Failures | `system.failures` | failure modes, worst first |
-| Workshop | `forge.drawing`, `forge.make` | drawings with hole tables, milling checks, time and cost |
+| Workshop | `forge.drawing`, `forge.make` | drawings with steps, outer diameters and hole tables (through, depth, side), milling checks, time and cost |
 
-Each step is a tool run of its own under Guardian, kept with its result. The answer has 18 checks with value and limit, a
+Each step is a tool run of its own under Guardian, kept with its result. The answer has 17 checks with value and limit, a
 parts list (CSV) and a report (Markdown). In the chat, "Open large" shows it over the whole window ([pictures](verification/d4-arm/README.md)). A step that fails is shown as failed and its checks count as not met.
 
-Only one arm is designed at a time. Tried from 300 mm with 0.1 or 5 kg to 900 mm with 0.2, 1 or 5 kg: all checks met. A short arm
+Only one arm is designed at a time. Six sizes from 300 mm with 5 kg to 900 mm with 0.2 or 5 kg were run with every step: all checks met
+([table](verification/d4-arm/README.md)). Too fast for a heavy arm (900 mm, 5 kg, 0.6 s) is refused with the reason. A short arm
 puts the part on a stand, because its shoulder is too high for the table.
 
 **Assumed or left out:** drives, battery and prices are typical for their size, not a maker's data; gear play, bearings,
-seals and pins are not designed; no gripper; the emergency stop needs a competent person. The report lists these.
+seals, pins, the axle of the turret and the mounting holes of the drives are not designed; the give of gearboxes and pins is not in
+the sag; no gripper; no device that notices people; the emergency stop needs a competent person. The report lists these.
 
 ## Workshop: print layers and milling paths (`forge.slice`, `forge.mill`)
 
@@ -40,11 +42,12 @@ Views "3D print" and "Milling" of the lab, or in chat: "Slice a 60 x 40 x 10 mm 
 - **Print** runs PrusaSlicer in the sandbox and reads its G-code back: number of layers, outline, the area inside the outline of five
   layers against the section of the solid (3 % allowed), plastic, time (the slicer's estimate) and overhangs without support.
 - **Milling** makes rings on every level around the part seen from above, with ramps, holding bridges and drilling, then
-  moves the cutter over a height map of the block: nothing cut too deep, no rapid move through material, nothing left
-  standing, reachable from one side. A part that fails a check is shown as failed.
+  moves the cutter over a height map of the block: nothing cut too deep, no rapid move through material, reachable from one side,
+  no tool deeper than 5 (drill 10) of its diameters. Material left is judged place by place: only the round corner that every cutter
+  leaves is allowed, a slot or hole that was not cut fails the check. A part that fails a check is shown as failed.
 - The picture shows every layer or level; the G-code can be saved. Speeds are usual starting values from tables, not tuned for a
   machine. The G-code was never run on a real printer or mill: check it in the machine's own simulator first.
-- Limits: straight levels only (no smooth 3D finishing), one side per run, no clamps and no holder in the simulation.
+- Limits: straight levels only (no smooth 3D finishing), one side per run, no clamps and no holder in the simulation, drills with a flat tip.
 
 ## Systems one by one (`system.*`)
 

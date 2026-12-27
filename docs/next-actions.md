@@ -5,6 +5,11 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-27, night: reviews of 4, 8, 9, 13, 16, `system.*` and the arm)
+
+- **Passed 4/5:** 9, 13, `system.*` (10 to 12). **3/5:** 4, 8, 16 and the robot arm; their findings are fixed with tests, second look open.
+- Next: that second look, full suite, then the transforming enclosure of directive 5 (B2, `forge/designs/enclosure.py`, not wired in yet).
+
 ## Checkpoint (2026-12-27, late night: 17 passed, robot-arm evidence)
 
 - Third review: 17 **4/5, passed**; 16 3/5 (correct sentences like "of about 400" and names like "316L" were not read). Fixed: on the

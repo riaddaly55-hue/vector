@@ -181,6 +181,14 @@ _AT_OF_ANOTHER = re.compile(r"\d[^,;.]{1,20}\sat\s+$")
 # "below Tc", "a difference in Tc": the property is named, its value is not given
 _ONLY_NAMED = re.compile(r"(?:\b(?:below|above|near|under|over|differences? (?:in|of|between))\s+"
                          r"(?:the\s+|its\s+)?|[Δ∆δ]\s?)$", re.I)  # fmt: skip
+# "twice the 8.57 g/cm3 of niobium", "200 °C above that of iron": said of something else
+_MEASURE_OF_ANOTHER = re.compile(
+    r"\b(?:twice|thrice|half|double|triple|times|compared (?:with|to)|than|versus|vs\.?)\s+"
+    r"(?:about\s+|only\s+)?(?:the|its|their)\s+$", re.I)  # fmt: skip
+_STEP_FROM = re.compile(
+    r"\s*(?:(?:above|below|over|under|beyond)\s+(?:that|those|the\s+value)\b|"
+    r"(?:higher|lower|more|less|greater|smaller|larger|hotter|colder|denser|lighter|stronger|"
+    r"stiffer)\s+than\b)", re.I)  # fmt: skip
 _COMPUTED = re.compile(
     r"\b(?:theor(?:y|etical\w*)|simulat\w+|calculat\w+|predict\w*|comput\w+|limit(?:ing|s)?|"
     r"Shockley|MD|DFT|first[- ]principles|molecular dynamics|estimat\w+|numerical\w*|target\w*)\b",
@@ -440,7 +448,7 @@ _OWNS = re.compile(
     r"['’]s?\s+(?:[\w-]+\s+){0,2}$", re.I)  # fmt: skip
 #: where a clause begins, so that the name behind it is its subject
 _BEGINS = re.compile(
-    r"(?:^|[,;:]|\b(?:that|and|but|while|whereas|because|since|as|where|if|for|both))\s*$", re.I
+    r"(?:^|[,;:]|\b(?:that|and|but|while|whereas|because|since|as|where|if|both))\s*$", re.I
 )
 #: what may follow the name in "the conductivity of copper is"
 _ENDS = re.compile(
@@ -658,6 +666,8 @@ def of_source(
             if _LESS_THAN.match(sp.text, n.end) or (
                 n.kind == "share" and _NOT_AFTER.match(sp.text[n.end :])
             ):
+                continue
+            if _MEASURE_OF_ANOTHER.search(before_it) or _STEP_FROM.match(sp.text, n.end):
                 continue
             if _IN_A_LIST.search(before_it) or (n.low == 0 < n.high):
                 continue

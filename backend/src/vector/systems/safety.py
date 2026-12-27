@@ -487,8 +487,8 @@ def machine(
     safe: list[str],
     faults: list[str],
 ) -> dict[str, Any]:
-    """Check stop logic: every fault must lead to a safe state from everywhere, and a safe state is
-    only left by a deliberate step."""
+    """Check stop logic: every fault must lead to a safe state from everywhere, and no fault may
+    leave a safe state. With nothing to check it does not count as good."""
     known = set(states)
     for a, _e, b in moves:
         if a not in known or b not in known:
@@ -520,9 +520,15 @@ def machine(
         for f in faults:
             if table.get((s, f), s) not in safe:
                 problems.append(f"{f} leaves the safe state {s}")
+    checked = len([s for s in seen if s not in safe]) * len(faults)
+    if not checked:
+        problems.append(
+            "nothing was checked: "
+            + ("no fault is named" if not faults else "no state but safe ones is reached")
+        )
     return {
         "reached": sorted(seen),
         "problems": problems,
         "ok": not problems,
-        "checked": len([s for s in seen if s not in safe]) * len(faults),
+        "checked": checked,
     }

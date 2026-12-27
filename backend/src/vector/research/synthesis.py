@@ -130,6 +130,35 @@ def _on_topic(spec: ResearchSpec, known: frozenset[str]) -> Callable[[str], bool
     return lambda text: sum(bool(e & set(relevance.words(text))) for e in each) >= min(2, len(each))
 
 
+_ANNOUNCED = re.compile(
+    r"^\W*(?:an?\s+|the\s+)?(?:short\s+|brief\s+)?"
+    r"(?:introduction|overview|review|survey)\s+(?:to|of|on)\b",
+    re.I,
+)
+
+
+_NUMBER = re.compile(r"(?<![\w.])[-−]?\d+(?:[.,]\d+)*(?![\w])")
+
+
+def _float(x: str) -> float:
+    whole = re.sub(r",(?=\d{3}(?!\d))", "", x)
+    return float(whole.replace(",", ".")) if whole.count(",") + whole.count(".") < 2 else 0.0
+
+
+def _alike(a: Evidence, b: Evidence) -> bool:
+    """Whether two statements worded alike also give the same numbers: every number of the one
+    with fewer stands in the other, within 10 %."""
+
+    def numbers(e: Evidence) -> list[float]:
+        found = (m.group(0).replace("−", "-") for m in _NUMBER.finditer(e.claim))
+        return [_float(x) for x in found]
+
+    few, many = sorted((numbers(a), numbers(b)), key=len)
+    if not few:
+        return not many
+    return all(any(abs(p - q) <= 0.1 * max(abs(p), abs(q)) for q in many) for p in few)
+
+
 def answer(
     spec: ResearchSpec,
     figure: dict[str, Any] | None,
@@ -152,6 +181,10 @@ def answer(
         items = [e for e in items if e.source_id in labels and e.excerpt_quality == "complete"]
         if any(_FRONT.search(e.claim) for e in items[:1]):
             continue  # title, authors and addresses run together on a first page
+        if items and _ANNOUNCED.search(items[0].claim):
+            continue  # names the topic, says nothing about it
+        apart = {work_of(sources[e.source_id][0]) for e in items if not _alike(items[0], e)}
+        items = [e for e in items if _alike(items[0], e)]
         if not items or items[0].id in in_figure or not on_topic(items[0].claim):
             continue
         works = {work_of(sources[e.source_id][0]) for e in items}
@@ -164,6 +197,10 @@ def answer(
             level, why = "medium", "two independent sources say the same"
         else:
             level, why = "low", "one source"
+        apart -= works
+        if apart and c["status"] != "contested":
+            level = "low" if len(works) < 3 else "medium"
+            why += f"; {len(apart)} with similar words give other numbers"
         points.append(
             {
                 "statement": items[0].claim,

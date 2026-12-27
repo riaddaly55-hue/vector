@@ -272,6 +272,7 @@ class Run:
     low_hz: float = 0.0
     high_hz: float = 0.0
     fine: bool = False
+    points: int = 0  # frequency: so many even steps instead of an even number per decade
     care: int = 0  # 1, 2: easier settings when ngspice finds no way on
 
 
@@ -371,7 +372,8 @@ def deck(parts: list[Part], run: Run) -> tuple[str, dict[str, str], dict[str, st
         step = run.step_s / (4 if run.fine else 1)
         lines.append(f".tran {step:.12g} {run.end_s:.12g} 0 {step:.12g}")
     elif run.kind == "frequency":
-        lines.append(f".ac dec {40 if run.fine else 20} {run.low_hz:.12g} {run.high_hz:.12g}")
+        how = f"lin {run.points}" if run.points else f"dec {80 if run.fine else 40}"
+        lines.append(f".ac {how} {run.low_hz:.12g} {run.high_hz:.12g}")
     else:
         lines.append(".op")
     return "\n".join([*lines, ".end", ""]), node, through

@@ -69,7 +69,7 @@ export const HEADS: Record<Mode, Head[]> = {
   reliability: [["survives", "%", low(0.9)], ["mean_life_h", "h"]],
   stop: [["stop_s", "s"], ["way", ""], ["way_delay", ""], ["logic.checked", ""]],
   slice: [["layers", ""], ["minutes", "min"], ["grams", "g"], ["metres", "m"], ["cost_usd", "USD"], ["share_filled", "%"]],
-  mill: [["minutes", "min"], ["levels", ""], ["rpm", "1/min"], ["feed_mm_min", "mm/min"], ["power_kw", "kW"], ["left_mm3", "mm³", (v) => v > 5]],
+  mill: [["minutes", "min"], ["levels", ""], ["rpm", "1/min"], ["feed_mm_min", "mm/min"], ["power_kw", "kW"], ["left_mm3", "mm³"]],
 };
 export const SHARE = /^(facts\.overshoot|survives|share_filled)$/;
 

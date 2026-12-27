@@ -200,6 +200,8 @@ NOT_SURELY = (
     "An alloy of copper has a thermal conductivity of 120 W/mK.",
     "The thermal conductivity of the copper wire bundle was 90 W/mK.",
     "The copper honeycomb had a thermal conductivity of 12 W/mK.",
+    "The paste for copper has a thermal conductivity of 6 W/mK.",
+    "The adhesive for copper had a thermal conductivity of 6.2 W/mK.",
 )
 SURELY = (
     *(
@@ -260,6 +262,34 @@ def test_confidence_follows_agreement(values: tuple[float, ...], level: str, apa
     assert got is not None and got["confidence"] == level
     assert len(got["apart"]) == apart
     assert all(a["possible_unit_slip"] for a in got["apart"])
+
+
+def test_statements_with_other_numbers_do_not_say_the_same() -> None:
+    from types import SimpleNamespace
+
+    def alike(a: str, b: str) -> bool:
+        x, y = (SimpleNamespace(claim=t) for t in (a, b))
+        return synthesis._alike(x, y)  # type: ignore[arg-type]
+
+    k = "The thermal conductivity of copper {} was {} W/mK at 300 K."
+    assert not alike(k.format("nanofluid", 0.75), k.format("oxide", 33))
+    assert not alike(k.format("oxide", 33), "The thermal conductivity of copper is well known.")
+    assert alike(k.format("foil", 398), "The thermal conductivity of copper foil was 401 W/mK.")
+    assert alike("Annealing softens copper.", "Annealing makes copper soft.")
+    assert alike("It lasted 1,200 cycles.", "It lasted 1200 cycles.")
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Copper has a density of 8.96 g/cm3, twice the 4.5 g/cm3 of titanium.", [8960]),
+        ("The density of copper is 8.96 g/cm3, 1.09 g/cm3 above that of iron.", [8960]),
+        ("The density of copper is 8.96 g/cm3, 1.09 g/cm3 higher than iron.", [8960]),
+    ],
+)
+def test_a_comparison_gives_no_second_value(text: str, want: list[float]) -> None:
+    got = read(text, "What is the density of copper?")
+    assert [round(r["low"]) for r in got] == want
 
 
 def test_the_same_work_counts_once_and_quotes_are_not_own_results() -> None:

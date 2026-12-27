@@ -23,6 +23,15 @@ from vector.core.engines import read_intent
         ("صمّم ذراع روبوت بمدى ٤٥٠ مم وحمولة ١ كغ", {"payload_kg": 1, "reach_mm": 450}),
         ("صمم ذراع روبوت صغيرة ترفع 500 غرام", {"payload_kg": 0.5}),
         ("صمم ذراعًا روبوتية صغيرة بمدى 450 مم وحمولة 1 كغ", {"payload_kg": 1, "reach_mm": 450}),
+        ("Can you design a robot arm with 500 mm reach for 2 kg?",
+         {"payload_kg": 2, "reach_mm": 500}),
+        ("صمم ذراع روبوت بمدى 500 مم لحمولة 2 كجم", {"payload_kg": 2, "reach_mm": 500}),
+        ("صمم ذراع روبوت ترفع 2 كيلو", {"payload_kg": 2}),
+        ("design a robot arm with 450 mm reach for 1 kg with at most 0.5 mm sag",
+         {"payload_kg": 1, "reach_mm": 450, "sag_mm": 0.5}),
+        ("design a small robot arm with 600 mm reach", {"reach_mm": 600}),
+        ("design a robot arm with 450 mm reach for 1 kg with a literature search",
+         {"payload_kg": 1, "reach_mm": 450, "literature": True}),
     ],
 )  # fmt: skip
 def test_one_sentence_asks_for_the_arm(text: str, args: dict[str, float]) -> None:
@@ -39,11 +48,28 @@ def test_one_sentence_asks_for_the_arm(text: str, args: dict[str, float]) -> Non
         "design a robot arm for 50 kg",
         "simulate the robot arm motion",
         "how is a robot arm for 1 kg designed?",
+        "design a robot arm for 1 kg with no battery",
+        "don't design a robot arm for 1 kg",
+        "لا تصمم ذراع روبوت",
+        "make a robot arm move 1 kg",
+        "design a robot arm with a max weight of 2 kg",
     ],
 )
 def test_other_wishes_are_not_taken_for_it(text: str) -> None:
     got = read_intent(text)
-    assert got is None or got.tool_id != "machine.arm"
+    assert got is None or got.tool_id not in ("machine.arm", "forge.cad_assembly")
+
+
+def test_stopping_way_and_loop_from_a_sentence() -> None:
+    for text in ("stopping distance from 1.5 m/s with 4 m/s²",
+                 "مسافة التوقف من سرعة 1.5 م/ث بتباطؤ 4 م/ث²"):  # fmt: skip
+        got = read_intent(text)
+        assert got is not None and got.tool_id == "system.stop"
+        assert got.arguments == {"speed": 1.5, "brake": 4}
+    got = read_intent("PID for a motor")
+    assert got is not None and got.arguments["plant"] == "motor_speed"
+    got = read_intent("أنماط العطل للبطارية والأسلاك")
+    assert got is not None and got.arguments == {"parts": "battery, battery; wiring, wiring"}
 
 
 def test_battery_and_failure_questions() -> None:
@@ -108,6 +134,48 @@ def test_every_size_has_a_way_clear_of_the_base(reach: float, payload: float) ->
         assert z == pytest.approx(stop["z_mm"]) and x == pytest.approx(plan["far_mm"])
 
 
+def test_heat_counts_every_loss_and_picks_a_larger_drive() -> None:
+    pytest.importorskip("numpy")
+    from vector.machine import arm
+
+    drive, load = arm.DRIVES[2], {"hold_nm": 10.0, "inertia": 0.5}
+    w = arm.warmth(drive, load, 100.0, 1.0, 6.0)
+    turn, cycle, top = math.pi / 2, 1.5, math.pi / 2 / (2 / 3)
+    kick = 0.5 * 0.5 * top**2
+    assert w["gear_w"] == pytest.approx((10 * turn * 0.25 + kick * (0.25 + 0.2)) / cycle)
+    assert w["idle_w"] == pytest.approx(0.045 * 0.2 * turn * 100 / cycle)
+    # what the surface gives off at that temperature is what comes in
+    area, t = arm.surface(drive), w["housing_c"]
+    from vector.systems.heat import SIGMA, convection
+
+    lost = area * ((t - 25) * convection(t, 25, 0.095, 0)
+                   + 0.85 * SIGMA * ((t + 273.15) ** 4 - 298.15**4))  # fmt: skip
+    assert lost == pytest.approx(6 + w["gear_w"] + w["idle_w"], rel=1e-3)
+    metal = arm.Metal("al6061-t6", "Al 6061-T6", 68900, 2700, 276, 97, 4)
+    big = arm.first(arm.Need(900, 5.0, 1.0, 2.0, 1.8, 2.0), metal)
+    assert big.shoulder.diameter_mm == 100
+    with pytest.raises(ValueError, match="no drive"):
+        arm.first(arm.Need(900, 5.0, 0.6, 2.0, 1.8, 2.0), metal)
+
+
+def test_the_stand_in_load_is_never_too_small(design: Any) -> None:
+    """Against the sag of every weight by itself (textbook cantilever)."""
+    from vector.machine import arm
+
+    ln = design.need.reach_mm * 1e-3
+    sag = moment = 0.0
+    for _, k, a in arm.masses(design):
+        f = k * arm.G
+        moment += f * a
+        sag += f * a * a * (3 * ln - a) / 6 if a <= ln else f * (ln**2 * (3 * a - ln) / 6)
+    p = arm.tip_load(design)
+    assert p * ln >= moment and p * ln**3 / 3 >= sag
+    assert p * ln <= 1.1 * moment
+    way = arm.way_of(design)
+    w = arm.speed(design.need.move_s)[0]
+    assert way["far_m"] > ln and way["speed"] > w * math.sqrt(2) * way["far_m"]
+
+
 def test_parts_list_adds_up(design: Any) -> None:
     from vector.machine import arm
 
@@ -137,11 +205,13 @@ async def test_the_whole_chain(ctx: Any) -> None:
     checks = {c["key"]: c for c in d["checks"]}
     assert late.value.code == "busy"  # a second design does not take the other place for tools
     assert d["ok"], [c for c in d["checks"] if not c["ok"]]
-    assert len(checks) == len(d["checks"]) == 18  # each check is named once
+    assert len(checks) == len(d["checks"]) == 17  # each check is named once
     assert [s["key"] for s in d["stages"]] == [
         "sources", "material", "sizing", "cad", "drives", "motion", "control", "power", "heat",
         "person", "failures", "workshop",
     ]  # fmt: skip
+    text = next(s["text"] for s in d["stages"] if s["key"] == "person")
+    assert "has no such device" in text and "cannot touch" not in text
     assert checks["hold"]["value"] < 1  # solver against the lever sum, %
     assert sum(b["qty"] * b["kg"] for b in d["bom"]) == pytest.approx(d["mass_kg"], rel=1e-3)
     assert sum(b["qty"] * b["usd"] for b in d["bom"]) == pytest.approx(d["cost_usd"], rel=1e-3)

@@ -50,6 +50,7 @@ class Item:
     x: float = 0.0
     y: float = 0.0
     turn: int = 0  # quarter turns
+    marks: dict[str, str] = field(default_factory=dict)  # pin to sign: "+", "|" cathode, "." first
 
     def pads(self) -> list[tuple[Pad, float, float, float, float]]:
         """Pad, place on the board, width and height there."""
@@ -59,6 +60,30 @@ class Item:
             for _ in range(self.turn % 4):
                 x, y, w, h = -y, x, h, w
             out.append((p, self.x + x, self.y + y, w, h))
+        return out
+
+    def signs(self) -> list[list[tuple[float, float]]]:
+        """Lines printed beside the pins that must not be taken for another."""
+        out = []
+        for p, x, y, w, h in self.pads():
+            sign = self.marks.get(p.pin)
+            if not sign:
+                continue
+            dx, dy = x - self.x, y - self.y
+            if abs(dx) * h >= abs(dy) * w and not (self.foot.look == "ic" and self.turn % 2 == 0):
+                cx, cy, along = x + math.copysign(w / 2 + 0.75, dx or -1), y, (0.0, 1.0)
+            else:
+                cx, cy, along = x, y + math.copysign(h / 2 + 0.75, dy or -1), (1.0, 0.0)
+            k = 0.5
+            if sign == "+":
+                out += [[(cx - k, cy), (cx + k, cy)], [(cx, cy - k), (cx, cy + k)]]
+            elif sign == "|":
+                a, b = along
+                out.append([(cx - 0.9 * a, cy - 0.9 * b), (cx + 0.9 * a, cy + 0.9 * b)])
+            else:
+                r = 0.15
+                out.append([(cx - r, cy - r), (cx + r, cy - r), (cx + r, cy + r), (cx - r, cy + r),
+                            (cx - r, cy - r)])  # fmt: skip
         return out
 
     def box(self, room: float = 0.0) -> tuple[float, float, float, float]:
@@ -163,6 +188,16 @@ def trace_width(amps: float, rise_k: float = 10.0, ounce: float = 1.0) -> float:
         return 0.0
     area = (amps / (0.048 * rise_k**0.44)) ** (1 / 0.725)  # square mils
     return float(area / (1.378 * ounce) * 0.0254)
+
+
+RHO, K_COPPER = 2.1e-8, 385.0  # ohm m at about 60 °C, W/(m K)
+
+
+def stub_rise(amps: float, width: float, length: float, ounce: float = 1.0) -> float:
+    """Warming at the far end of a short trace that ends in a large copper area: all its heat
+    flows along the copper into the area, none into the air."""
+    density = amps / (width * 1e-3 * 35e-6 * ounce)
+    return RHO * density**2 * (length * 1e-3) ** 2 / (2 * K_COPPER)
 
 
 # ---- files

@@ -76,6 +76,7 @@ def test_lqr_against_the_closed_form():
     a, b = np.array([[0.0, 1], [0, 0]]), np.array([[0.0], [1]])
     r = C.lqr(a, b, np.diag([1.0, 0]), np.eye(1))
     assert r["k"][0] == pytest.approx([1, math.sqrt(2)], rel=1e-9) and r["stable"]
+    assert not C.lqr(np.array([[0, 1.0], [-4, 0]]), b, np.zeros((2, 2)), np.eye(1))["stable"]
     with pytest.raises(ValueError, match="no stable state feedback"):
         C.lqr(np.diag([1.0, 2.0]), np.array([[1.0], [0]]), np.eye(2), np.eye(1))
 
@@ -203,6 +204,8 @@ def test_danger_is_never_low_and_stop_logic_finds_the_gap():
     good = [("off", "go", "run"), ("run", "stop", "off")]
     assert S.machine(["off", "run"], good, "off", ["off"], ["stop"])["ok"]
     gap = [*good, ("run", "fast", "race"), ("race", "slow", "run")]
+    empty = S.machine(["off", "run"], good, "off", ["off", "run"], ["stop"])
+    assert not empty["ok"] and "nothing was checked" in empty["problems"][0]
     r = S.machine(["off", "run", "race"], gap, "off", ["off"], ["stop"])
     assert r["problems"] == ["in race, stop does not lead to a safe state"]
 

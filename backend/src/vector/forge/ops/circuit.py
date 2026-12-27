@@ -75,6 +75,39 @@ def _once(parts: list[C.Part], run: C.Run, ctx: JobContext) -> tuple[Any, dict[s
     return axis, volts, amps
 
 
+def _sweep(parts: list[C.Part], run: C.Run, show: str, ctx: JobContext) -> Any:
+    """A frequency response with more points where the output peaks and where it has fallen by
+    3 dB: a sharp resonance lies between the points of an even sweep."""
+    import numpy as np
+
+    axis, volts, amps = _solve(parts, run, ctx)
+    amps = {k: v for k, v in amps.items() if v is not None}
+    for _ in range(12):
+        db = 20 * np.log10(np.maximum(np.abs(volts[show]), 1e-15))
+        top, spots = int(np.argmax(db)), []
+        if 0 < top < len(db) - 1 and db[top] - min(db[top - 1], db[top + 1]) > 0.02:
+            spots.append((top - 1, top + 1))
+        else:
+            under = db < db[top] - 20 * math.log10(math.sqrt(2))
+            for i in np.flatnonzero(under[1:] != under[:-1]):
+                if abs(db[i + 1] - db[i]) > 0.05:
+                    spots.append((int(i), int(i) + 1))
+        spots = [s for s in spots if axis[s[1]] / axis[s[0]] > 1 + 1e-7]
+        if not spots:
+            break
+        for a, b in sorted(spots, reverse=True)[:4]:  # from above, so that places stay
+            near = replace(run, low_hz=float(axis[a]), high_hz=float(axis[b]),
+                           points=36 if run.fine else 24)  # fmt: skip
+            f, v, i = _solve(parts, near, ctx)
+            new = ~np.isin(f, axis) & (np.min(np.abs(np.subtract.outer(f, axis)), axis=1)
+                                       > 1e-9 * f)  # fmt: skip
+            order = np.argsort(np.r_[axis, f[new]])
+            volts = {n: np.r_[x, v[n][new]][order] for n, x in volts.items()}
+            amps = {n: np.r_[x, i[n][new]][order] for n, x in amps.items()}
+            axis = np.r_[axis, f[new]][order]
+    return axis, volts, amps
+
+
 def _source(p: C.Part, t: Any) -> Any:
     """What a source gives at these times, without its short edges."""
     import numpy as np
@@ -288,7 +321,18 @@ def op_circuit(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                 "invalid_spec", f"{end:.3g} s are too long for the fastest rate: at most "
                 f"{POINTS * step:.3g} s")  # fmt: skip
         run = C.Run("time", end_s=end, step_s=step)
-    axis, volts, amps = _solve(parts, run, ctx)
+    if run.kind == "frequency":
+        axis, volts, amps = _sweep(parts, run, show, ctx)
+    else:
+        axis, volts, amps = _solve(parts, run, ctx)
+    if run.kind == "time" and not spec.end_s and not _steady(axis, volts[show], parts)[0]:
+        # the guess was too short: once more, as long as can be calculated in a reasonable time
+        longer = min(5 * end, *(POINTS * q for q in quick)) if quick else 5 * end
+        if longer > 1.5 * end:
+            end = longer
+            run = C.Run("time", end_s=end, step_s=step if quick else end / 2000)
+            step = run.step_s
+            axis, volts, amps = _solve(parts, run, ctx)
     ctx.keep("circuit.cir")
     about = re.search(r"ngspice-([\w.]+)", ctx.run_solver("ngspice", ["-v"], 20))
     ctx.engines["ngspice"] = about[1] if about else "version not said"
@@ -306,10 +350,21 @@ def op_circuit(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                              f"{show} differs by {worst:.2%} of its range in a finer run "
                              "(other nodes: mean values)"))  # fmt: skip
     else:
-        a2, v2, _ = _solve(parts, replace(run, fine=True), ctx)
+        again = replace(run, fine=True)
+        a2, v2, _ = (_sweep(parts, again, show, ctx) if run.kind == "frequency"
+                     else _solve(parts, again, ctx))  # fmt: skip
         worst = max(_beside(axis, volts[n], a2, v2[n]) for n in nodes)
-        checks.append(_check("fine_enough", worst < 0.01,
-                             f"a run with tighter limits differs by {worst:.2%}"))  # fmt: skip
+        said = f"a run with tighter limits differs by {worst:.2%}"
+        ok = worst < 0.01
+        if run.kind == "frequency":  # what is reported must not depend on where the points lie
+            one, two = (_response(f, x, parts[0]) for f, x in ((axis, out), (a2, v2[show])))
+            peak = abs(one["gain_most_db"] - two["gain_most_db"])
+            edge = max((abs(one[k] / two[k] - 1) if one[k] and two[k] else float(one[k] != two[k])
+                        for k in ("low_edge_hz", "high_edge_hz")), default=0.0)  # fmt: skip
+            ok = ok and peak < 0.05 and edge < 0.01
+            said += (f"; with its own, closer points the peak differs by {peak:.3f} dB and the "
+                     f"3 dB edges by {edge:.2%}")  # fmt: skip
+        checks.append(_check("fine_enough", ok, said))
     try:
         ref = own(parts, run, axis)
         if ref is not None and run.kind == "time":  # does it stand by itself?
@@ -379,14 +434,12 @@ def op_circuit(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         data["measured"] = {
             "mean": _mean(axis, x, w), "rms": math.sqrt(_mean(axis, x * x, w)),
             "least": float(x[w].min()), "most": float(x[w].max()),
-            "ripple": float(np.ptp(x[w])), "peak": float(x.max()), "end": float(x[-1]),
+            "ripple": _steady(axis, x, parts)[1] if run.kind == "time" else 0.0,
+            "peak": float(x.max()), "end": float(x[-1]),
         }  # fmt: skip
         if run.kind == "time":
             n = np.flatnonzero(w)
-            before = max(0, n[0] - len(n))
-            old = _mean(axis, x, slice(before, n[0] + 1)) if n[0] > 1 else math.nan
-            span = float(np.ptp(x)) or 1.0
-            data["settled"] = bool(abs(old - data["measured"]["mean"]) < 0.01 * span)
+            data["settled"] = _steady(axis, x, parts)[0]
             data["end_s"] = end
             data["window_s"] = [float(axis[n[0]]), float(axis[-1])]
         else:
@@ -405,10 +458,15 @@ def op_circuit(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
 
 
 def _beside(ta: Any, a: Any, tb: Any, b: Any) -> float:
-    """Greatest distance of two frequency responses (or of two steady states)."""
+    """Greatest distance of two frequency responses (or of two steady states), at the points both
+    have: beside a sharp peak a value read between two points says nothing."""
     import numpy as np
 
     if len(ta) > 1:
+        at = np.clip(np.searchsorted(tb, ta * (1 - 1e-6)), 0, len(tb) - 1)
+        both = np.abs(tb[at] / ta - 1) < 1e-6
+        if both.sum() > 10:
+            return float(np.abs(a[both] - b[at[both]]).max() / max(np.abs(b).max(), 1e-6))
         x = np.log(tb)
         b = np.interp(np.log(ta), x, b.real) + 1j * np.interp(np.log(ta), x, b.imag)
     return float(np.abs(a - b).max() / max(np.abs(b).max(), 1e-6))
@@ -444,6 +502,37 @@ def _mean(t: Any, x: Any, w: Any) -> float:
 
     a, b = t[w], np.real(x[w])
     return float(np.trapezoid(b, a) / (a[-1] - a[0])) if len(a) > 1 else float(b[-1])
+
+
+def _steady(t: Any, out: Any, parts: list[C.Part]) -> tuple[bool, float]:
+    """Whether the course has settled, and its ripple. With something that repeats: the swing
+    within the last period, without the slow drift across it, and settled when the mean of one
+    period hardly changes any more over the last quarter. Else the last quarter as a whole."""
+    import numpy as np
+
+    x = np.real(out)
+    end = float(t[-1])
+    rate = C.rates(parts)
+    if not rate:
+        w = _window(t, parts)
+        n = np.flatnonzero(w)
+        before = max(0, n[0] - len(n))
+        old = _mean(t, x, slice(before, n[0] + 1)) if n[0] > 1 else math.nan
+        span = float(np.ptp(x)) or 1.0
+        return bool(abs(old - _mean(t, x, w)) < 0.01 * span), float(np.ptp(x[w]))
+    period = 1 / min(rate)
+    if end < 2 * period:
+        return False, float(np.ptp(x[_window(t, parts)]))
+    count = max(2, math.floor(end / 4 / period))
+    marks = end - period * np.arange(count, -1, -1)
+    area = np.r_[0.0, np.cumsum(np.diff(t) * (x[1:] + x[:-1]) / 2)]
+    means = np.diff(np.interp(marks, t, area)) / period
+    last = t >= marks[-2]
+    a, b = np.interp(marks[-2:], t, x)
+    ripple = float(np.ptp(x[last] - a - (b - a) * (t[last] - marks[-2]) / period))
+    level = max(abs(float(means[-1])), 1e-9)
+    drift = float(np.ptp(means))
+    return bool(drift <= max(0.1 * ripple, 1e-3 * level)), ripple
 
 
 def _window(t: Any, parts: list[C.Part]) -> Any:

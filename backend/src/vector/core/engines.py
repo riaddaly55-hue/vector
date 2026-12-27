@@ -253,6 +253,10 @@ def _dataset(text: str) -> EngineIntent | None:
 _ASSEMBLY_VERB = re.compile(
     r"\b(?:design|build|model|make|create|generate|show)\b|صمّم|صمم|ابن|أنشئ|انشئ|اعرض", re.I
 )
+_NOT = re.compile(
+    r"\b(?:don['’]?t|do\s+not|not|never|no|without|stop|cancel)\b|(?<!\w)(?:لا|بدون|دون|ليس|ألغ)(?!\w)",
+    re.I,
+)
 _ASSEMBLIES: list[tuple[re.Pattern[str], str, dict[str, str]]] = [
     (
         re.compile(r"\brobot(?:ic)?\s+arm\b|ذراع\s+(?:ال)?روبوت", re.I),
@@ -812,7 +816,8 @@ def _forge(text: str) -> EngineIntent | None:
                 "ar": f"البحث عن {name} في قاعدة المواد",
             },
         )
-    if not _ASSEMBLY_VERB.search(text):
+    # the two ready assemblies follow no numbers and no "not": such a wish goes to the planner
+    if not _ASSEMBLY_VERB.search(text) or re.search(r"\d", text) or _NOT.search(text):
         return None
     for pattern, template, summary in _ASSEMBLIES:
         if pattern.search(text):
@@ -2031,7 +2036,16 @@ _BATTERY_WORDS = """a an the for of and with at on in what which size sized batt
 _FAILURE_WORDS = """a an the for of and with in on fmea analysis analyse analyze do make show list
     give me please what are is possible usual effects effect machine table its their to from
     أنماط العطل الفشل الأعطال وآثارها آثار تحليل ما هي في من مع و اعرض لي حلل"""
-_ARM_WORDS = """a an the and with for of on in to at that which can its it please me my small simple
+_STOP_WORDS = """a an the from at with of for in and what is it its how long brake braking
+    deceleration decelerating speed calculate compute please
+    من بسرعة سرعة مع بتباطؤ تباطؤ احسب ما هي و عند"""
+_PID_MOTOR = (
+    r"(?:please\s+)?(?:(?:design|tune|make|calculate|give me|show)\s+)?(?:an?\s+)?pid(?:\s+"
+    r"(?:controller|loop|gains))?\s+for\s+(?:an?\s+|the\s+speed\s+of\s+an?\s+)?(?:small\s+)?(?:dc\s+)?"
+    r"motor(?:\s+speed)?|(?:صمم\s+|احسب\s+)?(?:متحكم\s+)?pid\s+لمحرك"
+)
+_ARM_WORDS = """you could would i want need like us
+    a an the and with for of on in to at that which can its it please me my small simple
     desktop robot robotic arm manipulator design make build create plan develop complete full whole
     new
     reach reaches reaching long length payload load loads carry carries lift lifts lifting hold
@@ -2041,10 +2055,25 @@ _ARM_WORDS = """a an the and with for of on in to at that which can its it pleas
     صم صمم صمّم أريد اريد تصميم ذراع روبوت الروبوت روبوتية آلية صغيرة صغير بسيطة كاملة مدى بمدى
     المدى مداها مداه حمولة بحمولة وحمولة الحمولة حمل تحمل ترفع يرفع وزن بوزن كغ كغم كيلوغرام جرام
     غرام مم ملم سم متر ثلاثة محاور مع بطارية تعمل لمدة ساعة ساعات ساعتين
+    كجم كيلو كيلوجرام بوزن بحمل لحمل حتى نحو
     ذراعا روبوتيا آليا لحمولة ولحمولة صغيرا يصل سطح المكتب
     و من في على إلى لي"""
 
 
+_ARM_OTHER = re.compile(
+    r"\bmake\b.*\barm\s+(?:move|lift|carry|hold|turn|reach)\b|\bweigh(?:s|ing)?\b|"
+    r"\b(?:max(?:imum)?|total|own)\s+(?:weight|mass)\b|وزنها|وزنه"
+)
+_ARM_READ = (
+    r"(?:\band\s+|\bwith\s+)?(?:an?\s+)?\b(?:literature\s+(?:search|review)|search\s+(?:the\s+)?"
+    r"literature)\b|(?:و|مع\s+)?(?:بحث|البحث|ابحث)\s+في\s+(?:الأدبيات|المراجع|الأبحاث)"
+)
+_ARM_SAG = (
+    r"(?:\bat\s+most\s+|\bless\s+than\s+|\bunder\s+|\bmax(?:imum)?\s+)?" + _NUM
+    + r"\s*mm\s+(?:of\s+)?(?:sag|deflection|droop)\b|\b(?:sag|deflection|droop)\s+(?:of\s+|"
+    r"below\s+|under\s+|at\s+most\s+|less\s+than\s+)*" + _NUM + r"\s*mm\b|"
+    r"(?:هبوط|انحناء|ترخيم)\s+(?:لا\s+يتجاوز\s+|أقل\s+من\s+|أقصى\s+)?" + _NUM + r"\s*(?:مم|ملم)"
+)  # fmt: skip
 _PLASTIC = r"\b(?:pla|petg|abs|asa|tpu|pa)\b"
 _METALS = (
     (r"alumini?um|الألمنيوم|ألمنيوم|الومنيوم", "al6061-t6"),
@@ -2054,7 +2083,7 @@ _WORKSHOP_WORDS = """a an the of for in with by to and please can you me mm x ho
     corner corners plate block part piece bar slice slicing sliced print printing printed printer
     d filament gcode g code tool toolpath toolpaths path paths mill milling milled machine
     machining cnc make create generate show calculate prepare layers
-    شرائح قطع قطعة لوح لوحة للوح للوحة كتلة اطبع طباعة للطباعة ثلاثية الأبعاد
+    شرائح قطع قطعة لقطعة لكتلة القطعة لوح لوحة للوح للوحة كتلة اطبع طباعة للطباعة ثلاثية الأبعاد
     مسارات مسار الأداة تفريز فرز
     اصنع احسب مم مع في من و ثقب ثقوب أربعة ×"""
 
@@ -2078,14 +2107,28 @@ def _workshop(text: str) -> EngineIntent | None:
         return None
     x, y, z = (float(size[i]) for i in (1, 2, 3))
     left = t.replace(size[0], " ", 1)
-    count = {"a": 1, "one": 1, "two": 2, "four": 4, "1": 1, "2": 2, "4": 4, "ثقبين": 2, "أربعة": 4}
+    count = {
+        "a": 1,
+        "one": 1,
+        "two": 2,
+        "four": 4,
+        "1": 1,
+        "2": 2,
+        "4": 4,
+        "ثقبين": 2,
+        "أربعة": 4,
+        "اربعة": 4,
+    }
     hole = re.search(
         r"\b(a|one|two|four|1|2|4)\s+(?=[^,]*\bholes?\b)(?:holes?\s+of\s+)?" + _NUM
         + r"\s*mm(?:\s+(?:corner\s+)?holes?)?", left,
-    ) or re.search(r"()(?:ثقب|قطر)\s+(?:قطره\s+)?" + _NUM + r"\s*مم", left)  # fmt: skip
+    ) or re.search(
+        r"(?:(أربعة|اربعة|4|2)\s+)?(?:ثقوب|ثقب|قطر|(?=ثقبين))(?:(ثقبين))?\s+(?:قطرها\s+|قطره\s+|بقطر\s+)?"
+        + _NUM + r"\s*مم", left)  # fmt: skip
     features: list[dict[str, Any]] = [{"op": "box", "x": x, "y": y, "z": z}]
     if hole:
-        n, d = count.get(hole[1], 1), float(hole[2])
+        many = [str(x) for x in hole.groups()[:-1] if x]
+        n, d = count.get(many[0] if many else "", 1), float(hole.groups()[-1])
         left = left.replace(hole[0], " ", 1)
         a, b = x / 2 - max(1.5 * d, 5), y / 2 - max(1.5 * d, 5)
         spots = {1: [[0, 0]], 2: [[-a, 0], [a, 0]], 4: [[i, j] for i in (-a, a) for j in (-b, b)]}
@@ -2284,12 +2327,35 @@ def _machine(text: str) -> EngineIntent | None:
     if re.search(r"\b(?:design|make|build|create|plan|develop)\b|صمم|تصميم", t) and re.search(
         r"\brobot(?:ic)?\s+arm\b|\bmanipulator\b|ذراعا?\s+(?:ال)?(?:روبوت|آلية)", t
     ):
-        kg = number("kg|kilograms?|كغ|كغم|كيلوغرام") or number("g|grams?|غرام|جرام", 1e-3)
+        if _NOT.search(t) or _ARM_OTHER.search(t):
+            return None  # "make a robot arm move", "a robot arm weighing 2 kg"
+        read = re.search(_ARM_READ, t)
+        if read:
+            used.append(read[0])
+        sag = re.search(_ARM_SAG, t)
+        if sag:
+            used.append(sag[0])
+            t = t.replace(sag[0], " ", 1)  # its millimetres are no reach
+            used.pop()
+        kg = number("kg|kgs|kilograms?|kilos?|كغ|كغم|كجم|كيلوغرام|كيلوجرام|كيلو") or number(
+            "g|grams?|غرام|جرام", 1e-3
+        )
         reach = (number("mm|مم|ملم") or number("cm|سم", 10)
                  or number("m|metres?|meters?|متر", 1000))  # fmt: skip
-        if kg is None or not 0.1 <= kg <= 5 or (reach is not None and not 300 <= reach <= 900):
+        if kg is None and reach is None:
+            return None
+        if (kg is not None and not 0.1 <= kg <= 5) or (
+            reach is not None and not 300 <= reach <= 900
+        ):
             return None  # other sizes and kinds: the Core answers, or plans with the other tools
-        args = {"payload_kg": kg}
+        if kg is not None:
+            args["payload_kg"] = kg
+        if sag:
+            args["sag_mm"] = float(sag[1] or sag[2] or sag[3])
+            if not 0.1 <= args["sag_mm"] <= 20:
+                return None
+        if read:
+            args["literature"] = True
         if reach is not None:
             args["reach_mm"] = reach
         hours = number("h|hours?|ساعات|ساعة")
@@ -2307,6 +2373,28 @@ def _machine(text: str) -> EngineIntent | None:
              "ar": "تصميم ذراع روبوت كاملة: المادة والمحركات والمتانة والحركة والمتحكم والبطارية "
              "والحرارة والأعطال والرسومات والقطع والتقرير (نحو دقيقة)"},
         )  # fmt: skip
+    m = re.search(r"\bstop(?:ping)?\s+(?:distance|way|time)\b|مسافة\s+(?:التوقف|الكبح)", t)
+    if m:
+        used.append(m[0])
+        brake = number(r"m/s\s?(?:²|\^2|2)|م/ث\s?(?:²|2)|م/ث²")
+        speed = number(r"m/s|م/ث")
+        words = set(re.findall(r"[^\W\d_]+", rest())) - set(_STOP_WORDS.split())
+        if speed is None or brake is None or words or re.search(r"\d", rest()):
+            return None
+        if not (0 < speed <= 1e4 and 1e-3 <= brake <= 1e5):
+            return None
+        return EngineIntent(
+            "system.stop", {"speed": speed, "brake": brake}, "machine system models",
+            {"en": "Stopping way", "ar": "مسافة التوقف"},
+        )  # fmt: skip
+    if re.fullmatch(_PID_MOTOR, t.strip(" .?!؟")):
+        return EngineIntent(
+            "system.control", {"plant": "motor_speed", "crossover_hz": 10.0},
+            "machine system models",
+            {"en": "PID loop for the speed of a small motor (example values; give yours in the "
+             "machine lab)",
+             "ar": "حلقة PID لسرعة محرك صغير (قيم مثال؛ أدخل قيمك في مختبر الآلات)"},
+        )  # fmt: skip
     if re.search(r"\bfmea\b|\bfailure\s+modes?\b|أنماط\s+(?:العطل|الفشل|الأعطال)", t):
         kinds = [(r"motors?|محرك", "motor"), (r"gearbox(?:es)?|gears?|علبة\s+تروس|تروس", "gearbox"),
                  (r"brakes?|مكبح|فرامل", "brake"), (r"bearings?|محمل", "bearing"),
@@ -2315,10 +2403,12 @@ def _machine(text: str) -> EngineIntent | None:
                  (r"sensors?|encoders?|حساس|مستشعر", "sensor"),
                  (r"grippers?|قابض", "gripper"), (r"software|برمجيات", "software"),
                  (r"frame|structure|هيكل", "structure")]  # fmt: skip
-        found = [k for p, k in kinds if re.search(r"(?<!\w)[ولب]?(?:ال)?(?:" + p + r")(?!\w)", t)]
+        found = [
+            k for p, k in kinds if re.search(r"(?<!\w)و?(?:لل|بال|ال|[لب])?(?:" + p + r")(?!\w)", t)
+        ]
         left = t
         for p, _ in kinds:
-            left = re.sub(r"(?<!\w)[ولب]?(?:ال)?(?:" + p + r")(?!\w)", " ", left)
+            left = re.sub(r"(?<!\w)و?(?:لل|بال|ال|[لب])?(?:" + p + r")(?!\w)", " ", left)
         left = re.sub(r"\bfailure\s+modes?\b", " ", left)
         words = set(re.findall(r"[^\W\d_]+", left)) - set(_FAILURE_WORDS.split())
         if not found or words or re.search(r"\d", t):  # what it does not know, the Core answers

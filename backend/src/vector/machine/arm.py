@@ -11,6 +11,7 @@ from typing import Any
 
 from vector.actuators import servo
 from vector.actuators.motor import Motor
+from vector.systems import heat
 
 G = 9.80665
 STEEL = 7870.0  # kg/m³
@@ -19,6 +20,8 @@ FLANGE = (20.0, 10.0)  # radius, thickness, mm
 RATIOS = (30.0, 50.0, 80.0, 100.0, 120.0)
 MARGIN = 1.25  # least margin of the motor current that may flow all the time
 EFFICIENCY = 0.8  # of the gearbox
+WARM = 75.0  # °C, housing at most, air at 25: the grease and the encoder live long
+COLUMN_SHARE = 0.25  # of the allowed sag, at most
 SHOULDER, ELBOW = 110.0, 100.0  # range to both sides, degrees
 
 
@@ -47,6 +50,7 @@ DRIVES = (
     _drive(42, 95, 0.75, 25, 170, 0.4, 0.045, 0.20, 1.5e-5, 1.8, 5.5),
     _drive(57, 110, 1.50, 60, 240, 0.2, 0.060, 0.30, 5.0e-5, 1.2, 3.5),
     _drive(80, 130, 3.20, 150, 420, 0.09, 0.080, 0.50, 2.0e-4, 0.8, 2.0),
+    _drive(100, 150, 5.50, 280, 650, 0.05, 0.100, 0.70, 6.0e-4, 0.5, 1.3),
 )
 
 
@@ -153,6 +157,34 @@ def loads(d: Design, rows: list[tuple[str, float, float]] | None = None) -> dict
     }
 
 
+def warmth(
+    drive: Drive, load: dict[str, float], ratio: float, move_s: float, copper_w: float
+) -> dict[str, float]:
+    """Mean losses of one drive over the sizing cycle, W, and its steady temperatures, °C. The
+    copper warms the winding; the gearbox (lifting, speeding up and braking) and the idle running
+    of the motor warm the housing."""
+    way, cycle = math.pi / 2, 1.5 * move_s
+    swing = load["inertia"] * speed(move_s)[0] ** 2 / 2
+    lost = 1 / EFFICIENCY - 1
+    gear = (load["hold_nm"] * way * lost + swing * (lost + 1 - EFFICIENCY)) / cycle
+    m = drive.motor
+    idle = m.kt_nm_a * m.no_load_a * way * ratio / cycle
+    net = heat.Net(
+        [heat.Part("winding", copper_w, 1.0), heat.Part("housing", gear + idle, 1.0)],
+        [heat.Link("winding", "housing", 1 / m.r_winding_housing),
+         heat.Link("housing", "air", 0.0, surface(drive), drive.length_mm / 1e3, 0.85)],
+        25.0,
+    )  # fmt: skip
+    winding, housing = heat.steady(net)["temps"]
+    return {"copper_w": copper_w, "gear_w": gear, "idle_w": idle,
+            "winding_c": float(winding), "housing_c": float(housing)}  # fmt: skip
+
+
+def surface(d: Drive) -> float:
+    r = d.diameter_mm / 2e3
+    return 2 * math.pi * r * (r + d.length_mm / 1e3)
+
+
 def choose(load: dict[str, float], move_s: float, least_nm: float = 0.0) -> tuple[Drive, float]:
     """Lightest drive that holds and moves the axis, with the ratio that heats it least."""
     move = servo.Move(90.0, move_s, move_s / 2)
@@ -171,6 +203,10 @@ def choose(load: dict[str, float], move_s: float, least_nm: float = 0.0) -> tupl
                 and s["voltage_needed_v"] <= 0.9 * d.motor.voltage_v
                 and max(peak * spare, least_nm) <= d.peak_nm
             )
+            if ok:
+                copper = s["rms_current_a"] ** 2 * s["hot_resistance_ohm"]
+                warm = warmth(d, load, r, move_s, copper)
+                ok = warm["housing_c"] <= WARM and warm["winding_c"] <= d.motor.winding_max_c - 10
             if ok and (best is None or s["rms_current_a"] < best[0]):
                 best = (s["rms_current_a"], r)
         if best:
@@ -193,10 +229,49 @@ def output_peak(load: dict[str, float], move_s: float) -> float:
 
 
 def tip_load(d: Design) -> float:
-    """Force at the end of the stretched arm that gives the same moment at the shoulder. The sag
-    from it is never smaller than from the spread weights: a weight at a gives a²(3L−a)/6EI,
-    its stand-in a·L²/3EI."""
-    return float(loads(d)["shoulder"]["hold_nm"] / (d.need.reach_mm * 1e-3))
+    """Force at the end of the stretched arm that gives neither less moment at the shoulder nor
+    less sag than the spread weights. A weight at a before the end L is replaced by a/L of it (its
+    sag would be a²(3L−a)/2L³); one beyond the end, as the payload, by (3a−L)/2L."""
+    ln = d.need.reach_mm * 1e-3
+    return G * sum(k * max(a / ln, (3 * a - ln) / (2 * ln)) for _, k, a in masses(d))
+
+
+def swing(d: Design) -> float:
+    """Largest torque of a move over the holding torque: the stress grows as much."""
+    load = d.loads["shoulder"]
+    return output_peak(load, d.need.move_s) / load["hold_nm"]
+
+
+def least_height(d: Design) -> float:
+    """Bar that carries the peak torque: safe against yield, 1.5 against fatigue; 2.2 for the
+    edges of holes and slots."""
+    limit = d.metal.yield_mpa / d.need.safety
+    if d.metal.fatigue_mpa:
+        limit = min(limit, 2 * d.metal.fatigue_mpa / 1.5)
+    moment = tip_load(d) * d.need.reach_mm * swing(d) * 2.2
+    return even(math.sqrt(6 * moment / (d.thick_mm * limit)))
+
+
+def way_of(d: Design) -> dict[str, float]:
+    """Farthest point and highest speed of the payload when all three axes run at once."""
+    n, w = d.need, speed(d.need.move_s)[0]
+    side = 0.71 * n.cube_mm
+    far = math.hypot(n.reach_mm + n.cube_mm, side) * 1e-3
+    fore = math.hypot(n.fore_mm + n.cube_mm, side) * 1e-3
+    return {"far_m": far, "speed": w * math.hypot(far + fore, far)}
+
+
+def inertias(d: Design) -> tuple[float, float]:
+    """Least and largest inertia that the shoulder motor has to turn: folded and empty, and
+    stretched out with the payload; the turning motor included."""
+    motor = d.shoulder.motor.inertia_kg_m2 * d.ratios["shoulder"] ** 2
+    ln, bend = d.need.upper_mm * 1e-3, math.radians(ELBOW)
+    least = 0.0
+    for what, k, x in masses(d):
+        s = max(0.0, x - ln)
+        if what != "payload":
+            least += k * (x * x if x <= ln else ln * ln + s * s + 2 * ln * s * math.cos(bend))
+    return least + motor, d.loads["shoulder"]["inertia"] + motor
 
 
 def beam(d: Design, load_n: float) -> dict[str, float]:
@@ -235,9 +310,11 @@ def first(need: Need, metal: Metal) -> Design:
         peak = output_peak(d.loads["shoulder"], need.move_s) * 1e3
         d.pin_mm = max(8.0, even((16 * peak / (math.pi * 0.577 * 470 / 3)) ** (1 / 3)))
         d.column_mm = max(40.0, even(d.shoulder.diameter_mm * 0.7))
+        most = COLUMN_SHARE * need.sag_mm
+        d.column_mm = max(d.column_mm, even(d.column_mm * (column(d)["sag_mm"] / most) ** 0.25))
         p = tip_load(d)
         h = (4 * p * need.reach_mm**3 / (metal.e_mpa * d.thick_mm * need.sag_mm)) ** (1 / 3)
-        d.height_mm = max(16.0, even(h * 1.02))
+        d.height_mm = max(16.0, even(h * 1.02), least_height(d))
         if was == (d.height_mm, d.thick_mm, d.shoulder, d.elbow, d.yaw, d.pin_mm):
             break
     return d

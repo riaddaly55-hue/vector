@@ -124,6 +124,42 @@ def test_a_converter_gives_its_duty_and_the_second_solver_agrees(
     assert 0.5 * 12 - 0.5 * 0.5 * mean_i == pytest.approx(m["mean"], rel=0.02)
 
 
+BUCK = ("V1 in 0 12\nS1 in sw 200k 0.5\nD1 0 sw 1N5819\nL1 sw out 47u\n"
+        "C1 out 0 100u\nR1 out 0 {} 60")  # fmt: skip
+
+
+@needs_spice
+@pytest.mark.parametrize(("ohm", "end_s"), [(6, 0.004), (1, 0.003), (6, None)])
+def test_ripple_is_that_of_one_period(tmp_path: Path, monkeypatch: Any, ohm: float,
+                                      end_s: float | None) -> None:  # fmt: skip
+    """The start-up swing that still dies away is no ripple."""
+    got = _circuit(tmp_path, monkeypatch, BUCK.format(ohm), output="out",
+                   **({"end_s": end_s} if end_s else {}))  # fmt: skip
+    m = got["measured"]
+    duty = (m["mean"] + 0.35) / (12 + 0.35)
+    di = (m["mean"] + 0.35) * (1 - duty) / 47e-6 / 200e3
+    assert m["ripple"] == pytest.approx(di / (8 * 100e-6 * 200e3), rel=0.12)
+    if end_s == 0.004:
+        assert not got["settled"]
+
+
+@needs_spice
+@pytest.mark.parametrize("ohm", [10, 2, 0.2])
+def test_a_sharp_resonance_is_found(tmp_path: Path, monkeypatch: Any, ohm: float) -> None:
+    got = _circuit(tmp_path, monkeypatch, f"V1 in 0 0\nR1 in a {ohm}\nL1 a out 1m\nC1 out 0 100n",
+                   analysis="frequency", output="out")  # fmt: skip
+    q = math.sqrt(1e-3 / 100e-9) / ohm
+    peak = q / math.sqrt(1 - 1 / (4 * q * q))
+    assert got["verified"], got["checks"]
+    assert got["gain_most_db"] == pytest.approx(20 * math.log10(peak), abs=0.02)
+    f0 = 1 / (2 * math.pi * math.sqrt(1e-3 * 100e-9))
+    width = got["high_edge_hz"] - got["low_edge_hz"]
+    # exact edges of |H|^2 = peak^2 / 2
+    a, b = 2 - 1 / q**2, 1 - 2 / peak**2
+    hi, lo = (math.sqrt((a + s * math.sqrt(a * a - 4 * b)) / 2) for s in (1, -1))
+    assert width == pytest.approx(f0 * (hi - lo), rel=0.01)
+
+
 @needs_spice
 def test_overloaded_parts_and_unsettled_runs_are_said(tmp_path: Path, monkeypatch: Any) -> None:
     hot = _circuit(tmp_path, monkeypatch, "V1 in 0 5\nR1 in a 10\nD1 a 0 led_red", analysis="dc")
@@ -180,6 +216,27 @@ def test_boards_pass_every_check_in_the_finished_files(
     assert got["missing"] == []
     with zipfile.ZipFile(tmp_path / "gerbers.zip") as z:
         assert len(z.namelist()) == 8
+
+
+@pytest.mark.parametrize("turn", [0, 1, 2, 3])
+def test_a_printed_mark_stands_at_its_own_pin(turn: int) -> None:
+    for foot, pin, sign in ((B.LED, "K", "|"), (B.CAN, "2", "+"), (B.SOIC, "1", ".")):
+        it = B.Item("X", foot, {}, x=20, y=20, turn=turn, marks={pin: sign})
+        far = {}
+        lines = it.signs()
+        x = sum(p[0] for ln in lines for p in ln[:4]) / sum(len(ln[:4]) for ln in lines)
+        y = sum(p[1] for ln in lines for p in ln[:4]) / sum(len(ln[:4]) for ln in lines)
+        for p, a, b, w, h in it.pads():
+            far[p.pin] = math.dist((x, y), (a, b))
+            clear = max(abs(x - a) - w / 2, abs(y - b) - h / 2)
+            assert clear > 0.2  # not on copper
+        assert min(far, key=lambda k: far[k]) == pin
+
+
+def test_short_ground_traces_give_their_heat_to_the_area() -> None:
+    # by hand: 4.47 A in 1.2 x 0.035 mm, 1.5 mm long
+    j = 4.47 / (1.2e-3 * 35e-6)
+    assert B.stub_rise(4.47, 1.2, 1.5) == pytest.approx(2.1e-8 * j**2 * 1.5e-3**2 / 770, rel=1e-6)
 
 
 @needs_spice

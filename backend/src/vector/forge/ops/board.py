@@ -66,6 +66,12 @@ def op_board(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     texts = {p.name: label(p) for p in parts}
     for it in items:
         it.label = texts.get(it.name, it.label)
+        look, volts = it.foot.look, stress.get(it.name, {}).get("volts", 0.0)
+        it.marks = (
+            {"K": "|"} if "K" in it.nets
+            else {"1" if volts >= 0 else "2": "+"} if look == "can"
+            else {"1": "."} if look in ("ic", "plug") else {"G": "."} if look == "tab" else {}
+        )  # fmt: skip
     amps = _currents(items, stress)
     widths = {
         n: min(B.WIDE, max(0.4, B.trace_width(a, spec.rise_k / 2, spec.copper_oz)))
@@ -112,7 +118,7 @@ def op_board(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
 
     with zipfile.ZipFile("gerbers.zip") as z:
         back = {n: z.read(n).decode("ascii") for n in z.namelist()}
-    checks, nets = _verify(back, done, amps, spec)
+    checks, nets = _verify(back, done, amps, stress, spec)
     checks += [{**c, "name": f"circuit_{c['name']}"} for c in run["checks"]]
     picture = {
         "size": size if done.size == size else done.size,
@@ -140,6 +146,9 @@ def op_board(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             *run["assumed"],
             f"1.6 mm board, {spec.copper_oz:g} oz copper, holes plated; warming of the traces by "
             "IPC-2221, still air",
+            "traces into the ground area are short: their heat flows along the copper into it; the "
+            "area itself is not calculated",
+            "printed marks: + capacitor, bar cathode, dot pin 1 or gate",
             "not checked: interference, resistance and inductance of the traces, heat of the parts "
             "on the board; an ideal source becomes a terminal",
         ],
@@ -220,7 +229,7 @@ def _files(r: L.Routed) -> tuple[dict[str, str], Any]:
         frame = [(it.x - a, it.y - b), (it.x + a, it.y - b), (it.x + a, it.y + b),
                  (it.x - a, it.y + b), (it.x - a, it.y - b)]  # fmt: skip
         up = it.box()[3] + 0.9 if b < 2 else it.y
-        for line in [frame, *B.words(it.name, it.x, min(up, h - 1.0))]:
+        for line in [frame, *it.signs(), *B.words(it.name, it.x, min(up, h - 1.0))]:
             left = LineString(line).difference(bare)
             for g in getattr(left, "geoms", [left]):
                 if g.length > 0.15:
@@ -238,7 +247,22 @@ def _files(r: L.Routed) -> tuple[dict[str, str], Any]:
     }, pour  # fmt: skip
 
 
-def _verify(files: dict[str, str], r: L.Routed, amps: dict[str, float],
+def _earth(r: L.Routed, stress: dict[str, Any], ounce: float) -> tuple[float, float, float]:
+    """Warmest of the short traces from the pads into the ground area: K, width, current."""
+    worst = (0.0, 0.0, 0.0)
+    for _, points, width in r.lines.get("0", []):
+        near = min(((math.dist((x, y), end), it.name) for it in r.items
+                    for p, x, y, _, _ in it.pads() if it.nets.get(p.pin) == "0"
+                    for end in (points[0], points[-1])), default=(0.0, ""))  # fmt: skip
+        a = stress.get(near[1], {}).get("amps_rms") or max(
+            (s.get("amps_rms", 0.0) for s in stress.values()), default=0.0)  # fmt: skip
+        long = sum(math.dist(p, q) for p, q in itertools.pairwise(points))
+        warm = min(rise(a, width, ounce), B.stub_rise(a, width, long, ounce))
+        worst = max(worst, (warm, width, a))
+    return worst
+
+
+def _verify(files: dict[str, str], r: L.Routed, amps: dict[str, float], stress: dict[str, Any],
             spec: BoardSpec) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:  # fmt: skip
     """Only the finished files count as copper here; from the circuit come the pins and nets."""
     from shapely import STRtree
@@ -306,10 +330,15 @@ def _verify(files: dict[str, str], r: L.Routed, amps: dict[str, float],
         if n.endswith("(free)"):
             continue
         thin = min((x[2] for x in r.lines.get(n, [])), default=None)
-        warm = rise(amps.get(n, 0.0), thin, spec.copper_oz) if thin and n != "0" else 0.0
+        warm, load = 0.0, amps.get(n, 0.0)
+        if n == "0":  # the net's current spreads over the area; each stub has that of its part
+            warm, wide, load = _earth(r, stress, spec.copper_oz)
+            thin_here = wide
+        elif thin:
+            warm, thin_here = rise(load, thin, spec.copper_oz), thin
         most = max(most, warm)
         if warm > spec.rise_k:
-            hot.append(f"{n} {warm:.0f} K at {thin:.2f} mm and {amps[n]:.2g} A")
+            hot.append(f"{n} {warm:.0f} K at {thin_here:.2f} mm and {load:.2g} A")
         nets.append({"net": n, "amps": amps.get(n, 0.0), "width_mm": thin, "rise_k": warm,
                      "track_mm": sum(math.dist(a, b) for _, p, _ in r.lines.get(n, [])
                                      for a, b in itertools.pairwise(p))})  # fmt: skip

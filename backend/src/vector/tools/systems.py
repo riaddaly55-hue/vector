@@ -224,8 +224,13 @@ def _feedback(x: FeedbackArgs) -> tuple[dict[str, Any], str]:
     text = (
         f"K = [{k}]. Without control the system is "
         f"{'stable' if data['open_stable'] else 'unstable'}"
-        f"; with it the slowest part fades with {-max(p[0] for p in out['poles']):.3g} per second. "
-        f"Riccati equation solved to {out['residual']:.1e}."
+        + (
+            f"; with it the slowest part fades with {-max(p[0] for p in out['poles']):.3g} per "
+            "second. "
+            if out["stable"]
+            else "; with it a part is still NOT damped: give that state a weight in Q. "
+        )
+        + f"Riccati equation solved to {out['residual']:.1e}."
     )
     return data, text
 
@@ -751,7 +756,7 @@ def system_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=limit,
-                version="0.1.0",
+                version="0.1.1",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Pure computation; methods, checks and limits in docs/systems.md.",
             ),

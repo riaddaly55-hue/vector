@@ -52,7 +52,11 @@ _VERSIONS = {
     "forge.fea": "0.5.0",
     "forge.body": "0.2.0",
     "forge.design": "0.2.1",
-    "forge.make": "0.1.1",
+    "forge.make": "0.2.0",
+    "forge.drawing": "0.2.0",
+    "forge.mill": "0.2.0",
+    "forge.circuit": "0.2.0",
+    "forge.board": "0.2.0",
     "forge.firmware": "0.1.1",
 }
 RENDER_CAPABILITY = "forge.render"
@@ -687,7 +691,9 @@ def _drawing_text(r: dict[str, Any]) -> str:
     table = r.get("holes") or []
     return (
         f"drawing of {r.get('name')}, three views on {r.get('sheet')}, general tolerance "
-        f"{r.get('tolerance')}, {len(table)} holes and slots; a draft, not released"
+        f"{r.get('tolerance')}, {len(table)} holes and slots"
+        + (f" in tables on {r['sheets']} sheets" if (r.get("sheets") or 1) > 1 else "")
+        + "; a draft, not released"
         + (f"; not drawn: {', '.join(map(str, r['not_drawn']))}" if r.get("not_drawn") else "")
     )
 

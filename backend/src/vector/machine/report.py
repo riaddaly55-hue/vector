@@ -9,6 +9,12 @@ OPEN = [
     "size, no maker's data: put in the data sheets of the parts bought.",
     "The gearboxes are single parts here; play, bearings, seals and the way the pins are fixed "
     "are not designed.",
+    "The axle that carries the turret, mounting holes for the drives in the links, and guides for "
+    "the cables are not designed.",
+    "The elasticity of the gearboxes and pins is not in the sag; a planetary gearbox can add as "
+    "much again at the flange.",
+    "No device that notices people is part of the design. The distance for people holds only with "
+    "one that stops the arm.",
     "Collisions were looked for in single positions, not on the way between them.",
     "Impacts, vibration of the arm and wear are not in the calculation.",
     "The emergency stop needs a check by a competent person before people work beside the arm.",

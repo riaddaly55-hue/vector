@@ -68,6 +68,82 @@ def test_drawing_has_the_sizes_of_the_part(run: Any, tmp_path: Path) -> None:
     assert next(tmp_path.rglob("drawing.dxf")).stat().st_size > 1000
 
 
+def _table(folder: Path) -> str:
+    return "".join(f.read_text() for f in sorted(folder.rglob("drawing*.svg")))
+
+
+@needs_cad
+def test_the_table_says_which_holes_go_through(run: Any, tmp_path: Path) -> None:
+    def part(*features: Any) -> dict[str, Any]:
+        return {"name": "part", "material": "al6061-t6", "features": list(features)}
+
+    plate = {"op": "box", "x": 80, "y": 50, "z": 12}
+    foot = {"op": "box", "x": 60, "y": 40, "z": 6}
+    wall = {"op": "extrude", "profile": {"kind": "rect", "width": 6, "height": 40,
+                                         "center": [-27, 0]}, "distance": 50}  # fmt: skip
+    r = run("cad.drawing", "drawing", part=part(foot, wall, {"op": "hole", "diameter": 6,
+            "points": [[15, 0]]}))  # fmt: skip
+    assert r["verified"] and r["holes"][0]["through"]
+    assert "through 6<" in _table(tmp_path)
+    bore = {"op": "extrude", "plane": "XY", "profile": {"kind": "circle", "radius": 5.5},
+            "distance": 6, "mode": "cut"}  # fmt: skip
+    r = run("cad.drawing", "drawing", part=part(plate, {"op": "hole", "diameter": 6,
+            "points": [[0, 0]]}, bore))  # fmt: skip
+    by = {round(h["diameter"]): h for h in r["holes"]}
+    assert by[6]["through"] and not by[11]["through"] and by[11]["depth"] == pytest.approx(6)
+    r = run("cad.drawing", "drawing", part=part(plate, {"op": "hole", "diameter": 8,
+            "points": [[10, 5]], "face": "<Z", "depth": 5}))  # fmt: skip
+    assert r["holes"][0]["far_side"] and "far side" in _table(tmp_path)
+    r = run("cad.drawing", "drawing", part=part(plate, {"op": "hole", "diameter": 8,
+            "points": [[10, 5]], "depth": 5}))  # fmt: skip
+    assert r["holes"][0]["depth"] == pytest.approx(5)
+    assert not r["holes"][0]["far_side"] and not r["holes"][0]["through"]
+
+
+@needs_cad
+def test_every_hole_is_in_a_table(run: Any, tmp_path: Path) -> None:
+    many = [[-90 + 36 * i, -50 + 20 * j] for i in range(6) for j in range(5)]
+    r = run("cad.drawing", "drawing", part={"name": "grid", "material": "al6061-t6", "features": [
+        {"op": "box", "x": 200, "y": 120, "z": 8},
+        {"op": "hole", "diameter": 6, "points": many}]})  # fmt: skip
+    text = _table(tmp_path)
+    assert r["verified"], r["checks"]
+    assert len(r["holes"]) == 30 and r["sheets"] == 2 and "holes on the next sheet" in text
+    assert all(f">H{i}</text>" in text.partition("HOLES AND SLOTS")[2] for i in range(1, 31))
+
+
+@needs_cad
+def test_steps_and_outer_diameters_are_drawn(run: Any, tmp_path: Path) -> None:
+    """A foot with a narrower post and a square column: all that a workshop has to know."""
+    circle = {"kind": "circle", "radius": 60}
+    r = run("cad.drawing", "drawing", part={"name": "post", "material": "al6061-t6", "features": [
+        {"op": "extrude", "profile": circle, "distance": 10},
+        {"op": "extrude", "profile": {"kind": "circle", "radius": 38}, "distance": 60},
+        {"op": "extrude", "profile": {"kind": "rect", "width": 40, "height": 40},
+         "distance": 100}]})  # fmt: skip
+    assert r["steps_mm"]["z"] == [0, 10, 60, 100]
+    assert r["steps_mm"]["x"] == [0, 22, 40, 80, 98, 120]
+    assert [(o["diameter"], o["from"], o["to"]) for o in r["outer_mm"]] == [(120, 0, 10),
+                                                                          (76, 10, 60)]  # fmt: skip
+    svg = _table(tmp_path)
+    assert "Outside: Ø120 (Z 0 to 10), Ø76 (Z 10 to 60)" in svg and ">50</text>" in svg
+
+
+@needs_cad
+def test_deep_pockets_and_hollow_blocks_cannot_be_milled(run: Any) -> None:
+    box = {"op": "box", "x": 60, "y": 60, "z": 60}
+    void = {"op": "extrude", "profile": {"kind": "circle", "radius": 10}, "distance": 5,
+            "both": True, "mode": "cut"}  # fmt: skip
+    part = {"name": "block", "material": "al6061-t6"}
+    bad = run("cad.make", "make", part={**part, "features": [box, void]})
+    assert not next(f for f in bad["findings"] if f["rule"] == "closed voids")["ok"]
+    deep = {"op": "extrude", "profile": {"kind": "slot", "length": 30, "width": 4}, "distance": 40,
+            "mode": "cut"}  # fmt: skip
+    r = run("cad.make", "make", part={**part, "features": [box, deep]})
+    reach = next(f for f in r["findings"] if f["rule"] == "cutter reach")
+    assert not reach["ok"] and "7.5 cutter diameters" in reach["text"], reach
+
+
 @needs_cad
 def test_problems_of_milling_are_found(run: Any) -> None:
     ok = run("cad.make", "make", part=PLATE)

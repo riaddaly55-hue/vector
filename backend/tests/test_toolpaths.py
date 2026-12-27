@@ -161,6 +161,8 @@ def test_text_that_no_tool_needs_is_refused_at_once(client: Any, auth: Any) -> N
     ("Slice a 60 x 40 x 10 mm plate with four 5 mm holes in PETG", "forge.slice"),
     ("Tool paths for a 60 x 40 x 10 mm aluminium plate with a 16 mm hole", "forge.mill"),
     ("اطبع لوح 60 × 40 × 10 مم مع ثقب 5 مم", "forge.slice"),
+    ("اطبع لوحة 60 × 40 × 10 مم مع أربعة ثقوب 5 مم", "forge.slice"),
+    ("شرائح للطباعة ثلاثية الأبعاد لقطعة ٦٠ × ٤٠ × ١٠ مم", "forge.slice"),
     ("مسارات الأداة للوح 60 × 40 × 10 مم", "forge.mill"),
     ("slice a 60 x 40 x 10 mm rifle receiver", None),
     ("slice 60x40x10 mm bread", None),
@@ -170,6 +172,8 @@ def test_text_that_no_tool_needs_is_refused_at_once(client: Any, auth: Any) -> N
 def test_chat_starts_only_what_is_meant(text: str, tool: str | None) -> None:
     got = read_intent(text)
     assert (got.tool_id if got else None) == tool
+    if got and "أربعة" in text:
+        assert len(got.arguments["part"]["features"][1]["points"]) == 4
     if got and "four" in text:
         assert got.arguments["plastic"] == "PETG"
         assert len(got.arguments["part"]["features"][1]["points"]) == 4
@@ -196,3 +200,42 @@ def test_names_with_underscores_meet_the_boundary_too(client: Any, auth: Any) ->
         assert (r.status_code == 422) == (code == 422), r.text
     many = {"part": {"name": "a", "features": [""] * 3000}}
     assert client.post("/api/v1/forge/slice", json=many, headers=auth).status_code in (413, 422)
+
+
+def _cut(*size: float, **slot: Any) -> list[dict[str, Any]]:
+    box = {"op": "box", "x": size[0], "y": size[1], "z": size[2]}
+    return [box, {"op": "extrude", "plane": "XY", "offset": size[2] / 2 - slot.pop("deep"),
+                  "profile": slot, "distance": size[2], "mode": "cut"}]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("part", "more"),
+    [
+        (_cut(60, 40, 12, deep=3, kind="rect", width=30, height=4), {}),
+        (_cut(100, 80, 12, deep=8, kind="rect", width=20, height=5.5), {}),
+        ([{"op": "box", "x": 100, "y": 80, "z": 12},
+          {"op": "hole", "diameter": 4, "points": [[-20, 0], [0, 0], [20, 0]]}], {"drill": False}),
+    ],
+    ids=["slot", "pocket", "holes"],
+)  # fmt: skip
+def test_a_feature_that_was_not_cut_is_said(
+    tmp_path: Path, monkeypatch: Any, part: Any, more: Any
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, part, **more)
+    said = next(c for c in got["checks"] if c["name"] == "all_cut")
+    assert said["status"] == "failed" and not got["verified"], said
+    assert "NOT VERIFIED" in next(tmp_path.rglob("part.nc")).read_text()
+
+
+def test_round_corners_are_measured_by_hand(tmp_path: Path, monkeypatch: Any) -> None:
+    got = _run("mill", tmp_path, monkeypatch,
+               _cut(80, 60, 12, deep=5, kind="rect", width=40, height=30))  # fmt: skip
+    assert got["verified"], got["checks"]
+    assert got["left_mm3"] == pytest.approx(4 * (9 - 2.25 * math.pi) * 5, rel=0.25)
+
+
+def test_a_cutter_does_not_reach_any_depth(tmp_path: Path, monkeypatch: Any) -> None:
+    block = [{"op": "box", "x": 30, "y": 30, "z": 40}]
+    got = _run("mill", tmp_path, monkeypatch, block, tool_mm=3)
+    said = next(c for c in got["checks"] if c["name"] == "tool_reach")
+    assert said["status"] == "failed" and "diameters" in said["detail"]

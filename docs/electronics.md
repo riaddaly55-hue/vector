@@ -19,7 +19,8 @@ One part per line: name, nodes, value. Node `0` is ground. The first letter says
 ngspice calculates the course over time, the frequency response or the direct current. Then VECTOR checks:
 
 - the wiring before the run: ground, open ends, nodes without a way to ground, sources against each other;
-- the same run with finer steps or tighter limits (within 1 %);
+- the same run with finer steps or tighter limits (within 1 %); sharp resonances get more points at the peak and its edges;
+- whether it has settled, judged by whole periods; if not, the run is made longer. The ripple is that of one period;
 - circuits of R, L, C, sources and switches with a second solver of its own (within 1 %); for diodes, transistors and
   amplifiers only ngspice calculates, and the answer says so;
 - power given and taken (within 3 %, when the circuit has settled);
@@ -32,7 +33,7 @@ In chat: "Simulate this circuit: V1 in 0 12; R1 in out 1k; R2 out 0 2k", "RC low
 The same text gives a two-layer board: footprints, placement, traces as wide as the simulated currents need (IPC-2221), ground
 area below, mounting holes, Gerber and drill files in one zip, and a parts list. An ideal source becomes a terminal; an ideal
 switch is refused. **The finished files are read again** and checked on their own: every net in one piece, no two nets
-touching, 0.2 mm between copper, 0.4 mm to the edge, rings of 0.15 mm, warming of the traces. "Make a PCB for this circuit: …"
+touching, 0.2 mm between copper, 0.4 mm to the edge, rings of 0.15 mm, warming of the traces and of the short ways to ground. Plus, cathode and pin 1 are marked on the board. "Make a PCB for this circuit: …"
 
 Not checked: interference, resistance and inductance of the traces, heat of the parts on the board, whether a footprint fits
 the part you buy. Up to 60 parts, two layers, 250 mm.

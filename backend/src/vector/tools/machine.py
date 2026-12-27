@@ -246,13 +246,16 @@ async def _section(run: _Run, d: arm.Design) -> None:
     run.check("sag", "Sag at the flange",
               sag + add <= d.need.sag_mm, sag + add, d.need.sag_mm, "mm",
               "finite elements of both links, column by formula")  # fmt: skip
-    run.check("yield", "Safety against yield", d.metal.yield_mpa / mpa >= d.need.safety,
-              d.metal.yield_mpa / mpa, d.need.safety, "",
-              "finite elements, away from the clamp")  # fmt: skip
+    more = arm.swing(d)
+    s["swing"] = more
+    safe = d.metal.yield_mpa / (mpa * more)
+    run.check("yield", "Safety against yield", safe >= d.need.safety, safe, d.need.safety, "",
+              f"finite elements away from the clamp, times {more:.2f} for speeding up")  # fmt: skip
     if d.metal.fatigue_mpa:
-        safe = d.metal.fatigue_mpa / (mpa / 2)
+        safe = d.metal.fatigue_mpa / (mpa * more / 2)
         run.check("fatigue", "Safety against fatigue", safe >= 1.5, safe, 1.5, "",
-                  "load on and off: amplitude is half the stress; polished sample")  # fmt: skip
+                  "full torque on and off, always bent to the same side: amplitude is half the "
+                  "stress; polished sample")  # fmt: skip
     off = sag / hand["sag_mm"] - 1
     run.check("beam", "Solver against beam formula", abs(off) <= 0.15, 100 * off, 15, "%",
               "the formula knows no holes and slots")  # fmt: skip
@@ -305,7 +308,9 @@ async def _drives(run: _Run, d: arm.Design, cad: dict[str, Any]) -> dict[str, An
             )  # fmt: skip
             if not got or got["size"]["ok"] or attempt:
                 break
-            _, d.ratios[name] = arm.choose(w, d.need.move_s, v.peak_nm * 0.99)
+            drive, d.ratios[name] = arm.choose(w, d.need.move_s, v.peak_nm * 0.99)
+            if drive != v:
+                break  # a larger drive changes the solids: the check says it
         if not got:
             run.check(
                 f"drive_{name}", f"Drive of the {name}", False, None, arm.MARGIN, "×", "no result"
@@ -314,6 +319,7 @@ async def _drives(run: _Run, d: arm.Design, cad: dict[str, Any]) -> dict[str, An
         size = got["size"]
         peak = arm.output_peak(w, d.need.move_s)
         margin = size["current_margin"] or 0.0
+        copper = size["rms_current_a"] ** 2 * size["hot_resistance_ohm"]
         out[name] = {
             "drive": v.name, "ratio": d.ratios[name], "hold_nm": w["hold_nm"], "peak_nm": peak,
             "limit_nm": v.peak_nm, "inertia": w["inertia"], "margin": margin,
@@ -321,6 +327,7 @@ async def _drives(run: _Run, d: arm.Design, cad: dict[str, Any]) -> dict[str, An
             "volts": size["voltage_needed_v"], "winding_c": size["winding_c"],
             "ohm": size["hot_resistance_ohm"], "joule": size["energy_per_cycle_j"],
             "error_deg": got["simulation"]["max_error_deg"],
+            "loss": arm.warmth(v, w, d.ratios[name], d.need.move_s, copper),
         }  # fmt: skip
         words.append(f"{name}: {v.name}, {d.ratios[name]:g}:1, holds {w['hold_nm']:.2g} N·m")
         run.check(f"drive_{name}", f"Drive of the {name}",
@@ -346,7 +353,8 @@ async def _motion(run: _Run, d: arm.Design, axes: dict[str, Any]) -> None:
         off = 100 * (got / hand - 1)
         s["hold"] = {"solver": got, "hand": hand}
         run.check("hold", "Holding torque, solver against lever sum", abs(off) <= 1, off, 1, "%",
-                  "MuJoCo against mass × distance of every part")  # fmt: skip
+                  "MuJoCo against mass × distance; the masses of the solids are used in both, so "
+                  "this checks the geometry, not the masses")  # fmt: skip
     plan = arm.pick_and_place(d)
     inertia = d.loads["shoulder"]["inertia"]
     stiff = min(1e5, inertia * (2 * math.pi * 8) ** 2)  # position loops of 8 Hz, as in the sizing
@@ -384,8 +392,9 @@ async def _motion(run: _Run, d: arm.Design, axes: dict[str, Any]) -> None:
 async def _electrics(run: _Run, d: arm.Design, axes: dict[str, Any]) -> dict[str, Any] | None:
     n = d.need
     s = run.stage("control", "Controller")
-    v, w = d.shoulder, d.loads["shoulder"]
-    whole = w["inertia"] + v.motor.inertia_kg_m2 * d.ratios["shoulder"] ** 2
+    v = d.shoulder
+    least, most = arm.inertias(d)
+    whole = math.sqrt(least * most)  # the controller is tuned for the middle of both
     loop = await run.call(
         s,
         "system.control",
@@ -393,12 +402,15 @@ async def _electrics(run: _Run, d: arm.Design, axes: dict[str, Any]) -> dict[str
     )
     if loop:
         s.update(gains=loop["gains"], margins=loop["margins"], code=loop.get("code"))
-        ok = loop["stable"] and all(x["stable"] for x in loop["around"])
+        wide = most / whole <= 2.0
+        ok = wide and loop["stable"] and all(x["stable"] for x in loop["around"])
+        s["inertia"] = {"least": least, "most": most, "tuned": whole}
         s["text"] = (
             f"PID for the shoulder: kp {loop['gains']['kp']:.3g}, ki {loop['gains']['ki']:.3g}, "
             f"kd {loop['gains']['kd']:.3g} (N·m per rad); "
-            + ("stable for half to twice the inertia, so also with the arm folded." if ok
-               else "not stable for every inertia the arm can have.")
+            + (f"tuned for {whole:.2g} kg·m² and stable for half to twice of it; the arm has "
+               f"{least:.2g} (folded, empty) to {most:.2g} (stretched, loaded)." if ok
+               else "not shown to be stable for every inertia the arm can have.")
         )  # fmt: skip
         run.check("phase", "Phase margin of the shoulder loop",
                   ok and loop["margins"]["phase_margin_deg"] >= 45,
@@ -429,11 +441,10 @@ async def _electrics(run: _Run, d: arm.Design, axes: dict[str, Any]) -> dict[str
     parts, links = [], []
     for name, x in axes.items():
         drv: arm.Drive = getattr(d, name)
-        loss = x["rms_a"] ** 2 * x["ohm"]
-        r = drv.diameter_mm / 2e3
-        parts += [f"{name} winding, {loss:.4g}, {drv.mass_kg * 80:.4g}, 125",
-                  f"{name} housing, 0, {drv.mass_kg * 380:.4g}, 80"]  # fmt: skip
-        area = 2 * math.pi * r * (r + drv.length_mm / 1e3)
+        loss = x["loss"]
+        area, warm = arm.surface(drv), loss["gear_w"] + loss["idle_w"]
+        parts += [f"{name} winding, {loss['copper_w']:.4g}, {drv.mass_kg * 80:.4g}, 125",
+                  f"{name} housing, {warm:.4g}, {drv.mass_kg * 380:.4g}, 80"]  # fmt: skip
         links += [
             f"{name} winding, {name} housing, {1 / drv.motor.r_winding_housing:.4g}",
             f"{name} housing, air, surface {area:.4g} {drv.length_mm / 1e3:.3g} 0.85",
@@ -448,8 +459,8 @@ async def _electrics(run: _Run, d: arm.Design, axes: dict[str, Any]) -> dict[str
             s["text"] = s["calls"][-1]["text"]
             most = max(p["most_c"] for p in hot)
             run.check("heat", "Hottest drive housing", got["ok"], most, 80, "°C",
-                      "air at 25 °C, nothing passed on into the arm; above 60 °C it needs a "
-                      "cover against touching")  # fmt: skip
+                      "losses of the winding, the gearbox and idle running; air at 25 °C, nothing "
+                      "passed on into the arm; above 60 °C it needs a cover")  # fmt: skip
     return battery
 
 
@@ -457,23 +468,25 @@ async def _safety(run: _Run, d: arm.Design, a: ArmArgs) -> None:
     s = run.stage("person", "Person beside it")
     body = await run.call(s, "forge.body", {"action": "reach", "height_m": a.person_m})
     w, acc = arm.speed(d.need.move_s)
-    r = d.need.reach_mm * 1e-3
+    way = arm.way_of(d)
+    v, r = way["speed"], way["far_m"]
     stop = await run.call(
-        s, "system.stop", {"speed": round(w * r, 4), "brake": round(acc * r, 4),
+        s, "system.stop", {"speed": round(v, 4), "brake": round(acc * v / w, 4),
                            "delays_ms": "30, 20, 50"},
     )  # fmt: skip
     if body and stop:
         far = 1.6 * stop["stop_s"] + r + body["max_reach_m"]
         s.update(reach_m=body["max_reach_m"], stop_s=stop["stop_s"], way_m=stop["way"],
-                 distance_m=far, tip_speed=w * r)  # fmt: skip
+                 distance_m=far, tip_speed=v, far_m=r,
+                 logic={"ok": stop["logic"]["ok"]})  # fmt: skip
         s["text"] = (
-            f"The flange moves at up to {w * r:.2g} m/s and stops within {stop['stop_s']:.2g} s "
-            f"and {stop['way']:.2g} m. A person ({a.person_m:g} m tall) reaches "
-            f"{body['max_reach_m']:.2g} m; standing {far:.2f} m from the axis they cannot touch "
-            "the moving arm (walking speed 1.6 m/s; own estimate, no safety approval)."
+            f"With all axes at full speed the payload moves at up to {v:.2g} m/s, {r:.2f} m from "
+            f"the axis, and stops within {stop['stop_s']:.2g} s and {stop['way']:.2g} m. A person "
+            f"({a.person_m:g} m tall) reaches {body['max_reach_m']:.2g} m. Something that notices "
+            f"people, such as a light curtain or a gate switch, must stop the arm at {far:.2f} m "
+            "from the axis or farther (walking speed 1.6 m/s). This design has no such device: "
+            "without one nobody may be near the running arm. Own estimate, no safety approval."
         )
-        run.check("stop", "Stop logic", stop["logic"]["ok"], len(stop["logic"]["problems"]), 0, "",
-                  "every fault in every state leads to a safe state")  # fmt: skip
     s = run.stage("failures", "Failures")
     fmea = await run.call(
         s, "system.failures",
@@ -624,7 +637,7 @@ def machine_tools() -> list[Tool]:
                 side_effect="none",
                 status="implemented",
                 timeout_s=300.0,
-                version="0.2.0",
+                version="0.3.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Every step is a tool call of its own, decided by Guardian. "
                 "Methods, checks and limits in docs/machine.md.",
