@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from vector.forge.added import MAX_ADDED
-from vector.forge.designs import PARAM, arm6, enclosure
+from vector.forge.designs import PARAM, arm6, enclosure, walker
 from vector.forge.library import CATALOGUE, Component
 
 MAX_TEXT = 400
@@ -73,6 +73,33 @@ _ENCLOSURE_NAMES: list[tuple[str, str]] = [
                     r"(?:ارتفاع\s+)?القبة|الارتفاع"),
     ("radius", r"radius(?:\s+of\s+the\s+(?:enclosure|dome|base))?|نصف\s+القطر|نصف\s+قطر\s+القبة"),
 ]  # fmt: skip
+_WALKER_AR = {
+    "upper_leg": "طول الساق العليا",
+    "lower_leg": "طول الساق السفلى",
+    "body_length": "طول الجسم",
+    "body_width": "عرض الجسم",
+    "plate_gap": "الفراغ بين الألواح",
+    "spring_coils": "عدد لفات النابض",
+    "finish": "اللون",
+}
+_WALKER_NAMES: list[tuple[str, str]] = [
+    ("upper_leg", r"(?:length\s+of\s+the\s+)?(?:upper\s+legs?|thighs?)(?:'s)?(?:\s+length)?|"
+                  r"(?:طول\s+)?(?:الساق|السيقان|الأرجل|الرجل)\s+العليا|"
+                  r"(?:طول\s+)?(?:الفخذ|الأفخاذ)"),
+    ("lower_leg", r"(?:length\s+of\s+the\s+)?(?:lower\s+legs?|shins?|cal(?:f|ves))"
+                  r"(?:'s)?(?:\s+length)?|"
+                  r"(?:طول\s+)?(?:الساق|السيقان|الأرجل|الرجل)\s+السفلى"),
+    ("body_width", r"width\s+of\s+the\s+body|body(?:'s)?\s+width|"
+                   r"body(?=\b.*\b(?:wide|wider|narrower)\b)|"
+                   r"عرض\s+(?:الجسم|الهيكل)"),
+    ("body_length", r"(?:length\s+of\s+the\s+)?body(?:'s)?(?:\s+length)?|"
+                    r"(?:طول\s+)?(?:الجسم|الهيكل)"),
+    ("plate_gap", r"(?:plate\s+|panel\s+)?gaps?(?:\s+between\s+the\s+(?:plates|panels))?|"
+                  r"(?:الفراغ|فراغ|الفجوة|فجوة)(?:\s+بين\s+الألواح)?"),
+    ("spring_coils", r"(?:number\s+of\s+)?(?:spring\s+)?coils?"
+                     r"(?:\s+(?:of|in)\s+(?:the|each)\s+(?:leg\s+)?springs?)?|"
+                     r"(?:عدد\s+)?(?:لفات|اللفات)(?:\s+(?:النابض|النوابض))?"),
+]  # fmt: skip
 _LIGHT = re.compile(
     r"\b(?:white|amber|silver|gold(?:en)?)\b|(?:أبيض|ابيض|كهرماني|فضي|الفضي|ذهبي|الذهبي)", re.I
 )
@@ -119,8 +146,18 @@ _ARM = re.compile(
 _ENCLOSURE = re.compile(
     r"\b(?:(?:opening|transforming|unfolding|folding|moving|motori[sz]ed)\s+(?:curved\s+)?"
     r"(?:panels?\s+)?enclosure|(?:curved\s+)?panel(?:l?ed)?\s+enclosure|"
-    r"enclosure\s+(?:with|whose)\s+(?:\w+\s+){0,3}panels?(?:\s+that)?\s+(?:open(?:ing)?|unfold))\b|"
-    r"(?:الحاوية|حاوية|العلبة|علبة|الصندوق|صندوق)\s+(?:\S+\s+){0,2}(?:الألواح|بألواح|ألواح|ألواحها)",
+    r"enclosure\s+(?:with|whose)\s+(?:\w+\s+){0,3}panels?(?:\s+that)?\s+(?:open(?:ing)?|unfold)|"
+    r"(?:domed?\s+)?(?:enclosure|housing|dome)\s+(?:with|whose)\s+(?:\w+\s+){0,2}(?:opening|moving|unfolding|"
+    r"transforming)\s+(?:petals?|(?:curved\s+)?panels?))\b|"
+    r"(?:الحاوية|حاوية|العلبة|علبة|الصندوق|صندوق)\s+(?:\S+\s+){0,2}(?:الألواح|بألواح|ألواحها|ألواح)",
+    re.I,
+)
+_WALKER = re.compile(
+    r"\b(?:(?:four|4)[\s-]?legged|quadruped(?:al)?|walking|legged)\s+(?:inspection\s+)?"
+    r"(?:machine|robot|walker|platform)\b|\b(?:hard[\s-]?surface|showcase)\s+(?:showcase\s+)?machine\b|"
+    r"\bquadruped\b|(?:الآلة|آلة|الة|الروبوت|روبوت)\s+(?:\S+\s+){0,2}(?:رباعي(?:ة)?\s+(?:الأرجل|الارجل|القوائم)|"
+    r"(?:ذات|بأربع|باربع)\s+(?:أربع\s+|اربع\s+)?(?:أرجل|ارجل))|رباعي(?:ة)?\s+(?:الأرجل|الارجل|القوائم)|"
+    r"(?:الآلة|آلة|الروبوت|روبوت)\s+(?:بأربع|باربع|بأربعة)\s+(?:أرجل|ارجل)",
     re.I,
 )
 _STUDIO = re.compile(r"\b(?:engineering\s+)?studio\b|(?:الاستوديو|استوديو)", re.I)
@@ -200,16 +237,22 @@ _WHERE = re.compile(
     re.I,
 )
 _KIND = re.compile(  # words for the machine itself, left over next to a name and a value
-    r"\b(?:enclosures?|panels?|curved|opening|transforming|dome[ds]?|petals?|"
+    r"\b(?:machines?|walkers?|pistons?|vents?|inspection|legs?|legged|plates?|springs?|number|of|"
+    r"enclosures?|panels?|curved|opening|transforming|dome[ds]?|petals?|"
+    r"housing|egg|shaped|motors?|servos?|cover|"
     r"thick|motori[sz]ed|moving|unfold(?:ing)?|enclosure)\b|"
-    r"(?<!\w)(?:الحاوية|حاوية|العلبة|علبة|الصندوق|صندوق|الألواح|ألواح|بألواح|فتح|ذات|متحركة|المتحركة)(?!\w)",
+    r"(?<!\w)(?:الآلة|آلة|الأرجل|أرجل|النوابض|النابض|عدد|الحاوية|حاوية|العلبة|علبة|الصندوق|صندوق|الألواح|ألواح|بألواح|ألواحها|فتح|تفتح|وتغلق|تنفتح|تتفتح|منحنية|بمحركات|بمحرك|محركات|اصنع|لي|ذات|متحركة|المتحركة)(?!\w)",
     re.I,
 )
 # "open the panels" of an enclosure that is on the screen is its motion, no new build
-_MOVE = re.compile(r"^(?:please\s+)?(?:open|close|shut|unfold|fold)\b|^(?:افتح|أغلق|اغلق)\s", re.I)
+_MOVE = re.compile(
+    r"^(?:please\s+)?(?:(?:make|let)\s+it\s+)?(?:open|close|shut|unfold|fold|walk|step|crouch|move)\b|"
+    r"^(?:افتح|أغلق|اغلق|حرّ?ك|امش|اخفض)(?:\s|$)",
+    re.I,
+)
 _BUILD = re.compile(
     r"\b(?:open|show|load|build|start|design|make|create|model|need|want)\b|"
-    r"^(?:من فضلك\s+)?(?:افتح|اعرض|ابن|صمم|صمّم|أنشئ|أريد|اريد)\s",
+    r"^(?:من فضلك\s+)?(?:افتح|اعرض|ابن|صمم|صمّم|أنشئ|اصنع|أريد|اريد)\s",
     re.I,
 )
 
@@ -261,7 +304,35 @@ ENCLOSURE = Design(
     "opening panel enclosure",
     ("The enclosure's own parts", "قطع الحاوية نفسها"),
 )
-WORDS = {d.key: d for d in (ARM, ENCLOSURE)}
+WALKER = Design(
+    "walker",
+    walker.PARAMS,
+    _WALKER_AR,
+    _named(_WALKER_NAMES),
+    _WALKER,
+    re.compile(r"\b(?:white|gold(?:en)?)\b|(?:أبيض|ابيض|ذهبي|الذهبي)", re.I),
+    re.compile(r"\b(?:dark|black|graphite|orange)\b|(?:أسود|اسود|داكن|جرافيت|برتقالي)", re.I),
+    (("graphite and orange", "جرافيت وبرتقالي"), ("white and gold", "أبيض وذهبي")),
+    ("the four-legged inspection machine", "آلة الفحص رباعية الأرجل"),
+    "four-legged inspection machine",
+    ("The machine's own parts", "قطع الآلة نفسها"),
+)
+WORDS = {d.key: d for d in (ARM, ENCLOSURE, WALKER)}
+# asked to open or play a design that is on the screen already
+_PLAYS = {
+    "enclosure": {
+        "en": "The enclosure is open in the studio. Its panels move with the joint "
+        "sliders, and “Open and close” under Motion study plays the whole sequence.",
+        "ar": "الحاوية مفتوحة في الاستوديو. تتحرك ألواحها بمنزلقات المفاصل، وزر «فتح "
+        "وإغلاق» في دراسة الحركة يشغّل التسلسل كاملًا.",
+    },
+    "walker": {
+        "en": "The machine is open in the studio. Its legs move with the joint sliders, and "
+        "“Crouch, step and lean” under Motion study plays the whole sequence.",
+        "ar": "الآلة مفتوحة في الاستوديو. تتحرك أرجلها بمنزلقات المفاصل، وزر «انخفاض وخطو "
+        "وميل» في دراسة الحركة يشغّل التسلسل كاملًا.",
+    },
+}
 
 _COUNT = {"one": 1, "two": 2, "three": 3, "four": 4}
 _SCALE = {"c": 10.0, "س": 10.0, "i": 25.4, '"': 25.4, "ب": 25.4}
@@ -424,7 +495,7 @@ def _changes(
 def _unknown(d: Design, text: str) -> list[str]:
     """The words that mean neither the design itself nor nothing."""
     left = _STUDIO.sub(" ", text)
-    if d is ENCLOSURE:
+    if d is not ARM:
         left = _KIND.sub(" ", left)
     found = re.findall(r"(?:[^\W_]|[\u064b-\u0652])+(?:['’][^\W_]+)?|[%°]", left)
     return [w for w in found if not _small(w)]
@@ -561,12 +632,16 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
     said = (
         ENCLOSURE
         if _ENCLOSURE.search(line)
+        else WALKER
+        if _WALKER.search(line)
         else ARM
         if _ARM.search(line) or (_STUDIO.search(line) and _SIX.search(line))
         else None
     )
     d = said or opened
-    if d is None or _OTHER.search(line):
+    # the body is a part of the machine, not a person
+    about = re.sub(r"\bbody\b", " ", line, flags=re.I) if d is WALKER else line
+    if d is None or _OTHER.search(about):
         return None
     is_open, named = opened is d, said is not None
     m = _model(d, studio if is_open else None)
@@ -578,16 +653,11 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
     # words about parts never set a parameter: "put a 200 mm hole in the base plate"
     parts = is_open and bool(_ADD.match(line) or _REMOVE.match(line))
     got = _changes(d, line, m.params)
-    if got is None and d is ENCLOSURE:
+    if got is None and d is not ARM:
         if no or question or parts or _unknown(d, _MOVE.sub(" ", d.called.sub(" ", line))):
             return None
         if is_open and _MOVE.search(line) and not _STUDIO.search(line):
-            return Edit({
-                "en": "The enclosure is open in the studio. Its panels move with the joint "
-                "sliders, and “Open and close” under Motion study plays the whole sequence.",
-                "ar": "الحاوية مفتوحة في الاستوديو. تتحرك ألواحها بمنزلقات المفاصل، وزر «فتح "
-                "وإغلاق» في دراسة الحركة يشغّل التسلسل كاملًا.",
-            })  # fmt: skip
+            return Edit(_PLAYS[d.key])
         if not (named and _BUILD.search(line)):
             return None
         return m.edit({

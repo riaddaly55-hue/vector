@@ -299,3 +299,76 @@ def test_a_cutter_does_not_reach_any_depth(tmp_path: Path, monkeypatch: Any) -> 
     got = _run("mill", tmp_path, monkeypatch, block, tool_mm=3)
     said = next(c for c in got["checks"] if c["name"] == "tool_reach")
     assert said["status"] == "failed" and "diameters" in said["detail"]
+
+
+def _plate(points: list[tuple[float, float]], z: float) -> list[Any]:
+    shape = {"kind": "polyline", "points": [list(p) for p in points]}
+    return [{"op": "extrude", "plane": "XY", "distance": z, "profile": shape}]
+
+
+def _open_slot(width: float) -> list[Any]:
+    w = width / 2
+    return [{"op": "box", "x": 100, "y": 60, "z": 10},
+            {"op": "extrude", "mode": "cut", "plane": "XY", "offset": 5, "distance": -10,
+             "profile": {"kind": "polyline",
+                         "points": [[20, -w], [55, -w], [55, w], [20, w]]}}]  # fmt: skip
+
+
+STAR = [((40 if i % 2 == 0 else 22) * math.cos(math.pi * i / 5),
+         (40 if i % 2 == 0 else 22) * math.sin(math.pi * i / 5)) for i in range(10)]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("points", "tool"),
+    [
+        ([(0, 0), (80, 0), (80, 30), (30, 30), (30, 70), (0, 70)], 6),
+        ([(0, 0), (80, 0), (80, 30), (30, 30), (30, 70), (0, 70)], 20),
+        ([(0, 0), (30, 0), (30, 10), (10, 10), (10, 30), (0, 30)], 6),
+        ([(-40, 0), (40, 0), (40, 20), (10, 20), (10, 70), (-10, 70), (-10, 20), (-40, 20)], 6),
+        (STAR, 6),
+    ],
+    ids=["L", "L-20mm", "small-L", "T", "star"],
+)
+def test_outlines_with_hollows_are_milled(
+    tmp_path: Path, monkeypatch: Any, points: list[tuple[float, float]], tool: float
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, _plate(points, 8), tool_mm=tool)
+    assert got["verified"], got["checks"]
+
+
+def test_no_bridge_stands_in_an_open_slot(tmp_path: Path, monkeypatch: Any) -> None:
+    got = _run("mill", tmp_path, monkeypatch, _open_slot(10))
+    assert got["verified"], got["checks"]
+    assert any("4 bridges, 1.5 mm high" in a for a in got["assumed"])
+    assert got["tabs_mm3"] == pytest.approx(4 * 3 * 1.5 * 6)  # to one cutter beside the part
+    # above the bridges the path goes all the way round, below them it goes over them
+    text = (tmp_path / "part.nc").read_text()
+    assert "Z-9.500" in text and "Z-11.200" in text  # 1 mm facing
+    # a slot the cutter does not fit in is named, whatever holds the part
+    got = _run("mill", tmp_path, monkeypatch, _open_slot(5))
+    said = next(c for c in got["checks"] if c["name"] == "all_cut")
+    assert said["status"] == "failed" and "too narrow for this cutter" in said["detail"]
+
+
+@pytest.mark.parametrize(
+    ("width", "deep", "tool", "passes"),
+    [(12, 3.4, 25, False), (3, 1, 16, False), (2.8, 2.4, 6, False), (3, 2.55, 6, False),
+     (4, 2, 6, False), (30, 10, 6, True), (40, 20, 6, True)],
+)  # fmt: skip
+def test_a_notch_too_small_for_the_cutter_is_no_corner(
+    tmp_path: Path, monkeypatch: Any, width: float, deep: float, tool: float, passes: bool
+) -> None:
+    notch = [[-width / 2, 30], [0, 30 - deep], [width / 2, 30]]
+    got = _run("mill", tmp_path, monkeypatch, [
+        {"op": "box", "x": 100, "y": 60, "z": 6},
+        {"op": "extrude", "mode": "cut", "plane": "XY", "offset": 3, "distance": -6,
+         "profile": {"kind": "polyline", "points": notch}},
+    ], tool_mm=tool)  # fmt: skip
+    assert got["verified"] is passes, got["checks"]
+
+
+@pytest.mark.parametrize("deep", [0.79375, 4.7625, 2.66667, 5.55555])
+def test_depths_with_many_decimals_are_cut(tmp_path: Path, monkeypatch: Any, deep: float) -> None:
+    got = _run("mill", tmp_path, monkeypatch,
+               _cut(80, 60, 12, deep=deep, kind="rect", width=30, height=20))  # fmt: skip
+    assert got["verified"], got["checks"]

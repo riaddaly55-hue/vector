@@ -51,8 +51,8 @@ _VERSIONS = {
     "forge.cad_assembly": "0.2.0",
     "forge.fea": "0.5.0",
     "forge.body": "0.2.0",
-    "forge.design": "0.3.0",
-    "forge.render": "0.2.0",
+    "forge.design": "0.4.0",
+    "forge.render": "0.3.0",
     "forge.make": "0.2.0",
     "forge.drawing": "0.2.0",
     "forge.mill": "0.2.0",
@@ -194,10 +194,10 @@ class BodyArgs(Args):
 
 
 class DesignArgs(Args):
-    """A detailed generic design (6-axis arm, opening panel enclosure) or one library component."""
+    """A detailed generic design (arm, enclosure, legged machine) or one library component."""
 
     action: Literal["build", "part", "library"] = "build"
-    design: Literal["arm6", "enclosure"] = "arm6"
+    design: Literal["arm6", "enclosure", "walker"] = "arm6"
     params: dict[Annotated[str, StringConstraints(max_length=40)], float] = Field(
         default_factory=dict, max_length=16
     )
@@ -217,7 +217,7 @@ class DesignArgs(Args):
 class RenderArgs(Args):
     """Offline photoreal render of a design with Blender Cycles (CPU)."""
 
-    design: Literal["arm6", "enclosure"] = "arm6"
+    design: Literal["arm6", "enclosure", "walker"] = "arm6"
     params: dict[Annotated[str, StringConstraints(max_length=40)], float] = Field(
         default_factory=dict, max_length=16
     )
@@ -1296,18 +1296,17 @@ def forge_tools() -> list[Tool]:
          MultibodyArgs, _multibody, _compute_scope(MULTIBODY), (CAPABILITY,), 0, "compute",
          _multibody_health, 150.0),
         (DESIGN, "Forge Detailed Design",
-         "Detailed generic designs and the components library. build: the desktop 6-axis "
-         "robot arm (arm6) as real CadQuery geometry with filleted housings, cover plates, six "
-         "library actuators, ISO fasteners, bearings, routed cables and a suction gripper; "
-         "parameters (link lengths, base diameter, arm width, fillet, plate size, finish) "
-         "rebuild it; or a domed equipment enclosure (enclosure) with 24 curved panels that "
-         "12 servos open in stages through linkages (radius, dome height, gap, panel thickness, "
-         "opening angles, finish); returns joints with collision-free limits, assembly tree, BOM, "
-         "mass and a GLB for the studio viewer (STEP on request); added: library parts mated to a "
-         "face or a circular edge, built as real solids and found again on every rebuild. library: "
-         "search the 74 parametric parts (servos, NEMA steppers, BLDC, bearings, ISO M2-M8 "
-         "screws/nuts/washers, boards, displays, cells, packs, connectors) with datasheet "
-         "dimensions. part: one component.",
+         "Detailed generic designs and the components library. build: real CadQuery geometry with "
+         "library parts of the desktop 6-axis robot arm (arm6: link lengths, base diameter, arm "
+         "width, fillet, plate size, finish), a domed equipment enclosure (enclosure) with 24 "
+         "curved panels that 12 servos open through linkages (radius, dome height, gap, thickness, "
+         "opening angles, finish), or a four-legged inspection machine (walker) with 12 servos, "
+         "spring struts and layered covers (leg lengths, body length and width, plate gap, spring "
+         "coils, finish); returns joints with limits, assembly tree, BOM, mass, a GLB for the "
+         "studio (STEP on request); added: library parts mated to a face or a circular edge. "
+         "library: search the 74 parametric parts (servos, steppers, BLDC, bearings, ISO M2-M8 "
+         "fasteners, boards, displays, cells, packs, connectors) with datasheet dimensions. "
+         "part: one component.",
          DesignArgs, _design, _compute_scope(DESIGN), (CAPABILITY,), 0, "compute", _cad_health,
          150.0),
         (RENDER, "Forge Photoreal Render",

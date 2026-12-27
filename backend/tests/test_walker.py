@@ -1,0 +1,157 @@
+"""The four-legged showcase machine (Directive #5 B3): parts, struts, stance, motion, words."""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("cadquery")
+
+from vector.forge import ask, catalog  # noqa: F401  (registers the operations first)
+from vector.forge.designs import Joint, walker
+from vector.forge.designs.check import (
+    at_time,
+    clashes,
+    link_poses,
+    motion,
+    pins_off,
+    strut_lengths,
+    struts_off,
+)
+from vector.forge.ops.design import twin_model
+from vector.tools.forge import DesignArgs
+
+LEGS = ("FL", "FR", "RL", "RR")
+
+
+@pytest.fixture(scope="module")
+def machine():
+    return walker.build({})
+
+
+def _all(side: float, swing: float, knee: float) -> dict[str, float]:
+    return {f"{leg}{k}": v for leg in LEGS for k, v in ((1, side), (2, swing), (3, knee))}
+
+
+def test_it_has_the_dense_hardware(machine) -> None:
+    assert all(p.shape.isValid() for p in machine.parts)
+    kinds = [p.kind for p in machine.parts]
+    for word, least in (("spring", 4), ("vent", 8), ("rod", 4)):
+        assert sum(word in k for k in kinds) >= least, word
+    # body, horn and screws of a servo are parts of one instance
+    assert len({p.name.split("/")[0] for p in machine.parts if p.library == "servo_ds3218"}) == 12
+    assert len(machine.parts) > 400 and len(machine.struts) == 4
+
+
+def test_struts_and_linkages_stay_together_over_the_motion(machine) -> None:
+    keys = machine.motions[0]["keys"]
+    for t in range(101):
+        angles = at_time(keys, t / 10)
+        assert not pins_off(machine, angles) and not struts_off(machine, angles)
+    # the check does see a strut pulled out
+    short = replace(machine, struts=[replace(s, longest=90.0) for s in machine.struts])
+    assert len(struts_off(short, {})) == 4
+
+
+def test_strut_length_by_hand(machine) -> None:
+    """Hip turn alone changes nothing; the knee turns one pin about the knee axis."""
+    rest = strut_lengths(machine, {})
+    assert strut_lengths(machine, _all(5, 10, 0)) == pytest.approx(rest)
+    s = next(s for s in machine.struts if s.name.startswith("FL"))
+    knee = next(j for j in machine.joints if j.name == "FL3")
+    reach_a = math.dist((s.a[0], s.a[2]), (knee.origin[0], knee.origin[2]))
+    reach_b = math.dist((s.b[0], s.b[2]), (knee.origin[0], knee.origin[2]))
+    apart = math.hypot(s.a[0] - s.b[0], s.a[2] - s.b[2])
+    between = math.acos((reach_a**2 + reach_b**2 - apart**2) / (2 * reach_a * reach_b))
+    got = {strut_lengths(machine, {"FL3": v})[s.name] for v in (20.0, -20.0)}
+    want = {
+        math.hypot(
+            math.sqrt(reach_a**2 + reach_b**2 - 2 * reach_a * reach_b * math.cos(between + v)),
+            s.a[1] - s.b[1],
+        )
+        for v in (math.radians(20), math.radians(-20))
+    }
+    assert sorted(got) == pytest.approx(sorted(want), abs=1e-6)
+
+
+def test_no_collision_at_the_ends_of_the_joints(machine) -> None:
+    lo = {j.name: j.lower for j in machine.joints if not j.follows}
+    hi = {j.name: j.upper for j in machine.joints if not j.follows}
+    # both left legs and the body: the right side is a mirror image
+    half = replace(machine, parts=[p for p in machine.parts if p.link[:2] not in ("FR", "RR")],
+                   struts=[s for s in machine.struts if s.name[1] == "L"])  # fmt: skip
+    for angles in (lo, hi):
+        assert clashes(half, angles) == []
+    got = motion(half, machine.motions[0]["keys"], [2.0, 5.0, 7.5])
+    assert got["frames_with_clashes"] == 0, got["failures"]
+
+
+def test_servos_hold_the_machine(machine) -> None:
+    checks = walker.checks({k: v[0] for k, v in walker.PARAMS.items()}, 4600.0)
+    assert checks and all(c["status"] == "passed" for c in checks), checks
+    heavy = walker.checks({k: v[0] for k, v in walker.PARAMS.items()}, 12000.0)
+    assert any(c["status"] == "failed" for c in heavy)
+
+
+def test_the_twin_keeps_the_mass_of_the_struts(machine) -> None:
+    file = twin_model(machine)
+    names = {b["name"] for b in file["model"]["bodies"]}
+    assert not any("spring" in n or "barrel" in n or "strutrod" in n for n in names)
+    assert len(file["model"]["actuators"]) == 12
+
+
+RIG = Path(__file__).parents[2] / "frontend/src/render3d/strutRig.json"
+
+
+def test_the_browser_moves_struts_the_same_way(machine) -> None:
+    """The file is read by the browser's test too: both must give these matrices."""
+    joints = [j for j in machine.joints if j.name.startswith("FL")]
+    strut = next(s for s in machine.struts if s.name.startswith("FL"))
+    angles = {"FL1": 12.0, "FL2": -14.0, "FL3": 21.0}
+    poses = link_poses(machine, angles)
+
+    def joint(j: Joint) -> dict[str, object]:
+        out = {"name": j.name, "parent": j.parent, "child": j.child, "origin": list(j.origin),
+               "axis": list(j.axis), "lower_deg": j.lower, "upper_deg": j.upper}  # fmt: skip
+        return out | ({"follows": {"joint": j.follows[0], "ratio": j.follows[1]}}
+                      if j.follows else {})  # fmt: skip
+
+    links = [strut.barrel, strut.rod, strut.spring]
+    now = {
+        "joints": [joint(j) for j in joints],
+        "strut": {k: getattr(strut, k) for k in
+                  ("name", "link_a", "link_b", "a", "b", "barrel", "rod", "spring", "seat_a",
+                   "seat_b")},
+        "angles": angles,
+        "matrices": {k: [round(v, 9) for v in poses[k]] for k in links},
+    }  # fmt: skip
+    if not RIG.exists():
+        RIG.write_text(json.dumps(now, indent=1) + "\n")
+    kept = json.loads(RIG.read_text())
+    assert kept["angles"] == angles
+    for k in links:
+        assert kept["matrices"][k] == pytest.approx(now["matrices"][k], abs=1e-6)
+
+
+OPEN = {"design": "walker", "params": {}, "added": []}
+
+
+@pytest.mark.parametrize(
+    ("text", "studio", "want"),
+    [
+        ("Design a four-legged inspection machine", None, {}),
+        ("صمم آلة بأربع أرجل", None, {}),
+        ("make the upper legs 10 mm longer", OPEN, {"upper_leg": 140}),
+        ("set the spring coils to 7", OPEN, {"spring_coils": 7}),
+    ],
+)
+def test_words_build_it(text: str, studio, want: dict[str, float]) -> None:
+    got = ask.read(text, studio)
+    assert got is not None and got.arguments is not None, got
+    DesignArgs(**got.arguments)
+    base = {k: v[0] for k, v in walker.PARAMS.items()}
+    assert got.arguments["design"] == "walker" and got.arguments["params"] == base | want

@@ -78,7 +78,7 @@ async function pickCodec(width: number, height: number, fps: number): Promise<{ 
     { codec: "vp09.00.40.08", mux: "vp9" },
   ];
   for (const t of tries) {
-    const config: VideoEncoderConfig = { codec: t.codec, width, height, bitrate: 6_000_000, framerate: fps };
+    const config: VideoEncoderConfig = { codec: t.codec, width, height, bitrate: width > 1280 ? 12_000_000 : 6_000_000, framerate: fps };
     try {
       if ((await VideoEncoder.isConfigSupported(config)).supported) return { config, muxCodec: t.mux };
     } catch {

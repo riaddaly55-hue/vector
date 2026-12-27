@@ -107,6 +107,27 @@ function cutFace(m: THREE.Material, on: boolean): void {
   m.needsUpdate = true;
 }
 
+/** the light from behind that draws the outline of dark parts */
+const RIM = 2.4;
+
+/** A soft round gradient from the middle to the corners, as a texture. */
+function radial(inner: string, middle: string, outer: string): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  if (g) {
+    const f = g.createRadialGradient(128, 120, 0, 128, 128, 128 * 1.1);
+    f.addColorStop(0, inner);
+    f.addColorStop(0.5, middle);
+    f.addColorStop(1, outer);
+    g.fillStyle = f;
+    g.fillRect(0, 0, 256, 256);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class StudioRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -118,8 +139,9 @@ export class StudioRenderer {
   private gtao!: GTAOPass;
   private bloom!: UnrealBloomPass;
   private bokeh!: BokehPass;
+  private backdrop = radial("#4a4036", "#241e19", "#0d0b09");
   private key = new THREE.DirectionalLight(0xfff6ea, 2.6);
-  private rim = new THREE.DirectionalLight(0xffe2c0, 0.9);
+  private rim = new THREE.DirectionalLight(0xffe2c0, RIM);
   private fill = new THREE.HemisphereLight(0xfff1e0, 0x1a1410, 0.25);
   /** lamps in real units (see lamps.ts): what they are, and the lights built from them */
   private lamps: LampSetup | null = null;
@@ -128,6 +150,7 @@ export class StudioRenderer {
   private ground: THREE.Mesh;
   private edges = new THREE.Group();
   private resize: ResizeObserver | null = null;
+  private filming: { width: number; height: number } | null = null;
   private dirty = true;
   private raf = 0;
   private moving = false;
@@ -178,8 +201,7 @@ export class StudioRenderer {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.55;
     pmrem.dispose();
-    this.scene.background = new THREE.Color(0x0a0908);
-    this.scene.fog = new THREE.Fog(0x0a0908, 1e5, 1e6);
+    this.scene.background = this.backdrop;
 
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
@@ -188,12 +210,16 @@ export class StudioRenderer {
     this.key.shadow.bias = -0.0004;
     this.key.shadow.normalBias = 0.02;
     this.scene.add(this.key, this.key.target);
-    this.rim.position.set(-1, 0.6, -1.2);
-    this.scene.add(this.rim, this.fill);
+    // the light from behind casts shadows too, or it would light the inside of closed housings
+    this.rim.castShadow = true;
+    this.rim.shadow.mapSize.set(1024, 1024);
+    this.rim.shadow.bias = -0.0006;
+    this.rim.shadow.normalBias = 0.03;
+    this.scene.add(this.rim, this.rim.target, this.fill);
 
     this.ground = new THREE.Mesh(
       new THREE.CircleGeometry(1, 96),
-      new THREE.MeshStandardMaterial({ color: 0x0b0908, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.22 }),
+      new THREE.MeshStandardMaterial({ color: 0x15110d, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.22, alphaMap: radial("#ffffff", "#ffffff", "#000000"), transparent: true }),
     );
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.receiveShadow = true;
@@ -209,7 +235,7 @@ export class StudioRenderer {
     this.controls.addEventListener("end", () => { this.moving = false; });
     this.controls.addEventListener("change", () => this.invalidate());
 
-    this.buildComposer(THREE.HalfFloatType, 0);
+    this.buildComposer(THREE.HalfFloatType, 4);
     this.applyOptions();
 
     this.renderer.domElement.addEventListener("pointerdown", this.onPointerDown);
@@ -383,9 +409,14 @@ export class StudioRenderer {
     this.ground.position.set(sphere.center.x, box.min.y - 0.002 * r, sphere.center.z);
     this.key.position.set(this.center.x + r * 1.6, this.center.y + r * 2.4, this.center.z + r * 1.2);
     this.key.target.position.copy(this.center);
+    this.rim.position.set(this.center.x - r * 2, this.center.y + r * 1.3, this.center.z - r * 2.4);
+    this.rim.target.position.copy(this.center);
     this.shadowFit(r);
     if (!keepView) {
-      this.camera.position.set(this.center.x + r * 2.2, this.center.y + r * 1.25, this.center.z + r * 2.6);
+      // three quarters from above, as close as the model's ball allows (most of the ball is empty)
+      const half = THREE.MathUtils.degToRad(this.camera.fov / 2);
+      const away = (0.86 * r) / Math.sin(Math.min(half, Math.atan(Math.tan(half) * this.camera.aspect)));
+      this.camera.position.set(2.2, 1.25, 2.6).setLength(away).add(this.center);
       this.controls.target.copy(this.center);
       this.fitted = { center: this.center.clone(), radius: r };
     }
@@ -427,10 +458,12 @@ export class StudioRenderer {
 
   /** Light frustum, clip planes and ground disc for a model of radius ``r``. */
   private shadowFit(r: number): void {
-    const cam = this.key.shadow.camera;
-    cam.left = -r * 1.6; cam.right = r * 1.6; cam.top = r * 1.6; cam.bottom = -r * 1.6;
-    cam.near = this.radius * 0.1; cam.far = r * 8;
-    cam.updateProjectionMatrix();
+    for (const light of [this.key, this.rim]) {
+      const cam = light.shadow.camera;
+      cam.left = -r * 1.6; cam.right = r * 1.6; cam.top = r * 1.6; cam.bottom = -r * 1.6;
+      cam.near = this.radius * 0.1; cam.far = r * 8;
+      cam.updateProjectionMatrix();
+    }
     this.camera.near = this.radius / 200;
     this.camera.far = r * 60;
     this.camera.updateProjectionMatrix();
@@ -517,7 +550,7 @@ export class StudioRenderer {
     if (this.lampNodes) { this.scene.remove(this.lampNodes); disposeLamps(this.lampNodes); this.lampNodes = null; }
     const s = this.lamps, level = s ? s.level : 1;
     this.key.intensity = 2.6 * level;
-    this.rim.intensity = 0.9 * level;
+    this.rim.intensity = RIM * level;
     this.fill.intensity = 0.25 * level;
     this.scene.environmentIntensity = 0.55 * level;
     // the studio's floor is nearly black; under lamps it is a grey floor that shows their light
@@ -553,14 +586,14 @@ export class StudioRenderer {
     this.bloom.enabled = o.bloom || o.look === "hologram";
     // selective bloom: only emissive surfaces reach the bloom buffer (see renderFrame)
     this.bloom.threshold = 0.0;
-    this.bloom.strength = o.look === "hologram" ? 1.2 : 0.8;
+    this.bloom.strength = o.look === "hologram" ? 1.2 : 0.25;
     this.bloom.radius = 0.4;
     this.bokeh.enabled = o.dof;
     this.renderer.toneMappingExposure = o.exposure;
     this.renderer.shadowMap.enabled = o.shadows;
-    this.key.castShadow = o.shadows;
+    this.key.castShadow = this.rim.castShadow = o.shadows;
     this.ground.visible = o.look !== "hologram";
-    this.scene.background = o.look === "hologram" ? null : new THREE.Color(0x0a0908);
+    this.scene.background = o.look === "hologram" ? null : this.backdrop;
     this.renderer.setClearColor(0x000000, o.look === "hologram" ? 0 : 1);
     for (const name of this.nodes.keys()) this.styleNode(name);
     this.placeLamps();
@@ -945,12 +978,21 @@ export class StudioRenderer {
     return this.renderer.domElement.toDataURL("image/png");
   }
 
+  /** Draw at a fixed number of pixels while a film is made, whatever the window; null: back to the window. */
+  film(size: { width: number; height: number } | null): void {
+    this.filming = size;
+    const ratio = size ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    for (const x of [this.renderer, this.composer, this.bloomComposer]) x.setPixelRatio(ratio);
+    this.fit();
+  }
+
   fit(): void {
-    const w = Math.max(1, this.host.clientWidth);
-    const h = Math.max(1, this.host.clientHeight);
+    const w = this.filming?.width ?? Math.max(1, this.host.clientWidth);
+    const h = this.filming?.height ?? Math.max(1, this.host.clientHeight);
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = "100%";
     this.renderer.domElement.style.height = "100%";
+    this.renderer.domElement.style.objectFit = "contain";
     this.composer.setSize(w, h);
     this.bloomComposer.setSize(w, h);
     this.camera.aspect = w / h;

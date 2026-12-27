@@ -58,6 +58,27 @@ class Pin:
 
 
 @dataclass
+class Strut:
+    """A telescope between two links: the barrel turns on a pin of one link, the rod on a pin of
+    the other, and each points at the other pin. A coil spring between their seats keeps its ends
+    on them. The three are links without a joint of their own: their place follows from the pins."""
+
+    name: str
+    link_a: str  # carries the pin of the barrel
+    link_b: str  # carries the pin of the rod
+    a: tuple[float, float, float]  # the two pins, world, zero pose
+    b: tuple[float, float, float]
+    barrel: str  # the links of the three parts
+    rod: str
+    spring: str
+    seat_a: float  # distance of the spring seats from their pins, mm
+    seat_b: float
+    coil: tuple[float, float]  # inner and outer radius of the spring, mm
+    shortest: float  # pin to pin, where the rod or the coils would strike
+    longest: float  # where the rod would lose its guide
+
+
+@dataclass
 class Design:
     name: str
     parts: list[DesignPart]
@@ -77,6 +98,7 @@ class Design:
     # ready-made motions: name, label and keys of time (s) and joint angles (degrees)
     motions: list[dict[str, Any]] = field(default_factory=list)
     pins: list[Pin] = field(default_factory=list)
+    struts: list[Strut] = field(default_factory=list)
 
     def pose(self, angles: dict[str, float]) -> dict[str, float]:
         """The angles with those of the joints that follow others."""
@@ -112,12 +134,12 @@ def bounded(params: dict[str, Any], spec: dict[str, PARAM]) -> dict[str, float]:
 def warm_all(tol: float = 0.12, ang: float = 0.35) -> None:
     """Build each design once with its defaults and tessellate its shared library parts (draft
     tolerance), so a warm worker's first job reuses the memoized parts and their meshes."""
-    from vector.forge.designs import arm6, enclosure
+    from vector.forge.designs import arm6, enclosure, walker
     from vector.forge.library.build import face_mesh
     from vector.forge.ops.design import part_props
 
     seen: set[str] = set()
-    for p in itertools.chain(arm6.build({}).parts, enclosure.build({}).parts):
+    for p in itertools.chain(*(d.build({}).parts for d in (arm6, enclosure, walker))):
         if p.local is not None and p.mesh_key and p.mesh_key not in seen:
             seen.add(p.mesh_key)
             face_mesh(p.local, tol, ang)

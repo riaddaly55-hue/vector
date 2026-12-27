@@ -16,7 +16,7 @@ import * as THREE from "three";
 import { api, getToken } from "../api/client";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
-import { clampAngles, linkMatrices, settable, type CoupledLimit, type JointDef } from "../render3d/kinematics";
+import { clampAngles, linkMatrices, settable, type CoupledLimit, type JointDef, type StrutDef } from "../render3d/kinematics";
 import { StudioRenderer, type BrepPick, type Look, type RenderOptions, type SelectMode } from "../render3d/StudioRenderer";
 import { History, loadVersions, saveVersion, type StudioState, type Version } from "./history";
 import { exportGif, exportMp4, frameTimes } from "./export";
@@ -58,6 +58,7 @@ export interface DesignResult {
   tree: Record<string, string[]>;
   joints: JointDef[];
   coupled_limits: CoupledLimit[];
+  struts?: StrutDef[];
   /** ready-made motions of the design */
   motions?: { name: string; label: string; keys: { t: number; angles: Record<string, number> }[] }[];
   counts: Record<string, number>;
@@ -74,7 +75,7 @@ interface ToolAnswer { execution: { id: string; status: string; error?: { messag
 interface TimelineEntry { at: string; label: string; seconds: number | null; job: string | null; ok: boolean; state: StudioState | null }
 
 /** the detailed designs of the CAD engine (`forge.design`) */
-const DESIGNS = ["arm6", "enclosure"] as const;
+const DESIGNS = ["arm6", "enclosure", "walker"] as const;
 const NO_DIMS: Dimension[] = [];
 const NO_POINTS: THREE.Vector3[] = [];
 const JOB_RE = /^fj_[0-9a-f]{16}$/;
@@ -235,7 +236,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     const rr = r.current;
     if (!rr) return;
     shown.current = a;
-    const mats = linkMatrices(res.links, res.joints, a);
+    const mats = linkMatrices(res.links, res.joints, a, res.struts);
     const list: [string, THREE.Matrix4][] = [];
     for (const [node, link] of nodesOf.current) if (mats[link]) list.push([node, mats[link]!]);
     rr.setNodeMatrices(list);
@@ -285,21 +286,21 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   // one build at a time: a request made while one runs waits (the latest one wins); a repeat of
   // the running request (the blur that follows Enter) is dropped
   const inFlight = useRef<string | null>(null);
-  const queued = useRef<{ s: StudioState; label: string; record: boolean } | null>(null);
-  const buildRef = useRef<(s: StudioState, label: string, record?: boolean) => Promise<boolean>>(async () => false);
-  const build = useCallback(async (s: StudioState, label: string, record = true): Promise<boolean> => {
+  const queued = useRef<{ s: StudioState; label: string; record: boolean; quality: "draft" | "standard" } | null>(null);
+  const buildRef = useRef<(s: StudioState, label: string, record?: boolean, quality?: "draft" | "standard") => Promise<boolean>>(async () => false);
+  const build = useCallback(async (s: StudioState, label: string, record = true, quality: "draft" | "standard" = "draft"): Promise<boolean> => {
     const which = s.design ?? good.current.design ?? first;
-    const sig = JSON.stringify([which, s.params, s.parts ?? []]);
+    const sig = JSON.stringify([which, s.params, s.parts ?? [], quality]);
     wanted.current = s;
     if (inFlight.current !== null) {
-      queued.current = inFlight.current === sig ? null : { s, label, record };
+      queued.current = inFlight.current === sig ? null : { s, label, record, quality };
       return false;
     }
     inFlight.current = sig;
     setStatus({ kind: "busy", text: t("studio.building") });
     const t0 = performance.now();
     try {
-      const ans = await api.post<ToolAnswer>("/forge/design", { action: "build", design: which, params: s.params, added: s.parts ?? [], quality: "draft" });
+      const ans = await api.post<ToolAnswer>("/forge/design", { action: "build", design: which, params: s.params, added: s.parts ?? [], quality });
       if (ans.execution.status === "awaiting_approval") {
         setStatus({ kind: "awaiting", text: t("studio.awaiting") });
         wanted.current = good.current;
@@ -335,7 +336,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       inFlight.current = null;
       const q = queued.current;
       queued.current = null;
-      if (q) void buildRef.current(q.s, q.label, q.record);
+      if (q) void buildRef.current(q.s, q.label, q.record, q.quality);
     }
   }, [adopt, first, show, t]);
   buildRef.current = build;
@@ -631,10 +632,10 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       return rr.renderNow();
     };
     try {
-      const canvas = rr.renderer.domElement;
-      const src = { width: canvas.width, height: canvas.height };
+      const src = format === "mp4" ? { width: 1920, height: 1080 } : { width: 960, height: 540 };
+      rr.film(src); // full HD, whatever the size of the window
       const progress = (done: number, total: number) => setStatus({ kind: "busy", text: `${t("studio.exporting")} ${done}/${total}` });
-      const out = format === "gif" ? await exportGif(times, draw, src, fps, 640, progress) : await exportMp4(times, draw, src, fps, 1280, progress);
+      const out = format === "gif" ? await exportGif(times, draw, src, fps, 640, progress) : await exportMp4(times, draw, src, fps, 1920, progress);
       saveBlob(await out.blob.arrayBuffer(), `${design}-motion.${out.ext}`);
       const info = `${out.ext.toUpperCase()} · ${out.frames} ${t("studio.frames")} · ${out.width}×${out.height} · ${out.codec} · ${(out.blob.size / 1024).toFixed(0)} KB`;
       setExportInfo(info);
@@ -642,6 +643,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     } catch (e) {
       setStatus({ kind: "error", text: `${t("studio.failed")}: ${e instanceof Error ? e.message : String(e)}` });
     } finally {
+      rr.film(null);
       pose(res, keep);
       rr.setExplode(keepExplode);
     }
@@ -677,6 +679,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           {job && result && (
             <>
               <button type="button" onClick={() => void artifact(job, result.files.glb ?? "").then((b) => saveBlob(b, result.files.glb ?? "model.glb"))}>{t("studio.download_glb")}</button>
+              <button type="button" disabled={busy} data-testid="studio-full" title={t("studio.full_hint")} onClick={() => void build(good.current, t("studio.full"), false, "standard")}>{t("studio.full")}</button>
               <button type="button" disabled={busy} data-testid="studio-step" onClick={() => void exportStep()}>{t("studio.download_step")}</button>
             </>
           )}
@@ -805,7 +808,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           {result && (
             <DimensionLayer
               renderer={ready} dims={showDims && explode === 0 && playT === null ? result.dimensions ?? NO_DIMS : NO_DIMS} values={values}
-              matrices={() => linkMatrices(result.links, result.joints, shown.current)} onCommit={setParam} points={measure ? points : NO_POINTS}
+              matrices={() => linkMatrices(result.links, result.joints, shown.current, result.struts)} onCommit={setParam} points={measure ? points : NO_POINTS}
             />
           )}
           {limited && <p className="vx-studio-status vx-studio-error vx-studio-limited" role="status" dir="ltr" data-testid="studio-limited">{limited}</p>}

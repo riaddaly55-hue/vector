@@ -41,10 +41,11 @@ Views "3D print" and "Milling" of the lab, or in chat: "Slice a 60 x 40 x 10 mm 
 
 - **Print** runs PrusaSlicer in the sandbox and reads its G-code back: number of layers, outline, the area inside the outline of five
   layers against the section of the solid (3 % allowed), plastic, time (the slicer's estimate) and overhangs without support.
-- **Milling** makes rings on every level around the part seen from above, with ramps, holding bridges and drilling, then
+- **Milling** makes rings on every level around the part seen from above, with ramps, up to four holding bridges (3 mm wide, 1.5 mm high,
+  never in a slot or a hollow; a part without a suitable side gets none, and says so) and drilling, then
   moves the cutter over a height map of the block: nothing cut too deep, no rapid move through material, reachable from one side,
   no tool deeper than 5 (drill 10) of its diameters. Material left is judged place by place with the exact outline on every level: only a round corner is allowed,
-  where the cutter touches both walls (corners of 55° or more). A slot, pocket or hole that was not cut fails the check, however small it is. A part that fails a check is shown as failed.
+  where the cutter lies against the wall on both sides (corners of 55° or more). A slot, notch, pocket or hole that was not cut fails the check; openings narrower than 0.04 mm are not seen. A part that fails a check is shown as failed.
 - The picture shows every layer or level; the G-code can be saved. Speeds are usual starting values from tables, not tuned for a
   machine. The G-code was never run on a real printer or mill: check it in the machine's own simulator first.
 - Limits: straight levels only (no smooth 3D finishing), one side per run, no clamps and no holder in the simulation, drills with a flat tip.

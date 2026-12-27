@@ -34,8 +34,51 @@ export function jointMatrix(j: JointDef, deg: number): THREE.Matrix4 {
   return t1.multiply(r).multiply(t0);
 }
 
+/** A telescope with a coil spring between two links (see `Strut` in the design engine): the barrel
+ * turns on a pin of `link_a`, the rod on a pin of `link_b`, each points at the other pin, and the
+ * spring stretches between its seats. */
+export interface StrutDef {
+  name: string;
+  link_a: string;
+  link_b: string;
+  a: [number, number, number];
+  b: [number, number, number];
+  barrel: string;
+  rod: string;
+  spring: string;
+  seat_a: number;
+  seat_b: number;
+}
+
+/** The pose `m` of a link, turned about its point `at` the short way from `was` towards `now` (world). */
+function towards(m: THREE.Matrix4, at: THREE.Vector3, was: THREE.Vector3, now: THREE.Vector3): THREE.Matrix4 {
+  const v = now.clone().applyMatrix4(m.clone().invert()).sub(at).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(was.clone().sub(at).normalize(), v);
+  const about = new THREE.Matrix4().makeTranslation(at.x, at.y, at.z)
+    .multiply(new THREE.Matrix4().makeRotationFromQuaternion(q))
+    .multiply(new THREE.Matrix4().makeTranslation(-at.x, -at.y, -at.z));
+  return m.clone().multiply(about);
+}
+
+function strutMatrices(s: StrutDef, ma: THREE.Matrix4, mb: THREE.Matrix4): Record<string, THREE.Matrix4> {
+  const a = new THREE.Vector3(...s.a);
+  const b = new THREE.Vector3(...s.b);
+  const pa = a.clone().applyMatrix4(ma);
+  const pb = b.clone().applyMatrix4(mb);
+  const barrel = towards(ma, a, b, pb);
+  const seats = s.seat_a + s.seat_b;
+  const k = (pa.distanceTo(pb) - seats) / (a.distanceTo(b) - seats) - 1;
+  const d = b.clone().sub(a).normalize();
+  const along = a.dot(d) + s.seat_a;
+  const e = (i: number, j: number) => (i === j ? 1 : 0) + k * d.getComponent(i) * d.getComponent(j);
+  const o = (i: number) => -k * along * d.getComponent(i);
+  const stretch = new THREE.Matrix4().set(
+    e(0, 0), e(0, 1), e(0, 2), o(0), e(1, 0), e(1, 1), e(1, 2), o(1), e(2, 0), e(2, 1), e(2, 2), o(2), 0, 0, 0, 1);
+  return { [s.barrel]: barrel, [s.rod]: towards(mb, b, a, pa), [s.spring]: barrel.clone().multiply(stretch) };
+}
+
 /** World matrix of every link for the given joint angles (degrees). */
-export function linkMatrices(links: string[], joints: JointDef[], angles: Record<string, number>): Record<string, THREE.Matrix4> {
+export function linkMatrices(links: string[], joints: JointDef[], angles: Record<string, number>, struts: StrutDef[] = []): Record<string, THREE.Matrix4> {
   const byChild = new Map(joints.map((j) => [j.child, j]));
   const out: Record<string, THREE.Matrix4> = {};
   const solve = (link: string): THREE.Matrix4 => {
@@ -46,6 +89,7 @@ export function linkMatrices(links: string[], joints: JointDef[], angles: Record
     return m;
   };
   for (const l of links) solve(l);
+  for (const s of struts) Object.assign(out, strutMatrices(s, solve(s.link_a), solve(s.link_b)));
   return out;
 }
 

@@ -14,7 +14,7 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
-from vector.forge.designs import Design
+from vector.forge.designs import Design, Strut
 
 
 def _chains(design: Design) -> dict[str, list[Any]]:
@@ -80,7 +80,78 @@ def link_poses(design: Design, angles: dict[str, float]) -> dict[str, Mat]:
         for j in chain:  # own joint first, then towards the base
             m = _mul(_about(j.origin, j.axis, angles.get(j.name, 0.0)), m)
         out[link] = m
+    for s in design.struts:
+        out |= _strut_poses(s, out[s.link_a], out[s.link_b])
     return out
+
+
+def _back(m: Mat, p: tuple[float, ...]) -> tuple[float, ...]:
+    """A point of the world as the moved link sees it."""
+    d = [p[i] - m[4 * i + 3] for i in range(3)]
+    return tuple(sum(m[4 * i + k] * d[i] for i in range(3)) for k in range(3))
+
+
+def _towards(m: Mat, at: tuple[float, ...], was: tuple[float, ...], now: tuple[float, ...]) -> Mat:
+    """The pose of a part on a pin ``at`` of a link, turned the short way from ``was`` to ``now``
+    (points at the zero pose and in the frame of the link)."""
+    u = [was[i] - at[i] for i in range(3)]
+    v = [now[i] - at[i] for i in range(3)]
+    axis = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    n = math.sqrt(sum(c * c for c in axis))
+    if n < 1e-9:
+        return m
+    angle = math.degrees(math.atan2(n, sum(a * b for a, b in zip(u, v, strict=True))))
+    return _mul(m, _about(at, axis, angle))
+
+
+def _strut_poses(s: Strut, ma: Mat, mb: Mat) -> dict[str, Mat]:
+    a, b = _apply(ma, s.a), _apply(mb, s.b)
+    barrel = _towards(ma, s.a, s.b, _back(ma, b))
+    seats = s.seat_a + s.seat_b
+    zero = math.dist(s.a, s.b)
+    k = (math.dist(a, b) - seats) / (zero - seats) - 1.0  # the spring gets longer by this share
+    d = [(s.b[i] - s.a[i]) / zero for i in range(3)]
+    seat = [s.a[i] + s.seat_a * d[i] for i in range(3)]
+    along = sum(seat[i] * d[i] for i in range(3))
+    stretch: list[float] = []
+    for i in range(3):
+        stretch += [(i == j) + k * d[i] * d[j] for j in range(3)]
+        stretch.append(-k * along * d[i])
+    return {
+        s.barrel: barrel,
+        s.rod: _towards(mb, s.b, s.a, _back(mb, a)),
+        s.spring: _mul(barrel, tuple(stretch)),
+    }
+
+
+def strut_lengths(design: Design, angles: dict[str, float]) -> dict[str, float]:
+    where = link_poses(design, angles)
+    return {
+        s.name: math.dist(_apply(where[s.link_a], s.a), _apply(where[s.link_b], s.b))
+        for s in design.struts
+    }
+
+
+def struts_off(design: Design, angles: dict[str, float]) -> list[tuple[str, float]]:
+    """Struts that would be shorter or longer than their parts allow: name and length, mm."""
+    long = strut_lengths(design, angles)
+    return [
+        (s.name, round(long[s.name], 2))
+        for s in design.struts
+        if not s.shortest <= long[s.name] <= s.longest
+    ]
+
+
+def _spring_tube(s: Strut, where: dict[str, Mat]) -> Any:
+    """The space a spring fills between its seats, as a tube."""
+    import cadquery as cq
+
+    a, b = _apply(where[s.barrel], s.a), _apply(where[s.rod], s.b)
+    n = math.dist(a, b)
+    d = cq.Vector(*[(b[i] - a[i]) / n for i in range(3)])
+    at, h = cq.Vector(*a) + d * s.seat_a, n - s.seat_a - s.seat_b
+    outer, inner = (cq.Solid.makeCylinder(r, h, at, d) for r in reversed(s.coil))
+    return outer.cut(inner)
 
 
 def _box(b: Any, m: Mat) -> Box:
@@ -103,13 +174,20 @@ def posed(design: Design, angles: dict[str, float]) -> list[tuple[Any, Any, Any]
     where = link_poses(design, angles)
     places = {}
     for link, m in where.items():
+        if link in {s.spring for s in design.struts}:
+            continue
         t = gp_Trsf()
         t.SetValues(*m)
         places[link] = cq.Location(t)
+    springs = {s.spring: s for s in design.struts}
     boxes: dict[str, Any] = {}
     out = []
     for p in design.parts:
         m = where[p.link]
+        if p.link in springs:  # stretched, which a rigid placement cannot show
+            tube = _spring_tube(springs[p.link], where)
+            out.append((p, tube, _box(tube.BoundingBox(), _ONE)))
+            continue
         if p.local is not None and p.placement is not None and p.mesh_key:
             if p.mesh_key not in boxes:
                 boxes[p.mesh_key] = p.local.BoundingBox()
@@ -213,7 +291,7 @@ def motion(design: Design, keys: list[dict[str, Any]], times: list[float]) -> di
         angles = at_time(keys, t)
         if pairs := clashes(design, angles, known=known):
             hits.append({"t": round(t, 3), "pairs": pairs[:5]})
-        if off := pins_off(design, angles):
+        if off := pins_off(design, angles) + struts_off(design, angles):
             loose.append({"t": round(t, 3), "pins": off[:5]})
     return {"pins": len(design.pins), "frames_with_loose_pins": len(loose), "loose": loose[:5],
             "frames": len(times), "frames_with_clashes": len(hits), "failures": hits[:5],

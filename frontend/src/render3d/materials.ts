@@ -43,7 +43,7 @@ export const PRESETS: Record<string, Preset> = {
   pcb_black: { label: "PCB (black solder mask)", color: "#141311", metalness: 0.1, roughness: 0.38, clearcoat: 0.6 },
   display_glass: { label: "Display glass", color: "#060606", metalness: 0, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02 },
   emissive_amber: { label: "Emissive (amber)", color: "#2a1606", metalness: 0, roughness: 0.3, emissive: "#ffae3d", emissiveIntensity: 4 },
-  emissive_soft: { label: "Emissive (soft amber)", color: "#2a1606", metalness: 0, roughness: 0.4, emissive: "#ff9a2e", emissiveIntensity: 1.1 },
+  emissive_soft: { label: "Emissive (soft amber)", color: "#2a1606", metalness: 0, roughness: 0.9, emissive: "#ff9a2e", emissiveIntensity: 0.6 },
   emissive_white: { label: "Emissive (white)", color: "#222222", metalness: 0, roughness: 0.3, emissive: "#fff4e0", emissiveIntensity: 4 },
   cell_wrap: { label: "Cell wrap (amber PVC)", color: "#c4561d", metalness: 0, roughness: 0.3, clearcoat: 0.8 },
   pack_wrap: { label: "Pack shrink wrap", color: "#d58a2c", metalness: 0, roughness: 0.34, clearcoat: 0.6 },

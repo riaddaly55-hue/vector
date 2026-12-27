@@ -15,6 +15,7 @@ import os
 import shutil
 import time
 from collections import defaultdict
+from dataclasses import asdict
 from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -22,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from vector.forge.added import MAX_ADDED, AddedSpec, add_parts, unique_keys
 from vector.forge.catalog import BLENDER_ARGV, JobContext, Operation, OperationError
 
-DesignName = Literal["arm6", "enclosure"]
+DesignName = Literal["arm6", "enclosure", "walker"]
 DESIGNS = get_args(DesignName)
 TURNTABLE_MAX_PIXELS = 1920 * 1080
 TURNTABLE_PIXEL_BUDGET = 1920 * 1080 * 240  # all frames together (~0.5-1 GB of PNG at most)
@@ -83,6 +84,10 @@ def _module(name: str) -> Any:
         from vector.forge.designs import enclosure
 
         return enclosure
+    if name == "walker":
+        from vector.forge.designs import walker
+
+        return walker
     raise OperationError("invalid_design", f"no design {name!r}")
 
 
@@ -268,8 +273,11 @@ def twin_model(
         name: {"m": 0.0, "mc": [0.0, 0.0, 0.0], "parts": [], "lo": None, "hi": None}
         for name in design.links
     }
+    # a strut has no joint of its own: its parts count with the links that hold their pins
+    held = {k: s.link_a for s in design.struts for k in (s.barrel, s.spring)}
+    held |= {s.rod: s.link_b for s in design.struts}
     for part, mass_g in part_masses(design):
-        acc = links.get(part.link)
+        acc = links.get(held.get(part.link, part.link))
         if acc is None or mass_g <= 0:
             continue
         vol, com_part, unit_inertia = part_props(part)
@@ -491,21 +499,41 @@ def _transform_mesh(
 
 def _linkage_checks(design: Any) -> list[dict[str, Any]]:
     """Do the linkages stay together along the design's motions, and can the servos hold them?"""
-    from vector.forge.designs.check import at_time, pins_off
+    from vector.forge.designs.check import at_time, pins_off, strut_lengths, struts_off
 
     off: dict[str, float] = {}
+    jammed: list[tuple[str, float]] = []
+    lengths: list[float] = []
     frames = 0
     for m in design.motions:
         end = m["keys"][-1]["t"]
         for k in range(round(end * 30) + 1):
             frames += 1
-            for name, d in pins_off(design, at_time(m["keys"], k / 30)):
+            angles = at_time(m["keys"], k / 30)
+            for name, d in pins_off(design, angles):
                 off[name] = max(off.get(name, 0.0), d)
+            if design.struts:
+                jammed += struts_off(design, angles)
+                lengths += strut_lengths(design, angles).values()
     need = holding_torque(design)
     drives = {(j.follows[0] if j.follows else j.name): j.driver for j in design.joints if j.driver}
     share = {n: v / (_driver_torque_nm(drives[n]) or math.inf) for n, v in need.items()}
     worst = max(share, key=lambda n: share[n])
+    struts = (
+        [
+            {
+                "name": "struts stay within their stroke",
+                "status": "failed" if jammed else "passed",
+                "detail": "; ".join(f"{n} {d:g} mm" for n, d in jammed[:6])
+                or f"{min(lengths):.1f} to {max(lengths):.1f} mm between the pins, "
+                f"{design.struts[0].shortest:.1f} to {design.struts[0].longest:.1f} mm possible",
+            }
+        ]
+        if lengths
+        else []
+    )
     return [
+        *struts,
         {
             "name": "linkage pins stay in their holes",
             "status": "failed" if off else "passed",
@@ -513,7 +541,7 @@ def _linkage_checks(design: Any) -> list[dict[str, Any]]:
             or f"{len(design.pins)} pins in {frames} frames of the ready-made motion",
         },
         {
-            "name": "servos hold the panels",
+            "name": "servos hold the moving parts",
             "status": "passed" if share[worst] <= 0.5 else "failed",
             "detail": f"{worst} needs at most {need[worst]:.3f} N·m against gravity, "
             f"{share[worst]:.0%} of the stall torque of its servo (limit 50%)",
@@ -536,6 +564,7 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
         raise OperationError("invalid_parameter", str(exc)[:300]) from exc
     t_build = time.perf_counter() - t0
     invalid = [p.name for p in design.parts if not p.shape.isValid()]
+    solids = [len(p.shape.Solids()) for p in design.parts]
     tol, ang = _TOL[args.quality]
     nodes = []
     bounds: dict[str, Bounds] = {}
@@ -597,8 +626,10 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
     }
     instances = {p.name.split("/")[0] for p in design.parts}
     spec = mod.PARAMS
+    kinds = getattr(mod, "KINDS", {})
     counts = {
-        "solids": len(design.parts),
+        **{k: sum(p.kind.endswith(end) for p in design.parts) for k, end in kinds.items()},
+        "solids": sum(solids),
         "parts": len(instances),
         "fasteners": len(fasteners),
         "motors": len(motors),
@@ -610,7 +641,8 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
         {
             "name": "B-rep validity",
             "status": "passed" if not invalid else "failed",
-            "detail": f"{len(design.parts) - len(invalid)}/{len(design.parts)} solids valid",
+            "detail": f"{len(design.parts) - len(invalid)}/{len(design.parts)} shapes valid, "
+            f"{sum(solids)} solids",
         },
     ]
     for key, minimum in getattr(mod, "MINIMUMS", {}).items():
@@ -623,6 +655,8 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
         )
     if design.pins:
         checks += _linkage_checks(design)
+    if hasattr(mod, "checks"):
+        checks += mod.checks(args.params, mass["mass_g"])
     if added:
         hits = [a for a in added if a["overlaps"]]
         lost = [a for a in added if a["status"] == "lost"]
@@ -686,6 +720,7 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
             }
             for j in design.joints
         ],
+        "struts": [asdict(s) for s in design.struts],
         "motions": design.motions,
         "coupled_limits": [
             {"joints": list(c[0]), "min_sum_deg": c[1], "why": c[2]} for c in design.coupled

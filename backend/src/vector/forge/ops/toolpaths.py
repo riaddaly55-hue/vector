@@ -337,7 +337,7 @@ class _Shadow:
         self.low = self.tri[:, :, 2].min(axis=1)
         self.high = self.tri[:, :, 2].max(axis=1)
         flat = self.high - self.low < 1e-6
-        self.flats = sorted({round(float(z), 3) for z in self.high[flat]})
+        self.flats = sorted({round(float(z), 6) for z in self.high[flat]})
         self.shapely = shapely
         self.done = shapely.Polygon()
         self.left = np.ones(len(self.tri), bool)
@@ -504,24 +504,32 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     shadow = _Shadow(tri)
     outline = _Shadow(tri).above(bottom - 1)
     outside = shapely.union_all([shapely.Polygon(p.exterior) for p in _polys(outline)])
+    x0, y0, x1, y1 = outside.bounds
+    around = shapely.box(x0 - 3 * tool, y0 - 3 * tool, x1 + 3 * tool, y1 + 3 * tool)
+    # a way around the part; scrap that this would cut loose is cleared as well
     window = outside.buffer(r + 0.9 * step)
+    loose = [q for q in _polys(around.difference(window.buffer(r)))
+             if q.distance(around.boundary) > 1e-6]  # fmt: skip
+    window = shapely.union_all([window, *(q.buffer(r) for q in loose)])
+    zone = shapely.union_all([outside.buffer(tool), *loose])  # where everything has to be gone
+    tab_h = min(1.5, size[2] / 3)
+    beams = _tabs(outside, tool) if spec.tabs else []
+    tabs = shapely.union_all(beams)
     stops = [z for z in shadow.flats if bottom + 1e-3 < z <= part_top + 1e-6]
+    if beams:
+        stops.append(bottom + tab_h)
     heights = _levels(part_top, bottom, down, stops) if spec.face_mm else _levels(
         part_top, bottom, down, stops)[1:]  # fmt: skip
-    tab_h = min(1.5, size[2] / 3)
-    tabs = _tabs(outside, tool) if spec.tabs else shapely.Polygon()
 
     code = _Code(0.0)
     before = 0.0
     free_at: list[tuple[float, Any]] = []  # what must be empty down to each level
-    x0, y0, x1, y1 = outside.bounds
-    around = shapely.box(x0 - 3 * tool, y0 - 3 * tool, x1 + 3 * tool, y1 + 3 * tool)
     for z in heights:
         last = z <= bottom + 1e-6
         keep = shadow.above(z)
-        free_at.append((z, around.difference(keep.buffer(0))))
-        if last or z < bottom + tab_h:
+        if z < bottom + tab_h - 1e-6:
             keep = shapely.union_all([keep, tabs])
+        free_at.append((z, around.difference(keep.buffer(0))))
         room = window.difference(keep.buffer(r + TOL, quad_segs=32))
         _cut_level(code, room, before, z - (DEEPER if last else 0), step, tool, feed, plunge)
         before = z
@@ -582,10 +590,17 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                for d, spots in holes.items() for x, y, _, b in spots]  # fmt: skip
     reach = [Level(z, free, _reached(free, r, [c for c, b in drilled if b <= z + 1e-3]))
              for z, free in free_at]  # fmt: skip
-    hull = outside.convex_hull
-    sim = simulate(moves, {f"T{i}": d for i, d, *_ in tools}, tri, block, bottom,
-                   (reach, hull.difference(tabs.buffer(r))))  # fmt: skip
-    closed, corner_mm3 = _closed(reach, hull)
+    sim = simulate(
+        moves, {f"T{i}": d for i, d, *_ in tools}, tri, block, bottom, (reach, zone, tabs, r)
+    )
+    closed, corner_mm3 = _closed(reach, zone, r, tabs)
+    if beams and closed:  # what the cutter would clear if no bridge stood there
+        bare = around.difference(shadow.above(bottom))
+        could = _reached(bare, r, [c for c, b in drilled if b <= bottom + 1e-3])
+        for q in closed:
+            spot = shapely.Point(q["x"], q["y"])
+            if could.covers(spot) and spot.distance(tabs) < 2 * tool:
+                q["why"] = "held by a bridge: mill it without bridges, or turn the part"
     missed = sorted(closed + sim["missed"], key=lambda q: -q["mm3"])
     left = max(sim["left_mm3"], corner_mm3 + sum(q["mm3"] for q in missed))
     far = [f"{d:g} mm {name} {deepest:.0f} mm deep, {deepest / d:.0f} diameters: it would bend or "
@@ -593,8 +608,12 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
            for (_, d, name, lines, _), deepest in (
                (t, _deepest(t[3]) if t[0] > 1 else size[2] + spec.face_mm) for t in tools)
            if lines and deepest > (REACH if name != "drill" else DRILL_REACH) * d]  # fmt: skip
-    tab_mm3 = float(tabs.difference(outline).area) * tab_h
-    under = sim["columns_mm3"] - float(solid.Volume())
+    tab_mm3 = float(tabs.intersection(zone).area) * tab_h
+    # faces that look down, above the lowest one: without any there is no overhang, whatever the
+    # grid says
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, 2] / 2
+    below = np.maximum(tri[:, :, 2].mean(axis=1) - bottom, 0)
+    under = min(sim["columns_mm3"] - float(solid.Volume()), float((-n * below)[n < 0].sum()))
     ap = min(down, size[2] + spec.face_mm)
     removal = ap * step * feed / 60  # mm³/s, the most in the open
     kw = 2 * ap * tool * feed / 60 * pressure / 1e6 / 2  # a full slot
@@ -608,10 +627,8 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                f"{left:.0f} mm³ left: corners that a {tool:g} mm cutter leaves round, "
                "and steps lower than 0.3 mm on slopes" if not missed else
                f"not cut in {len(missed)} place{'s' * (len(missed) > 1)}: " + ", ".join(
-                   f"{q['mm']:.1f} mm thick at x {q['x']:g}, y {q['y']:g} ({q['mm3']:.0f} mm³)"
-                   for q in missed[:4]) + ": too narrow for this "
-               "cutter, or steps on a slope or a rounded edge, which needs a chamfer or ball "
-               "cutter"),
+                   f"{q['mm']:.1f} mm thick at x {q['x']:g}, y {q['y']:g} ({q['mm3']:.0f} mm³, "
+                   f"{q['why']})" for q in missed[:4])),
         _check("tool_reach", not far, "; ".join(far) or
                f"no tool works deeper than {REACH:g} (cutter) or {DRILL_REACH:g} (drill) of its "
                "diameters; the holder itself is not simulated"),
@@ -651,8 +668,8 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             f"{vc:g} m/min, {share * tool:.3f} mm a tooth, but at most {spec.max_rpm:g} rpm",
             "block faced underneath and held on a board; the path goes "
             f"{DEEPER:g} mm into the board",
-            *([f"four bridges, {tab_h:.1f} mm high, hold the part and are cut by hand"]
-              if spec.tabs else []),
+            *([f"{len(beams)} bridges, {tab_h:.1f} mm high, hold the part and are cut by hand"]
+              if beams else ["no bridges: the part must be held from underneath"]),
             "drills with a flat tip: a real one leaves a cone at the bottom of a blind hole",
             "rapid moves at 3 m/min; plain G0 and G1 only",
         ],
@@ -686,22 +703,62 @@ def _levels(top: float, bottom: float, step: float, stops: list[float]) -> list[
     return out
 
 
-def _tabs(outside: Any, tool: float) -> Any:
-    """Four bridges between the part and the rest of the block."""
+def _tabs(outside: Any, tool: float) -> list[Any]:
+    """Up to four bridges a part, 3 mm wide, between it and the rest of the block. They stand on
+    the outermost outline and where it runs on beside them, never in a slot or a hollow."""
     import shapely
 
-    out = []
-    for p in _polys(outside):
-        x0, y0, x1, y1 = p.bounds
-        cx, cy, w, far = (x0 + x1) / 2, (y0 + y1) / 2, 1.5, 3 * tool + 10
-        beams = [
-            shapely.box(cx, cy - w, x1 + far, cy + w),
-            shapely.box(x0 - far, cy - w, cx, cy + w),
-            shapely.box(cx - w, cy, cx + w, y1 + far),
-            shapely.box(cx - w, y0 - far, cx + w, cy),
-        ]
-        out += [b.difference(p) for b in beams]
-    return shapely.union_all(out)
+    out: list[Any] = []
+    parts = _polys(outside)
+    for p in parts:
+        ring, hull = p.exterior, p.convex_hull.exterior
+        n = max(48, min(720, int(ring.length)))
+        length = ring.length
+        spots = []
+        for k in range(n):
+            s = length * k / n
+            q = ring.interpolate(s)
+            if q.distance(hull) > 0.01:
+                continue
+            a, b = (ring.interpolate((s + d) % length) for d in (-0.05, 0.05))
+            room = 0  # how far the outline follows the outermost line on both sides
+            for w in (2.0, tool / 2 + 2.0, tool + 2.0):
+                ends = [ring.interpolate((s + d) % length) for d in (-w, w, -w / 2, w / 2)]
+                if max(e.distance(hull) for e in ends) > 0.01:
+                    break
+                room += 1
+            size = math.dist(a.coords[0], b.coords[0]) or 1.0
+            sign = 1.0 if ring.is_ccw else -1.0
+            out_ = (sign * (b.y - a.y) / size, -sign * (b.x - a.x) / size)
+            if room:
+                spots.append((room, q.x, q.y, out_))
+        cx, cy = p.centroid.coords[0]
+        mine: list[Any] = []
+        for ux, uy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            faces = [q for q in spots if q[3][0] * ux + q[3][1] * uy > 0.6]
+            # room for the cutter first, then close to the middle
+            faces.sort(key=lambda q: (-q[0], abs((q[1] - cx) * uy + (q[2] - cy) * ux)))
+            for _, x, y, (nx, ny) in faces[:: max(1, len(faces) // 12)]:
+                far = 3 * tool + 10
+                line = shapely.LineString(
+                    [(x - 0.5 * nx, y - 0.5 * ny), (x + far * nx, y + far * ny)]
+                )
+                beam = line.buffer(1.5, cap_style="flat").difference(p)
+                if any(beam.distance(q) <= tool for q in [*mine, *parts] if q is not p):
+                    continue
+                # beside the bridge the cutter leaves two round corners and nothing else
+                near = shapely.Point(x, y).buffer(2 * tool)
+                free = near.difference(shapely.union_all([p, beam]))
+                level = Level(-1.0, free, _reached(free, tool / 2, []))
+                bare = near.difference(p)
+                other = Level(-1.0, bare, _reached(bare, tool / 2, []))
+                zone = shapely.Point(x, y).buffer(tool)
+                here, _ = _closed([level], zone, tool / 2, beam)
+                if len(here) <= len(_closed([other], zone, tool / 2, beam)[0]):
+                    mine.append(beam)
+                    break
+        out += mine
+    return out
 
 
 def _heights(tri: Any, x: Any, y: Any) -> Any:
@@ -752,7 +809,7 @@ def _grid_heights(tri: Any, xs: Any, ys: Any) -> Any:
 
 
 def simulate(moves: list[Any], tools: dict[str, float], tri: Any, block: list[float],
-             bottom: float, reach: tuple[list[Level], Any] | None = None,
+             bottom: float, reach: tuple[list[Level], Any, Any, float] | None = None,
              ) -> dict[str, Any]:  # fmt: skip
     """Take the material off a height map move by move; compare what is left with the part and,
     with ``reach``, find the places a cutter could have cleared and slopes left as steps."""
@@ -809,12 +866,16 @@ def simulate(moves: list[Any], tools: dict[str, float], tri: Any, block: list[fl
     # an edge may lie anywhere within a cell: compare with the nearest cells
     deep = float((minimum_filter(want, 3) - got).max())
     look = _within_area(reach[1], xs, ys) if reach else _filled(inside)
-    over = np.where(look, got - maximum_filter(want, 3), 0)
+    zone = count = look
+    if reach and not reach[2].is_empty:
+        look = look & ~_within_area(reach[2].buffer(2 * cell), xs, ys)  # the bridges stay
+        count = look & ~_within_area(reach[2].buffer(reach[3] + 2 * cell), xs, ys)
+    over = np.where(count, got - maximum_filter(want, 3), 0)
     over[over < 0.02] = 0
     # ``over`` misses the cells beside a wall: they belong to the same places
     near = maximum_filter(over, 3) > 0
-    volume = float(np.where(near & look, np.maximum(got - want, 0), 0).sum() * cell * cell)
-    spots = _not_done(reach[0], look, want, got, xs, ys) if reach else []
+    volume = float(np.where(near & count, np.maximum(got - want, 0), 0).sum() * cell * cell)
+    spots = _not_done(reach[0], zone, look, want, got, xs, ys) if reach else []
     skip = max(1, math.ceil(max(map_.shape) / 180))
     small = got[::skip, ::skip]
     return {
@@ -841,30 +902,42 @@ def _reached(free: Any, r: float, drilled: list[Any]) -> Any:
     return shapely.union_all([mill, *drilled]) if drilled else mill
 
 
-def _closed(levels: list[Level], hull: Any) -> tuple[list[dict[str, float]], float]:
+def _closed(
+    levels: list[Level], zone: Any, r: float, tabs: Any
+) -> tuple[list[dict[str, Any]], float]:
     """Places where the cutter does not fit, and the volume of the plain round corners.
 
     Exact outlines, no grid. A round corner is what is left where the wall makes one turn, both
     sides of which the cutter touches. Anything else is a feature that is not there: a slot, a
-    notch, a keyway, a small hole."""
+    notch, a keyway, a small hole. Outlines closer than 0.04 mm to each other count as one."""
     import shapely
 
     corners = 0.0
-    found: list[tuple[Any, dict[str, float]]] = []
+    found: list[tuple[Any, dict[str, Any]]] = []
     before = 0.0
+    was: tuple[Any, Any] | None = None  # what is empty, and where the middle of the cutter can be
     for lv in levels:
         high, before = before - lv.z, lv.z
-        rest = shapely.intersection(lv.free.difference(lv.cut.buffer(3 * TOL)), hull)
+        rest = shapely.intersection(lv.free.difference(lv.cut.buffer(3 * TOL, quad_segs=32)), zone)
         for p in _polys(rest):
             if high <= 0 or p.buffer(-0.01).is_empty:
                 continue
-            if _is_corner(p, lv.free):
-                corners += p.area * high
+            if was is None or was[0] is not lv.free:
+                was = (lv.free, lv.free.buffer(-r - TOL, quad_segs=32))
+            if _is_corner(p, lv.free) and _touches_both(p, lv.free, was[1], r + TOL):
+                if tabs.is_empty or p.distance(tabs) > 2 * TOL:  # else it goes with the bridge
+                    corners += p.area * high
                 continue
             old = next((q for g, q in found if g.intersects(p)), None)
             if old is None:
                 at = p.representative_point()
-                old = {"mm3": 0.0, "mm": 0.0, "x": round(at.x, 1), "y": round(at.y, 1)}
+                old = {
+                    "mm3": 0.0,
+                    "mm": 0.0,
+                    "x": round(at.x, 1),
+                    "y": round(at.y, 1),
+                    "why": "too narrow for this cutter",
+                }
                 found.append((p, old))
             old["mm3"] += p.area * high
             old["mm"] += high
@@ -908,7 +981,45 @@ def _is_corner(rest: Any, free: Any) -> bool:
     return math.degrees(turn) <= 125
 
 
-def _not_done(levels: list[Level], look: Any, want: Any, got: Any, xs: Any, ys: Any) -> list[Any]:
+def _touches_both(rest: Any, free: Any, room: Any, r: float) -> bool:
+    """Does a cutter pushed into this corner lie against the wall on both sides of it, and not
+    only on the edges of a mouth that is too small for it?"""
+    import shapely
+    from shapely.ops import nearest_points
+
+    if room.is_empty:
+        return False
+    walls = free.boundary
+    # the deepest place of the leftover: the one furthest from where the cutter can stand
+    apex = max((shapely.Point(q) for q in rest.exterior.coords), key=lambda q: q.distance(room))
+    c = nearest_points(room, apex)[0]
+    if apex.distance(c) < 1e-6:
+        return False
+    ahead = math.atan2(apex.y - c.y, apex.x - c.x)
+    touch: list[tuple[float, float]] = []  # direction from the corner, and how far off square
+    for line in getattr(walls, "geoms", [walls]):
+        for a, b in pairwise(list(line.coords)):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            size = math.hypot(dx, dy)
+            if size < 1e-9:
+                continue
+            k = min(1.0, max(0.0, ((c.x - a[0]) * dx + (c.y - a[1]) * dy) / size**2))
+            q = (a[0] + k * dx - c.x, a[1] + k * dy - c.y)
+            d = math.hypot(*q)
+            if d <= r + 0.006:
+                off = math.degrees(math.asin(min(1.0, abs(q[0] * dx + q[1] * dy) / size / d)))
+                at = math.remainder(math.atan2(q[1], q[0]) - ahead, 2 * math.pi)
+                touch.append((math.degrees(at), off))
+    for side in (1, -1):
+        near = sorted((side * at, off) for at, off in touch if 0 <= side * at < 90)
+        if not near or max(off for at, off in near if at <= near[0][0] + 1) > 12:
+            return False
+    return True
+
+
+def _not_done(
+    levels: list[Level], zone: Any, look: Any, want: Any, got: Any, xs: Any, ys: Any
+) -> list[Any]:
     """On the grid: what the cutter fits in but the file leaves, and slopes left as steps."""
     import numpy as np
     from scipy.ndimage import find_objects, label, maximum_filter
@@ -923,12 +1034,14 @@ def _not_done(levels: list[Level], look: Any, want: Any, got: Any, xs: Any, ys: 
             was = (lv.free, lv.cut, masks)
         able[was[2][0]] = lv.z
         empty[was[2][1]] = lv.z
-    undone = np.where(look, got - able, 0)
+    undone = np.where(zone, got - able, 0)
     undone[undone < 0.06] = 0
     steps = np.where(look, np.minimum(empty, got) - maximum_filter(want, 5), 0)
     steps[steps < 0.3] = 0
     out = []
-    for field in (undone, steps):
+    causes = ((undone, "the path does not get there"), (steps, "steps on a slope or a rounded "
+              "edge, which needs a chamfer or ball cutter"))  # fmt: skip
+    for field, why in causes:
         marks, _ = label(field > 0, np.ones((3, 3), int))
         for i, where in enumerate(find_objects(marks), start=1):
             mask = marks[where] == i
@@ -938,7 +1051,8 @@ def _not_done(levels: list[Level], look: Any, want: Any, got: Any, xs: Any, ys: 
             out.append({"mm3": float(field[where][mask].sum() * cell * cell),
                         "mm": float(field[where][mask].max()),
                         "x": round(float(xs[where[1].start]) + float(k) * cell, 1),
-                        "y": round(float(ys[where[0].start]) + float(j) * cell, 1)})  # fmt: skip
+                        "y": round(float(ys[where[0].start]) + float(j) * cell, 1),
+                        "why": why})  # fmt: skip
     return out
 
 

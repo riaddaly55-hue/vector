@@ -13,14 +13,13 @@ Zero pose: closed. Units mm, Z up.
 
 from __future__ import annotations
 
-import hashlib
 import itertools
 import math
 from typing import Any
 
-from vector.forge.designs import PARAM, Design, DesignPart, Joint, Pin, bounded
+from vector.forge.designs import PARAM, Design, Joint, Pin, bounded
+from vector.forge.designs.kit import Builder, Mat, moved, mul, point, turn_z
 from vector.forge.library import get as component
-from vector.forge.library.build import build_shared
 
 PARAMS: dict[str, PARAM] = {
     "radius": (130.0, 115.0, 170.0, "mm", "Radius at the hinge line"),
@@ -50,35 +49,6 @@ CRANK_AXIS = (-28.0, -6.0)  # hinge axis to the servo shaft; the rod is the same
 Y_PLATE = 8.0  # crank and lug lie in one plane, the rod beside it
 PLATE = 2.0
 
-Mat = tuple[float, ...]  # row-major 3x4
-
-
-def _mul(a: Mat, b: Mat) -> Mat:
-    out = []
-    for i in range(3):
-        r = a[4 * i : 4 * i + 4]
-        out += [sum(r[k] * b[4 * k + j] for k in range(3)) for j in range(3)]
-        out.append(sum(r[k] * b[4 * k + 3] for k in range(3)) + r[3])
-    return tuple(out)
-
-
-def _turn_z(deg: float) -> Mat:
-    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
-    return (c, -s, 0.0, 0.0, s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
-
-
-def _point(m: Mat, p: tuple[float, float, float]) -> tuple[float, float, float]:
-    x, y, z = (sum(m[4 * i + k] * p[k] for k in range(3)) + m[4 * i + 3] for i in range(3))
-    return x, y, z
-
-
-def _moved(cq: Any, shape: Any, m: Mat) -> Any:
-    from OCP.gp import gp_Trsf
-
-    t = gp_Trsf()
-    t.SetValues(*m)
-    return shape.moved(cq.Location(t))
-
 
 class _Profile:
     """The outer line of the enclosure in the (r, z) plane, by the angle phi from the hinge line."""
@@ -104,7 +74,8 @@ class _Profile:
     def step(self, phi: float, mm: float) -> float:
         """The angle ``mm`` further along the line."""
         b = self.up if phi > 0 or (phi == 0 and mm > 0) else self.a
-        return phi + mm / math.hypot(self.a * math.sin(phi), b * math.cos(phi))
+        mid = phi + mm / 2 / math.hypot(self.a * math.sin(phi), b * math.cos(phi))
+        return phi + mm / math.hypot(self.a * math.sin(mid), b * math.cos(mid))
 
     def phi_of(self, z: float) -> float:
         return math.asin((z - HINGE_Z) / (self.up if z > HINGE_Z else self.a))
@@ -120,41 +91,15 @@ class _Profile:
         return w.spline(b[1:], includeCurrent=True).close().revolve(360, (0, 0, 0), (0, 1, 0))
 
 
-class _Builder:
+class _Builder(Builder):
     def __init__(self, p: dict[str, float]) -> None:
-        import cadquery as cq
-
-        self.cq, self.p, self.line = cq, p, _Profile(p)
-        self.parts: list[DesignPart] = []
+        super().__init__("enclosure", p)
+        self.line = _Profile(p)
         self.features: list[dict[str, Any]] = []
-        self.n: dict[str, int] = {}
-        text = ";".join(f"{k}={p[k]:.6g}" for k in sorted(p))
-        self.key = "enclosure-" + hashlib.sha256(text.encode()).hexdigest()[:12]
         silver = p["finish"] >= 0.5
         self.wall = "aluminum_anodized_silver" if silver else "anodized_dark"
         self.low = "gunmetal"
         self.accent = "gold" if silver else "paint_gloss_orange"
-
-    def put(
-        self, kind: str, link: str, shape: Any, material: str, m: Mat, density: float, name: str
-    ) -> None:
-        """One copy of a part of our own; copies share their mesh and mass properties."""
-        self.parts.append(
-            DesignPart(name, link, _moved(self.cq, shape, m), material, kind, density,
-                       local=shape, placement=m, mesh_key=f"{self.key}/{kind}")
-        )  # fmt: skip
-
-    def lib(self, cid: str, m: Mat, links: dict[str, str], link: str, **over: float) -> None:
-        """One library component; ``links`` gives a piece (the horn of a servo) another link."""
-        comp = component(cid)
-        self.n[cid] = k = self.n.get(cid, 0) + 1
-        key = cid + "".join(f";{a}={over[a]:g}" for a in sorted(over))
-        for sub, shape, mat in build_shared(cid, **over):
-            self.parts.append(
-                DesignPart(f"{cid}_{k}/{sub}", links.get(sub, link), _moved(self.cq, shape, m),
-                           mat, cid, None, comp.mass_g, cid,
-                           local=shape, placement=m, mesh_key=f"{key}/{sub}")
-            )  # fmt: skip
 
 
 def _panels(b: _Builder) -> dict[str, Any]:
@@ -169,9 +114,18 @@ def _panels(b: _Builder) -> dict[str, Any]:
         pts = [(x0, 0.0), (x0 + r, r * math.tan(half)), (x0 + r, -r * math.tan(half))]
         return cq.Workplane("XY", origin=(0, 0, -50)).polyline(pts).close().extrude(600)
 
+    def soft(body: Any, r: float) -> Any:
+        """The edges of the outer face broken, so they catch the light."""
+        outer = max(body.faces().vals(), key=lambda f: f.Area())
+        try:
+            done = body.newObject([outer]).edges().chamfer(r)
+        except Exception:  # OpenCascade refuses some sizes; the plain panel stays
+            return body
+        return done if done.val().isValid() else body
+
     def panel(lo: float, hi: float) -> Any:
         lo, hi = line.step(lo, gap / 2), line.step(hi, -gap / 2)
-        return line.ring(cq, lo, hi, 0.0, th).intersect(wedge(gap / 2))
+        return soft(line.ring(cq, lo, hi, 0.0, th).intersect(wedge(gap / 2)), 0.5)
 
     def groove(body: Any, phi: float) -> Any:  # a panel line, 1.2 mm wide and 1 mm deep
         lo, hi = line.step(phi, -0.6), line.step(phi, 0.6)
@@ -193,7 +147,18 @@ def _panels(b: _Builder) -> dict[str, Any]:
     def trim(lo: float, hi: float, width: float) -> Any:
         bar = cq.Workplane("XY", origin=(line.a, 0, -50)).rect(2 * line.a, width).extrude(600)
         bar = bar.edges("|Z").fillet(min(4.0, width / 3))
-        return line.ring(cq, lo, hi, -1.4, 0.0).intersect(bar)
+        body = line.ring(cq, lo, hi, -1.8, 0.0).intersect(bar)
+        # an open frame with two bars across it, not a flat plate
+        wide = width - 9.0
+        if wide > 4:
+            cut = cq.Workplane("XY", origin=(line.a, 0, -50)).rect(2 * line.a, wide).extrude(600)
+            ends = [line.step(lo, 5.0), line.step(hi, -5.0)]
+            third = (ends[1] - ends[0]) / 3
+            for k in range(3):
+                a = line.step(ends[0] + third * k, 1.5 if k else 0.0)
+                b_ = line.step(ends[0] + third * (k + 1), -1.5 if k < 2 else 0.0)
+                body = body.cut(line.ring(cq, a, b_, -3.0, 0.0).intersect(cut))
+        return soft(body, 0.6)
 
     up = line.phi_of(HINGE_Z + 24)
     return {
@@ -218,8 +183,8 @@ class _Hinge:
         back = (n[0], 0.0, n[1], 0.0, 0.0, 1.0, 0.0, 0.0, -n[1], 0.0, n[0], 0.0)
         self.back = (*back[:3], -(n[0] * o[0] + n[1] * o[1]), *back[4:11],
                      -(-n[1] * o[0] + n[0] * o[1]))  # fmt: skip
-        self.carrier = _moved(b.cq, carrier, self.back)
-        self.moving = _moved(b.cq, moving, self.back)
+        self.carrier = moved(b.cq, carrier, self.back)
+        self.moving = moved(b.cq, moving, self.back)
 
     def wall(self, t: float) -> float:
         """n of the middle of the wall at height t along it."""
@@ -341,7 +306,7 @@ class _Hinge:
         c, sn = math.cos(a), math.sin(a)
         about: Mat = (c, 0.0, sn, an - c * an - sn * at, 0.0, 1.0, 0.0, 0.0,
                       -sn, 0.0, c, at + sn * an - c * at)  # fmt: skip
-        return body, _mul(about, body)
+        return body, mul(about, body)
 
 
 def _inside(b: _Builder) -> None:
@@ -362,7 +327,7 @@ def _inside(b: _Builder) -> None:
     add("deck_posts", posts.circle(4).extrude(33.8), "steel_zinc", STEEL)
     deck = cq.Workplane("XY", origin=(0, 0, 47)).circle(r_deck).extrude(3.0)
     deck = deck.faces(">Z").workplane().polarArray(r_deck - 46, 0, 360, 12).hole(9.0)
-    add("deck", deck, "aluminum_brushed", AL)
+    add("deck", deck, b.low, AL)
     top = line.at(math.acos(7.5 / line.a), line.th)[1]  # under the lens at the rim of the mast
     drum = cq.Workplane("XY", origin=(0, 0, 50)).circle(34).extrude(52).faces(">Z").chamfer(4)
     for slot in (62, 74, 86):
@@ -429,8 +394,8 @@ def build(params: dict[str, Any]) -> Design:
     links = ["base"]
     screw_len = 4.0
     for i in range(SECTORS):
-        turn = _turn_z(i * 360.0 / SECTORS)
-        axis = _point(turn, (0.0, 1.0, 0.0))
+        turn = turn_z(i * 360.0 / SECTORS)
+        axis = point(turn, (0.0, 1.0, 0.0))
         petal, crown = f"petal{i + 1}", f"crown{i + 1}"
         for kind, link, mat in (
             ("plinth_panel", "base", b.low), ("skirt_panel", "base", b.low),
@@ -444,33 +409,33 @@ def build(params: dict[str, Any]) -> Design:
             ("crown", petal, crown, "C", p["crown_angle"]),
         ):
             h = hinges[which]
-            m = _mul(turn, h.frame)
+            m = mul(turn, h.frame)
             crank, rod = f"{moving}_crank", f"{moving}_rod"
             where = {"carrier": carrier, "moving": moving, "crank": crank, "rod": rod}
             for kind, (part_of, solid, mat, dens) in kit[which].items():
                 b.put(f"{which}_{kind}", where[part_of], solid, mat, m, dens,
                       f"{which}_{kind}_{i + 1}")  # fmt: skip
             body, horn = h.servo_places()
-            b.lib(SERVO, _mul(m, body), {"horn": crank}, carrier)
-            b.parts[-2].placement = horn_m = _mul(m, horn)  # the horn points along the crank
-            b.parts[-2].shape = _moved(cq, b.parts[-2].local, horn_m)
+            b.lib(SERVO, mul(m, body), {"horn": crank}, carrier)
+            b.parts[-2].placement = horn_m = mul(m, horn)  # the horn points along the crank
+            b.parts[-2].shape = moved(cq, b.parts[-2].local, horn_m)
             s = component(SERVO).dims
             mid = CRANK_AXIS[1] - (s["body_length"] / 2 - s["shaft_offset"])
             y_tab = h.servo_bottom() + s["tab_height"] + 2.4
             for dt in (-1, 1):  # servo ears: heads towards the horn
                 at = (CRANK_AXIS[0], y_tab, mid + dt * s["mount_hole_pitch"] / 2)
                 face: Mat = (1.0, 0.0, 0.0, at[0], 0.0, 0.0, 1.0, at[1], 0.0, -1.0, 0.0, at[2])
-                b.lib("screw_m2", _mul(m, face), {}, carrier, length=5.0)
+                b.lib("screw_m2", mul(m, face), {}, carrier, length=5.0)
             for y, t_at, link in (
                 (-9.0, -8.15, carrier),
                 (9.0, -8.15, carrier),
                 (0.0, 8.15, moving),
             ):
                 out: Mat = (0.0, 0.0, 1.0, -0.2, 0.0, 1.0, 0.0, y, -1.0, 0.0, 0.0, t_at)
-                b.lib("screw_m2", _mul(m, out), {}, link, length=screw_len)
-            o = _point(m, (0.0, 0.0, 0.0))
-            a = _point(m, (CRANK_AXIS[0], 0.0, CRANK_AXIS[1]))
-            c = _point(m, (CRANK_AXIS[0] + LUG[0], 0.0, CRANK_AXIS[1] + LUG[1]))
+                b.lib("screw_m2", mul(m, out), {}, link, length=screw_len)
+            o = point(m, (0.0, 0.0, 0.0))
+            a = point(m, (CRANK_AXIS[0], 0.0, CRANK_AXIS[1]))
+            c = point(m, (CRANK_AXIS[0] + LUG[0], 0.0, CRANK_AXIS[1] + LUG[1]))
             name = f"{letter}{i + 1}"
             joints += [
                 Joint(name, carrier, moving, o, axis, 0.0, top),
@@ -487,7 +452,7 @@ def build(params: dict[str, Any]) -> Design:
                 ),
                 Joint(f"{name}_rod", crank, rod, c, axis, -top, 0.0, follows=(name, -1.0)),
             ]
-            end = _point(m, (LUG[0], 0.0, LUG[1]))
+            end = point(m, (LUG[0], 0.0, LUG[1]))
             pins.append(Pin(f"{name}_pin", rod, moving, end, axis, play=0.15))
             links += [moving, crank, rod]
     b.features = _features(p)
@@ -502,6 +467,7 @@ def build(params: dict[str, Any]) -> Design:
             "Generic equipment enclosure; dimensions are parameters, not a product copy.",
             "Each servo moves its panel through a parallelogram linkage: servo, crank and panel "
             "turn by the same angle, the push rod keeps its direction.",
+            "Screws are drawn seated in the panels and brackets without clearance holes.",
             "Servo cables, wiring and the seals between the panels are not modelled.",
             "Collisions along the opening motion were checked with exact solids for the default "
             "sizes and for combinations of the smallest and largest ones, not for this build.",
@@ -517,7 +483,7 @@ def build(params: dict[str, Any]) -> Design:
 def _board(b: _Builder) -> None:
     """Controller on spacers and battery in a cradle, both on the deck and clear of the brackets."""
     cq = b.cq
-    one: Mat = (*_turn_z(0.0)[:3], 0.0, *_turn_z(0.0)[4:7], 0.0, 0.0, 0.0, 1.0, 0.0)
+    one: Mat = (*turn_z(0.0)[:3], 0.0, *turn_z(0.0)[4:7], 0.0, 0.0, 0.0, 1.0, 0.0)
     for cid, x, y, z in (("esp32_devkitc", -27.0, 40.0, 53.0),
                          ("pack_2s_18650", -20.5, -60.5, 50.0)):  # fmt: skip
         b.lib(cid, (1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z), {}, "base")
