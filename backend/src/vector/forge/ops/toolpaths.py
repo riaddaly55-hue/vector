@@ -513,8 +513,13 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     window = shapely.union_all([window, *(q.buffer(r) for q in loose)])
     zone = shapely.union_all([outside.buffer(tool), *loose])  # where everything has to be gone
     tab_h = min(1.5, size[2] / 3)
-    beams = _tabs(outside, tool) if spec.tabs else []
+    beams = _tabs(outside, tool, around, zone) if spec.tabs else []
     tabs = shapely.union_all(beams)
+    held = _grip(beams, outside)
+    hold = "" if held else (
+        f"only {len(beams)} holding bridge{'s' * (len(beams) > 1)}, not opposite each other: "
+        "clamp the part as well, it can turn in the last pass" if beams else
+        "no holding bridges: the part must be held from underneath")  # fmt: skip
     stops = [z for z in shadow.flats if bottom + 1e-3 < z <= part_top + 1e-6]
     if beams:
         stops.append(bottom + tab_h)
@@ -609,11 +614,7 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                (t, _deepest(t[3]) if t[0] > 1 else size[2] + spec.face_mm) for t in tools)
            if lines and deepest > (REACH if name != "drill" else DRILL_REACH) * d]  # fmt: skip
     tab_mm3 = float(tabs.intersection(zone).area) * tab_h
-    # faces that look down, above the lowest one: without any there is no overhang, whatever the
-    # grid says
-    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, 2] / 2
-    below = np.maximum(tri[:, :, 2].mean(axis=1) - bottom, 0)
-    under = min(sim["columns_mm3"] - float(solid.Volume()), float((-n * below)[n < 0].sum()))
+    under = _underneath(tri, bottom)
     ap = min(down, size[2] + spec.face_mm)
     removal = ap * step * feed / 60  # mm³/s, the most in the open
     kw = 2 * ap * tool * feed / 60 * pressure / 1e6 / 2  # a full slot
@@ -632,8 +633,11 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         _check("tool_reach", not far, "; ".join(far) or
                f"no tool works deeper than {REACH:g} (cutter) or {DRILL_REACH:g} (drill) of its "
                "diameters; the holder itself is not simulated"),
-        _check("from_one_side", under <= 0.005 * solid.Volume() + 1,
-               f"{max(0.0, under):.0f} mm³ lie under an overhang and need another clamping"),
+        _check("from_one_side", not under, "nothing lies under an overhang" if not under else
+               f"{sum(q['mm3'] for q in under):.0f} mm³ lie under an overhang and need another "
+               f"clamping, in {len(under)} place{'s' * (len(under) > 1)}: " + ", ".join(
+                   f"x {q['x']:g}, y {q['y']:g}, {q['z']:g} mm above the underside "
+                   f"({q['mm3']:.0f} mm³)" for q in under[:4])),
     ]  # fmt: skip
     bad = [c["name"] for c in checks if c["status"] != "passed"]
     if not {"not_too_deep", "rapid_moves"} & set(
@@ -641,6 +645,8 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     ):  # a file that would ruin the part is not kept
         text[2] = (f"(NOT VERIFIED: {' '.join(bad)} failed in the simulation)" if bad else
                    "(checked by simulation only: try it in air first)")  # fmt: skip
+        if hold:
+            text.insert(3, f"({hold})")
         with open("part.nc", "w", encoding="ascii", errors="replace") as fh:
             fh.write("\n".join(text) + "\n")
         ctx.keep("part.nc")
@@ -668,8 +674,9 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             f"{vc:g} m/min, {share * tool:.3f} mm a tooth, but at most {spec.max_rpm:g} rpm",
             "block faced underneath and held on a board; the path goes "
             f"{DEEPER:g} mm into the board",
-            *([f"{len(beams)} bridges, {tab_h:.1f} mm high, hold the part and are cut by hand"]
-              if beams else ["no bridges: the part must be held from underneath"]),
+            *([f"{len(beams)} bridge{'s' * (len(beams) > 1)}, {tab_h:.1f} mm high, hold the part "
+               "and are cut by hand"] if beams else []),
+            *([hold] if hold else []),
             "drills with a flat tip: a real one leaves a cone at the bottom of a blind hole",
             "rapid moves at 3 m/min; plain G0 and G1 only",
         ],
@@ -703,12 +710,101 @@ def _levels(top: float, bottom: float, step: float, stops: list[float]) -> list[
     return out
 
 
-def _tabs(outside: Any, tool: float) -> list[Any]:
+def _underneath(tri: Any, bottom: float) -> list[dict[str, float]]:
+    """Empty places below a face that looks down: side holes, pockets and chamfers underneath.
+
+    From the faces of the part, not from the grid. The space under each face reaches down to the
+    next face that looks up, or to the underside."""
+    import numpy as np
+
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, 2] / 2
+    low = np.flatnonzero((n < -1e-7) & (tri[:, :, 2].max(axis=1) > bottom + 0.01))
+    if not len(low):
+        return []
+    # small enough pieces: one point each stands for its piece
+    xyz, share, owner = [], [], []
+    piece = max(0.25, float(-n[low].sum()) / 20_000)
+    for i in low:
+        a, b, c = tri[i]
+        k = max(2, min(60, math.ceil(math.sqrt(-n[i] / piece))))
+        # a triangle cut into k² equal ones: their middles
+        u, w = np.meshgrid(np.arange(k), np.arange(k), indexing="ij")
+        one, two = u + w < k, u + w < k - 1
+        us = np.concatenate([u[one] + 1 / 3, u[two] + 2 / 3]) / k
+        ws = np.concatenate([w[one] + 1 / 3, w[two] + 2 / 3]) / k
+        xyz.append(a + us[:, None] * (b - a) + ws[:, None] * (c - a))
+        share.append(np.full(len(us), -n[i] / len(us)))
+        owner.append(np.full(len(us), i))
+    p, area, own = np.concatenate(xyz), np.concatenate(share), np.concatenate(owner)
+    order = np.argsort(p[:, 0])
+    p, area, own = p[order], area[order], own[order]
+    floor = np.full(len(p), bottom)
+    for a, b, c in tri[n > 1e-9]:  # looking up
+        lo, hi = np.minimum(np.minimum(a, b), c), np.maximum(np.maximum(a, b), c)
+        s = slice(*np.searchsorted(p[:, 0], (lo[0], hi[0])))
+        q = p[s]
+        if not len(q) or lo[2] >= q[:, 2].max():
+            continue
+        det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+        px, py = q[:, 0] - a[0], q[:, 1] - a[1]
+        u = (px * (c[1] - a[1]) - py * (c[0] - a[0])) / det
+        w = (py * (b[0] - a[0]) - px * (b[1] - a[1])) / det
+        z = a[2] + u * (b[2] - a[2]) + w * (c[2] - a[2])
+        hit = (u >= 0) & (w >= 0) & (u + w <= 1) & (z < q[:, 2] - 1e-6)
+        floor[s] = np.where(hit, np.maximum(floor[s], z), floor[s])
+    space = area * (p[:, 2] - floor)
+    # faces that share a corner are one place
+    seen: dict[tuple[float, ...], int] = {}
+    root = {int(i): int(i) for i in low}
+
+    def top(i: int) -> int:
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+
+    for i in low:
+        for corner in tri[i]:
+            other = seen.setdefault(tuple(np.round(corner, 4)), int(i))
+            root[top(int(i))] = top(other)
+    group = np.array([top(int(i)) for i in own])
+    found = []
+    for g in np.unique(group):
+        me = group == g
+        mm3 = float(space[me].sum())
+        if mm3 > 1:
+            k = np.flatnonzero(me)[np.argmax(space[me] / area[me])]
+            found.append({"mm3": mm3, "x": round(float(p[k, 0]), 1), "y": round(float(p[k, 1]), 1),
+                          "z": round(float(p[k, 2]) - bottom, 1)})  # fmt: skip
+    return sorted(found, key=lambda q: -q["mm3"])
+
+
+def _grip(beams: list[Any], outside: Any) -> bool:
+    """Is every part held on two sides that lie opposite each other?"""
+    for p in _polys(outside):
+        c = p.centroid
+        at = [math.atan2(b.centroid.y - c.y, b.centroid.x - c.x) for b in beams
+              if b.distance(p) < 0.1]  # fmt: skip
+        if not any(abs(math.remainder(a - b, 2 * math.pi)) > math.radians(120)
+                   for a in at for b in at):  # fmt: skip
+            return False
+    return True
+
+
+def _tabs(outside: Any, tool: float, around: Any, whole: Any) -> list[Any]:
     """Up to four bridges a part, 3 mm wide, between it and the rest of the block. They stand on
     the outermost outline and where it runs on beside them, never in a slot or a hollow."""
     import shapely
 
+    def uncut(stay: Any) -> int:
+        """Places the cutter does not reach on the lowest level: the check the part has to pass."""
+        free = around.difference(stay)
+        level = Level(-1.0, free, _reached(free, tool / 2, []))
+        return len(_closed([level], whole, tool / 2, shapely.union_all(out + mine))[0])
+
     out: list[Any] = []
+    mine: list[Any] = []
+    base = uncut(outside)
     parts = _polys(outside)
     for p in parts:
         ring, hull = p.exterior, p.convex_hull.exterior
@@ -733,7 +829,7 @@ def _tabs(outside: Any, tool: float) -> list[Any]:
             if room:
                 spots.append((room, q.x, q.y, out_))
         cx, cy = p.centroid.coords[0]
-        mine: list[Any] = []
+        mine = []
         for ux, uy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             faces = [q for q in spots if q[3][0] * ux + q[3][1] * uy > 0.6]
             # room for the cutter first, then close to the middle
@@ -756,8 +852,11 @@ def _tabs(outside: Any, tool: float) -> list[Any]:
                 here, _ = _closed([level], zone, tool / 2, beam)
                 if len(here) <= len(_closed([other], zone, tool / 2, beam)[0]):
                     mine.append(beam)
-                    break
+                    if uncut(shapely.union_all([outside, *out, *mine])) <= base:
+                        break
+                    mine.pop()
         out += mine
+        mine = []
     return out
 
 
@@ -936,7 +1035,7 @@ def _closed(
                     "mm": 0.0,
                     "x": round(at.x, 1),
                     "y": round(at.y, 1),
-                    "why": "too narrow for this cutter",
+                    "why": "too narrow for this cutter, or a step smaller than its radius",
                 }
                 found.append((p, old))
             old["mm3"] += p.area * high

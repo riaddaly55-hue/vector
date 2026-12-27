@@ -25,6 +25,9 @@ function perceptionAssets(): Plugin {
   const files: Record<string, string> = {
     "perception/mediapipe/vision_wasm_internal.js": join(mp, "wasm/vision_wasm_internal.js"),
     "perception/mediapipe/vision_wasm_internal.wasm": join(mp, "wasm/vision_wasm_internal.wasm"),
+    // the same runtime as an ES module: the hand tracker of the hologram runs in a module worker
+    "perception/mediapipe/vision_wasm_module_internal.js": join(mp, "wasm/vision_wasm_module_internal.js"),
+    "perception/mediapipe/vision_wasm_module_internal.wasm": join(mp, "wasm/vision_wasm_module_internal.wasm"),
     "perception/tesseract/worker.min.js": join(tjs, "dist/worker.min.js"),
     "perception/tesseract/tesseract-core-simd-lstm.wasm.js": join(core, "tesseract-core-simd-lstm.wasm.js"),
     "perception/tessdata/eng.traineddata.gz": join(pkg("@tesseract.js-data/eng"), "4.0.0_best_int/eng.traineddata.gz"),
@@ -74,6 +77,8 @@ const backend = process.env.VECTOR_BACKEND ?? "http://127.0.0.1:8765";
 
 export default defineConfig({
   plugins: [react(), perceptionAssets(), noMediapipeTelemetry()],
+  // workers are bundled on their own: the usage logger must be removed there too
+  worker: { format: "es", plugins: () => [noMediapipeTelemetry()] },
   // not pre-bundled, so the telemetry transform above also applies in dev
   optimizeDeps: { exclude: ["@mediapipe/tasks-vision"] },
   server: {

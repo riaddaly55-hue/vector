@@ -372,3 +372,65 @@ def test_depths_with_many_decimals_are_cut(tmp_path: Path, monkeypatch: Any, dee
     got = _run("mill", tmp_path, monkeypatch,
                _cut(80, 60, 12, deep=deep, kind="rect", width=30, height=20))  # fmt: skip
     assert got["verified"], got["checks"]
+
+
+_BOX = {"op": "box", "x": 100, "y": 80, "z": 12}
+
+
+def _side(d: float, deep: float) -> dict[str, Any]:
+    return {"op": "extrude", "plane": "XZ", "offset": 40 - deep, "distance": deep + 5,
+            "mode": "cut", "profile": {"kind": "circle", "radius": d / 2}}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("size", "cut", "mm3"),
+    [
+        ((100, 80, 12), {"kind": "rect", "width": 16, "height": 12, "deep": 2}, 384),
+        ((100, 80, 12), {"kind": "circle", "radius": 6, "deep": 4}, 452),
+        ((100, 80, 12), {"kind": "rect", "width": 3, "height": 100, "deep": 1}, 240),
+        ((200, 150, 20), {"kind": "rect", "width": 50, "height": 20, "deep": 3}, 3000),
+    ],
+    ids=["pocket", "counterbore", "groove", "large plate"],
+)
+def test_what_lies_underneath_needs_another_clamping(
+    tmp_path: Path, monkeypatch: Any, size: Any, cut: Any, mm3: float
+) -> None:
+    deep = cut.pop("deep")
+    got = _run("mill", tmp_path, monkeypatch, [
+        {"op": "box", "x": size[0], "y": size[1], "z": size[2]},
+        {"op": "extrude", "plane": "XY", "offset": -size[2] / 2 - 5, "distance": 5 + deep,
+         "mode": "cut", "profile": cut},
+    ])  # fmt: skip
+    said = next(c for c in got["checks"] if c["name"] == "from_one_side")
+    assert said["status"] == "failed" and not got["verified"]
+    assert float(said["detail"].split()[0]) == pytest.approx(mm3, rel=0.02)
+    assert f"{deep} mm above the underside" in said["detail"]
+
+
+@pytest.mark.parametrize("d", [3, 5])
+def test_a_hole_from_the_side_needs_another_clamping(d: float) -> None:
+    np = pytest.importorskip("numpy")
+    from vector.forge.cad_spec import PartSpec
+    from vector.forge.catalog import OPERATIONS  # noqa: F401 - loads the operations
+    from vector.forge.ops.cad import bbox, build_part
+    from vector.forge.ops.toolpaths import _underneath
+
+    _, solid = build_part(PartSpec.model_validate(_part([_BOX, _side(d, 20)])))
+    verts, tris = solid.tessellate(0.02, 0.2)
+    tri = np.array([(p.x, p.y, p.z) for p in verts])[np.array(tris)]
+    (hole,) = _underneath(tri, bbox(solid)[0][2])
+    assert hole["mm3"] == pytest.approx(math.pi * d**2 / 4 * 20, rel=0.03)
+    assert abs(hole["x"]) < 1 and hole["z"] == pytest.approx(6 + d / 2, abs=0.1)
+
+
+@pytest.mark.parametrize("d", [59, 60, 61])
+def test_discs_are_milled_with_their_bridges(tmp_path: Path, monkeypatch: Any, d: float) -> None:
+    got = _run("mill", tmp_path, monkeypatch, [{"op": "cylinder", "radius": d / 2, "height": 8}])
+    assert got["verified"], got["checks"]
+    assert any("4 bridges" in a for a in got["assumed"])
+
+
+def test_a_part_that_can_turn_is_said(tmp_path: Path, monkeypatch: Any) -> None:
+    got = _run("mill", tmp_path, monkeypatch, _plate(STAR, 8))
+    assert any("no holding bridges" in a for a in got["assumed"])
+    assert "(no holding bridges" in (tmp_path / "part.nc").read_text()

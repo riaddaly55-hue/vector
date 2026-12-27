@@ -27,8 +27,11 @@ import type { TwinDesign } from "../twin/TwinPanel";
 import { duration, explodeStudy, jointSweepStudy, sample, sortKeys, type Keyframe } from "./motion";
 import { StudioAsk } from "./StudioAsk";
 import type { ChatStore } from "../chat/store";
+import type { HoloStageProps } from "../holo/HoloStage";
 import "../missions/missions.css";
 import "./studio.css";
+
+const HoloStage = lazy(() => import("../holo/HoloStage"));
 
 export interface StudioWorkspaceProps {
   onClose: () => void;
@@ -137,6 +140,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [params, setParams] = useState<Record<string, number>>({});
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [angles, setAngles] = useState<Record<string, number>>({});
+  const [holo, setHolo] = useState<Omit<HoloStageProps, "onClose"> | null>(null);
   const [status, setStatus] = useState<{ kind: "idle" | "busy" | "error" | "awaiting"; text: string }>({ kind: "idle", text: "" });
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [versions, setVersions] = useState<Version[]>(() => loadVersions(first));
@@ -663,9 +667,19 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   }, [selected]);
   const busy = status.kind === "busy";
   const h = history.current;
+  const openHolo = async () => {
+    if (!job || !result) return;
+    stopPlay();
+    try {
+      setHolo({ glb: await artifact(job, result.files.glb ?? `${result.design}.glb`), linkOf: new Map(nodesOf.current), result, angles: { ...anglesRef.current } });
+    } catch (e) {
+      setStatus({ kind: "error", text: `${t("studio.failed")}: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  };
 
   return (
     <section className="vx-ms vx-studio" role="dialog" aria-label={t("studio.title")} data-testid="studio" dir={lang === "ar" ? "rtl" : "ltr"}>
+      {holo && <Suspense fallback={null}><HoloStage {...holo} onClose={() => setHolo(null)} /></Suspense>}
       <header className="vx-ms-head">
         <span className="vx-ms-emblem" aria-hidden />
         <h2>{t("studio.title")}</h2>
@@ -680,6 +694,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
             <>
               <button type="button" onClick={() => void artifact(job, result.files.glb ?? "").then((b) => saveBlob(b, result.files.glb ?? "model.glb"))}>{t("studio.download_glb")}</button>
               <button type="button" disabled={busy} data-testid="studio-full" title={t("studio.full_hint")} onClick={() => void build(good.current, t("studio.full"), false, "standard")}>{t("studio.full")}</button>
+              <button type="button" disabled={busy} data-testid="studio-holo" title={t("studio.holo.open_hint")} onClick={() => void openHolo()}>{t("studio.holo.open")}</button>
               <button type="button" disabled={busy} data-testid="studio-step" onClick={() => void exportStep()}>{t("studio.download_step")}</button>
             </>
           )}
