@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../../api/client";
 import { useI18n } from "../../i18n/I18n";
 
@@ -55,15 +56,33 @@ const ArmView = lazy(() => import("../../machine/ArmView"));
 /** Runs that design a whole machine: model, strength, motion, drawings, checks, parts and report. */
 export const MACHINE_TOOLS: ReadonlySet<string> = new Set(["machine.arm"]);
 
+/** The whole window for the design: the view at the start side, the checks beside it. Escape closes it. */
+function LargeMachine({ executionId, close }: { executionId: string; close: () => void }) {
+  const { t, lang } = useI18n();
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [close]);
+  return createPortal(
+    <section className="vx-mc-large" role="dialog" aria-modal="true" aria-label={t("mc.title")} dir={lang === "ar" ? "rtl" : "ltr"} data-testid="mc-large-view">
+      <button type="button" className="vx-ms-x" autoFocus aria-label={t("mc.small")} onClick={close}>×</button>
+      <Suspense fallback={<p className="vx-chat-meta">{t("mc.loading")}</p>}><ArmView executionId={executionId} /></Suspense>
+    </section>, document.body);
+}
+
 export function ViewMachine({ executionId }: { executionId: string }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(true), [large, setLarge] = useState(false);
+  const closeLarge = useCallback(() => setLarge(false), []);
   return (
     <div className="vx-view3d">
       <button type="button" className="vx-btn" data-testid="view-machine" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {open ? t("mc.hide") : t("mc.show")}
       </button>
-      {open && (
+      <button type="button" className="vx-btn" data-testid="mc-large" onClick={() => setLarge(true)}>{t("mc.large")}</button>
+      {large && <LargeMachine executionId={executionId} close={closeLarge} />}
+      {open && !large && (
         <Suspense fallback={<p className="vx-chat-meta">{t("mc.loading")}</p>}>
           <ArmView executionId={executionId} />
         </Suspense>

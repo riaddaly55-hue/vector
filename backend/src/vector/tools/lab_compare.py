@@ -66,6 +66,10 @@ def unit_of(name: str) -> str:
     return ""
 
 
+def _product(m: re.Match[str]) -> str:
+    return f"/({m[2]}*{m[3]})" if m[1] else f"{m[2]}*{m[3]}"
+
+
 def _under(m: re.Match[str]) -> str:
     """ "W/m2K" is W/(m2*K); "1/MPa" and "N/mN" stay one unit."""
     from vector.inquiry.match import units
@@ -77,8 +81,13 @@ def _quantity(unit: str) -> Any:
     """A pint unit, or None when it is unknown. Only short products of unit names get there."""
     from vector.inquiry.match import units
 
-    text = unit.strip().translate(str.maketrans("²³·×⋅μ−", "23***µ-"))
+    text = unit.strip().translate(str.maketrans("¹²³⁴·×⋅μ−⁻", "1234***µ--"))
+    text = "dimensionless" if text == "1" else text
     text = re.sub(r"(?<=[A-Za-z0-9)]) +(?=[A-Za-z(])", "*", text).replace(" ", "")
+    # written together as everywhere: W/mK, Nm, mPas
+    text = re.sub(r"/mK$", "/(m*K)", text)
+    text = re.sub(r"(/?)(?<![A-Za-z])([kMmµ]?N)(mm?)(?![A-Za-z])", _product, text)
+    text = re.sub(r"(/?)(?<![A-Za-z])([kMmµ]?Pa)(s)(?![A-Za-z])", _product, text)
     text = re.sub(r"/([A-Za-z]+\^?\d?)([A-Zµ°][A-Za-z]*\^?\d?)$", _under, text)
     text = re.sub(r"(?<=[A-Za-zµΩ°])\^?(-?[1-4])(?!\d)", r"**\1", text)
     if len(text) > 32 or not _WORD.search(text):
@@ -103,7 +112,7 @@ def turn(have: str, want: str) -> tuple[Callable[[float], float], str]:
     zero = float(a._REGISTRY.Quantity(0.0, a).to(b).magnitude)
     one = float(a._REGISTRY.Quantity(1.0, a).to(b).magnitude)
     far = float(a._REGISTRY.Quantity(20.0, a).to(b).magnitude)
-    if abs(far - zero - 20 * (one - zero)) > 1e-6 * abs(far):  # dBm and mW
+    if not abs(far - zero - 20 * (one - zero)) <= 1e-6 * abs(far):  # dBm and mW, also NaN
         raise ToolError("invalid_params", f"{have[:24]} and {want[:24]} have no common scale: "
                         "convert the column first")  # fmt: skip
     note = f"{have} turned into {want}"

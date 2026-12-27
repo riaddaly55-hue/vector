@@ -5,6 +5,13 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-27, late night: 17 passed, robot-arm evidence)
+
+- Third review: 17 **4/5, passed**; 16 3/5 (correct sentences like "of about 400" and names like "316L" were not read). Fixed: on the
+  reviewer's set 31 of 31 correct sentences are read and none of 34 traps counts as certain. Security audit of 15 to 17: **passed**.
+- Robot arm from one chat message, English and Arabic, with a full-window view: `docs/verification/d4-arm/`.
+- Open: fourth review of 16; reviews of the robot arm, `system.*`, 4, 8, 9; full suite.
+
 ## Checkpoint (2026-12-27, night: second review and third audit of 15 to 17)
 
 - Second review: 15 **4/5, passed**; 16 and 17 3/5. Third audit: eight of nine findings closed, one medium gap (order of steps in a repaired plan).

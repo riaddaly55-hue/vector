@@ -1976,7 +1976,7 @@ def _experiment(line: str) -> EngineIntent | None:
         r"\s*[,،;]\s*|\s+and\s+(?=[^\W\d][\w ]*\s+(?:from\s+)?-?\d)", m["a"] or m["b"]
     ):
         f = _FACTOR.match(piece.strip())
-        if f and re.match(r"(?:child|children|kids|people|adults|patients|students|age|ages)\b",
+        if f and re.match(r"(?:child|children|kids|people|adults|patients|students)\b",
                           f["name"], re.I):  # fmt: skip
             return None  # who takes part, not what is changed
         if f is None or float(f["high"]) <= float(f["low"]):
@@ -2041,6 +2041,7 @@ _ARM_WORDS = """a an the and with for of on in to at that which can its it pleas
     صم صمم صمّم أريد اريد تصميم ذراع روبوت الروبوت روبوتية آلية صغيرة صغير بسيطة كاملة مدى بمدى
     المدى مداها مداه حمولة بحمولة وحمولة الحمولة حمل تحمل ترفع يرفع وزن بوزن كغ كغم كيلوغرام جرام
     غرام مم ملم سم متر ثلاثة محاور مع بطارية تعمل لمدة ساعة ساعات ساعتين
+    ذراعا روبوتيا آليا لحمولة ولحمولة صغيرا يصل سطح المكتب
     و من في على إلى لي"""
 
 
@@ -2281,7 +2282,7 @@ def _machine(text: str) -> EngineIntent | None:
 
     args: dict[str, Any] = {}
     if re.search(r"\b(?:design|make|build|create|plan|develop)\b|صمم|تصميم", t) and re.search(
-        r"\brobot(?:ic)?\s+arm\b|\bmanipulator\b|ذراع\s+(?:ال)?(?:روبوت|آلية)", t
+        r"\brobot(?:ic)?\s+arm\b|\bmanipulator\b|ذراعا?\s+(?:ال)?(?:روبوت|آلية)", t
     ):
         kg = number("kg|kilograms?|كغ|كغم|كيلوغرام") or number("g|grams?|غرام|جرام", 1e-3)
         reach = (number("mm|مم|ملم") or number("cm|سم", 10)
@@ -2567,10 +2568,11 @@ _RESEARCH_ANSWER = re.compile(
 _NOT_PAPERS = re.compile(
     r"\b(?:in|from)\s+(?:my|our|this|these|the)\s+(?:files?|folders?|documents?|notes?|"
     r"pdfs?|library)\b|"
-    r"\b(?:i|we)\s+(?:\w+\s+)?(?:uploaded|attached|sent|wrote|saved)\b|\b(?:uploaded|attached)\b|"
+    r"\b(?:i|we)\s+(?:\w+\s+)?(?:uploaded|attached|sent|wrote|saved)\b|"
+    r"\bthe\s+(?:uploaded|attached)\s+(?:files?|documents?|pdfs?|papers?)\b|"
     r"\bmy\s+(?:neighbou?r|tax|bank|house|home|car|holiday|trip|order|invoice|company|family|cv)\b|"
-    r"\b(?:news|weather)\b|\b(?:today|tonight|this\s+week)$|\bin\s+town\b|\bnear\s+me\b|"
-    r"\b(?:restaurants?|hotels?|shops?|flights?|tickets?)\b|"
+    r"\b(?:the|latest)\s+(?:\w+\s+)?(?:news|weather)\b(?!\s+\w+(?:ing|s)\b)|\b(?:today|tonight|this\s+week)$|\bin\s+town\b|\bnear\s+me\b|"
+    r"\bbest\s+(?:\w+\s+)?(?:restaurants?|hotels?|shops?|flights?|places?)\b|"
     r"ملفاتي|أرفقت|رفعته?|أخبار|مطعم|فندق", re.I)  # fmt: skip
 
 

@@ -316,8 +316,9 @@ def test_chat_does_not_guess_an_experiment(ask):
 
 
 def test_a_logarithmic_unit_is_not_taken_for_a_straight_one() -> None:
-    with pytest.raises(ToolError, match="no common scale"):
-        lab_compare.turn("dBm", "mW")
+    for have, want in (("dBm", "mW"), ("mW", "dBm")):
+        with pytest.raises(ToolError, match="no common scale"):
+            lab_compare.turn(have, want)
 
 
 SLOWS = "n0 = 3000 [rev/min]\nr = 0.5\ndn/dt = -r*n\nn(0) = n0\nspeed = n [rev/min]"
@@ -355,6 +356,16 @@ def test_time_t_and_temperature_T_are_two_columns(compare) -> None:
 def test_heat_transfer_units_as_people_write_them(unit: str) -> None:
     f, _ = lab_compare.turn("kW/(m^2*K)", unit)
     assert f(1.0) == pytest.approx(1000)
+
+
+@pytest.mark.parametrize(("have", "want", "factor"), [
+    ("W/mK", "W/(m*K)", 1), ("mW/mK", "W/(m*K)", 1e-3), ("kNm", "N*m", 1e3), ("Nmm", "N*m", 1e-3),
+    ("mPas", "Pa*s", 1e-3), ("m s⁻¹", "m/s", 1), ("s⁻¹", "1/s", 1), ("%", "1", 0.01),
+    ("1/MPa", "1/Pa", 1e-6), ("N/mm", "N/m", 1e3), ("Nm/rad", "N*m/rad", 1),
+])  # fmt: skip
+def test_units_written_together(have: str, want: str, factor: float) -> None:
+    f, note = lab_compare.turn(have, want)
+    assert f(1.0) == pytest.approx(factor) and "not known" not in note
 
 
 def test_a_known_scatter_settles_a_shift() -> None:

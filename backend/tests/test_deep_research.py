@@ -197,9 +197,28 @@ NOT_SURELY = (
     "Epoxy bonded to copper has a thermal conductivity of 0.3 W/mK.",
     "Copper was replaced by silver with a thermal conductivity of 429 W/mK.",
     "The thermal conductivity of copper and silver was 398 W/mK and 429 W/mK.",
+    "An alloy of copper has a thermal conductivity of 120 W/mK.",
+    "The thermal conductivity of the copper wire bundle was 90 W/mK.",
     "The copper honeycomb had a thermal conductivity of 12 W/mK.",
 )
 SURELY = (
+    *(
+        f"Copper has a thermal conductivity of {x}398 W/mK."
+        for x in (
+            "about ",
+            "approximately ",
+            "nearly ",
+            "up to ",
+            "more than ",
+            "at least ",
+            "ca. ",
+            "some ",
+            "the order of ",
+            "over ",
+        )
+    ),
+    "Copper has a thermal conductivity in the range of 398 to 398 W/mK.",
+    "We measured a thermal conductivity of approximately 398 W/mK for copper.",
     "The measured thermal conductivity of copper was 398 W/mK.",
     "Copper, unlike steel, has a high thermal conductivity of 398 W/mK.",
     "The measured thermal conductivity was 398 W/mK for copper.",
@@ -417,3 +436,32 @@ def test_other_copies_are_limited_and_checked() -> None:
 def test_chat_starts_a_research_only_when_asked(text: str, tool: str | None) -> None:
     got = {i.tool_id for r in RECOGNISERS if (i := r(text))}
     assert ({tool} <= got) if tool else not {t for t in got if t.startswith("research.")}
+
+
+@pytest.mark.parametrize(("question_", "text", "value"), [
+    ("What is the yield strength of 316L stainless steel?",
+     "316L stainless steel had a yield strength of 290 MPa.", 290),
+    ("What is the yield strength of 316L stainless steel?",
+     "The yield strength of as-built 316L stainless steel reached 550 MPa.", 550),
+    ("What is the yield strength of 7075 aluminium?",
+     "7075 aluminium has a yield strength of around 500 MPa.", 500),
+    ("What is the yield strength of 7075 aluminium?",
+     "The yield strength of 7075 aluminium is 500 MPa.", 500),
+    ("What is the band gap of 4H-SiC?", "4H-SiC has a band gap of 3.26 eV.", 3.26),
+])  # fmt: skip
+def test_names_that_begin_with_a_digit(question_: str, text: str, value: float) -> None:
+    asked = figures.asked(question.understand(question_))
+    assert asked is not None
+    rows = figures.of_source(asked, normalize.normalise(text), "A study")
+    assert [(r["low"], r["owner"]) for r in rows] == [(value, True)]
+
+
+@pytest.mark.parametrize("text", [
+    "NbTi, an alloy of niobium, has a critical temperature of 9.8 K.",
+    "Nb3Sn, a compound of niobium, has a critical temperature of 18 K.",
+])  # fmt: skip
+def test_an_alloy_of_the_subject_is_another_thing(text: str) -> None:
+    asked = figures.asked(question.understand("What is the critical temperature of niobium?"))
+    assert asked is not None
+    rows = figures.of_source(asked, normalize.normalise(text), "A study")
+    assert not any(r["owner"] for r in rows)

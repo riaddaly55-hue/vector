@@ -313,6 +313,18 @@ def test_chat_leaves_everyday_talk_alone(said: str) -> None:
     assert got is None or not got.tool_id.startswith("project.")
 
 
+def test_real_topics_are_not_taken_for_places_and_news() -> None:
+    from vector.core.engines import read_intent
+
+    for text in ("Find papers on hotel energy consumption", "Research: news recommendation algorithms",
+                 "Find studies on weather effects on solar panels",
+                 "Research: shop floor scheduling with several machines"):  # fmt: skip
+        got = read_intent(text)
+        assert got is not None and got.tool_id == "research.start", text
+    got = read_intent("Plan an experiment: age 1 to 28 days, water ratio 0.4 to 0.6")
+    assert got is not None and got.tool_id == "testlab.plan"
+
+
 @pytest.mark.parametrize("text", [
     "Find studies on sleep in my files", "Do a literature review of the document I uploaded",
     "Find me papers for my tax return", "Research the best pizza place in town",

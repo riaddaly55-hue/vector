@@ -137,24 +137,26 @@ _COMPOUND = re.compile(
     r"niobate)|alloy|nano-?fluid|steel|bronze|brass|foam|ore|salt|matrix|composite|powder|paste|"
     r"substitute|tungsten|nanowires?|nanoparticles?|nanotubes?)s?\b", re.I)  # fmt: skip
 #: "a pad with a thermal conductivity", "copper has a high thermal conductivity", "silver, whose"
+#: the first word of a name: "copper", "316L", "4H-SiC", "7075 aluminium", but not "300 K"
+_FIRST = r"(?:\d{3,5}\s+(?=[^\W\d]{4}))?(?=[\w-]*[^\W\d])\w"
 _HOLDER = re.compile(
-    r"(?:^|[\s(])(?P<who>[^\W\d][\w.-]*(?:[ ]+\w[\w.-]*){0,4})\s*(?:,\s*)?\s"
+    rf"(?:^|[\s(])(?P<who>{_FIRST}[\w.-]*(?:[ ]+\w[\w.-]*){{0,4}})\s*(?:,\s*)?\s"
     r"(?:with|having|has|have|had|shows?|showed|exhibits?|exhibited|possess(?:es|ed)?|offers?|whose|"
     r"reach(?:es|ed)|"
     r"(?:which|that)\s+(?:has|have|had|shows?)|of\s+which\s+the)\s+"
     r"(?:(?:an?|the|its|their)\s+)?(?:(?!(?:and|or|but|whose|with|has|have|had|having|which|that|of)\b)"
     r"[\w-]+\s+){0,3}$", re.I)  # fmt: skip
 _GENITIVE = re.compile(
-    r"(?P<who>[^\W\d][\w.-]*(?:[ ]+[^\W\d][\w.-]*){0,2})['’]s?\s+(?:[\w-]+\s+){0,2}$"
+    rf"(?P<who>{_FIRST}[\w.-]*(?:[ ]+[^\W\d][\w.-]*){{0,2}})['’]s?\s+(?:[\w-]+\s+){0, 2}$"
 )
 _THAN = re.compile(
     r"\b(?:than|compared\s+(?:to|with)|versus|vs\.?|relative\s+to|exceeds|unlike)\s+(?:(?:that|those)\s+"
     r"of\s+)?(?:(?:the|an?|pure|bulk|conventional|ordinary|common)\s+)*"
     r"(?P<who>[^\W\d][\w-]*(?:\s+[^\W\d][\w-]*)?)", re.I)  # fmt: skip
 _CUT = re.compile(
-    r"\b(?:an?|the|of|in|on|by|to|for|from|through|into|onto|and|or|but|is|are|was|were|be|as|at|that|"
+    r"(?<![\w-])(?:an?|the|of|in|on|by|to|for|from|through|into|onto|and|or|but|is|are|was|were|be|as|at|that|"
     r"which|with|using|use|used|than|between|under|over|its|their|this|these|we|our|both|each|"
-    r"such)\b", re.I)  # fmt: skip
+    r"such)(?![\w-])", re.I)  # fmt: skip
 _IS_A = re.compile(r"\b(?:is|are|was|were|as|being|remains?)\s+(?:one\s+of\s+)?(?:an?\s+|the\s+)?"
                    r"(?:(?!(?:by|with|to|from|in|on|into|onto|than)\s)[\w-]+\s+){0,3}$"
     , re.I)  # fmt: skip
@@ -226,8 +228,8 @@ class Asked:
 
 #: another material made from the one asked about: "carbon-doped MgB2", "graphene laminate"
 _VARIANT = re.compile(
-    r"\b(?:[\w-]*doped|doping|(?:nano)?composites?|laminates?|blends?|reinforced|irradiated|"
-    r"[\w-]*filled|foams?|lattices?|functionali[sz]ed|intercalated|hybrids?|coated|decorated|"
+    r"\b(?:(?!un)[\w-]*doped|doping|(?:nano)?composites?|laminates?|blends?|reinforced|irradiated|"
+    r"(?!un)[\w-]*filled|foams?|lattices?|functionali[sz]ed|intercalated|hybrids?|coated|decorated|"
     r"aerogels?|heterostructures?|nanoribbons?|tandem|bilayer)\b", re.I
 )  # fmt: skip
 
@@ -312,7 +314,8 @@ _OWN = frozenset([
 
 
 _OF_WHAT = re.compile(
-    r"\s+(?:values?\s+)?(?:of|for|in)\s+(?:the\s+|an?\s+)?((?:[^\W\d][\w-]*\s?){1,5})"
+    rf"\s+(?:values?\s+)?(?:of|for|in)\s+(?:the\s+|an?\s+)?({_FIRST}[\w-]*\s?"
+    r"(?:(?=[\w-]*[^\W\d])\w[\w-]*\s?){0,4})"
 )
 
 
@@ -333,6 +336,13 @@ def _plain(text: str, keys: Iterable[str], all_words: Iterable[str]) -> bool | N
     return got
 
 
+#: "of about", "in the range of", "of the order of": no name, only how exact the number is
+_ROUGHLY = re.compile(
+    r"\s+(?:values?\s+)?(?:(?:is|was|as|of|in|at|for|to|between|from|the|an?|about|approximately|approx\.?|"
+    r"around|nearly|almost|roughly|circa|ca\.?|some|only|just|well|slightly|close|typically|up|over|"
+    r"above|below|under|more|less|greater|higher|lower|than|at least|at most|least|most|maximum|"
+    r"order|range|region|high|low|as high as|as low as|beyond|exactly|~|≈|∼)"
+    r"[\s,]+)*$", re.I)  # fmt: skip
 #: "higher than about 300", "than previously thought": compared with no other material
 _NO_ONE = re.compile(r"(?:about|around|some|roughly|nearly|approximately|its|their|previous\w*|"
                      r"expected|or|usual)\b", re.I)  # fmt: skip
@@ -341,9 +351,12 @@ _NO_ONE = re.compile(r"(?:about|around|some|roughly|nearly|approximately|its|the
 _STILL = re.compile(
     r"(?:samples?|specimens?|films?|foils?|wires?|plates?|sheets?|rods?|bars?|blocks?|dis[ck]s?|"
     r"crystals?|ingots?|coupons?|filaments?|fibers?|fibres?|parts?|metal|material|itself|alone|"
-    r"alloys?(?=\s\S*\d)|has|have|had|having|shows?|showed|exhibits?|exhibited|equals?|reach(?:es|ed)|"
+    r"alloys?(?=\s\S*\d)|\S*\d\S*)$", re.I)  # fmt: skip
+#: verbs end the name
+_VERB = re.compile(
+    r"(?:has|have|had|having|shows?|showed|exhibits?|exhibited|equals?|reach(?:es|ed)|"
     r"amounts?|measured|determined|obtained|found|reported|exceeds?|exceeded|lies|varies|ranges?|"
-    r"decreases|increases|falls|rises|\S*\d\S*)$", re.I)  # fmt: skip
+    r"decreases|increases|falls|rises)$", re.I)  # fmt: skip
 #: and what may stand before it
 _PURE = re.compile(
     r"(?:pure|bulk|solid|metallic|ordinary|common|conventional|commercial\w*|commercially|high|purity|"
@@ -357,6 +370,7 @@ _RIVAL = re.compile(
     r"outperform(?:s|ed|ing)?|exceed(?:s|ed|ing)?|(?:in\s+)?(?:place|instead|lieu)\s+of|"
     r"replac(?:es|ed|ing)|(?:in\s+contrast|contrary|relative|similar|superior|inferior|next|"
     r"compared|comparable)\s+(?:to|with)|compared\s+against|"
+    r"(?:alloys?|compounds?|forms?|derivatives?|mixtures?|blends?|composites?|oxides?|salts?)\s+(?:of|with)|"
     r"(?!(?:measur|found|obtain|observ|report|determin|reach))\w+(?:ed|own|aid)\s+(?:to|by|with|in|into|"
     r"onto|from)|as\s+(?:good|high|low)\s+as)\s+"
     r"(?:(?:that|those)\s+of\s+)?(?:(?:the|an?|pure|bulk)\s+)*$", re.I)  # fmt: skip
@@ -391,10 +405,13 @@ def _names(phrase: str, keys: set[str], known: set[str], ahead: str = "") -> boo
         k = i + 1
         while k < len(words) and set(relevance.words(words[k].group(0))) & known:
             k += 1
+        # "copper wire", but not "copper wire bundle"
+        while k < len(words) and _STILL.match(words[k].group(0)):
+            k += 1
         after = words[k].group(0) if k < len(words) else ""
         joined = phrase[words[k - 1].end() : words[k].start()] if after else ""
         front = [w.group(0) for w in words[:i] if not set(relevance.words(w.group(0))) & known]
-        if (not after or joined.strip() or _STILL.match(after)) and all(map(_PURE.match, front)):
+        if (not after or joined.strip() or _VERB.match(after)) and all(map(_PURE.match, front)):
             return True
         got = None
     return got
@@ -432,11 +449,18 @@ def _owner(text: str, prop: tuple[int, int, str], n: units.Number, ask: Asked) -
     if _ABOUT_IT.search(before):
         return False
     gap = text[prop[1] : n.start]
-    than = _THAN.search(gap)
+    than = None if _ROUGHLY.match(gap) else _THAN.search(gap)
+    if (
+        than
+        and not re.search(r"\bth(?:at|ose)\b", than[0])
+        and re.match(r"[\w\s-]*,\s*$", gap[than.end() :])
+    ):
+        return False  # "than gallium nitride, 6.2 eV": it may be of either
     if than and not _NO_ONE.match(than["who"]) and not _GOES_ON.search(gap[than.end() :]):
         other = of(than["who"])
         return False if other is None else other
-    if what := _OF_WHAT.match(text, prop[1]):
+    what = None if _ROUGHLY.match(gap) else _OF_WHAT.match(text, prop[1])
+    if what:
         both = re.match(r"(?:(?!(?:is|are|was|were|has|had|at)\s)[\w-]+\s+){1,4}(?:and|or)\s+"
                         r"(?!(?:is|was|its|the|that|then|has|had|can)\b)"
                         r"[^\W\d][\w-]*\s+(?:is|are|was|were)\b",
@@ -510,6 +534,8 @@ def of_source(
     seen: set[tuple[float, float]] = set()
     for i, sp in enumerate(spans):
         if sp.heading or sp.in_references or not re.search(r"\d", sp.text):
+            continue
+        if re.search(r"\w{81}", sp.text):  # no language has such words
             continue
         if normalize.is_reference_entry(sp.text) or normalize.is_table_text(sp.text):
             continue

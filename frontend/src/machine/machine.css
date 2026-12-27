@@ -29,3 +29,14 @@ tr[data-bad] td { color: var(--vx-orange); }
 .vx-mc-found li[data-bad] { border-color: var(--vx-orange); color: var(--vx-orange); }
 .vx-mc .vx-ms-main .vx-paths { display: flex; flex-direction: column; height: 100%; margin: 0; }
 .vx-mc .vx-ms-main .vx-paths .vx-part-canvas { flex: 1; height: auto; min-height: 260px; }
+.vx-mc-large { position: fixed; inset: 0; z-index: 90; background: var(--vx-bg); padding: 22px 28px; overflow: auto; }
+.vx-mc-large > .vx-ms-x { position: absolute; inset-block-start: 16px; inset-inline-end: 20px; z-index: 1; }
+.vx-mc-large .vx-mcv { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); grid-template-rows: auto 1fr; column-gap: 28px; }
+.vx-mc-large .vx-mcv > .vx-mc-tabs { grid-column: 1 / -1; padding-inline-end: 48px; }
+.vx-mc-large .vx-mcv > .vx-mc-checks { align-self: start; }
+.vx-mc-large .vx-part-canvas { height: max(320px, calc(100vh - 260px)); }
+.vx-mc-large .vx-drawing img { max-height: calc(100vh - 190px); object-fit: contain; }
+.vx-mc-large .vx-fz-table, .vx-mc-large .vx-mc-steps { font-size: 14px; }
+@media (max-width: 900px) { .vx-mc-large .vx-mcv { grid-template-columns: minmax(0, 1fr); } }
+.vx-mc-large .vx-mb-stage { max-width: none; max-height: calc(100vh - 330px); }
+.vx-mc-large .vx-mb-chart svg { max-width: none; }

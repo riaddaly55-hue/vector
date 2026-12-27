@@ -13,4 +13,4 @@ Automated: `backend/tests/test_lab_compare.py`, including certified values of NI
 English and Arabic; `frontend/src/vlab/vlab.test.ts`.
 
 The first independent review of 2026-12-27 scored 3/5 (units of time, a constant shift and a wrong given scatter were not noticed); the
-security audit found that a table heading could freeze the server. All is fixed with tests; the second review is open. Result sentences are English in Arabic mode, too.
+security audit found that a table heading could freeze the server. All is fixed with tests; the third review scored **4/5**. Result sentences are English in Arabic mode, too.

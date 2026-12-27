@@ -22,6 +22,7 @@ from vector.core.engines import read_intent
          {"payload_kg": 2, "reach_mm": 600, "hours": 3}),
         ("صمّم ذراع روبوت بمدى ٤٥٠ مم وحمولة ١ كغ", {"payload_kg": 1, "reach_mm": 450}),
         ("صمم ذراع روبوت صغيرة ترفع 500 غرام", {"payload_kg": 0.5}),
+        ("صمم ذراعًا روبوتية صغيرة بمدى 450 مم وحمولة 1 كغ", {"payload_kg": 1, "reach_mm": 450}),
     ],
 )  # fmt: skip
 def test_one_sentence_asks_for_the_arm(text: str, args: dict[str, float]) -> None:
