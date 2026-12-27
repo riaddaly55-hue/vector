@@ -147,7 +147,7 @@ _HOLDER = re.compile(
     r"(?:(?:an?|the|its|their)\s+)?(?:(?!(?:and|or|but|whose|with|has|have|had|having|which|that|of)\b)"
     r"[\w-]+\s+){0,3}$", re.I)  # fmt: skip
 _GENITIVE = re.compile(
-    rf"(?P<who>{_FIRST}[\w.-]*(?:[ ]+[^\W\d][\w.-]*){{0,2}})['’]s?\s+(?:[\w-]+\s+){0, 2}$"
+    rf"(?P<who>{_FIRST}[\w.-]*(?:[ ]+\w[\w.-]*){{0,2}})['’]s?\s+(?:[\w-]+\s+){{0,2}}$"
 )
 _THAN = re.compile(
     r"\b(?:than|compared\s+(?:to|with)|versus|vs\.?|relative\s+to|exceeds|unlike)\s+(?:(?:that|those)\s+"
@@ -315,7 +315,7 @@ _OWN = frozenset([
 
 _OF_WHAT = re.compile(
     rf"\s+(?:values?\s+)?(?:of|for|in)\s+(?:the\s+|an?\s+)?({_FIRST}[\w-]*\s?"
-    r"(?:(?=[\w-]*[^\W\d])\w[\w-]*\s?){0,4})"
+    r"(?:\w[\w-]*\s?){0,4})"
 )
 
 
@@ -363,7 +363,8 @@ _PURE = re.compile(
     r"high-purity|ultra-?pure|oxygen-free|electrolytic\w*|tough|pitch|polycrystalline|crystalline|"
     r"single-crystal\w*|annealed|suspended|supported|free-?standing|exfoliated|monolayer|"
     r"single-layer|cast|as-\w+|wrought|forged|rolled|cold-\w+|hot-\w+|drawn|machined|"
-    r"printed|dense|measured|undoped|unfilled|neat|virgin|dry|\S*\d\S*)$", re.I)  # fmt: skip
+    r"printed|sintered|aged|amorphous|dense|measured|undoped|unfilled|neat|virgin|dry|"
+    r"\S*\d\S*)$", re.I)  # fmt: skip
 #: the name behind these is what something else is compared with, laid on or used instead of
 _RIVAL = re.compile(
     r"\b(?:on|onto|against|than|unlike|versus|vs\.?|beats?|beat(?:en)?|surpass(?:es|ed|ing)?|"
@@ -417,6 +418,87 @@ def _names(phrase: str, keys: set[str], known: set[str], ahead: str = "") -> boo
     return got
 
 
+def _noun(phrase: str, known: set[str]) -> str:
+    """The phrase up to the first bare number that is no part of the subject's name: "Inconel 718"
+    for Inconel 718, but "copper" of "copper 400"."""
+    for m in re.finditer(r"(?<![\w-])\d+(?![\w-])", phrase):
+        if m.start() and not set(relevance.words(m[0])) & known:
+            return phrase[: m.start()]
+    return phrase
+
+
+#: what may stand between a name and the property when the name owns it
+_OWNS = re.compile(
+    r"\s*(?:\([^()]{1,30}\)\s*)?(?:,[^,]{3,60},\s*)?"
+    r"(?:(?:is|are|was|were)\s+(?:an?|the|one\s+of\s+the)\s+(?:(?!than\b|which\b)[\w-]+\s+){1,6}"
+    r"with\s+|"
+    r",\s+(?:an?|the)\s+(?:(?!than\b|which\b|of\b)[\w-]+\s+){1,6}with\s+|"
+    r"(?:(?:typically|usually|generally|also|itself|alone)\s+)?(?:has|have|had|having|with|shows?|showed|"
+    r"exhibits?|exhibited|possess(?:es|ed)?|offers?|delivers?|reach(?:es|ed)?|(?:has|have)\s+reached|of|whose)\s+)"
+    r"(?:(?:an?|the|its|their)\s+)?(?:(?!(?:than|which|of|with|and|or)\b)[\w-]+\s+){0,3}$|"
+    r"\s+(?:(?!(?:than|which|of|with|and|or|has|is|was)\b)[\w-]+\s+){0,2}$|"
+    r"['’]s?\s+(?:[\w-]+\s+){0,2}$", re.I)  # fmt: skip
+#: where a clause begins, so that the name behind it is its subject
+_BEGINS = re.compile(
+    r"(?:^|[,;:]|\b(?:that|and|but|while|whereas|because|since|as|where|if|for|both))\s*$", re.I
+)
+#: what may follow the name in "the conductivity of copper is"
+_ENDS = re.compile(
+    r"\s*(?:$|[,(]|(?:is|are|was|were|has|had|can|may|lies|at|in|on\s+the|near|after|before|under|"
+    r"below|above|from|to|between|reach\w*|decreas\w*|increas\w*|rang\w*|var\w*|equal\w*|amount\w*|"
+    r"exceed\w*|f[ae]lls?|rises?|rose|measured|determined|found|reported|of|as|along|with|"
+    r"about|around|approximately|=|≈|~)(?![\w-]))", re.I)  # fmt: skip
+
+
+def _surely(text: str, prop: tuple[int, int, str], n: units.Number, ask: Asked) -> bool:
+    """Whether the sentence has one of the few plain forms that leave no doubt about the owner:
+    "copper has a P of", "the P of copper is", "copper's P", "copper is a metal with a P of". All
+    others may be right, but never count as certain."""
+    if prop[1] > n.start:
+        what = re.match(r"\s+(?:of|for)\s+", text[prop[1] :])
+        return bool(what) and _is_name(text, prop[1] + what.end(), ask) is not None  # type: ignore
+    behind = re.match(r"\s+(?:values?\s+)?of\s+", text[prop[1] : n.start])
+    if behind:
+        end = _is_name(text, prop[1] + behind.end(), ask)
+        if end is not None:
+            return bool(_ENDS.match(text, end))
+    before = text[: prop[0]]
+    for m in re.finditer(r"(?<![\w-])[\w(]", before):
+        if not _BEGINS.search(before[: m.start()]):
+            continue
+        end = _is_name(text, m.start(), ask)
+        if end is not None and end <= len(before) and _OWNS.match(before[end:]):
+            return True
+    return False
+
+
+def _is_name(text: str, at: int, ask: Asked) -> int | None:
+    """The end of the noun phrase that starts here if it is the subject and nothing else."""
+    known = {*ask.all_words, *ask.keys, *ask.aliases}
+    need = set(ask.keys)
+    seen: set[str] = set()
+    end = at
+    for k, m in enumerate(re.finditer(r"[^\s,;:()\[\]'’]+", text[at : at + 160])):
+        gap = text[end : at + m.start()]
+        if gap.strip() and k:
+            break
+        word = m[0]
+        mine = set(relevance.words(word))
+        if mine & known:
+            parts = re.split(r"[-–/]", word) if not mine <= known else []
+            if any(p and not re.search(r"\d", p) and not set(relevance.words(p)) & known
+                   for p in parts):  # fmt: skip
+                return None
+            seen |= mine & known
+        elif seen:
+            if not _STILL.match(word):
+                break
+        elif not (_PURE.match(word) or re.fullmatch(r"(?:the|our|this|these|an?)", word, re.I)):
+            return None
+        end = at + m.end()
+    return end if need <= seen or seen & set(ask.aliases) else None
+
+
 def _owner(text: str, prop: tuple[int, int, str], n: units.Number, ask: Asked) -> bool | None:
     """Whose property a sentence gives: the subject's (True), something else's (False), or not
     said clearly enough (None). Only a plain name counts as the subject."""
@@ -445,7 +527,7 @@ def _owner(text: str, prop: tuple[int, int, str], n: units.Number, ask: Asked) -
     before = text[: prop[0]] if prop[1] <= n.start else ""
     if prop[0] >= n.end:  # "398 W/(m·K) for the thermal conductivity of copper"
         what = _OF_WHAT.match(text, prop[1])
-        return of(what.group(1)) if what else None
+        return of(_noun(what.group(1), known)) if what else None
     if _ABOUT_IT.search(before):
         return False
     gap = text[prop[1] : n.start]
@@ -465,7 +547,7 @@ def _owner(text: str, prop: tuple[int, int, str], n: units.Number, ask: Asked) -
                         r"(?!(?:is|was|its|the|that|then|has|had|can)\b)"
                         r"[^\W\d][\w-]*\s+(?:is|are|was|were)\b",
                         text[what.start(1) :])  # fmt: skip
-        return False if both else of(what.group(1))
+        return False if both else of(_noun(what.group(1), known))
     if re.search(r"\b(?:the\s+)?latter\b", before, re.I):
         return False
     held = _GENITIVE.search(before) or _HOLDER.search(before)
@@ -562,12 +644,14 @@ def of_source(
             mine = [x for x in named if x[2] in ask.accept and x[1] <= n.start]
             mine = mine[-1:] or [x for x in named if x[2] in ask.accept and x[0] >= n.end][:1]
             owner = _owner(sp.text, mine[0], n, ask) if mine else None
+            if owner and not _surely(sp.text, mine[0], n, ask):
+                owner = None
             aim = re.match(r"\s*(?:for|in)\s+(?:the\s+)?([^\W\d][\w-]*)"
                            r"(?=\s+(?:and|but)\b|[,.;]|$)",
                            sp.text[n.end :])  # fmt: skip
             if owner is None and aim and set(relevance.words(aim[1])) & set(names):
                 owner = True
-            elif owner is None and aim and _MATTER.match(aim[1]):
+            elif aim and _MATTER.match(aim[1]) and not set(relevance.words(aim[1])) & set(names):
                 owner = False  # "237 W/(m·K) for aluminium"
             if owner is False or _DENIED.search(before_it) or _SETTING.search(before_it):
                 continue

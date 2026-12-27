@@ -147,7 +147,7 @@ def test_values_of_something_else_are_not_the_subjects(text: str) -> None:
         ("Pure copper, a metal with a thermal conductivity of 400 W/mK, was used.", 400, True),
         ("Copper is a metal with a thermal conductivity of 400 W/mK.", 400, True),
         ("Copper’s thermal conductivity is 0.4 kW/mK.", 400, True),
-        ("The thermal conductivity of silver is higher than that of copper, 401 W/mK.", 401, True),
+        ("The thermal conductivity of silver is higher than that of copper, 401 W/mK.", 401, False),
         ("Copper is widely used and its thermal conductivity is 401 W/mK.", 401, False),
     ],
 )
@@ -464,4 +464,49 @@ def test_an_alloy_of_the_subject_is_another_thing(text: str) -> None:
     asked = figures.asked(question.understand("What is the critical temperature of niobium?"))
     assert asked is not None
     rows = figures.of_source(asked, normalize.normalise(text), "A study")
+    assert not any(r["owner"] for r in rows)
+
+
+NAMES = (  # letters, digits last, digits first, hyphens, two words
+    ("What is the yield strength of Inconel 718?", "Inconel 718"),
+    ("What is the yield strength of AISI 304?", "AISI 304"),
+    ("What is the yield strength of 316L stainless steel?", "316L stainless steel"),
+    ("What is the yield strength of 6061 aluminium?", "6061 aluminium"),
+    ("What is the yield strength of Ti-6Al-4V?", "Ti-6Al-4V"),
+    ("What is the yield strength of PLA?", "PLA"),
+    ("What is the yield strength of silicon carbide?", "silicon carbide"),
+    ("What is the yield strength of copper?", "copper"),
+)
+
+
+@pytest.mark.parametrize(("question_", "name"), NAMES)
+@pytest.mark.parametrize("form", [
+    "{N} has a yield strength of 290 MPa.", "The yield strength of {N} is 290 MPa.",
+    "The yield strength of {N} was found to be about 290 MPa.",
+    "At 300 K, {N}'s yield strength is 290 MPa.", "We found that {N} has a yield strength of 290 MPa.",
+    "We measured the yield strength of {N} as 290 MPa.", "The {N} samples showed a yield strength of 290 MPa.",
+    "{N} is a common material with a yield strength of 290 MPa.",
+])  # fmt: skip
+def test_every_kind_of_name_in_every_plain_form(question_: str, name: str, form: str) -> None:
+    asked = figures.asked(question.understand(question_))
+    assert asked is not None
+    rows = figures.of_source(asked, normalize.normalise(form.format(N=name)), "A study")
+    assert [(r["low"], r["owner"]) for r in rows] == [(290.0, True)]
+
+
+@pytest.mark.parametrize(("question_", "name"), NAMES)
+@pytest.mark.parametrize("form", [
+    "Haynes alloy is tougher than {N}, with a yield strength of 290 MPa.",
+    "The weld in {N} had a yield strength of 290 MPa.",
+    "{N} is weaker than Zylon, which has a yield strength of 290 MPa.",
+    "The binder of {N} has a yield strength of 290 MPa.",
+    "Haynes, a relative of {N}, has a yield strength of 290 MPa.",
+    "Haynes's yield strength is 290 MPa, below that of {N}.",
+    "The coating on {N} reached a yield strength of 290 MPa.",
+    "Unlike {N}, Haynes alloy has a yield strength of 290 MPa.",
+])  # fmt: skip
+def test_no_kind_of_name_owns_the_value_of_another(question_: str, name: str, form: str) -> None:
+    asked = figures.asked(question.understand(question_))
+    assert asked is not None
+    rows = figures.of_source(asked, normalize.normalise(form.format(N=name)), "A study")
     assert not any(r["owner"] for r in rows)

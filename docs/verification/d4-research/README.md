@@ -25,6 +25,8 @@ First independent review of 2026-12-27: 3/5. Values of other materials were give
 6 W/(m·K)"), and lost degree signs hid values. Both are fixed with the reviewer's own sentences as tests.
 
 Second and third review: 3/5 each. Now only a plain name owns a value, "about", "up to" and "in the range of" are read, and
-so are names like "316L" and "4H-SiC". The fourth review is open.
+so are names like "316L" and "4H-SiC". The fourth
+review (3/5) found names ending in a number ("Inconel 718") unread and other materials taken as certain. Now a value counts as certain only
+in a few plain sentence forms; a test runs eight kinds of names through eight right and eight wrong forms. The fifth review is open.
 
 Not done: reading of tables, papers of publishers tried live.

@@ -98,7 +98,7 @@ polymer/rheology/adhesion materials → experiments → long projects → deep r
 | 14 | Polymer, rheology and adhesion materials science | done with M7 of directive 6 (materials test lab) |
 | 17 | Experiment design and test data | built, audited (findings fixed), **independent review 4/5**: `testlab.plan`, `lab.study`, and test tables compared with a simulation (`lab.compare`, [`lab.md`](lab.md), [evidence](verification/d4-testdata/README.md)) |
 | 15 | Long projects (empty system + generic demo project) | built, audited three times, **review 4/5, passed** (owner acceptance open): board, plan, forecast, decisions, chat ([`projects.md`](projects.md), [evidence](verification/d4-projects/README.md)) |
-| 16 | Deep research | built, security audit passed, reviewed three times at 3/5 (third findings fixed, fourth review open): open-access full texts, values with units compared across sources, answer with confidence and page links, HUD chart, chat EN/AR ([`research.md`](research.md#deep-research-directive-4-capability-16), [evidence](verification/d4-research/README.md)) |
+| 16 | Deep research | built, security audit passed, reviewed four times at 3/5 (fourth findings fixed, fifth review open): open-access full texts, values with units compared across sources, answer with confidence and page links, HUD chart, chat EN/AR ([`research.md`](research.md#deep-research-directive-4-capability-16), [evidence](verification/d4-research/README.md)) |
 | — | Final integration test (generic small robotic arm) | built, not yet reviewed: `machine.arm`, one sentence runs 12 steps in about a minute with 18 checks, HUD window, drawings, parts list and report ([`machine.md`](machine.md), [evidence](verification/d4-arm/README.md)) |
 
 Each capability is done when:
