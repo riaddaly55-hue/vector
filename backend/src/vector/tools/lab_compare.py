@@ -72,7 +72,7 @@ def _quantity(unit: str) -> Any:
 
     text = unit.strip().translate(str.maketrans("²³·×⋅μ−", "23***µ-")).replace(" ", "")
     text = re.sub(r"(?<=[A-Za-zµΩ°])\^?(-?[1-4])(?!\d)", r"**\1", text)
-    if len(text) > 32 or re.search(r"\d{2}|[^\w*/().°%µΩ\-]", text) or not _WORD.search(text):
+    if len(text) > 32 or not _WORD.search(text):
         return None
     text = (
         text.replace("°C", "degC").replace("°F", "degF").replace("°", "deg").replace("%", "percent")
@@ -93,7 +93,25 @@ def turn(have: str, want: str) -> tuple[Callable[[float], float], str]:
                         " these are different quantities")  # fmt: skip
     zero = float(a._REGISTRY.Quantity(0.0, a).to(b).magnitude)
     one = float(a._REGISTRY.Quantity(1.0, a).to(b).magnitude)
-    return lambda x: zero + (one - zero) * x, f"{have} turned into {want}"
+    note = f"{have} turned into {want}"
+    if zero and abs(one - zero - 1) < 1e-9:  # °C and K
+        note += " as temperatures; for a difference of temperatures give the column in K"
+    return lambda x: zero + (one - zero) * x, note
+
+
+_TIMES = {
+    "ms": "ms", "s": "s", "sec": "s", "second": "s", "min": "min", "minute": "min", "h": "h",
+    "hr": "h", "hour": "h", "d": "d", "day": "d", "week": "week", "month": "month",
+    "year": "year", "yr": "year", "a": "year",
+}  # fmt: skip
+
+
+def _clock(units: list[str]) -> str:
+    """The time unit a model counts in: the one its rates and times are written with ("1/h")."""
+    seen = {_TIMES[w.rstrip("s") if len(w) > 2 and w != "ms" else w]
+            for u in units for w in re.findall(r"[A-Za-z]+", u)
+            if (w.rstrip("s") if len(w) > 2 and w != "ms" else w) in _TIMES}  # fmt: skip
+    return seen.pop() if len(seen) == 1 else ""
 
 
 def _bare(text: str) -> str:
@@ -179,6 +197,9 @@ class Sheet:
             else:
                 self.settings[name] = i
             turns[i], note = turn(have, want)
+            if not note and bool(have) != bool(want):
+                note = (f"the model gives no unit for {name}: {have} taken as it is" if have else
+                        f"no unit in the heading {h[:40]}: {want} assumed")  # fmt: skip
             if note:
                 self.notes.append(note)
         if self.test < 0:
@@ -209,6 +230,8 @@ class Sheet:
     @staticmethod
     def _unit(rig: Rig, name: str) -> str:
         if rig.model is not None:
+            if name == "t" and "t" not in rig.model.units:
+                return _clock(list(rig.model.units.values()))
             return str(rig.model.units.get(name.removesuffix(".most").removesuffix(".least"), ""))
         return unit_of(name)
 
@@ -465,7 +488,8 @@ def _tell(d: dict[str, Any], a: CompareArgs) -> str:
                 parts.append(f"{r['name']} cannot be found from these results alone")
             elif r["edge"]:
                 parts.append(f"{r['name']} runs into the {r['edge']} end of its range, "
-                             f"{_say(r['value'])}{u}")  # fmt: skip
+                             f"{_say(r['value'])}{u}: the best value lies outside, so give a "
+                             "wider range with low and high")  # fmt: skip
             else:
                 parts.append(f"{r['name']} = {_say(r['value'])}{u} (95 % range "
                              f"{_say(r['range'][0])} to {_say(r['range'][1])})")  # fmt: skip
@@ -484,7 +508,12 @@ def _tell(d: dict[str, Any], a: CompareArgs) -> str:
              f"({m['rms_pct']:.2g} %{of}) on the whole, {average}; "
              f"most in row {m['worst']['row']}, by "
              f"{_say(abs(m['worst']['difference']))}{unit}. ")  # fmt: skip
-    if m["verdict"] == "agrees":
+    if m.get("sd_refuted"):
+        text += (f"The scatter given ({_say(m['sd_refuted'])}{unit}) cannot be right: the repeated "
+                 f"rows differ by {_say(m['repeat_sd'])}{unit}; that is used. ")  # fmt: skip
+    if m.get("same"):
+        text += "Calculation and table are the same but for rounding. "
+    elif m["verdict"] == "agrees":
         text += (f"That is no more than the scatter of the test ({_say(m['sd'])}{unit}) explains: "
                  "the results do not contradict the model. ")  # fmt: skip
     elif m["verdict"] == "differs":
@@ -494,14 +523,23 @@ def _tell(d: dict[str, Any], a: CompareArgs) -> str:
     if p and p["kind"] == "waves":
         text += (f"The difference follows a course along {p['factor']} instead of jumping about, "
                  "so scatter alone does not explain it. ")  # fmt: skip
+    elif p and p["kind"] == "offset":
+        text += (f"The calculated value is too {'high' if p['r'] > 0 else 'low'} nearly everywhere"
+                 f", typically by {_say(abs(p['r']))}{unit}: look for a shifted zero, a wrong "
+                 "calibration or something the model leaves out. ")  # fmt: skip
     elif p:
         text += (f"The calculated value {'rises' if p['kind'] == 'grows' else 'falls'} against "
                  f"the measured one as {p['factor']} grows. ")  # fmt: skip
-    if m.get("few_repeats"):
+    if m.get("few_repeats") and p:
+        text += "Too few rows are repeated to say how much of the rest is scatter. "
+    elif m.get("few_repeats"):
         more = f"{m['repeats']} repeated row{'s' if m['repeats'] > 1 else ''}"
         text += (f"That is more than the scatter seen in the repeats ({_say(m['sd'])}{unit}), but "
                  f"{more} cannot settle how large the scatter is, so it is open whether the "
                  "model is wrong: measure more settings twice or give the scatter. ")  # fmt: skip
+    elif m["verdict"] == "unknown" and m["repeats"]:
+        text += ("The repeated rows are exactly the same, perhaps rounded, so the scatter of the "
+                 "test stays unknown and with it the verdict. ")  # fmt: skip
     elif m["verdict"] == "unknown":
         text += ("Whether scatter of the test explains it is open: no setting was measured twice "
                  "and no scatter is given. ")  # fmt: skip

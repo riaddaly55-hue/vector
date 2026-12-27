@@ -122,7 +122,8 @@ class ResearchEngine:
     def asked_in(self, origin: dict[str, Any]) -> tuple[str | None, str]:
         """Project and privacy of the chat request a research comes from. A request that cannot
         be found counts as confidential; without any (the workspace) it is personal."""
-        task_id, conversation = origin.get("core"), origin.get("conversation")
+        task_id = origin.get("core")
+        conversation = origin.get("conversation") or origin.get("conversation_id")
         if not task_id and not conversation:
             return None, "personal"
         with self.store.read() as uow:

@@ -120,8 +120,71 @@ def test_arabic_question_is_searched_in_english_and_kept() -> None:
     assert a is not None and (a.name, a.subject) == ("thermal conductivity", "copper")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The copper block sits on a thermal pad with a thermal conductivity of 6 W/mK.",
+        "Copper has a much higher thermal conductivity than aluminium (237 W/mK).",
+        "The thermal conductivity of copper is higher than that of steel, 45 W/mK.",
+        "The thermal conductivity of copper oxide was 33 W/mK.",
+        "The thermal conductivity of the copper alloy was 120 W/mK.",
+        "A copper nanofluid with a thermal conductivity of 0.7 W/mK was pumped.",
+        "Unlike aluminium, whose thermal conductivity is 237 W/mK, copper conducts heat well.",
+        "Copper substrates were coated with a film whose thermal conductivity was 1.5 W/mK.",
+        "If the thermal conductivity of copper were 1000 W/mK, the chip would stay cool.",
+        "We require a thermal conductivity of copper above 380 W/mK.",
+        "The thermal conductivity of copper is not 250 W/mK.",
+    ],
+)
+def test_values_of_something_else_are_not_the_subjects(text: str) -> None:
+    assert read(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "sure"),
+    [
+        ("Copper has a high thermal conductivity of 398 W/mK.", 398, True),
+        ("Pure copper, a metal with a thermal conductivity of 400 W/mK, was used.", 400, True),
+        ("Copper is a metal with a thermal conductivity of 400 W/mK.", 400, True),
+        ("Copper’s thermal conductivity is 0.4 kW/mK.", 400, True),
+        ("The thermal conductivity of silver is higher than that of copper, 401 W/mK.", 401, True),
+        ("Copper is widely used and its thermal conductivity is 401 W/mK.", 401, False),
+    ],
+)
+def test_the_owner_of_a_value(text: str, value: float, sure: bool) -> None:
+    got = read(text)
+    assert [r["low"] for r in got] == [value] and got[0]["owner"] is sure
+
+
+def test_other_quantities_settings_and_degree_signs() -> None:
+    def of(question_: str, text: str) -> list[tuple[float, float]]:
+        ask = figures.asked(question.understand(question_))
+        assert ask is not None
+        rows = figures.of_source(ask, normalize.normalise(text), "", "")
+        return [(round(r["low"], 2), round(r["high"], 2)) for r in rows]
+
+    pla, melt = "What is the tensile strength of PLA?", "What is the melting point of gallium?"
+    assert of(pla, "The tensile strength of PLA was 50 MPa and its modulus 3.5 GPa.") == [(50, 50)]
+    assert of(pla, "PLA was printed at 200 bar; its tensile strength was 55 MPa.") == [(55, 55)]
+    assert of(pla, "The tensile strength of PLA was tested with a preload of 0.1 MPa.") == []
+    for sign in "°◦∘º˚":
+        assert of(melt, f"The melting point of gallium is 29.8 {sign}C.") == [(29.8, 29.8)]
+    assert of(melt, "The melting point of gallium is 85.6 °F.") == [(29.78, 29.78)]
+    assert of(melt, "The melting point of gallium nitride is above 2500 °C.") == []
+    assert of(melt, "The melting point of gallium is 30 °C and it was heated to 100 °C.") == [
+        (30, 30)]  # fmt: skip
+
+
+def test_quoted_or_unclear_values_never_give_high_confidence() -> None:
+    ask = figures.asked(question.understand("What is the thermal conductivity of copper?"))
+    assert ask is not None
+    for kw in ({"own": False}, {"owner": False}):
+        got = figures.judge(ask, rows_of(398, 401, 395, **kw))
+        assert got is not None and got["confidence"] == "medium"
+
+
 def rows_of(*values: float, **kw: Any) -> list[dict[str, Any]]:
-    base = read("The thermal conductivity of copper was 398 W/mK.")[0]
+    base = read("The measured thermal conductivity of copper was 398 W/mK.")[0]
     return [
         {**base, "low": v, "high": v, "work": f"w{i}", "source_id": f"s{i}", **kw}
         for i, v in enumerate(values)

@@ -589,8 +589,8 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.match.rmse", "typical difference, calculated against measured"),
         (
             "data.match.verdict",
-            "agrees: scatter of the test explains it; differs; pattern: follows a course; "
-            "unknown: no repeats and no scatter given",
+            "agrees: scatter of the test explains it; differs; pattern: follows a course "
+            "or lies on one side; unknown: no repeats and no scatter given",
         ),
         ("data.fit", "none without fit; else rows[i] with name, value, range"),
     ],

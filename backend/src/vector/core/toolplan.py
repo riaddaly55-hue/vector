@@ -769,6 +769,26 @@ def default_agent(tool_id: str, agents: Mapping[str, Sequence[str]]) -> str | No
     return may[0] if may else None
 
 
+#: tools whose results hold what others wrote: pages, papers, files, titles of the literature
+OUTSIDE = ("web.", "research.", "documents.", "files.", "lab.investigate", "lab.records")
+#: the same, and what quotes it again
+QUOTING = (*OUTSIDE, "project.")
+
+
+def from_outside(plan: ToolPlan, *, seen: bool = False) -> set[str]:
+    """The steps whose arguments come from outside text, also through other steps. ``seen``: the
+    model read results while it repaired the plan, so every step after such a tool counts."""
+    got: set[str] = set()
+    sources: set[str] = set()
+    for s in plan.steps:
+        used = {r.split(".", 1)[0] for r in refs(s.arguments)}
+        if used & (got | sources) or (seen and sources):
+            got.add(s.id)
+        if s.tool_id.startswith(OUTSIDE):
+            sources.add(s.id)
+    return got
+
+
 def assign_agents(plan: ToolPlan, agents: Mapping[str, Sequence[str]]) -> ToolPlan:
     if not agents:
         # no specialists are configured: an agent the model named is never trusted (it would

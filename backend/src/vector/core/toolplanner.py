@@ -471,10 +471,17 @@ class ToolPlanner:
             else:
                 # a step owned by a specialist is proposed as that agent: Guardian decides it
                 # with the agent's (lower) autonomy, never with the owner's
+                # what a page or a paper supplied is not the owner's own request: such a step is
+                # proposed as the system, and Guardian asks before it writes or goes online
+                own = (
+                    "system:plan"
+                    if s.id in TP.from_outside(plan, seen=report.outputs_seen)
+                    else actor
+                )
                 res = await self.port.run(
                     s.tool_id,
                     args,
-                    actor=f"agent:{s.agent}" if s.agent else actor,
+                    actor=f"agent:{s.agent}" if s.agent else own,
                     conversation_id=conversation_id,
                     task_id=task_id,
                     derived_from=_derived_from(report, s),

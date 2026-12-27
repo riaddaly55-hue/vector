@@ -1827,6 +1827,21 @@ def _equation(piece: str) -> bool:
     return bool(_EQUATION.fullmatch(piece)) and not re.search(r"[\w)]\s+[^\W\d]", right.strip())
 
 
+#: "Do they fit y = ...", "Does the model y = ... match my data?": said around the equations
+_FITS = re.compile(
+    r"^(?:(?:here\s+are|these\s+are)\s+(?:my|the|our)\s+[\w ]{3,40}[.:]\s*)?"
+    r"(?:(?:do|does)\s+(?:they|these|it|this|my|the)\s+(?:(?:test\s+|measured\s+)?(?:data|results|"
+    r"measurements|values|points|table)\s+)?(?:fit|match|agree\s+with|follow)\s+(?:to\s+)?"
+    r"(?:(?:the|this|my)\s+)?(?:model|equations?|formula)?\s*:?\s*"
+    r"|does\s+(?:the|this|my)\s+(?:model|equation|formula)\s+(?=[A-Za-z_]\w*\s*=)"
+    r"|هل\s+(?:توافق|تطابق|تتفق)\s+(?:هذه\s+)?(?:القياسات|النتائج|البيانات)\s+(?:مع\s+)?"
+    r"(?:النموذج|المعادلة|المعادلات)?\s*:?\s*"
+    r"|قارن\s+(?:هذه\s+)?(?:نتائج\s+الاختبار|القياسات|النتائج|البيانات)\s+(?:مع|ب)\s*"
+    r"(?:المحاكاة|النموذج|المعادلة|المعادلات)?\s*:?\s*)", re.I)  # fmt: skip
+#: a question ends behind the equations
+_FITS_END = re.compile(
+    r"\s+(?:fit|match|describe|explain|agree\s+with)\s+(?:my|the|these|this)\s+"
+    r"[\w ]{3,30}[?.]?\s*$", re.I)  # fmt: skip
 _BESIDE = re.compile(
     r"^(?:please\s+)?(?:compare|check|test|قارن)\s+(?:(?:this|these|the|my|هذه|هذا)\s+)?"
     r"(?:(?:measured|test|القياسات|النتائج|الجدول|البيانات)\s*)?"
@@ -1835,15 +1850,20 @@ _BESIDE = re.compile(
     r"المعادلة|المعادلات)?\s*:?\s*", re.I)  # fmt: skip
 
 
+_BLANKS = re.compile(r"[^\S\n]+")
+
+
 def _beside(text: str) -> EngineIntent | None:
     """A pasted table after the equations it is to be compared with: "Compare with
     y = k*x, k = 2, fit k" and then the rows."""
     if len(text) > 200_000:
         return None
     lines = [x.strip() for x in text.strip().splitlines() if x.strip()]
+    # runs of blanks as one, so that no pattern below has to try them all
+    short = [_BLANKS.sub(lambda m: "\t" if "\t" in m[0] else " ", x) for x in lines[:60]]
     number = r"[+\-\u2212]?[\d.]+(?:[eE][+\-]?\d+)?"
     row = re.compile(rf"{number}(?:\s*[,;\t]\s*{number})+")
-    first = next((i for i, x in enumerate(lines[:60]) if row.fullmatch(x)), None)
+    first = next((i for i, x in enumerate(short) if len(x) <= 5000 and row.fullmatch(x)), None)
     if first is None or first < 2 or len(lines) - first < 3:
         return None
     if not all(re.search(r"\d", x) and re.search(r"[,;\t]", x) for x in lines[first:]):
@@ -1853,12 +1873,16 @@ def _beside(text: str) -> EngineIntent | None:
         return None  # no headings
     if not re.search(r"[A-Za-z_\u0600-\u06ff]{2}|\b\w\b\s*[,;\t]", lines[head]):
         return None
-    before = "\n".join(lines[:head]).translate(_AR_NUM)
-    before = re.sub(r"\s+(?:and|و)\s*(?=[A-Za-z_]\w*\s*=)", ";", before)
-    if len(before) > 4000 or "=" not in before:
+    before = "\n".join(short[:head]).translate(_AR_NUM)
+    if len(before) > 4000:
+        return None
+    before = _FITS_END.sub("", _FITS.sub("", before.strip(), count=1))
+    before = _BESIDE.sub("", before, count=1)
+    before = re.sub(r"\s+(?:and|with|where|و|حيث)\s*(?=[A-Za-z_]\w*\s*=)", ";", before)
+    if "=" not in before:
         return None
     model, fit = [], []
-    for piece in _pieces(_BESIDE.sub("", before, count=1)):
+    for piece in _pieces(before):
         if m := _FIT.match(piece):
             fit += re.findall(r"[A-Za-z_]\w*", re.sub(r"\band\b", " ", m["names"]))
         elif _equation(piece):
@@ -1929,12 +1953,49 @@ def pasted_table(text: str) -> EngineIntent | None:
     return EngineIntent(f"testlab.{tool}", args, "test lab models", {"en": en, "ar": ar})
 
 
+_EXPERIMENT = re.compile(
+    r"^(?:please\s+)?(?:(?:plan|design|make|prepare)\s+(?:an?\s+|the\s+)?(?:test\s+plan|experiments?|"
+    r"design\s+of\s+experiments|doe)|design\s+of\s+experiments|doe|test\s+plan)\s*"
+    r"(?:(?:with|for|over|varying|of)\s+)?(?:(?:the\s+)?(?:\w+\s+)?factors?\s*:?\s*)?:?\s*(?P<a>.+)$"
+    r"|^(?:صمم|خطط|ضع|أعد)\s+(?:لي\s+)?(?:خطة\s+)?(?:تجارب|تجربة|اختبارات|اختبار)\s*"
+    r"(?:(?:مع|ل|من)\s*(?:\w+\s+)?عوامل)?\s*:?\s*(?P<b>.+)$", re.I)  # fmt: skip
+_FACTOR = re.compile(
+    rf"^(?:(?:and|و)\s*)?(?:the\s+|vary\s+)?(?P<name>[^\W\d][\w ]{{0,38}}?)\s+"
+    rf"(?:from\s+|between\s+|من\s+|بين\s+)?"
+    rf"(?P<low>-?{_NUM[1:-1]})\s*(?P<u>[^\W\d][\w/·²³]{{0,9}}|°\s?[CF]|%)?\s*(?:to|and|-|–|إلى|و)\s*"
+    rf"(?P<high>-?{_NUM[1:-1]})\s*(?P<unit>[^\W\d][\w/·²³]{{0,9}}|°\s?[CF]|%)?$", re.I)  # fmt: skip
+
+
+def _experiment(line: str) -> EngineIntent | None:
+    """ "Plan an experiment with 3 factors: temperature 20 to 80 °C, pressure 1 to 5 bar"."""
+    m = _EXPERIMENT.match(line.translate(_AR_NUM).strip().rstrip(".!؟?"))
+    if m is None:
+        return None
+    factors = []
+    for piece in re.split(
+        r"\s*[,،;]\s*|\s+and\s+(?=[^\W\d][\w ]*\s+(?:from\s+)?-?\d)", m["a"] or m["b"]
+    ):
+        f = _FACTOR.match(piece.strip())
+        if f is None or float(f["high"]) <= float(f["low"]):
+            return None
+        unit = (f["unit"] or f["u"] or "").replace(" ", "")
+        unit = {"C": "°C", "F": "°F"}.get(unit, unit)
+        factors.append({"name": f["name"].strip(), "low": float(f["low"]),
+                        "high": float(f["high"]), **({"unit": unit} if unit else {})})  # fmt: skip
+    if not 1 <= len(factors) <= 7:
+        return None
+    return EngineIntent("testlab.plan", {"factors": factors}, "experiment planner",
+                        {"en": "Test plan", "ar": "خطة الاختبار"})  # fmt: skip
+
+
 def _testlab(text: str) -> EngineIntent | None:
     """A pasted table; "melt spinning of PET at 1500 m/min"; "cooling time of a 3 mm PP part"."""
     pasted = pasted_table(text)
     line = _one_line(text)
     if pasted or line is None or _SEQUENCE_WORD.search(line):
         return pasted
+    if planned := _experiment(line):
+        return planned
     t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-.")).lower()
     kinds = [key for pattern, key in _POLYMERS if re.search(pattern, t)]
     if len(kinds) != 1:
@@ -2391,13 +2452,29 @@ _PROJECT_NEW = re.compile(
 _PROJECT_DECIDE = re.compile(
     r"^(?:decision|decided|we\s+decided|record\s+(?:the|a)\s+decision)\s+(?:in|for)\s+(?:the\s+)?"
     r"project\s+(?P<p>[^:\n]{1,120}):\s*(?P<w>.{3,900}?)\s*,?\s+(?:because|since)\s+(?P<y>.{3,900})$"
-    r"|^قرار\s+في\s+(?:ال)?مشروع\s+(?P<q>[^:\n]{1,120}):\s*(?P<v>.{3,900}?)\s*،?\s+(?:لأن|بسبب)\s+"
-    r"(?P<z>.{3,900})$", re.I | re.S)  # fmt: skip
+    r"|^قرار\s+في\s+(?:ال)?مشروع(?:\s+(?P<q>[^:\n]{1,120}))?\s*:\s*(?P<v>.{3,900}?)\s*،?\s+"
+    r"(?:لأن(?:ه|ها|هم|هما)?|بسبب)\s+(?P<z>.{3,900})$", re.I | re.S)  # fmt: skip
 _PROJECT_ADD = re.compile(
     r"^(?:please\s+)?add\s+(?:a\s+|the\s+)?task\s+[\"“']?(?P<t>[^\"”\n]{2,200}?)[\"”']?"
     r"(?:,?\s+(?:taking|for|of|\()\s*(?P<d>\d+(?:\.\d+)?)\s*(?:working\s+)?days?\)?)?"
     r"(?:,?\s+after\s+(?P<n>T\d{1,4}(?:\s*(?:,|and)\s*T\d{1,4})*))?"
     r"\s+to\s+(?:the\s+)?project(?:\s+(?P<p>.{1,120}))?$", re.I)  # fmt: skip
+
+
+_PROJECT_ASK = re.compile(
+    r"^when\s+(?:will|does|is)\s+(?:the\s+|my\s+)?project(?:\s+(?P<p>.{1,120}?))?\s+(?:be\s+|going\s+to\s+"
+    r"be\s+)?(?:finished|done|ready|complete|finish|end)$"
+    r"|^what\s+(?:is|are)\s+(?:blocked|next|the\s+next\s+(?:task|step)s?|late|open)\s+(?:in|for|of)\s+"
+    r"(?:the\s+|my\s+)?project(?:\s+(?P<q>.{1,120}))?$"
+    r"|^متى\s+(?:ينتهي|سينتهي|يكتمل)\s+(?:ال)?مشروع(?:\s+(?P<r>.{1,120}))?$"
+    r"|^ما\s+(?:هي\s+)?(?:المهمة|الخطوة)\s+(?:التالية|القادمة)(?:\s+في\s+(?:ال)?مشروع(?:\s+"
+    r"(?P<s>.{1,120}))?)?$", re.I)  # fmt: skip
+_AR_DAYS = {"يوم": 1.0, "يومين": 2.0, "أسبوع": 5.0, "أسبوعين": 10.0}
+_PROJECT_ADD_AR = re.compile(
+    r"^أضف\s+مهمة\s+[\"“«]?(?P<t>[^\"”»\n]{2,200}?)[\"”»]?"
+    r"(?:\s+(?:لمدة|مدتها)\s+(?P<d>يومين|يوم|أسبوعين|أسبوع|(?P<k>\d+(?:\.\d+)?)\s*(?:أيام|يوما|يومًا|يوم)))?"
+    r"(?:\s+بعد\s+(?P<n>T\d{1,4}(?:\s*(?:,|،|و)\s*T\d{1,4})*))?"
+    r"(?:\s+(?:إلى|في)\s+(?:ال)?مشروع(?:\s+(?P<p>.{1,120}))?)?$", re.I)  # fmt: skip
 
 
 def _project(text: str) -> EngineIntent | None:
@@ -2412,7 +2489,8 @@ def _project(text: str) -> EngineIntent | None:
         return EngineIntent(f"project.{tool}", args, "long projects", {"en": en, "ar": ar})
 
     def first(m: re.Match[str], *names: str) -> str:
-        return next((m[n].strip(" \"“”'") for n in names if m[n]), "")
+        got = m.groupdict()
+        return next((got[n].strip(" \"“”'") for n in names if got.get(n)), "")
 
     if m := _PROJECT_NEW.match(s):
         return made("edit", {"action": "create", "name": first(m, "p", "q"),
@@ -2434,8 +2512,19 @@ def _project(text: str) -> EngineIntent | None:
             task["days"] = float(m["d"])
         return made("edit", {"action": "add", "project": first(m, "p"), "tasks": [task]},
                     "New task", "مهمة جديدة")  # fmt: skip
-    if m := _PROJECT_BOARD.match(s):
-        return made("board", {"project": first(m, "p", "q", "r")}, "Project board", "لوحة المشروع")
+    if re.fullmatch(r"(?:show|open|load)\s+(?:me\s+)?(?:the\s+|an?\s+)?(?:example|demo)\s+project|"
+                    r"(?:اعرض|افتح)\s+المشروع\s+(?:المثال|التجريبي)", s, re.I):  # fmt: skip
+        return made("edit", {"action": "example"}, "Example project", "مشروع مثال")
+    if m := _PROJECT_ADD_AR.match(s):
+        task = {"title": m["t"].strip(), "needs": re.findall(r"T\d+", m["n"] or "", re.I)}
+        if m["d"]:
+            task["days"] = float(_AR_DAYS.get(m["d"], m["k"] or 0) or 1)
+        return made("edit", {"action": "add", "project": first(m, "p"), "tasks": [task]},
+                    "New task", "مهمة جديدة")  # fmt: skip
+    if m := _PROJECT_ASK.match(s) or _PROJECT_BOARD.match(s):
+        return made(
+            "board", {"project": first(m, "p", "q", "r", "s")}, "Project board", "لوحة المشروع"
+        )
     return None
 
 
@@ -2443,13 +2532,18 @@ _PAPERS = (r"(?:(?:scientific|research|published|open[- ]access|peer[- ]reviewed
            r"(?:papers?|literature|studies|publications|articles)")  # fmt: skip
 _RESEARCH_NEW = re.compile(
     r"^(?:please\s+)?(?:(?:do|start|run|make)\s+(?:a\s+|some\s+)?(?:deep\s+)?research|"
-    r"(?:deep(?:ly)?\s+)?research)\s*(?::|on\b|about\b|into\b)\s*(?P<a>.{8,1500})$"
+    r"(?:deep(?:ly)?\s+)?research)\s*(?::|on\b|about\b|into\b|(?=the\s+\w))\s*(?P<a>.{8,1500})$"
+    rf"|^(?:please\s+)?(?:find|get|collect)\s+(?:me\s+)?(?:some\s+)?{_PAPERS}\s+(?:on|about|for)\s+"
+    r"(?P<f>.{8,1500})$"
+    r"|^(?:please\s+)?(?:do|make|write|start)\s+(?:a\s+)?literature\s+(?:review|search|survey)\s+(?:on|of|"
+    r"about|for)\s+(?P<g>.{8,1500})$"
     rf"|^(?:please\s+)?(?:search|check|go\s+through)\s+(?:the\s+)?{_PAPERS}\s*(?::|for|on|about)\s+"
     r"(?P<b>.{8,1500})$"
     rf"|^what\s+(?:do|does)\s+(?:the\s+)?{_PAPERS}\s+(?:say|report|give|know|find)s?\s+"
     r"(?:about|on|for)\s+(?P<c>.{8,1500})$"
     r"|^(?:ابدأ\s+|أجر\s+|اعمل\s+)?(?:بحث(?:ا|اً)?\s+(?:علمي(?:ا|اً)?|معمق(?:ا|اً)?|عميق(?:ا|اً)?))\s*"
     r"(?::|عن|حول|في)\s*(?P<d>.{4,1500})$"
+    r"|^ابحث\s+عن\s+(?:أوراق|أبحاث|دراسات|بحوث)(?:\s+علمية)?\s+(?:عن|حول|في)\s+(?P<h>.{4,1500})$"
     r"|^ابحث\s+في\s+(?:الأوراق|الأبحاث|الدراسات)(?:\s+العلمية)?\s*(?::|عن|حول)\s*(?P<e>.{4,1500})$",
     re.I | re.S)  # fmt: skip
 _RESEARCH_ANSWER = re.compile(

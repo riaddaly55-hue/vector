@@ -13,7 +13,9 @@ from dataclasses import dataclass
 #: kind of quantity -> (unit shown, [(pattern of the unit, factor to the unit shown)])
 _D = r"\s?[·⋅*.\s]?\s?"  # between two units
 _I = r"\s?(?:\^|\*\*)?\s?[-−–]\s?1"  # to the power of -1
-_K = r"(?:°\s?C|K)"
+#: degree signs as PDF files give them: °, the letter º, ring operators, a ring above
+_DEG = r"[°º◦∘˚]"
+_K = rf"(?:{_DEG}\s?C|K)"
 KINDS: dict[str, tuple[str, list[tuple[str, float]]]] = {
     "toughness": ("MPa·m^½", [
         (rf"MPa{_D}(?:√\s?\(?m\)?|m\s?\^?\s?\(?(?:1/2|0\.5|½)\)?|sqrt\(?m\)?)", 1.0),
@@ -28,6 +30,7 @@ KINDS: dict[str, tuple[str, list[tuple[str, float]]]] = {
     "heat conductivity": ("W/(m·K)", [
         (rf"W\s?/\s?\(?\s?m{_D}{_K}\)?", 1.0), (rf"W\s?/\s?m\s?/\s?{_K}", 1.0),
         (rf"W{_D}m{_I}{_D}{_K}{_I}", 1.0), (rf"W{_D}\(\s?m{_D}{_K}\s?\){_I}", 1.0),
+        (rf"kW\s?/\s?\(?\s?m{_D}{_K}\)?", 1e3),
         (rf"mW\s?/\s?\(?\s?m{_D}{_K}\)?", 1e-3), (rf"mW{_D}m{_I}{_D}{_K}{_I}", 1e-3),
         (rf"W\s?/\s?\(?\s?cm{_D}{_K}\)?", 100.0),
     ]),
@@ -108,7 +111,7 @@ KINDS: dict[str, tuple[str, list[tuple[str, float]]]] = {
         (r"m", 1e3),
     ]),
     "mass": ("kg", [(r"mg", 1e-6), (r"kg", 1.0), (r"g", 1e-3)]),
-    "temperature": ("°C", [(r"°\s?C|℃", 1.0), (r"K", 1.0)]),
+    "temperature": ("°C", [(rf"{_DEG}\s?C|℃", 1.0), (rf"{_DEG}\s?F|℉", 5 / 9), (r"K", 1.0)]),
     "share": ("%", [(r"%|percent|per cent", 1.0)]),
 }  # fmt: skip
 
@@ -243,7 +246,9 @@ def numbers(text: str, kinds: set[str] | None = None) -> list[Number]:
                     if b0 is not None and b0 * other[1] > a * factor:
                         b, stop = b0 * other[1] / factor, other[2]
         sign = -1.0 if (m.group("sign") or "").strip() in ("-", "−") else 1.0
-        shift = -273.15 if kind == "temperature" and name == "K" else 0.0
+        shift = 0.0
+        if kind == "temperature":
+            shift = -273.15 if name == "K" else -160 / 9 if name[-1] in "F℉" else 0.0
         low = sign * a * factor + shift
         high = low if b is None else b * factor + shift
         pos = stop

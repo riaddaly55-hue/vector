@@ -6,7 +6,7 @@ import { choices, headings, trial, TRIALS, type Trial } from "./compare";
 import { known, type Any, type Run, type Setup } from "./setup";
 
 type Word = (k: string) => string;
-const VERDICTS = ["agrees", "differs", "pattern", "unknown"] as const;
+const VERDICTS = ["agrees", "differs", "pattern", "offset", "unknown"] as const;
 
 export function Compare({ w, trialOf, setTrial, run, setRun }: { w: Word; trialOf: Trial; setTrial: (t: Trial) => void; run: Run | null; setRun: (r: Run) => void }) {
   const t = trialOf, [example, setExample] = useState("boiling"), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), live = useRef(true), last = useRef(0), file = useRef<HTMLInputElement>(null);
@@ -59,7 +59,7 @@ export function ComparePicture({ d, w }: { d: Any; w: Word }) {
 
 /** The verdict, the numbers behind it and the values found. */
 export function Verdict({ d, text, w }: { d: Any; text: string; w: Word }) {
-  const m = d.match as Any, unit = d.unit ? ` ${d.unit}` : "", v = VERDICTS.find((k) => k === m.verdict) ?? "unknown", bad = v === "differs" || v === "pattern";
+  const m = d.match as Any, unit = d.unit ? ` ${d.unit}` : "", said = m.verdict === "pattern" && m.pattern?.kind === "offset" ? "offset" : m.verdict, v = VERDICTS.find((k) => k === said) ?? "unknown", bad = v === "differs" || v === "pattern" || v === "offset";
   const tiles: [string, string][] = [[w("typical"), `${n3(m.rmse)}${unit}`], [w("average"), `${m.mean > 0 ? "+" : ""}${n3(m.mean)}${unit}`], [w("relative"), `${n3(m.rms_pct)} %`], [w("rows"), String(m.rows)]];
   if (m.sd) tiles.push([w("scatter_of"), `${n3(m.sd)}${unit}`]);
   if (m.limit) tiles.push([`≤ ${n3(m.limit.pct)} %`, `${m.limit.within} / ${m.limit.of}`]);

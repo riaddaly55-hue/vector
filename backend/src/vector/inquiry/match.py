@@ -8,6 +8,7 @@ region) with their 95 % ranges, and says which values the data cannot tell apart
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -70,6 +71,9 @@ def judge(settings: Arr, test: Arr, calc: Arr, names: list[str], sd: float | Non
     inside = float(np.sum((test - mean_test[which]) ** 2))
     repeat = math.sqrt(inside / spare) if spare > 0 else None
     out["repeat_sd"], out["repeats"] = repeat, spare
+    if sd and repeat and stats.chi2.sf(inside / sd**2, spare) < RARE:
+        # the repeated rows scatter more than that: the given value cannot be right
+        out["sd_refuted"], sd = sd, None
     out["sd"] = sd if sd else repeat
     free = m - fitted
     out["chance"], out["verdict"] = None, "unknown"
@@ -86,7 +90,11 @@ def judge(settings: Arr, test: Arr, calc: Arr, names: list[str], sd: float | Non
             as_known = float(stats.chi2.sf(lack * free / repeat**2, free))
             if as_known < 1 - SURE:
                 out["verdict"], out["few_repeats"] = "unknown", True
-    out["pattern"] = _pattern(places, diff, names, fitted, rmse, size)
+    if rmse <= 1e-7 * size and out["verdict"] == "unknown":
+        out["verdict"], out["same"] = "agrees", True  # nothing between them to explain
+    out["pattern"] = _pattern(places, diff, names, fitted, rmse, size) or _offset(
+        diff, fitted, rmse, size
+    )
     if out["verdict"] == "unknown" and out["pattern"] is not None:
         out["verdict"] = "pattern"
     if limit_pct is not None:
@@ -126,6 +134,23 @@ def _pattern(places: Arr, diff: Arr, names: list[str], fitted: int, rmse: float,
             if r * math.sqrt(m) > stats.norm.isf(RARE / 2) * (1 + fitted / m):
                 best = {"kind": "waves", "factor": names[j], "r": r}
     return best
+
+
+def _offset(diff: Arr, fitted: int, rmse: float, size: float) -> dict[str, Any] | None:
+    """Is the model too high or too low on the whole (zero point, calibration)? With few settings a
+    t test; from eight on signed ranks, which one odd row cannot spoil."""
+    from scipy import stats
+
+    m = len(diff)
+    if fitted or m < 4 or abs(float(diff.mean())) <= max(1e-9 * size, 1e-6 * rmse):
+        return None
+    if float(diff.std()) <= 1e-9 * abs(float(diff.mean())):
+        p = 0.0
+    elif m < 8:
+        p = float(stats.ttest_1samp(diff, 0.0).pvalue)
+    else:
+        p = float(stats.wilcoxon(diff).pvalue)
+    return {"kind": "offset", "factor": "", "r": float(np.median(diff))} if p < RARE else None
 
 
 def _odd(err: Arr, size: float) -> list[int]:
@@ -245,7 +270,7 @@ def fit(calc: Callable[[dict[str, float]], Arr], test: Arr, asked: list[Unknown]
         x = a.at(float(u[i]))
         se = float(math.sqrt(max(cov[i, i], 0)) * abs(slopes[i]))
         edge = "low" if u[i] < 1e-4 else "high" if u[i] > 1 - 1e-4 else ""
-        open_ = bool(loose[i])
+        open_ = bool(loose[i]) and not edge  # at an end the best value lies further out
         rows.append({
             "name": a.name, "value": x, "start": a.start, "low": a.low, "high": a.high,
             "se": None if open_ or edge else se, "edge": edge, "free": open_,
@@ -264,8 +289,17 @@ def fit(calc: Callable[[dict[str, float]], Arr], test: Arr, asked: list[Unknown]
 _REGISTRY: list[Any] = []
 
 
+_ONE = r"[A-Za-zµΩ]{1,24}(?:\*\*-?[1-4])?"
+_MANY = rf"{_ONE}(?:[*/]{_ONE}){{0,7}}"
+#: names, each with one small whole power, and one bracket: pint works out whatever else is
+#: written, and "m**9**9**9" would keep it busy for ever
+_UNIT = re.compile(rf"(?:1/)?(?:{_MANY}|\({_MANY}\))(?:[*/]\({_MANY}\))?")
+
+
 def units(text: str) -> Any:
     """A unit known to pint, or None (also when pint is not installed)."""
+    if len(text) > 64 or not _UNIT.fullmatch(text):
+        return None
     try:
         import pint
     except ImportError:

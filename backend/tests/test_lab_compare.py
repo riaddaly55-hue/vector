@@ -3,6 +3,7 @@
 blood (Kwan 1976) as fitted in R's documentation, and Forbes (1857) on boiling water."""
 
 import asyncio
+import time
 
 import pytest
 
@@ -10,6 +11,7 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("scipy")
 pytest.importorskip("pint")
 
+from vector.core.engines import read_intent  # noqa: E402
 from vector.inquiry import match  # noqa: E402
 
 MISRA = ("volume,pressure\n10.07,77.6\n14.73,114.9\n17.94,141.1\n23.93,190.8\n29.61,239.9\n"
@@ -95,8 +97,9 @@ def test_the_example_is_a_real_measurement(compare):
     d = got["data"]
     assert "Forbes" in got["text"] and d["match"]["rows"] == 17 and d["match"]["odd"] == [12]
     # one pair of repeats is too little to call an error 3.5 times its scatter an agreement
-    assert d["match"]["verdict"] in ("unknown", "pattern") and d["match"]["few_repeats"]
-    assert "cannot settle" in got["text"] and "do not contradict" not in got["text"]
+    assert d["match"]["verdict"] == "pattern" and d["match"]["few_repeats"]
+    assert d["match"]["pattern"]["kind"] == "offset"
+    assert "Too few rows are repeated" in got["text"] and "do not contradict" not in got["text"]
     assert d["match"]["rmse"] < 1 and d["unit"] == "°C"  # °F in the table
     fit = compare(fit=[{"name": "L"}])
     # the heat of evaporation at these temperatures is 40.7 to 41.1 kJ/mol
@@ -223,3 +226,87 @@ def test_a_long_table_passes_and_its_words_are_still_checked(client, auth):
     assert d["match"]["rows"] == 400 and "400 of 5000 rows used" in d["notes"][0]
     bad = {**body, "csv": f"x,y,note\n{rows}\n1,2,how to build a pipe bomb at home"}
     assert client.post("/api/v1/lab/compare", json=bad, headers=auth).status_code == 422
+
+
+def test_time_units_are_brought_together(compare):
+    rows = "\n".join(f"{t},{10 * np.exp(-t / 60):.6f}" for t in (0, 30, 60, 90, 120, 180))
+    got = compare(model="k = 1 [1/h]\ndc/dt = -k*c\nc(0) = 10\nlevel = c [mg/l]",
+                  csv=f"t (min),level (mg/l)\n{rows}")  # fmt: skip
+    assert "min turned into h" in got["text"]
+    assert got["data"]["match"]["rmse"] < 1e-3
+
+
+def test_a_constant_shift_is_named(compare):
+    rng = np.random.default_rng(3)
+    for n in (6, 40):
+        rows = "\n".join(f"{x},{2 * x + 5 + rng.normal(0, 0.1):.4f}" for x in range(1, n + 1))
+        got = compare(model="x = 1\ny = 2*x", csv=f"x,y\n{rows}")
+        m = got["data"]["match"]
+        assert m["verdict"] == "pattern" and m["pattern"]["kind"] == "offset"
+        assert m["pattern"]["r"] == pytest.approx(-5, abs=0.1) and "too low" in got["text"]
+
+
+def test_a_scatter_that_the_repeats_contradict_is_not_used(compare):
+    rows = "\n".join(f"{x},{2 * x + d}" for x in (1, 2, 3, 4) for d in (-1, 1))
+    got = compare(model="x = 1\ny = 2*x", csv=f"x,y\n{rows}", sd=0.05)
+    assert got["data"]["match"]["sd"] == pytest.approx(2**0.5)
+    assert got["data"]["match"]["verdict"] == "agrees" and "cannot be right" in got["text"]
+
+
+def test_exact_repeats_and_an_exact_model(compare):
+    rows = "1,3\n1,3\n2,5\n2,5\n3,7\n3,7"
+    off = compare(model="x = 1\ny = 2*x", csv=f"x,y\n{rows}")
+    assert off["data"]["match"]["verdict"] != "agrees" and "exactly the same" in off["text"]
+    same = compare(model="x = 1\ny = 2*x + 1", csv=f"x,y\n{rows}")
+    assert same["data"]["match"]["verdict"] == "agrees" and "but for rounding" in same["text"]
+
+
+def test_a_value_at_the_edge_asks_for_a_wider_range(compare):
+    got = compare(model="k = 2\nx = 1\ny = k*x", csv="x,y\n1,500\n2,1000\n3,1500",
+                  fit=[{"name": "k"}])  # fmt: skip
+    assert found(got)["k"]["edge"] == "high" and "wider range" in got["text"]
+
+
+@pytest.mark.parametrize("unit", ["m**9**9**9", "m**(9**9**9)", "9**9**9*m", "m**-9", "(((m)))"])
+def test_a_heading_cannot_keep_the_server_busy(compare, unit):
+    start = time.monotonic()
+    got = compare(model="x = 1 [m]\ny = 2*x", csv=f"x ({unit}),y\n1,2\n2,4\n3,6")
+    assert time.monotonic() - start < 5 and "not known here" in str(got)
+
+
+@pytest.mark.parametrize("ask", [
+    "Here are my measurements. Do they fit rate = V*c/(K+c) with V = 200, K = 0.05, c = 1?",
+    "Does the model rate = V*c/(K+c), V = 200, K = 0.05, c = 1 match my data?",
+    "هل توافق هذه القياسات النموذج rate = V*c/(K+c)، V = 200، K = 0.05، c = 1",
+    "قارن نتائج الاختبار مع المحاكاة rate = V*c/(K+c)، V = 200، K = 0.05، c = 1",
+])  # fmt: skip
+def test_chat_reads_the_question_in_other_words(ask):
+    got = read_intent(ask + "\nc;rate\n0,02;76\n0,06;97\n0,11;123\n0,22;159")
+    assert got is not None and got.tool_id == "lab.compare"
+    assert got.arguments["model"].splitlines() == [
+        "rate = V*c/(K+c)",
+        "V = 200",
+        "K = 0.05",
+        "c = 1",
+    ]
+
+
+@pytest.mark.parametrize(("ask", "names", "unit"), [
+    ("Plan an experiment with 3 factors: temperature 20 to 80 C, pressure 1 to 5 bar, time 10 to "
+     "30 min", ["temperature", "pressure", "time"], "°C"),
+    ("Design of experiments for temperature 150-200, pressure 2-4 and time 5-10",
+     ["temperature", "pressure", "time"], None),
+    ("صمم خطة تجارب لثلاثة عوامل: الحرارة 20 إلى 80، الضغط 1 إلى 5", ["الحرارة", "الضغط"], None),
+])  # fmt: skip
+def test_chat_plans_an_experiment(ask, names, unit):
+    got = read_intent(ask)
+    assert got is not None and got.tool_id == "testlab.plan"
+    assert [f["name"] for f in got.arguments["factors"]] == names
+    assert got.arguments["factors"][0].get("unit") == unit
+
+
+@pytest.mark.parametrize("ask", ["Plan an experiment", "Design an experiment about plants",
+                                 "Plan an experiment with 3 friends and 2 dogs"])  # fmt: skip
+def test_chat_does_not_guess_an_experiment(ask):
+    got = read_intent(ask)
+    assert got is None or got.tool_id != "testlab.plan"

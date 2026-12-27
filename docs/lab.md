@@ -80,9 +80,14 @@ compared with equations or with one of VECTOR's own models, row by row:
 - **How far apart**: typical and average difference, in the unit and in per cent; the worst row; rows far outside the others.
 - **Verdict**: *agrees* or *contradicts* only when the scatter is known, from repeated rows (F test) or given (chi-square), at 95 %.
   Too few repeats never count as agreement: the verdict is then *open*. A difference that grows with a factor or runs in
-  waves is reported even without repeats.
+  waves, or one that lies on the same side nearly everywhere (a shifted zero, a wrong calibration), is reported even without
+  repeats. A given scatter that the repeated rows contradict is not used; rows repeated exactly say nothing about the scatter.
+- **Units**: headings are turned into the units of the model; the time of a model counts in the unit of its rates ("1/h"). When only
+  one side names a unit, or it is unknown, the answer says what was assumed. °C and °F are read as temperatures, not as differences.
+- **Chat** also reads "Do they fit y = …?", "Does the model y = … match my data?" and the same in Arabic.
 - **Values from the data**: up to a few constants are fitted by least squares, with 95 % ranges. With enough settings a quarter is
-  held back and predicted. Constants that the data cannot tell apart, or that end at the edge of their range, are named.
+  held back and predicted. Constants that the data cannot tell apart, or that end at the edge of their range, are named
+  (then a wider range is needed).
 - **Checked against** certified values of NIST (Misra1a), R's documented fits (Treloar 1974, Kwan 1976) and Forbes 1857.
 
 The table is taken as given. A model fitted to a table is not proven by the same table.

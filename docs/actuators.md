@@ -31,7 +31,7 @@ certified ratings; every result says so.
 | shaft | bending by numerical integration over the steps in two planes, first critical speed by inverse iteration, notch factors, Goodman/Gerber/yield safety at every station |
 | bearing | ISO 281: equivalent load, L10, reliability, aISO with κ, cleanliness and the size reduction above 100 mm mean diameter |
 
-## Checks (`backend/tests/test_actuators.py`, 60 tests)
+## Checks (`backend/tests/test_actuators.py`, 61 tests)
 
 | Check | Reference | Here |
 |---|---|---|

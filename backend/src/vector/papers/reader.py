@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import re
 import subprocess  # nosec B404
 import sys
 import unicodedata
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 MOST_PAGES, MOST_CHARS = 1500, 6_000_000
 TIME_S, CPU_S, MEMORY_MB = 40.0, 30, 2048
@@ -43,7 +46,11 @@ def _work(data: bytes, *more: str) -> dict[str, Any]:
         got = json.loads(done.stdout) if done.returncode == 0 else {}
     except (OSError, subprocess.SubprocessError, ValueError):
         return {}
-    return got if isinstance(got, dict) else {}
+    if not isinstance(got, dict):
+        return {}
+    if missing := got.pop("open", None):
+        log.warning("the PDF reader runs without its confinement of %s", ", ".join(missing))
+    return got
 
 
 def plain(data: bytes, module: str, max_inflate: int, max_streams: int) -> dict[str, Any]:

@@ -65,7 +65,8 @@ PROPERTIES = [
     _p("electrical conductivity", r"(?:electric(?:al)?|ionic|electronic|ion)[- ]"
        r"conductivit(?:y|ies)|conductivit(?:y|ies)", "electric conductivity"),
     _p("electrical resistivity", r"resistivit(?:y|ies)", "resistivity"),
-    _p("melting point", r"melting (?:points?|temperatures?)|liquidus", "temperature"),
+    _p("melting point", r"melting (?:points?|temperatures?)|liquidus|melts?(?= (?:at|near)\b)",
+       "temperature"),
     _p("glass transition temperature", r"glass[- ]transition(?: temperatures?)?|\bT\s?g\b",
        "temperature"),
     _p("transition temperature", r"(?:critical|superconducting|transition) temperatures?|\bT\s?c\b",
@@ -95,6 +96,7 @@ PROPERTIES = [
     _p("frequency", r"frequenc(?:y|ies)", "frequency"),
     _p("lifetime", r"(?:life ?times?|service life|cycle life|half-li(?:fe|ves))", "time", "cycles"),
     _p("strength", r"strengths?", "stress"),
+    _p("modulus", r"modul(?:us|i)", "stress"),
     _p("temperature", r"temperatures?", "temperature"),
     _p("thickness", r"thickness(?:es)?|diameters?|lengths?", "length"),
 ]  # fmt: skip
@@ -102,7 +104,58 @@ _FIND = [(p, re.compile(rf"(?<![A-Za-z])(?:{p.words})(?![A-Za-z])", re.I)) for p
 _FORMULA = re.compile(
     r"\b(?:[A-Z][a-z]?\d*(?:\.\d+)?-?){2,}(?:\d|[A-Z])[A-Za-z0-9]*\b|\b\d{3,4}[A-Z]\b"
 )
-_CITED = re.compile(r"\[\s?\d+(?:\s?[,–-]\s?\d+)*\s?\]|\bet al\b|\breported (?:by|in|for)\b", re.I)
+_CITED = re.compile(
+    r"\[\s?\d+(?:\s?[,–-]\s?\d+)*\s?\]|\bet al\b|\breported\b|\bhand-?books?\b|\btext-?books?\b|"
+    r"\bdata ?sheets?\b|\bliterature\b|\bwell[- ]known\b|\bis known\b|\baccepted value\b|"
+    r"\b(?:commonly|typically|usually|previous(?:ly)?)\b", re.I)  # fmt: skip
+#: the authors speak of what they did themselves
+_FOUND_HERE = re.compile(
+    r"\b(?:we|our|ours)\b|\b(?:this|the present|present) (?:work|study|paper|article)\b|"
+    r"\b(?:was|were|been|as) (?:\w+ly )?(?:measured|determined|obtained|found|observed|recorded|"
+    r"calculated|achieved|reached)\b|\bmeasure(?:d|ments?)\b|"
+    r"\b(?:samples?|specimens?|devices?|films?)\b", re.I)  # fmt: skip
+#: said of a case that is not real
+_NOT_REAL = re.compile(
+    r"\bif\b[^.;]{0,80}\b(?:were|was|would|could|had)\b|\b(?:would|suppos(?:e|ing)|imagin(?:e|ing)|"
+    r"hypothetical(?:ly)?|assum(?:e|es|ed|ing)|we (?:need|require|want)|(?:is|are) required)\b",
+    re.I)  # fmt: skip
+_DENIED = re.compile(r"\b(?:not|never|nor|rather than|instead of)\s+(?:\w+\s+){0,2}$", re.I)
+#: "a preload of 0.1 MPa", "heated to 100 °C", "printed at 200 bar": another quantity or a setting
+_SETTING = re.compile(
+    r"\b(?:preloads?|loads?|forces?|bias|setpoint|vacuum)\s+of\s+(?:\w+\s+)?$|"
+    r"\b(?:heated|cooled|annealed|printed|aged|dried|tested|cured|held|kept|stored|sintered|pressed|"
+    r"deposited|grown|operated|quenched|melted|extruded|moulded|molded)\s+(?:\w+\s+){0,2}"
+    r"(?:to|at|from|under|with)\s+(?:about\s+)?$", re.I)  # fmt: skip
+_LESS_THAN = re.compile(
+    r"\s*(?:lower|higher|less|more|smaller|larger|greater|warmer|colder)\s+than\b"
+)
+#: made from the subject, but another substance: copper oxide, gallium nitride, silver nanofluid
+_COMPOUND = re.compile(
+    r"[\s-]+(?:(?:mon|di|tri|tetr|pent|sesqui|per)?(?:oxide|nitride|carbide|boride|sulfide|sulphide|"
+    r"phosphide|arsenide|selenide|telluride|antimonide|silicide|fluoride|chloride|bromide|iodide|"
+    r"hydride|hydroxide|carbonate|sulfate|sulphate|nitrate|phosphate|acetate|titanate|silicate|"
+    r"niobate)|alloy|nano-?fluid|steel|bronze|brass|foam|ore|salt|matrix|composite|powder|paste|"
+    r"substitute|tungsten|nanowires?|nanoparticles?|nanotubes?)s?\b", re.I)  # fmt: skip
+#: "a pad with a thermal conductivity", "copper has a high thermal conductivity", "silver, whose"
+_HOLDER = re.compile(
+    r"(?:^|[\s(])(?P<who>[^\W\d][\w.-]*(?:[ ]+[^\W\d][\w.-]*){0,4})\s*(?:,\s*)?\s"
+    r"(?:with|having|has|have|had|shows?|showed|exhibits?|exhibited|possess(?:es|ed)?|offers?|whose|"
+    r"(?:which|that)\s+(?:has|have|had|shows?)|of\s+which\s+the)\s+"
+    r"(?:(?:an?|the|its|their)\s+)?(?:(?!(?:and|or|but|whose|with|has|have|had|having|which|that|of)\b)"
+    r"[\w-]+\s+){0,3}$", re.I)  # fmt: skip
+_GENITIVE = re.compile(
+    r"(?P<who>[^\W\d][\w.-]*(?:[ ]+[^\W\d][\w.-]*){0,2})['’]s?\s+(?:[\w-]+\s+){0,2}$"
+)
+_THAN = re.compile(
+    r"\b(?:than|compared\s+(?:to|with)|versus|vs\.?|relative\s+to|exceeds|unlike)\s+(?:(?:that|those)\s+"
+    r"of\s+)?(?:(?:the|an?|pure|bulk|conventional|ordinary|common)\s+)*"
+    r"(?P<who>[^\W\d][\w-]*(?:\s+[^\W\d][\w-]*)?)", re.I)  # fmt: skip
+_CUT = re.compile(
+    r"\b(?:an?|the|of|in|on|by|to|for|from|through|into|onto|and|or|but|is|are|was|were|be|as|at|that|"
+    r"which|with|using|use|used|than|between|under|over|its|their|this|these|we|our|both|each|"
+    r"such)\b", re.I)  # fmt: skip
+_IS_A = re.compile(r"\b(?:is|are|was|were|as|being|remains?)\s+(?:one\s+of\s+)?(?:an?\s+|the\s+)?"
+                   r"(?:[\w-]+\s+){0,3}$", re.I)  # fmt: skip
 _LISTED = re.compile(r"\brespectively\b", re.I)
 # "an increase of 20 %", "a mean error of 2.6 %", "28 % higher": not a value of the property
 _CHANGE = (
@@ -182,9 +235,15 @@ def asked(spec: ResearchSpec) -> Asked | None:
     if spec.question_type in ("effect", "mechanism", "comparison"):
         return None
     found = None
-    if len(spec.concepts) != 2:  # not a question of the kind "property of something"
-        return None
-    where = spec.concepts[1]
+    if len(spec.concepts) == 2:
+        subject, where = spec.concepts
+    else:  # only short ones of the kind "PLA tensile strength"
+        words = (spec.english or spec.question).strip(" ?.").split()
+        cut = next((i for i in range(1, len(words))
+                    if any(p.fullmatch(" ".join(words[i:])) for _, p in _FIND)), 0)  # fmt: skip
+        if not cut or len(words) > 6 or not words[0][0].isupper():
+            return None
+        subject, where = " ".join(words[:cut]), " ".join(words[cut:])
     for p, pattern in _FIND:
         m = pattern.search(where)
         if m:
@@ -194,7 +253,6 @@ def asked(spec: ResearchSpec) -> Asked | None:
         return None
     p, m = found
     own = set(relevance.words(m.group(0)))
-    subject = spec.concepts[0]
     written = re.search(re.escape(subject), spec.english or spec.question, re.I)
     subject = written.group(0) if written else subject
     words = [w for w in relevance.words(subject) if w not in own]
@@ -205,7 +263,10 @@ def asked(spec: ResearchSpec) -> Asked | None:
     keys = keys or [w for w in words if w not in relevance.GENERIC] or words
     if not keys:
         return None
-    return Asked(p.name, p.kinds, subject, tuple(dict.fromkeys(keys)), tuple(words), {p.name})
+    return Asked(p.name, p.kinds, subject, tuple(dict.fromkeys(keys)), tuple(words),
+                 {"modulus": {"modulus", "elastic modulus"},
+                  "elastic modulus": {"modulus", "elastic modulus"}}.get(p.name, {p.name}),
+    )  # fmt: skip
 
 
 def _mentions(text: str) -> list[tuple[int, int, str]]:
@@ -227,7 +288,8 @@ def _belongs(text: str, n: units.Number, named: list[tuple[int, int, str]], fits
         gap = text[before[-1][1] : n.start]
         if len(gap) <= 120 and not re.search(r"[;:]\s|\b(?:while|whereas|although|but)\b", gap):
             return before[-1][2]
-    after = [x for x in named if n.end <= x[0] <= n.end + 40 and x[2] in fits]
+    after = [x for x in named if n.end <= x[0] <= n.end + 40 and x[2] in fits
+             and ";" not in text[n.end : x[0]]]  # fmt: skip
     return after[0][2] if after else ""
 
 
@@ -243,33 +305,72 @@ _OF_WHAT = re.compile(
 )
 
 
-def _of_other(text: str, named: list[tuple[int, int, str]], n: units.Number, ask: Asked) -> bool:
-    """ "the thermal conductivity of air (0.025 W/mK)" in a sentence about graphene."""
-    mine = [x for x in named if x[2] in ask.accept and x[1] <= n.start]
-    if not mine:
-        return False
-    m = _OF_WHAT.match(text, mine[-1][1])
-    if m is None:
-        return False
-    raw = {w.casefold() for w in re.findall(r"\w+", m.group(1))}
-    return not (
-        set(relevance.words(m.group(1))) & {*ask.keys, *ask.all_words, *ask.aliases}
-        or {w.rstrip("s") for w in raw} & _OWN
-        or raw & _OWN
-    )
+def _plain(text: str, keys: Iterable[str], all_words: Iterable[str]) -> bool | None:
+    """Whether a phrase names the subject itself (True), something made from it like its oxide
+    or alloy (False), or does not name it (None)."""
+    keys, known = set(keys), set(all_words)
+    got: bool | None = None
+    for m in re.finditer(r"[^\W_]+(?:[-–][^\W_]+)*", text):
+        if not set(relevance.words(m.group(0))) & keys:
+            continue
+        behind = _COMPOUND.match(text, m.end())
+        exempt = re.search(r"\d", m.group(0)) or (
+            behind is not None and set(relevance.words(behind.group(0))) & known)  # fmt: skip
+        if behind is None or exempt:
+            return True
+        got = False
+    return got
 
 
-def _nearest(text: str, n: units.Number, keys: tuple[str, ...]) -> bool:
-    """Whether the material named nearest to a number is the one asked about."""
-    named = [(m.start(), m.end(), bool(set(relevance.words(m.group(0))) & set(keys)))
-             for m in re.finditer(r"[^\W_]+(?:[-–][^\W_]+)*", text)
-             if set(relevance.words(m.group(0))) & set(keys)
-             or (_FORMULA.fullmatch(m.group(0)) and re.search(r"[a-z]", m.group(0))
-             and m.group(0) not in units.NAMES)]  # fmt: skip
-    before = [x for x in named if x[1] <= n.start]
-    if before:
-        return before[-1][2]
-    return bool(named) and min(named, key=lambda x: abs(x[0] - n.end))[2]
+#: "higher than about 300", "than previously thought": compared with no other material
+_NO_ONE = re.compile(r"(?:about|around|some|roughly|nearly|approximately|its|their|previous\w*|"
+                     r"expected|or|usual)\b", re.I)  # fmt: skip
+
+
+def _owner(text: str, prop: tuple[int, int, str], n: units.Number, ask: Asked) -> bool | None:
+    """Whose property a sentence gives: the subject's (True), something else's (False), or not
+    said clearly enough (None)."""
+    keys, known = {*ask.keys, *ask.aliases}, {*ask.all_words, *ask.keys, *ask.aliases}
+
+    def of(phrase: str) -> bool | None:
+        got = _plain(phrase, keys, known)
+        if got is not None:
+            return got
+        words = {w.casefold().rstrip("s") for w in re.findall(r"\w+", phrase)}
+        if not words or words & (_OWN | _ANY):
+            return None
+        return False
+
+    gap = text[prop[1] : n.start]
+    than = _THAN.search(gap)
+    if than and not _NO_ONE.match(than["who"]):
+        other = of(than["who"] + " " + gap[than.end() :])
+        return False if other is None else other
+    if what := _OF_WHAT.match(text, prop[1]):
+        return of(what.group(1))
+    before = text[: prop[0]]
+    held = _GENITIVE.search(before) or _HOLDER.search(before)
+    if held is None:
+        # "the copper thermal conductivity"
+        near = re.search(r"((?:[^\W\d][\w-]*\s+){1,3})$", before)
+        return True if near and _plain(near.group(1), keys, known) else None
+    who = _CUT.split(held["who"])[-1].strip()
+    if not who:
+        return None
+    got = of(who)
+    if got is not True and _plain(who, keys, known) is None:
+        ahead = before[: held.start("who") + len(held["who"]) - len(who)]
+        # "copper is a metal with ...", "copper, a metal with ..."
+        if _IS_A.search(ahead + who + " ") or re.search(r",\s+(?:an?|the)\s+$", ahead):
+            return True if _plain(ahead, keys, known) else None
+        if re.search(r"\ban?\s+$", ahead, re.I):
+            return False  # "coated with a film whose ...": a thing of its own
+    return got
+
+
+#: words that do not say what something is made of
+_ANY = frozenset(["material", "metal", "substance", "value", "one", "result", "measurement",
+                  "solid", "element", "crystal", "bulk", "sampling"])  # fmt: skip
 
 
 def of_source(
@@ -296,6 +397,8 @@ def of_source(
         named = _mentions(sp.text)
         if not any(x[2] in ask.accept for x in named) or _LISTED.search(sp.text):
             continue
+        if _NOT_REAL.search(sp.text) or _plain(sp.text, names, ask.all_words) is False:
+            continue
         words = set(relevance.words(sp.text))
         here = ask.named_in(words)
         if not here:
@@ -309,9 +412,15 @@ def of_source(
         for n in units.numbers(sp.text, kinds):
             if _belongs(sp.text, n, named, fits) not in ask.accept:
                 continue
-            if _of_other(sp.text, named, n, ask):
-                continue
             before_it = sp.text[: n.start]
+            mine = [x for x in named if x[2] in ask.accept and x[1] <= n.start]
+            owner = _owner(sp.text, mine[-1], n, ask) if mine else None
+            if owner is False or _DENIED.search(before_it) or _SETTING.search(before_it):
+                continue
+            if _LESS_THAN.match(sp.text, n.end) or (
+                n.kind == "share" and _NOT_AFTER.match(sp.text[n.end :])
+            ):
+                continue
             if _IN_A_LIST.search(before_it) or (n.low == 0 < n.high):
                 continue
             if n.kind == "temperature" and _AT_OF_ANOTHER.search(before_it):
@@ -331,6 +440,8 @@ def of_source(
                         " ".join(c.group(0).split()) for find in (_CONDITIONS, _VARIANT)
                         for c in find.finditer(sp.text)))[:6],
                     "cited": bool(_CITED.search(sp.text)),
+                    "own": bool(_FOUND_HERE.search(sp.text)) and not _CITED.search(sp.text),
+                    "owner": owner is True,
                     "variant": bool(_VARIANT.search(sp.text)) and not own_variant,
                     "computed": bool(_COMPUTED.search(sp.text)),
                 }
@@ -389,14 +500,16 @@ def judge(ask: Asked, values: Iterable[dict[str, Any]]) -> dict[str, Any] | None
     base = abs(centre + 273.15) if rows[0]["unit"] == "°C" else abs(centre)
     off = {w: abs(m - centre) / base if base else 0.0 for w, m in middles.items()}
     n = len(works)
-    own_n = sum(any(not r["cited"] for r in rs) for rs in works.values())
+    own_n = sum(any(r.get("own", True) and not r["cited"] for r in rs) for rs in works.values())
+    sure_n = sum(any(r.get("owner", True) for r in rs) for rs in works.values())
     worst = max(off.values())
-    if n >= 3 and own_n >= 2 and worst <= 0.10:
+    if n >= 3 and own_n >= 2 and sure_n >= 2 and worst <= 0.10:
         level, why = "high", f"{n} independent sources agree within 10 %"
     elif n >= 2 and worst <= 0.25:
         level, why = (
             "medium",
-            f"{n} independent sources agree within {max(1, round(100 * worst))} %",
+            f"{n} independent sources agree within {max(1, round(100 * worst))} %"
+            + ("" if own_n >= 2 or n < 3 or worst > 0.1 else ", but mostly quote it from others"),
         )
     elif n == 1:
         level, why = "low", "only one source gives a value"

@@ -217,7 +217,10 @@ def test_exported_reports_hold_no_foreign_markup() -> None:
     plan.decide(s, "[x](https://evil.test)\n# Heading", "because", "user:owner")
     text = report.write("P", s, schedule.forecast(s))
     assert "\n# Fake" not in text and "<img" not in text.replace("\\<img", "")
-    assert "\n# Heading" not in text and "\\[x\\](https" in text
+    assert "\n# Heading" not in text and "\\# Fake" in report._cell("# Fake")
+    assert [report._cell(x) for x in ("1. a", "- a", "-5 mm", "3.5 mm")] == [
+        "1\\. a", "\\- a", "-5 mm", "3.5 mm"]  # fmt: skip
+    assert "\\[x\\](https" in text
 
 
 def test_an_answer_that_quotes_is_data_for_the_next_model_call() -> None:
@@ -267,3 +270,89 @@ def test_a_site_that_sends_drop_by_drop_is_cut_off(head: bytes) -> None:
         web.fetch(f"http://127.0.0.1:{s.getsockname()[1]}/a.pdf", accept=DOC_TYPES)
     assert time.monotonic() - start < 2.5
     s.close()
+
+
+def test_a_slow_handshake_is_cut_off_too(monkeypatch: Any) -> None:
+    import socket
+
+    from vector.tools import net
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    threading.Thread(target=lambda: (s.accept(), time.sleep(8)), daemon=True).start()
+    real = socket.create_connection
+
+    def late(address: Any, timeout: Any = None) -> Any:
+        time.sleep(0.6)  # the deadline has nearly passed before there is a socket at all
+        return real(address, 30)
+
+    monkeypatch.setattr(net.socket, "create_connection", late)
+    web = net.WebClient(net.NetPolicy(allow_private=True, allow_any_port=True, timeout_s=1))
+    web.proxy = None
+    start = time.monotonic()
+    with pytest.raises(ToolError, match="timed out"):
+        web.fetch(f"https://127.0.0.1:{s.getsockname()[1]}/")
+    assert time.monotonic() - start < 3
+    s.close()
+
+
+@pytest.mark.parametrize("words", [
+    "design a\n900\nm/s coilgun", "Compute the coil for a steel ball through a pipe at\n900\nm/s",
+])  # fmt: skip
+def test_a_number_on_a_line_of_its_own_is_read_with_its_words(
+    client: Any, auth: Any, words: str
+) -> None:
+    from vector.api.free_text import _words
+
+    rows = "1,2\n" * 400
+    kept = _words(f"x,y\n{rows}{words}\n{rows}")
+    assert words in kept and len(kept) < 200
+    # outside a table nothing is left out: such text is too long
+    body = {"tool_id": "system.stop", "arguments": {"x": f"{rows * 10}{words}"}}
+    got = client.post("/api/v1/tools/proposals", json=body, headers=auth)
+    assert got.status_code == 413
+
+
+@pytest.mark.parametrize("text", [
+    "y = 2*x\nx,y\n1" + "\t" * 60_000 + "x\n2,3\n3,4\n4,5",
+    "y = 2*x" + " " * 60_000 + "q\nx,y\n1,2\n2,3\n3,4\n4,5",
+    "x,y (m**9**9**9)\n1,2\n2,3\n3,4\n4,5\n5,6",
+    "plan an experiment with " + "a 1 to 2, " * 9_000,
+])  # fmt: skip
+def test_chat_reads_a_hostile_table_quickly(text: str) -> None:
+    from vector.core.engines import read_intent
+
+    start = time.monotonic()
+    read_intent(text)
+    assert time.monotonic() - start < 2
+
+
+def test_plan_steps_fed_by_outside_text_are_known() -> None:
+    from vector.core import toolplan as tp
+
+    def step(key: str, tool: str, **args: Any) -> dict[str, Any]:
+        return {"id": key, "tool_id": tool, "arguments": args, "purpose": "x", "role": "compute"}
+
+    p = tp.ToolPlan.model_validate({"needs_tools": True, "steps": [
+        step("s1", "research.answer"),
+        step("s2", "math.solve", x={"$ref": "s1.data.value"}),
+        step("s3", "web.search_scholarly", query="about {{s2.result}}"),
+        step("s4", "math.solve", x="1"),
+        step("s5", "forge.export", x={"$ref": "s4.result"}),
+    ]})  # fmt: skip
+    assert tp.from_outside(p) == {"s2", "s3"}
+    assert tp.from_outside(p, seen=True) == {"s2", "s3", "s4", "s5"}
+
+
+def test_a_plans_answer_with_outside_text_is_marked_and_not_remembered() -> None:
+    from vector.core.orchestrator import CoreEngine, _quoted
+
+    def of(tool: str) -> Any:
+        return SimpleNamespace(steps=[SimpleNamespace(tool_id=tool)], verified=True,
+                               status="completed")  # fmt: skip
+
+    for tool in ("research.answer", "lab.investigate", "project.board", "web.fetch"):
+        assert _quoted(of(tool)) == {"quotes": True}
+        assert CoreEngine._remember_plan(None, None, of(tool)) == []  # type: ignore[arg-type]
+    assert _quoted(of("math.solve")) == {}

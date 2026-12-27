@@ -18,6 +18,7 @@ import os
 import sys
 
 NOBODY = 65534
+OWN = 2_000_000_000  # plus the process id: a user nothing else on the system has
 
 
 def _landlock(libc: ctypes.CDLL) -> bool:
@@ -26,8 +27,11 @@ def _landlock(libc: ctypes.CDLL) -> bool:
     abi = libc.syscall(create, None, ctypes.c_size_t(0), 1)
     if abi < 1:
         return False
-    rights = ctypes.c_uint64((1 << {1: 13, 2: 14}.get(abi, 15)) - 1)
-    rules = libc.syscall(create, ctypes.byref(rights), ctypes.c_size_t(8), 0)
+    files = (1 << {1: 13, 2: 14}.get(abi, 15)) - 1
+    # from version 6 on also: no signals to other processes, no abstract sockets
+    rights = (ctypes.c_uint64 * 3)(files, 0, 3 if abi >= 6 else 0)
+    size = 24 if abi >= 6 else 8
+    rules = libc.syscall(create, ctypes.byref(rights), ctypes.c_size_t(size), 0)
     if rules < 0:
         return False
     done = libc.syscall(restrict, rules, 0) == 0
@@ -46,10 +50,13 @@ def confine(cpu_s: int, memory_mb: int) -> dict[str, bool]:
         os.unshare(os.CLONE_NEWNET if root else os.CLONE_NEWUSER | os.CLONE_NEWNET)
         holds["network"] = True
     if root:
-        with contextlib.suppress(OSError):
-            os.setgroups([])
-            os.setgid(NOBODY)
-            os.setuid(NOBODY)
+        # a user of its own for every worker: none can disturb another one
+        for who in (OWN + os.getpid(), NOBODY):
+            with contextlib.suppress(OSError):
+                os.setgroups([])
+                os.setgid(who)
+                os.setuid(who)
+                break
     holds["user"] = os.geteuid() != 0
     if sys.platform == "linux":
         libc = ctypes.CDLL(None, use_errno=True)
@@ -131,7 +138,7 @@ def main() -> None:
         importlib.import_module("pypdfium2")
     for name in ("cp1252", "latin-1", "ascii", "utf-8", "utf-16", "utf-16-be", "utf-16-le"):
         codecs.lookup(name)
-    confine(cpu_s, memory_mb)
+    holds = confine(cpu_s, memory_mb)
     sys.addaudithook(no_more)
     try:
         if own is not None:
@@ -141,6 +148,7 @@ def main() -> None:
     except MemoryError:
         out = {"error": "memory"} if own is None else {
             "refused": ["malformed_document", "the PDF needs too much memory"]}  # fmt: skip
+    out["open"] = sorted(k for k, v in holds.items() if not v)
     sys.stdout.write(json.dumps(out))
 
 

@@ -2356,7 +2356,7 @@ class CoreEngine:
                 "tool_id": intent.tool_id,
                 "execution_id": res.execution_id,
                 # text of papers and pages stays data when a model reads this turn later
-                **({"quotes": True} if intent.tool_id.startswith(_QUOTING) else {}),
+                **({"quotes": True} if intent.tool_id.startswith(TOOLPLAN.QUOTING) else {}),
             },
         )
         ver = res.output.get("verification")
@@ -2558,6 +2558,7 @@ class CoreEngine:
                 "retried": summary["retried"],
                 "checks": summary["checks"],
                 "model_calls": summary["model_calls"],
+                **_quoted(report),
             },
         )
         checks = [
@@ -2661,6 +2662,8 @@ class CoreEngine:
             return []
         if any(s.tool_id.startswith("home.") for s in report.steps):
             return []  # a live device reading or command is not a durable fact to plan from
+        if _quoted(report):
+            return []  # what a page or a paper says is not VECTOR's own verified result
         try:
             with self.store.read() as uow:
                 conv = uow.conversations.get(run.conversation_id)
@@ -2820,6 +2823,7 @@ class CoreEngine:
                             "remembered": remembered,
                         },
                         "verified": report.verified,
+                        **_quoted(report),
                     },
                 ),
             )
@@ -3292,8 +3296,10 @@ _TOOL_WORDS = re.compile(
 _FAILED_OUTCOME = re.compile(r"Request '.*' ended as (?:failed|cancelled|blocked)", re.S)
 
 
-#: tools whose answers quote what others wrote
-_QUOTING = ("web.", "research.", "documents.", "files.")
+def _quoted(report: Any) -> dict[str, bool]:
+    """The mark of a plan's answer that holds text of others: data when a model reads it later."""
+    told = any(s.tool_id.startswith(TOOLPLAN.QUOTING) for s in report.steps)
+    return {"quotes": True} if told else {}
 
 
 def wants_tools(text: str) -> bool:

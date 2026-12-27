@@ -27,13 +27,16 @@ One text can hold 8000 characters (about 150 tasks); add several.
 
 ## The forecast
 
-1. **Critical path**: earliest starts and slack from the needs alone.
+1. **Critical path**: earliest starts from the needs. **Slack** is how much longer a task may take without moving the end of the
+   plan as it is levelled for your people; for plans up to 150 tasks each slack is tried by planning again.
 2. **Side by side**: at most as many tasks at once as you set. Whenever someone is free, the ready task with the longest way
-   behind it starts. This is a rule of thumb, not the proven best order. Against the true minimum of 300 random projects of 7 tasks
-   it was never better than possible and at most 11 % longer. Nothing about who can do what is known to it.
+   behind it starts. This is a rule of thumb, not the proven best order. Against the true minimum of 1000 random projects of 7 tasks
+   it was never better than possible, the same in 95 % of them and at most 17 % longer; an independent check found a case of 20 %. Nothing about who can do what is known to it.
 3. **Chances**: the same 60 to 300 times (fewer for long projects) with durations drawn from a triangle between least and most. Without your own range a
    task takes 0.8 to 1.6 times its estimate; that is an assumption, not a measurement. Durations are drawn independently, so when
    everything is late for one common reason the real end is later than "95 %".
+   The planned end adds up the most likely durations, so its chance is often small: it is shown beside the date, with the
+   date of even odds and the one of 80 %. A blocked task counts as if work could go on today, and the text says so.
 4. **Your pace**: after five finished tasks with the time they really took, the median of real over estimated time multiplies
    what is left.
 
@@ -43,15 +46,16 @@ One text can hold 8000 characters (about 150 tasks); add several.
 
 - "Project status", "What is next in project Pump test?"
 - "Create a project called Pump test: Choose the sensor | 2 …" (one task a line)
+- "When will project Pump test be finished?", "What is blocked in project Pump test?", "Open the example project"
 - "T12 is done", "Mark T3 as blocked in project Pump test because the part is late"
 - `Add a task "Paint the frame" for 2 days after T3 to project Pump test`
 - "Decision in project Pump test: use steel because it is cheap"
-- the same in Arabic, such as "حالة المشروع" and "المهمة T4 تمت"
+- the same in Arabic, such as "حالة المشروع" and "المهمة T4 تمت"، "متى ينتهي المشروع؟"، "ما المهمة التالية؟"، "قرار في المشروع: … لأن …"
 
 ## Safety and storage
 
 `project.board` reads (`project.read`, R0); `project.edit` writes to the local database (`project.write`, R1). No tool can delete a
 project: only the button in the HUD can. Texts pass the same safety boundary as everything else. A project is a row of the core
-`project` table with its plan in `project_plan` (migration 0027), so its conversations and memory belong to it. Decisions made by
-the owner are also kept as a memory of the project; deleting the project does not delete those memories. A linked tool run or
+`project` table with its plan in `project_plan` (migration 0027), so its conversations and memory belong to it. In a plan of steps, one that a page or a paper supplied asks the owner first and is
+signed "retrieved text". Decisions made by the owner are also kept as a memory of the project; deleting the project does not delete those memories. A linked tool run or
 investigation must exist; web addresses are kept as given and not opened.

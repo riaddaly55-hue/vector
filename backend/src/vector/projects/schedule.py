@@ -16,6 +16,8 @@ RUNS, FEWEST, WORK = 300, 60, 36_000  # long projects get fewer runs: about a se
 LOW, HIGH = 0.8, 1.6
 #: finished tasks with their time before the own pace counts
 ENOUGH = 5
+#: up to this many open tasks the slack of each is tried out by planning again
+PROVEN = 150
 EPS = 1e-9
 
 
@@ -116,6 +118,59 @@ def level(ids: list[str], needs: dict[str, list[str]], days: dict[str, float], p
     return start
 
 
+def followed(ids: list[str], needs: dict[str, list[str]], days: dict[str, float],
+             start: dict[str, float], people: int) -> dict[str, list[str]]:  # fmt: skip
+    """What each task waits for in a levelled plan: its needs, and the task the same person did
+    before it."""
+    last: list[tuple[float, str]] = []  # when each person is free, and after what
+    out = {}
+    for k in sorted(ids, key=lambda x: (start[x], start[x] + days[x])):
+        out[k] = list(needs[k])
+        free = [p for p in last if p[0] <= start[k] + EPS]
+        if free:
+            p = max(free, key=lambda p: (p[1] in needs[k], p[0]))
+            p = max(free) if p[0] < start[k] - EPS else p
+            last.remove(p)
+            if p[1] not in out[k]:
+                out[k].append(p[1])
+        last.append((start[k] + days[k], k))
+    return out
+
+
+def room(ids: list[str], links: dict[str, list[str]], days: dict[str, float],
+         start: dict[str, float]) -> dict[str, float]:  # fmt: skip
+    """How much later each task may end while the plan, in its order, still ends on time."""
+    end = max((start[k] + days[k] for k in ids), default=0.0)
+    late = dict.fromkeys(ids, end)
+    for k in sorted(ids, key=lambda x: (start[x], start[x] + days[x]), reverse=True):
+        for n in links[k]:
+            late[n] = min(late[n], late[k] - days[k])
+    return {k: max(0.0, late[k] - start[k] - days[k]) for k in ids}
+
+
+def proven(room_: dict[str, float], ids: list[str], needs: dict[str, list[str]],
+           days: dict[str, float], people: int, running: set[str]) -> dict[str, float]:  # fmt: skip
+    """The room of each task tried out: a longer task can change who does what next, and then the
+    plan may end later although its old order had room. Halved until the end holds."""
+    if len(ids) > PROVEN:
+        return room_
+    start = level(ids, needs, days, people, running)
+    end = max((start[k] + days[k] for k in ids), default=0.0)
+    out = dict(room_)
+    for k in ids:
+        for _ in range(5):
+            if out[k] <= EPS:
+                break
+            d = {**days, k: days[k] + out[k]}
+            at = level(ids, needs, d, people, running)
+            if max(at[x] + d[x] for x in ids) <= end + 1e-6:
+                break
+            out[k] = out[k] / 2 if out[k] > 0.5 else 0.0
+        else:
+            out[k] = 0.0
+    return out
+
+
 def chain(ids: list[str], needs: dict[str, list[str]], days: dict[str, float],
           start: dict[str, float]) -> list[str]:  # fmt: skip
     """The tasks that hold the end, backwards: each began when something it needs, or someone
@@ -162,10 +217,12 @@ def forecast(s: dict[str, Any], today: dt.date | None = None, runs: int = 0, see
         return max(d - gone[k], min(0.5, 0.2 * d), 0.2 * of[k]["days"]) if k in running else d
 
     days = {k: rest(k, of[k]["days"] * f) for k in ids}
-    _, slack, free_end = paths(ids, needs, days)
+    free_end = paths(ids, needs, days)[2]
     start = level(ids, needs, days, s["people"], running)
+    links = followed(ids, needs, days, start, s["people"])
+    slack = proven(room(ids, links, days, start), ids, needs, days, s["people"], running)
     end = max((start[k] + days[k] for k in ids), default=0.0)
-    held = chain(ids, needs, days, start)
+    held = chain(ids, links, days, start)
     # the same with drawn durations
     rng = random.Random(seed)  # noqa: S311 - a model
     given = sum(t["low"] is not None or t["high"] is not None for t in tasks)
@@ -218,6 +275,9 @@ def forecast(s: dict[str, Any], today: dt.date | None = None, runs: int = 0, see
         # nothing can be shorter than the longest way, nor than the work shared out evenly
         "bound": max(free_end, work / s["people"]),
         "end": cal.ends(end).isoformat() if ids else None,
+        # how likely the planned date is to hold: a plan of best guesses is usually too early
+        "end_chance": sum(cal.ends(v) <= cal.ends(end) for v in ends) / len(ends)
+        if ends else None,
         "p50": share(0.5, ends), "p80": share(0.8, ends), "p95": share(0.95, ends),
         "work_days": work, "progress": part / whole if whole else 0.0,
         "pace": factor, "pace_of": counted, "ranges_given": given, "runs": len(ends),

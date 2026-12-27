@@ -271,10 +271,12 @@ class WebClient:
             conn = self._connection(t, min(remaining, p.timeout_s))
             # headers or a body that come drop by drop keep every single read alive: at the
             # deadline the connection is cut from outside
-            cut = threading.Timer(remaining, _cut, (conn,))
-            cut.daemon = True
-            cut.start()
+            done = threading.Event()
+            threading.Thread(target=_cut, args=(conn, remaining, done), daemon=True).start()
             try:
+                conn.connect()
+                if time.monotonic() >= deadline:
+                    raise ToolError("timeout", "the request timed out")
                 conn.request(
                     "GET",
                     t.path,
@@ -367,15 +369,31 @@ class WebClient:
                     raise ToolError("timeout", "the request timed out") from exc
                 raise ToolError("unreachable", f"network error: {exc.strerror or exc}") from exc
             finally:
-                cut.cancel()
+                done.set()
                 conn.close()
         raise ToolError("too_many_redirects", f"more than {p.max_redirects} redirects")
 
 
-def _cut(conn: http.client.HTTPConnection) -> None:
-    with contextlib.suppress(OSError):
-        if conn.sock is not None:
-            conn.sock.shutdown(socket.SHUT_RDWR)
+def _cut(conn: http.client.HTTPConnection, after: float, done: threading.Event) -> None:
+    """Cuts the connection at the deadline, and again until the request has ended: at the first
+    time it may not have a socket yet."""
+    if done.wait(after):
+        return
+    while True:
+        sock = conn.sock
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+        if done.wait(0.1):
+            return
+
+
+def _tls(conn: http.client.HTTPSConnection, ctx: ssl.SSLContext, sock: socket.socket) -> None:
+    """The handshake with the socket already known to the connection, so that it can be cut."""
+    conn.sock = tls = ctx.wrap_socket(
+        sock, server_hostname=conn.host, do_handshake_on_connect=False
+    )
+    tls.do_handshake()
 
 
 class _PinnedHTTP(http.client.HTTPConnection):
@@ -395,7 +413,7 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 
     def connect(self) -> None:
         sock = socket.create_connection((self._ip, self.port), self.timeout)
-        self.sock = self._ctx.wrap_socket(sock, server_hostname=self.host)
+        _tls(self, self._ctx, sock)
 
 
 class _TunnelHTTP(http.client.HTTPConnection):
@@ -426,4 +444,4 @@ class _TunnelHTTPS(http.client.HTTPSConnection):
 
     def connect(self) -> None:
         sock = open_tunnel(self._proxy, self._via, self.port, float(self.timeout or 15))
-        self.sock = self._ctx.wrap_socket(sock, server_hostname=self.host)
+        _tls(self, self._ctx, sock)

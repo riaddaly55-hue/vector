@@ -5,6 +5,13 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-27, evening: review and second audit of 15 to 17 fixed)
+
+- Independent review of 15, 16 and 17: 3/5 each. Second security audit: not passed (1 high: a table heading could freeze the server). All
+  findings are fixed with tests. Next: second review and a short third audit, then review of 4, 8, 9 and `system.*`, then the robot-arm integration test.
+- Changed for plans: a step fed by a web page, paper or file is proposed as `system:plan`, so Guardian asks before it writes or goes online;
+  answers that quote such text are not remembered as verified results.
+
 ## Checkpoint (2026-12-27, later: capabilities 16 and 17 built)
 
 - Audit of 15 and 16 did not pass; all 12 findings fixed (`tests/test_untrusted_text.py`). Second audit, with `lab.compare`, is open.

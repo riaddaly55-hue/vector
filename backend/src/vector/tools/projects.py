@@ -201,7 +201,8 @@ def _remember(svc: Projects, key: str, name: str, d: dict[str, Any], ctx: ToolCo
 
 
 async def _edit(a: EditArgs, ctx: ToolContext) -> ProjectOut:
-    svc, by = _service(ctx), ctx.actor
+    svc = _service(ctx)
+    by = "retrieved text" if ctx.tainted and not ctx.actor.startswith("user:") else ctx.actor
     if a.action in ("create", "example"):
         demo = a.action == "example"
         s = plan.new(example.GOAL if demo else a.goal, a.start)

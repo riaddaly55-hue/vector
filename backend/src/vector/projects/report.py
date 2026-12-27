@@ -10,7 +10,12 @@ from vector.projects.plan import waits_for
 
 def _cell(x: Any) -> str:
     """One line of plain text: nothing in it becomes a heading, a link, a picture or a tag."""
-    return re.sub(r"([\\`*_\[\]<>|])", r"\\\1", " ".join(str(x).split()))
+    text = re.sub(r"([\\`*_\[\]<>|])", r"\\\1", " ".join(str(x).split()))
+    return re.sub(r"^(\d{0,9})([#+\-=~.)])(?=[\s#=~\-]|$)", r"\1\\\2", text)
+
+
+def _chance(p: float) -> str:
+    return "under 1 %" if p < 0.01 else "over 99 %" if p > 0.99 else f"{p:.0%}"
 
 
 def brief(name: str, s: dict[str, Any], f: dict[str, Any]) -> str:
@@ -20,9 +25,14 @@ def brief(name: str, s: dict[str, Any], f: dict[str, Any]) -> str:
         return f"{name}: no tasks yet."
     text = f"{name}: {c['done']} of {total} tasks done ({f['progress']:.0%} of the work)"
     if f["end"]:
-        text += f", {c['doing']} running, {c['blocked']} blocked. Planned end {f['end']}, " \
-                f"with 80 % chance by {f['p80']}"  # fmt: skip
+        text += f", {c['doing']} running, {c['blocked']} blocked. Planned end {f['end']}"
+        if f["end_chance"] is not None:
+            text += f" (chance {_chance(f['end_chance'])}), even odds by {f['p50']}, " \
+                    f"80 % by {f['p80']}"  # fmt: skip
     text += "."
+    if c["blocked"]:
+        text += (f" The {'blocked task counts' if c['blocked'] == 1 else 'blocked tasks count'} "
+                 "as if work could go on today, so the end may be later.")  # fmt: skip
     if f["ready"]:
         of = {t["id"]: t["title"] for t in s["tasks"]}
         text += " Next: " + "; ".join(f"{k} {of[k]}" for k in f["ready"][:3]) + "."

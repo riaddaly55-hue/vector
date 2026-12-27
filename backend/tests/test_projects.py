@@ -248,3 +248,66 @@ def test_chat_reads_it(said: str, tool: str, args: dict[str, Any]) -> None:
 def test_chat_leaves_other_talk_alone(said: str) -> None:
     got = read_intent(said)
     assert got is None or not got.tool_id.startswith("project.")
+
+
+def test_slack_holds_when_people_are_short() -> None:
+    """Every slack is tried: the task takes that much longer and the end stays."""
+    rng = random.Random(3)  # noqa: S311
+    tried = 0
+    for _ in range(40):
+        s = plan.new(start="2026-06-01")
+        s["people"] = 2
+        n = rng.randint(8, 16)
+        plan.add(s, [{"title": f"a{i}", "days": rng.choice([1, 2, 3, 5, 8]),
+                      "needs": [f"#{j + 1}" for j in range(i) if rng.random() < 2 / (i + 1)]}
+                     for i in range(n)], ME)  # fmt: skip
+        f = schedule.forecast(s, MONDAY, runs=1)
+        assert f["chain"] and all(f["tasks"][k]["slack"] == 0 for k in f["chain"])
+        for t in s["tasks"]:
+            if (more := f["tasks"][t["id"]]["slack"]) > 0:
+                tried += 1
+                was, t["days"] = t["days"], t["days"] + more
+                assert schedule.forecast(s, MONDAY, runs=1)["days"] <= f["days"] + 1e-6
+                t["days"] = was
+    assert tried > 50
+
+
+def test_the_chance_of_the_planned_end_is_said() -> None:
+    s = made(*(f"Way {i} | 2-5-12" for i in range(6)), "End | 1 | " +
+             ", ".join(f"Way {i}" for i in range(6)), people=6)  # fmt: skip
+    f = schedule.forecast(s, MONDAY)
+    assert f["end_chance"] < 0.3
+    text = report.brief("P", s, f)
+    assert "%" in text and "even odds" in text.lower()
+
+
+def test_blocked_work_is_said_to_be_counted() -> None:
+    s = made("Order | 2", "Build | 3 | Order")
+    plan.move(s, "T1", "blocked", ME, why="the part is late")
+    assert "blocked" in report.brief("P", s, schedule.forecast(s, MONDAY)).lower()
+
+
+@pytest.mark.parametrize(("said", "tool", "args"), [
+    ("When will project Pump test be finished?", "board", {"project": "Pump test"}),
+    ("What is blocked in project Pump test?", "board", {"project": "Pump test"}),
+    ("متى ينتهي المشروع؟", "board", {}),
+    ("ما المهمة التالية؟", "board", {}),
+    ("ما هي المهمة التالية في مشروع مضخة؟", "board", {"project": "مضخة"}),
+    ("Open the example project", "edit", {"action": "example"}),
+    ("أضف مهمة \"طلاء الإطار\" لمدة يومين بعد T3", "edit",
+     {"action": "add", "tasks": [{"title": "طلاء الإطار", "needs": ["T3"], "days": 2.0}]}),
+    ("قرار في المشروع: استخدام الفولاذ لأنه رخيص", "edit",
+     {"action": "decide", "what": "استخدام الفولاذ", "why": "رخيص"}),
+])  # fmt: skip
+def test_chat_reads_everyday_questions(said: str, tool: str, args: dict[str, Any]) -> None:
+    got = read_intent(said)
+    assert got is not None and got.tool_id == f"project.{tool}" and got.arguments == args
+
+
+@pytest.mark.parametrize("said", [
+    "When will the war be finished?", "What is next?", "Research the market and order parts",
+    "When will project management be a science?",
+])  # fmt: skip
+def test_chat_leaves_everyday_talk_alone(said: str) -> None:
+    got = read_intent(said)
+    assert got is None or not got.tool_id.startswith("project.")
