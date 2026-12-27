@@ -972,12 +972,12 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "model": "L=1\nT=2*pi*sqrt(L/9.81)",
     },
     "lab.records": {},
-    "project.board": {},
     "project.edit": {
         "action": "create",
         "name": "Pump test",
         "lines": "Choose the sensor | 1-2-3\nBuild the rig | 5 | #1",
     },
+    "project.board": {},
     "feasibility.analyze": {"concept": "personal flight pack"},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},

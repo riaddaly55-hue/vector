@@ -83,7 +83,7 @@ Relative error is the error divided by the reference. The cases run again from t
   gave a third too little. Fixed: the course found is checked against its own rates in `lab.model` and in every run of
   `lab.study`, followed again in shorter steps when they disagree, and refused when they still do. 66 cases (5 to 3000 beats,
   three periods, three tolerances) within 0.3 %, 270 random pulse sums within 0.2 %. Also fixed: a corner followed by a wide
-  bell was refused. Seventh review: open.
+  bell was refused. Seventh review: below.
 
 ## Seventh review (3.5 of 5) and what changed
 
@@ -100,3 +100,18 @@ Blocker: pulses were missed without a warning when a state starts at a large val
 False alarms on steep fronts (Van der Pol with μ = 1000 up to t = 3000, autocatalysis) are gone: the check now also looks where
 the solver took its steps. Own trial: 259 random periodic models (6 pulse shapes, starts from 0 to −4 million, 3 to 400 periods, with
 and without a leak) against direct sums: none wrong without a warning, 3 with one.
+
+## Eighth review (74aab23): **4 of 5, approved with fixes, no blockers**
+
+The reviewer ran 481 random periodic models of their own (starts from −4 million to 1 million): no silent error. Not rerun by them:
+the full suite, HUD, chat, Arabic, sources and security (covered by earlier reviews and the audit). Their fixes, made afterwards:
+
+| Finding | Now |
+|---|---|
+| Very stiff models that start in balance (`k = 1e6`, `A = B`) ran out of time | the solver's creeping is recognised and an implicit method (Radau) takes over; the check no longer takes rounding of a fast rate for an event. 5 cases at 2 accuracies: 0.01 to 2.1 s, errors at most 7e-6 (half of them did not finish in 8 s before) |
+| "rises and falls" for a spread of solver noise | "does not change" below 3e-7 of the value |
+| The time-out message did not help with one or two equations | names the fast rate as the likely reason |
+| Limit of number precision not stated | stated in `docs/lab.md` |
+
+After these changes: the reviewer's stiff cases again (117 runs: 116 right without a warning, 1 right with a needless warning),
+169 new random periodic models (0 silent errors, 1 wrong with a warning), `test_inquiry.py` all passed.

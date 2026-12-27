@@ -35,7 +35,10 @@ def check() -> None:
         return
     t = time.monotonic()
     if t > now[0]:
-        raise TooLong("the calculation took too long: use a smaller or simpler problem")
+        raise TooLong(
+            "the calculation took too long: use a smaller or simpler problem; where very fast and "
+            "very slow changes meet, a smaller fast rate often gives the same result"
+        )
     if now[1]():
         raise TooLong("the calculation was cancelled")
     if t > getattr(_now, "rest", 0.0):

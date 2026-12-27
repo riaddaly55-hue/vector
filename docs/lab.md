@@ -78,6 +78,7 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
   source. VECTOR does not read whether the source really says so.
 - Events are kept only as far as they matter to a value: a share below about 1e-5 of what else flows into the same state
   may be lost.
+- A change below about 1e-12 of a value (2e11 of 6e23 atoms) is at the limit of the computer's numbers and comes out inexact.
 - Something that is on for less than about 1/20,000 of the whole time can be missed; usually the answer then says so. A
   quantity that dies away is known to about 1e-10 of its start, not closer. Missed can also be a break that is narrower than the
   steps of a walk; the answer gives the step. Something that switches more than 20,000 times is refused.

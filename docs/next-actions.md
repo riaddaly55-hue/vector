@@ -10,12 +10,12 @@ not here. The mapping from the final vision to the catalog is in
 - Telemetry: live view in the HUD; security audit done (one medium finding: odd frame counts could stall the server; fixed with
   six low ones). Independent review open.
 - Capability 15 (long projects) built: `project.board`, `project.edit`, HUD board. Audit and review open.
-- Running: eighth review of directive 8. Next: capability 16 (deep research), the rest of 17, then the robot-arm integration test.
+- Next: capability 16 (deep research), the rest of 17, then the robot-arm integration test.
 
 ## Checkpoint (2026-12-24: slicing, milling and electronics built)
 
 - Built since: print layers and milling paths (`docs/machine.md`), electronics lab (`docs/electronics.md`), robot arm in one request.
-- #8: seventh review 3.5/5 (small changes of large values); fixed, eighth review running. Electronics: audit passed after ten fixes.
+- #8: seventh review 3.5/5 (small changes of large values); fixed; eighth review **4/5, passed**, its small fixes made. Electronics: audit passed after ten fixes.
 - Telemetry link and wearable display: calculations, live channel and bridge built; the HUD view is next.
 - Owner, later: simavr is GPL 3 as far as known (only matters if VECTOR is passed on). Open: review of the electronics tools; one review of robot arm, `system.*`, drawings,
   slicing and milling; then capabilities 9 (telemetry link), 15 (long projects), 16 (deep research) and 17 of directive 4.

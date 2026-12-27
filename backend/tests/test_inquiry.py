@@ -11,6 +11,7 @@ pytest.importorskip("scipy")
 
 from vector.inquiry import formula, study  # noqa: E402
 from vector.inquiry.study import Factor, Output  # noqa: E402
+from vector.kernel import budget  # noqa: E402
 
 
 def drive(gen, fn, runs=None):
@@ -504,3 +505,18 @@ def test_small_changes_of_large_values_and_steep_fronts(
 ) -> None:
     got = formula.Model(text).run({}, end=end, rtol=rtol)
     assert got["sure"] and got["final"][name] == pytest.approx(right, rel=4e-3)
+
+
+@pytest.mark.parametrize("tol", [1e-9, 1e-7])
+@pytest.mark.parametrize(
+    ("text", "end", "name", "right"),
+    [  # very fast rates in balance from the start: only rounding tells the solver that it is stiff
+        ("k=1e6; dA/dt=-k*A+k*B; dB/dt=k*A-k*B-0.01*B; A(0)=1; B(0)=1", 100, "A", math.exp(-0.5)),
+        ("dp/dt=(1e5+50*sin(2*pi*t)-p)/1e-6; p(0)=1e5; r=p-1e5", 10.25, "r", 50),
+        ("dp/dt=(1e5+0.01*sin(2*pi*t)-p)/1e-4; p(0)=1e5; r=p-1e5", 10.25, "r", 0.01),
+    ],
+)
+def test_stiff_models_that_start_in_balance(text, end, name, right, tol):
+    with budget.limit(20):
+        got = formula.Model(text).run({}, end, rtol=tol)
+    assert got["sure"] and got["final"][name] == pytest.approx(right, rel=1e-5)

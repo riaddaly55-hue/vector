@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.integrate import LSODA
+from scipy.integrate import LSODA, Radau
 from scipy.optimize import brentq
 from scipy.special import erf, gamma
 
@@ -192,6 +192,20 @@ class Pieces:
             out = out * x + power[i]
         back: Arr = out.T
         return back
+
+
+class _Step:
+    """A step of the implicit method, written like those of the other solver."""
+
+    def __init__(self, q: Any) -> None:
+        self.t, self.h = float(q.t), float(q.t - q.t_old)
+        c = np.c_[q.y_old, q.Q]  # powers of (t - start)/h; here from the end of the step
+        n = c.shape[1]
+        self.yh: Arr = c @ np.array([[math.comb(k, j) for j in range(n)] for k in range(n)], float)
+
+    def __call__(self, t: Arr) -> Arr:
+        out: Arr = self.yh @ ((t - self.t) / self.h) ** np.arange(self.yh.shape[1])[:, None]
+        return out
 
 
 def _spread(a: float, b: float, n: int) -> Arr:
@@ -595,7 +609,12 @@ class _Follow:
         solver = LSODA(self.rate, a, self.y, b, max_step=min(most, b - a), rtol=3e-14,
                        atol=allowed)  # fmt: skip
         solver._lsoda_solver._integrator.call_args[1] = allowed
+        steps = 0
         while solver.status == "running":
+            steps += 1
+            if steps % 1500 == 0 and isinstance(solver, LSODA) and self.held_back(solver, b):
+                solver = Radau(self.rate, solver.t, solver.y, b, max_step=min(most, b - a),
+                               rtol=3e-14, atol=allowed)  # fmt: skip
             near = self.reach(low, high, np.abs(solver.y), self.move)
             allowed[:] = base + self.rtol * near + 1e-13 * np.abs(solver.y)
             solver.step()
@@ -613,13 +632,38 @@ class _Follow:
                 continue
             way.t0.append(t0)
             way.t1.append(t1)
-            way.of.append(solver.dense_output())
+            q = solver.dense_output()
+            way.of.append(q if isinstance(solver, LSODA) else _Step(q))
             if self.free:
                 ts = np.linspace(t0, t1, 9)
                 hit = self.first(way, ts, way.of[-1](ts))
                 if hit is not None:
                     return way, hit
         return way, None
+
+    def held_back(self, solver: Any, b: float) -> bool:
+        """Whether the tiny steps come from the method and not from the course. Near a balance of
+        very fast rates the solver sees only rounding errors, never notices that the model is
+        stiff, and creeps along at the edge of its stability."""
+        h = float(solver.t - solver.t_old)
+        if h <= 0 or (b - solver.t) / h < 20_000:
+            return False
+        y, n = np.array(solver.y, float), len(solver.y)
+        there = np.array(self.rate(solver.t, y), float)
+        slopes = np.zeros((n, n))
+        for k in range(n):
+            d = 1e-7 * max(abs(y[k]), self.size[k], self.move[k]) or 1e-7
+            moved = y.copy()
+            moved[k] += d
+            try:
+                slopes[:, k] = (np.array(self.rate(solver.t, moved), float) - there) / d
+            except ValueError:
+                return False
+        if not np.isfinite(slopes).all():
+            return False
+        fast = np.linalg.eigvals(slopes)
+        worst = fast[np.argmax(np.abs(fast))]
+        return bool(-worst.real * h > 0.02 and abs(worst.imag) < -worst.real)
 
     def first(self, way: Pieces, ts: Arr, x: Arr) -> tuple[float, int, float] | None:
         """The first jump over these times."""
@@ -654,6 +698,15 @@ class _Follow:
         wide[first[1:] - 1] = 0  # between two steps
         begin = np.repeat(first[:-1], np.diff(first))
         moved = x - x[:, begin]
+        # a very fast rate turns the last digits of a value into a large change of the rate
+        near = np.maximum(self.size[:, None], np.abs(x))
+        near = self.reach(self.low[:, None], self.high[:, None], near)
+        shift = 10 * (self.used[:, None] + self.rtol * near) + 1e-13 * np.abs(x)
+        others = []
+        for j in range(len(x)):
+            y = x.copy()
+            y[j] += shift[j]
+            others.append(self.look(ts, y))
         for k, f in enumerate(self.s.full):
             r = np.broadcast_to(np.asarray(f(v), float), ts.shape)
             pair = (r + np.append(r[1:], r[-1])) / 2 * wide
@@ -670,6 +723,11 @@ class _Follow:
             high = np.maximum(self.high[k], np.maximum.accumulate(x[k])[ends])
             most = self.reach(low, high, most)
             room = np.maximum(1e-5 * rough, 100 * self.rtol * most)
+            for u in others:
+                off = np.abs(np.broadcast_to(np.asarray(f(u), float), ts.shape) - r)
+                # its usual size within the step (median): an event is only a small part of one
+                off = np.where(np.isfinite(off), off, 0)[np.lexsort((off, step))]
+                room = room + off[first[:-1] + n // 2] * h * n
             with np.errstate(all="ignore"):
                 part = np.maximum.reduceat(np.abs(total - moved[k]), first[:-1]) / room
             out = np.maximum(out, np.where(np.isfinite(part), part, np.where(rough > 0, 2, 0)))

@@ -172,6 +172,8 @@ def sweep(f: Factor, outs: list[Output], n: int) -> Study:
         top, low = int(np.argmax(q)), int(np.argmin(q))
         step = np.diff(q)
         wide = np.ptp(q) or 1.0
+        if wide < 3e-7 * np.abs(q).max():  # below the accuracy of the runs
+            step = np.zeros(1)
         up, down = bool((step >= -1e-6 * wide).all()), bool((step <= 1e-6 * wide).all())
         fact = {
             "output": o.name, "most": float(q[top]), "most_at": float(p[top]),
