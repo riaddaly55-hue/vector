@@ -9,6 +9,8 @@ export interface Tracked { hands: RawHand[]; at: number; ms: number }
 export class HandTracker {
   private worker: Worker | null = null;
   private busy = false;
+  private stopped = false;
+  private giveUp: ((e: Error) => void) | null = null;
   private handle = 0;
   /** when the newest picture that nobody has read yet was taken */
   private fresh: number | null = null;
@@ -19,10 +21,17 @@ export class HandTracker {
 
   async start(): Promise<void> {
     const model = await fetchModel(HAND_MODEL);
+    if (this.stopped) throw new Error("stopped");
     const worker = new Worker(new URL("./hands.worker.ts", import.meta.url), { type: "module" });
     this.worker = worker;
     await new Promise<void>((done, fail) => {
-      worker.onerror = (e) => fail(new Error(e.message || "the hand tracker did not start"));
+      this.giveUp = fail;
+      const broken = (reason: string) => {
+        fail(new Error(reason));
+        this.onFailure?.(reason);
+      };
+      worker.onerror = (e) => broken(e.message || "the hand tracker stopped");
+      worker.onmessageerror = () => broken("the hand tracker sent something unreadable");
       worker.onmessage = (e: MessageEvent<FromWorker>) => {
         const m = e.data;
         if (m.type === "ready") {
@@ -30,8 +39,7 @@ export class HandTracker {
           done();
         } else if (m.type === "failed") {
           this.busy = false;
-          fail(new Error(m.reason));
-          this.onFailure?.(m.reason);
+          broken(m.reason);
         } else {
           this.busy = false;
           this.read(); // the next picture goes over before this one is drawn
@@ -71,6 +79,8 @@ export class HandTracker {
   }
 
   stop(): void {
+    this.stopped = true;
+    this.giveUp?.(new Error("stopped"));
     this.video?.cancelVideoFrameCallback(this.handle);
     this.video = null;
     this.worker?.terminate();

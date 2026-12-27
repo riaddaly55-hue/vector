@@ -399,6 +399,92 @@ describe("camera controller", () => {
     c.dispose();
   });
 
+  /** A browser that answers the question for the camera when the test says so. */
+  function slowMedia() {
+    fakeMedia();
+    const answers: { track: FakeTrack; yes: () => void }[] = [];
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        enumerateDevices: async () => [],
+        getUserMedia: () => new Promise((done) => {
+          const track = new FakeTrack();
+          answers.push({ track, yes: () => done({ getTracks: () => [track], getVideoTracks: () => [track] }) });
+        }),
+      },
+    });
+    return answers;
+  }
+  const turn = () => new Promise((r) => setTimeout(r, 0));
+
+  it.each(["closed", "hidden"])("a stop while the browser still asks holds (%s)", async (how) => {
+    const answers = slowMedia(), report = vi.fn();
+    const c = new CameraController(report, document);
+    c.grantConsent();
+    const started = c.start();
+    await turn();
+    if (how === "closed") c.stop("closed");
+    else {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    }
+    answers[0]!.yes();
+    expect(await started).toBe(false);
+    expect(answers[0]!.track.stopped).toBe(true);
+    expect(c.state).toMatchObject({ phase: "off", capturing: false });
+    expect(report.mock.calls.map((x) => x[0])).toEqual(["consent_granted"]);
+    c.dispose();
+  });
+
+  it("two starts leave one camera, and stop ends it", async () => {
+    const answers = slowMedia();
+    const c = new CameraController(vi.fn(), document);
+    c.grantConsent();
+    const one = c.start();
+    await turn();
+    const two = c.start();
+    await turn();
+    answers[1]!.yes();
+    expect(await two).toBe(true);
+    answers[0]!.yes();
+    expect(await one).toBe(false);
+    expect(answers.map((x) => x.track.stopped)).toEqual([true, false]);
+    expect(c.state.capturing).toBe(true);
+    c.stop();
+    expect(answers[1]!.track.stopped).toBe(true);
+    c.dispose();
+  });
+
+  it("a stop before the first picture is not undone by it", async () => {
+    const { track } = fakeMedia(), report = vi.fn();
+    const c = new CameraController(report, document);
+    let play = () => {};
+    c.attach({ srcObject: null, play: () => new Promise<void>((r) => (play = r)) } as unknown as HTMLVideoElement);
+    c.grantConsent();
+    const started = c.start();
+    await turn();
+    expect(c.state.capturing).toBe(true); // the badge does not wait for the first picture
+    c.stop();
+    play();
+    expect(await started).toBe(false);
+    expect(track.stopped).toBe(true);
+    expect(c.state).toMatchObject({ phase: "off", capturing: false });
+    expect(report.mock.calls.map((x) => x[0])).toEqual(["consent_granted", "camera_started", "camera_stopped"]);
+    c.dispose();
+  });
+
+  it.each(["consent_granted", "camera_started"])("the camera does not run when the gateway refuses (%s)", async (which) => {
+    const { track, getUserMedia } = fakeMedia();
+    const c = new CameraController(async (type) => { if (type === which) throw new Error("403"); }, document);
+    c.grantConsent();
+    expect(await c.start()).toBe(false);
+    expect(getUserMedia).toHaveBeenCalledTimes(which === "consent_granted" ? 0 : 1);
+    expect(track.stopped).toBe(which === "camera_started");
+    expect(c.state).toMatchObject({ phase: "error", problem: "policy", capturing: false });
+    c.dispose();
+  });
+
   it("withdrawing consent stops the camera", async () => {
     const { track } = fakeMedia();
     const c = new CameraController(vi.fn(), document);

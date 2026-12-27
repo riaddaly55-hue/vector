@@ -204,6 +204,7 @@ export class HoloScene {
   private choose(c: { link: Link; part: Link["parts"][number] } | null): void {
     this.chosen?.removeFromParent();
     this.chosen?.geometry.dispose();
+    (this.chosen?.material as THREE.Material | undefined)?.dispose();
     this.chosen = null;
     if (!c) return;
     const g = new THREE.BufferGeometry();

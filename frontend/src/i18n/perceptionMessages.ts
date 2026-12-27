@@ -23,7 +23,7 @@ export const perceptionEn = {
   "sp.problem.no_device": "No camera was found.",
   "sp.problem.in_use": "The camera is in use by another application or could not start.",
   "sp.problem.disconnected": "The camera was disconnected. It is off now.",
-  "sp.problem.policy": "This page is not allowed to use the camera.",
+  "sp.problem.policy": "The camera is switched off in the settings, or VECTOR could not be asked.",
   "sp.problem.failed": "The camera could not start.",
   // consent
   "sp.consent.title": "Use the camera?",
@@ -128,7 +128,7 @@ export const perceptionAr: Record<keyof typeof perceptionEn, string> = {
   "sp.problem.no_device": "لم يُعثر على كاميرا.",
   "sp.problem.in_use": "الكاميرا مستخدمة من تطبيق آخر أو تعذّر تشغيلها.",
   "sp.problem.disconnected": "فُصلت الكاميرا. هي متوقفة الآن.",
-  "sp.problem.policy": "هذه الصفحة غير مسموح لها باستخدام الكاميرا.",
+  "sp.problem.policy": "الكاميرا معطّلة في الإعدادات، أو تعذّر سؤال VECTOR.",
   "sp.problem.failed": "تعذّر تشغيل الكاميرا.",
   "sp.consent.title": "استخدام الكاميرا؟",
   "sp.consent.body": "لن ينظر V.E.C.T.O.R. عبر الكاميرا إلا ما دامت هذه المساحة تُظهرها قيد التشغيل. يجري التعرف على الأشياء والأيدي والنصوص داخل هذا المتصفح؛ لا تُرسل الإطارات ولا تُخزَّن ولا تُسجَّل. تصل إلى V.E.C.T.O.R. على هذا الجهاز النتائج المنظَّمة التي تطلبها فقط (التسميات والمواقع في الصورة والنص). لا يوجد تعرف على الوجوه ولا تحديد لهوية الأشخاص.",

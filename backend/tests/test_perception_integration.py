@@ -200,6 +200,38 @@ def test_event_detail_is_filtered(
     )
     e = next(e for e in ctx.guardian.audit.recent(20) if e.action == "perception.camera_started")
     assert e.payload == {"width": 1280}
+    bad = {"action": "<b>x</b>\n", "width": "wide", "ms": -1, "mode": "active"}
+    client.post(f"{API}/events", headers=auth, json={"type": "gesture_action", "detail": bad})
+    e = next(e for e in ctx.guardian.audit.recent(20) if e.action == "perception.gesture_action")
+    assert e.payload == {"mode": "active"}
+
+
+def test_gestures_cannot_bury_the_audit_log(
+    client: TestClient, auth: dict[str, str], ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc = ctx.tools.base.perception
+    assert svc is not None
+    now = 1000.0
+    monkeypatch.setattr(svc, "_clock", lambda: now)
+    consent(client, auth)
+
+    def wave(n: int) -> None:
+        for _ in range(n):
+            r = client.post(f"{API}/events", headers=auth, json={"type": "gesture_action"})
+            assert r.status_code == 200
+
+    wave(60)
+    lines = [e for e in ctx.guardian.audit.recent(200) if e.action == "perception.gesture_action"]
+    assert len(lines) == 40
+    # consent and the camera are never held back
+    for _ in range(50):
+        client.post(f"{API}/events", headers=auth, json={"type": "camera_stopped"})
+    stops = [e for e in ctx.guardian.audit.recent(200) if e.action == "perception.camera_stopped"]
+    assert len(stops) == 50
+    now += 61
+    wave(1)
+    last = next(e for e in ctx.guardian.audit.recent(5) if e.action == "perception.gesture_action")
+    assert last.payload == {"held_back": 20}
 
 
 def test_disabled_perception_refuses_everything(ctx: AppContext) -> None:

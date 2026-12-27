@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -59,21 +60,41 @@ class RememberBody(BaseModel):
     language: str = Field(default="en", pattern="^(en|ar)$")
 
 
-_ALLOWED_DETAIL = {
-    "width",
-    "height",
-    "fps",
-    "facing",
-    "reason",
-    "mode",
-    "action",
-    "gesture",
-    "blocks",
-    "language",
-    "ms",
-    "frames",
-    "source",
-}
+_NUMBERS = {"width", "height", "fps", "blocks", "ms", "frames"}
+_WORDS = {"facing", "reason", "mode", "action", "gesture", "language", "source"}
+_WORD = re.compile(r"[\w.: -]{1,80}")
+# what hands and text reading may write into the audit log: lines a minute for each kind.
+# Consent and the camera's own events are always written.
+_CHATTY = {"gesture_mode_changed", "gesture_action", "ocr_run"}
+_PER_MINUTE = 40
+
+
+def _clean(detail: dict[str, Any]) -> dict[str, Any]:
+    """Only the known keys, each with the kind of value it is for."""
+    out: dict[str, Any] = {}
+    for k, v in detail.items():
+        if k in _NUMBERS and isinstance(v, int | float) and not isinstance(v, bool):
+            if 0 <= v <= 1e6:
+                out[k] = v
+        elif k in _WORDS and isinstance(v, str) and _WORD.fullmatch(v):
+            out[k] = v
+    return out
+
+
+class _Pace:
+    """Counts the lines of each chatty event and holds back those beyond the limit."""
+
+    def __init__(self) -> None:
+        self._seen: dict[str, tuple[float, int]] = {}
+
+    def held(self, kind: str, now: float) -> int | None:
+        """None: write nothing. Otherwise how many were held back since the last line."""
+        since, n = self._seen.get(kind, (now, 0))
+        left = 0
+        if now - since >= 60:
+            left, since, n = max(0, n - _PER_MINUTE), now, 0
+        self._seen[kind] = (since, n + 1)
+        return left if n < _PER_MINUTE else None
 
 
 class ServicePerceptionPort:
@@ -126,6 +147,7 @@ def _verified(path: Path, sha: str) -> bool:
 
 def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
     router = APIRouter(prefix=f"{api_prefix}/perception", dependencies=deps)
+    pace = _Pace()
 
     def svc(c: Any) -> PerceptionService:
         s: PerceptionService | None = c.tools.base.perception
@@ -157,10 +179,7 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
 
     @router.post("/events")
     def event(body: EventBody, c: Ctx) -> dict[str, Any]:
-        detail = {k: v for k, v in body.detail.items() if k in _ALLOWED_DETAIL}
-        for k, v in detail.items():
-            if isinstance(v, str):
-                detail[k] = v[:80]
+        detail = _clean(body.detail)
         try:
             st = svc(c).record_event(body.type, detail)
         except PerceptionError as exc:
@@ -168,6 +187,12 @@ def build_router(api_prefix: str, deps: list[Any]) -> APIRouter:
                 ACTOR, f"perception.{body.type}", "refused", {"code": exc.code, **detail}
             )
             raise fail(exc) from exc
+        if body.type in _CHATTY:
+            held = pace.held(body.type, svc(c).now())
+            if held is None:
+                return st
+            if held:
+                detail["held_back"] = held
         c.guardian.audit.append(ACTOR, f"perception.{body.type}", "recorded", detail)
         return st
 

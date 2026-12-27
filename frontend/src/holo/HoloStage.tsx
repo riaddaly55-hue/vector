@@ -53,6 +53,7 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
   const hands = useRef(new HoloGestures());
   const smooth = useRef(new Map<string, LandmarkSmoother>());
   const scrub = useRef(0);
+  const [broken, setBroken] = useState(false);
   const [asking, setAsking] = useState(true);
   const [mode, setMode] = useState<GestureMode>("off");
   const [lit, setLit] = useState<string[]>([]);
@@ -95,7 +96,7 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
     const ro = new ResizeObserver(fit);
     ro.observe(box.current!);
     fit();
-    void s.load(glb, linkOf, poseAt(angles)).then(() => box.current?.setAttribute("data-triangles", String(s.triangles)));
+    s.load(glb, linkOf, poseAt(angles)).then(() => box.current?.setAttribute("data-triangles", String(s.triangles)), () => scene.current === s && setBroken(true));
     let raf = 0, last = performance.now();
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -236,16 +237,22 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
     const tk = new HandTracker();
     tracker.current?.stop();
     tracker.current = tk;
+    // without hand tracking the camera has no purpose here
+    const failed = () => {
+      if (tracker.current !== tk) return;
+      setTrackerState("failed");
+      camera.stop("tracker_failed");
+    };
     try {
       await tk.start();
     } catch {
-      if (tracker.current === tk) setTrackerState("failed");
+      failed();
       tk.stop();
       return;
     }
     if (tracker.current !== tk || !video.current || !camera.state.capturing) return tk.stop();
     tk.onHands = (r) => onHandsRef.current(r);
-    tk.onFailure = () => setTrackerState("failed");
+    tk.onFailure = failed;
     tk.follow(video.current);
     setTrackerState("ready");
     for (const c of hands.current.setOn(true)) run(c, performance.now());
@@ -272,6 +279,11 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // the studio behind this view must not undo anything meanwhile
+      if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -280,6 +292,13 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [close]);
+
+  // nothing behind the hologram can be reached with the keyboard while it is open
+  useEffect(() => {
+    const behind = [...(box.current?.parentElement?.children ?? [])].filter((x) => x !== box.current && !x.hasAttribute("inert"));
+    for (const x of behind) x.setAttribute("inert", "");
+    return () => { for (const x of behind) x.removeAttribute("inert"); };
+  }, []);
 
   // the meter and the list of gestures are refreshed a few times a second, not with every picture
   useEffect(() => {
@@ -331,7 +350,9 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
   };
 
   const live = cam.capturing;
-  const hint = !live ? tr("mouse") : trackerState === "starting" ? tr("starting") : trackerState === "failed" ? tr("failed")
+  const waiting = cam.phase === "requesting";
+  const hint = broken ? tr("broken") : waiting ? tr("waiting") : cam.problem && !live ? t(`sp.problem.${cam.problem}` as MessageKey)
+    : trackerState === "failed" ? tr("failed") : !live ? tr("mouse") : trackerState === "starting" ? tr("starting")
     : mode === "active" ? (meter.seen ? tr("active") : tr("lost")) : tr("wake");
   return (
     <div className="vx-holo" ref={box} role="dialog" aria-label={tr("title")} data-testid="holo" data-mode={mode} dir={lang === "ar" ? "rtl" : "ltr"}>
@@ -343,7 +364,7 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
         <strong>{result.name}</strong>
         {/* while the camera runs, the application's own red badge with its stop button is on top of this view */}
         {!live && <span className="vx-holo-badge" data-testid="holo-camera">{tr("off")}</span>}
-        {!live && !asking && <button type="button" data-testid="holo-start" onClick={() => setAsking(true)}>{tr("start")}</button>}
+        {!live && !asking && !waiting && <button type="button" data-testid="holo-start" onClick={() => setAsking(true)}>{tr("start")}</button>}
         <button type="button" aria-label={tr("close")} data-testid="holo-close" onClick={close}>×</button>
       </div>
       {asking && !live && (
@@ -360,7 +381,7 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
         </ul>
       )}
       <div className="vx-holo-foot">
-        <span className="vx-holo-hint" data-testid="holo-hint" role="status">{cam.problem && !live ? tr("camera_failed") : hint}</span>
+        <span className="vx-holo-hint" data-testid="holo-hint" role="status">{hint}</span>
         {part && <span className="vx-holo-part" data-testid="holo-part"><bdi>{part}</bdi></span>}
         {live && trackerState === "ready" && (
           <small data-testid="holo-meter">
