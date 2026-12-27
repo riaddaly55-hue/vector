@@ -551,7 +551,7 @@ class ToolService:
                 ),
             )
             ctx = self._ctx(rec.actor, rec.id)
-            ctx.cancel = cancel
+            ctx.cancel, ctx.origin, ctx.tainted = cancel, dict(rec.origin), rec.tainted
             rss0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             t0 = time.monotonic()
             status, error, out = "completed", None, None

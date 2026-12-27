@@ -1811,8 +1811,77 @@ _POLYMERS = (
 )  # fmt: skip
 
 
+_FIT = re.compile(
+    r"^(?:(?:and|then|و)\s*)?(?:please\s+)?(?:fit|find|determine|adjust|عاير|أوجد|جد|لائم)\s+"
+    r"(?:the\s+values?\s+(?:of\s+)?|قيم(?:ة)?\s+)?(?P<names>[A-Za-z_]\w*"
+    r"(?:(?:\s*[,،]\s*(?:and\s+)?|\s+and\s+|\s+و\s*)[A-Za-z_]\w*){0,3})"
+    r"(?:\s+(?:to|from)\s+(?:the|this|these)\s+(?:data|table|measurements|results))?$",
+    re.I)  # fmt: skip
+_EQUATION = re.compile(r"[A-Za-z_]\w*(?:\s*/\s*dt|\s*\(\s*0\s*\)|')?\s*=[^=]+")
+
+
+def _equation(piece: str) -> bool:
+    """ "y = 2*x", not "y = 2*x and order new parts": no two words side by side."""
+    right = re.sub(r"\[[^\]]*\]|#.*", " ", piece.partition("=")[2])
+    right = re.sub(r"\b(?:if|else|and|or|not)\b(?=.*\belse\b)|\belse\b", "+", right)
+    return bool(_EQUATION.fullmatch(piece)) and not re.search(r"[\w)]\s+[^\W\d]", right.strip())
+
+
+_BESIDE = re.compile(
+    r"^(?:please\s+)?(?:compare|check|test|قارن)\s+(?:(?:this|these|the|my|هذه|هذا)\s+)?"
+    r"(?:(?:measured|test|القياسات|النتائج|الجدول|البيانات)\s*)?"
+    r"(?:(?:data|table|measurements|results|values)\s+)?"
+    r"(?:with|to|against|مع|ب)\s*(?:(?:the|this|my)\s+)?(?:model|equations?|formula|theory|النموذج|"
+    r"المعادلة|المعادلات)?\s*:?\s*", re.I)  # fmt: skip
+
+
+def _beside(text: str) -> EngineIntent | None:
+    """A pasted table after the equations it is to be compared with: "Compare with
+    y = k*x, k = 2, fit k" and then the rows."""
+    if len(text) > 200_000:
+        return None
+    lines = [x.strip() for x in text.strip().splitlines() if x.strip()]
+    number = r"[+\-\u2212]?[\d.]+(?:[eE][+\-]?\d+)?"
+    row = re.compile(rf"{number}(?:\s*[,;\t]\s*{number})+")
+    first = next((i for i, x in enumerate(lines[:60]) if row.fullmatch(x)), None)
+    if first is None or first < 2 or len(lines) - first < 3:
+        return None
+    if not all(re.search(r"\d", x) and re.search(r"[,;\t]", x) for x in lines[first:]):
+        return None
+    head = first - 1
+    if "=" in lines[head]:
+        return None  # no headings
+    if not re.search(r"[A-Za-z_\u0600-\u06ff]{2}|\b\w\b\s*[,;\t]", lines[head]):
+        return None
+    before = "\n".join(lines[:head]).translate(_AR_NUM)
+    before = re.sub(r"\s+(?:and|و)\s*(?=[A-Za-z_]\w*\s*=)", ";", before)
+    if len(before) > 4000 or "=" not in before:
+        return None
+    model, fit = [], []
+    for piece in _pieces(_BESIDE.sub("", before, count=1)):
+        if m := _FIT.match(piece):
+            fit += re.findall(r"[A-Za-z_]\w*", re.sub(r"\band\b", " ", m["names"]))
+        elif _equation(piece):
+            model.append(piece)
+        else:
+            return None
+    if not model or len(fit) > 4:
+        return None
+    args: dict[str, Any] = {"model": "\n".join(model), "csv": "\n".join(lines[head:])}
+    if fit:
+        args["fit"] = [{"name": k} for k in dict.fromkeys(fit)]
+    return EngineIntent(
+        "lab.compare",
+        args,
+        "virtual laboratory",
+        {"en": "Test data against the model", "ar": "بيانات الاختبار مقابل النموذج"},
+    )
+
+
 def pasted_table(text: str) -> EngineIntent | None:
-    """A pasted table of measurements, with at most a short line before it."""
+    """A pasted table of measurements, with at most a short line before it, or after equations."""
+    if beside := _beside(text):
+        return beside
     lines = [x.strip() for x in text.strip().splitlines() if x.strip()]
     first = next((i for i, x in enumerate(lines[:3]) if len(re.split(r"[,;\t]", x)) > 1), None)
     if first is None or len(lines) - first < 5 or len(text) > 200_000:
@@ -2273,7 +2342,7 @@ def _lab(text: str) -> EngineIntent | None:
         stop = _UNTIL.match(re.sub(r"^and\s+|^و\s*", "", piece, flags=re.I))
         if stop and end is None:
             end, unit = float(stop[1]), (stop[2] or "").lower()
-        elif re.fullmatch(r"[A-Za-z_]\w*(?:\s*/\s*dt|\s*\(\s*0\s*\)|')?\s*=[^=]+", piece):
+        elif _equation(piece):
             lines.append(piece)
         else:
             return None

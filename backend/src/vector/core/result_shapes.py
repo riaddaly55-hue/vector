@@ -584,6 +584,16 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ),
         ("data.runs", "runs made"),
     ],
+    "lab.compare": [
+        _TEXT,
+        ("data.match.rmse", "typical difference, calculated against measured"),
+        (
+            "data.match.verdict",
+            "agrees: scatter of the test explains it; differs; pattern: follows a course; "
+            "unknown: no repeats and no scatter given",
+        ),
+        ("data.fit", "none without fit; else rows[i] with name, value, range"),
+    ],
     "lab.benchmarks": [
         _TEXT,
         ("data.passed", "cases within their tolerance"),
@@ -972,6 +982,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "factors": [{"name": "h", "low": 0.02, "high": 0.1}],
         "outputs": [{"name": "m"}, {"name": "d", "most": 5000}],
     },
+    "lab.compare": {},
     "lab.benchmarks": {"field": "telecommunications"},
     "lab.fields": {},
     "lab.investigate": {

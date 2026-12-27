@@ -72,6 +72,21 @@ from the stored executions of VECTOR; a run cannot be typed in. Whether an idea 
 - **Resources**: a study measures its first run and then takes as many runs as fit the time allowed; when it must take
   fewer, it says so. Short jobs come first. Without a graphics processor everything runs on the processor.
 
+## Test results against a calculation (`lab.compare`)
+
+The view **Test data**, or a table pasted in the chat below its equations. The table (CSV; headings may name units) is
+compared with equations or with one of VECTOR's own models, row by row:
+
+- **How far apart**: typical and average difference, in the unit and in per cent; the worst row; rows far outside the others.
+- **Verdict**: *agrees* or *contradicts* only when the scatter is known, from repeated rows (F test) or given (chi-square), at 95 %.
+  Too few repeats never count as agreement: the verdict is then *open*. A difference that grows with a factor or runs in
+  waves is reported even without repeats.
+- **Values from the data**: up to a few constants are fitted by least squares, with 95 % ranges. With enough settings a quarter is
+  held back and predicted. Constants that the data cannot tell apart, or that end at the edge of their range, are named.
+- **Checked against** certified values of NIST (Misra1a), R's documented fits (Treloar 1974, Kwan 1976) and Forbes 1857.
+
+The table is taken as given. A model fitted to a table is not proven by the same table.
+
 ## Limits
 
 - "Checked against a published value" means that one result of one setting agrees with a number that was typed in with its

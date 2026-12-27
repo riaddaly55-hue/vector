@@ -435,7 +435,8 @@ def sentences(n: Normalized, *, max_len: int = 700) -> list[Span]:
             continue
         start = ps
         for m in _BOUNDARY.finditer(n.text, ps, pe):
-            before = n.text[start : m.start()].rstrip()
+            # only the end is looked at: a text of nothing but initials stays quick
+            before = n.text[max(start, m.start() - 60) : m.start()].rstrip()
             last = before.rsplit(" ", 1)[-1].rstrip(".!?").lower()
             if last in ABBREVIATIONS or (
                 re.fullmatch(r"[A-Z]", before[-2:-1] or "")

@@ -352,3 +352,10 @@ def settings(s: dict[str, Any], by: str, *, start: str = "", people: int | None 
     if goal is not None:
         s["goal"] = goal.strip()[:2000]
     _log(s, by, "settings changed")
+
+
+def within(s: dict[str, Any]) -> None:
+    """Refuse a plan whose calendar would run out of years: all tasks one after the other."""
+    days = sum(max(t["days"], t.get("most") or 0) for t in s["tasks"] if t["status"] not in CLOSED)
+    if days * 7 / max(1, len(s["week"])) > 365_000:
+        raise PlanError("the tasks of this project take more than a thousand years together")

@@ -119,6 +119,19 @@ class ResearchEngine:
 
     # ---- public API ---------------------------------------------------------------------
 
+    def asked_in(self, origin: dict[str, Any]) -> tuple[str | None, str]:
+        """Project and privacy of the chat request a research comes from. A request that cannot
+        be found counts as confidential; without any (the workspace) it is personal."""
+        task_id, conversation = origin.get("core"), origin.get("conversation")
+        if not task_id and not conversation:
+            return None, "personal"
+        with self.store.read() as uow:
+            task = uow.tasks.get(str(task_id)) if task_id else None
+            conv = uow.conversations.get(str(conversation)) if conversation else None
+        known = (task.understanding if task else {}) or {}
+        level = str(known.get("route_privacy") or known.get("privacy") or "confidential")
+        return (conv.project_id if conv else None), level if level in PRIVACY else "confidential"
+
     async def create(
         self,
         text: str,
@@ -128,7 +141,10 @@ class ResearchEngine:
         privacy: str = "personal",
         options: dict[str, Any] | None = None,
         background: bool = False,
+        foreign: bool = False,
     ) -> dict[str, Any]:
+        """``foreign``: the question was made from retrieved material. Then every search of this
+        research asks the owner, and no model reads the question in the owner's name."""
         self._user(actor)
         if not text.strip():
             raise ResearchError("invalid", "the research question is empty")
@@ -156,8 +172,14 @@ class ResearchEngine:
         )
         with self.store.transaction() as uow:
             uow.research.insert_research(row)
-        if content.has_untrusted(text) and self.tools is not None:
-            self.tools.mark_untrusted(f"request:{row.id}", "question", "user_quoted")
+        if self.tools is not None:
+            if foreign or content.has_untrusted(text):
+                kind = "retrieved" if foreign else "user_quoted"
+                self.tools.mark_untrusted(f"request:{row.id}", "question", kind)
+            elif row.privacy == "confidential":  # leaves this computer only when the owner agrees
+                self.tools.mark_untrusted(f"request:{row.id}", "question", "confidential")
+        if foreign:
+            options = {**(options or {}), "foreign": True}
         return await self.run(row.id, actor=actor, options=options, background=background)
 
     async def run(
@@ -771,7 +793,10 @@ class ResearchEngine:
         else:
             spec = question.understand(research.question)
             note = None
-            if spec.language in ("ar", "mixed"):
+            own = content.direct_text(research.question).strip()
+            if not own or opts.get("foreign"):
+                note = "the question is not the asker's own words, so no model translates it"
+            elif spec.language in ("ar", "mixed"):
                 try:
                     said = await translate(
                         self.router, spec.question, privacy=research.privacy, actor=opts["actor"]
@@ -916,7 +941,9 @@ class ResearchEngine:
             and rows[sid].status == "acquired"
             and (rows[sid].research_id == research.id or sid in acq.reused)
         ]
-        usable, excluded_ft = self._full_text_relevance(spec, research, usable)
+        usable, excluded_ft = await asyncio.to_thread(
+            self._full_text_relevance, spec, research, usable
+        )
         astatus = (
             "completed"
             if usable and not acq.pending and not acq.failed
@@ -970,8 +997,9 @@ class ResearchEngine:
 
         # 9-10: extraction and classification
         s0 = t()
-        evidence = extract(spec, run.id, usable)
-        figure, from_values = synthesis.values(spec, usable, evidence)
+        # beside the event loop: papers are long and their text is not ours
+        evidence = await asyncio.to_thread(extract, spec, run.id, usable)
+        figure, from_values = await asyncio.to_thread(synthesis.values, spec, usable, evidence)
         evidence += from_values
         st["extract"] = self._stage(
             run,

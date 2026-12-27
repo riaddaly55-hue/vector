@@ -18,11 +18,13 @@ Without a proxy configuration the client connects directly, as before.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import ipaddress
 import re
 import socket
 import ssl
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -267,6 +269,11 @@ class WebClient:
             if remaining <= 0:
                 raise ToolError("timeout", "the request timed out")
             conn = self._connection(t, min(remaining, p.timeout_s))
+            # headers or a body that come drop by drop keep every single read alive: at the
+            # deadline the connection is cut from outside
+            cut = threading.Timer(remaining, _cut, (conn,))
+            cut.daemon = True
+            cut.start()
             try:
                 conn.request(
                     "GET",
@@ -279,6 +286,8 @@ class WebClient:
                     },
                 )
                 resp = conn.getresponse()
+                if time.monotonic() >= deadline:
+                    raise ToolError("timeout", "the request timed out")
                 if resp.status in (301, 302, 303, 307, 308):
                     loc = resp.getheader("Location")
                     if not loc:
@@ -313,13 +322,15 @@ class WebClient:
                 if declared and declared.isdigit() and int(declared) > limit * 4:
                     raise ToolError("response_too_large", "the response is too large")
                 body = b""
-                while len(body) <= limit:  # a site that sends drop by drop is stopped, too
+                while len(body) <= limit:
                     if time.monotonic() > deadline:
                         raise ToolError("timeout", "the request timed out")
-                    piece = resp.read(min(262_144, limit + 1 - len(body)))
+                    piece = resp.read1(min(262_144, limit + 1 - len(body)))
                     if not piece:
                         break
                     body += piece
+                if time.monotonic() >= deadline and len(body) <= limit:
+                    raise ToolError("timeout", "the request timed out")
                 truncated = len(body) > limit
                 return Fetched(
                     url=url,
@@ -338,18 +349,33 @@ class WebClient:
             except TimeoutError as exc:
                 raise ToolError("timeout", "the request timed out") from exc
             except ssl.SSLError as exc:
+                if time.monotonic() >= deadline:
+                    raise ToolError("timeout", "the request timed out") from exc
                 raise ToolError("tls_error", f"TLS failure: {exc.reason}") from exc
             except (http.client.HTTPException, ValueError) as exc:
+                if time.monotonic() >= deadline:
+                    raise ToolError("timeout", "the request timed out") from exc
                 raise ToolError(
                     "malformed_response", f"invalid HTTP response: {type(exc).__name__}"
                 ) from exc
             except ConnectionError as exc:
+                if time.monotonic() >= deadline:
+                    raise ToolError("timeout", "the request timed out") from exc
                 raise ToolError("unreachable", "the site could not be reached") from exc
             except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise ToolError("timeout", "the request timed out") from exc
                 raise ToolError("unreachable", f"network error: {exc.strerror or exc}") from exc
             finally:
+                cut.cancel()
                 conn.close()
         raise ToolError("too_many_redirects", f"more than {p.max_redirects} redirects")
+
+
+def _cut(conn: http.client.HTTPConnection) -> None:
+    with contextlib.suppress(OSError):
+        if conn.sock is not None:
+            conn.sock.shutdown(socket.SHUT_RDWR)
 
 
 class _PinnedHTTP(http.client.HTTPConnection):

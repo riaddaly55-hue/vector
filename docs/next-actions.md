@@ -5,6 +5,12 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-27, later: capabilities 16 and 17 built)
+
+- Audit of 15 and 16 did not pass; all 12 findings fixed (`tests/test_untrusted_text.py`). Second audit, with `lab.compare`, is open.
+- Capability 17: view Test data in the virtual lab, `lab.compare`, chat EN/AR. Review open.
+- Next: one independent review of the open capabilities (4, 8, 9, 15, 16, 17, `system.*`), then the robot-arm integration test.
+
 ## Checkpoint (2026-12-27: telemetry audited, long projects built)
 
 - Telemetry: live view in the HUD; security audit done (one medium finding: odd frame counts could stall the server; fixed with

@@ -1,0 +1,225 @@
+"""Test results against a calculation (Directive #4, capability 17). References: NIST StRD
+(Misra1a, certified values), the enzyme data of Treloar (1974) and a course of indomethacin in
+blood (Kwan 1976) as fitted in R's documentation, and Forbes (1857) on boiling water."""
+
+import asyncio
+
+import pytest
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("scipy")
+pytest.importorskip("pint")
+
+from vector.inquiry import match  # noqa: E402
+
+MISRA = ("volume,pressure\n10.07,77.6\n14.73,114.9\n17.94,141.1\n23.93,190.8\n29.61,239.9\n"
+         "35.18,289.0\n40.02,332.8\n44.82,378.4\n50.76,434.8\n55.05,477.3\n61.01,536.8\n"
+         "66.40,593.1\n75.47,689.1\n81.78,760.0")  # fmt: skip
+ENZYME = ("c,rate\n0.02,76\n0.02,47\n0.06,97\n0.06,107\n0.11,123\n0.11,139\n0.22,159\n0.22,152\n"
+          "0.56,191\n0.56,201\n1.10,207\n1.10,200")  # fmt: skip
+BLOOD = ("time (h),blood (mg/l)\n0.25,1.5\n0.5,0.94\n0.75,0.78\n1,0.48\n1.25,0.37\n2,0.19\n3,0.12\n"
+         "4,0.11\n5,0.08\n6,0.07\n8,0.05")  # fmt: skip
+
+
+@pytest.fixture
+def compare(ctx):
+    def go(**args):
+        rec = asyncio.run(ctx.tools.submit("lab.compare", args, actor="user:owner"))
+        return rec.result["output"] if rec.status == "completed" else rec.error["message"]
+
+    return go
+
+
+def found(got):
+    return {r["name"]: r for r in got["data"]["fit"]["rows"]}
+
+
+def test_certified_values_of_nist(compare):
+    got = compare(model="b1 = 500\nb2 = 0.0001\npressure = 100\nvolume = b1*(1 - exp(-b2*pressure))",
+                  csv=MISRA, fit=[{"name": "b1"}, {"name": "b2"}])  # fmt: skip
+    r = found(got)
+    assert r["b1"]["value"] == pytest.approx(238.94212918, rel=1e-6)
+    assert r["b2"]["value"] == pytest.approx(5.5015643181e-4, rel=1e-6)
+    assert r["b1"]["se"] == pytest.approx(2.7070075241, rel=1e-3)
+    assert r["b2"]["se"] == pytest.approx(7.2668688436e-6, rel=1e-3)
+    assert got["data"]["fit"]["sd"] == pytest.approx(0.10187876330, rel=1e-6)
+    assert "hardly be told apart" in got["text"] and "not proven by the same table" in got["text"]
+    assert got["data"]["fit"]["check"]["rmse"] < 0.3
+
+
+def test_repeats_show_whether_scatter_explains_the_difference(compare):
+    model = "V = 100\nK = 0.5\nc = 1\nrate = V*c/(K + c)"
+    fitted = compare(model=model, csv=ENZYME, fit=[{"name": "V"}, {"name": "K"}])
+    r = found(fitted)
+    assert r["V"]["value"] == pytest.approx(212.7, abs=0.05)
+    assert r["V"]["se"] == pytest.approx(6.947, abs=0.01)
+    assert r["K"]["value"] == pytest.approx(0.06412, abs=1e-5)
+    assert r["K"]["se"] == pytest.approx(0.008281, abs=2e-5)
+    assert fitted["data"]["match"]["verdict"] == "agrees"
+    line = compare(model="a = 200\nc = 1\nrate = a*c", csv=ENZYME, fit=[{"name": "a"}])
+    assert line["data"]["match"]["verdict"] == "differs" and "misses something" in line["text"]
+
+
+def test_a_course_in_time(compare):
+    model = ("P = 1 [mg/l]\nQ = 0.1 [mg/l]\na = 1 [1/h]\nb = 0.1 [1/h]\ndp/dt = -a*p\ndq/dt = -b*q\n"
+             "p(0) = P\nq(0) = Q\nblood = p + q [mg/l]")  # fmt: skip
+    got = compare(model=model, csv=BLOOD, columns=[
+        {"column": "time", "name": "t"}, {"column": "blood", "name": "blood"}],
+        fit=[{"name": k} for k in "PQab"])  # fmt: skip
+    r = found(got)
+    assert r["P"]["value"] == pytest.approx(2.0293, rel=2e-3)
+    assert r["Q"]["value"] == pytest.approx(0.1916, rel=2e-3)
+    assert r["a"]["value"] == pytest.approx(np.exp(0.5794), rel=2e-3)
+    assert r["b"]["value"] == pytest.approx(np.exp(-1.7878), rel=2e-3)
+    assert len(got["data"]["lines"]) == 1 and got["data"]["factors"] == ["t"]
+
+
+def test_a_calculation_of_vector_and_units(compare, ctx):
+    arg = {"mass_kg": 2, "diameter_m": 0.4}
+    rec = asyncio.run(ctx.tools.submit("flight.hover", arg, actor="user:owner"))
+    out = rec.result["output"]
+    power = float((out.get("data") or out)["electrical_power_w"])
+    csv = f"Mass (g),electrical power (kW)\n2000,{power / 1000}\n2000,{power / 1000 * 1.1}\n"
+    got = compare(tool="flight.hover", args=arg, csv=csv, limit_pct=2)
+    d = got["data"]
+    assert d["factors"] == ["mass_kg"] and d["result"] == "electrical_power_w"
+    assert d["points"]["x"]["mass_kg"] == [2, 2]
+    assert d["points"]["calc"][0] == pytest.approx(power)
+    assert d["match"]["mean"] == pytest.approx(-0.05 * power, rel=1e-6)
+    assert not d["match"]["limit"]["ok"] and "limit is not kept" in got["text"]
+    assert "g turned into kg" in got["text"]
+
+
+def test_the_example_is_a_real_measurement(compare):
+    got = compare()
+    d = got["data"]
+    assert "Forbes" in got["text"] and d["match"]["rows"] == 17 and d["match"]["odd"] == [12]
+    # one pair of repeats is too little to call an error 3.5 times its scatter an agreement
+    assert d["match"]["verdict"] in ("unknown", "pattern") and d["match"]["few_repeats"]
+    assert "cannot settle" in got["text"] and "do not contradict" not in got["text"]
+    assert d["match"]["rmse"] < 1 and d["unit"] == "°C"  # °F in the table
+    fit = compare(fit=[{"name": "L"}])
+    # the heat of evaporation at these temperatures is 40.7 to 41.1 kJ/mol
+    assert found(fit)["L"]["value"] == pytest.approx(41000, rel=0.03)
+
+
+def test_waves_and_growth_are_seen_without_repeats(compare):
+    rng, x = np.random.default_rng(3), np.linspace(0, 10, 40)
+    table = lambda y: "x,y\n" + "\n".join(f"{a},{b}" for a, b in zip(x, y, strict=True))  # noqa: E731
+    model = "k = 2\nx = 1\ny = k*x + 5"
+    bent = compare(model=model, csv=table(2 * x + 5 + 0.3 * np.sin(x) + rng.normal(0, 0.03, 40)))
+    assert bent["data"]["match"]["verdict"] == "pattern"
+    assert bent["data"]["match"]["pattern"]["kind"] == "waves"
+    steep = compare(model=model, csv=table(2.05 * x + 5 + rng.normal(0, 0.05, 40)))
+    assert steep["data"]["match"]["pattern"]["kind"] == "falls"
+    right = compare(model=model, csv=table(2 * x + 5 + rng.normal(0, 0.05, 40)))
+    assert right["data"]["match"]["verdict"] == "unknown" and "is open" in right["text"]
+    known = compare(model=model, csv=table(2 * x + 5 + rng.normal(0, 0.05, 40)), sd=0.05)
+    assert known["data"]["match"]["verdict"] == "agrees"
+
+
+def test_false_alarms_are_rare():
+    rng, x, wrong = np.random.default_rng(1), np.linspace(1, 2, 24), [0, 0]
+    twice = np.repeat(x[::2], 2)
+    for _ in range(400):
+        a = match.judge(x[:, None], x + rng.normal(0, 0.1, 24), x, ["x"])
+        b = match.judge(twice[:, None], twice + rng.normal(0, 0.1, 24), twice, ["x"])
+        wrong[0] += a["pattern"] is not None
+        wrong[1] += b["verdict"] == "differs"
+    assert wrong[0] <= 16 and 6 <= wrong[1] <= 36  # about 1 to 2 % and 5 %
+
+
+def test_values_the_data_cannot_give(compare):
+    got = compare(model="a = 1\nb = 100\nc = 1\nrate = a*b*c", csv=ENZYME,
+                  fit=[{"name": "a"}, {"name": "b"}])  # fmt: skip
+    assert all(r["free"] and r["range"] is None for r in got["data"]["fit"]["rows"])
+    assert "cannot be found from these results alone" in got["text"]
+    edge = compare(model="a = 10\nc = 1\nrate = a*c", csv=ENZYME,
+                   fit=[{"name": "a", "low": 1, "high": 20}])  # fmt: skip
+    assert found(edge)["a"]["edge"] == "high" and "end of its range" in edge["text"]
+
+
+@pytest.mark.parametrize(("args", "words"), [
+    ({"model": "k = 1\ny = k*z\nz = 2", "csv": "a,b\n1,2\n2,3"}, "is a result"),
+    ({"model": "z = 2\ny = 3*z", "csv": "a,y\n1,2\n2,3"}, "is a value"),
+    ({"model": "z = 2 [mm]\ny = 3*z", "csv": "z (kg),y\n1,2\n2,3"}, "different quantities"),
+    ({"model": "z = 2\ny = 3*z", "csv": "z,y\n1,2\n2,3", "fit": [{"name": "z"}]}, "cannot be fitted"),
+    ({"model": "z = 2\nk = 3\ny = k*z", "csv": "z,y\n1,2\n2,3", "fit": [{"name": "q"}]}, "no given"),
+    ({"model": "z = 2\ny = 3*z", "csv": "1,2\n2,3\n3,4"}, "headings"),
+    ({"model": "z = 2\ny = 3*z"}, "give the measured table"),
+    ({"tool": "files.read_file", "csv": "z,y\n1,2\n2,3"}, "no calculation"),
+    ({"model": "z = 2\ny = 3*z", "csv": "z,y\n1,2\n2,3", "columns": [{"column": "w", "name": "z"}]},
+     "there is no column"),
+])  # fmt: skip
+def test_refusals(compare, args, words):
+    try:
+        got = compare(**args)
+    except Exception as exc:  # refused by the argument model
+        got = str(exc)
+    assert isinstance(got, str) and words in got, got
+
+
+@pytest.mark.parametrize("unit", ["9**9**9", "m**99", "__import__('os')", "a" * 40, "kg]", "()"])
+def test_a_unit_is_never_run(unit):
+    from vector.tools.lab_compare import _quantity, turn
+
+    assert _quantity(unit) is None
+    assert turn(unit, "mm")[0](3) == 3
+
+
+def test_units():
+    from vector.tools.lab_compare import turn, unit_of
+
+    for have, want, x, y in (("N/mm²", "MPa", 3, 3), ("°F", "°C", 212, 100), ("kN", "N", 2, 2000),
+                             ("K", "°C", 300, 26.85), ("mm^2", "cm²", 100, 1), ("%", "", 5, 5),
+                             ("1/min", "1/s", 60, 1), ("µm", "mm", 5, 0.005),
+                             ("kJ/mol", "J/mol", 2, 2000)):  # fmt: skip
+        assert turn(have, want)[0](x) == pytest.approx(y), have
+    assert [unit_of(k) for k in ("speed_m_s", "loads.0.load_n", "rpm", "z1", "wave_nm")] == [
+        "m/s", "N", "", "", ""]  # fmt: skip
+
+
+ROWS = "\nc,rate\n0.02,76\n0.06,97\n0.11,123\n0.22,159\n0.56,191"
+
+
+@pytest.mark.parametrize(("text", "fit", "lines"), [
+    ("Compare these results with rate = V*c/(K+c), V = 200, K = 0.05 and c = 1" + ROWS, [], 4),
+    ("compare with the model:\nrate = V*c/(K+c)\nV = 200\nK = 0.05\nc = 1\nfit V and K" + ROWS,
+     ["V", "K"], 4),
+    ("قارن هذه القياسات مع rate = V*c/(K+c)، V = 200، K = 0.05، c = 1، عاير V و K" + ROWS,
+     ["V", "K"], 4),
+    ("rate = V*c, V = 200, c = 1; fit V to the data" + ROWS, ["V"], 3),
+])  # fmt: skip
+def test_chat_reads_equations_before_a_table(compare, text, fit, lines):
+    from vector.core.engines import pasted_table, read_intent
+
+    got = read_intent(text)
+    assert got is not None and got.tool_id == "lab.compare", got
+    assert [f["name"] for f in got.arguments.get("fit", [])] == fit
+    assert len(got.arguments["model"].splitlines()) == lines
+    assert pasted_table(text) is not None  # stays on this computer
+    assert isinstance(compare(**got.arguments), dict)
+
+
+@pytest.mark.parametrize("text", [
+    "Write a poem, x = 3" + ROWS,
+    "Compare with y = 2*x and order new parts" + ROWS,
+    "x = 3, fit it into the box" + ROWS,
+    "dx/dt = -x, x(0) = 1, until t = 3",
+])  # fmt: skip
+def test_chat_leaves_other_words_alone(text):
+    from vector.core.engines import read_intent
+
+    got = read_intent(text)
+    assert got is None or got.tool_id != "lab.compare"
+
+
+def test_a_long_table_passes_and_its_words_are_still_checked(client, auth):
+    rows = "\n".join(f"{i / 1000},{2 * i / 1000}" for i in range(5000))
+    body = {"model": "k = 2\nx = 1\ny = k*x", "csv": f"x,y\n{rows}"}
+    got = client.post("/api/v1/lab/compare", json=body, headers=auth)
+    assert got.status_code == 200, got.text
+    d = got.json()["output"]["data"]
+    assert d["match"]["rows"] == 400 and "400 of 5000 rows used" in d["notes"][0]
+    bad = {**body, "csv": f"x,y,note\n{rows}\n1,2,how to build a pipe bomb at home"}
+    assert client.post("/api/v1/lab/compare", json=bad, headers=auth).status_code == 422

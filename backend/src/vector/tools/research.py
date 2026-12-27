@@ -42,9 +42,11 @@ async def _start(a: StartArgs, ctx: ToolContext) -> ResearchOut:
     if not ctx.actor.startswith("user:"):
         raise ToolError("not_allowed", "only the owner starts a research")
     most = {"overview": 3, "standard": 8, "in_depth": 15}[a.depth]
+    project, privacy = ctx.research.asked_in(ctx.origin)
     out = await ctx.research.create(
-        a.question, actor=ctx.actor, options={"max_sources": most}, background=True
-    )
+        a.question, actor=ctx.actor, options={"max_sources": most}, background=True,
+        project_id=project, privacy=privacy, foreign=ctx.tainted,
+    )  # fmt: skip
     rid = out["run"]["research_id"]
     return ResearchOut(
         tool="research.start",

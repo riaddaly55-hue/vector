@@ -239,7 +239,8 @@ def lines(a: dict[str, Any]) -> list[str]:
 
     def cite(label: str, page: int | None, url: str) -> str:
         name = label + (f", p. {page}" if page else "")
-        return f"[[{name}]]({url})" if url else f"[{name}]"
+        to = re.sub(r"[()<>\[\]\s\\]", lambda m: f"%{ord(m[0]):02X}", url)
+        return f"[[{name}]]({to})" if url else f"[{name}]"
 
     def plain(s: str) -> str:  # text of a source must not become markup
         return re.sub(r"([\\`*_\[\]<>|])", r"\\\1", " ".join(s.split()))

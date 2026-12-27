@@ -17,4 +17,7 @@ and are listed as refused. No model took part, except for putting the Arabic que
 Automated: `backend/tests/test_deep_research.py` (values, units, agreement, copies, page
 citations, the whole way against a local server) and `frontend/src/test/research.test.tsx`.
 
-Not done: independent review, security audit, reading of tables, papers of publishers tried live.
+Security audit of 2026-12-27: not passed (3 high, 4 medium, 5 lower findings). All are fixed, with
+tests in `backend/tests/test_untrusted_text.py`; the second audit is open.
+
+Not done: independent review, reading of tables, papers of publishers tried live.

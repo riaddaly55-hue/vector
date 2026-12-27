@@ -137,6 +137,53 @@ class StudyArgs(Target):
         return self
 
 
+class ColumnIn(Args):
+    column: Path = Field(description="heading of the table")
+    name: Path = Field(description="given value of the model or argument of the tool; 't' for "
+                       "the time; '-' to leave it out; for the measured result: name of the "
+                       "calculated one")  # fmt: skip
+    unit: str = Field(default="", max_length=24, description="unit of the column, when the "
+                      "heading has none")  # fmt: skip
+
+
+class FitIn(Args):
+    name: Path = Field(description="value to find")
+    low: Num | None = Field(default=None, description="none: a hundredth of today's value")
+    high: Num | None = None
+
+
+class CompareArgs(Target):
+    csv: str = Field(default="", max_length=200_000,
+                     description="measured table as CSV text with one row of headings and units; "
+                     "empty: a published example")  # fmt: skip
+    columns: list[ColumnIn] = Field(
+        default_factory=list,
+        max_length=12,
+        description="what the columns are; none: found by their headings",
+    )
+    output: str = Field(default="", max_length=120,
+                        description="calculated result the test measured; none: found by the "
+                        "headings")  # fmt: skip
+    fit: list[FitIn] = Field(default_factory=list, max_length=4,
+                             description="values to find from the results")  # fmt: skip
+    sd: Num | None = Field(default=None, gt=0, description="standard deviation of one "
+                           "measurement, in the unit of its column")  # fmt: skip
+    limit_pct: Num | None = Field(default=None, gt=0, le=1000,
+                                  description="difference allowed, %")  # fmt: skip
+    seconds: Num = Field(default=60, ge=5, le=240, description="time allowed for the runs")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _example(cls, x: Any) -> Any:
+        if isinstance(x, dict) and not str(x.get("csv") or "").strip():
+            if x.get("model") or x.get("tool"):
+                return x  # refused with words when it runs
+            from vector.tools.lab_compare import EXAMPLE
+
+            return {**x, **EXAMPLE}
+        return x
+
+
 class BenchArgs(Args):
     field: str = Field(default="", max_length=60)
     slow: bool = Field(default=True, description="also the cases that take longer")
@@ -648,6 +695,12 @@ async def _study(a: StudyArgs, ctx: ToolContext) -> LabOut:
         text += f"{sum(rig.refused.values())} settings were refused, mostly: {top}. "
     text += f"{done} runs in {took:.3g} s. Simulated, not measured."
     return LabOut(tool="lab.study", data=json.loads(_json(data)), text=text)
+
+
+async def _compare(a: CompareArgs, ctx: ToolContext) -> LabOut:
+    from vector.tools.lab_compare import compare
+
+    return await compare(a, ctx)
 
 
 class _Done:
@@ -1200,6 +1253,10 @@ _TOOLS: list[tuple[str, str, str, type[Args], Handler, float, bool]] = [
      "VECTOR's calculations: sweep one value, map two, find which value matters (sensitivity), "
      "the effect of scatter, the best values within limits, how far each value may move, or a "
      "small formula for the model.", StudyArgs, _study, 300, False),
+    ("compare", "Test results against a calculation", "Compare a measured table (CSV) with a model "
+     "written as equations or one of VECTOR's calculations: differences, whether the scatter of "
+     "the test explains them, courses in time, and values of the model fitted to the results.",
+     CompareArgs, _compare, 300, False),
     ("benchmarks", "Benchmarks against references", "Run VECTOR's own models against published "
      "values, exact solutions and measurements and report the errors.",
      BenchArgs, _benchmarks, 300, False),

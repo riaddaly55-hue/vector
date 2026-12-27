@@ -302,11 +302,12 @@ class Model:
 
     def run(
         self, changed: dict[str, float], end: float = 10.0, points: int = 300, rtol: float = 1e-9,
-        peaks: set[str] | None = None,
+        peaks: set[str] | None = None, at: list[float] | None = None,
     ) -> dict[str, Any]:  # fmt: skip
         """All values; with rates also the course in time up to ``end``. ``most`` and ``least``
         belong to the course itself, not to the points returned. With ``peaks`` only these names
-        get them and the line is left out, which saves time in a study."""
+        get them and the line is left out, which saves time in a study. ``at``: times the line
+        must hold, instead of evenly spread ones."""
         lost = set(changed) - set(self.values)
         if lost:
             raise FormulaError(f"{min(lost)[:32]} is not a value of this model")
@@ -350,6 +351,8 @@ class Model:
                     points = 2
                 t = np.linspace(0, end, points)
                 t = np.unique(np.r_[t, when]) if len(when) <= 60 else t
+                if at is not None:
+                    t = np.unique(np.asarray(at, dtype=float))
                 line = course.table(s, p, t)
         except course.CourseError as exc:
             raise FormulaError(str(exc)) from exc

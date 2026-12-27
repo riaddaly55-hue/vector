@@ -39,6 +39,13 @@
 .vx-vl-formula { margin: 0; padding: 10px 14px; border-inline-start: 2px solid var(--vx-accent); background: var(--vx-surface); font-family: var(--vx-font-mono); font-size: 13px; line-height: 1.6; }
 .vx-vl-values { max-width: 460px; font-size: 14px !important; }
 .vx-vl-values tr[data-given] { color: var(--vx-text-dim); }
+.vx-vl-form .vx-vl-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 6px; }
+.vx-vl-pair bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-vl-pair select { min-width: 0; }
+.vx-vl-picks { display: flex; flex-wrap: wrap; gap: 5px; }
+.vx-vl-picks button[aria-pressed="true"] { border-color: var(--vx-accent); background: var(--vx-accent-soft); color: var(--vx-accent-bright); }
+.vx-vl-standing[data-bad] { border-color: var(--vx-orange); }
+.vx-ms-verify .vx-vl-values { width: 100%; margin: 10px 0; }
 .vx-vl-keep { margin-top: 14px; }
 .vx-vl-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .vx-vl-list button { display: grid; gap: 2px; width: 100%; text-align: start; }

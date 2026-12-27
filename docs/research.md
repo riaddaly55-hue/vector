@@ -41,9 +41,15 @@ decided the run goes on by itself. "What did the research find?" gives the answe
   are tried; each is a tool call that Guardian decides. An Arabic question is put into English by
   a model through the Router (only the asker's own words are sent, on the asker's behalf); if no
   model is allowed, the report says so.
-* **Reading** (`vector.papers`): PDFium in a process of its own: no network, no other process, no
-  file writes, 40 s, 2 GB, 48 MB per document. Without the `documents` extra or on a failure the
-  older reader in Python is used.
+* **Whose words**: a question made from retrieved text or private material does not search by
+  itself: each search waits for the owner. Research from the chat keeps the privacy and the project
+  of the request. A no to a paper is also a no to its copies. A site may redirect to another public
+  address without a new question; every address is checked, and private ones are refused.
+* **Reading** (`vector.papers`): PDFium in a process of its own with 40 s, 2 GB and 48 MB per
+  document. Before it looks at the document it gives up the network (empty network namespace), all
+  files (Landlock), root, and further processes. Where the system does not offer one of these (old
+  Linux, macOS, containers without namespaces) that one is missing and the others hold. Without the
+  `documents` extra or on a failure the older reader in Python is used, in the same closed process.
 * **Values** (`research/units.py`, `research/figures.py`): when the question asks for a known
   property of something (about 40 properties: strengths, moduli, conductivities, temperatures,
   efficiencies, ...), numbers with a fitting unit are taken from the sentences that name the

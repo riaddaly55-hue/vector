@@ -181,6 +181,7 @@ PLANNER_TOOLS: tuple[str, ...] = (
     # virtual laboratory (docs/lab.md): any model as equations, experiments, reference cases
     "lab.model",
     "lab.study",
+    "lab.compare",
     "lab.benchmarks",
     "lab.fields",
     "lab.investigate",

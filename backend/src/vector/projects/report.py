@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from vector.projects.plan import waits_for
 
 
 def _cell(x: Any) -> str:
-    return " ".join(str(x).split()).replace("|", "\\|")
+    """One line of plain text: nothing in it becomes a heading, a link, a picture or a tag."""
+    return re.sub(r"([\\`*_\[\]<>|])", r"\\\1", " ".join(str(x).split()))
 
 
 def brief(name: str, s: dict[str, Any], f: dict[str, Any]) -> str:
@@ -29,7 +31,13 @@ def brief(name: str, s: dict[str, Any], f: dict[str, Any]) -> str:
 
 def write(name: str, s: dict[str, Any], f: dict[str, Any]) -> str:
     of = {t["id"]: t for t in s["tasks"]}
-    out = [f"# {_cell(name)}", "", *([s["goal"], ""] if s["goal"] else []), brief(name, s, f), ""]
+    out = [
+        f"# {_cell(name)}",
+        "",
+        *([_cell(s["goal"]), ""] if s["goal"] else []),
+        _cell(brief(name, s, f)),
+        "",
+    ]
     if f["end"]:
         out += [
             f"Forecast of {f['today']}: {f['days']:.1f} working days with {s['people']} "
@@ -53,14 +61,18 @@ def write(name: str, s: dict[str, Any], f: dict[str, Any]) -> str:
                 for k in f["chain"]] + [""]  # fmt: skip
     stuck = [t for t in s["tasks"] if t["status"] == "blocked"]
     if stuck:
-        out += ["## Blocked", ""] + [f"- {t['id']} {_cell(t['title'])}: {t['why']}" for t in stuck]
+        out += ["## Blocked", ""] + [
+            f"- {t['id']} {_cell(t['title'])}: {_cell(t['why'])}" for t in stuck
+        ]
         out.append("")
     if s["decisions"]:
         out += ["## Decisions", ""]
         for d in s["decisions"]:
             gone = f" (replaced by {d['replaced']})" if d["replaced"] else ""
-            out.append(f"- **{d['id']}** {d['at'][:10]}{gone}: {d['what']} Because: {d['why']}"
-                       + (f" Not taken: {d['instead']}" if d["instead"] else ""))  # fmt: skip
+            out.append(f"- **{d['id']}** {d['at'][:10]}{gone}: {_cell(d['what'])} "
+                       f"Because: {_cell(d['why'])}"
+                       + (f" Not taken: {_cell(d['instead'])}" if d["instead"] else "")
+                       )  # fmt: skip
         out.append("")
     if s["tasks"]:
         out += ["## Tasks", "", "| | Task | Part | State | Days | Needs | From | To |",

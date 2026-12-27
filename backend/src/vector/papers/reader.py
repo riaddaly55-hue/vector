@@ -32,20 +32,34 @@ def clean(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", _CONTROL.sub("", text.translate(_LIGATURES))).strip()
 
 
-def read(data: bytes) -> dict[str, Any] | None:
-    """The document as ``tools.pdf.extract`` returns it, or ``None``."""
-    if not available():
-        return None
+def _work(data: bytes, *more: str) -> dict[str, Any]:
+    """One document through the confined process; empty when it failed or took too much."""
     try:
         done = subprocess.run(  # noqa: S603  # nosec B603  # our own file, no shell
             [sys.executable, "-I", str(WORKER), str(MOST_PAGES), str(MOST_CHARS), str(CPU_S),
-             str(MEMORY_MB)],
+             str(MEMORY_MB), *more],
             input=data, capture_output=True, timeout=TIME_S, env={}, cwd="/", check=False,
         )  # fmt: skip
         got = json.loads(done.stdout) if done.returncode == 0 else {}
     except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def plain(data: bytes, module: str, max_inflate: int, max_streams: int) -> dict[str, Any]:
+    """The document through ``extract`` of our own reader, in the same confined process.
+    ``refused``: code and message, when it cannot be read."""
+    got = _work(data, module, str(max_inflate), str(max_streams))
+    return got or {"refused": ["malformed_document", "the PDF cannot be read within the limits "
+                               "of time and memory"]}  # fmt: skip
+
+
+def read(data: bytes) -> dict[str, Any] | None:
+    """The document as ``tools.pdf.extract`` returns it, or ``None``."""
+    if not available():
         return None
-    if not isinstance(got, dict) or not isinstance(got.get("pages"), list):
+    got = _work(data)
+    if not isinstance(got.get("pages"), list):
         return None
     pages = [clean(str(p)) for p in got["pages"]]
     if not any(pages):

@@ -9,6 +9,7 @@ taints the research scope, so tool actions proposed later in it need approval.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import uuid
@@ -255,10 +256,11 @@ async def acquire(
             rec = tools.get_record(s.execution_id)
             meta = s.body.get("provider_metadata") or {}
             for n, url in enumerate(_copies(meta, tools.base.web)):
-                if rec.status not in ("failed", "refused"):
-                    break
+                denied = (rec.error or {}).get("code") == "approval_denied"
+                if denied or rec.status not in ("failed", "refused"):
+                    break  # no to a paper is a no to its copies
                 rec = await _fetch(ctx, url, f"{s.id}:{n}")
-            s = ingest(ctx.store, s, rec, clock())
+            s = await asyncio.to_thread(ingest, ctx.store, s, rec, clock())
             if s.status in ("awaiting_approval", "pending"):
                 result.pending.append(_pending(s))
             elif s.status != "acquired":
@@ -389,7 +391,7 @@ async def acquire(
             continue
         tries -= 1
         budget -= rec.status in ("completed", "awaiting_approval", "proposed", "running")
-        src = ingest(ctx.store, src, rec, clock())
+        src = await asyncio.to_thread(ingest, ctx.store, src, rec, clock())
         if src.status == "acquired":
             result.acquired.append(src.id)
         elif src.status in ("awaiting_approval", "pending"):

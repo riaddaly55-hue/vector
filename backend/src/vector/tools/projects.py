@@ -184,6 +184,8 @@ def _remember(svc: Projects, key: str, name: str, d: dict[str, Any], ctx: ToolCo
     """The owner's decisions are also a memory of the project, so that chat recalls them."""
     if svc.memory is None or not ctx.actor.startswith("user:"):
         return ""
+    if ctx.tainted:
+        return " It is not kept in memory: it was made from retrieved text, not said by you."
     try:
         got = svc.memory.remember(
             f"Decision in {name}: {d['what']} Because: {d['why']}"[:500],
@@ -211,6 +213,7 @@ async def _edit(a: EditArgs, ctx: ToolContext) -> ProjectOut:
         elif a.tasks or a.lines.strip():
             plan.add(s, _tasks(a), by)
         _set_up(s, a, ctx)
+        plan.within(s)
         name = a.name or (example.NAME if demo else "")
         key = svc.store.create(name, s, by)
         return await _said(svc, key, name, s, "Project opened.", [t["id"] for t in s["tasks"]])
@@ -219,6 +222,11 @@ async def _edit(a: EditArgs, ctx: ToolContext) -> ProjectOut:
         ref = _title_of(a, ctx)
 
     def work(s: dict[str, Any]) -> tuple[str, list[str], Any]:
+        got = change(s)
+        plan.within(s)  # refused before it is kept
+        return got
+
+    def change(s: dict[str, Any]) -> tuple[str, list[str], Any]:
         if a.action == "add":
             made = plan.add(s, _tasks(a), by)
             return f"{len(made)} added.", [t["id"] for t in made], None

@@ -151,11 +151,15 @@ def _docx(data: bytes) -> dict[str, Any]:
 
 
 def _pdf(data: bytes) -> dict[str, Any]:
-    if data.startswith(b"%PDF-"):
-        got = reader.read(data)
-        if got is not None:
-            return got
-    return pdf.extract(data, max_inflate=MAX_INFLATE, max_streams=MAX_STREAMS)
+    """PDFium first, then our own reader; both in the confined process, never in this one."""
+    if not data.startswith(b"%PDF-"):
+        raise ToolError("malformed_document", "not a PDF file")
+    if (got := reader.read(data)) is not None:
+        return got
+    got = reader.plain(data, pdf.__name__, MAX_INFLATE, MAX_STREAMS)
+    if "refused" in got:
+        raise ToolError(*got["refused"])
+    return got
 
 
 def extract_bytes(fmt: str, data: bytes) -> dict[str, Any]:

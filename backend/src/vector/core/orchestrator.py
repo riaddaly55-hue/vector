@@ -2355,6 +2355,8 @@ class CoreEngine:
                 "generated_by": RULES,
                 "tool_id": intent.tool_id,
                 "execution_id": res.execution_id,
+                # text of papers and pages stays data when a model reads this turn later
+                **({"quotes": True} if intent.tool_id.startswith(_QUOTING) else {}),
             },
         )
         ver = res.output.get("verification")
@@ -3288,6 +3290,10 @@ _TOOL_WORDS = re.compile(
 
 
 _FAILED_OUTCOME = re.compile(r"Request '.*' ended as (?:failed|cancelled|blocked)", re.S)
+
+
+#: tools whose answers quote what others wrote
+_QUOTING = ("web.", "research.", "documents.", "files.")
 
 
 def wants_tools(text: str) -> bool:

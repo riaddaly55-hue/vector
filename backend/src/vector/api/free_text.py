@@ -30,6 +30,18 @@ def _apart(text: str) -> str:
     return _ARTICLE.sub("a ", _HUMP.sub(" ", text))
 
 
+#: a line of a table that holds nothing but numbers: no word in it that could be read
+_NUMBERS = re.compile(
+    r"(?m)^(?:[\d\s.,;+\-\u2212\"]|(?<=\d)[eE](?=[+\-\d]))*\d[\s\";,.]*$\n?")  # fmt: skip
+
+
+def _words(text: str) -> str:
+    """The text without the rows of numbers of a long table; every row with a letter stays."""
+    if len(text) <= 1000:
+        return text
+    return "".join(x for x in text.splitlines(keepends=True) if not _NUMBERS.fullmatch(x))
+
+
 def _crossing(texts: list[str]) -> str | None:
     for text in texts:
         words = text.replace("_", " ")
@@ -40,7 +52,7 @@ def _crossing(texts: list[str]) -> str | None:
 
 
 async def guard_arguments(c: Any, arguments: Any, action: str) -> None:
-    texts = _texts(arguments, [])
+    texts = [_words(t) for t in _texts(arguments, [])]
     if len(texts) > COUNT or any(len(t) > EACH for t in texts) or sum(map(len, texts)) > TOGETHER:
         raise HTTPException(
             status_code=413,

@@ -45,6 +45,9 @@ class ToolContext:
     research: Any = None  # vector.research.ResearchEngine | None (set when it is built)
     actor: str = "user:owner"
     execution_id: str = ""
+    origin: dict[str, str] = field(default_factory=dict)
+    #: the arguments came from retrieved material: not the owner's own words, whoever the actor is
+    tainted: bool = False
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
 
 
