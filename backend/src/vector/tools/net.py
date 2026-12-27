@@ -64,7 +64,8 @@ class NetPolicy:
     allowed_hosts: frozenset[str] = frozenset()  # owner-configured exceptions (e.g. SearXNG)
     allow_any_port: bool = False
     max_bytes: int = 2_000_000
-    max_document_bytes: int = 10 * 1_048_576  # documents (PDF/DOCX) fetched by URL
+    max_document_bytes: int = 48 * 1_048_576  # documents (PDF/DOCX) fetched by URL
+    document_timeout_s: float = 90.0
     timeout_s: float = 15.0
     max_redirects: int = 5
     # Strict destination allowlist (exact, canonical host names). When set, every URL and
@@ -257,7 +258,7 @@ class WebClient:
         ceiling = p.max_document_bytes if accept & DOC_TYPES else p.max_bytes
         limit = min(max_bytes or p.max_bytes, ceiling)
         start = time.monotonic()
-        deadline = start + p.timeout_s
+        deadline = start + (p.document_timeout_s if accept & DOC_TYPES else p.timeout_s)
         redirects: list[str] = []
         current = url
         for _ in range(p.max_redirects + 1):
@@ -265,7 +266,7 @@ class WebClient:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ToolError("timeout", "the request timed out")
-            conn = self._connection(t, remaining)
+            conn = self._connection(t, min(remaining, p.timeout_s))
             try:
                 conn.request(
                     "GET",
@@ -311,7 +312,14 @@ class WebClient:
                 declared = resp.getheader("Content-Length")
                 if declared and declared.isdigit() and int(declared) > limit * 4:
                     raise ToolError("response_too_large", "the response is too large")
-                body = resp.read(limit + 1)
+                body = b""
+                while len(body) <= limit:  # a site that sends drop by drop is stopped, too
+                    if time.monotonic() > deadline:
+                        raise ToolError("timeout", "the request timed out")
+                    piece = resp.read(min(262_144, limit + 1 - len(body)))
+                    if not piece:
+                        break
+                    body += piece
                 truncated = len(body) > limit
                 return Fetched(
                     url=url,

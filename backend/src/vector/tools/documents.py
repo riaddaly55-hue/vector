@@ -30,6 +30,7 @@ from xml.etree import ElementTree
 
 from pydantic import Field
 
+from vector.papers import reader
 from vector.tools import pdf
 from vector.tools.base import Args, Out, Tool, ToolContext, define
 from vector.tools.files import _health
@@ -38,6 +39,7 @@ from vector.tools.summarize import extractive
 from vector.tools.workspace import Workspace, sha256_bytes
 
 MAX_DOC = 10 * 1_048_576
+MAX_WEB_DOC = 48 * 1_048_576  # papers with photographs reach 40 MB
 MAX_INFLATE = 40 * 1_048_576
 MAX_STREAMS = 2000
 FORMATS = {
@@ -149,6 +151,10 @@ def _docx(data: bytes) -> dict[str, Any]:
 
 
 def _pdf(data: bytes) -> dict[str, Any]:
+    if data.startswith(b"%PDF-"):
+        got = reader.read(data)
+        if got is not None:
+            return got
     return pdf.extract(data, max_inflate=MAX_INFLATE, max_streams=MAX_STREAMS)
 
 

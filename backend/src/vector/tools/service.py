@@ -135,6 +135,7 @@ class ToolService:
             forge=b.forge,
             lab=b.lab,
             projects=b.projects,
+            research=b.research,
             actor=actor,
             execution_id=execution_id,
             cancel=self._cancels.setdefault(execution_id, asyncio.Event())

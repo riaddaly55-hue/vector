@@ -22,6 +22,7 @@ from typing import Any, Protocol
 from vector.persistence.models import ResearchProjectRow
 from vector.persistence.ports import Store
 from vector.research.models import ResearchSpec
+from vector.research.question import search_words
 
 ACTOR = "agent:research"
 
@@ -132,6 +133,7 @@ async def _search(
                 "primary_category",
                 "publication_type",
                 "publication_type_basis",
+                "open_copies",
             )
             if r.get(k)
         }
@@ -198,7 +200,7 @@ class ScholarlySearch:
             ctx,
             self.name,
             "web.search_scholarly",
-            {"query": ctx.spec.question[:300], "provider": self.name, "max_results": 5},
+            {"query": search_words(ctx.spec), "provider": self.name, "max_results": 10},
             "scholarly",
         )
 

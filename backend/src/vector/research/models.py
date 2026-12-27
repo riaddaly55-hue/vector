@@ -86,6 +86,7 @@ class ResearchSpec(_M):
     method: Literal["deterministic_rules"] = "deterministic_rules"
     original_question: str  # verbatim, never changed
     question: str  # the user's own words (quoted/pasted material excluded)
+    english: str | None = None  # an Arabic question in English, for searching papers
     language: Language
     question_type: str
     objectives: list[str]
@@ -171,4 +172,6 @@ class Report(_M):
     # Day 16: linked programming analyses (static code analysis); never evidence or findings
     programming: list[dict[str, Any]] = Field(default_factory=list)
     discovery: list[dict[str, Any]] = Field(default_factory=list)
+    # values and statements of the sources with page, link and confidence (research.synthesis)
+    answer: dict[str, Any] | None = None
     notice: str

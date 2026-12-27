@@ -37,3 +37,39 @@
 .vx-kg-detail { margin-top: 10px; padding: 8px; border: var(--vx-hair) solid var(--vx-line); }
 .vx-kg-detail h4 { margin: 4px 0; font-weight: 500; overflow-wrap: anywhere; }
 .vx-kg-edges-list { margin: 0; padding-inline-start: 16px; font-size: 11px; }
+/* the answer: values of the sources on one scale, then statements */
+.vx-ra { border: var(--vx-hair) solid var(--vx-line); padding: 12px 14px; margin: 0 0 14px; }
+.vx-ra-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 2px; }
+.vx-ra-head strong { font-size: 24px; font-weight: 500; color: var(--vx-accent-bright); }
+.vx-ra-sure { border: var(--vx-hair) solid var(--vx-line); padding: 1px 7px; font-size: 11px; color: var(--vx-text-2); }
+.vx-ra-sure[data-level="high"] { border-color: var(--vx-accent-bright); color: var(--vx-text); }
+.vx-ra-sure[data-level="medium"] { border-color: var(--vx-accent); }
+.vx-ra-sure[data-level="low"] { border-style: dashed; }
+.vx-ra-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 6px; font-size: 11px; color: var(--vx-text-2); }
+.vx-ra-legend i { position: static; display: inline-block; transform: none; vertical-align: middle; }
+.vx-ra-legend .vx-ra-dot[data-computed] { transform: rotate(45deg); }
+.vx-ra-legend .vx-ra-mid { height: 11px; }
+.vx-ra-values ul, .vx-ra-points { list-style: none; margin: 0; padding: 0; }
+.vx-ra-values li { display: grid; grid-template-columns: minmax(80px, 130px) minmax(140px, 1fr) minmax(0, 150px) 74px; gap: 12px; align-items: center; min-height: 22px; font-size: 12px; }
+.vx-ra-values li > :first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vx-ra-values li > .vx-ms-dim { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.vx-ra-values li[data-out] { color: var(--vx-text-dim); }
+.vx-ra a { color: var(--vx-accent); }
+.vx-ra-track { position: relative; align-self: stretch; margin: 0 8px; }
+.vx-ra-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--vx-line); opacity: 0.5; }
+.vx-ra-mid { position: absolute; top: 0; bottom: 0; width: 1px; border-inline-start: 1px dashed var(--vx-text-2); }
+.vx-ra-bar { position: absolute; top: calc(50% - 1px); height: 2px; background: var(--vx-accent); }
+.vx-ra-dot { position: absolute; top: 50%; width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; background: var(--vx-accent); border: 1.5px solid var(--vx-accent); transform: translate(-50%, -50%); }
+.vx-ra-dot[data-computed] { border-radius: 0; transform: translate(-50%, -50%) rotate(45deg); }
+.vx-ra-dot[data-out] { background: var(--vx-bg); }
+.vx-ra-axis .vx-ra-track span { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--vx-text-dim); }
+.vx-ra-axis > span { font-size: 11px; color: var(--vx-text-dim); }
+.vx-ra-points { margin-top: 10px; }
+.vx-ra-points li { margin-bottom: 10px; font-size: 12px; }
+.vx-ra-points blockquote { margin: 0 0 3px; padding-inline-start: 8px; border-inline-start: 2px solid var(--vx-accent); }
+.vx-ra-cite { margin-inline-start: 8px; white-space: nowrap; }
+.vx-ms .vx-ra button.vx-rs-link { background: none; border: 0; padding: 0; min-height: 0; font: inherit; font-variant-numeric: tabular-nums; text-align: end; }
+.vx-ms .vx-ra li[data-out] button.vx-rs-link { color: var(--vx-text-dim); }
+.vx-ra-cite button.vx-rs-link { color: var(--vx-text-2); margin-inline-start: 6px; }
+.vx-rs-how { margin: 12px 0; }
+.vx-rs-how summary { cursor: pointer; color: var(--vx-text-2); font-size: 12px; }

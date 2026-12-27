@@ -16,6 +16,7 @@ import json
 from typing import Any
 
 from vector.persistence.models import ResearchDocumentRow, ResearchSourceRow
+from vector.research import synthesis
 from vector.research.models import Evidence, Report, ResearchSpec
 from vector.simulation import summary as simulation_summary
 
@@ -443,6 +444,7 @@ def build(
     engineering: list[dict[str, Any]] | None = None,
     programming: list[dict[str, Any]] | None = None,
     discovery: list[dict[str, Any]] | None = None,
+    answer: dict[str, Any] | None = None,
 ) -> Report:
     ev = {e.id: e for e in evidence}
     findings = []
@@ -630,6 +632,7 @@ def build(
         engineering=engineering or [],
         programming=programming or [],
         discovery=discovery or [],
+        answer=answer,
         notice=NOTICE,
     )
 
@@ -711,9 +714,9 @@ def markdown(report: Report, trace: dict[str, Any] | None = None) -> str:
         "",
         r.research_question.strip(),
         "",
-        "## Objectives",
-        "",
     ]
+    lines += synthesis.lines(r.answer) if r.answer else []
+    lines += ["## Objectives", ""]
     lines += [f"- {o}" for o in r.objectives]
     lines += ["", "## Scope", ""]
     for k in ("included", "excluded"):

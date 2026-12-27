@@ -74,6 +74,37 @@ export interface EvidenceRow {
   };
 }
 
+export type Confidence = "high" | "medium" | "low";
+
+/** The values the sources state for the property asked about. */
+export interface Figure {
+  title: string;
+  low: number;
+  high: number;
+  middle: number;
+  unit: string;
+  sources: number;
+  confidence: Confidence;
+  why: string;
+  calculated: boolean;
+  apart: { label: string; possible_unit_slip: boolean }[];
+  rows: {
+    label: string; title: string; url: string; page: number | null; evidence_id: string; sentence: string;
+    low: number; high: number; written: string; conditions: string[]; cited: boolean; computed: boolean; counted: boolean;
+  }[];
+}
+
+export interface AnswerView {
+  text: string;
+  /** an Arabic question in English, as the papers were searched */
+  searched_as?: string | null;
+  figure: Figure | null;
+  points: {
+    statement: string; claim_id: string; confidence: Confidence; why: string;
+    citations: { label: string; page: number | null; url: string; evidence_id: string }[];
+  }[];
+}
+
 export interface RunView {
   run: RunRow;
   stages: { stage: string; status: string }[];
@@ -81,7 +112,7 @@ export interface RunView {
   claims: unknown[];
   contradictions: unknown[];
   hypotheses: unknown[];
-  report: { markdown?: string } | null;
+  report: { markdown?: string; body?: { answer?: AnswerView | null } } | null;
 }
 
 export interface ResearchView {

@@ -28,6 +28,7 @@ from vector.tools.projects import project_tools
 from vector.tools.protection import protection_tools
 from vector.tools.reality import RealityService, reality_tools
 from vector.tools.registry import RegistryError, ToolRegistry
+from vector.tools.research import research_tools
 from vector.tools.robotics import robotics_tools
 from vector.tools.scholarly import ScholarlyBackend, scholarly_tools
 from vector.tools.science import ComputeService, science_tools
@@ -72,6 +73,7 @@ def builtin_tools() -> list[Tool]:
         *testlab_tools(),
         *lab_tools(),
         *project_tools(),
+        *research_tools(),
         *forge_tools(),
     ]
 
@@ -124,6 +126,7 @@ __all__ = [
     "project_tools",
     "protection_tools",
     "reality_tools",
+    "research_tools",
     "robotics_tools",
     "science_tools",
     "sensor_tools",

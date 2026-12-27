@@ -28,6 +28,46 @@ through the Model Router, and both are decided by Guardian. ADR: [0024](adr/0024
 | `report.py` | citations, cited report (JSON + Markdown), traceability check |
 | `engine.py` | `ResearchEngine`: runs and persists all stages; continuation, uploads, user verdicts, recovery |
 
+## Deep research (Directive #4, capability 16)
+
+Ask in the chat ("Research: what is the critical temperature of magnesium diboride?", "what do
+papers report on ...", "ابحث في الأوراق العلمية عن ...") or in the Research workspace. The run
+works in the background; what needs approval waits in the workspace, and once the last approval is
+decided the run goes on by itself. "What did the research find?" gives the answer in the chat.
+
+* **Search** (`research/sources.py`, `tools/scholarly.py`): OpenAlex (open access only) and arXiv
+  are asked for the subject and the property, not the whole sentence. A preprint and its journal
+  version are one work and read once. When an address cannot be read, up to two other open copies
+  are tried; each is a tool call that Guardian decides. An Arabic question is put into English by
+  a model through the Router (only the asker's own words are sent, on the asker's behalf); if no
+  model is allowed, the report says so.
+* **Reading** (`vector.papers`): PDFium in a process of its own: no network, no other process, no
+  file writes, 40 s, 2 GB, 48 MB per document. Without the `documents` extra or on a failure the
+  older reader in Python is used.
+* **Values** (`research/units.py`, `research/figures.py`): when the question asks for a known
+  property of something (about 40 properties: strengths, moduli, conductivities, temperatures,
+  efficiencies, ...), numbers with a fitting unit are taken from the sentences that name the
+  property. Left out: numbers of another material or property, changes and errors ("by 20 %"),
+  lists of several samples, tables and graphs. Short names a paper introduces are learned
+  ("magnesium diboride (MgB2)").
+* **What counts**: statements about the subject itself before those of a text about it, the plain
+  material before a doped or composite one, measured before calculated. The rest is shown as "not
+  in the range". Each source gives one middle value; its own results count before quoted ones.
+* **Confidence** says how well the sources read agree, not how likely it is that they are right.
+  High: three or more independent works within 10 % of the middle one, two of them with their own
+  result. Medium: two or more within 25 %. Low: everything else, and always for one source. A
+  value a factor of about 1000 off is marked as a possible slip of units.
+* **Citations**: each value and statement is stored evidence with its exact place; `[S1, p. 12]`
+  opens the paper at that page, and "Show in source" marks the sentence in the stored text.
+
+Tools: `research.start` (R1, only for the owner, reaches nothing itself), `research.answer` (R0,
+its text is untrusted like the papers it quotes).
+
+Limits: sentences are read by rules, so values can be missed or, more rarely, misread: check the
+marked sentence before using one. Values from tables and graphs are not read. Subscripts and
+powers can be lost in a PDF ("10³" as "103"). Papers behind a paywall are not read. Publishers may
+refuse automated readers; then only the archives remain.
+
 ## Workflow and stage outputs
 
 Each run stores one `research_stage` row per stage with a status (`completed`, `partial`,

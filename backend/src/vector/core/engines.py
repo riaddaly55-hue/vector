@@ -2370,6 +2370,43 @@ def _project(text: str) -> EngineIntent | None:
     return None
 
 
+_PAPERS = (r"(?:(?:scientific|research|published|open[- ]access|peer[- ]reviewed|recent)\s+)*"
+           r"(?:papers?|literature|studies|publications|articles)")  # fmt: skip
+_RESEARCH_NEW = re.compile(
+    r"^(?:please\s+)?(?:(?:do|start|run|make)\s+(?:a\s+|some\s+)?(?:deep\s+)?research|"
+    r"(?:deep(?:ly)?\s+)?research)\s*(?::|on\b|about\b|into\b)\s*(?P<a>.{8,1500})$"
+    rf"|^(?:please\s+)?(?:search|check|go\s+through)\s+(?:the\s+)?{_PAPERS}\s*(?::|for|on|about)\s+"
+    r"(?P<b>.{8,1500})$"
+    rf"|^what\s+(?:do|does)\s+(?:the\s+)?{_PAPERS}\s+(?:say|report|give|know|find)s?\s+"
+    r"(?:about|on|for)\s+(?P<c>.{8,1500})$"
+    r"|^(?:ابدأ\s+|أجر\s+|اعمل\s+)?(?:بحث(?:ا|اً)?\s+(?:علمي(?:ا|اً)?|معمق(?:ا|اً)?|عميق(?:ا|اً)?))\s*"
+    r"(?::|عن|حول|في)\s*(?P<d>.{4,1500})$"
+    r"|^ابحث\s+في\s+(?:الأوراق|الأبحاث|الدراسات)(?:\s+العلمية)?\s*(?::|عن|حول)\s*(?P<e>.{4,1500})$",
+    re.I | re.S)  # fmt: skip
+_RESEARCH_ANSWER = re.compile(
+    r"^(?:(?:please\s+)?(?:show|give|read|open)\s+(?:me\s+)?)?(?:the\s+)?research\s+(?:answer|result)s?"
+    r"(?:\s+(?:on|for|about)\s+(?P<a>.{2,200}))?$"
+    r"|^what\s+did\s+(?:the|my)\s+research\s+(?:find|say|give)(?:\s+(?:on|about)\s+(?P<b>.{2,200}))?$"
+    r"|^(?:ما\s+(?:هي\s+)?|اعرض\s+)?نتيجة\s+البحث(?:\s+(?:عن|حول)\s+(?P<c>.{2,200}))?$",
+    re.I)  # fmt: skip
+
+
+def _research(text: str) -> EngineIntent | None:
+    """ "Research: what is the fatigue strength of ...?"; "what do papers report on ..."; "what
+    did the research find". Only an explicit wish for papers starts one."""
+    s = text.strip()
+    if m := _RESEARCH_ANSWER.match(s.rstrip(".!؟? ")):
+        which = next((g for g in m.groups() if g), "").strip()
+        return EngineIntent("research.answer", {"research": which} if which else {},
+                            "deep research",
+                            {"en": "Research answer", "ar": "نتيجة البحث"})  # fmt: skip
+    if m := _RESEARCH_NEW.match(s):
+        question = next(g for g in m.groups() if g).strip()
+        return EngineIntent("research.start", {"question": question}, "deep research",
+                            {"en": "Deep research", "ar": "بحث معمّق"})  # fmt: skip
+    return None
+
+
 RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _scientific,
     _plate,
@@ -2390,6 +2427,7 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
     _testlab,
     _lab,
     _project,
+    _research,
     _home,
 ]
 

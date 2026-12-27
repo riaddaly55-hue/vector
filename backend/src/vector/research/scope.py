@@ -9,7 +9,7 @@ from __future__ import annotations
 from vector.research.models import ResearchSpec, Scope, Subquestion
 from vector.research.text import terms
 
-DEPTH_SOURCES = {"overview": 3, "standard": 5, "in_depth": 8}
+DEPTH_SOURCES = {"overview": 3, "standard": 8, "in_depth": 15}
 
 _T = {
     "effect": [

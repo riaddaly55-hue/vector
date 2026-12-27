@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../research/api", async (orig) => ({ ...(await orig<typeof import("../research/api")>()), researchApi: api }));
 
+import { scale } from "../research/Answer";
 import ResearchWorkspace from "../research/ResearchWorkspace";
 
 const runRow = (status: string, seq = 1) => ({
@@ -246,5 +247,61 @@ describe("research workspace", () => {
     expect(parseCommand("افتح مختبر البحث")).toEqual({ kind: "researchLab" });
     expect(parseCommand("open research")).toMatchObject({ kind: "open", screen: "research" });
     expect(Object.keys(researchAr).sort()).toEqual(Object.keys(researchEn).sort());
+  });
+
+  it("puts the answer first: values with pages, their agreement, and the way to the sentence", async () => {
+    const row = (i: number, v: number, more = {}) => ({
+      label: `S${i}`, title: `Study ${i}`, url: `https://x.test/${i}.pdf#page=2`, page: 2, evidence_id: `ev_${i}`,
+      sentence: `Copper has ${v} W/mK.`, low: v, high: v, written: `${v} W/mK`, conditions: ["20 °C"], cited: false,
+      computed: false, counted: true, ...more,
+    });
+    const answer = {
+      text: "", points: [{ statement: "Copper conducts well.", claim_id: "c1", confidence: "low" as const, why: "one source",
+        citations: [{ label: "S1", page: null, url: "javascript:alert(1)", evidence_id: "ev_1" }] }],
+      figure: { title: "Thermal conductivity of copper", low: 392, high: 401, middle: 398, unit: "W/(m·K)", sources: 3, calculated: false,
+        confidence: "high" as const, why: "3 independent sources agree within 10 %", apart: [],
+        rows: [row(1, 398), row(2, 401), row(3, 392), row(4, 500, { computed: true, counted: false })] },
+    };
+    const ev = { id: "ev_2", run_id: "run_1", source_id: "src_2", evidence_type: "x", verification_status: "single_source", trust: "untrusted", body: { location: { char_start: 900 } } };
+    api.list.mockResolvedValue({ items: [{ id: "res_1", question: "Copper?", status: "active", privacy: "personal", updated_at: "" }], enabled: true });
+    api.get.mockResolvedValue(view("completed"));
+    api.run.mockResolvedValue({ ...runView("completed", "# R"), evidence: [ev], report: { markdown: "# R", body: { answer } } });
+    api.source.mockRejectedValue(new Error("not here"));
+    ui();
+    // the latest research opens by itself
+    const card = await screen.findByTestId("research-answer");
+    expect(card.textContent).toContain("392 – 401 W/(m·K)");
+    expect(card.textContent).toContain("high");
+    expect(screen.getByText("S2, p. 2").getAttribute("href")).toBe("https://x.test/2.pdf#page=2");
+    expect(card.innerHTML).not.toContain("javascript:"); // only web addresses become links
+    fireEvent.click(screen.getByText("401"));
+    await waitFor(() => expect(api.source).toHaveBeenCalledWith("src_2", 900));
+  });
+
+  it("goes on by itself once the last open approval is decided", async () => {
+    api.list.mockResolvedValue({ items: [{ id: "res_1", question: "Copper?", status: "active", privacy: "personal", updated_at: "" }], enabled: true });
+    api.get.mockResolvedValue(view("awaiting_approval", ["ex_1", "ex_2"]));
+    api.run.mockResolvedValue(runView("awaiting_approval"));
+    api.execution.mockImplementation(async (e: string) => ({ id: e, tool_id: "web.search", status: "awaiting_approval" }));
+    api.decide.mockImplementation(async (_r: string, a: string[]) => ({ results: a.map((e) => ({ execution_id: e, status: "completed" })) }));
+    ui();
+    await screen.findAllByTestId("research-approval");
+    fireEvent.click(screen.getAllByText("Approve")[0]!);
+    await waitFor(() => expect(api.decide).toHaveBeenCalledWith("res_1", ["ex_1"], []));
+    expect(api.cont).not.toHaveBeenCalled(); // the other one still waits
+    await waitFor(() => expect((screen.getByTestId("research-approve-all") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId("research-approve-all"));
+    await waitFor(() => expect(api.cont).toHaveBeenCalledWith("res_1"));
+  });
+
+  it("draws values on round steps, and on decades when they span more than a factor of 30", () => {
+    const near = scale(392, 401);
+    expect(near.ticks[0]!).toBeLessThanOrEqual(392);
+    expect(near.ticks.at(-1)!).toBeGreaterThanOrEqual(401);
+    expect(near.at(near.ticks[0]!)).toBe(0);
+    const far = scale(0.2, 5300);
+    expect(far.ticks[0]).toBeCloseTo(0.1);
+    expect(far.at(0.1)).toBeCloseTo(0);
+    expect(scale(5, 5).ticks.length).toBeGreaterThan(1);
   });
 });

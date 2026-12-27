@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import urlencode, urlsplit
@@ -23,6 +24,7 @@ from xml.etree import ElementTree
 
 from pydantic import Field
 
+from vector.memory.text import STOP
 from vector.tools import documents
 from vector.tools.base import Args, Out, Tool, ToolContext, define
 from vector.tools.models import Limits, ToolError
@@ -89,7 +91,8 @@ class ScholarlyBackend:
 
     def _openalex(self, query: str, limit: int) -> list[dict[str, Any]]:
         f = self.client.fetch(
-            f"{self.base_url}/works?{urlencode({'search': query, 'per-page': limit})}",
+            f"{self.base_url}/works?"
+            + urlencode({"search": query, "per-page": limit, "filter": "is_oa:true"}),
             accept=frozenset({"application/json"}),
             max_bytes=2_000_000,
         )
@@ -104,12 +107,16 @@ class ScholarlyBackend:
             if not isinstance(r, dict):
                 continue
             loc = r.get("primary_location") or {}
+            copies = open_copies(r)
             url = (
-                (r.get("open_access") or {}).get("oa_url")
+                (copies[0] if copies else None)
+                or (r.get("open_access") or {}).get("oa_url")
                 or loc.get("landing_page_url")
                 or r.get("doi")
                 or r.get("id")
             )
+            if isinstance(url, str):
+                url = re.sub(r"^http://(dx\.)?(doi\.org/)", r"https://\2", url)
             if not isinstance(url, str) or urlsplit(url).scheme not in ("http", "https"):
                 continue
             out.append(
@@ -128,15 +135,26 @@ class ScholarlyBackend:
                     "work_type": str(r.get("type") or "")[:60] or None,
                     "provider_id": str(r.get("id") or "")[:200] or None,
                     "abstract": _abstract(r.get("abstract_inverted_index"))[:6000] or None,
+                    "open_copies": copies[1:5],
                     **_openalex_type(r, loc),
                 }
             )
         return out
 
     def _arxiv(self, query: str, limit: int) -> list[dict[str, Any]]:
+        words = arxiv_words(query)
+        out = self._arxiv_page(" AND ".join(words), limit)
+        if len(out) < limit and len(words) > 3:  # all of them at once was too much to ask
+            time.sleep(3)  # arXiv asks for three seconds between requests
+            more = self._arxiv_page(" AND ".join([*words[:2], words[-1]]), limit)
+            have = {r["url"] for r in out}
+            out += [r for r in more if r["url"] not in have]
+        return out[:limit]
+
+    def _arxiv_page(self, search: str, limit: int) -> list[dict[str, Any]]:
         f = self.client.fetch(
             f"{self.base_url}/api/query?"
-            + urlencode({"search_query": f"all:{query}", "max_results": limit}),
+            + urlencode({"search_query": search, "max_results": limit, "sortBy": "relevance"}),
             accept=frozenset({"application/atom+xml", "application/xml", "text/xml"}),
             max_bytes=2_000_000,
         )
@@ -202,6 +220,39 @@ class ScholarlyBackend:
         return out
 
 
+#: archives whose copies can be read without a visit to the publisher, best first
+ARCHIVES = ("arxiv.org", "europepmc.org", "ncbi.nlm.nih.gov", "hal.science", "zenodo.org",
+            "osti.gov", "nasa.gov", "biorxiv.org", "chemrxiv.org", "mdpi.com", "frontiersin.org",
+            "plos.org", "springeropen.com", "nature.com")  # fmt: skip
+
+
+def open_copies(work: dict[str, Any]) -> list[str]:
+    """Addresses of open copies as PDF, archives first."""
+    places = [work.get("best_oa_location"), work.get("primary_location")]
+    places += work.get("locations") or []
+    urls: list[str] = []
+    for p in places:
+        u = p.get("pdf_url") if isinstance(p, dict) and p.get("is_oa", True) else None
+        if isinstance(u, str) and u not in urls and len(u) <= 2048:
+            u = re.sub(r"^http://(arxiv\.org)/", r"https://\1/", u)
+            if urlsplit(u).scheme == "https" and u not in urls:
+                urls.append(u)
+
+    def rank(u: str) -> int:
+        host = urlsplit(u).hostname or ""
+        return next((i for i, a in enumerate(ARCHIVES) if host == a or host.endswith("." + a)), 99)
+
+    return sorted(urls, key=rank)
+
+
+def arxiv_words(query: str) -> list[str]:
+    """The words of a search as arXiv wants them, the telling ones first; names such as
+    Ti-6Al-4V stay together."""
+    words = [w for w in re.findall(r"[^\W_]+(?:[-.][^\W_]+)*", query) if w.casefold() not in STOP]
+    words = list(dict.fromkeys(words))[:7] or [query[:100]]
+    return [f'all:"{w}"' if "-" in w or "." in w else f"all:{w}" for w in words]
+
+
 def _abstract(index: Any) -> str:
     """OpenAlex ships abstracts as an inverted index {word: [positions]}."""
     if not isinstance(index, dict):
@@ -237,6 +288,7 @@ class Work(Out):
     updated: str | None = None
     journal_ref: str | None = None
     primary_category: str | None = None
+    open_copies: list[str] = Field(default_factory=list)
     publication_type: str = "unknown"
     publication_type_basis: str = "not reported"
 
@@ -304,7 +356,7 @@ FORMAT_BY_TYPE = {
 
 class DocArgs(Args):
     url: str = Field(min_length=8, max_length=2048)
-    max_chars: int = Field(default=100_000, ge=100, le=200_000)
+    max_chars: int = Field(default=100_000, ge=100, le=1_500_000)
 
 
 class DocSection(Out):
@@ -349,7 +401,9 @@ def _doc_scope(a: DocArgs, ctx: ToolContext) -> list[tuple[str, str | None]]:
 
 async def _read_document(a: DocArgs, ctx: ToolContext) -> DocOut:
     client = _client(ctx)
-    f = await asyncio.to_thread(client.fetch, a.url, accept=DOC_ACCEPT, max_bytes=documents.MAX_DOC)
+    f = await asyncio.to_thread(
+        client.fetch, a.url, accept=DOC_ACCEPT, max_bytes=documents.MAX_WEB_DOC
+    )
     fmt = FORMAT_BY_TYPE.get(f.content_type)
     if fmt is None:
         raise ToolError("unsupported_content_type", f"{f.content_type} is not a document type")
@@ -361,7 +415,7 @@ async def _read_document(a: DocArgs, ctx: ToolContext) -> DocOut:
                 "sections": [],
                 "metadata": {},
                 "status": "failed",
-                "warnings": [f"document larger than {documents.MAX_DOC} bytes; not extracted"],
+                "warnings": [f"document larger than {documents.MAX_WEB_DOC} bytes; not extracted"],
             }
         return documents.extract_bytes(fmt, f.body)
 
@@ -407,6 +461,7 @@ def scholarly_tools() -> list[Tool]:
         Tool(
             define(
                 id="web.search_scholarly",
+                version="0.2.0",
                 name="Scholarly search",
                 category="web",
                 description="Search OpenAlex or arXiv (free public APIs, no key) for works.",
@@ -431,6 +486,7 @@ def scholarly_tools() -> list[Tool]:
         Tool(
             define(
                 id="web.read_document",
+                version="0.2.0",
                 name="Read web document",
                 category="document",
                 description="Fetch a PDF, DOCX, TXT, Markdown or CSV document by URL and extract "
@@ -442,10 +498,10 @@ def scholarly_tools() -> list[Tool]:
                 side_effect="network_read",
                 status="partial",
                 note="PDF extraction has no OCR; see document.extract",
-                documentation="Same network protections as web.read; 10 MB limit; output is "
+                documentation="Same network protections as web.read; 48 MB limit; output is "
                 "untrusted.",
-                timeout_s=60,
-                limits=Limits(max_output_bytes=600_000),
+                timeout_s=150,
+                limits=Limits(max_output_bytes=7_000_000),
             ),
             DocArgs,
             DocOut,

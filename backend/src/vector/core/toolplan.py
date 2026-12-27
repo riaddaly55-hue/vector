@@ -188,6 +188,9 @@ PLANNER_TOOLS: tuple[str, ...] = (
     # long projects (docs/projects.md)
     "project.board",
     "project.edit",
+    # deep research (docs/research.md)
+    "research.start",
+    "research.answer",
     "discovery.analyze_dataset",
     "web.search_scholarly",
     "home.list",
@@ -247,6 +250,7 @@ ENGINE_OF = {
     "feasibility": "feasibility",
     "discovery": "discovery",
     "web": "research",
+    "research": "deep research",
     "home": "smart_home",
     "earth": "earth_twin",
 }

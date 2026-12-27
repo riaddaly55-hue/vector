@@ -98,7 +98,7 @@ polymer/rheology/adhesion materials → experiments → long projects → deep r
 | 14 | Polymer, rheology and adhesion materials science | done with M7 of directive 6 (materials test lab) |
 | 17 | Experiment design and test data | partly: `testlab.plan`, `lab.study`; test data import in the test lab |
 | 15 | Long projects (empty system + generic demo project) | built, not yet audited or reviewed: board, plan, forecast, decisions, chat ([`projects.md`](projects.md), [evidence](verification/d4-projects/README.md)) |
-| 16 | Deep research | planned |
+| 16 | Deep research | built, not yet audited or reviewed: open-access full texts, values with units compared across sources, answer with confidence and page links, HUD chart, chat EN/AR ([`research.md`](research.md#deep-research-directive-4-capability-16), [evidence](verification/d4-research/README.md)) |
 | — | Final integration test (generic small robotic arm) | built, not yet reviewed: `machine.arm`, one sentence runs 12 steps in about a minute with 18 checks, HUD window, drawings, parts list and report (docs/machine.md) |
 
 Each capability is done when:

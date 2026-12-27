@@ -26,7 +26,10 @@ dependencies = [
 symbolic = ["sympy>=1.13,<1.15"]
 units = ["pint>=0.24,<0.27"]
 numerical = ["numpy>=2.0,<2.6", "scipy>=1.14,<1.19"]
-scientific = ["vector-platform[symbolic,units,numerical]"]
+# Papers (PDF) are read with PDFium (about 8 MB, no further packages), in a confined process;
+# without it a simpler reader of our own is used.
+documents = ["pypdfium2>=5.0,<6"]
+scientific = ["vector-platform[symbolic,units,numerical,documents]"]
 # Engineering capability build (Directive #4, ``vector.forge``): parametric CAD on OpenCascade
 # (CadQuery), meshing (gmsh), multibody dynamics (MuJoCo), control design (python-control),
 # optical ray tracing (Optiland).
@@ -106,7 +109,8 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 # Untyped engine bindings used by the forge worker (OpenCascade, meshing, multibody).
 module = ["OCP", "OCP.*", "shapely", "shapely.*", "gmsh", "mujoco", "mujoco.*", "control", "control.*", "scipy", "scipy.*",
-          "cadquery", "cadquery.*", "ezdxf", "ezdxf.*", "numpy", "numpy.*"]
+          "cadquery", "cadquery.*", "ezdxf", "ezdxf.*", "numpy", "numpy.*",
+          "pypdfium2"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -128,9 +132,9 @@ root_package = "vector"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "devexec only starts bounded processes: no Guardian, storage, tools, web layer or HTTP"
+name = "devexec and papers only start bounded processes: no Guardian, storage, tools, web layer or HTTP"
 type = "forbidden"
-source_modules = ["vector.devexec"]
+source_modules = ["vector.devexec", "vector.papers"]
 forbidden_modules = [
     "vector.guardian", "vector.persistence", "vector.tools", "vector.api", "vector.cli",
     "vector.core", "vector.agents", "fastapi", "uvicorn", "httpx", "socket",
@@ -283,6 +287,7 @@ layers = [
     "vector.discovery",
     "vector.programming",
     "vector.devexec",
+    "vector.papers",
     "vector.engineering",
     "vector.simulation",
     "vector.scientific",

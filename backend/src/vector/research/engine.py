@@ -24,7 +24,6 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from vector.jobs import JobQueue, hold
 from vector.kernel import content
@@ -51,11 +50,12 @@ from vector.research import (
     quality,
     question,
     relevance,
+    synthesis,
 )
 from vector.research import report as reporting
 from vector.research import scope as scoping
 from vector.research.evidence import extract
-from vector.research.interpret import InterpretError, interpret
+from vector.research.interpret import InterpretError, interpret, translate
 from vector.research.models import STAGES, Evidence, ResearchSpec
 from vector.research.sources import (
     Discovery,
@@ -226,7 +226,8 @@ class ResearchEngine:
         # the specification of the first run that recorded one (a run cut off before it understood
         # the question has none; the continuation then understands it afresh)
         prior = next((r.spec for r in runs if r.spec), None)
-        work = self._work(research, run, prior, opts)
+        # who asked: not kept with the options, so that a continuation has its own
+        work = self._work(research, run, prior, {**opts, "actor": actor})
         if job is not None and self.jobs is not None:
             work = hold(self.jobs, job, work)
         if background:
@@ -368,6 +369,49 @@ class ResearchEngine:
                 r.model_dump(mode="json")
                 for r in uow.research.list_research(project_id=project_id, limit=limit)
             ]
+
+    def answer(self, which: str = "") -> tuple[dict[str, Any], str]:
+        """The answer of the latest research (or the one with this id or these words in its
+        question), as data and as text."""
+        items = self.index(limit=200)
+        words = which.casefold().split()
+        found = [
+            r
+            for r in items
+            if which == r["id"] or all(w in r["question"].casefold() for w in words)
+        ]
+        if not found:
+            raise ResearchError(
+                "not_found", "no such research" if items else "there is no research yet", 404
+            )
+        first = max(found, key=lambda r: r["created_at"])
+        view = self.get(first["id"])
+        waiting = len(self.pending_executions(first["id"]))
+        data: dict[str, Any] = {
+            "id": first["id"],
+            "question": first["question"],
+            "status": view["runs"][-1]["status"] if view["runs"] else "created",
+            "waiting": waiting,
+            "answer": None,
+            "confidence": "",
+            "value": None,
+            "unit": "",
+        }
+        wait = f"{waiting} search(es) or paper(s) wait for approval in the Research workspace."
+        # a continuation that is still running does not hide the answer of the run before it
+        for run in reversed(view["runs"]):
+            report = self.get_run(run["id"]).get("report") or {}
+            body = (report.get("body") or {}).get("answer")
+            if body and (body["figure"] or body["points"]):
+                fig = body["figure"] or {}
+                data |= {"answer": body, "confidence": fig.get("confidence", "")}
+                data |= {"value": fig["middle"], "unit": fig["unit"]} if fig else {}
+                text = f"{data['question']}\n{synthesis.plain_text(body)}"
+                return data, text + (f"\n\n{wait}" if waiting else "")
+        state = str(data["status"]).replace("_", " ")
+        return data, f"{data['question']}\n" + (
+            wait if waiting else f"No answer from sources yet; the research is {state}."
+        )
 
     def get(self, research_id: str) -> dict[str, Any]:
         with self.store.read() as uow:
@@ -727,6 +771,18 @@ class ResearchEngine:
         else:
             spec = question.understand(research.question)
             note = None
+            if spec.language in ("ar", "mixed"):
+                try:
+                    said = await translate(
+                        self.router, spec.question, privacy=research.privacy, actor=opts["actor"]
+                    )
+                    spec = question.in_english(spec, said)
+                    note = f"searched in English as: {said}"
+                except InterpretError as exc:
+                    note = (
+                        "no English version of the question could be made "
+                        f"({exc.code}), so English papers are hardly found; ask in English"
+                    )
         blocking = [m for m in spec.missing_information if m.blocking]
         st["understand"] = self._stage(
             run,
@@ -915,12 +971,15 @@ class ResearchEngine:
         # 9-10: extraction and classification
         s0 = t()
         evidence = extract(spec, run.id, usable)
+        figure, from_values = synthesis.values(spec, usable, evidence)
+        evidence += from_values
         st["extract"] = self._stage(
             run,
             "extract",
             "completed" if evidence else "partial" if usable else "unavailable",
             {
                 "evidence_items": len(evidence),
+                "values": len(figure["rows"]) if figure else 0,
                 "by_source": {
                     s.id: sum(1 for e in evidence if e.source_id == s.id) for s, _ in usable
                 },
@@ -935,12 +994,7 @@ class ResearchEngine:
         )
         s0 = t()
         q_by_source = {s.id: quality.assess(s, d) for s, d in usable}
-        origins = {
-            s.id: (urlsplit(s.body.get("final_url") or s.ref).hostname or s.ref)
-            if s.kind != "upload"
-            else f"upload:{s.content_sha256}"
-            for s, _ in usable
-        }
+        origins = {s.id: synthesis.work_of(s) for s, _ in usable}
         st["classify"] = self._stage(
             run,
             "classify",
@@ -1159,6 +1213,7 @@ class ResearchEngine:
             engineering=self.engineering_analyses(research.id),
             programming=self.programming_records(research.id),
             discovery=self.discovery_projects(research.id),
+            answer=synthesis.answer(spec, figure, claims, evidence, src_map, labels),
         )
         st["report"] = self._stage(
             run,

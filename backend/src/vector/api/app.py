@@ -576,6 +576,8 @@ def build_context(settings: Settings) -> AppContext:
     )
     if tools.base.concepts is not None:
         tools.base.concepts.research = research  # concept research tasks run through it
+    if settings.research_enabled:
+        tools.base.research = research  # research.start and research.answer
     interrupted = research.recover()
     if interrupted:
         log.warning("marked %d interrupted research run(s); they can be continued", interrupted)

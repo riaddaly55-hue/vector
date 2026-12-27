@@ -87,23 +87,20 @@ def parse(text: str, evidence: list[Evidence]) -> list[dict[str, Any]]:
     return out
 
 
-async def interpret(
-    router: Any, question: str, evidence: list[Evidence], *, privacy: str
-) -> dict[str, Any]:
+async def _ask(
+    router: Any, content: str, system: str, *, privacy: str, actor: str, most: int, timeout_s: float
+) -> tuple[str, dict[str, str], list[str]]:
     if router is None:
         raise InterpretError("no_model", "no model router is configured")
-    if not evidence:
-        raise InterpretError("no_evidence", "there is no evidence to interpret")
     from vector.providers import ChatMessage, ErrorKind, ProviderError, TextDelta
     from vector.router import RouteRequest, RoutingError, TaskCategory
     from vector.router.service import RouteAttempt, StreamIncomplete
 
-    content = block(question, evidence)
     route = RouteRequest(
         task=TaskCategory.GENERAL,
         privacy=privacy,
         input_tokens=len(content.encode()) // 3 + 300,
-        max_output_tokens=900,
+        max_output_tokens=most,
     )
     parts: list[str] = []
     used: dict[str, str] = {}
@@ -112,9 +109,9 @@ async def interpret(
         async for ev in router.stream(
             route,
             [ChatMessage(role="user", content=content)],
-            system=SYSTEM,
-            actor=ACTOR,
-            timeout_s=90,
+            system=system,
+            actor=actor,
+            timeout_s=timeout_s,
         ):
             if isinstance(ev, RouteAttempt):
                 decisions.append(ev.decision_id)
@@ -129,7 +126,51 @@ async def interpret(
         raise InterpretError("provider_error", str(exc)) from exc
     except StreamIncomplete as exc:
         raise InterpretError("stream_incomplete", str(exc)) from exc
-    statements = parse("".join(parts), evidence)
+    return "".join(parts), used, decisions
+
+
+ENGLISH = (
+    "Translate the user's research question into one plain English question for a literature "
+    "search. Keep numbers, names, formulas and the meaning; add nothing and answer nothing. "
+    'Answer with JSON only: {"english": "..."}'
+)
+
+
+async def translate(router: Any, question: str, *, privacy: str, actor: str) -> str:
+    """The question in English, or ``InterpretError``.
+
+    ``question`` is only the asker's own words (never pasted or retrieved text), so the call is
+    made for the asker, as the chat does when it reads a request; Guardian and the privacy of the
+    research decide as for any model call. Agents work on evidence under their own name."""
+    text, _, _ = await _ask(
+        router, question[:1500], ENGLISH, privacy=privacy, actor=actor, most=600, timeout_s=30
+    )
+    m = re.search(r"\{.*\}", text, re.S)
+    try:
+        got = json.loads(m.group(0)) if m else None
+    except ValueError:
+        got = None
+    english = " ".join(str(got.get("english") or "").split()) if isinstance(got, dict) else ""
+    if not 8 <= len(english) <= 600 or re.search(r"[\u0600-\u06ff]", english):
+        raise InterpretError("invalid_model_output", "the model gave no English question")
+    return english
+
+
+async def interpret(
+    router: Any, question: str, evidence: list[Evidence], *, privacy: str
+) -> dict[str, Any]:
+    if not evidence:
+        raise InterpretError("no_evidence", "there is no evidence to interpret")
+    text, used, decisions = await _ask(
+        router,
+        block(question, evidence),
+        SYSTEM,
+        privacy=privacy,
+        actor=ACTOR,
+        most=900,
+        timeout_s=90,
+    )
+    statements = parse(text, evidence)
     return {
         "statements": statements,
         **used,

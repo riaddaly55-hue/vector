@@ -22,8 +22,10 @@ from vector.persistence.models import ResearchDocumentRow, ResearchSourceRow
 from vector.persistence.ports import Store
 from vector.research import relevance
 from vector.research.sources import ACTOR, DiscoveryContext, SourceCandidate, _key
+from vector.research.synthesis import work_key
 from vector.tools import documents as docs
 
+MOST_CHARS = 1_000_000  # of a paper; a review of 200 pages has 600,000
 DOC_SUFFIX = re.compile(r"\.(pdf|docx|csv|txt|md|markdown)$", re.I)
 
 
@@ -86,7 +88,7 @@ def normalised_body(text: str) -> dict[str, Any]:
 
 def is_document_url(url: str) -> bool:
     path = urlsplit(url).path
-    return bool(DOC_SUFFIX.search(path)) or "/pdf/" in path
+    return bool(DOC_SUFFIX.search(path)) or "/pdf/" in path or path.endswith("/pdf")
 
 
 def register(
@@ -251,6 +253,11 @@ async def acquire(
     for s in known:
         if s.status in ("awaiting_approval", "pending") and s.execution_id and tools is not None:
             rec = tools.get_record(s.execution_id)
+            meta = s.body.get("provider_metadata") or {}
+            for n, url in enumerate(_copies(meta, tools.base.web)):
+                if rec.status not in ("failed", "refused"):
+                    break
+                rec = await _fetch(ctx, url, f"{s.id}:{n}")
             s = ingest(ctx.store, s, rec, clock())
             if s.status in ("awaiting_approval", "pending"):
                 result.pending.append(_pending(s))
@@ -263,6 +270,10 @@ async def acquire(
                         "error": s.body.get("error"),
                     }
                 )
+        elif s.status in ("failed", "refused"):  # in an earlier run: still said
+            result.failed.append(
+                {"source_id": s.id, "ref": s.ref, "status": s.status, "error": s.body.get("error")}
+            )
     # 2. stored sources (uploads, project sources) are reused, not fetched again
     for c in candidates:
         if c.stored_source_id:
@@ -284,7 +295,14 @@ async def acquire(
         )
     )
     selectable = []
+    works: set[str] = set()
     for c in net:
+        # a preprint and its journal version found by two providers are one work: read once
+        title = str(c.metadata.get("title") or c.title or "")
+        key = work_key(title, c.metadata, c.ref)
+        if key in works:
+            continue
+        works.add(key)
         if (c.relevance or {}).get("class") in relevance.SELECTABLE:
             selectable.append(c)
         else:
@@ -305,9 +323,10 @@ async def acquire(
             if s.status == "acquired" and s.kind in ("web", "scholarly")
         }
     budget = max(0, limit - len(acquired_refs))
+    tries = 2 * limit + 4  # an address that cannot be read does not use up the budget
     web = tools.base.web if tools is not None else None
     for c in net:
-        if budget <= 0:
+        if budget <= 0 or tries <= 0:
             break
         if web is not None and not web.permits(c.ref):
             # kept as a source (with the provider's metadata) so the discovery is not lost;
@@ -355,23 +374,21 @@ async def acquire(
                 }
             )
             continue
-        tool_id = "web.read_document" if is_document_url(c.ref) else "web.read"
-        args: dict[str, Any] = {"url": c.ref, "max_chars": 100_000}
         try:
-            rec = await tools.submit(
-                tool_id,
-                args,
-                actor=ACTOR,
-                origin=ctx.origin,
-                idempotency_key=_key(ctx.research.id, "acquire", src.id),
-            )
+            rec = await _fetch(ctx, c.ref, src.id)
+            # another open copy, when this one cannot be read
+            for n, url in enumerate(_copies(c.metadata, web)):
+                if rec.status not in ("failed", "refused"):
+                    break
+                rec = await _fetch(ctx, url, f"{src.id}:{n}")
         except Exception as exc:
             code = getattr(exc, "code", type(exc).__name__)
             result.failed.append(
                 {"source_id": src.id, "ref": src.ref, "status": "failed", "error": {"code": code}}
             )
             continue
-        budget -= 1
+        tries -= 1
+        budget -= rec.status in ("completed", "awaiting_approval", "proposed", "running")
         src = ingest(ctx.store, src, rec, clock())
         if src.status == "acquired":
             result.acquired.append(src.id)
@@ -393,6 +410,23 @@ async def acquire(
             if s.status == "acquired" and s.kind != "upload"
         ]
     return result
+
+
+def _copies(metadata: dict[str, Any], web: Any) -> list[str]:
+    urls = [u for u in metadata.get("open_copies") or [] if isinstance(u, str)]
+    return [u for u in urls if web is None or web.permits(u)][:2]
+
+
+async def _fetch(ctx: DiscoveryContext, url: str, key: str) -> Any:
+    """Read one address through its tool; Guardian decides each one."""
+    document = is_document_url(url)
+    return await ctx.tools.submit(
+        "web.read_document" if document else "web.read",
+        {"url": url, "max_chars": MOST_CHARS if document else 100_000},
+        actor=ACTOR,
+        origin=ctx.origin,
+        idempotency_key=_key(ctx.research.id, "acquire", key),
+    )
 
 
 def _pending(s: ResearchSourceRow) -> dict[str, Any]:

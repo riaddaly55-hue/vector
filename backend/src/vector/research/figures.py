@@ -1,0 +1,429 @@
+"""Values reported by sources for the property asked about, and how well the sources agree.
+
+Pure rules on the normalised text of the retrieved documents. A value counts when
+
+* a sentence holds a number whose unit fits the property ("strength": MPa, not mm),
+* the property named nearest to the number is the one asked about ("yield strength of 900 MPa
+  and fatigue strength of 550 MPa" gives 550), and
+* the subject is named in the sentence or the one before it, or the source is about it.
+
+Every value keeps its sentence, page and the conditions named with it. Values are never
+averaged into a "true" value: the answer states the range, the middle of the sources' own middles
+and a confidence that follows a written rule. Lists read with "respectively", graphs, tables and
+pictures are not read; this is stated with the result."""
+
+from __future__ import annotations
+
+import re
+import statistics
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from vector.research import normalize, relevance, units
+from vector.research.models import ResearchSpec
+
+
+@dataclass(frozen=True)
+class Property:
+    name: str
+    words: str  # pattern
+    kinds: tuple[str, ...]
+
+
+def _p(name: str, words: str, *kinds: str) -> Property:
+    return Property(name, words, kinds)
+
+
+#: properties told apart; the more special ones first
+PROPERTIES = [
+    _p("fatigue strength", r"fatigue (?:strengths?|limits?|resistance|endurance)|endurance limits?"
+       r"|fatigue[- ]endurance", "stress"),
+    _p("yield strength", r"yield(?:ing)? (?:strengths?|stress(?:es)?|points?)|proof (?:strengths?|"
+       r"stress(?:es)?)|\bYS\b|σ\s?(?:y|0\.2)\b", "stress"),
+    _p("tensile strength", r"tensile strengths?|ultimate strengths?|\bUTS\b|breaking (?:strengths?|"
+       r"stress)|fracture strengths?|intrinsic strengths?", "stress"),
+    _p("compressive strength", r"compressi(?:ve|on) strengths?|crushing strengths?", "stress"),
+    _p("flexural strength", r"(?:flexural|bending) strengths?|modul(?:us|i) of rupture", "stress"),
+    _p("shear strength", r"(?:shear|adhesi(?:ve|on)|bond(?:ing)?) strengths?", "stress"),
+    _p("shear modulus", r"shear modul(?:us|i)|modul(?:us|i) of rigidity", "stress"),
+    _p("bulk modulus", r"bulk modul(?:us|i)", "stress"),
+    _p("elastic modulus", r"(?:young[’'`]?s?|elastic(?:ity)?|tensile|e)[- ]modul(?:us|i)|"
+       r"modul(?:us|i) of elasticity|(?:elastic )?stiffness", "stress"),
+    _p("residual stress", r"residual stress(?:es)?", "stress"),
+    _p("stress amplitude", r"stress (?:amplitudes?|levels?|ranges?)|(?:maximum|applied|mean|"
+       r"alternating) stress(?:es)?", "stress"),
+    _p("pressure", r"pressures?", "stress"),
+    _p("fracture toughness", r"(?:fracture )?toughness|K\s?_?I?c\b|critical stress intensity",
+       "toughness"),
+    _p("hardness", r"(?:micro)?hardness", "hardness", "stress"),
+    _p("thermal conductivity", r"(?:thermal|heat) conductivit(?:y|ies)|thermal conductance",
+       "heat conductivity"),
+    _p("heat transfer coefficient", r"heat[- ]transfer coefficients?", "heat transfer"),
+    _p("specific heat", r"specific heats?|heat capacit(?:y|ies)", "heat capacity"),
+    _p("thermal expansion", r"thermal expansion|expansion coefficients?|\bCTE\b", "expansion"),
+    _p("electrical conductivity", r"(?:electric(?:al)?|ionic|electronic|ion)[- ]"
+       r"conductivit(?:y|ies)|conductivit(?:y|ies)", "electric conductivity"),
+    _p("electrical resistivity", r"resistivit(?:y|ies)", "resistivity"),
+    _p("melting point", r"melting (?:points?|temperatures?)|liquidus", "temperature"),
+    _p("glass transition temperature", r"glass[- ]transition(?: temperatures?)?|\bT\s?g\b",
+       "temperature"),
+    _p("transition temperature", r"(?:critical|superconducting|transition) temperatures?|\bT\s?c\b",
+       "temperature"),
+    _p("band gap", r"band[- ]?gaps?", "photon energy"),
+    _p("power conversion efficiency", r"(?:power[- ]conversion|conversion|cell|solar[- ]cell) "
+       r"efficienc(?:y|ies)|\bPCEs?\b", "share"),
+    _p("efficiency", r"efficienc(?:y|ies)", "share"),
+    _p("energy density", r"(?:specific energ(?:y|ies)|(?:gravimetric )?energy densit(?:y|ies))",
+       "specific energy", "energy per volume"),
+    _p("specific capacity", r"(?:specific|reversible|discharge|charge|theoretical|initial|"
+       r"gravimetric) capacit(?:y|ies)", "specific capacity"),
+    _p("power density", r"(?:specific power|power densit(?:y|ies)|power[- ]to[- ]weight)",
+       "specific power"),
+    _p("current density", r"current densit(?:y|ies)", "current density"),
+    _p("dielectric strength", r"(?:dielectric|breakdown) (?:strengths?|fields?)", "field"),
+    _p("surface area", r"(?:specific )?surface areas?", "surface area"),
+    _p("surface energy", r"surface (?:energ(?:y|ies)|tensions?)|interfacial energ(?:y|ies)|"
+       r"adhesion energ(?:y|ies)", "surface energy"),
+    _p("activation energy", r"activation energ(?:y|ies)", "molar energy", "photon energy"),
+    _p("viscosity", r"viscosit(?:y|ies)", "viscosity"),
+    _p("density", r"(?:mass |bulk )?densit(?:y|ies)", "density"),
+    _p("porosity", r"porosit(?:y|ies)", "share"),
+    _p("elongation", r"elongations?(?: at break| to failure)?|ductilit(?:y|ies)|strain at break|"
+       r"failure strains?", "share"),
+    _p("speed", r"(?:speeds?|velocit(?:y|ies))", "speed"),
+    _p("frequency", r"frequenc(?:y|ies)", "frequency"),
+    _p("lifetime", r"(?:life ?times?|service life|cycle life|half-li(?:fe|ves))", "time", "cycles"),
+    _p("strength", r"strengths?", "stress"),
+    _p("temperature", r"temperatures?", "temperature"),
+    _p("thickness", r"thickness(?:es)?|diameters?|lengths?", "length"),
+]  # fmt: skip
+_FIND = [(p, re.compile(rf"(?<![A-Za-z])(?:{p.words})(?![A-Za-z])", re.I)) for p in PROPERTIES]
+_FORMULA = re.compile(
+    r"\b(?:[A-Z][a-z]?\d*(?:\.\d+)?-?){2,}(?:\d|[A-Z])[A-Za-z0-9]*\b|\b\d{3,4}[A-Z]\b"
+)
+_CITED = re.compile(r"\[\s?\d+(?:\s?[,–-]\s?\d+)*\s?\]|\bet al\b|\breported (?:by|in|for)\b", re.I)
+_LISTED = re.compile(r"\brespectively\b", re.I)
+# "an increase of 20 %", "a mean error of 2.6 %", "28 % higher": not a value of the property
+_CHANGE = (
+    r"(?:increas|decreas|improv|reduc|rais|ris|enhanc|drop|differ|chang|higher|lower|greater|less|"
+    r"gain|loss|exceed|boost|contribut|error|MAE|RMSE|deviat|uncertain|accura|scatter|weigh)\w*"
+)
+_NOT_A_VALUE = re.compile(
+    rf"\b{_CHANGE}\s+(?:\w+\s+){{0,3}}(?:by|of|is|was)\s+(?:\w+\s+){{0,2}}$", re.I
+)
+_NOT_AFTER = re.compile(
+    r"^\s?\)?,?\s*(?:relative|absolute|higher|lower|greater|less|more|increase|decrease|improve|"
+    r"reduc|enhance|gain|drop|loss|error|of (?:the|its|their)\b|compared|smaller|larger|thick|wide|"
+    r"surface|coverage|confidence|humidity|probabil|of\s)",
+    re.I,
+)
+# "3.2, 2.0 and 1.7 MPa": a list for several samples; "between 0 and 39 K"; "10 W/mK at 4.2 K"
+_IN_A_LIST = re.compile(r"\d\s*(?:,\s*(?:and\s+)?|\s+and\s+|\s+)$|\bany (?:\w+\s+){1,3}$")
+_AT_OF_ANOTHER = re.compile(r"\d[^,;.]{1,20}\sat\s+$")
+# "below Tc", "a difference in Tc": the property is named, its value is not given
+_ONLY_NAMED = re.compile(r"(?:\b(?:below|above|near|under|over|differences? (?:in|of|between))\s+"
+                         r"(?:the\s+|its\s+)?|[Δ∆δ]\s?)$", re.I)  # fmt: skip
+_COMPUTED = re.compile(
+    r"\b(?:theor(?:y|etical\w*)|simulat\w+|calculat\w+|predict\w*|comput\w+|limit(?:ing|s)?|"
+    r"Shockley|MD|DFT|first[- ]principles|molecular dynamics|estimat\w+|numerical\w*|target\w*)\b",
+    re.I,
+)
+_CONDITIONS = re.compile(
+    r"\bR\s?=\s?[-−–]?\s?\d(?:\.\d+)?|"
+    r"\b(?:10\s?\^?\s?\d{1,2}|\d(?:\.\d+)?\s?[×x]\s?10\s?\^?\s?\d{1,2}|\d+ million)\s+cycles|"
+    r"\b(?:at|near|above|below)\s+(?:room temperature|ambient temperature|"
+    r"\d+(?:\.\d+)?\s?(?:°\s?C|K)\b)|"
+    r"\b(?:as-?built|as-?printed|as-?fabricated|as-?cast|as-?received|as-?deposited|HIP(?:ed|ped)?|"
+    r"hot isostatic(?:ally)? press(?:ing|ed)|heat[- ]treated|annealed|machined|polished|wrought|"
+    r"stress[- ]relieved|quenched|tempered|aged|sintered|forged|cold[- ]rolled|single[- ]layer|"
+    r"monolayer|bilayer|few-layer|suspended|supported|porous|dense|dry|humid|in vacuum|in air|"
+    r"horizontal(?:ly)?|vertical(?:ly)?|(?:ultra)?high[- ]cycle|simulat\w+|calculat\w+|predicted|"
+    r"theoretical(?:ly)?|measured|experimental(?:ly)?)\b", re.I
+)  # fmt: skip
+
+
+@dataclass
+class Asked:
+    """What the question asks for."""
+
+    name: str
+    kinds: tuple[str, ...]
+    subject: str
+    keys: tuple[str, ...]  # words of the subject a sentence must have one of
+    all_words: tuple[str, ...] = ()
+    accept: set[str] = field(default_factory=set)  # names of properties that count
+    aliases: frozenset[str] = frozenset()  # short names a paper gives the subject ("PDMS")
+
+    def named_in(self, words: Iterable[str]) -> bool:
+        have = set(words)
+        return all(k in have for k in self.keys) or bool(self.aliases & have)
+
+    def learn(self, text: str) -> Asked:
+        """With the short names this text introduces: "magnesium diboride (MgB2)"."""
+        got = set(self.aliases)
+        phrase = r"\s+".join(re.escape(w) for w in self.subject.split()[-3:])
+        for m in re.finditer(rf"{phrase}s?\s*[(\[]\s*([A-Z][\w-]{{1,11}})\s*[)\]]", text, re.I):
+            if sum(c.isupper() for c in m.group(1)) >= 2:
+                got |= set(relevance.words(m.group(1)))
+        return replace(self, aliases=frozenset(got))
+
+
+#: another material made from the one asked about: "carbon-doped MgB2", "graphene laminate"
+_VARIANT = re.compile(
+    r"\b(?:[\w-]*doped|doping|(?:nano)?composites?|laminates?|blends?|reinforced|irradiated|"
+    r"[\w-]*filled|foams?|lattices?|functionali[sz]ed|intercalated|hybrids?|coated|decorated|"
+    r"aerogels?|heterostructures?|nanoribbons?|tandem|bilayer)\b", re.I
+)  # fmt: skip
+
+
+def asked(spec: ResearchSpec) -> Asked | None:
+    """The property and the subject of the question, or ``None`` when no known one is named."""
+    if spec.question_type in ("effect", "mechanism", "comparison"):
+        return None
+    found = None
+    if len(spec.concepts) != 2:  # not a question of the kind "property of something"
+        return None
+    where = spec.concepts[1]
+    for p, pattern in _FIND:
+        m = pattern.search(where)
+        if m:
+            found = p, m
+            break
+    if found is None:
+        return None
+    p, m = found
+    own = set(relevance.words(m.group(0)))
+    subject = spec.concepts[0]
+    written = re.search(re.escape(subject), spec.english or spec.question, re.I)
+    subject = written.group(0) if written else subject
+    words = [w for w in relevance.words(subject) if w not in own]
+    if not words:
+        words = [w for w in relevance.words(spec.english or spec.question) if w not in own]
+        subject = " ".join(words)
+    keys = [w for w in words if re.search(r"\d", w)]
+    keys = keys or [w for w in words if w not in relevance.GENERIC] or words
+    if not keys:
+        return None
+    return Asked(p.name, p.kinds, subject, tuple(dict.fromkeys(keys)), tuple(words), {p.name})
+
+
+def _mentions(text: str) -> list[tuple[int, int, str]]:
+    """Properties named in a sentence; of overlapping ones the more special."""
+    taken: list[tuple[int, int, str]] = []
+    for p, pattern in _FIND:
+        for m in pattern.finditer(text):
+            if _ONLY_NAMED.search(text[: m.start()]):
+                continue
+            if not any(m.start() < e and s < m.end() for s, e, _ in taken):
+                taken.append((m.start(), m.end(), p.name))
+    return sorted(taken)
+
+
+def _belongs(text: str, n: units.Number, named: list[tuple[int, int, str]], fits: set[str]) -> str:
+    """The property a number belongs to: the nearest before it, else one shortly behind."""
+    before = [x for x in named if x[1] <= n.start and x[2] in fits]
+    if before:
+        gap = text[before[-1][1] : n.start]
+        if len(gap) <= 120 and not re.search(r"[;:]\s|\b(?:while|whereas|although|but)\b", gap):
+            return before[-1][2]
+    after = [x for x in named if n.end <= x[0] <= n.end + 40 and x[2] in fits]
+    return after[0][2] if after else ""
+
+
+_OWN = frozenset([
+    "sample", "specimen", "part", "alloy", "device", "film", "structure", "coupon",
+    "component", "build", "layer", "sheet", "these", "this", "our", "it", "such", "all", "both",
+    "each", "which",
+])  # fmt: skip
+
+
+_OF_WHAT = re.compile(
+    r"\s+(?:values?\s+)?(?:of|for|in)\s+(?:the\s+|an?\s+)?((?:[^\W\d][\w-]*\s?){1,5})"
+)
+
+
+def _of_other(text: str, named: list[tuple[int, int, str]], n: units.Number, ask: Asked) -> bool:
+    """ "the thermal conductivity of air (0.025 W/mK)" in a sentence about graphene."""
+    mine = [x for x in named if x[2] in ask.accept and x[1] <= n.start]
+    if not mine:
+        return False
+    m = _OF_WHAT.match(text, mine[-1][1])
+    if m is None:
+        return False
+    raw = {w.casefold() for w in re.findall(r"\w+", m.group(1))}
+    return not (
+        set(relevance.words(m.group(1))) & {*ask.keys, *ask.all_words, *ask.aliases}
+        or {w.rstrip("s") for w in raw} & _OWN
+        or raw & _OWN
+    )
+
+
+def _nearest(text: str, n: units.Number, keys: tuple[str, ...]) -> bool:
+    """Whether the material named nearest to a number is the one asked about."""
+    named = [(m.start(), m.end(), bool(set(relevance.words(m.group(0))) & set(keys)))
+             for m in re.finditer(r"[^\W_]+(?:[-–][^\W_]+)*", text)
+             if set(relevance.words(m.group(0))) & set(keys)
+             or (_FORMULA.fullmatch(m.group(0)) and re.search(r"[a-z]", m.group(0))
+             and m.group(0) not in units.NAMES)]  # fmt: skip
+    before = [x for x in named if x[1] <= n.start]
+    if before:
+        return before[-1][2]
+    return bool(named) and min(named, key=lambda x: abs(x[0] - n.end))[2]
+
+
+def of_source(
+    ask: Asked, text: normalize.Normalized, title: str, abstract: str = ""
+) -> list[dict[str, Any]]:
+    """The values one document reports."""
+    ask = ask.learn(text.text)
+    names = (*ask.keys, *ask.aliases)
+    spans = normalize.sentences(text)
+    kinds = set(ask.kinds)
+    fits = {p.name for p in PROPERTIES if set(p.kinds) & kinds}
+    title_words = set(relevance.words(title))
+    about = ask.named_in(title_words) or (
+        not _FORMULA.search(title) and ask.named_in(relevance.words(abstract))
+    )
+    own_variant = bool(_VARIANT.search(ask.subject))
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[float, float]] = set()
+    for i, sp in enumerate(spans):
+        if sp.heading or sp.in_references or not re.search(r"\d", sp.text):
+            continue
+        if normalize.is_reference_entry(sp.text) or normalize.is_table_text(sp.text):
+            continue
+        named = _mentions(sp.text)
+        if not any(x[2] in ask.accept for x in named) or _LISTED.search(sp.text):
+            continue
+        words = set(relevance.words(sp.text))
+        here = ask.named_in(words)
+        if not here:
+            before = spans[i - 1].text if i and not spans[i - 1].heading else ""
+            here_before = ask.named_in(relevance.words(before))
+            if (_FORMULA.search(sp.text) and not about) or not (about or here_before):
+                continue
+            if any(not set(relevance.words(f)) & set(names)
+                   for f in _FORMULA.findall(sp.text) if re.search(r"\d", f)):  # fmt: skip
+                continue  # another material is named
+        for n in units.numbers(sp.text, kinds):
+            if _belongs(sp.text, n, named, fits) not in ask.accept:
+                continue
+            if _of_other(sp.text, named, n, ask):
+                continue
+            before_it = sp.text[: n.start]
+            if _IN_A_LIST.search(before_it) or (n.low == 0 < n.high):
+                continue
+            if n.kind == "temperature" and _AT_OF_ANOTHER.search(before_it):
+                continue
+            if _NOT_A_VALUE.search(sp.text[: n.start]) or (n.high <= 0 and n.kind != "temperature"):
+                continue
+            if (n.low, n.high) in seen:
+                continue
+            seen.add((n.low, n.high))
+            start, end = text.to_original(sp.start, sp.end)
+            out.append(
+                {
+                    "low": n.low, "high": n.high, "tolerance": n.tolerance, "unit": n.unit,
+                    "kind": n.kind, "written": n.text, "sentence": sp.text.strip(),
+                    "start": start, "end": end, "subject_in_sentence": here,
+                    "conditions": list(dict.fromkeys(
+                        " ".join(c.group(0).split()) for find in (_CONDITIONS, _VARIANT)
+                        for c in find.finditer(sp.text)))[:6],
+                    "cited": bool(_CITED.search(sp.text)),
+                    "variant": bool(_VARIANT.search(sp.text)) and not own_variant,
+                    "computed": bool(_COMPUTED.search(sp.text)),
+                }
+            )  # fmt: skip
+            if len(out) >= 40:
+                return out
+    return out
+
+
+def _say(x: float) -> str:
+    return f"{x:,.4g}" if abs(x) < 1e4 else f"{x:.4g}" if abs(x) >= 1e6 else f"{x:,.0f}"
+
+
+def span(low: float, high: float, unit: str) -> str:
+    a, b = _say(low), _say(high)
+    return f"{a} {unit}" if a == b else f"{a} to {b} {unit}"
+
+
+def judge(ask: Asked, values: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
+    """How well the sources agree. ``values`` need ``source_id`` and ``work`` (the same for two
+    copies of one work)."""
+    rows = list(values)
+    if not rows:
+        return None
+    by_kind: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_kind.setdefault(r["kind"], []).append(r)
+    kind = max(by_kind, key=lambda k: (len({r["work"] for r in by_kind[k]}), len(by_kind[k])))
+    every = by_kind[kind]
+    if kind == "temperature" and 2 * sum(r["written"].endswith("K") for r in every) > len(every):
+        # said in kelvin, as for superconductors: then answered in kelvin
+        for r in every:
+            r |= {"low": r["low"] + 273.15, "high": r["high"] + 273.15, "unit": "K"}
+    # values said of the subject itself count before those of a text about it, and measured ones
+    # before calculated ones
+    rows = [r for r in every if r["subject_in_sentence"]] or every
+    rows = [r for r in rows if not r.get("variant")] or rows
+    measured = [r for r in rows if not r["computed"]]
+    rows = measured or rows
+    for r in every:
+        r["counted"] = any(r is x for x in rows)
+    # a few values from the context only help where little else was found
+    shown = [r for r in every if r["counted"] or r["subject_in_sentence"] or len(rows) < 3]
+    unit = rows[0]["unit"]
+    works: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        works.setdefault(r["work"], []).append(r)
+    middles: dict[str, float] = {}
+    for w, rs in works.items():
+        # what the source found itself counts before what it quotes from others
+        own = [r for r in rs if not r["cited"]] or rs
+        middles[w] = statistics.median((r["low"] + r["high"]) / 2 for r in own)
+    centre = statistics.median(middles.values())
+    low, high = min(r["low"] for r in rows), max(r["high"] for r in rows)
+    # differences count against the value itself; a temperature against the kelvin scale
+    base = abs(centre + 273.15) if rows[0]["unit"] == "°C" else abs(centre)
+    off = {w: abs(m - centre) / base if base else 0.0 for w, m in middles.items()}
+    n = len(works)
+    own_n = sum(any(not r["cited"] for r in rs) for rs in works.values())
+    worst = max(off.values())
+    if n >= 3 and own_n >= 2 and worst <= 0.10:
+        level, why = "high", f"{n} independent sources agree within 10 %"
+    elif n >= 2 and worst <= 0.25:
+        level, why = (
+            "medium",
+            f"{n} independent sources agree within {max(1, round(100 * worst))} %",
+        )
+    elif n == 1:
+        level, why = "low", "only one source gives a value"
+    else:
+        level = "low"
+        why = f"{n} sources differ by up to {round(100 * worst)} % from the middle one"
+    apart = []
+    for w, m in middles.items():
+        if n >= 3 and off[w] > 0.5:
+            ratio = m / centre if centre else 0
+            slip = any(abs(ratio / f - 1) < 0.25 for f in (1000, 1e-3))
+            apart.append({"work": w, "middle": m, "possible_unit_slip": slip})
+    if 2 * len(apart) >= n:  # then nothing stands apart: the sources simply disagree
+        apart = [a for a in apart if a["possible_unit_slip"]]
+    named = sorted({c.lower() for r in rows for c in r["conditions"]})
+    text = f"{ask.name.capitalize()} of {ask.subject}: " + span(low, high, unit)
+    text += " (calculated" if not measured else " ("
+    text += ", " if not measured else ""
+    text += f"{len(rows)} value{'s' * (len(rows) > 1)} from {n} source{'s' * (n > 1)}"
+    text += f"; middle {_say(centre)} {unit})" if len(rows) > 1 else ")"
+    return {
+        "property": ask.name, "subject": ask.subject, "unit": unit, "low": low, "high": high,
+        "title": f"{ask.name.capitalize()} of {ask.subject}",
+        "middle": centre, "sources": n, "own_results": own_n, "values": len(rows),
+        "confidence": level, "why": why, "apart": apart, "conditions": named[:12],
+        "calculated": not measured, "left_out": len(every) - len(shown),
+        "text": text, "rows": sorted(shown, key=lambda r: not r["counted"]),
+        "note": "Read from sentences only: values in tables, graphs and lists with "
+                "“respectively” are not included. Conditions differ between sources.",
+    }  # fmt: skip

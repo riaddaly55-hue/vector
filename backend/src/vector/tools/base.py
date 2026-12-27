@@ -42,6 +42,7 @@ class ToolContext:
     forge: Any = None  # vector.tools.forge.ForgeService | None
     lab: Any = None  # vector.tools.lab.Lab | None
     projects: Any = None  # vector.tools.projects.Projects | None
+    research: Any = None  # vector.research.ResearchEngine | None (set when it is built)
     actor: str = "user:owner"
     execution_id: str = ""
     cancel: asyncio.Event = field(default_factory=asyncio.Event)

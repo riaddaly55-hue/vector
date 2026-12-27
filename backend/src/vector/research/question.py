@@ -369,14 +369,51 @@ def _years(q: str) -> TimeConstraint:
 
 # time, place and condition phrases are recorded separately, not as part of a concept
 _TRAIL = re.compile(
-    r"\s+(?:since|from|between|after|before|during|over the|in the last|within|in|under|"
+    r"\s+(?:since|from|between|after|before|during|over the|in the last|within|in|under|at|"
     r"منذ|بين|خلال|بعد|قبل|في)\s.*$|\s+(?:in|since)\s+\d{4}.*$"
+)
+
+
+_HOW = {
+    "strong": "strength", "stiff": "elastic modulus", "hard": "hardness", "dense": "density",
+    "tough": "fracture toughness", "efficient": "efficiency", "viscous": "viscosity",
+    "hot": "temperature", "fast": "speed", "conductive": "conductivity", "thick": "thickness",
+}  # fmt: skip
+# "how stiff is X", "what efficiency do X reach", "what is graphene's thermal conductivity"
+_HAS = re.compile(
+    rf"^how (?P<what>{'|'.join(_HOW)}) (?:is|are)\s+(?P<of>.+?)(?:\?|$)|"
+    r"^(?:what|which) (?P<what_b>(?!is\b|are\b)[a-z][a-z -]{2,40}?) (?:do|does|can|has|have)\s+"
+    r"(?P<of_b>.+?)(?:\s+(?:reach|have|achieve|show|attain|offer|provide|deliver)\w*)?(?:\?|$)|"
+    r"^(?:what (?:is|are)|give|find)\s+(?P<of_c>[a-z0-9][a-z0-9 -]{1,40}?)['’]s\s+"
+    r"(?P<what_c>[a-z][a-z -]{2,40}?)(?:\?|\s+at\s|$)"
+)
+_OF = re.compile(
+    r"^(?:(?:what|which|how) (?:is|are|was|were|much is|high is|large is)\s+|"
+    r"(?:find|give|tell|show|get)(?: me)?\s+|(?:values?|measurements?) (?:of|for)\s+)?"
+    r"(?:the\s+|a\s+|typical\s+|reported\s+|measured\s+|known\s+)*"
+    r"(?P<what>(?!the\b|a\b|what\b|how\b|which\b|why\b|who\b|known\b|about\b|effects?\b|impacts?\b|influences?\b|comparison\b|difference\b|role\b|review\b|"
+    r"state\b|evidence\b|history\b|causes?\b)[a-z][a-z0-9' -]{2,60}?)\s+(?:of|for|in)\s+"
+    r"(?P<of>.+?)(?:\?|\.$|$)"
 )
 
 
 def _concepts(q: str, qtype: str) -> list[str]:
     n = normalise(q)
+    m = _OF.match(n)
+    if m:  # "what is the fatigue strength of additively manufactured X": X is the subject
+        out = [_TRAIL.sub("", g).strip(" ?.؟,،") for g in (m.group("of"), m.group("what"))]
+        if all(out):
+            return out
+    m = _HAS.search(n)
+    if m:
+        parts = {k.split("_")[0]: v for k, v in m.groupdict().items() if v}
+        out = [_TRAIL.sub("", parts["of"]).strip(" ?."), parts["what"].strip()]
+        out[1] = _HOW.get(out[1], out[1])
+        if all(out):
+            return out
     pats = [
+        r"(?:how (?:does|do|can)|does|do)\s+(.+?)\s+(?:affect|influence|change|impact)s?\s+(.+?)"
+        r"(?:[?.!,]|$)",
         r"(?:effect|effects|impact|influence)s?\s+of\s+(.+?)\s+on\s+(.+?)"
         r"(?:[?.!,]|\s+in\s|\s+under\s|$)",
         r"(?:compare|comparison of|comparing)\s+(.+?)\s+(?:and|with|to|vs\.?|versus)\s+(.+?)"
@@ -392,6 +429,33 @@ def _concepts(q: str, qtype: str) -> list[str]:
             return [c for c in out if c][:3]
     del qtype
     return terms(q)[:4]
+
+
+def search_words(spec: ResearchSpec) -> str:
+    """What to type into a literature search: the subject and the property, not the sentence."""
+    asked = spec.english or spec.question
+    if len(spec.concepts) < 2 or (spec.language == "ar" and not spec.english):
+        return asked[:300]
+    words: list[str] = []
+    for c in spec.concepts:
+        # the user's own spelling (capitals of an alloy or a formula)
+        found = re.search(re.escape(c), asked, re.I)
+        words.append(found.group(0) if found else c)
+    return " ".join(words)[:300]
+
+
+def in_english(spec: ResearchSpec, english: str) -> ResearchSpec:
+    """The same question with the concepts of its English version, as most papers are English.
+    The user's own words stay the question."""
+    other = understand(english)
+    return spec.model_copy(
+        update={
+            "english": english,
+            "concepts": other.concepts,
+            "question_type": other.question_type,
+            "domain": other.domain,
+        }
+    )
 
 
 def understand(question: str) -> ResearchSpec:

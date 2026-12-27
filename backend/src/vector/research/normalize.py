@@ -440,6 +440,7 @@ def sentences(n: Normalized, *, max_len: int = 700) -> list[Span]:
             if last in ABBREVIATIONS or (
                 re.fullmatch(r"[A-Z]", before[-2:-1] or "")
                 and (len(before) < 2 or not before[-3:-2].isalpha())
+                and not re.search(r"[\d°/·]\s?[A-Z]\.$", before)  # a unit: "at 20 °C. The"
             ):
                 continue  # "et al." / "Fig." / initials such as "J. Smith"
             end = m.start() + len(m.group(0).rstrip())

@@ -328,6 +328,14 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Open projects and change their tasks, milestones and decisions in the "
             "local database; deleting a project is left to the owner",
         ),
+        # Deep research (Directive #4, capability 16)
+        CapabilitySpec("research.read", Risk.R0, description="Read a research and its answer"),
+        CapabilitySpec(
+            "research.run",
+            Risk.R1,
+            description="Open a research and let it work in the background; every search and "
+            "every paper it reads is decided on its own",
+        ),
         CapabilitySpec("compute.sandbox", Risk.R3, description="Run code in the sandbox"),
         CapabilitySpec("proc.exec", Risk.R3, description="Run a shell command"),
         CapabilitySpec("browser.control", Risk.R3, description="Drive a browser"),

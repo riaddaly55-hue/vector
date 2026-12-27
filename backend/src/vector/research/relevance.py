@@ -134,6 +134,22 @@ GENERIC = frozenset(
 _EXTRA_STOP = frozenset({"what", "how", "which", "whether", "does", "do", "is", "are", "the"})
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
+# names written with and without hyphens: Ti-6Al-4V and Ti6Al4V, AISI-316L and 316L
+_GRADE = re.compile(r"\b[A-Za-z0-9]{1,4}(?:[-‐‑–][A-Za-z0-9.]{1,5}){1,4}\b")
+_SAME = re.compile(
+    r"(?P<am>\b(?:additive(?:ly)?[- ]manufactur\w*|3d[- ]print\w*|laser powder bed fusion|"
+    r"l?-?pbf(?:-lb)?|selective laser melt\w*|electron beam melt\w*|directed energy deposition)\b)|"
+    r"(?P<li>\blithium[- ]ions?\b|\bli[- ]ions?\b)|(?P<pv>\bphotovoltaics?\b)"
+)  # fmt: skip
+_SAME_AS = {"am": "additively manufactured", "li": "lithium-ion", "pv": "solar cell"}
+
+
+def _joined(m: re.Match[str]) -> str:
+    parts = re.split(r"[-‐‑–]", m.group(0))
+    if not parts[0][:1].isalpha() or not any(re.search(r"\d", p) for p in parts[1:]):
+        return m.group(0)
+    return "".join(parts)
+
 
 def _stem(w: str) -> str:
     if len(w) > 4 and w.endswith("ies"):
@@ -150,7 +166,8 @@ def _stem(w: str) -> str:
 def words(text: str) -> list[str]:
     """Lower-cased word stems; hyphenated compounds are split (``Mn3O4-graphene`` gives
     ``mn3o4`` and ``graphene``)."""
-    norm = unicodedata.normalize("NFKC", text or "").lower()
+    norm = _GRADE.sub(_joined, unicodedata.normalize("NFKC", text or "")).lower()
+    norm = _SAME.sub(lambda m: _SAME_AS[m.lastgroup or ""], norm)
     out = []
     for w in _WORD.findall(norm):
         if w in STOP or w in _EXTRA_STOP or (len(w) < 2 and not w.isdigit()):

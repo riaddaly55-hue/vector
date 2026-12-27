@@ -603,6 +603,13 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.projects", "id, name, tasks and done of each project"),
     ],
     "project.edit": [_TEXT, ("data.id", "id of the project"), ("data.changed", "ids changed")],
+    "research.start": [_TEXT, ("data.id", "id of the research"), ("data.status", "of the run")],
+    "research.answer": [
+        _TEXT,
+        ("data.value", "middle value of the property asked about, where sources state one"),
+        ("data.unit", "its unit"),
+        ("data.confidence", "high, medium or low; also data.waiting: approvals that wait"),
+    ],
     "lab.records": [_TEXT, ("data.investigations", "id, title, status and stage of each")],
     "feasibility.analyze": [
         _TEXT,
@@ -978,6 +985,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "lines": "Choose the sensor | 1-2-3\nBuild the rig | 5 | #1",
     },
     "project.board": {},
+    "research.start": {"question": "What is the yield strength of annealed copper?"},
+    "research.answer": {},
     "feasibility.analyze": {"concept": "personal flight pack"},
     "geometry.mass_properties": {
         "solid": {"kind": "box", "size": [10, 20, 30]},

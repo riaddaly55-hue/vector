@@ -279,6 +279,8 @@
  "reality.simulate@0.1.0": "04c1e893a6ac438d0efc67a5ff05f2da517eaf796def8c592dcbd4b299eefa53",
  "reality.state@0.1.0": "af2cd7cdd72f0225d928163968c25519c0ee9b1b1cce1956ee9d85e651983239",
  "reality.update@0.1.0": "f741171088b44809aeac8c2c75c655c27676a1622465dae15d9737d145337fc2",
+ "research.answer@0.1.0": "501ae6ed0661babbfeab78c1ddaab096427b0cc71c557046a9c81f999e0814e6",
+ "research.start@0.1.0": "73ac609d1a162ac4f5995d4647cfe1cf5f0760e3d65b5d9abe00f8576f45dfbe",
  "robot.cell@0.1.0": "a77da8d3b06d2df289f172d2a5063ac7200050ec0c0bdcd922df325fc0a7da61",
  "robot.cell@0.2.0": "b29f0e6aa88cf1464c527f038d8f1ff1b0482194b8876ae74879885e291d0eaa",
  "robot.kinematics@0.1.0": "068569028af9104769c8fae3e483b6ee6752386d7199a059a6ef7f66bf5bc600",
@@ -394,7 +396,9 @@
  "web.extract@0.1.0": "9655b1be525b0ae43f02b550ebd8b2e99091c8eb32830e33ebc3d61033a8a886",
  "web.read@0.1.0": "453a876af26d56dc79030b9f681f0d016ce6aadf07103b46699afa1beaeab7f5",
  "web.read_document@0.1.0": "b66c907ed9a890eed1684bdaec4d53d2192c7825327dc26da14b0c2ce24dc833",
+ "web.read_document@0.2.0": "8ff6b65828e30bd88c3dad718d5a71e4bc165b4420cf64fe99f44c0463911a86",
  "web.search@0.1.0": "6aadb6564652d39c0e7cc072b6f74615758843809f758d6a6716e247c38b1258",
  "web.search_scholarly@0.1.0": "33d68ce4ef4f3649c3b68de22077f60d51b14b6e4be6f1b849854e8f28ecdf70",
+ "web.search_scholarly@0.2.0": "0cd766d301ec7a1d4b4d360fafb6d840934c371edaa2b84fc8ee1671f4a7fae4",
  "web.summarize@0.1.0": "e6012fc14b9eb43fff460934e24edf7e5adb490c485bbc9c5fd2c2bddbd613a9"
 }

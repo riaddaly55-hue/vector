@@ -21,6 +21,7 @@ import {
   type RunView,
   type SourceDetail,
 } from "./api";
+import { Answer } from "./Answer";
 import { ResearchGraph } from "./ResearchGraph";
 import { EvidencePanel, fileBase64, SourcesPanel, SourceView, UploadForm } from "./ResearchPanels";
 import "./research.css";
@@ -64,6 +65,7 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
     try {
       const out = await researchApi.list();
       setItems(out.items);
+      setSelected((now) => now ?? out.items[0]?.id ?? null); // the latest one, e.g. started from the chat
       setEnabled(out.enabled);
     } catch (e) {
       setError(explain(e));
@@ -130,6 +132,11 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
     return () => window.clearInterval(h);
   }, [running, selected, load, pollMs]);
 
+  const showEvidence = (eid: string) => {
+    const ev = run?.evidence.find((x) => x.id === eid);
+    if (ev) openSource(ev.source_id, ev);
+  };
+
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -164,6 +171,10 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
         const failed = out?.results?.filter((r) => r.status === "failed") ?? [];
         if (stale) setError(t("rs.decision_expired"));
         else if (failed.length) setError(`${t("rs.decision_failed")} ${failed.map((f) => f.error ?? "").join(", ")}`);
+        // the last open approval is decided and something was let through: work on with it
+        const left = pending.filter((x) => !approve.includes(x.id) && !deny.includes(x.id));
+        const done = out?.results?.some((r) => approve.includes(r.execution_id) && r.status === "completed");
+        if (!left.length && done && !running) await researchApi.cont(selected);
       } finally {
         // reload even when refused (e.g. decided elsewhere, or expired): show the real state
         await load(selected);
@@ -241,7 +252,7 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
           <ul className="vx-ms-list">
             {items.map((r) => (
               <li key={r.id}>
-                <button type="button" aria-current={r.id === selected} onClick={() => setSelected(r.id)}>
+                <button type="button" dir="auto" aria-current={r.id === selected} onClick={() => setSelected(r.id)}>
                   {r.question}
                 </button>
               </li>
@@ -262,21 +273,6 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
           <>
             {running && <p className="vx-ms-dim" data-testid="research-running">{t("rs.running")}</p>}
             {run?.run.status === "interrupted" && <p className="vx-ms-dim">{t("rs.interrupted")}</p>}
-            <h3>{t("rs.runs")}</h3>
-            <ol>
-              {view.runs.map((r) => (
-                <li key={r.id}>
-                  #{r.seq} · {r.mode} · {r.status}
-                  {r.error?.message ? ` · ${r.error.message}` : ""}
-                </li>
-              ))}
-            </ol>
-            {run && (
-              <>
-                <h3>{t("rs.stages")}</h3>
-                <p>{run.stages.map((s) => `${s.stage}: ${s.status}`).join(" · ")}</p>
-              </>
-            )}
             <div className="vx-rs-tabs" role="tablist">
               {(["report", "sources", "evidence", "graph"] as const).map((k) => (
                 <button
@@ -297,9 +293,12 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
             </div>
             {tab === "report" &&
               (run?.report?.markdown ? (
-                <div className="vx-ms-report">
-                  <pre data-testid="research-report">{run.report.markdown}</pre>
-                </div>
+                <>
+                  {run.report.body?.answer && <Answer answer={run.report.body.answer} onShow={showEvidence} />}
+                  <div className="vx-ms-report">
+                    <pre data-testid="research-report">{run.report.markdown}</pre>
+                  </div>
+                </>
               ) : (
                 <p className="vx-ms-dim">{t("rs.no_report")}</p>
               ))}
@@ -323,10 +322,7 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
                   key={selected}
                   graph={graph}
                   onOpenSource={(sid) => openSource(sid)}
-                  onOpenEvidence={(eid) => {
-                    const ev = run?.evidence.find((x) => x.id === eid);
-                    if (ev) openSource(ev.source_id, ev);
-                  }}
+                  onOpenEvidence={showEvidence}
                   onOpenResearch={(rid) => {
                     setSelected(rid);
                     setTab("graph");
@@ -344,6 +340,24 @@ export default function ResearchWorkspace({ researchId = null, onClose, pollMs =
                 onDecide={decideEvidence}
               />
             )}
+            <details className="vx-rs-how">
+              <summary>{t("rs.how")}</summary>
+            <h3>{t("rs.runs")}</h3>
+            <ol>
+              {view.runs.map((r) => (
+                <li key={r.id}>
+                  #{r.seq} · {r.mode} · {r.status}
+                  {r.error?.message ? ` · ${r.error.message}` : ""}
+                </li>
+              ))}
+            </ol>
+            {run && (
+              <>
+                <h3>{t("rs.stages")}</h3>
+                <p>{run.stages.map((s) => `${s.stage}: ${s.status}`).join(" · ")}</p>
+              </>
+            )}
+            </details>
             <button type="button" data-testid="research-continue" disabled={busy || running || !enabled} onClick={cont}>
               {t("rs.continue")}
             </button>
