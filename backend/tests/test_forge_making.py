@@ -145,6 +145,27 @@ def test_deep_pockets_and_hollow_blocks_cannot_be_milled(run: Any) -> None:
 
 
 @needs_cad
+def test_a_narrow_groove_and_a_hole_that_breaks_out(run: Any, tmp_path: Path) -> None:
+    box = {"op": "box", "x": 60, "y": 40, "z": 30}
+    groove = {"op": "extrude", "plane": "XY", "offset": -10, "distance": 30, "mode": "cut",
+              "profile": {"kind": "rect", "width": 80, "height": 1}}  # fmt: skip
+    part = {"name": "block", "material": "al6061-t6"}
+    r = run("cad.make", "make", part={**part, "features": [box, groove]})
+    slit = next(f for f in r["findings"] if f["rule"] == "narrow grooves")
+    assert not slit["ok"] and "1.00 mm wide" in slit["text"], slit
+    wide = {**groove, "profile": {"kind": "rect", "width": 80, "height": 8}}
+    r = run("cad.make", "make", part={**part, "features": [box, wide]})
+    assert next(f for f in r["findings"] if f["rule"] == "narrow grooves")["ok"]
+    # 4 mm from the edge, so the hole is open at the side
+    broken = {"op": "hole", "diameter": 10, "points": [[26, 5]]}
+    d = run("cad.drawing", "drawing", part={**part, "features": [box, broken]})
+    (row,) = d["holes"]
+    assert (row["diameter"], row["x"], row["y"]) == pytest.approx((10, 56, 25))
+    assert row["through"] and row["broken"] and d["verified"], d["checks"]
+    assert "open side" in _table(tmp_path)
+
+
+@needs_cad
 def test_problems_of_milling_are_found(run: Any) -> None:
     ok = run("cad.make", "make", part=PLATE)
     assert ok["can_be_made"] and ok["thinnest_wall_mm"] == pytest.approx(5)  # hole to edge

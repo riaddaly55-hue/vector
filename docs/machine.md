@@ -44,7 +44,7 @@ Views "3D print" and "Milling" of the lab, or in chat: "Slice a 60 x 40 x 10 mm 
 - **Milling** makes rings on every level around the part seen from above, with ramps, holding bridges and drilling, then
   moves the cutter over a height map of the block: nothing cut too deep, no rapid move through material, reachable from one side,
   no tool deeper than 5 (drill 10) of its diameters. Material left is judged place by place: only the round corner that every cutter
-  leaves is allowed, a slot or hole that was not cut fails the check. A part that fails a check is shown as failed.
+  leaves beside a floor that it did cut is allowed. A slot, pocket or hole that was not cut fails the check, however small it is. A part that fails a check is shown as failed.
 - The picture shows every layer or level; the G-code can be saved. Speeds are usual starting values from tables, not tuned for a
   machine. The G-code was never run on a real printer or mill: check it in the machine's own simulator first.
 - Limits: straight levels only (no smooth 3D finishing), one side per run, no clamps and no holder in the simulation, drills with a flat tip.

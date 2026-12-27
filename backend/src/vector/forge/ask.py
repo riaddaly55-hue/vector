@@ -19,13 +19,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from vector.forge.added import MAX_ADDED
-from vector.forge.designs.arm6 import PARAMS
+from vector.forge.designs import PARAM, arm6, enclosure
 from vector.forge.library import CATALOGUE, Component
 
-DESIGN = "arm6"
 MAX_TEXT = 400
 
-NAMES_AR = {
+_ARM_AR = {
     "upper_arm_length": "طول العضد",
     "forearm_length": "طول الساعد",
     "base_diameter": "قطر برج القاعدة",
@@ -36,7 +35,7 @@ NAMES_AR = {
 }
 
 # first match wins, so the longer phrases stand before the shorter ones they contain
-_NAMES: list[tuple[str, str]] = [
+_ARM_NAMES: list[tuple[str, str]] = [
     ("arm_width", r"(?:upper[\s-]?arm|arm)(?:'s)?\s+(?:thickness|width)|"
                   r"(?:thickness|width)\s+of\s+the\s+(?:upper\s+)?arm|(?:سماكة|عرض)\s+(?:العضد|الذراع)"),
     ("upper_arm_length", r"(?:length\s+of\s+the\s+)?upper[\s-]?arm(?:'s)?(?:\s+length)?|"
@@ -50,27 +49,53 @@ _NAMES: list[tuple[str, str]] = [
     ("housing_fillet", r"(?:housing\s+|edge\s+)?(?:fillets?|rounding)(?:\s+radius)?|"
                        r"(?:تدوير|نصف\s+قطر)\s+(?:حواف|الحواف)(?:\s+الهيكل)?"),
 ]  # fmt: skip
-_NAME = re.compile("|".join(f"(?P<{n}>{p})" for n, p in _NAMES), re.I)
-_WHITE = re.compile(r"\b(?:white|amber)\b|(?:أبيض|ابيض|الأبيض|كهرماني)", re.I)
-_SILVER = re.compile(r"\b(?:silver|graphite|metallic)\b|(?:فضي|الفضي|جرافيت)", re.I)
+_ENCLOSURE_AR = {
+    "radius": "نصف القطر عند المفصلات",
+    "dome_height": "ارتفاع القبة",
+    "gap": "الفراغ بين الألواح",
+    "thickness": "سماكة الألواح",
+    "petal_angle": "زاوية فتح البتلات",
+    "crown_angle": "زاوية فتح ألواح التاج",
+    "finish": "اللون",
+}
+_ENCLOSURE_NAMES: list[tuple[str, str]] = [
+    ("petal_angle", r"(?:opening\s+)?angle\s+of\s+the\s+(?:lower\s+panels?|petals?)|"
+                    r"petals?(?:'s)?(?:\s+(?:opening\s+)?angle)?|زاوية\s+(?:فتح\s+)?البتلات|البتلات"),
+    ("crown_angle", r"(?:opening\s+)?angle\s+of\s+the\s+(?:upper\s+panels?|crowns?)|"
+                    r"crowns?(?:\s+panels?)?(?:\s+(?:opening\s+)?angle)?|"
+                    r"زاوية\s+(?:فتح\s+)?(?:ألواح\s+)?التاج|ألواح\s+التاج|التاج"),
+    ("thickness", r"panels?(?=\b.*\bthick\b)|thick\s+are\s+the\s+panels|"
+                  r"(?:panel|wall)\s+thickness|thickness(?:\s+of\s+the\s+(?:panels?|walls?))?|"
+                  r"سماكة(?:\s+(?:الألواح|الجدار))?"),
+    ("gap", r"(?:panel\s+)?gaps?(?:\s+between\s+the\s+panels)?|"
+            r"(?:الفراغ|فراغ|الفجوة|فجوة)(?:\s+بين\s+الألواح)?"),
+    ("dome_height", r"(?:height\s+of\s+the\s+)?dome(?:'s)?(?:\s+height)?|height|"
+                    r"(?:ارتفاع\s+)?القبة|الارتفاع"),
+    ("radius", r"radius(?:\s+of\s+the\s+(?:enclosure|dome|base))?|نصف\s+القطر|نصف\s+قطر\s+القبة"),
+]  # fmt: skip
+_LIGHT = re.compile(
+    r"\b(?:white|amber|silver|gold(?:en)?)\b|(?:أبيض|ابيض|كهرماني|فضي|الفضي|ذهبي|الذهبي)", re.I
+)
 
 _VALUE = re.compile(
     r"(?P<by>\bby\s+|بمقدار\s+|(?<!\w)بـ?\s?)?(?P<n>[-+]?(?:\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?))\s*"
     r"(?P<u>mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?|m|met(?:er|re)s?|in|inch(?:es)?|"
-    r'"|%|percent|مم|ملم|مليمتر|ملي|سم|سنتيمتر|سنتمتر|متر|بوصة|بالمئة|بالمائة)?(?!\w)'
-    r"(?:\s+(?P<rel>longer|wider|thicker|bigger|larger|more|taller|shorter|narrower|thinner|"
-    r"smaller|less|أطول|اطول|أعرض|اعرض|أكبر|اكبر|أقصر|اقصر|أصغر|اصغر|أضيق|اضيق)\b)?",
+    r'"|%|percent|°|deg(?:rees?)?|درجة|مم|ملم|مليمتر|ملي|سم|سنتيمتر|سنتمتر|متر|بوصة|بالمئة|بالمائة)?(?!\w)'
+    r"(?:\s+(?P<rel>longer|wider|thicker|bigger|larger|more|taller|higher|shorter|lower|"
+    r"narrower|thinner|smaller|less|أعلى|اعلى|أطول|اطول|أعرض|اعرض|أكبر|اكبر|أقصر|اقصر|أصغر|اصغر|أضيق|اضيق|"
+    r"أخفض|اخفض)\b)?",
     re.I,
 )
-_LESS = re.compile(r"short|narrow|thin|small|less|قصر|صغر|ضيق", re.I)
+_LESS = re.compile(r"short|narrow|thin|small|less|lower|قصر|صغر|ضيق|خفض", re.I)
 _GROW = re.compile(
-    r"\b(?:increase|extend|stretch|lengthen|widen|enlarge|grow|raise|longer|wider|thicker|bigger|larger)"
-    r"\b|(?:زد|زِد|زيادة|طوّل|كبّر|كبر|وسّع|أطول|اطول|أكبر|اكبر|أعرض|اعرض)(?!\w)",
+    r"\b(?:increase|extend|stretch|lengthen|widen|enlarge|grow|raise|longer|wider|thicker|bigger|larger"
+    r"|taller|higher)\b|(?:زد|زِد|زيادة|طوّل|كبّر|كبر|وسّع|أطول|اطول|أكبر|اكبر|أعرض|اعرض|أعلى|اعلى)(?!\w)",
     re.I,
 )
 _SHRINK = re.compile(
-    r"\b(?:decrease|reduce|shorten|shrink|narrow|cut|trim|shorter|narrower|thinner|smaller)\b|"
-    r"(?:قصّر|قصر|قلّل|قلل|صغّر|صغر|أقصر|اقصر|أصغر|اصغر|أنقص|انقص|أضيق|اضيق)(?!\w)",
+    r"\b(?:decrease|reduce|shorten|shrink|narrow|cut|trim|shorter|narrower|thinner|smaller"
+    r"|lower(?!\s+arm))\b|"
+    r"(?:قصّر|قصر|قلّل|قلل|صغّر|صغر|أقصر|اقصر|أصغر|اصغر|أنقص|انقص|أضيق|اضيق|أخفض|اخفض)(?!\w)",
     re.I,
 )
 _VERB = re.compile(
@@ -84,11 +109,18 @@ _OPEN = re.compile(
     r"^(?:من فضلك\s+)?(?:افتح|اعرض|ابن)\s+",
     re.I,
 )
-# the one detailed design, by name
+# the detailed designs, by name
 _ARM = re.compile(
     r"\b(?:detailed\s+(?:\w+\s+){0,2}(?:robot\s+)?arm|(?:6|six)[\s-]?(?:axis|dof)\s+(?:desktop\s+)?"
     r"(?:robot(?:ic)?\s+)?arm\s+(?:design|model)|arm6)\b|"
     r"\bdetailed\s+(?:6|six)[\s-]?(?:axis|dof)\b|(?:الذراع|ذراع)\s+(?:\S+\s+){0,3}(?:المفصّ?لة|التفصيلية)",
+    re.I,
+)
+_ENCLOSURE = re.compile(
+    r"\b(?:(?:opening|transforming|unfolding|folding|moving|motori[sz]ed)\s+(?:curved\s+)?"
+    r"(?:panels?\s+)?enclosure|(?:curved\s+)?panel(?:l?ed)?\s+enclosure|"
+    r"enclosure\s+(?:with|whose)\s+(?:\w+\s+){0,3}panels?(?:\s+that)?\s+(?:open(?:ing)?|unfold))\b|"
+    r"(?:الحاوية|حاوية|العلبة|علبة|الصندوق|صندوق)\s+(?:\S+\s+){0,2}(?:الألواح|بألواح|ألواح|ألواحها)",
     re.I,
 )
 _STUDIO = re.compile(r"\b(?:engineering\s+)?studio\b|(?:الاستوديو|استوديو)", re.I)
@@ -130,8 +162,9 @@ _WORDS = """
     modify more my narrow narrower need new now of on open paint please put raise reduce
     resize robot robotic same set shorten shorter should show shrink slightly smaller so
     start stretch studio taller that the then thicker thinner this to trim turn us use value
-    want we widen wider with would you
+    higher lower want we widen wider with would you
     أريد أصغر أضيق أطول أعرض أقصر أقل أكبر أكثر أن أنشئ أنقص إجعل إلى ابن اجعل اجعله اجعلها
+    أعلى اعلى أخفض اخفض
     اريد استوديو اصغر اضبط اضيق اطول اعرض افتح اقصر اقل اكبر اكثر الآن الاستوديو الان
     التصميم الذراع الروبوت اللون النموذج الى ان انقص ب بطول بـ بمقدار تكون ثم خلي خلّي ذراع
     زد زيادة زِد صغر صغّر صمم صمّم طوّل عدل عدّل على غير غيّر فضلك في قصر قصّر قلل قليلا
@@ -166,6 +199,70 @@ _WHERE = re.compile(
     r"\s+(?:إلى|الى|على|في|من|بجانب)\s+(?:النموذج|التصميم|الذراع|الاستوديو|الأرض)$",
     re.I,
 )
+_KIND = re.compile(  # words for the machine itself, left over next to a name and a value
+    r"\b(?:enclosures?|panels?|curved|opening|transforming|dome[ds]?|petals?|"
+    r"thick|motori[sz]ed|moving|unfold(?:ing)?|enclosure)\b|"
+    r"(?<!\w)(?:الحاوية|حاوية|العلبة|علبة|الصندوق|صندوق|الألواح|ألواح|بألواح|فتح|ذات|متحركة|المتحركة)(?!\w)",
+    re.I,
+)
+# "open the panels" of an enclosure that is on the screen is its motion, no new build
+_MOVE = re.compile(r"^(?:please\s+)?(?:open|close|shut|unfold|fold)\b|^(?:افتح|أغلق|اغلق)\s", re.I)
+_BUILD = re.compile(
+    r"\b(?:open|show|load|build|start|design|make|create|model|need|want)\b|"
+    r"^(?:من فضلك\s+)?(?:افتح|اعرض|ابن|صمم|صمّم|أنشئ|أريد|اريد)\s",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class Design:
+    """The words of one design: how it is called, its settings, its two finishes."""
+
+    key: str
+    params: dict[str, PARAM]
+    arabic: dict[str, str]
+    names: re.Pattern[str]
+    called: re.Pattern[str]
+    light: re.Pattern[str]  # finish 1
+    dark: re.Pattern[str]  # finish 0
+    finishes: tuple[tuple[str, str], tuple[str, str]]  # English and Arabic of 0 and 1
+    what: tuple[str, str]
+    planner: str
+    own_parts: tuple[str, str]
+
+
+def _named(rows: list[tuple[str, str]]) -> re.Pattern[str]:
+    return re.compile("|".join(f"(?P<{n}>{p})" for n, p in rows), re.I)
+
+
+ARM = Design(
+    "arm6",
+    arm6.PARAMS,
+    _ARM_AR,
+    _named(_ARM_NAMES),
+    _ARM,
+    re.compile(r"\b(?:white|amber)\b|(?:أبيض|ابيض|الأبيض|كهرماني)", re.I),
+    re.compile(r"\b(?:silver|graphite|metallic)\b|(?:فضي|الفضي|جرافيت)", re.I),
+    (("silver and graphite", "فضي وجرافيت"), ("white and amber", "أبيض وكهرماني")),
+    ("the detailed 6-axis arm", "الذراع المفصّلة سداسية المحاور"),
+    "detailed 6-axis arm",
+    ("The arm's own parts", "قطع الذراع نفسها"),
+)
+ENCLOSURE = Design(
+    "enclosure",
+    enclosure.PARAMS,
+    _ENCLOSURE_AR,
+    _named(_ENCLOSURE_NAMES),
+    _ENCLOSURE,
+    _LIGHT,
+    re.compile(r"\b(?:dark|black|orange)\b|(?:أسود|اسود|داكن|برتقالي)", re.I),
+    (("dark and orange", "داكن وبرتقالي"), ("silver and gold", "فضي وذهبي")),
+    ("the opening panel enclosure", "الحاوية ذات الألواح المتحركة"),
+    "opening panel enclosure",
+    ("The enclosure's own parts", "قطع الحاوية نفسها"),
+)
+WORDS = {d.key: d for d in (ARM, ENCLOSURE)}
+
 _COUNT = {"one": 1, "two": 2, "three": 3, "four": 4}
 _SCALE = {"c": 10.0, "س": 10.0, "i": 25.4, '"': 25.4, "ب": 25.4}
 
@@ -182,6 +279,7 @@ class Edit:
 class _Model:
     """The model that is open: every parameter and the added parts."""
 
+    design: Design
     params: dict[str, float]
     added: list[dict[str, Any]] = field(default_factory=list)
 
@@ -190,7 +288,7 @@ class _Model:
             text,
             {
                 "action": "build",
-                "design": DESIGN,
+                "design": self.design.key,
                 "params": over.get("params", self.params),
                 "added": over.get("added", self.added),
                 "quality": "draft",
@@ -198,37 +296,42 @@ class _Model:
         )
 
 
-def _model(studio: dict[str, Any] | None) -> _Model:
+def _model(design: Design, studio: dict[str, Any] | None) -> _Model:
     given = (studio or {}).get("params") or {}
-    params = {k: float(given.get(k, v[0])) for k, v in PARAMS.items()}
-    return _Model(params, list((studio or {}).get("added") or []))
+    params = {k: float(given.get(k, v[0])) for k, v in design.params.items()}
+    return _Model(design, params, list((studio or {}).get("added") or []))
+
+
+def _opened(studio: dict[str, Any] | None) -> Design | None:
+    return WORDS.get(str(studio.get("design", ARM.key))) if studio else None
 
 
 def context(studio: dict[str, Any] | None) -> str | None:
     """One line for the planner: what is open and how a tool call changes it."""
-    if not studio or studio.get("design", DESIGN) != DESIGN:
+    design = _opened(studio)
+    if design is None:
         return None
-    m = _model(studio)
+    m = _model(design, studio)
     parts = ", ".join(str(a.get("component")) for a in m.added) or "none"
     values = ", ".join(f"{k}={v:g}" for k, v in m.params.items())
     return (
-        f"Studio: detailed 6-axis arm open. To change it call forge.design, action build, design "
-        f"{DESIGN}, with ALL params, the changed ones replaced: {values}. Added parts: {parts}"
+        f"Studio: {design.planner} open. To change it call forge.design, action build, design "
+        f"{design.key}, with ALL params, the changed ones replaced: {values}. Added parts: {parts}"
     )
 
 
-def _fmt(name: str, v: float) -> str:
-    unit = PARAMS[name][3]
+def _fmt(d: Design, name: str, v: float) -> str:
+    unit = d.params[name][3]
     return f"{round(v, 3):g}{' ' + unit if unit else ''}"
 
 
-def _label(name: str) -> str:
-    return PARAMS[name][4].split(" (")[0].split(":")[0]
+def _label(d: Design, name: str) -> str:
+    return d.params[name][4].split(" (")[0].split(":")[0]
 
 
-def _range(name: str) -> str:
-    lo, hi = PARAMS[name][1:3]
-    return f"{lo:g}-{hi:g} {PARAMS[name][3]}"
+def _range(d: Design, name: str) -> str:
+    lo, hi = d.params[name][1:3]
+    return f"{lo:g}-{hi:g} {d.params[name][3]}"
 
 
 def _absolute(v: float, unit: str) -> float:
@@ -238,25 +341,24 @@ def _absolute(v: float, unit: str) -> float:
     return v * _SCALE.get(u[:1], 1.0)
 
 
-def _finish_word(v: float) -> tuple[str, str]:
-    return (
-        ("white and amber", "أبيض وكهرماني") if v >= 0.5 else ("silver and graphite", "فضي وجرافيت")
-    )
-
-
 def _number(text: str) -> float:
     if re.fullmatch(r"[-+]?\d{1,3}(?:,\d{3})+", text):
         return float(text.replace(",", ""))
     return float(text.replace(",", "."))
 
 
-def _changes(text: str, now: dict[str, float]) -> tuple[dict[str, float], list[str], str] | None:
+_ANGLE = ("°", "deg", "degree", "degrees", "درجة")
+
+
+def _changes(
+    d: Design, text: str, now: dict[str, float]
+) -> tuple[dict[str, float], list[str], str] | None:
     """The new values the text gives, the parameters it names without one, and what was not
     understood."""
     # the "6" of "6-axis" is no value, and neither is the old one in "from 220 to 280"
-    text = _FROM.sub(" ", _SIX.sub(" ", _ARM.sub(" ", text)))
+    text = _FROM.sub(" ", _SIX.sub(" ", d.called.sub(" ", text)))
     found: list[tuple[str, re.Match[str]]] = []
-    for m in _NAME.finditer(text):
+    for m in d.names.finditer(text):
         name = str(m.lastgroup)
         if name not in {n for n, _ in found}:
             found.append((name, m))
@@ -278,6 +380,13 @@ def _changes(text: str, now: dict[str, float]) -> tuple[dict[str, float], list[s
         n, unit = _number(val["n"]), val["u"] or ""
         near = text[done : m.start()] + " " + text[m.end() : end]
         done = max(done, at[1])
+        turns = d.params[name][3] == "deg"
+        wrong = turns != (unit.lower() in _ANGLE)
+        if unit and unit not in ("%", "percent", "بالمئة", "بالمائة") and wrong:
+            # degrees for a length: the unit stays as not understood; mm for an angle: asked again
+            used.append(at if turns else (shift + val.start("n"), shift + val.end("n")))
+            missing.append(name)
+            continue
         used.append(at)
         # "20 mm longer", "by 20 mm" and "increase ..." are changes; "to 260 mm" is a value
         to = re.search(r"(?:\bto|=|إلى|الى)\s*$", text[: at[0]], re.I)
@@ -299,22 +408,26 @@ def _changes(text: str, now: dict[str, float]) -> tuple[dict[str, float], list[s
     if missing and len(fixed) == len(out) == 1 and found[-1][0] in fixed:
         out |= dict.fromkeys(missing, next(iter(out.values())))
         missing = []
-    if (white := _WHITE.search(text)) or _SILVER.search(text):
-        out["finish"] = 1.0 if white else 0.0
+    if (light := d.light.search(text)) or d.dark.search(text):
+        out["finish"] = 1.0 if light else 0.0
     if not (out or missing):
         return None
     rest = list(text)
     for a, b in used:
         rest[a:b] = " " * (b - a)
-    left = _SILVER.sub(" ", _WHITE.sub(" ", _STUDIO.sub(" ", "".join(rest))))
-    words = [
-        w
-        for w in re.findall(r"(?:[^\W_]|[\u064b-\u0652])+(?:['’][^\W_]+)?|[%°]", left)
-        if not _small(w)
-    ]
+    words = _unknown(d, d.dark.sub(" ", d.light.sub(" ", "".join(rest))))
     if found and all(n.endswith("_length") for n, _ in found):
         words = [w for w in words if w.lower() not in ("long", "length", "طول")]
     return out, missing, " ".join(words)
+
+
+def _unknown(d: Design, text: str) -> list[str]:
+    """The words that mean neither the design itself nor nothing."""
+    left = _STUDIO.sub(" ", text)
+    if d is ENCLOSURE:
+        left = _KIND.sub(" ", left)
+    found = re.findall(r"(?:[^\W_]|[\u064b-\u0652])+(?:['’][^\W_]+)?|[%°]", left)
+    return [w for w in found if not _small(w)]
 
 
 def _small(word: str) -> bool:
@@ -400,10 +513,10 @@ def _add(text: str, m: _Model) -> Edit | None:
     many = f"{n} × " if n > 1 else ""
     return m.edit(
         {
-            "en": f"Adding {many}{part.name}, standing beside the arm. Drag the part from the "
+            "en": f"Adding {many}{part.name}, standing beside the model. Drag the part from the "
             "library onto a face to mount it there"
             + (f". The library also has {more}" if more else ""),
-            "ar": f"إضافة {many}{part.name} بجانب الذراع. اسحب القطعة من المكتبة إلى وجه لتثبيتها"
+            "ar": f"إضافة {many}{part.name} بجانب النموذج. اسحب القطعة من المكتبة إلى وجه لتثبيتها"
             + (f". في المكتبة أيضًا: {more}" if more else ""),
         },
         added=added,
@@ -424,10 +537,10 @@ def _remove(text: str, m: _Model) -> Edit | None:
     if not gone:
         have = ", ".join(str(a.get("key")) for a in m.added)
         return Edit({
-            "en": f"No such added part. Added parts now: {have or 'none'}. The arm's own parts "
-            "belong to the design and cannot be removed.",
+            "en": f"No such added part. Added parts now: {have or 'none'}. "
+            f"{m.design.own_parts[0]} belong to the design and cannot be removed.",
             "ar": f"لا توجد قطعة مضافة كهذه. القطع المضافة الآن: {have or 'لا شيء'}. "
-            "قطع الذراع نفسها جزء من التصميم ولا تُحذف.",
+            f"{m.design.own_parts[1]} جزء من التصميم ولا تُحذف.",
         })  # fmt: skip
     if not every:
         gone = gone[-1:]  # "remove the motor" takes the last one added
@@ -444,11 +557,19 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
     if len(text) > MAX_TEXT:
         return None
     line = " ".join(text.split()).strip(" .!")
-    is_open = studio is not None and studio.get("design", DESIGN) == DESIGN
-    named = bool(_ARM.search(line) or (_STUDIO.search(line) and _SIX.search(line)))
-    if not (is_open or named) or _OTHER.search(line):
+    opened = _opened(studio)
+    said = (
+        ENCLOSURE
+        if _ENCLOSURE.search(line)
+        else ARM
+        if _ARM.search(line) or (_STUDIO.search(line) and _SIX.search(line))
+        else None
+    )
+    d = said or opened
+    if d is None or _OTHER.search(line):
         return None
-    m = _model(studio if is_open else None)
+    is_open, named = opened is d, said is not None
+    m = _model(d, studio if is_open else None)
     question, no = bool(_ASK.search(line)), bool(_NOT.search(line))
     if is_open and not question and not no:
         moved = _add(line, m) or _remove(line, m)
@@ -456,12 +577,28 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
             return moved
     # words about parts never set a parameter: "put a 200 mm hole in the base plate"
     parts = is_open and bool(_ADD.match(line) or _REMOVE.match(line))
-    got = _changes(line, m.params)
+    got = _changes(d, line, m.params)
+    if got is None and d is ENCLOSURE:
+        if no or question or parts or _unknown(d, _MOVE.sub(" ", d.called.sub(" ", line))):
+            return None
+        if is_open and _MOVE.search(line) and not _STUDIO.search(line):
+            return Edit({
+                "en": "The enclosure is open in the studio. Its panels move with the joint "
+                "sliders, and “Open and close” under Motion study plays the whole sequence.",
+                "ar": "الحاوية مفتوحة في الاستوديو. تتحرك ألواحها بمنزلقات المفاصل، وزر «فتح "
+                "وإغلاق» في دراسة الحركة يشغّل التسلسل كاملًا.",
+            })  # fmt: skip
+        if not (named and _BUILD.search(line)):
+            return None
+        return m.edit({
+            "en": f"Building {d.what[0]} for the engineering studio",
+            "ar": f"بناء {d.what[1]} لاستوديو الهندسة",
+        })  # fmt: skip
     if got is None:
         if named and not parts and _OPEN.search(line) and not no and not question:
             return m.edit({
-                "en": "Building the detailed 6-axis arm for the engineering studio",
-                "ar": "بناء الذراع المفصّلة سداسية المحاور لاستوديو الهندسة",
+                "en": f"Building {d.what[0]} for the engineering studio",
+                "ar": f"بناء {d.what[1]} لاستوديو الهندسة",
             })  # fmt: skip
         return None
     new, missing, rest = got
@@ -472,12 +609,12 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
             "ar": "لم يتغير شيء. النموذج باقٍ كما هو.",
         }) if not question else None  # fmt: skip
     if rest and is_open and not question and _PROPERTY.search(rest):
-        have = ", ".join(_label(k) for k in PARAMS)
+        have = ", ".join(_label(d, k) for k in d.params)
         return Edit({
             "en": f"Nothing was changed: this design has no setting for “{rest}” here. "
             f"What can be set: {have}. Joints are turned with the joint sliders.",
             "ar": f"لم يتغير شيء: لا يوجد في هذا التصميم إعداد لـ«{rest}» هنا. "
-            f"ما يمكن ضبطه: {'، '.join(NAMES_AR[k] for k in PARAMS)}. "
+            f"ما يمكن ضبطه: {'، '.join(d.arabic[k] for k in d.params)}. "
             "تُدار المفاصل بمنزلقات المفاصل.",
         })  # fmt: skip
     if parts or (new and (question or rest or ("finish" in new and missing))):
@@ -491,37 +628,39 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
         if question and re.search(r"[^\W\d_]", re.sub(_QUESTION, " ", rest, flags=re.I)):
             return None
         name = missing[0]
-        now = f"{_fmt(name, m.params[name])}"
+        now = f"{_fmt(d, name, m.params[name])}"
         return Edit({
-            "en": f"{_label(name)} is {now} now; it can be {_range(name)}."
+            "en": f"{_label(d, name)} is {now} now; it can be {_range(d, name)}."
             + ("" if question else " Which value do you want?"),
-            "ar": f"{NAMES_AR[name]} الآن {now}؛ المدى الممكن {_range(name)}."
+            "ar": f"{d.arabic[name]} الآن {now}؛ المدى الممكن {_range(d, name)}."
             + ("" if question else " ما القيمة التي تريدها؟"),
         })  # fmt: skip
     if missing:
         return Edit({
-            "en": f"I read a value for {_label(next(iter(new)))} but none for "
-            f"{_label(missing[0])}, so nothing was changed. Please give both.",
-            "ar": f"وجدت قيمة لـ{NAMES_AR[next(iter(new))]} ولم أجد قيمة لـ{NAMES_AR[missing[0]]}، "
+            "en": f"I read a value for {_label(d, next(iter(new)))} but none for "
+            f"{_label(d, missing[0])}, so nothing was changed. Please give both.",
+            "ar": f"وجدت قيمة لـ{d.arabic[next(iter(new))]} ولم أجد قيمة لـ{d.arabic[missing[0]]}، "
             "لذلك لم يتغير شيء. اذكر القيمتين.",
         })  # fmt: skip
     for name, v in new.items():
-        lo, hi = PARAMS[name][1:3]
+        lo, hi = d.params[name][1:3]
         if not lo <= v <= hi:
             return Edit({
-                "en": f"{_label(name)} can be {_range(name)}; {_fmt(name, v)} is outside that, so "
-                f"nothing was changed (it is {_fmt(name, m.params[name])} now).",
-                "ar": f"{NAMES_AR[name]}: المدى الممكن {_range(name)}، والقيمة {_fmt(name, v)} "
-                f"خارجه، لذلك لم يتغير شيء (القيمة الآن {_fmt(name, m.params[name])}).",
+                "en": f"{_label(d, name)} can be {_range(d, name)}; {_fmt(d, name, v)} is "
+                f"outside that, so nothing was changed (it is "
+                f"{_fmt(d, name, m.params[name])} now).",
+                "ar": f"{d.arabic[name]}: المدى الممكن {_range(d, name)}، والقيمة "
+                f"{_fmt(d, name, v)} خارجه، لذلك لم يتغير شيء "
+                f"(القيمة الآن {_fmt(d, name, m.params[name])}).",
             })  # fmt: skip
     en, ar = [], []
     for name, v in new.items():
         old = m.params[name]
         if name == "finish":
-            (a, b), (c, d) = _finish_word(old), _finish_word(v)
+            (a, b), (c, e) = d.finishes[old >= 0.5], d.finishes[v >= 0.5]
             en.append(f"Finish {a} → {c}")
-            ar.append(f"اللون {b} → {d}")
+            ar.append(f"اللون {b} → {e}")
         else:
-            en.append(f"{_label(name)} {_fmt(name, old)} → {_fmt(name, v)}")
-            ar.append(f"{NAMES_AR[name]} {_fmt(name, old)} → {_fmt(name, v)}")
+            en.append(f"{_label(d, name)} {_fmt(d, name, old)} → {_fmt(d, name, v)}")
+            ar.append(f"{d.arabic[name]} {_fmt(d, name, old)} → {_fmt(d, name, v)}")
     return m.edit({"en": "; ".join(en), "ar": "؛ ".join(ar)}, params=m.params | new)

@@ -141,6 +141,14 @@
   "emissive": "#ffae3d",
   "emissiveIntensity": 4
  },
+ "emissive_soft": {
+  "label": "Emissive (soft amber)",
+  "color": "#2a1606",
+  "metalness": 0,
+  "roughness": 0.4,
+  "emissive": "#ff9a2e",
+  "emissiveIntensity": 1.1
+ },
  "emissive_white": {
   "label": "Emissive (white)",
   "color": "#222222",

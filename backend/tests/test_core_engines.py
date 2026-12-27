@@ -414,6 +414,7 @@ def test_multibody_requests_route_to_mujoco(text: str, args: dict[str, Any] | No
         "the pendulum of my clock is broken",
         "centre of mass of each body of the double pendulum",
         "torque of the robot arm motor",
+        "do not simulate the robot arm motion",
         "how does a slider crank work",
     ],
 )

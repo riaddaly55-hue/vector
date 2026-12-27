@@ -224,7 +224,7 @@ export function TwinPanel({ design, auto = false, onPose }: {
   const startDrive = () => {
     const st = design?.study;
     if (!st || !model) return;
-    const known = new Set(model.joints.map((j) => j.name));
+    const known = new Set(model.actuators.map((a) => a.joint)); // the joints of a linkage have no drive
     send({ cmd: "run", rate_hz: 50 });
     setPeaks({}); setLag(null);
     send({ cmd: "follow", keys: st.keys.map((k) => ({ t: k.t, targets: Object.fromEntries(Object.entries(k.angles).filter(([j]) => known.has(j))) })) });

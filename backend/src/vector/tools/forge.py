@@ -51,7 +51,8 @@ _VERSIONS = {
     "forge.cad_assembly": "0.2.0",
     "forge.fea": "0.5.0",
     "forge.body": "0.2.0",
-    "forge.design": "0.2.1",
+    "forge.design": "0.3.0",
+    "forge.render": "0.2.0",
     "forge.make": "0.2.0",
     "forge.drawing": "0.2.0",
     "forge.mill": "0.2.0",
@@ -193,10 +194,10 @@ class BodyArgs(Args):
 
 
 class DesignArgs(Args):
-    """A detailed generic design (B1 desktop 6-axis arm) or one library component."""
+    """A detailed generic design (6-axis arm, opening panel enclosure) or one library component."""
 
     action: Literal["build", "part", "library"] = "build"
-    design: Literal["arm6"] = "arm6"
+    design: Literal["arm6", "enclosure"] = "arm6"
     params: dict[Annotated[str, StringConstraints(max_length=40)], float] = Field(
         default_factory=dict, max_length=16
     )
@@ -216,7 +217,7 @@ class DesignArgs(Args):
 class RenderArgs(Args):
     """Offline photoreal render of a design with Blender Cycles (CPU)."""
 
-    design: Literal["arm6"] = "arm6"
+    design: Literal["arm6", "enclosure"] = "arm6"
     params: dict[Annotated[str, StringConstraints(max_length=40)], float] = Field(
         default_factory=dict, max_length=16
     )
@@ -1299,9 +1300,11 @@ def forge_tools() -> list[Tool]:
          "robot arm (arm6) as real CadQuery geometry with filleted housings, cover plates, six "
          "library actuators, ISO fasteners, bearings, routed cables and a suction gripper; "
          "parameters (link lengths, base diameter, arm width, fillet, plate size, finish) "
-         "rebuild it; returns joints with collision-free limits, assembly tree, BOM, mass and "
-         "a GLB for the studio viewer (STEP on request); added: library parts mated to a face or a "
-         "circular edge, built as real solids and found again on every rebuild. library: "
+         "rebuild it; or a domed equipment enclosure (enclosure) with 24 curved panels that "
+         "12 servos open in stages through linkages (radius, dome height, gap, panel thickness, "
+         "opening angles, finish); returns joints with collision-free limits, assembly tree, BOM, "
+         "mass and a GLB for the studio viewer (STEP on request); added: library parts mated to a "
+         "face or a circular edge, built as real solids and found again on every rebuild. library: "
          "search the 74 parametric parts (servos, NEMA steppers, BLDC, bearings, ISO M2-M8 "
          "screws/nuts/washers, boards, displays, cells, packs, connectors) with datasheet "
          "dimensions. part: one component.",

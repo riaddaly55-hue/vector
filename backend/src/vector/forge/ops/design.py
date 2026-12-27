@@ -15,21 +15,22 @@ import os
 import shutil
 import time
 from collections import defaultdict
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from vector.forge.added import MAX_ADDED, AddedSpec, add_parts, unique_keys
 from vector.forge.catalog import BLENDER_ARGV, JobContext, Operation, OperationError
 
-DESIGNS = ("arm6",)
+DesignName = Literal["arm6", "enclosure"]
+DESIGNS = get_args(DesignName)
 TURNTABLE_MAX_PIXELS = 1920 * 1080
 TURNTABLE_PIXEL_BUDGET = 1920 * 1080 * 240  # all frames together (~0.5-1 GB of PNG at most)
 
 
 class DesignArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    design: Literal["arm6"] = "arm6"
+    design: DesignName = "arm6"
     params: dict[str, float] = Field(default_factory=dict, max_length=32)
     step: bool = False
     quality: Literal["draft", "standard", "fine"] = "standard"
@@ -78,6 +79,10 @@ def _module(name: str) -> Any:
         from vector.forge.designs import arm6
 
         return arm6
+    if name == "enclosure":
+        from vector.forge.designs import enclosure
+
+        return enclosure
     raise OperationError("invalid_design", f"no design {name!r}")
 
 
@@ -171,13 +176,18 @@ _ROTOR_GCM2 = {
     "nema14_28": 11.0, "nema14_34": 14.0, "nema17_34": 38.0, "nema17_40": 57.0,
     "nema17_48": 82.0, "nema23_56": 300.0, "nema23_76": 480.0,
 }  # fmt: skip
-_SERVO_ARMATURE = 0.01  # kg·m² at the output of a hobby servo, gears included: assumed
+# The rotor of a hobby servo seen at its output: no maker gives it. Assumed so that the unloaded
+# servo reaches its speed with a time constant of 30 ms.
+_SERVO_START_S = 0.03
 
 
 def _driver_inertia(library_id: str | None) -> tuple[float, bool]:
     """(inertia at the drive's own output in kg·m², whether the drive already has gears)."""
     if (library_id or "").startswith("servo_"):
-        return _SERVO_ARMATURE, True
+        from vector.forge.library import CATALOGUE
+
+        speed = math.radians(60) / float(CATALOGUE[str(library_id)].specs["speed_s_per_60deg"])
+        return (_driver_torque_nm(library_id) or 0.0) / speed * _SERVO_START_S, True
     return _ROTOR_GCM2.get(library_id or "", 0.0) * 1e-7, False
 
 
@@ -206,6 +216,37 @@ def _axis_inertia(design: Any, joint: Any, about: dict[str, Any]) -> float:
         total += m * (sum(c * c for c in r) - along**2)
         total += sum(u[a] * i[a][b] * u[b] for a in range(3) for b in range(3))
     return float(total)
+
+
+def holding_torque(design: Any, masses: list[tuple[Any, float]] | None = None) -> dict[str, float]:
+    """The largest torque gravity asks of each driven joint along the design's own motions, N·m:
+    the change of the potential energy of all parts with the angle, linkages included."""
+    from vector.forge.designs.check import at_time, link_poses
+
+    weight: dict[str, list[float]] = {}
+    for part, g in masses or part_masses(design):
+        acc, c = weight.setdefault(part.link, [0.0] * 4), part_props(part)[1]
+        for k, v in enumerate((g, g * c[0], g * c[1], g * c[2])):
+            acc[k] += v
+
+    def energy(angles: dict[str, float]) -> float:  # N·m
+        where = link_poses(design, angles)
+        gmm = sum(
+            where[k][8] * w[1] + where[k][9] * w[2] + where[k][10] * w[3] + where[k][11] * w[0]
+            for k, w in weight.items()
+        )
+        return gmm * 1e-6 * 9.80665
+
+    driven = {j.follows[0] if j.follows else j.name for j in design.joints if j.driver}
+    out = dict.fromkeys(sorted(driven), 0.0)
+    for m in design.motions:
+        for t in (m["keys"][-1]["t"] * k / 24 for k in range(25)):
+            now = at_time(m["keys"], t)
+            for name in out:
+                a = now.get(name, 0.0)
+                lift = energy(now | {name: a + 0.5}) - energy(now | {name: a - 0.5})
+                out[name] = max(out[name], abs(lift) / math.radians(1.0))
+    return out
 
 
 def twin_model(
@@ -290,8 +331,9 @@ def twin_model(
                 "axis": list(j.axis),
                 "pos": [x / 1000.0 for x in j.origin],
                 "range": [j.lower, j.upper],
-                "damping": 0.05,
+                "damping": 0.002 if design.pins else 0.05,
             }
+        if j is not None and (j.driver or not design.pins):  # a linkage has passive joints
             torque = _driver_torque_nm(j.driver)
             act: dict[str, Any] = {
                 "name": f"servo_{j.name}",
@@ -319,12 +361,23 @@ def twin_model(
         )
     for row in summary:
         j = joint_of.get(row["link"])
-        row["axis_inertia_kg_m2"] = _axis_inertia(design, j, about) if j else None
+        # a crank carries what its linkage moves
+        moved = next((k for k in design.joints if j and j.follows and k.name == j.follows[0]), j)
+        row["axis_inertia_kg_m2"] = _axis_inertia(design, moved, about) if moved else None
     return {
         "model": {
             "name": f"{design.name}_twin"[:48].replace(" ", "_"),
             "bodies": bodies,
             "actuators": actuators,
+            "connects": [
+                {
+                    "body1": p.link_a,
+                    "body2": p.link_b,
+                    "anchor": [x / 1000.0 for x in p.at],
+                    "timeconst": 0.004,
+                }
+                for p in design.pins
+            ],
             "initial": {j.name: 0.0 for j in design.joints},
             "timestep": 0.001,
             "integrator": "implicitfast",
@@ -332,7 +385,7 @@ def twin_model(
         "links": summary,
         "basis": "masses, centres of mass and inertia tensors from the CAD solids (OpenCascade "
         "volume properties scaled to each part's mass); servo torque limits from the actuator "
-        "datasheets; rotor inertia typical for the motor size; contacts off; "
+        "datasheets; rotor inertia typical for the motor size (assumed for servos); contacts off; "
         "box geoms are for display only",
     }
 
@@ -436,6 +489,38 @@ def _transform_mesh(
     return out_p, out_n, idx
 
 
+def _linkage_checks(design: Any) -> list[dict[str, Any]]:
+    """Do the linkages stay together along the design's motions, and can the servos hold them?"""
+    from vector.forge.designs.check import at_time, pins_off
+
+    off: dict[str, float] = {}
+    frames = 0
+    for m in design.motions:
+        end = m["keys"][-1]["t"]
+        for k in range(round(end * 30) + 1):
+            frames += 1
+            for name, d in pins_off(design, at_time(m["keys"], k / 30)):
+                off[name] = max(off.get(name, 0.0), d)
+    need = holding_torque(design)
+    drives = {(j.follows[0] if j.follows else j.name): j.driver for j in design.joints if j.driver}
+    share = {n: v / (_driver_torque_nm(drives[n]) or math.inf) for n, v in need.items()}
+    worst = max(share, key=lambda n: share[n])
+    return [
+        {
+            "name": "linkage pins stay in their holes",
+            "status": "failed" if off else "passed",
+            "detail": "; ".join(f"{n} {d:g} mm out" for n, d in list(off.items())[:6])
+            or f"{len(design.pins)} pins in {frames} frames of the ready-made motion",
+        },
+        {
+            "name": "servos hold the panels",
+            "status": "passed" if share[worst] <= 0.5 else "failed",
+            "detail": f"{worst} needs at most {need[worst]:.3f} N·m against gravity, "
+            f"{share[worst]:.0%} of the stall torque of its servo (limit 50%)",
+        },
+    ]
+
+
 def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any]:
     from vector.forge.library.build import face_mesh, write_glb
 
@@ -517,7 +602,9 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
         "parts": len(instances),
         "fasteners": len(fasteners),
         "motors": len(motors),
-        "joints": len(design.joints),
+        # those that can be set; the joints of a linkage follow
+        "joints": sum(j.follows is None for j in design.joints),
+        "panels": sum(p.kind.endswith("_panel") for p in design.parts),
     }
     checks = [
         {
@@ -534,6 +621,8 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
                 "detail": f"{counts[key]} {key}",
             }
         )
+    if design.pins:
+        checks += _linkage_checks(design)
     if added:
         hits = [a for a in added if a["overlaps"]]
         lost = [a for a in added if a["status"] == "lost"]
@@ -593,9 +682,11 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
                 "upper_deg": j.upper,
                 "kind": j.kind,
                 "driver": j.driver,
+                "follows": {"joint": j.follows[0], "ratio": j.follows[1]} if j.follows else None,
             }
             for j in design.joints
         ],
+        "motions": design.motions,
         "coupled_limits": [
             {"joints": list(c[0]), "min_sum_deg": c[1], "why": c[2]} for c in design.coupled
         ],

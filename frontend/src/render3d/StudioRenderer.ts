@@ -404,6 +404,27 @@ export class StudioRenderer {
     this.invalidate();
   }
 
+  /** Step the camera back until every one of these poses of the model is in the picture. */
+  roomFor(poses: (() => void)[]): void {
+    const box = new THREE.Box3();
+    for (const pose of poses) {
+      pose();
+      this.root.updateMatrixWorld(true);
+      box.union(this.worldBox());
+    }
+    if (box.isEmpty()) return;
+    const half = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const { center, radius } = box.getBoundingSphere(new THREE.Sphere());
+    // less than the whole sphere: the box and the ball around it are mostly empty
+    const need = (0.6 * radius) / Math.sin(Math.min(half, Math.atan(Math.tan(half) * this.camera.aspect)));
+    const away = this.camera.position.clone().sub(this.controls.target);
+    if (away.length() >= need) return;
+    this.controls.target.copy(center);
+    this.camera.position.copy(center).add(away.setLength(need));
+    this.controls.update();
+    this.invalidate();
+  }
+
   /** Light frustum, clip planes and ground disc for a model of radius ``r``. */
   private shadowFit(r: number): void {
     const cam = this.key.shadow.camera;

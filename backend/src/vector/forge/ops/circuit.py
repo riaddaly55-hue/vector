@@ -7,6 +7,7 @@ import itertools
 import math
 import re
 from dataclasses import replace
+from fractions import Fraction
 from typing import Any
 
 from vector.electronics import circuit as C
@@ -520,8 +521,8 @@ def _steady(t: Any, out: Any, parts: list[C.Part]) -> tuple[bool, float]:
         old = _mean(t, x, slice(before, n[0] + 1)) if n[0] > 1 else math.nan
         span = float(np.ptp(x)) or 1.0
         return bool(abs(old - _mean(t, x, w)) < 0.01 * span), float(np.ptp(x[w]))
-    period = 1 / min(rate)
-    if end < 2 * period:
+    period = _common(rate)
+    if period is None or end < 2 * period:
         return False, float(np.ptp(x[_window(t, parts)]))
     count = max(2, math.floor(end / 4 / period))
     marks = end - period * np.arange(count, -1, -1)
@@ -535,14 +536,24 @@ def _steady(t: Any, out: Any, parts: list[C.Part]) -> tuple[bool, float]:
     return bool(drift <= max(0.1 * ripple, 1e-3 * level)), ripple
 
 
+def _common(rate: list[float]) -> float | None:
+    """The time after which everything repeats together, or None when nothing short enough does."""
+    low = min(rate)
+    parts = [Fraction(r / low).limit_denominator(60) for r in rate]
+    if any(abs(float(p) - r / low) > 1e-6 * r / low for p, r in zip(parts, rate, strict=True)):
+        return None
+    return math.lcm(*(p.denominator for p in parts)) / low
+
+
 def _window(t: Any, parts: list[C.Part]) -> Any:
-    """The last quarter, cut to whole periods of the slowest rate."""
+    """The last quarter, cut to whole common periods."""
     end = t[-1]
     long = end / 4
     rate = C.rates(parts)
     if rate:
-        period = 1 / min(rate)
-        long = max(1, math.floor(long / period)) * period
+        period = _common(rate) or 1 / min(rate)
+        if period <= end:
+            long = max(1, math.floor(long / period)) * period
     return t >= max(0.0, end - long * (1 + 1e-9))
 
 

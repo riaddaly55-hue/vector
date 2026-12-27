@@ -124,6 +124,17 @@ def test_a_converter_gives_its_duty_and_the_second_solver_agrees(
     assert 0.5 * 12 - 0.5 * 0.5 * mean_i == pytest.approx(m["mean"], rel=0.02)
 
 
+@needs_spice
+def test_two_rates_are_measured_over_the_time_both_repeat(tmp_path: Path, monkeypatch: Any) -> None:
+    """1000 and 1100 Hz repeat together every 10 ms, and swing by the sum of both there."""
+    text = "V1 a 0 sine 1 {}\nV2 b 0 sine 1 {}\nR1 a out 1k\nR2 b out 1k\nR3 out 0 1k"
+    got = _circuit(tmp_path, monkeypatch, text.format(1000, 1100), output="out", end_s=0.04)
+    assert got["settled"] and got["measured"]["ripple"] == pytest.approx(4 / 3, rel=0.02)
+    assert got["measured"]["ripple"] <= 4 / 3 * 1.001
+    odd = _circuit(tmp_path, monkeypatch, text.format(1000, 1414.2), output="out", end_s=0.04)
+    assert not odd["settled"]
+
+
 BUCK = ("V1 in 0 12\nS1 in sw 200k 0.5\nD1 0 sw 1N5819\nL1 sw out 47u\n"
         "C1 out 0 100u\nR1 out 0 {} 60")  # fmt: skip
 

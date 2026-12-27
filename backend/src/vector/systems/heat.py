@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any
-
-import numpy as np
+from typing import TYPE_CHECKING, Any
 
 from vector.kernel import budget
+
+if TYPE_CHECKING:  # the robot arm sizes its drives with ``convection`` in an install without it
+    import numpy as np
 
 SIGMA = 5.670374e-8
 
@@ -108,6 +109,8 @@ def _conduct(net: Net, temp: np.ndarray) -> list[float]:
 
 
 def _matrix(net: Net, g: list[float]) -> tuple[np.ndarray, np.ndarray]:
+    import numpy as np
+
     n = len(net.parts)
     m, r = np.zeros((n, n)), np.zeros(n)
     for k, w in zip(net.links, g, strict=True):
@@ -123,6 +126,8 @@ def _matrix(net: Net, g: list[float]) -> tuple[np.ndarray, np.ndarray]:
 
 
 def steady(net: Net, heat: np.ndarray | None = None) -> dict[str, Any]:
+    import numpy as np
+
     q = np.array([p.watts * p.share for p in net.parts]) if heat is None else heat
     temp = np.full(len(q), net.air_c + 10.0)
     for _ in range(300):
@@ -150,6 +155,8 @@ def _t(net: Net, temp: np.ndarray, name: str) -> float:
 def course(net: Net, end_s: float, points: int = 240) -> dict[str, Any]:
     """Heating up from the air temperature, implicit steps, heat switched on and off when parts
     say so. Parts without a heat capacity follow at once."""
+    import numpy as np
+
     cap = np.array([p.j_per_k for p in net.parts])
     if not (cap > 0).any():
         raise ValueError("for a course in time at least one part needs a heat capacity (J/K)")

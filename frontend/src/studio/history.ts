@@ -11,6 +11,8 @@ export interface StudioState {
   angles: Record<string, number>;
   /** library parts added to the design */
   parts?: AddedSpec[];
+  /** which design this is; absent in versions saved when there was only one */
+  design?: string;
 }
 
 export const HISTORY_DEPTH = 30;
@@ -64,7 +66,7 @@ export class History {
 }
 
 function clone(s: StudioState): StudioState {
-  return { params: { ...s.params }, angles: { ...s.angles }, parts: structuredClone(s.parts ?? []) };
+  return { params: { ...s.params }, angles: { ...s.angles }, parts: structuredClone(s.parts ?? []), ...(s.design && { design: s.design }) };
 }
 
 function same(a: StudioState, b: StudioState): boolean {
@@ -73,7 +75,7 @@ function same(a: StudioState, b: StudioState): boolean {
     for (const k of ks) if (Math.abs((x[k] ?? 0) - (y[k] ?? 0)) > 1e-9) return false;
     return true;
   };
-  return eq(a.params, b.params) && eq(a.angles, b.angles) && JSON.stringify(a.parts ?? []) === JSON.stringify(b.parts ?? []);
+  return a.design === b.design && eq(a.params, b.params) && eq(a.angles, b.angles) && JSON.stringify(a.parts ?? []) === JSON.stringify(b.parts ?? []);
 }
 
 export interface Version {

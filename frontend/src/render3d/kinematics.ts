@@ -14,6 +14,8 @@ export interface JointDef {
   lower_deg: number;
   upper_deg: number;
   driver?: string | null;
+  /** a joint of a linkage: it turns by `ratio` times another one and has no slider */
+  follows?: { joint: string; ratio: number } | null;
 }
 
 export interface CoupledLimit {
@@ -47,7 +49,11 @@ export function linkMatrices(links: string[], joints: JointDef[], angles: Record
   return out;
 }
 
-/** Clamp to each joint's range, then satisfy coupled limits by raising the last joint named. */
+/** The joints a person can set; those of a linkage follow. */
+export const settable = <T extends { follows?: unknown }>(joints: T[]): T[] => joints.filter((j) => !j.follows);
+
+/** Clamp to each joint's range, then satisfy coupled limits by raising the last joint named, then turn
+ * the joints of the linkages with the joint they follow. */
 export function clampAngles(joints: JointDef[], coupled: CoupledLimit[], angles: Record<string, number>): Record<string, number> {
   const out: Record<string, number> = { ...angles };
   for (const j of joints) out[j.name] = Math.min(j.upper_deg, Math.max(j.lower_deg, out[j.name] ?? 0));
@@ -59,6 +65,7 @@ export function clampAngles(joints: JointDef[], coupled: CoupledLimit[], angles:
       out[last] = Math.min(j ? j.upper_deg : Infinity, (out[last] ?? 0) + (c.min_sum_deg - sum));
     }
   }
+  for (const j of joints) if (j.follows) out[j.name] = (out[j.follows.joint] ?? 0) * j.follows.ratio;
   return out;
 }
 

@@ -268,7 +268,7 @@ _ASSEMBLIES: list[tuple[re.Pattern[str], str, dict[str, str]]] = [
     ),
     (
         re.compile(
-            r"\b(?:two|2)[- ]bar\s+linkage\b|\bpin[- ]jointed\s+linkage\b|وصلة\s+بقضيبين", re.I
+            r"\b(?:two|2)[\s-]bar\s+linkage\b|\bpin[- ]jointed\s+linkage\b|وصلة\s+بقضيبين", re.I
         ),
         "two_bar_linkage",
         {
@@ -680,6 +680,8 @@ def _multibody(text: str) -> EngineIntent | None:
     arm statics; "simulate the robot arm motion" → the robot-arm template in MuJoCo."""
     if _MB_EXPLAIN.search(text) or _FEA_EXPLAIN.search(text) or _MB_NOT.search(text):
         return None
+    if re.search(r"\b(?:don['’]?t|do\s+not|never|stop|cancel)\b|(?<!\w)لا(?!\w)", text, re.I):
+        return None
     tool, engine = "forge.multibody", "multibody dynamics (MuJoCo)"
     rest = text
     if _MB_SLIDER.search(text) and (
@@ -817,7 +819,8 @@ def _forge(text: str) -> EngineIntent | None:
             },
         )
     # the two ready assemblies follow no numbers and no "not": such a wish goes to the planner
-    if not _ASSEMBLY_VERB.search(text) or re.search(r"\d", text) or _NOT.search(text):
+    said = re.sub(r"\b(?:2[\s-]bar|3[\s-](?:joint(?:ed)?|axis|axes)|3-?d)\b", " ", text, flags=re.I)
+    if not _ASSEMBLY_VERB.search(text) or re.search(r"\d", said) or _NOT.search(text):
         return None
     for pattern, template, summary in _ASSEMBLIES:
         if pattern.search(text):
@@ -2057,11 +2060,12 @@ _ARM_WORDS = """you could would i want need like us
     غرام مم ملم سم متر ثلاثة محاور مع بطارية تعمل لمدة ساعة ساعات ساعتين
     كجم كيلو كيلوجرام بوزن بحمل لحمل حتى نحو
     ذراعا روبوتيا آليا لحمولة ولحمولة صغيرا يصل سطح المكتب
+    هل يمكنك تستطيع أحتاج احتاج
     و من في على إلى لي"""
 
 
 _ARM_OTHER = re.compile(
-    r"\bmake\b.*\barm\s+(?:move|lift|carry|hold|turn|reach)\b|\bweigh(?:s|ing)?\b|"
+    r"\b(?:make|plan)\b.*\barm(?:['’]s)?\s+(?:move|motion|lift|carry|hold|turn|reach)\b|\bweigh(?:s|ing)?\b|"
     r"\b(?:max(?:imum)?|total|own)\s+(?:weight|mass)\b|وزنها|وزنه"
 )
 _ARM_READ = (
@@ -2308,6 +2312,7 @@ def _machine(text: str) -> EngineIntent | None:
         return None
     t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩−٫", "0123456789-.")).lower()
     t = re.sub("[\u064b-\u0652]", "", t)  # Arabic vowel marks
+    t = re.sub(r"نصف\s+متر", "500 مم", t)
     used: list[str] = []
 
     def number(unit: str, times: float = 1.0) -> float | None:
@@ -2324,9 +2329,9 @@ def _machine(text: str) -> EngineIntent | None:
         return out
 
     args: dict[str, Any] = {}
-    if re.search(r"\b(?:design|make|build|create|plan|develop)\b|صمم|تصميم", t) and re.search(
-        r"\brobot(?:ic)?\s+arm\b|\bmanipulator\b|ذراعا?\s+(?:ال)?(?:روبوت|آلية)", t
-    ):
+    if re.search(
+        r"\b(?:design|make|build|create|plan|develop)\b|\b(?:need|want)\s+an?\b|صمم|تصميم", t
+    ) and re.search(r"\brobot(?:ic)?\s+arm\b|\bmanipulator\b|ذراعا?\s+(?:ال)?(?:روبوت|آلية)", t):
         if _NOT.search(t) or _ARM_OTHER.search(t):
             return None  # "make a robot arm move", "a robot arm weighing 2 kg"
         read = re.search(_ARM_READ, t)
@@ -2358,6 +2363,14 @@ def _machine(text: str) -> EngineIntent | None:
             args["literature"] = True
         if reach is not None:
             args["reach_mm"] = reach
+        quick = re.search(
+            r"(?:quarter\s+turn|moves?)\s+(?:in|within)\s+" + _NUM + r"\s*(?:s|seconds?)\b", t
+        )
+        if quick:
+            used.append(quick[0])
+            args["move_s"] = float(quick[1])
+            if not 0.4 <= args["move_s"] <= 5:
+                return None
         hours = number("h|hours?|ساعات|ساعة")
         if hours is not None:
             if not 0.1 <= hours <= 24:

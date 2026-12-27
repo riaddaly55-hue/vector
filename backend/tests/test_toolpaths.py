@@ -215,8 +215,21 @@ def _cut(*size: float, **slot: Any) -> list[dict[str, Any]]:
         (_cut(100, 80, 12, deep=8, kind="rect", width=20, height=5.5), {}),
         ([{"op": "box", "x": 100, "y": 80, "z": 12},
           {"op": "hole", "diameter": 4, "points": [[-20, 0], [0, 0], [20, 0]]}], {"drill": False}),
+        # smaller than the round corner of the cutter, but nothing of them was cut
+        (_cut(60, 40, 12, deep=6, kind="rect", width=1.5, height=5), {}),
+        (_cut(60, 40, 12, deep=12, kind="rect", width=1.5, height=5), {}),
+        (_cut(60, 40, 12, deep=4, kind="rect", width=2, height=2), {}),
+        (_cut(60, 40, 12, deep=6, kind="slot", length=8, width=4), {"tool_mm": 16}),
+        (_cut(100, 80, 12, deep=6, kind="rect", width=5, height=5), {"tool_mm": 25}),
+        ([{"op": "box", "x": 60, "y": 40, "z": 12},
+          {"op": "hole", "diameter": 1.5, "points": [[0, 0]]}], {"drill": False}),
+        (_cut(60, 40, 12, deep=0.25, kind="rect", width=40, height=4), {}),
+        # a narrow notch in the wall of a pocket that was cut
+        ([*_cut(60, 40, 12, deep=5, kind="rect", width=24, height=16),
+          _cut(60, 40, 12, deep=5, kind="rect", width=30, height=1.5)[1]], {}),
     ],
-    ids=["slot", "pocket", "holes"],
+    ids=["slot", "pocket", "holes", "small slot", "through slot", "small pocket", "keyway",
+         "square", "pin hole", "engraving", "notch"],
 )  # fmt: skip
 def test_a_feature_that_was_not_cut_is_said(
     tmp_path: Path, monkeypatch: Any, part: Any, more: Any
@@ -232,6 +245,16 @@ def test_round_corners_are_measured_by_hand(tmp_path: Path, monkeypatch: Any) ->
                _cut(80, 60, 12, deep=5, kind="rect", width=40, height=30))  # fmt: skip
     assert got["verified"], got["checks"]
     assert got["left_mm3"] == pytest.approx(4 * (9 - 2.25 * math.pi) * 5, rel=0.25)
+
+
+@pytest.mark.parametrize("tool", [3, 12, 25])
+def test_corners_alone_pass_with_every_cutter(tmp_path: Path, monkeypatch: Any, tool: int) -> None:
+    got = _run("mill", tmp_path, monkeypatch,
+               _cut(100, 80, 12, deep=5, kind="rect", width=60, height=40), tool_mm=tool)  # fmt: skip
+    said = next(c for c in got["checks"] if c["name"] == "all_cut")
+    assert said["status"] == "passed", said
+    by_hand = 4 * (1 - math.pi / 4) * (tool / 2) ** 2 * 5
+    assert got["left_mm3"] == pytest.approx(by_hand, rel=0.25, abs=6)  # the grid is 0.3 mm
 
 
 def test_a_cutter_does_not_reach_any_depth(tmp_path: Path, monkeypatch: Any) -> None:

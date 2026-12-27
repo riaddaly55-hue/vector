@@ -15,7 +15,7 @@
 .vx-studio-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11px; color: var(--vx-text-2); }
 .vx-studio-tools label { display: inline-flex; align-items: center; gap: 6px; }
 .vx-studio-tools input[type="range"] { width: 110px; accent-color: var(--vx-accent); }
-.vx-studio-tools select, .vx-studio-param input, .vx-studio-row input[type="text"] {
+.vx-studio-pick, .vx-studio-tools select, .vx-studio-param input, .vx-studio-row input[type="text"] {
   padding: 2px 6px; border: var(--vx-hair) solid var(--vx-line-2); border-radius: var(--vx-radius);
   background: var(--vx-surface); color: var(--vx-text); font: inherit;
 }

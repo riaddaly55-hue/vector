@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { clampAngles, settable, type JointDef } from "../render3d/kinematics";
+import { History } from "./history";
 import { duration, explodeStudy, jointSweepStudy, sample, type Keyframe } from "./motion";
 
 const keys: Keyframe[] = [
@@ -31,5 +33,21 @@ describe("motion studies", () => {
     expect(duration(s)).toBe(4);
     expect(sample(s, 1).angles).toEqual({ J1: 85, J2: 0 });
     expect(sample(s, 3).angles).toEqual({ J1: 0, J2: -45 });
+  });
+
+  it("joints of a linkage follow and have no slider", () => {
+    const j = (name: string, follows?: JointDef["follows"]): JointDef => ({ name, parent: "base", child: name, origin: [0, 0, 0], axis: [0, 0, 1], lower_deg: 0, upper_deg: 70, follows });
+    const all = [j("crank", { joint: "P1", ratio: -1 }), j("P1")];
+    expect(settable(all).map((x) => x.name)).toEqual(["P1"]);
+    // the limit of the joint it follows counts, and its own old angle does not
+    expect(clampAngles(all, [], { P1: 90, crank: 5 })).toEqual({ P1: 70, crank: -70 });
+  });
+
+  it("undo goes back to the other design", () => {
+    const h = new History({ params: {}, angles: {}, design: "arm6" });
+    h.push({ params: {}, angles: {}, design: "enclosure" });
+    expect(h.canUndo).toBe(true);
+    expect(h.undo()?.design).toBe("arm6");
+    expect(h.redo()?.design).toBe("enclosure");
   });
 });

@@ -16,7 +16,7 @@ import * as THREE from "three";
 import { api, getToken } from "../api/client";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
-import { clampAngles, linkMatrices, type CoupledLimit, type JointDef } from "../render3d/kinematics";
+import { clampAngles, linkMatrices, settable, type CoupledLimit, type JointDef } from "../render3d/kinematics";
 import { StudioRenderer, type BrepPick, type Look, type RenderOptions, type SelectMode } from "../render3d/StudioRenderer";
 import { History, loadVersions, saveVersion, type StudioState, type Version } from "./history";
 import { exportGif, exportMp4, frameTimes } from "./export";
@@ -58,6 +58,8 @@ export interface DesignResult {
   tree: Record<string, string[]>;
   joints: JointDef[];
   coupled_limits: CoupledLimit[];
+  /** ready-made motions of the design */
+  motions?: { name: string; label: string; keys: { t: number; angles: Record<string, number> }[] }[];
   counts: Record<string, number>;
   checks: Check[];
   verified: boolean;
@@ -71,6 +73,8 @@ export interface DesignResult {
 interface ToolAnswer { execution: { id: string; status: string; error?: { message?: string } | null }; output: { verdict: string; text: string; data: Record<string, unknown> } | null }
 interface TimelineEntry { at: string; label: string; seconds: number | null; job: string | null; ok: boolean; state: StudioState | null }
 
+/** the detailed designs of the CAD engine (`forge.design`) */
+const DESIGNS = ["arm6", "enclosure"] as const;
 const NO_DIMS: Dimension[] = [];
 const NO_POINTS: THREE.Vector3[] = [];
 const JOB_RE = /^fj_[0-9a-f]{16}$/;
@@ -120,8 +124,10 @@ export function nodeLinks(nodes: { name: string; extras: Record<string, unknown>
   return out;
 }
 
-export default function StudioWorkspace({ onClose, job: initialJob = null, design = "arm6", chat, asked, lamp }: StudioWorkspaceProps) {
+export default function StudioWorkspace({ onClose, job: initialJob = null, design: first = "arm6", chat, asked, lamp }: StudioWorkspaceProps) {
   const { t, lang } = useI18n();
+  // which design is open; the chat's jobs and the history can bring another one
+  const [design, setDesign] = useState(first);
   const host = useRef<HTMLDivElement>(null);
   const r = useRef<StudioRenderer | null>(null);
   const history = useRef<History | null>(null);
@@ -132,7 +138,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [angles, setAngles] = useState<Record<string, number>>({});
   const [status, setStatus] = useState<{ kind: "idle" | "busy" | "error" | "awaiting"; text: string }>({ kind: "idle", text: "" });
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
-  const [versions, setVersions] = useState<Version[]>(() => loadVersions(design));
+  const [versions, setVersions] = useState<Version[]>(() => loadVersions(first));
   const [versionName, setVersionName] = useState("");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [opacity, setOpacityState] = useState<Record<string, number>>({});
@@ -261,7 +267,15 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     setParams(p);
     setDraft({});
     setAngles(ang);
-    const state: StudioState = { params: p, angles: ang, parts: (res.added ?? []).map(specOf) };
+    const state: StudioState = { design: res.design, params: p, angles: ang, parts: (res.added ?? []).map(specOf) };
+    if (good.current.design !== res.design) {
+      setDesign(res.design);
+      setVersions(loadVersions(res.design));
+      setKeys([]);
+      setTwinFile(null);
+      setHidden(new Set());
+      setOpacityState({});
+    }
     wanted.current = state;
     good.current = state;
     return state;
@@ -273,7 +287,8 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const queued = useRef<{ s: StudioState; label: string; record: boolean } | null>(null);
   const buildRef = useRef<(s: StudioState, label: string, record?: boolean) => Promise<boolean>>(async () => false);
   const build = useCallback(async (s: StudioState, label: string, record = true): Promise<boolean> => {
-    const sig = JSON.stringify([s.params, s.parts ?? []]);
+    const which = s.design ?? good.current.design ?? first;
+    const sig = JSON.stringify([which, s.params, s.parts ?? []]);
     wanted.current = s;
     if (inFlight.current !== null) {
       queued.current = inFlight.current === sig ? null : { s, label, record };
@@ -283,7 +298,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     setStatus({ kind: "busy", text: t("studio.building") });
     const t0 = performance.now();
     try {
-      const ans = await api.post<ToolAnswer>("/forge/design", { action: "build", design, params: s.params, added: s.parts ?? [], quality: "draft" });
+      const ans = await api.post<ToolAnswer>("/forge/design", { action: "build", design: which, params: s.params, added: s.parts ?? [], quality: "draft" });
       if (ans.execution.status === "awaiting_approval") {
         setStatus({ kind: "awaiting", text: t("studio.awaiting") });
         wanted.current = good.current;
@@ -296,7 +311,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       const full = await loadDesign(data.job);
       // the pose the user has now, unless the request restores one of its own
       const later = queued.current as { s: StudioState } | null;
-      const state = adopt(data.job, full, Object.keys(s.angles).length ? s.angles : anglesRef.current);
+      const state = adopt(data.job, full, Object.keys(s.angles).length ? s.angles : which === good.current.design ? anglesRef.current : undefined);
       if (later) wanted.current = later.s;
       await show(data.job, full, state.angles);
       const secs = (performance.now() - t0) / 1000;
@@ -321,7 +336,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       queued.current = null;
       if (q) void buildRef.current(q.s, q.label, q.record);
     }
-  }, [adopt, design, show, t]);
+  }, [adopt, first, show, t]);
   buildRef.current = build;
   resultRef.current = result;
   anglesRef.current = angles;
@@ -336,7 +351,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           const full = await loadDesign(initialJob);
           if (cancelled) return;
           setLimited(null);
-          const state = adopt(initialJob, full, history.current ? anglesRef.current : undefined);
+          const state = adopt(initialJob, full, history.current && full.design === good.current.design ? anglesRef.current : undefined);
           await show(initialJob, full, state.angles);
           if (history.current) history.current.push(state);
           else history.current = new History(state);
@@ -393,7 +408,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     if (!s || !result) return;
     setTurned((n) => n + 1);
     setLimited(null);
-    const key = (x: StudioState) => JSON.stringify([Object.entries(x.params).sort(), x.parts ?? []]);
+    const key = (x: StudioState) => JSON.stringify([x.design ?? good.current.design, Object.entries(x.params).sort(), x.parts ?? []]);
     if (key(s) === key(good.current)) {
       const a = clampAngles(result.joints, result.coupled_limits, s.angles);
       setAngles(a);
@@ -539,7 +554,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     return {
       label: `${result.name} (${t("studio.twin_this")})`,
       model: withGearbox(twinFile.model, gearRatio, gearEff, twinFile.links),
-      study: keys.length >= 2 ? { keys: sortKeys(keys), at: (tt: number) => sample(keys, tt).angles } : undefined,
+      study: keys.length >= 2 ? { keys: sortKeys(keys).map((k) => ({ ...k, angles: clampAngles(result.joints, [], k.angles) })), at: (tt: number) => clampAngles(result.joints, [], sample(keys, tt).angles) } : undefined,
     };
   }, [twinFile, result, gearRatio, gearEff, keys, t]);
   // the twin drives the detailed model: MuJoCo's joint angles, straight to the renderer
@@ -590,6 +605,15 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   useEffect(() => () => stopPlay(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // frame-exact export: pose and draw every frame of the study, then encode (MP4 or GIF)
+  const readyMade = (motion: { t: number; angles: Record<string, number> }[]) => {
+    const res = resultRef.current, rr = r.current;
+    if (!res) return;
+    const keep = { ...anglesRef.current };
+    const at = (a: Record<string, number>) => () => pose(res, clampAngles(res.joints, res.coupled_limits, a));
+    rr?.roomFor([...motion.map((k) => at({ ...keep, ...k.angles })), at(keep)]);
+    setKeys(motion.map((k) => ({ ...k, explode: 0 })));
+  };
+
   const exportStudy = async (format: "mp4" | "gif") => {
     const res = resultRef.current, rr = r.current;
     if (!res || !rr || !keys.length || busy) return;
@@ -642,6 +666,9 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
         <span className="vx-ms-emblem" aria-hidden />
         <h2>{t("studio.title")}</h2>
         <span className="vx-ms-note" data-testid="studio-name">{result?.name ?? design}</span>
+        <select className="vx-studio-pick" value={design} disabled={busy} aria-label={t("studio.design")} data-testid="studio-design" onChange={(e) => void build({ design: e.target.value, params: {}, angles: {}, parts: [] }, t(`studio.design.${e.target.value}` as MessageKey))}>
+          {DESIGNS.map((d) => <option key={d} value={d}>{t(`studio.design.${d}` as MessageKey)}</option>)}
+        </select>
         <div className="vx-studio-bar">
           <button type="button" disabled={!h?.canUndo || busy} onClick={undo} data-testid="studio-undo" title="Ctrl+Z">↶ {t("studio.undo")}</button>
           <button type="button" disabled={!h?.canRedo || busy} onClick={redo} data-testid="studio-redo" title="Ctrl+Shift+Z">↷ {t("studio.redo")}</button>
@@ -857,7 +884,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
 
         <h3>{t("studio.joints")}</h3>
         <div data-testid="studio-joints">
-          {result?.joints.map((j) => (
+          {settable(result?.joints ?? []).map((j) => (
             <label key={j.name} className="vx-studio-joint">
               <span>{j.name}</span>
               <input type="range" min={j.lower_deg} max={j.upper_deg} step={1} value={angles[j.name] ?? 0} data-testid={`joint-${j.name}`} onChange={(e) => setJoint(j.name, Number(e.target.value))} onPointerUp={commitJoints} onKeyUp={commitJoints} />
@@ -868,7 +895,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
             <p key={c.joints.join("+")} className="vx-ms-dim">{t("studio.coupled")}: {c.joints.join(" + ")} ≥ {c.min_sum_deg}°</p>
           ))}
           {result && (
-            <button type="button" onClick={() => { const a = Object.fromEntries(result.joints.map((j) => [j.name, 0])); anglesRef.current = a; setAngles(a); pose(result, a); commitJoints(); }}>{t("studio.home_pose")}</button>
+            <button type="button" onClick={() => { const a = clampAngles(result.joints, result.coupled_limits, {}); anglesRef.current = a; setAngles(a); pose(result, a); commitJoints(); }}>{t("studio.home_pose")}</button>
           )}
         </div>
 
@@ -912,7 +939,10 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           <div className="vx-studio-row">
             <button type="button" disabled={!result || playT !== null} data-testid="studio-add-key" onClick={() => setKeys((k) => [...k, { t: k.length ? duration(k) + 2 : 0, angles: { ...angles }, explode }])}>{t("studio.add_key")}</button>
             <button type="button" disabled={!result || playT !== null} data-testid="studio-study-explode" onClick={() => setKeys(explodeStudy(angles))}>{t("studio.study_explode")}</button>
-            <button type="button" disabled={!result || playT !== null} data-testid="studio-study-sweep" onClick={() => result && setKeys(jointSweepStudy(result.joints))}>{t("studio.study_sweep")}</button>
+            <button type="button" disabled={!result || playT !== null} data-testid="studio-study-sweep" onClick={() => result && setKeys(jointSweepStudy(settable(result.joints)))}>{t("studio.study_sweep")}</button>
+            {result?.motions?.map((m) => (
+              <button key={m.name} type="button" disabled={playT !== null} data-testid={`studio-study-${m.name}`} onClick={() => readyMade(m.keys)}>{t(`studio.motion.${m.name}` as MessageKey)}</button>
+            ))}
           </div>
           <div className="vx-studio-row">
             {playT === null ? (

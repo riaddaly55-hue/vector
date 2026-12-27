@@ -4,6 +4,7 @@ label)) and ``build(params) -> Design``; builders run only inside the forge work
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,6 +40,21 @@ class Joint:
     upper: float
     kind: str = "revolute"
     driver: str | None = None  # library id of the actuator
+    # a linkage: this joint turns by ``ratio`` times another one and has no setting of its own
+    follows: tuple[str, float] | None = None
+
+
+@dataclass
+class Pin:
+    """The joint that closes a linkage: a pin of one link in a hole of another. The tree of joints
+    leaves it out, so every motion has to show that both stay together."""
+
+    name: str
+    link_a: str
+    link_b: str
+    at: tuple[float, float, float]  # world, zero pose
+    axis: tuple[float, float, float]
+    play: float  # mm, radius of the hole less that of the pin
 
 
 @dataclass
@@ -58,7 +74,20 @@ class Design:
     # the direction the dimension line is pulled out, and "linear", "diameter" or "radius"
     dimensions: list[dict[str, Any]] = field(default_factory=list)
 
+    # ready-made motions: name, label and keys of time (s) and joint angles (degrees)
+    motions: list[dict[str, Any]] = field(default_factory=list)
+    pins: list[Pin] = field(default_factory=list)
+
+    def pose(self, angles: dict[str, float]) -> dict[str, float]:
+        """The angles with those of the joints that follow others."""
+        out = {j.name: angles.get(j.name, 0.0) for j in self.joints if j.follows is None}
+        for j in self.joints:
+            if j.follows:
+                out[j.name] = out[j.follows[0]] * j.follows[1]
+        return out
+
     def allowed(self, angles: dict[str, float]) -> bool:
+        angles = self.pose(angles)
         for j in self.joints:
             a = angles.get(j.name, 0.0)
             if not j.lower <= a <= j.upper:
@@ -83,13 +112,12 @@ def bounded(params: dict[str, Any], spec: dict[str, PARAM]) -> dict[str, float]:
 def warm_all(tol: float = 0.12, ang: float = 0.35) -> None:
     """Build each design once with its defaults and tessellate its shared library parts (draft
     tolerance), so a warm worker's first job reuses the memoized parts and their meshes."""
-    from vector.forge.designs import arm6
+    from vector.forge.designs import arm6, enclosure
     from vector.forge.library.build import face_mesh
     from vector.forge.ops.design import part_props
 
-    design = arm6.build({})
     seen: set[str] = set()
-    for p in design.parts:
+    for p in itertools.chain(arm6.build({}).parts, enclosure.build({}).parts):
         if p.local is not None and p.mesh_key and p.mesh_key not in seen:
             seen.add(p.mesh_key)
             face_mesh(p.local, tol, ang)

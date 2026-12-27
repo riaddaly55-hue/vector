@@ -585,11 +585,13 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         _check("rapid_moves", sim["rapid_hits"] == 0,
                f"{sim['rapid_hits']} rapid moves through material"),
         _check("all_cut", not missed,
-               f"{sim['left_mm3']:.0f} mm³ left, only in corners that a {tool:g} mm cutter leaves "
-               "round" if not missed else
+               f"{sim['left_mm3']:.0f} mm³ left: corners that a {tool:g} mm cutter leaves round, "
+               "and traces thinner than 0.3 mm" if not missed else
                f"not cut in {len(missed)} places: " + ", ".join(
                    f"{q['mm']:.1f} mm thick at x {q['x']:g}, y {q['y']:g} ({q['mm3']:.0f} mm³)"
-                   for q in missed[:4]) + ": too narrow for this cutter, or steps on a slope"),
+                   for q in missed[:4]) + ": too narrow for this "
+               "cutter, or steps on a slope or a rounded edge, which needs a chamfer or ball "
+               "cutter"),
         _check("tool_reach", not far, "; ".join(far) or
                f"no tool works deeper than {REACH:g} (cutter) or {DRILL_REACH:g} (drill) of its "
                "diameters; the holder itself is not simulated"),
@@ -786,7 +788,7 @@ def simulate(moves: list[Any], tools: dict[str, float], tri: Any, block: list[fl
     deep = float((minimum_filter(want, 3) - got).max())
     over = np.where(_filled(inside), got - maximum_filter(want, 3), 0)
     over[over < 0.02] = 0
-    volume, spots = _left(np.where(_filled(inside), got - want, 0), over, cell, max(tools.values()))
+    volume, spots = _left(want, got, over, _filled(inside), cell, max(tools.values()))
     for q in spots:
         q["x"], q["y"] = round(x0 + q["x"] * cell, 1), round(y0 + q["y"] * cell, 1)
     skip = max(1, math.ceil(max(map_.shape) / 180))
@@ -800,12 +802,16 @@ def simulate(moves: list[Any], tools: dict[str, float], tri: Any, block: list[fl
     }  # fmt: skip
 
 
-def _left(raw: Any, over: Any, cell: float, tool: float) -> tuple[float, list[dict[str, float]]]:
+def _left(
+    want: Any, got: Any, over: Any, inside: Any, cell: float, tool: float
+) -> tuple[float, list[dict[str, float]]]:
     """Volume of the material left, and the places that are more than the round corner a cutter
-    always leaves: wider than what fits between two walls and the cutter, or longer."""
+    always leaves. Such a corner lies along the arc the cutter ran, on the same floor; an opening
+    in which nothing was cut touches no floor at all, however small it is."""
     import numpy as np
     from scipy.ndimage import binary_dilation, distance_transform_edt, find_objects, label
 
+    raw = np.where(inside, got - want, 0)
     # ``over`` misses the cells beside a wall: they belong to the same places
     near = binary_dilation(over > 0, np.ones((3, 3), bool)) & (raw > 0.02)
     marks, _ = label(near, np.ones((3, 3), int))
@@ -813,13 +819,21 @@ def _left(raw: Any, over: Any, cell: float, tool: float) -> tuple[float, list[di
     for i, where in enumerate(find_objects(marks), start=1):
         mask = marks[where] == i
         thick = float(over[where][mask].max())
-        if thick < 0.3:
+        big = tuple(slice(max(0, s.start - 1), s.stop + 1) for s in where)
+        spot = marks[big] == i
+        deepest = np.where(spot, over[big], -1.0)
+        floor = float(want[big][np.unravel_index(int(deepest.argmax()), spot.shape)])
+        rim = binary_dilation(spot, np.ones((3, 3), bool)) & ~spot
+        # cells of the same floor that the cutter did reach, all along the place that is left
+        reached = int((rim & (got[big] <= floor + max(0.05, thick / 4))).sum())
+        if thick < 0.3 and (reached or float(np.ptp(want[big][spot])) > 0.02):
             continue  # scallops and the first step of a flat slope
         core = np.pad((over[where] > 0.3) & mask, 1)
         half = float(distance_transform_edt(core).max()) * cell
         # a round corner of 90 degrees: a circle of 0.17 r fits in, its sides are r long
         long = math.hypot(*mask.shape) * cell
-        if half <= 0.2 * tool / 2 + cell and long <= 1.6 * tool / 2 + 4 * cell:
+        corner = int(mask.sum()) <= 0.3 * reached**2  # by hand: 0.09 for 90, 0.16 for 60 degrees
+        if corner and half <= 0.2 * tool / 2 + cell and long <= 1.6 * tool / 2 + 4 * cell:
             continue
         j, k = np.argwhere(mask).mean(axis=0)
         out.append({"mm3": float(raw[where][mask].sum() * cell * cell), "mm": thick,

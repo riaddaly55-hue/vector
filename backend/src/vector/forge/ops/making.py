@@ -247,6 +247,8 @@ def holes(shape: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[
         share = area / (hi - lo) if hi > lo else 0
         if share > 0.97:
             round_.append(rec)
+        elif share > 0.55:  # a drilled hole that breaks through a side
+            round_.append(rec | {"broken": True})
         elif 0.45 < share < 0.55 and len(g) == 1:
             half.append(rec)
         else:
@@ -454,6 +456,7 @@ def op_drawing(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                 "through": first and last,
                 "far_side": bool(view) and first != last and not near,
                 "closed": not first and not last,
+                "broken": bool(rec.get("broken")),
                 "fit": fit if kind == "hole" else None,
                 "tolerance": hole(d, fit) if fit else general(d, spec.tolerance),
                 "at": (x, y),
@@ -662,6 +665,8 @@ def _table(s: _Svg, bx: float, by: float, rows: list[dict[str, Any]]) -> None:
         depth = _n(r["depth"])
         depth = (f"through {depth}" if r["through"] else f"{depth}, far side" if r["far_side"]
                  else f"{depth}, inside" if r["closed"] else depth)  # fmt: skip
+        if r["broken"]:
+            depth += ", open side"
         cells = (r["tag"], (r["view"] or "slanted").upper(),
                  _n(r["x"]) if r["view"] else "", _n(r["y"]) if r["view"] else "", what,
                  depth, tol)  # fmt: skip
@@ -929,6 +934,29 @@ def walls(shape: Any) -> tuple[float | None, Vec | None]:
     return best
 
 
+def grooves(shape: Any) -> tuple[float, float, float] | None:
+    """The gap between two flat walls that is deepest for its width: depth in widths, width and
+    depth. The depth is counted from the nearest open side a cutter can come from."""
+    rays = _Rays(shape)
+    best: tuple[float, float, float] | None = None
+    ways: list[Vec] = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+    for n, pts, _ in _faces(shape):
+        for p in pts:
+            hit = rays.hits(p, n)
+            if not hit:
+                continue
+            w = hit[0]
+            q = (p[0] + n[0] * w / 2, p[1] + n[1] * w / 2, p[2] + n[2] * w / 2)
+            deep = []
+            for d in ways:
+                if abs(_dot(d, n)) < 1e-6 and not rays.hits(q, d):
+                    rim = max(_dot(o, d) for o in pts)
+                    deep.append(rim - _dot(p, d))
+            if deep and (best is None or min(deep) / w > best[0]):
+                best = (min(deep) / w, w, min(deep))
+    return best
+
+
 def corners(shape: Any) -> list[Vec]:
     """Sharp inner edges that no straight cutter reaches from outside."""
     from OCP.BRep import BRep_Tool
@@ -1038,6 +1066,13 @@ def op_make(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                      f"deepest inner corner: {worst[1]['length']:.1f} mm with radius "
                      f"{worst[1]['radius']:.2f} mm, {worst[0]:.1f} cutter diameters deep, at most "
                      f"{REACH:g} wanted", "use larger radii or a shallower pocket"))  # fmt: skip
+        slit = grooves(shape)
+        findings.append(
+            _finding("narrow grooves", slit is None or slit[0] <= REACH,
+                     "no gap between flat walls" if slit is None else
+                     f"deepest gap for its width: {slit[1]:.2f} mm wide, about {slit[2]:.1f} mm "
+                     f"deep, {slit[0]:.1f} widths, at most {REACH:g} wanted",
+                     "widen the groove or make it shallower"))  # fmt: skip
         shells = len(shape.Shells())
         solids = len(shape.Solids())
         findings.append(

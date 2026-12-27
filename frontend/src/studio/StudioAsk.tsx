@@ -51,7 +51,7 @@ export function StudioAsk({ chat, model, undo, turned }: StudioAskProps) {
   const answer = done?.reply?.trim() || live?.notice || live?.text || "";
   return (
     <form className="vx-studio-ask" onSubmit={submit} data-testid="studio-ask">
-      <input type="text" dir="auto" maxLength={400} value={text} aria-label={t("studio.ask")} placeholder={`${t("studio.ask")}: ${t("studio.ask_hint")}`} data-testid="studio-ask-input" onChange={(e) => setText(e.target.value)} />
+      <input type="text" dir="auto" maxLength={400} value={text} aria-label={t("studio.ask")} placeholder={`${t("studio.ask")}: ${t(model()?.design === "enclosure" ? "studio.ask_hint.enclosure" : "studio.ask_hint")}`} data-testid="studio-ask-input" onChange={(e) => setText(e.target.value)} />
       <button type="submit" disabled={busy || !text.trim()}>{t("studio.ask_send")}</button>
       {(busy || answer || refused) && (
         <p role="status" dir="auto" data-testid="studio-answer" data-outcome={refused ? "failed" : done?.outcome ?? ""}>
