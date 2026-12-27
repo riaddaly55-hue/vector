@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 import re
 from itertools import pairwise
-from typing import Any
+from typing import Any, NamedTuple
 
 from vector.forge.catalog import JobContext, Operation, OperationError
 from vector.forge.making_spec import CUTTING, PLASTICS, MillSpec, SliceSpec
@@ -314,6 +314,14 @@ REACH, DRILL_REACH = 5.0, 10.0  # usual working depths of cutters and drills, in
 DEEPER = 0.2  # into the board underneath, so that the part comes free
 
 
+class Level(NamedTuple):
+    """One height: what must be empty down to it, and what of that the tools clear."""
+
+    z: float
+    free: Any
+    cut: Any
+
+
 class _Shadow:
     """What of the part lies above a height, seen from the top."""
 
@@ -505,9 +513,13 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
 
     code = _Code(0.0)
     before = 0.0
+    free_at: list[tuple[float, Any]] = []  # what must be empty down to each level
+    x0, y0, x1, y1 = outside.bounds
+    around = shapely.box(x0 - 3 * tool, y0 - 3 * tool, x1 + 3 * tool, y1 + 3 * tool)
     for z in heights:
         last = z <= bottom + 1e-6
         keep = shadow.above(z)
+        free_at.append((z, around.difference(keep.buffer(0))))
         if last or z < bottom + tab_h:
             keep = shapely.union_all([keep, tabs])
         room = window.difference(keep.buffer(r + TOL, quad_segs=32))
@@ -566,8 +578,16 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     block = [lo[0] - edge, lo[1] - edge, hi[0] + edge, hi[1] + edge]
     with open("part.nc", encoding="ascii") as fh:
         moves = read(fh.read())
-    sim = simulate(moves, {f"T{i}": d for i, d, *_ in tools}, tri, block, bottom)
-    missed = sim["missed"]
+    drilled = [(shapely.Point(x, y).buffer(d / 2 + 0.05), b)
+               for d, spots in holes.items() for x, y, _, b in spots]  # fmt: skip
+    reach = [Level(z, free, _reached(free, r, [c for c, b in drilled if b <= z + 1e-3]))
+             for z, free in free_at]  # fmt: skip
+    hull = outside.convex_hull
+    sim = simulate(moves, {f"T{i}": d for i, d, *_ in tools}, tri, block, bottom,
+                   (reach, hull.difference(tabs.buffer(r))))  # fmt: skip
+    closed, corner_mm3 = _closed(reach, hull)
+    missed = sorted(closed + sim["missed"], key=lambda q: -q["mm3"])
+    left = max(sim["left_mm3"], corner_mm3 + sum(q["mm3"] for q in missed))
     far = [f"{d:g} mm {name} {deepest:.0f} mm deep, {deepest / d:.0f} diameters: it would bend or "
            "its holder would touch"
            for (_, d, name, lines, _), deepest in (
@@ -585,9 +605,9 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         _check("rapid_moves", sim["rapid_hits"] == 0,
                f"{sim['rapid_hits']} rapid moves through material"),
         _check("all_cut", not missed,
-               f"{sim['left_mm3']:.0f} mm³ left: corners that a {tool:g} mm cutter leaves round, "
-               "and traces thinner than 0.3 mm" if not missed else
-               f"not cut in {len(missed)} places: " + ", ".join(
+               f"{left:.0f} mm³ left: corners that a {tool:g} mm cutter leaves round, "
+               "and steps lower than 0.3 mm on slopes" if not missed else
+               f"not cut in {len(missed)} place{'s' * (len(missed) > 1)}: " + ", ".join(
                    f"{q['mm']:.1f} mm thick at x {q['x']:g}, y {q['y']:g} ({q['mm3']:.0f} mm³)"
                    for q in missed[:4]) + ": too narrow for this "
                "cutter, or steps on a slope or a rounded edge, which needs a chamfer or ball "
@@ -621,7 +641,7 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         "minutes": sim["seconds"] / 60 + (len(tools) - 1) / 3, "metres": sim["metres"],
         "tools": [{"number": i, "diameter_mm": d, "kind": n} for i, d, n, ln, _ in tools if ln],
         "holes_drilled": sum(map(len, holes.values())), "holes_too_narrow": narrow,
-        "tabs_mm3": tab_mm3, "left_mm3": sim["left_mm3"], "left_mm": sim["left_mm"],
+        "tabs_mm3": tab_mm3, "left_mm3": left, "left_mm": sim["left_mm"],
         "missed": missed[:20],
         "too_deep_mm": sim["too_deep_mm"], "checks": checks,
         "verified": all(c["status"] == "passed" for c in checks),
@@ -732,8 +752,10 @@ def _grid_heights(tri: Any, xs: Any, ys: Any) -> Any:
 
 
 def simulate(moves: list[Any], tools: dict[str, float], tri: Any, block: list[float],
-             bottom: float) -> dict[str, Any]:  # fmt: skip
-    """Take the material off a height map move by move; compare what is left with the part."""
+             bottom: float, reach: tuple[list[Level], Any] | None = None,
+             ) -> dict[str, Any]:  # fmt: skip
+    """Take the material off a height map move by move; compare what is left with the part and,
+    with ``reach``, find the places a cutter could have cleared and slopes left as steps."""
     import numpy as np
     from scipy.ndimage import maximum_filter, minimum_filter
 
@@ -786,11 +808,13 @@ def simulate(moves: list[Any], tools: dict[str, float], tri: Any, block: list[fl
     inside = _grid_heights(tri, xs, ys) > -np.inf
     # an edge may lie anywhere within a cell: compare with the nearest cells
     deep = float((minimum_filter(want, 3) - got).max())
-    over = np.where(_filled(inside), got - maximum_filter(want, 3), 0)
+    look = _within_area(reach[1], xs, ys) if reach else _filled(inside)
+    over = np.where(look, got - maximum_filter(want, 3), 0)
     over[over < 0.02] = 0
-    volume, spots = _left(want, got, over, _filled(inside), cell, max(tools.values()))
-    for q in spots:
-        q["x"], q["y"] = round(x0 + q["x"] * cell, 1), round(y0 + q["y"] * cell, 1)
+    # ``over`` misses the cells beside a wall: they belong to the same places
+    near = maximum_filter(over, 3) > 0
+    volume = float(np.where(near & look, np.maximum(got - want, 0), 0).sum() * cell * cell)
+    spots = _not_done(reach[0], look, want, got, xs, ys) if reach else []
     skip = max(1, math.ceil(max(map_.shape) / 180))
     small = got[::skip, ::skip]
     return {
@@ -802,44 +826,120 @@ def simulate(moves: list[Any], tools: dict[str, float], tri: Any, block: list[fl
     }  # fmt: skip
 
 
-def _left(
-    want: Any, got: Any, over: Any, inside: Any, cell: float, tool: float
-) -> tuple[float, list[dict[str, float]]]:
-    """Volume of the material left, and the places that are more than the round corner a cutter
-    always leaves. Such a corner lies along the arc the cutter ran, on the same floor; an opening
-    in which nothing was cut touches no floor at all, however small it is."""
-    import numpy as np
-    from scipy.ndimage import binary_dilation, distance_transform_edt, find_objects, label
+def _within_area(area: Any, xs: Any, ys: Any) -> Any:
+    import shapely
 
-    raw = np.where(inside, got - want, 0)
-    # ``over`` misses the cells beside a wall: they belong to the same places
-    near = binary_dilation(over > 0, np.ones((3, 3), bool)) & (raw > 0.02)
-    marks, _ = label(near, np.ones((3, 3), int))
-    out = []
-    for i, where in enumerate(find_objects(marks), start=1):
-        mask = marks[where] == i
-        thick = float(over[where][mask].max())
-        big = tuple(slice(max(0, s.start - 1), s.stop + 1) for s in where)
-        spot = marks[big] == i
-        deepest = np.where(spot, over[big], -1.0)
-        floor = float(want[big][np.unravel_index(int(deepest.argmax()), spot.shape)])
-        rim = binary_dilation(spot, np.ones((3, 3), bool)) & ~spot
-        # cells of the same floor that the cutter did reach, all along the place that is left
-        reached = int((rim & (got[big] <= floor + max(0.05, thick / 4))).sum())
-        if thick < 0.3 and (reached or float(np.ptp(want[big][spot])) > 0.02):
-            continue  # scallops and the first step of a flat slope
-        core = np.pad((over[where] > 0.3) & mask, 1)
-        half = float(distance_transform_edt(core).max()) * cell
-        # a round corner of 90 degrees: a circle of 0.17 r fits in, its sides are r long
-        long = math.hypot(*mask.shape) * cell
-        corner = int(mask.sum()) <= 0.3 * reached**2  # by hand: 0.09 for 90, 0.16 for 60 degrees
-        if corner and half <= 0.2 * tool / 2 + cell and long <= 1.6 * tool / 2 + 4 * cell:
+    shapely.prepare(area)
+    return shapely.contains_xy(area, xs[None, :], ys[:, None])
+
+
+def _reached(free: Any, r: float, drilled: list[Any]) -> Any:
+    """What of ``free`` a round cutter clears, together with the drilled holes."""
+    import shapely
+
+    mill = free.buffer(-r - TOL, quad_segs=32).buffer(r, quad_segs=32)
+    return shapely.union_all([mill, *drilled]) if drilled else mill
+
+
+def _closed(levels: list[Level], hull: Any) -> tuple[list[dict[str, float]], float]:
+    """Places where the cutter does not fit, and the volume of the plain round corners.
+
+    Exact outlines, no grid. A round corner is what is left where the wall makes one turn, both
+    sides of which the cutter touches. Anything else is a feature that is not there: a slot, a
+    notch, a keyway, a small hole."""
+    import shapely
+
+    corners = 0.0
+    found: list[tuple[Any, dict[str, float]]] = []
+    before = 0.0
+    for lv in levels:
+        high, before = before - lv.z, lv.z
+        rest = shapely.intersection(lv.free.difference(lv.cut.buffer(3 * TOL)), hull)
+        for p in _polys(rest):
+            if high <= 0 or p.buffer(-0.01).is_empty:
+                continue
+            if _is_corner(p, lv.free):
+                corners += p.area * high
+                continue
+            old = next((q for g, q in found if g.intersects(p)), None)
+            if old is None:
+                at = p.representative_point()
+                old = {"mm3": 0.0, "mm": 0.0, "x": round(at.x, 1), "y": round(at.y, 1)}
+                found.append((p, old))
+            old["mm3"] += p.area * high
+            old["mm"] += high
+    return [q for _, q in found], corners
+
+
+def _is_corner(rest: Any, free: Any) -> bool:
+    """One wall without a break that turns to one side by at most 125 degrees."""
+    import shapely
+
+    walls = free.boundary
+    if rest.interiors:
+        return False
+    pts = list(rest.exterior.coords)
+    sides: list[Any] = []
+    for a, b in pairwise(pts):
+        if math.dist(a, b) < 1e-6:
             continue
-        j, k = np.argwhere(mask).mean(axis=0)
-        out.append({"mm3": float(raw[where][mask].sum() * cell * cell), "mm": thick,
-                    "x": where[1].start + float(k), "y": where[0].start + float(j)})  # fmt: skip
-    out.sort(key=lambda q: -q["mm3"])
-    return float(raw[near].sum() * cell * cell), out
+        mid = shapely.Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        if mid.distance(walls) < 1e-3:
+            sides.append((a, b))
+        else:
+            sides.append(None)
+    if None not in sides:
+        return False
+    k = sides.index(None)
+    runs: list[list[Any]] = [[]]
+    for side in sides[k:] + sides[:k]:
+        if side is None:
+            if runs[-1]:
+                runs.append([])
+        else:
+            runs[-1].append(side)
+    runs = [q for q in runs if sum(math.dist(*e) for e in q) > 0.05]
+    if len(runs) != 1:
+        return False
+    turn = 0.0
+    for (a, b), (c, d) in pairwise(runs[0]):
+        one, two = math.atan2(b[1] - a[1], b[0] - a[0]), math.atan2(d[1] - c[1], d[0] - c[0])
+        turn += abs(math.remainder(two - one, 2 * math.pi))
+    return math.degrees(turn) <= 125
+
+
+def _not_done(levels: list[Level], look: Any, want: Any, got: Any, xs: Any, ys: Any) -> list[Any]:
+    """On the grid: what the cutter fits in but the file leaves, and slopes left as steps."""
+    import numpy as np
+    from scipy.ndimage import find_objects, label, maximum_filter
+
+    cell = float(xs[1] - xs[0])
+    able, empty = np.zeros_like(want), np.zeros_like(want)
+    was: tuple[Any, Any, Any] | None = None
+    for lv in levels:
+        if was is None or not was[0].equals_exact(lv.free, 1e-6) or not was[1].equals(lv.cut):
+            masks = [_within_area(g.buffer(-k * cell), xs, ys)
+                     for g, k in ((lv.cut, 2.2), (lv.free, 1.5))]  # fmt: skip
+            was = (lv.free, lv.cut, masks)
+        able[was[2][0]] = lv.z
+        empty[was[2][1]] = lv.z
+    undone = np.where(look, got - able, 0)
+    undone[undone < 0.06] = 0
+    steps = np.where(look, np.minimum(empty, got) - maximum_filter(want, 5), 0)
+    steps[steps < 0.3] = 0
+    out = []
+    for field in (undone, steps):
+        marks, _ = label(field > 0, np.ones((3, 3), int))
+        for i, where in enumerate(find_objects(marks), start=1):
+            mask = marks[where] == i
+            if mask.sum() < 4:
+                continue  # rounding at the rim
+            j, k = np.argwhere(mask).mean(axis=0)
+            out.append({"mm3": float(field[where][mask].sum() * cell * cell),
+                        "mm": float(field[where][mask].max()),
+                        "x": round(float(xs[where[1].start]) + float(k) * cell, 1),
+                        "y": round(float(ys[where[0].start]) + float(j) * cell, 1)})  # fmt: skip
+    return out
 
 
 def _filled(inside: Any) -> Any:

@@ -227,9 +227,23 @@ def _cut(*size: float, **slot: Any) -> list[dict[str, Any]]:
         # a narrow notch in the wall of a pocket that was cut
         ([*_cut(60, 40, 12, deep=5, kind="rect", width=24, height=16),
           _cut(60, 40, 12, deep=5, kind="rect", width=30, height=1.5)[1]], {}),
+        # open at the edge of the plate, half and right through
+        (_cut(60, 40, 12, deep=12, kind="rect", width=4, height=30, center=[10, 20]), {}),
+        (_cut(60, 40, 12, deep=6, kind="rect", width=4, height=30, center=[10, 20]), {}),
+        (_cut(60, 40, 12, deep=12, kind="rect", width=5.5, height=60, center=[10, 20]), {}),
+        (_cut(60, 40, 12, deep=12, kind="rect", width=8, height=6, center=[10, 20]),
+         {"tool_mm": 16}),
+        # keyways in a bore that was cut; the key would not fit
+        *(([*_cut(60, 40, 12, deep=12, kind="rect", width=w, height=h, center=[0, h / 2]),
+            {"op": "hole", "diameter": d, "points": [[0, 0]]}], {"tool_mm": t})
+          for d, w, h, t in ((12, 4, 7.8, 6), (16, 5, 10.3, 6), (30, 8, 18.3, 12))),
+        # thinner than the grid of the simulation
+        (_cut(60, 40, 12, deep=5, kind="rect", width=0.5, height=20), {}),
+        (_cut(60, 40, 12, deep=5, kind="rect", width=0.1, height=20), {}),
     ],
     ids=["slot", "pocket", "holes", "small slot", "through slot", "small pocket", "keyway",
-         "square", "pin hole", "engraving", "notch"],
+         "square", "pin hole", "engraving", "notch", "open slot", "open half", "open 5.5",
+         "edge notch", "keyway 12", "keyway 16", "keyway 30", "groove 0.5", "groove 0.1"],
 )  # fmt: skip
 def test_a_feature_that_was_not_cut_is_said(
     tmp_path: Path, monkeypatch: Any, part: Any, more: Any
@@ -255,6 +269,29 @@ def test_corners_alone_pass_with_every_cutter(tmp_path: Path, monkeypatch: Any, 
     assert said["status"] == "passed", said
     by_hand = 4 * (1 - math.pi / 4) * (tool / 2) ** 2 * 5
     assert got["left_mm3"] == pytest.approx(by_hand, rel=0.25, abs=6)  # the grid is 0.3 mm
+
+
+@pytest.mark.parametrize("n", [3, 5, 6, 8])
+def test_pockets_with_any_corner_pass(tmp_path: Path, monkeypatch: Any, n: int) -> None:
+    pts = [[20 * math.cos(2 * math.pi * i / n), 20 * math.sin(2 * math.pi * i / n)]
+           for i in range(n)]  # fmt: skip
+    got = _run("mill", tmp_path, monkeypatch,
+               _cut(80, 60, 12, deep=5, kind="polyline", points=pts))  # fmt: skip
+    assert got["verified"], got["checks"]
+    half = math.pi * (n - 2) / n / 2
+    by_hand = n * (9 / math.tan(half) - 9 * (math.pi / 2 - half)) * 5
+    assert got["left_mm3"] == pytest.approx(by_hand, rel=0.25, abs=6)
+
+
+def test_what_the_cutter_fits_in_must_be_in_the_file(tmp_path: Path, monkeypatch: Any) -> None:
+    from vector.forge.ops import toolpaths
+
+    real = toolpaths._cut_level
+    monkeypatch.setattr(toolpaths, "_cut_level",
+                        lambda code, room, *a: real(code, room.buffer(-1.5), *a))  # fmt: skip
+    got = _run("mill", tmp_path, monkeypatch,
+               _cut(80, 60, 12, deep=5, kind="rect", width=40, height=30))  # fmt: skip
+    assert next(c for c in got["checks"] if c["name"] == "all_cut")["status"] == "failed"
 
 
 def test_a_cutter_does_not_reach_any_depth(tmp_path: Path, monkeypatch: Any) -> None:

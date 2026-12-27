@@ -75,10 +75,12 @@ const pickTau = (f: Telemetry) => f.tau;
 const DESIGN = "this design";
 
 /** Digital-twin control panel: a MuJoCo session in a sandboxed worker, driven over the twin WebSocket. */
-export function TwinPanel({ design, auto = false, onPose }: {
+export function TwinPanel({ design, auto = false, goal, onPose }: {
   design?: TwinDesign;
   /** connect, load the design and run it at once, and load it again whenever it changes */
   auto?: boolean;
+  /** where the studio's sliders stand (degrees): the drives of its own twin are sent there */
+  goal?: Record<string, number>;
   /** the simulated joint values of every frame while the design's twin is loaded; null when it ends */
   onPose?: (q: Record<string, number> | null) => void;
 } = {}) {
@@ -107,6 +109,7 @@ export function TwinPanel({ design, auto = false, onPose }: {
   const [lag, setLag] = useState<{ joint: string; deg: number } | null>(null);
   const [peaks, setPeaks] = useState<Record<string, number>>({});
   const joints = useRef<string[]>([]);
+  const told = useRef<Record<string, number>>({}); // the last position sent to each drive
   const limitsRef = useRef(limits);
   limitsRef.current = limits;
   const own = useRef(false); // the loaded model is the studio's design
@@ -128,6 +131,7 @@ export function TwinPanel({ design, auto = false, onPose }: {
       geoms.current = e.geoms;
       setPeaks({}); setLag(null);
       joints.current = e.joints.map((j) => j.name);
+      told.current = {};
       if (autoRef.current && own.current) client.current?.send({ cmd: "run", rate_hz: 50 });
       setTargets(Object.fromEntries(e.joints.map((j) => [j.name, j.initial])));
       setGains(Object.fromEntries(e.actuators.map((a) => [a.joint, { kp: String(a.kp), kv: String(a.kv) }])));
@@ -229,6 +233,18 @@ export function TwinPanel({ design, auto = false, onPose }: {
     setPeaks({}); setLag(null);
     send({ cmd: "follow", keys: st.keys.map((k) => ({ t: k.t, targets: Object.fromEntries(Object.entries(k.angles).filter(([j]) => known.has(j))) })) });
   };
+
+  // the sliders of the studio are the positions its servos are told to go to
+  useEffect(() => {
+    if (!goal || !model || !own.current || driving) return;
+    for (const { joint } of model.actuators) {
+      const v = goal[joint];
+      if (v === undefined || v === told.current[joint]) continue;
+      told.current[joint] = v;
+      setTargets((s) => ({ ...s, [joint]: v }));
+      client.current?.send({ cmd: "set_target", joint, value: v });
+    }
+  }, [goal, model, driving]);
 
   const stats = client.current?.stats;
   const now = performance.now();

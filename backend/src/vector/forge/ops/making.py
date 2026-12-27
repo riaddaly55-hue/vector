@@ -275,8 +275,8 @@ def holes(shape: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[
                     }
                 )
                 break
-        else:
-            radii.append(a["radius"])
+        else:  # a hole on an edge, or the round end of a slot that is open there
+            round_.append(a | {"broken": True})
     return round_, slots, sorted({round(r, 3) for r in radii})
 
 
@@ -1070,8 +1070,9 @@ def op_make(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         findings.append(
             _finding("narrow grooves", slit is None or slit[0] <= REACH,
                      "no gap between flat walls" if slit is None else
-                     f"deepest gap for its width: {slit[1]:.2f} mm wide, about {slit[2]:.1f} mm "
-                     f"deep, {slit[0]:.1f} widths, at most {REACH:g} wanted",
+                     f"narrowest gap for its depth: {slit[1]:.2f} mm wide, its middle about "
+                     f"{slit[2]:.1f} mm from the nearest opening"
+                     f" ({slit[0]:.1f} widths), at most {REACH:g} widths wanted",
                      "widen the groove or make it shallower"))  # fmt: skip
         shells = len(shape.Shells())
         solids = len(shape.Solids())

@@ -163,6 +163,10 @@ def test_a_narrow_groove_and_a_hole_that_breaks_out(run: Any, tmp_path: Path) ->
     assert (row["diameter"], row["x"], row["y"]) == pytest.approx((10, 56, 25))
     assert row["through"] and row["broken"] and d["verified"], d["checks"]
     assert "open side" in _table(tmp_path)
+    edge = {"op": "hole", "diameter": 10, "points": [[30, 5]]}  # its middle on the edge itself
+    d = run("cad.drawing", "drawing", part={**part, "features": [box, edge]})
+    (row,) = d["holes"]
+    assert (row["diameter"], row["x"], row["y"]) == pytest.approx((10, 60, 25)) and row["broken"]
 
 
 @needs_cad

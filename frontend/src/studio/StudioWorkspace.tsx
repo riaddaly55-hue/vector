@@ -170,6 +170,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [scrubT, setScrubT] = useState(0);
   const playing = useRef<{ raf: number } | null>(null);
   const [twin, setTwin] = useState(false);
+  const twinLive = useRef(false);
   const [twinFile, setTwinFile] = useState<TwinModelFile | null>(null);
   // the design draws its motors without gearboxes: the twin applies an assumed reduction
   const [gearRatio, setGearRatio] = useState(50);
@@ -394,7 +395,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     const a = clampAngles(result.joints, result.coupled_limits, { ...angles, [name]: deg });
     anglesRef.current = a;
     setAngles(a);
-    pose(result, a);
+    if (!twinLive.current) pose(result, a); // else the servos of the twin go there
   };
   const commitJoints = () => {
     const s: StudioState = { ...good.current, angles: anglesRef.current };
@@ -560,6 +561,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   // the twin drives the detailed model: MuJoCo's joint angles, straight to the renderer
   const onTwin = useCallback((q: Record<string, number> | null) => {
     const res = resultRef.current;
+    twinLive.current = q !== null;
     if (res) pose(res, q ? { ...anglesRef.current, ...q } : anglesRef.current);
   }, [pose]);
   useEffect(() => {
@@ -980,7 +982,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
               </>
             )}
             <Suspense fallback={<p className="vx-ms-dim">{t("studio.loading")}</p>}>
-              {twinDesign ? <TwinPanel design={twinDesign} auto onPose={onTwin} /> : <p className="vx-ms-dim">{t("studio.loading")}</p>}
+              {twinDesign ? <TwinPanel design={twinDesign} auto goal={playT === null ? angles : undefined} onPose={onTwin} /> : <p className="vx-ms-dim">{t("studio.loading")}</p>}
             </Suspense>
           </div>
         )}
