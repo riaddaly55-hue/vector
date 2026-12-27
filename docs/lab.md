@@ -81,8 +81,10 @@ compared with equations or with one of VECTOR's own models, row by row:
 - **Verdict**: *agrees* or *contradicts* only when the scatter is known, from repeated rows (F test) or given (chi-square), at 95 %.
   Too few repeats never count as agreement: the verdict is then *open*. A difference that grows with a factor or runs in
   waves, or one that lies on the same side nearly everywhere (a shifted zero, a wrong calibration), is reported even without
-  repeats. A given scatter that the repeated rows contradict is not used; rows repeated exactly say nothing about the scatter.
-- **Units**: headings are turned into the units of the model; the time of a model counts in the unit of its rates ("1/h"). When only
+  repeats; a shift also when the given scatter covers each row by itself. A given scatter that the repeated rows contradict is not used; rows repeated exactly say nothing about the scatter.
+- **Units**: headings are turned into the units of the model; the time of a model counts in the unit of its rates and
+  times by themselves ("1/h", "min"). "rev/min" or "l/min" do not settle it: the answer then says that the time unit is a guess, and a
+  difference gives no verdict on the model. When only
   one side names a unit, or it is unknown, the answer says what was assumed. °C and °F are read as temperatures, not as differences.
 - **Chat** also reads "Do they fit y = …?", "Does the model y = … match my data?" and the same in Arabic.
 - **Values from the data**: up to a few constants are fitted by least squares, with 95 % ranges. With enough settings a quarter is

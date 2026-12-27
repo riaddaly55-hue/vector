@@ -475,7 +475,7 @@ class ToolPlanner:
                 # proposed as the system, and Guardian asks before it writes or goes online
                 own = (
                     "system:plan"
-                    if s.id in TP.from_outside(plan, seen=report.outputs_seen)
+                    if s.id in TP.from_outside(plan, seen=outputs if report.outputs_seen else ())
                     else actor
                 )
                 res = await self.port.run(
@@ -791,6 +791,9 @@ class ToolPlanner:
         if any(kept[k] != next((s for s in fixed.steps if s.id == k), None) for k in kept):
             report.validation_errors = ["runtime repair changed completed steps"]
             return None
+        # what is done stays in front, wherever the model listed it: no step is passed over
+        fixed = fixed.model_copy(update={"steps": [
+            *kept.values(), *(s for s in fixed.steps if s.id not in kept)]})  # fmt: skip
         # checks on completed steps were written before their outputs were seen; the model
         # has seen them now, so it may re-point their paths but not add, drop or re-target them
         if _expectations(fixed.checks, set(kept)) != _expectations(plan.checks, set(kept)):

@@ -456,6 +456,28 @@ describe("HUD conversation", () => {
   afterEach(() => vi.stubGlobal("WebSocket", FakeWebSocket));
   const chatSock = () => Sock.all.find((s) => s.url.endsWith("/api/v1/chat"))!;
 
+  it("keeps words typed before the server has said whether it converses, and sends them once", async () => {
+    const db = emptyDb();
+    const real = backend(db);
+    const answer = real.getMockImplementation()!;
+    let open = () => {};
+    const gate = new Promise<void>((r) => (open = r));
+    real.mockImplementation(async (...a) => {
+      if (String(a[0]).includes("/system/status")) await gate;
+      return answer(...a);
+    });
+    renderApp();
+    const input = await screen.findByRole("textbox", { name: "Ask V.E.C.T.O.R...." });
+    fireEvent.change(input, { target: { value: "What is DNS?" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(screen.queryByText(/conversation is not available/)).toBeNull();
+    open();
+    await waitFor(() => expect(chatSock()).toBeTruthy());
+    act(() => chatSock().ready());
+    await waitFor(() => expect(chatSock().frames("chat.send")).toHaveLength(1));
+    expect(chatSock().frames("chat.send")[0]).toMatchObject({ content: "What is DNS?" });
+  });
+
   it("keeps a streaming answer and its connection across a return to the home screen", async () => {
     const db = emptyDb();
     backend(db);

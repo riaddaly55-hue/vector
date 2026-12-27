@@ -39,7 +39,9 @@ class AnswerArgs(Args):
 
 
 async def _start(a: StartArgs, ctx: ToolContext) -> ResearchOut:
-    if not ctx.actor.startswith("user:"):
+    # a question that a plan took from retrieved text comes here only after the owner's approval
+    approved = ctx.actor == "system:plan" and ctx.tainted
+    if not ctx.actor.startswith("user:") and not approved:
         raise ToolError("not_allowed", "only the owner starts a research")
     most = {"overview": 3, "standard": 8, "in_depth": 15}[a.depth]
     project, privacy = ctx.research.asked_in(ctx.origin)

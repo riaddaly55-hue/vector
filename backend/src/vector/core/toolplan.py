@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -770,19 +770,22 @@ def default_agent(tool_id: str, agents: Mapping[str, Sequence[str]]) -> str | No
 
 
 #: tools whose results hold what others wrote: pages, papers, files, titles of the literature
-OUTSIDE = ("web.", "research.", "documents.", "files.", "lab.investigate", "lab.records")
+OUTSIDE = ("web.", "research.", "documents.", "files.", "lab.investigate", "lab.records",
+           "project.board")  # fmt: skip
 #: the same, and what quotes it again
 QUOTING = (*OUTSIDE, "project.")
 
 
-def from_outside(plan: ToolPlan, *, seen: bool = False) -> set[str]:
+def from_outside(plan: ToolPlan, *, seen: Container[str] = ()) -> set[str]:
     """The steps whose arguments come from outside text, also through other steps. ``seen``: the
-    model read results while it repaired the plan, so every step after such a tool counts."""
+    completed steps, once the model has read their results to repair the plan; when one of them
+    brought outside text, every other step counts, wherever the model put it."""
+    told = any(s.id in seen and s.tool_id.startswith(OUTSIDE) for s in plan.steps)
     got: set[str] = set()
     sources: set[str] = set()
     for s in plan.steps:
         used = {r.split(".", 1)[0] for r in refs(s.arguments)}
-        if used & (got | sources) or (seen and sources):
+        if used & (got | sources) or (told and s.id not in seen):
             got.add(s.id)
         if s.tool_id.startswith(OUTSIDE):
             sources.add(s.id)

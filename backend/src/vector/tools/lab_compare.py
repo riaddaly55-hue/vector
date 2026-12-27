@@ -66,11 +66,20 @@ def unit_of(name: str) -> str:
     return ""
 
 
+def _under(m: re.Match[str]) -> str:
+    """ "W/m2K" is W/(m2*K); "1/MPa" and "N/mN" stay one unit."""
+    from vector.inquiry.match import units
+
+    return m[0] if units(m[1] + m[2]) is not None else f"/({m[1]}*{m[2]})"
+
+
 def _quantity(unit: str) -> Any:
     """A pint unit, or None when it is unknown. Only short products of unit names get there."""
     from vector.inquiry.match import units
 
-    text = unit.strip().translate(str.maketrans("²³·×⋅μ−", "23***µ-")).replace(" ", "")
+    text = unit.strip().translate(str.maketrans("²³·×⋅μ−", "23***µ-"))
+    text = re.sub(r"(?<=[A-Za-z0-9)]) +(?=[A-Za-z(])", "*", text).replace(" ", "")
+    text = re.sub(r"/([A-Za-z]+\^?\d?)([A-Zµ°][A-Za-z]*\^?\d?)$", _under, text)
     text = re.sub(r"(?<=[A-Za-zµΩ°])\^?(-?[1-4])(?!\d)", r"**\1", text)
     if len(text) > 32 or not _WORD.search(text):
         return None
@@ -93,6 +102,10 @@ def turn(have: str, want: str) -> tuple[Callable[[float], float], str]:
                         " these are different quantities")  # fmt: skip
     zero = float(a._REGISTRY.Quantity(0.0, a).to(b).magnitude)
     one = float(a._REGISTRY.Quantity(1.0, a).to(b).magnitude)
+    far = float(a._REGISTRY.Quantity(20.0, a).to(b).magnitude)
+    if abs(far - zero - 20 * (one - zero)) > 1e-6 * abs(far):  # dBm and mW
+        raise ToolError("invalid_params", f"{have[:24]} and {want[:24]} have no common scale: "
+                        "convert the column first")  # fmt: skip
     note = f"{have} turned into {want}"
     if zero and abs(one - zero - 1) < 1e-9:  # °C and K
         note += " as temperatures; for a difference of temperatures give the column in K"
@@ -106,16 +119,36 @@ _TIMES = {
 }  # fmt: skip
 
 
-def _clock(units: list[str]) -> str:
-    """The time unit a model counts in: the one its rates and times are written with ("1/h")."""
-    seen = {_TIMES[w.rstrip("s") if len(w) > 2 and w != "ms" else w]
-            for u in units for w in re.findall(r"[A-Za-z]+", u)
-            if (w.rstrip("s") if len(w) > 2 and w != "ms" else w) in _TIMES}  # fmt: skip
-    return seen.pop() if len(seen) == 1 else ""
+def _clock(units: list[str]) -> tuple[str, bool]:
+    """The time unit a model counts in, and whether that is certain. Certain are only rates and
+    times by themselves ("1/h", "min"): 3000 rev/min or 6 l/min say nothing about ``t``."""
+    pure, rest = set(), set()
+    for u in units:
+        t = re.sub(r"[\s()]", "", u).replace("⁻¹", "^-1").replace("**", "^").replace("−", "-")
+        m = re.fullmatch(r"1?/([A-Za-z]+)|([A-Za-z]+)\^?-1|([A-Za-z]+)", t)
+        word = next((g for g in m.groups() if g), "") if m else ""
+        if got := _time(word):
+            pure.add(got)
+        elif re.fullmatch(r"[kMm]?W|k?N|[kM]?Hz", t):
+            rest.add("s")
+        else:
+            rest |= {_time(w) for w in re.findall(r"[A-Za-z]+", t)} - {""}
+    if pure:
+        return (pure.pop(), True) if len(pure) == 1 else ("", False)
+    return ("s", False) if rest == {"s"} else ("", False)
+
+
+def _time(word: str) -> str:
+    return _TIMES.get(word) or (_TIMES.get(word.rstrip("s"), "") if len(word) > 2 else "")
 
 
 def _bare(text: str) -> str:
     return re.sub(r"[^\w]+", "_", re.sub(r"[\[(].*", "", text).strip().lower()).strip("_")
+
+
+def _exact(head: str, names: list[str]) -> str | None:
+    plain = re.sub(r"[\[(].*", "", head).strip()
+    return plain if plain in names else None
 
 
 def _find(head: str, names: list[str]) -> str | None:
@@ -123,8 +156,9 @@ def _find(head: str, names: list[str]) -> str | None:
     want = _bare(head)
     if not want:
         return None
-    plain = re.sub(r"[\[(].*", "", head).strip()
-    if plain in names:
+    if want in ("time", "الزمن", "الوقت") and "t" in names:
+        return "t"
+    if (plain := _exact(head, names)) is not None:
         return plain
     last = {k: _bare(k.rsplit(".", 1)[-1]) for k in names}
     same = [k for k, v in last.items() if v == want]
@@ -163,6 +197,7 @@ class Sheet:
                 raise ToolError("invalid_params", f"there is no column {q[:60]!r}; there are "
                                 + ", ".join(h[:40] for h in heads[:20]))  # fmt: skip
         self.notes: list[str] = []
+        self.loose = ""  # the time unit is a guess
         self.settings: dict[str, int] = {}
         self.result, self.test, self.unit, self.test_head = a.output.strip(), -1, "", ""
         turns: dict[int, Callable[[float], float]] = {}
@@ -172,9 +207,12 @@ class Sheet:
             c = said.get(h) or said.get(re.sub(r"[\[(].*", "", h).strip())
             if c is not None and c.name == "-":
                 continue
-            name = c.name if c else _find(h, free) or _find(h, [self.result] if self.result
-                                                             else results)  # fmt: skip
-            if name in find or (c is None and _find(h, list(find))):
+            goals = [self.result] if self.result else results
+            # "t" and "T" are two things: the exact word counts before a similar one
+            name = c.name if c else _exact(h, [*given, *goals])
+            if name is None:
+                name = _find(h, free) or _find(h, goals) or _find(h, list(find))
+            if name in find:
                 raise ToolError(
                     "invalid_params",
                     f"{h[:60]} is a column of the table, so it cannot be fitted as well",
@@ -197,10 +235,17 @@ class Sheet:
             else:
                 self.settings[name] = i
             turns[i], note = turn(have, want)
+            if name == "t" and rig.model is not None and "t" not in rig.model.units:
+                sure = _clock(list(rig.model.units.values()))[1]
+                if have and not sure:
+                    way = f"turned into {want}" if want and want != have else "taken as it is"
+                    self.loose = ("the model does not say in which unit it counts time: "
+                                  f"{have} {way}")  # fmt: skip
+                    note = ""
             if not note and bool(have) != bool(want):
                 note = (f"the model gives no unit for {name}: {have} taken as it is" if have else
                         f"no unit in the heading {h[:40]}: {want} assumed")  # fmt: skip
-            if note:
+            if note and not (name == "t" and self.loose):
                 self.notes.append(note)
         if self.test < 0:
             raise ToolError("invalid_params", "no column of the table is a result of the "
@@ -231,7 +276,7 @@ class Sheet:
     def _unit(rig: Rig, name: str) -> str:
         if rig.model is not None:
             if name == "t" and "t" not in rig.model.units:
-                return _clock(list(rig.model.units.values()))
+                return _clock(list(rig.model.units.values()))[0]
             return str(rig.model.units.get(name.removesuffix(".most").removesuffix(".least"), ""))
         return unit_of(name)
 
@@ -340,6 +385,11 @@ async def _work(a: CompareArgs, ctx: ToolContext, rig: Rig, sheet: Sheet, held: 
     numbers = [n for n, k in zip(sheet.numbers, ok, strict=True) if k]
     kept = settings[ok]
     got = match.judge(kept, test[ok], calc[ok], names, sheet.sd, a.limit_pct, len(a.fit))
+    if sheet.loose:
+        # a wrong time unit looks like a wrong model: no verdict against the model then
+        got["loose"] = sheet.loose
+        if got["verdict"] in ("differs", "pattern"):
+            got["verdict"], got["pattern"], got["open_time"] = "unknown", None, True
     got["worst"]["row"] = numbers[got["worst"].pop("index")]
     got["odd"] = [numbers[i] for i in got["odd"]]
     if before is not None and np.isfinite(before[ok]).all():
@@ -500,6 +550,10 @@ def _tell(d: dict[str, Any], a: CompareArgs) -> str:
                          "made up for by the other. ")  # fmt: skip
         if not d["fit"]["settled"]:
             text += "The search stopped before it settled, so do not rely on these values. "
+    if m.get("loose"):
+        text += f"Note: {m['loose']}. "
+        if m.get("open_time") or d["fit"]:
+            text += "Give a rate or a time of the model its unit, such as k = 0.5 [1/s]. "
     average = "on average neither high nor low"
     if abs(m["mean"]) > 0.01 * m["rmse"]:
         way = "high" if m["mean"] > 0 else "low"
@@ -530,7 +584,10 @@ def _tell(d: dict[str, Any], a: CompareArgs) -> str:
     elif p:
         text += (f"The calculated value {'rises' if p['kind'] == 'grows' else 'falls'} against "
                  f"the measured one as {p['factor']} grows. ")  # fmt: skip
-    if m.get("few_repeats") and p:
+    if m.get("open_time"):
+        text += ("They do not fit, but a wrong time unit would look the same, so there is no "
+                 "verdict on the model. ")  # fmt: skip
+    elif m.get("few_repeats") and p:
         text += "Too few rows are repeated to say how much of the rest is scatter. "
     elif m.get("few_repeats"):
         more = f"{m['repeats']} repeated row{'s' if m['repeats'] > 1 else ''}"

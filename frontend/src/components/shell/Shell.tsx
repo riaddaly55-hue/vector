@@ -123,6 +123,7 @@ interface ShellProps {
 export function Shell({ fit, chat, onHome }: ShellProps) {
   const { t, lang } = useI18n();
   const status = usePolling<SystemStatus>("/system/status", 2000);
+  const [held, setHeld] = useState<string | null>(null);
   const caps = usePolling<CapabilitiesResponse>("/capabilities", 60000);
   // pending requests plus approved ones that have not run yet (shown checked in Tasks)
   const approvals = usePolling<{ items: ApprovalItem[] }>("/guardian/approvals?include=approved", 3000);
@@ -234,6 +235,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   useEffect(() => applyAccent(accent, false), [accent]);
 
   const s = status.data;
+  const known = s !== null || status.error !== null; // whether the server has answered at all
   // Conversation is offered only when the backend says so (it is off in the preview profile).
   useEffect(() => chat.setEnabled(s?.chat_enabled), [chat, s?.chat_enabled]);
   const chatUsable = s?.chat_enabled === true && chatConnection !== "auth_failed" && chatConnection !== "disabled";
@@ -447,6 +449,12 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
       }
       return null;
     }
+    if (!spoken && command.trim() && !known) {
+      // the page has just opened and the server has not said yet whether it converses: keep the words
+      setHeld(command);
+      setCommandNote({ text: t("command.wait"), failed: false });
+      return null;
+    }
     if (!chatUsable) {
       if (command.trim()) {
         setCommandNote({ text: t("command.unknown"), failed: true });
@@ -459,6 +467,13 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     if (!studio) setDrawer("chat"); // in the studio the answer is the model itself, and its note
     return sent?.ok ? sent.requestId : undefined;
   }
+  // after ``chat.setEnabled`` above, so that the conversation is already opening
+  useEffect(() => {
+    if (held === null || !known) return;
+    setHeld(null);
+    setCommandNote(null);
+    if (runCommand(held) === undefined) setCommand((now) => now || held); // refused: the words come back
+  }, [held, known]);
   const screenActions: ScreenActions = {
     open: setScreenId,
     close: () => setScreenId(null),
@@ -682,12 +697,12 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
             aria-describedby="vx-cmd-note"
             // navigation commands work in every profile; conversation only where the profile offers it
           />
-          <span id="vx-cmd-note" className="vx-sr">{chatUsable ? t("command.hint") : t("command.hint_off")}</span>
+          <span id="vx-cmd-note" className="vx-sr">{chatUsable || !known ? t("command.hint") : t("command.hint_off")}</span>
           <span className="vx-sr" role="status" aria-live="polite">{commandNote?.text ?? ""}</span>
           {voiceNote && <span className="vx-sr" role="status" aria-live="polite" data-testid="voice-status">{voiceNote}</span>}
           {/* the same words, shown in place; the status above is what screen readers hear */}
           {commandNote?.failed && <p className="vx-command-note" key={commandNote.text} aria-hidden>{commandNote.text}</p>}
-          <button type="submit" className="vx-send" aria-label={chatUsable ? t("command.send") : `${t("command.send")} — ${t("command.hint_off")}`}><IconSend size={ICON.send.size} strokeWidth={ICON.send.stroke} /></button>
+          <button type="submit" className="vx-send" aria-label={chatUsable || !known ? t("command.send") : `${t("command.send")} — ${t("command.hint_off")}`}><IconSend size={ICON.send.size} strokeWidth={ICON.send.stroke} /></button>
         </form>
 
         <nav className="vx-dock" aria-label="sections" ref={dock} data-motion="panel" data-motion-from="bottom" data-motion-order="6">

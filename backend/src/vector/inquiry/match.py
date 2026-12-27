@@ -93,9 +93,10 @@ def judge(settings: Arr, test: Arr, calc: Arr, names: list[str], sd: float | Non
     if rmse <= 1e-7 * size and out["verdict"] == "unknown":
         out["verdict"], out["same"] = "agrees", True  # nothing between them to explain
     out["pattern"] = _pattern(places, diff, names, fitted, rmse, size) or _offset(
-        diff, fitted, rmse, size
+        diff, fitted, rmse, size, sd
     )
-    if out["verdict"] == "unknown" and out["pattern"] is not None:
+    shifted = out["pattern"] is not None and out["pattern"]["kind"] == "offset"
+    if out["pattern"] is not None and (out["verdict"] == "unknown" or shifted):
         out["verdict"] = "pattern"
     if limit_pct is not None:
         ok = np.abs(pct) <= limit_pct
@@ -136,9 +137,12 @@ def _pattern(places: Arr, diff: Arr, names: list[str], fitted: int, rmse: float,
     return best
 
 
-def _offset(diff: Arr, fitted: int, rmse: float, size: float) -> dict[str, Any] | None:
-    """Is the model too high or too low on the whole (zero point, calibration)? With few settings a
-    t test; from eight on signed ranks, which one odd row cannot spoil."""
+def _offset(
+    diff: Arr, fitted: int, rmse: float, size: float, sd: float | None
+) -> dict[str, Any] | None:
+    """Is the model too high or too low on the whole (zero point, calibration)? A known scatter
+    decides by the mean. Else a t test, from eight settings on together with a sign test: both must
+    agree, so neither one odd row nor lopsided scatter passes for a shift."""
     from scipy import stats
 
     m = len(diff)
@@ -146,10 +150,17 @@ def _offset(diff: Arr, fitted: int, rmse: float, size: float) -> dict[str, Any] 
         return None
     if float(diff.std()) <= 1e-9 * abs(float(diff.mean())):
         p = 0.0
-    elif m < 8:
-        p = float(stats.ttest_1samp(diff, 0.0).pvalue)
     else:
-        p = float(stats.wilcoxon(diff).pvalue)
+        p = float(stats.ttest_1samp(diff, 0.0).pvalue)
+        if m >= 8:
+            above = int((diff > 0).sum())
+            signs = float(stats.binomtest(above, int((diff != 0).sum()) or 1).pvalue)
+            odd = abs(diff - np.median(diff)) > 5 * 1.4826 * np.median(abs(diff - np.median(diff)))
+            if odd.sum() == 1:  # one row far out hides a shift from the t test
+                p = min(p, float(stats.ttest_1samp(diff[~odd], 0.0).pvalue))
+            p = max(p, signs)
+    if sd:
+        p = 2 * float(stats.norm.sf(abs(diff.mean()) * math.sqrt(m) / sd))
     return {"kind": "offset", "factor": "", "r": float(np.median(diff))} if p < RARE else None
 
 

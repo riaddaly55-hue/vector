@@ -5,6 +5,14 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-27, night: second review and third audit of 15 to 17)
+
+- Second review: 15 **4/5, passed**; 16 and 17 3/5. Third audit: eight of nine findings closed, one medium gap (order of steps in a repaired plan).
+  All are fixed with tests: only a plain name owns a value (`research/figures.py`), only pure rates settle the time unit, `t` and `T` are two
+  columns, a repair keeps the finished steps in front. Open: third review of 16 and 17, a last look at the repair fix.
+- HUD: words typed right after the page opens are kept and sent once the server has answered.
+- Next: robot-arm integration evidence and review, then review of 4, 8, 9 and `system.*`.
+
 ## Checkpoint (2026-12-27, evening: review and second audit of 15 to 17 fixed)
 
 - Independent review of 15, 16 and 17: 3/5 each. Second security audit: not passed (1 high: a table heading could freeze the server). All

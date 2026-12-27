@@ -393,7 +393,10 @@ def _tls(conn: http.client.HTTPSConnection, ctx: ssl.SSLContext, sock: socket.so
     conn.sock = tls = ctx.wrap_socket(
         sock, server_hostname=conn.host, do_handshake_on_connect=False
     )
-    tls.do_handshake()
+    try:
+        tls.do_handshake()
+    except AttributeError as exc:  # cut at the deadline before the handshake began
+        raise ConnectionResetError("cut off") from exc
 
 
 class _PinnedHTTP(http.client.HTTPConnection):

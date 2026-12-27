@@ -33,6 +33,9 @@ def brief(name: str, s: dict[str, Any], f: dict[str, Any]) -> str:
     if c["blocked"]:
         text += (f" The {'blocked task counts' if c['blocked'] == 1 else 'blocked tasks count'} "
                  "as if work could go on today, so the end may be later.")  # fmt: skip
+        names = [f"{t['id']} {t['title']} ({t['why']})" if t["why"] else f"{t['id']} {t['title']}"
+                 for t in s["tasks"] if t["status"] == "blocked"]  # fmt: skip
+        text += " Blocked: " + "; ".join(names[:5]) + "."
     if f["ready"]:
         of = {t["id"]: t["title"] for t in s["tasks"]}
         text += " Next: " + "; ".join(f"{k} {of[k]}" for k in f["ready"][:3]) + "."

@@ -3,6 +3,7 @@
 blood (Kwan 1976) as fitted in R's documentation, and Forbes (1857) on boiling water."""
 
 import asyncio
+import math
 import time
 
 import pytest
@@ -13,6 +14,8 @@ pytest.importorskip("pint")
 
 from vector.core.engines import read_intent  # noqa: E402
 from vector.inquiry import match  # noqa: E402
+from vector.tools import lab_compare  # noqa: E402
+from vector.tools.models import ToolError  # noqa: E402
 
 MISRA = ("volume,pressure\n10.07,77.6\n14.73,114.9\n17.94,141.1\n23.93,190.8\n29.61,239.9\n"
          "35.18,289.0\n40.02,332.8\n44.82,378.4\n50.76,434.8\n55.05,477.3\n61.01,536.8\n"
@@ -310,3 +313,55 @@ def test_chat_plans_an_experiment(ask, names, unit):
 def test_chat_does_not_guess_an_experiment(ask):
     got = read_intent(ask)
     assert got is None or got.tool_id != "testlab.plan"
+
+
+def test_a_logarithmic_unit_is_not_taken_for_a_straight_one() -> None:
+    with pytest.raises(ToolError, match="no common scale"):
+        lab_compare.turn("dBm", "mW")
+
+
+SLOWS = "n0 = 3000 [rev/min]\nr = 0.5\ndn/dt = -r*n\nn(0) = n0\nspeed = n [rev/min]"
+
+
+def test_a_speed_in_turns_per_minute_does_not_make_the_time_minutes(compare) -> None:
+    """Second review: exact data in seconds was called wrong, and the fit gave 30 for 0.5."""
+    rows = "\n".join(f"{t},{3000 * math.exp(-0.5 * t):.6f}" for t in (0, 1, 2, 3, 5, 8))
+    got = compare(model=SLOWS, csv=f"t (s),speed (rev/min)\n{rows}", fit=[{"name": "r"}])
+    assert found(got)["r"]["value"] == pytest.approx(0.5, rel=1e-5)
+    assert "does not say in which unit it counts time" in got["text"]
+    off = "\n".join(f"{t},{3000 * math.exp(-0.03 * t):.4f}" for t in range(0, 40, 2))
+    got = compare(model=SLOWS, csv=f"t (s),speed (rev/min)\n{off}")
+    assert got["data"]["match"]["verdict"] == "unknown"
+    assert "no verdict on the model" in got["text"]
+
+
+@pytest.mark.parametrize(("units", "want"), [
+    (["1/h", "m/s"], ("h", True)), (["rev/min"], ("", False)), (["W", "l/min"], ("", False)),
+    (["W", "kg"], ("s", False)), (["min^-1"], ("min", True)), (["1/h", "1/s"], ("", False)),
+])  # fmt: skip
+def test_only_pure_rates_settle_the_time_unit(units: list[str], want: tuple[str, bool]) -> None:
+    assert lab_compare._clock(units) == want
+
+
+def test_time_t_and_temperature_T_are_two_columns(compare) -> None:
+    model = "T0 = 90 [°C]\nk = 0.05 [1/min]\ndT/dt = -k*(T - 20)\nT(0) = T0"
+    rows = "\n".join(f"{t},{20 + 70 * math.exp(-0.05 * t):.9f}" for t in (0, 1, 2, 3, 5, 8))
+    got = compare(model=model, csv=f"t (min),T (°C)\n{rows}")
+    d = got["data"]
+    assert d["result"] == "T" and d["factors"] == ["t"] and d["match"]["verdict"] == "agrees"
+
+
+@pytest.mark.parametrize("unit", ["W/m²K", "W/(m² K)", "W/(m^2*K)"])
+def test_heat_transfer_units_as_people_write_them(unit: str) -> None:
+    f, _ = lab_compare.turn("kW/(m^2*K)", unit)
+    assert f(1.0) == pytest.approx(1000)
+
+
+def test_a_known_scatter_settles_a_shift() -> None:
+    x = np.arange(40.0)[:, None]
+    noise = np.random.default_rng(3).normal(0, 1, 40)
+    noise -= noise.mean()
+    got = match.judge(x, noise + 0.6, np.zeros(40), ["x"], 1.0, None, 0)
+    assert got["verdict"] == "pattern" and got["pattern"]["kind"] == "offset"
+    got = match.judge(x, noise + 0.05, np.zeros(40), ["x"], 1.0, None, 0)
+    assert got["verdict"] == "agrees" and got["pattern"] is None

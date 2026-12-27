@@ -138,8 +138,9 @@ _COMPOUND = re.compile(
     r"substitute|tungsten|nanowires?|nanoparticles?|nanotubes?)s?\b", re.I)  # fmt: skip
 #: "a pad with a thermal conductivity", "copper has a high thermal conductivity", "silver, whose"
 _HOLDER = re.compile(
-    r"(?:^|[\s(])(?P<who>[^\W\d][\w.-]*(?:[ ]+[^\W\d][\w.-]*){0,4})\s*(?:,\s*)?\s"
+    r"(?:^|[\s(])(?P<who>[^\W\d][\w.-]*(?:[ ]+\w[\w.-]*){0,4})\s*(?:,\s*)?\s"
     r"(?:with|having|has|have|had|shows?|showed|exhibits?|exhibited|possess(?:es|ed)?|offers?|whose|"
+    r"reach(?:es|ed)|"
     r"(?:which|that)\s+(?:has|have|had|shows?)|of\s+which\s+the)\s+"
     r"(?:(?:an?|the|its|their)\s+)?(?:(?!(?:and|or|but|whose|with|has|have|had|having|which|that|of)\b)"
     r"[\w-]+\s+){0,3}$", re.I)  # fmt: skip
@@ -155,7 +156,8 @@ _CUT = re.compile(
     r"which|with|using|use|used|than|between|under|over|its|their|this|these|we|our|both|each|"
     r"such)\b", re.I)  # fmt: skip
 _IS_A = re.compile(r"\b(?:is|are|was|were|as|being|remains?)\s+(?:one\s+of\s+)?(?:an?\s+|the\s+)?"
-                   r"(?:[\w-]+\s+){0,3}$", re.I)  # fmt: skip
+                   r"(?:(?!(?:by|with|to|from|in|on|into|onto|than)\s)[\w-]+\s+){0,3}$"
+    , re.I)  # fmt: skip
 _LISTED = re.compile(r"\brespectively\b", re.I)
 # "an increase of 20 %", "a mean error of 2.6 %", "28 % higher": not a value of the property
 _CHANGE = (
@@ -274,7 +276,9 @@ def _mentions(text: str) -> list[tuple[int, int, str]]:
     taken: list[tuple[int, int, str]] = []
     for p, pattern in _FIND:
         for m in pattern.finditer(text):
-            if _ONLY_NAMED.search(text[: m.start()]):
+            if _ONLY_NAMED.search(text[: m.start()]) or re.search(
+                r"\b(?:room|ambient)\s+$", text[: m.start()], re.I
+            ):
                 continue
             if not any(m.start() < e and s < m.end() for s, e, _ in taken):
                 taken.append((m.start(), m.end(), p.name))
@@ -291,6 +295,13 @@ def _belongs(text: str, n: units.Number, named: list[tuple[int, int, str]], fits
     after = [x for x in named if n.end <= x[0] <= n.end + 40 and x[2] in fits
              and ";" not in text[n.end : x[0]]]  # fmt: skip
     return after[0][2] if after else ""
+
+
+#: names of materials as a last word: "for aluminium", "for epoxy"
+_MATTER = re.compile(r"(?:\w{3,}(?:ium|inum|ylene|oxide|nitride|carbide)|copper|silver|gold|"
+    r"iron|tin|lead|"
+                     r"zinc|nickel|(?:\w+-)?steel|brass|bronze|graphite|diamond|graphene|silicon|epoxy|"
+                     r"glass|concrete|wood|rubber|water|air|[A-Z]{2,6})$")  # fmt: skip
 
 
 _OWN = frozenset([
@@ -325,47 +336,155 @@ def _plain(text: str, keys: Iterable[str], all_words: Iterable[str]) -> bool | N
 #: "higher than about 300", "than previously thought": compared with no other material
 _NO_ONE = re.compile(r"(?:about|around|some|roughly|nearly|approximately|its|their|previous\w*|"
                      r"expected|or|usual)\b", re.I)  # fmt: skip
+#: what may stand behind the name of a material without making another thing of it; a word that is
+#: neither here nor a verb leaves open whose value it is ("copper heat pipe", "copper mesh")
+_STILL = re.compile(
+    r"(?:samples?|specimens?|films?|foils?|wires?|plates?|sheets?|rods?|bars?|blocks?|dis[ck]s?|"
+    r"crystals?|ingots?|coupons?|filaments?|fibers?|fibres?|parts?|metal|material|itself|alone|"
+    r"alloys?(?=\s\S*\d)|has|have|had|having|shows?|showed|exhibits?|exhibited|equals?|reach(?:es|ed)|"
+    r"amounts?|measured|determined|obtained|found|reported|exceeds?|exceeded|lies|varies|ranges?|"
+    r"decreases|increases|falls|rises|\S*\d\S*)$", re.I)  # fmt: skip
+#: and what may stand before it
+_PURE = re.compile(
+    r"(?:pure|bulk|solid|metallic|ordinary|common|conventional|commercial\w*|commercially|high|purity|"
+    r"high-purity|ultra-?pure|oxygen-free|electrolytic\w*|tough|pitch|polycrystalline|crystalline|"
+    r"single-crystal\w*|annealed|suspended|supported|free-?standing|exfoliated|monolayer|"
+    r"single-layer|cast|as-\w+|wrought|forged|rolled|cold-\w+|hot-\w+|drawn|machined|"
+    r"printed|dense|measured|undoped|unfilled|neat|virgin|dry|\S*\d\S*)$", re.I)  # fmt: skip
+#: the name behind these is what something else is compared with, laid on or used instead of
+_RIVAL = re.compile(
+    r"\b(?:on|onto|against|than|unlike|versus|vs\.?|beats?|beat(?:en)?|surpass(?:es|ed|ing)?|"
+    r"outperform(?:s|ed|ing)?|exceed(?:s|ed|ing)?|(?:in\s+)?(?:place|instead|lieu)\s+of|"
+    r"replac(?:es|ed|ing)|(?:in\s+contrast|contrary|relative|similar|superior|inferior|next|"
+    r"compared|comparable)\s+(?:to|with)|compared\s+against|"
+    r"(?!(?:measur|found|obtain|observ|report|determin|reach))\w+(?:ed|own|aid)\s+(?:to|by|with|in|into|"
+    r"onto|from)|as\s+(?:good|high|low)\s+as)\s+"
+    r"(?:(?:that|those)\s+of\s+)?(?:(?:the|an?|pure|bulk)\s+)*$", re.I)  # fmt: skip
+
+_BESIDE = re.compile(r"\b(?:than|unlike|versus|vs\.?|(?:in\s+contrast|contrary|relative|similar|"
+                     r"compared|comparable)\s+(?:to|with))\s", re.I)  # fmt: skip
+
+
+def _names(phrase: str, keys: set[str], known: set[str], ahead: str = "") -> bool | None:
+    """Whether a noun phrase that holds a word of the subject is the subject itself (True), another
+    thing named after it (False), or possibly another thing (None)."""
+    words = list(re.finditer(r"[^\s,;()\[\]]+", phrase))
+    if not (keys <= set(relevance.words(phrase)) or set(relevance.words(phrase)) & known - keys):
+        return None  # only a part of the name
+    got: bool | None = False
+    for i, m in enumerate(words):
+        token = set(relevance.words(m.group(0)))
+        if not token & keys:
+            continue
+        if _RIVAL.search(ahead + phrase[: m.start()]):
+            continue
+        rest = [p for p in re.split(r"[-–/]", m.group(0)) if p and not re.search(r"\d", p)
+                and not set(relevance.words(p)) & known]  # fmt: skip
+        if rest and re.search(r"[-–/]", m.group(0)) and not token <= keys:
+            continue  # "copper-nickel", "PLA/flax"
+        if (
+            not re.search(r"\d", m.group(0))
+            and _COMPOUND.match(phrase, m.end())
+            and not (i + 1 < len(words) and set(relevance.words(words[i + 1].group(0))) & known)
+        ):
+            continue
+        k = i + 1
+        while k < len(words) and set(relevance.words(words[k].group(0))) & known:
+            k += 1
+        after = words[k].group(0) if k < len(words) else ""
+        joined = phrase[words[k - 1].end() : words[k].start()] if after else ""
+        front = [w.group(0) for w in words[:i] if not set(relevance.words(w.group(0))) & known]
+        if (not after or joined.strip() or _STILL.match(after)) and all(map(_PURE.match, front)):
+            return True
+        got = None
+    return got
 
 
 def _owner(text: str, prop: tuple[int, int, str], n: units.Number, ask: Asked) -> bool | None:
     """Whose property a sentence gives: the subject's (True), something else's (False), or not
-    said clearly enough (None)."""
-    keys, known = {*ask.keys, *ask.aliases}, {*ask.all_words, *ask.keys, *ask.aliases}
+    said clearly enough (None). Only a plain name counts as the subject."""
+    if ask.aliases:  # "magnesium diboride (MgB2) with a Tc of 39 K": the same name twice
 
-    def of(phrase: str) -> bool | None:
-        got = _plain(phrase, keys, known)
-        if got is not None:
-            return got
-        words = {w.casefold().rstrip("s") for w in re.findall(r"\w+", phrase)}
-        if not words or words & (_OWN | _ANY):
+        def blank(m: re.Match[str]) -> str:
+            return " " * len(m[0]) if set(relevance.words(m[1])) & ask.aliases else m[0]
+
+        text = re.sub(r"\(\s*([\w-]{2,14})\s*\)", blank, text)
+    keys = set(ask.keys)
+    known = {*ask.all_words, *ask.keys, *ask.aliases}
+    mark = keys | set(ask.aliases)
+
+    def of(phrase: str, ahead: str = "") -> bool | None:
+        # the head of the phrase: "solder on copper" is solder
+        head = next((h for h in _CUT.split(phrase) if h.strip()), "")
+        here = set(relevance.words(head))
+        if here & mark:
+            alias = here & set(ask.aliases)
+            return _names(head, alias or keys, known, ahead)
+        words = {w.casefold().rstrip("s") for w in re.findall(r"\w+", head)}
+        if not words or words & (_OWN | _ANY) or head.strip()[:1].isdigit():
             return None
         return False
 
+    before = text[: prop[0]] if prop[1] <= n.start else ""
+    if prop[0] >= n.end:  # "398 W/(m·K) for the thermal conductivity of copper"
+        what = _OF_WHAT.match(text, prop[1])
+        return of(what.group(1)) if what else None
+    if _ABOUT_IT.search(before):
+        return False
     gap = text[prop[1] : n.start]
     than = _THAN.search(gap)
-    if than and not _NO_ONE.match(than["who"]):
-        other = of(than["who"] + " " + gap[than.end() :])
+    if than and not _NO_ONE.match(than["who"]) and not _GOES_ON.search(gap[than.end() :]):
+        other = of(than["who"])
         return False if other is None else other
     if what := _OF_WHAT.match(text, prop[1]):
-        return of(what.group(1))
-    before = text[: prop[0]]
+        both = re.match(r"(?:(?!(?:is|are|was|were|has|had|at)\s)[\w-]+\s+){1,4}(?:and|or)\s+"
+                        r"(?!(?:is|was|its|the|that|then|has|had|can)\b)"
+                        r"[^\W\d][\w-]*\s+(?:is|are|was|were)\b",
+                        text[what.start(1) :])  # fmt: skip
+        return False if both else of(what.group(1))
+    if re.search(r"\b(?:the\s+)?latter\b", before, re.I):
+        return False
     held = _GENITIVE.search(before) or _HOLDER.search(before)
     if held is None:
         # "the copper thermal conductivity"
-        near = re.search(r"((?:[^\W\d][\w-]*\s+){1,3})$", before)
-        return True if near and _plain(near.group(1), keys, known) else None
+        near = _CUT.split(before)[-1]
+        if not near.strip() or not set(relevance.words(near)) & mark:
+            return False if (of_it := _MADE_OF.search(before)) and of(of_it[1]) is False else None
+        return _names(near, set(relevance.words(near)) & set(ask.aliases) or keys, known,
+                      before[: len(before) - len(near)])  # fmt: skip
     who = _CUT.split(held["who"])[-1].strip()
     if not who:
         return None
-    got = of(who)
-    if got is not True and _plain(who, keys, known) is None:
-        ahead = before[: held.start("who") + len(held["who"]) - len(who)]
-        # "copper is a metal with ...", "copper, a metal with ..."
-        if _IS_A.search(ahead + who + " ") or re.search(r",\s+(?:an?|the)\s+$", ahead):
-            return True if _plain(ahead, keys, known) else None
-        if re.search(r"\ban?\s+$", ahead, re.I):
-            return False  # "coated with a film whose ...": a thing of its own
+    ahead = before[: held.start("who") + len(held["who"]) - len(who)]
+    got = of(who, ahead)
+    if set(relevance.words(who)) & mark:
+        return got
+    if not re.search(r"\bwhose\s", before[held.end("who") :], re.I):
+        # "copper, unlike steel, has": the other is only what the first is compared with
+        beside = [m for m in _BESIDE.finditer(ahead + who) if m.start() >= len(ahead) - 30]
+        if beside:
+            return of(before[: beside[-1].start()].lstrip()) or None
+    # "copper is a metal with ...", "copper, a metal with ..."
+    if _IS_A.search(ahead + who + " ") or re.search(r",\s+(?:an?|the)\s+$", ahead):
+        lead = re.split(r",|\b(?:is|are|was|were|as|being|remains?)\b", ahead)[0]
+        return of(re.sub(r"^\s*(?:the|an?)\s+", "", lead, flags=re.I)) or None
+    if got is None and re.search(r"\ban?\s+$", ahead, re.I):
+        return False  # "coated with a film whose ...": a thing of its own
     return got
+
+
+#: "the uncertainty of the thermal conductivity": not the property itself
+_ABOUT_IT = re.compile(
+    r"\b(?:uncertaint(?:y|ies)|errors?|accuracy|precision|scatter|spread|deviations?|differences?|"
+    r"changes?|increases?|decreases?|ratios?|gradients?|variations?|reductions?)\s+(?:of|in|for|on)\s+"
+    r"(?:the\s+|its\s+)?(?:\w+\s+)?$|\b(?:lattice|phonon\w*|interface|interfacial|contact)\s+$",
+    re.I)  # fmt: skip
+#: "insulated with foam of thermal conductivity 0.03"
+_MADE_OF = re.compile(
+    r"\b(?:with|in|by|using)\s+(?:an?\s+)?([^\W\d][\w-]*)\s+of\s+(?:\w+\s+)?$", re.I
+)
+#: "higher than that of ABS, reaching 50 MPa": back to the first
+_GOES_ON = re.compile(r",\s+(?:reaching|at|with|and\s+(?:was|reached|is))\s+(?:\w+\s+)?$", re.I)
 
 
 #: words that do not say what something is made of
@@ -397,7 +516,8 @@ def of_source(
         named = _mentions(sp.text)
         if not any(x[2] in ask.accept for x in named) or _LISTED.search(sp.text):
             continue
-        if _NOT_REAL.search(sp.text) or _plain(sp.text, names, ask.all_words) is False:
+        said = re.sub(r"^\s*Assuming\s[^\d,;]{3,80},\s", "", sp.text)  # how it was worked out
+        if _NOT_REAL.search(said) or _plain(sp.text, names, ask.all_words) is False:
             continue
         words = set(relevance.words(sp.text))
         here = ask.named_in(words)
@@ -414,7 +534,15 @@ def of_source(
                 continue
             before_it = sp.text[: n.start]
             mine = [x for x in named if x[2] in ask.accept and x[1] <= n.start]
-            owner = _owner(sp.text, mine[-1], n, ask) if mine else None
+            mine = mine[-1:] or [x for x in named if x[2] in ask.accept and x[0] >= n.end][:1]
+            owner = _owner(sp.text, mine[0], n, ask) if mine else None
+            aim = re.match(r"\s*(?:for|in)\s+(?:the\s+)?([^\W\d][\w-]*)"
+                           r"(?=\s+(?:and|but)\b|[,.;]|$)",
+                           sp.text[n.end :])  # fmt: skip
+            if owner is None and aim and set(relevance.words(aim[1])) & set(names):
+                owner = True
+            elif owner is None and aim and _MATTER.match(aim[1]):
+                owner = False  # "237 W/(m·K) for aluminium"
             if owner is False or _DENIED.search(before_it) or _SETTING.search(before_it):
                 continue
             if _LESS_THAN.match(sp.text, n.end) or (
@@ -479,6 +607,9 @@ def judge(ask: Asked, values: Iterable[dict[str, Any]]) -> dict[str, Any] | None
     # before calculated ones
     rows = [r for r in every if r["subject_in_sentence"]] or every
     rows = [r for r in rows if not r.get("variant")] or rows
+    # and those said of nothing but the subject, once three works give one
+    plain = [r for r in rows if r.get("owner", True)]
+    rows = plain if len({r["work"] for r in plain}) >= 3 else rows
     measured = [r for r in rows if not r["computed"]]
     rows = measured or rows
     for r in every:
@@ -503,8 +634,14 @@ def judge(ask: Asked, values: Iterable[dict[str, Any]]) -> dict[str, Any] | None
     own_n = sum(any(r.get("own", True) and not r["cited"] for r in rs) for rs in works.values())
     sure_n = sum(any(r.get("owner", True) for r in rs) for rs in works.values())
     worst = max(off.values())
-    if n >= 3 and own_n >= 2 and sure_n >= 2 and worst <= 0.10:
+    if n >= 3 and own_n >= 2 and sure_n >= 2 and worst <= 0.10 and high - low <= 0.35 * base:
         level, why = "high", f"{n} independent sources agree within 10 %"
+    elif n >= 2 and not sure_n:
+        level, why = "low", f"{n} sources, but none says plainly that the value is that of " \
+                            f"{ask.subject}"  # fmt: skip
+    elif n >= 2 and base and high - low > 0.7 * base:
+        level = "low"
+        why = f"the values of {n} sources lie far apart, from {_say(low)} to {_say(high)} {unit}"
     elif n >= 2 and worst <= 0.25:
         level, why = (
             "medium",

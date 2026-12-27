@@ -311,3 +311,15 @@ def test_chat_reads_everyday_questions(said: str, tool: str, args: dict[str, Any
 def test_chat_leaves_everyday_talk_alone(said: str) -> None:
     got = read_intent(said)
     assert got is None or not got.tool_id.startswith("project.")
+
+
+@pytest.mark.parametrize("text", [
+    "Find studies on sleep in my files", "Do a literature review of the document I uploaded",
+    "Find me papers for my tax return", "Research the best pizza place in town",
+    "Research the news about football today", "When is the project meeting done?",
+    "متى ينتهي مشروع قانون الضرائب؟", "Design an experiment for children 5 to 10",
+])  # fmt: skip
+def test_other_requests_do_not_start_a_search_or_open_the_board(text: str) -> None:
+    from vector.core.engines import read_intent
+
+    assert read_intent(text) is None

@@ -1976,6 +1976,9 @@ def _experiment(line: str) -> EngineIntent | None:
         r"\s*[,،;]\s*|\s+and\s+(?=[^\W\d][\w ]*\s+(?:from\s+)?-?\d)", m["a"] or m["b"]
     ):
         f = _FACTOR.match(piece.strip())
+        if f and re.match(r"(?:child|children|kids|people|adults|patients|students|age|ages)\b",
+                          f["name"], re.I):  # fmt: skip
+            return None  # who takes part, not what is changed
         if f is None or float(f["high"]) <= float(f["low"]):
             return None
         unit = (f["unit"] or f["u"] or "").replace(" ", "")
@@ -2477,11 +2480,17 @@ _PROJECT_ADD_AR = re.compile(
     r"(?:\s+(?:إلى|في)\s+(?:ال)?مشروع(?:\s+(?P<p>.{1,120}))?)?$", re.I)  # fmt: skip
 
 
+#: "when is the project meeting done?", "when does the tax bill end?": no project of the owner
+_NOT_BOARD = re.compile(
+    r"^when\s+(?:will|does|is)\s+(?:the\s+|my\s+)?project\s+(?:meeting|call|review|manager|budget|"
+    r"presentation|funding)\b|^متى\s+\S+\s+مشروع\s+(?:قانون|قرار)\b", re.I)  # fmt: skip
+
+
 def _project(text: str) -> EngineIntent | None:
     """ "Project status of Pump test"; "T12 is done"; "decision in project Pump test: ... because
     ..."; "create a project called Pump test: task | 3 | #1". Tasks are named by their id."""
     s = text.translate(_AR_NUM).strip().rstrip(".!؟?").strip()
-    if not s or len(s) > 8000:
+    if not s or len(s) > 8000 or _NOT_BOARD.match(s):
         return None
 
     def made(tool: str, args: dict[str, Any], en: str, ar: str) -> EngineIntent:
@@ -2554,6 +2563,17 @@ _RESEARCH_ANSWER = re.compile(
     re.I)  # fmt: skip
 
 
+#: the owner's own files, the news and places to go are not in the literature
+_NOT_PAPERS = re.compile(
+    r"\b(?:in|from)\s+(?:my|our|this|these|the)\s+(?:files?|folders?|documents?|notes?|"
+    r"pdfs?|library)\b|"
+    r"\b(?:i|we)\s+(?:\w+\s+)?(?:uploaded|attached|sent|wrote|saved)\b|\b(?:uploaded|attached)\b|"
+    r"\bmy\s+(?:neighbou?r|tax|bank|house|home|car|holiday|trip|order|invoice|company|family|cv)\b|"
+    r"\b(?:news|weather)\b|\b(?:today|tonight|this\s+week)$|\bin\s+town\b|\bnear\s+me\b|"
+    r"\b(?:restaurants?|hotels?|shops?|flights?|tickets?)\b|"
+    r"ملفاتي|أرفقت|رفعته?|أخبار|مطعم|فندق", re.I)  # fmt: skip
+
+
 def _research(text: str) -> EngineIntent | None:
     """ "Research: what is the fatigue strength of ...?"; "what do papers report on ..."; "what
     did the research find". Only an explicit wish for papers starts one."""
@@ -2565,6 +2585,8 @@ def _research(text: str) -> EngineIntent | None:
                             {"en": "Research answer", "ar": "نتيجة البحث"})  # fmt: skip
     if m := _RESEARCH_NEW.match(s):
         question = next(g for g in m.groups() if g).strip()
+        if _NOT_PAPERS.search(question):
+            return None
         return EngineIntent("research.start", {"question": question}, "deep research",
                             {"en": "Deep research", "ar": "بحث معمّق"})  # fmt: skip
     return None

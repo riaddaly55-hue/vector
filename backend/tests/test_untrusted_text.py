@@ -342,7 +342,9 @@ def test_plan_steps_fed_by_outside_text_are_known() -> None:
         step("s5", "forge.export", x={"$ref": "s4.result"}),
     ]})  # fmt: skip
     assert tp.from_outside(p) == {"s2", "s3"}
-    assert tp.from_outside(p, seen=True) == {"s2", "s3", "s4", "s5"}
+    assert tp.from_outside(p, seen={"s1"}) == {"s2", "s3", "s4", "s5"}
+    moved = p.model_copy(update={"steps": p.steps[::-1]})  # a repair lists what is done last
+    assert "s4" in tp.from_outside(moved, seen={"s1"})
 
 
 def test_a_plans_answer_with_outside_text_is_marked_and_not_remembered() -> None:

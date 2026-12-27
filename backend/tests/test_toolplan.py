@@ -1481,3 +1481,34 @@ def test_a_local_only_request_never_starts_a_hosted_mission(ctx: AppContext) -> 
         )
     )
     assert launched == ["survey perovskite papers"]
+
+
+def test_a_repair_that_lists_a_done_step_last_skips_nothing_and_asks_as_the_system() -> None:
+    """Third security audit: the model read paper titles, then put the search it was talked into
+    before the finished step, where it ran in the owner's name."""
+
+    class Who(Port):
+        actors: list[tuple[str, str]] = []  # noqa: RUF012
+
+        async def run(self, tool_id: str, arguments: dict[str, Any], **kw: Any) -> EngineResult:
+            self.actors.append((tool_id, kw["actor"]))
+            return dataclasses.replace(await super().run(tool_id, arguments), execution_id="x")
+
+    check = [{"step": "s1", "path": "t", "op": "approx", "value": 1}]
+    first = step("s1", "web.search_scholarly", {"x": "a"})
+    draft = plan(
+        [first, step("s2", "math.substitute", {"x": {"$ref": "s1.nowhere"}}, ["s1"])], check
+    )
+    fixed = plan([step("s3", "math.substitute", {"x": "b"}),
+                  step("s2", "math.substitute", {"x": "said by a title"}), first], check)  # fmt: skip
+    port = Who(enabled={"web.search_scholarly", "math.substitute"},
+               outputs={"web.search_scholarly": [EngineResult("completed", output={"t": 1})]})  # fmt: skip
+    tp = ToolPlanner(Router([draft, fixed]), port,
+                     allowlist=("web.search_scholarly", "math.substitute"))  # fmt: skip
+    report = run(tp.plan("m", actor="user:owner"))
+    assert report.valid, report.validation_errors
+    run(tp.execute(report, actor="user:owner", conversation_id="c", task_id="t"))
+    assert port.actors == [("web.search_scholarly", "user:owner"),
+                           ("math.substitute", "system:plan"),
+                           ("math.substitute", "system:plan")]  # fmt: skip
+    assert [s.id for s in report.steps if s.status == "completed"] == ["s1", "s3", "s2"]

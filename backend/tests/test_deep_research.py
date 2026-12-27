@@ -178,9 +178,44 @@ def test_other_quantities_settings_and_degree_signs() -> None:
 def test_quoted_or_unclear_values_never_give_high_confidence() -> None:
     ask = figures.asked(question.understand("What is the thermal conductivity of copper?"))
     assert ask is not None
-    for kw in ({"own": False}, {"owner": False}):
+    for kw, level in (({"own": False}, "medium"), ({"owner": False}, "low")):
         got = figures.judge(ask, rows_of(398, 401, 395, **kw))
-        assert got is not None and got["confidence"] == "medium"
+        assert got is not None and got["confidence"] == level
+
+
+#: said of something made of, laid on or compared with the subject: never surely the subject's own
+NOT_SURELY = (
+    "The measured thermal conductivity of the copper heat pipe was 20000 W/mK.",
+    "The thermal conductivity of sintered copper wick was 40 W/mK.",
+    "The thermal conductivity of solder on copper was 50 W/mK.",
+    "Graphene surpasses copper, with a thermal conductivity of 5000 W/mK.",
+    "Aluminium was used in place of copper because its thermal conductivity of 237 W/mK is enough.",
+    "The uncertainty of the thermal conductivity of copper is 8 W/mK.",
+    "The thermal conductivity of copper-nickel is 40 W/mK.",
+    "SiC, unlike copper, has a thermal conductivity of 370 W/mK.",
+    "Compared with copper, Inconel 718 has a thermal conductivity of 11 W/mK.",
+    "Epoxy bonded to copper has a thermal conductivity of 0.3 W/mK.",
+    "Copper was replaced by silver with a thermal conductivity of 429 W/mK.",
+    "The thermal conductivity of copper and silver was 398 W/mK and 429 W/mK.",
+    "The copper honeycomb had a thermal conductivity of 12 W/mK.",
+)
+SURELY = (
+    "The measured thermal conductivity of copper was 398 W/mK.",
+    "Copper, unlike steel, has a high thermal conductivity of 398 W/mK.",
+    "The measured thermal conductivity was 398 W/mK for copper.",
+    "The thermal conductivity of annealed copper foil was measured as 398 W/mK.",
+    "Copper is a metal with a thermal conductivity of 398 W/mK.",
+    "Assuming one-dimensional heat flow, the thermal conductivity of copper was 398 W/mK.",
+    "We measured 398 W/mK for the thermal conductivity of copper.",
+)
+
+
+@pytest.mark.parametrize(("text", "sure"), [*((t, False) for t in NOT_SURELY),
+                                            *((t, True) for t in SURELY)])  # fmt: skip
+def test_only_a_plain_name_owns_a_value(text: str, sure: bool) -> None:
+    """Second review: words behind or before the subject make another thing of it."""
+    rows = [r for r in read(text) if r["owner"]]
+    assert bool(rows) is sure and all(r["low"] == 398 for r in rows)
 
 
 def rows_of(*values: float, **kw: Any) -> list[dict[str, Any]]:

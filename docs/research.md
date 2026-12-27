@@ -54,7 +54,9 @@ decided the run goes on by itself. "What did the research find?" gives the answe
   property of something (about 40 properties: strengths, moduli, conductivities, temperatures,
   efficiencies, ...), numbers with a fitting unit are taken from the sentences that name the
   property. Whose value a sentence states is read from its grammar ("copper on a pad with a
-  conductivity of 6", "higher than aluminium (237)", "copper oxide"). Left out: numbers of another
+  conductivity of 6", "higher than aluminium (237)", "copper oxide"). Only a plain name owns
+  a value: a word before or behind it that is not known to be harmless ("copper heat pipe", "sintered
+  copper wick") leaves the owner open. Left out: numbers of another
   material or property, settings of the test, wishes and denials, changes and errors ("by 20 %"),
   lists of several samples, tables and graphs. Short names a paper introduces are learned
   ("magnesium diboride (MgB2)").
@@ -64,8 +66,9 @@ decided the run goes on by itself. "What did the research find?" gives the answe
 * **Confidence** says how well the sources read agree, not how likely it is that they are right.
   High: three or more independent works within 10 % of the middle one, two of them with a
   result the authors call their own ("we measured", "this work", "was found") and two that name the
-  subject clearly as the owner of the value. Medium: two or more within 25 %; the text says when
-  they mostly quote others. Low: everything else, and always for one source. A
+  subject clearly as the owner of the value. Medium: two or more within 25 %, at
+  least one naming the subject clearly, and all values near each other; the text says when they
+  mostly quote others. Low: everything else, and always for one source. A
   value a factor of about 1000 off is marked as a possible slip of units.
 * **Citations**: each value and statement is stored evidence with its exact place; `[S1, p. 12]`
   opens the paper at that page, and "Show in source" marks the sentence in the stored text.
