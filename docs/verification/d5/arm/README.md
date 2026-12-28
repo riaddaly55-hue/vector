@@ -16,7 +16,7 @@ A generic, original arm. In the studio choose "Six-axis arm", or say "Design a s
 | Minimum of D | Result |
 |---|---|
 | real-time surfaces, 10 or more materials, environment light, soft shadows, ambient occlusion, bloom, tone mapping, depth of field | all in `frontend/src/render3d`; the switches are under the model |
-| Blender still 1920 × 1080 in at most 10 minutes | [picture](../after/arm_cycles_1080p.jpg); 207 s for the whole job (build, export, render); the one-request run makes its own in every run ([times](../one-request/README.md)) |
+| Blender still 1920 × 1080 in at most 10 minutes | [picture](../after/arm_cycles_1080p.jpg); 247 s for the whole job (build, export, render); the one-request run makes its own in every run ([times](../one-request/README.md)) |
 | 10 s turntable film | [film](../after/arm_turntable_cycles.mp4): 240 frames, 960 × 540, 2014 s of computing on four shared processor cores |
 | at least 30 pictures a second at 1080p with 500,000 triangles | **not shown.** The machine to test it with exists ([walker](../walker/README.md), 1,691,076 triangles at full detail), but no computer with a graphics card was available; without one it is about 1 a second |
 

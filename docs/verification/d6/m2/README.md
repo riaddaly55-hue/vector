@@ -54,3 +54,6 @@ check does not cover errors in that model.
   refused.
 - The sliding boom of the Stanford arm was missing in the picture and in the collision check.
 - The clearance figure mixed in the constant gap between the arm's own links.
+
+A two-step request planned by the model failed its own check, and what was changed after it, is in
+[`live`](../live/README.md).

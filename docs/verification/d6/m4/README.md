@@ -51,3 +51,5 @@ beyond their range, a wrong delay of filters, and damage on a shaft line reporte
 - The question "which thermal cameras can recognise a 0.5 m object at 15 m" was answered with one
   camera's range and no verdict. The tool now compares every camera of the library and names those that can.
 - The fused chart showed only the result; it now shows the readings of every sensor.
+
+A two-step request planned by the model is recorded in [`live`](../live/README.md).

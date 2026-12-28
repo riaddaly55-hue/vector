@@ -51,3 +51,6 @@ Captured at commit 1e929d4 from the try server with a headless browser.
 - **Arm tip deflection at limit load** is in the summary and the tiles.
 
 The screenshots above are from before these changes.
+
+A multi-step request planned by the model (size a multirotor, then fly it with a failed motor) is recorded in
+[`live`](../live/README.md).
