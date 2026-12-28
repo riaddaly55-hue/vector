@@ -9,9 +9,12 @@ not here. The mapping from the final vision to the catalog is in
 
 - Passed 4/5 since: robot arm integration test, capabilities 8 and 16, and H (`machine.studio`, one request for the whole studio, second review).
 - Milling (4): passed the ninth review with 4/5; a narrow ledge that hid coarse steps is fixed with tests.
-- Enclosure (B2): third review 4/5, passed. Walker (B3): first review 3/5; parts drawn in the wrong place, overlaps, sliding feet and a weak knee
-  servo fixed with tests; new pictures and film, then the second review.
-- Next: evidence of F with the new load; one more hologram run and review of G; then D, B1 and A.
+- Enclosure (B2) and four-legged machine (B3): **4/5, passed**. The step of the machine stays inside the hip limit at every size (test).
+- Arm (B1), rendering (D) and strength (F): evidence renewed, one independent review of the three is running.
+- Blender lighting was four times too strong and turned metal white; fixed, still and turntable made again.
+- Next: findings of that review; hologram run and review of G; studio (A): measure the rebuild times again on a quiet machine, then its
+  second review; then the full suite, capability catalog and milestone report.
+- Optional for B3: end cap for the hood, less light on the middle top plates, a film that goes round the machine.
 - Not shown for lack of a graphics card: 30 pictures a second in the studio, 25 a second and 100 ms with the hologram.
 
 ## Checkpoint (2026-12-27, night: reviews of 4, 8, 9, 13, 16, `system.*` and the arm)
