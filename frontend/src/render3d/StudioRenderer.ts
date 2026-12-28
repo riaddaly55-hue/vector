@@ -13,6 +13,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
+import studioHdr from "./studio.hdr?url";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
@@ -200,7 +202,19 @@ export class StudioRenderer {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.55;
-    pmrem.dispose();
+    // the light studio (scripts/make_studio_hdr.py), the same picture Blender uses; the plain room is for the moment before
+    new RGBELoader().loadAsync(studioHdr).then(
+      (picture) => {
+        if (!this.disposed) {
+          this.scene.environment?.dispose();
+          this.scene.environment = pmrem.fromEquirectangular(picture).texture;
+          this.scene.environmentIntensity = 0.6;
+          this.invalidate();
+        }
+        picture.dispose();
+      },
+      () => undefined, // without the file the plain room stays
+    ).finally(() => pmrem.dispose());
     this.scene.background = this.backdrop;
 
     this.key.castShadow = true;
@@ -955,8 +969,22 @@ export class StudioRenderer {
     this.raf = requestAnimationFrame(tick);
   }
 
-  /** Render continuously for `ms` while orbiting; returns frames per second and frame-time p95 (ms). */
-  async benchmark(ms = 3000): Promise<{ fps: number; p95: number; frames: number; triangles: number }> {
+  /** Draw for `ms` while the camera goes round, at full HD with every effect on: pictures a second, and the time 95 % stay under. */
+  async benchmark(ms = 5000): Promise<{ fps: number; p95: number; frames: number }> {
+    const [opts, at] = [{ ...this.opts }, this.camera.position.clone()];
+    this.setOptions({ ao: true, bloom: true, dof: true, shadows: true });
+    this.film({ width: 1920, height: 1080 });
+    this.renderFrame(); // compiles what the effects need, outside the measurement
+    try {
+      return await this.measure(ms);
+    } finally {
+      this.camera.position.copy(at);
+      this.setOptions(opts);
+      this.film(null);
+    }
+  }
+
+  private async measure(ms: number): Promise<{ fps: number; p95: number; frames: number }> {
     const times: number[] = [];
     const t0 = performance.now();
     let prev = t0;
@@ -976,7 +1004,6 @@ export class StudioRenderer {
       fps: Math.round((times.length / ((performance.now() - t0) / 1000)) * 10) / 10,
       p95: Math.round((sorted[Math.floor(sorted.length * 0.95)] ?? 0) * 10) / 10,
       frames: times.length,
-      triangles: this.renderer.info.render.triangles,
     };
   }
 

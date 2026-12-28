@@ -492,6 +492,7 @@ button:disabled { cursor: not-allowed; }
 .vx-fea-fields .vx-btn[aria-checked="true"] { border-color: var(--vx-accent, #dca43c); color: var(--vx-accent, #dca43c); }
 .vx-fea-legend { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 12px; color: var(--vx-text-2, inherit); }
 .vx-fea-ramp { height: 8px; border-radius: 4px; }
+.vx-fea-ticks { grid-column: 2; display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 12.5%; text-align: center; opacity: 0.8; }
 .vx-opt-density { width: 100%; max-width: 640px; image-rendering: pixelated; border: 1px solid var(--vx-line-2); display: block; }
 .vx-opt-truss { width: 100%; max-width: 640px; display: block; }
 .vx-opt-node { fill: var(--vx-text, #f2e8d8); }

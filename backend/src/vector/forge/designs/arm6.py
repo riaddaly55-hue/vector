@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from vector.forge.designs import PARAM, Design, DesignPart, Joint, bounded
@@ -35,7 +36,7 @@ PARAMS: dict[str, PARAM] = {
 MINIMUMS = {"joints": 6, "parts": 40, "motors": 6, "fasteners": 24}
 
 SHOULDER_Z = 107 + 18 + 55.0  # J2 axis height
-AL, STEEL, ABS, RUBBER = 2.70, 7.85, 1.05, 1.15  # g/cm3
+AL, STEEL, ABS, RUBBER, BRASS = 2.70, 7.85, 1.05, 1.15, 8.5  # g/cm3
 
 
 def _cq() -> Any:
@@ -118,6 +119,7 @@ class _Builder:
         self.parts: list[DesignPart] = []
         self.features: list[dict[str, Any]] = []
         self.n: dict[str, int] = {}
+        self.drills: list[tuple[str, Any]] = []  # a hole for every screw: link, cylinder
         white = p["finish"] >= 0.5
         self.housing = "paint_gloss_white" if white else "aluminum_anodized_silver"
         self.accent = "anodized_orange" if white else "anodized_dark"
@@ -218,6 +220,30 @@ class _Builder:
         at: tuple[float, float, float],
     ) -> None:
         self.lib(f"screw_{size}", link, normal, at, length=length)
+        r = float(size[1:].replace("_", ".")) / 2 + 0.02
+        hole = self.cq.Workplane("XY", origin=(0, 0, -length - 0.5)).circle(r).extrude(length + 0.5)
+        self.drills.append((link, _place(self.cq, hole.val(), normal, at)))
+
+    def drill(self) -> None:
+        """Cut the hole of every screw into the parts it goes through and into."""
+        # the quick box may be a little too large, which is enough to pick the holes
+        box = self.cq.BoundBox._fromTopoDS
+        holes = [(link, h, box(h.wrapped, optimal=False)) for link, h in self.drills]
+        for i, p in enumerate(self.parts):
+            if p.library or p.material == "rubber_black":  # cables: no screw goes through
+                continue
+            bb = box(p.shape.wrapped, optimal=False)
+            mine = [h for link, h, hb in holes if link == p.link and _touch(bb, hb)]
+            if mine:
+                self.parts[i] = replace(p, shape=p.shape.cut(*mine))
+
+
+def _touch(a: Any, b: Any) -> bool:
+    return all(
+        getattr(a, f"{k}min") < getattr(b, f"{k}max")
+        and getattr(b, f"{k}min") < getattr(a, f"{k}max")
+        for k in "xyz"
+    )
 
 
 def _rounded_box(
@@ -321,6 +347,25 @@ def _bore(cq: Any, wp: Any, at: Point, along: Point, r: float, depth: float) -> 
     return wp.cut(cq.Workplane(obj=_place(cq, drill.val(), along, at)))
 
 
+def _axle(
+    cq: Any, at: Point, along: Point, steps: Sequence[tuple[float, float]], shaft: float
+) -> Any:
+    """A stepped shaft from ``at``: (length, radius) of each step. The motor's shaft sits in a
+    hole ``shaft`` mm deep in its first end."""
+    axle: Any = None
+    z = 0.0
+    for length, r in steps:
+        step = cq.Workplane("XY", origin=(0, 0, z)).circle(r).extrude(length)
+        axle, z = (step if axle is None else axle.union(step)), z + length
+    hole = cq.Workplane("XY", origin=(0, 0, -1)).circle(SHAFT - 0.05).extrude(shaft + 1)
+    return _place(cq, axle.cut(hole).val(), along, at)
+
+
+def _bush(cq: Any, at: Point, along: Point, inner: float, outer: float, length: float) -> Any:
+    ring = cq.Workplane("XY").circle(outer).circle(inner).extrude(length)
+    return _place(cq, ring.val(), along, at)
+
+
 def _label(
     cq: Any, at: tuple[float, float, float], normal: tuple[float, float, float], size: float = 18.0
 ) -> Any:
@@ -363,7 +408,7 @@ def pick_and_place(p: dict[str, float]) -> list[dict[str, Any]]:
     """Down to the left, take, over to the right, put down, back: the cup looks down at every
     stop, for every length of the arm. The angles follow from the triangle of the two links."""
     up, fore = p["upper_arm_length"], p["forearm_length"]
-    cup = 162.2  # mm from the wrist down to the lip of the cup, as built
+    cup = 161.6  # mm from the wrist down to the lip of the cup, as built
     reach = 0.8 * (up + fore)
 
     def stop(j1: float, tip: float, turn: float) -> dict[str, float]:
@@ -418,6 +463,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
     inner = cq.Workplane("XY", origin=(0, 0, 8 + wall)).circle(R - wall).extrude(100 - 2 * wall - 8)
     groove = cq.Workplane("XY", origin=(0, 0, 56)).circle(R + 1).circle(R - 0.7).extrude(0.8)
     tower = flange.union(tower).cut(inner).cut(groove)
+    tower = _bore(cq, tower, (0, 0, 100), (0, 0, -1), 15.6, 6)
     b.add("base_tower", "base", tower.val(), b.housing)
     b.feature(
         "base_tower",
@@ -444,12 +490,18 @@ def build(params: dict[str, Any] | None = None) -> Design:
 
     # ---- link1: turret and shoulder block, J2 flange and motor ---------------------------------
     z2 = SHOULDER_Z
+    axle = _axle(cq, (0, 0, 64), (0, 0, 1), [(26, 8.0), (17, 14.95)], 23)
+    b.add("J1_axle", "link1", axle, "steel_polished", density=STEEL)
     turret = cq.Workplane("XY", origin=(0, 0, 107)).circle(R - 2).extrude(18)
     turret = _fillet(turret, ">Z or <Z", 2.5)
     block = _rounded_box(cq, (-44, 44), (-50, 50), (125, z2 + 35), 16, 12)
     shoulder = turret.union(block)
     shoulder = _bore(cq, shoulder, (0, 50, z2), (0, -1, 0), SHAFT, 20)
+    shoulder = _bore(cq, shoulder, (0, -50, z2), (0, 1, 0), 12.0, 95)
     b.add("turret", "link1", shoulder.val(), b.housing)
+    for i, y in enumerate((-50.0, 30.0), 1):
+        bush = _bush(cq, (0, y, z2), (0, 1, 0), 10.0, 12.0, 12.0)
+        b.add(f"J2_bushing_{i}", "link1", bush, "brass", "J2_bushing", BRASS)
     b.feature("turret", "rounded_box", length=88.0, width=100.0, height=z2 + 35 - 125)
     cover = _fillet(_rounded_box(cq, (44, 46), (-30, 30), (138, z2 + 18), 0), "|X", 6)
     b.add("turret_cover", "link1", cover.val(), b.cover)
@@ -482,6 +534,8 @@ def build(params: dict[str, Any] | None = None) -> Design:
     y_in, y_out = -52.0, -52.0 - W
     arm = upper_arm(cq, L2, W, F, y_in).translate((0, 0, z2))
     b.add("upper_arm", "link2", arm.val(), b.housing)
+    axle = _axle(cq, (0, 44, z2), (0, -1, 0), [(96, 9.95), (W, BORE_J2 - 0.05)], 15)
+    b.add("J2_axle", "link2", axle, "steel_polished", density=STEEL)
     b.feature(
         "upper_arm",
         "link",
@@ -519,6 +573,9 @@ def build(params: dict[str, Any] | None = None) -> Design:
     fl3 = _fillet(fl3, "|Y", 6)
     fl3 = _bore(cq, fl3, (0, y_out - 6, z3), (0, 1, 0), PILOT, 7)
     b.add("J3_flange", "link2", fl3.val(), b.accent)
+    for i, y in enumerate((y_out + 1.5, y_in - 9.5), 1):
+        bush = _bush(cq, (0, y, z3), (0, 1, 0), 8.0, BORE_J3, 8.0)
+        b.add(f"J3_bushing_{i}", "link2", bush, "brass", "J3_bushing", BRASS)
     for dx in (-21.5, 21.5):
         for dz in (-21.5, 21.5):
             b.screw("m3", 10.0, "link2", (0, -1, 0), (dx, y_out - 6, z3 + dz))
@@ -558,9 +615,15 @@ def build(params: dict[str, Any] | None = None) -> Design:
     elbow = cq.Workplane("XZ", origin=(0, -12, 0)).center(0, z3).circle(36).extrude(38)
     beam = _rounded_box(cq, (-60, 110), (-50, -12), (z3 - 24, z3 + 24), 10)
     beam = _fillet(beam, ">Z or <Z", 6)
-    fore = elbow.union(beam)
-    fore = _bore(cq, fore, (-60, yc, z3), (1, 0, 0), SHAFT, 20)
+    # a flat square end for the flange of the J4 motor, up to the plane of the upper arm
+    pad = _fillet(_rounded_box(cq, (-60, -51), (yc - 19, yc + 19), (z3 - 26, z3 + 26), 0), "|X", 4)
+    fore = elbow.union(beam).union(pad)
+    fore = _bore(cq, fore, (-60, yc, z3), (1, 0, 0), 6.3, 171)
+    fore = _bore(cq, fore, (110, yc, z3), (-1, 0, 0), 12.8, 7)
+    fore = _bore(cq, fore, (0, -50, z3), (0, 1, 0), 8.0, 10)
     b.add("forearm", "link3", fore.val(), b.housing)
+    axle = _axle(cq, (0, y_out, z3), (0, 1, 0), [(W + 12, 7.95)], 21)
+    b.add("J3_axle", "link3", axle, "steel_polished", density=STEEL)
     b.feature("forearm", "beam", length=170.0, width=38.0, height=48.0)
     # in front of the round elbow, which stands higher than the beam
     top = _rounded_box(cq, (30, 104), (-44, -18), (z3 + 24, z3 + 25.4), 5)
@@ -568,13 +631,13 @@ def build(params: dict[str, Any] | None = None) -> Design:
     for xx in (36, 98):
         for yy in (-39, -23):
             b.screw("m3", 6.0, "link3", (0, 0, 1), (xx, yy, z3 + 25.4))
-    fl4 = cq.Workplane("YZ", origin=(-60, 0, 0)).center(yc, z3).rect(40, 40).extrude(-6)
-    fl4 = _fillet(fl4, "|X", 5)
+    fl4 = cq.Workplane("YZ", origin=(-60, 0, 0)).center(yc, z3).rect(38, 52).extrude(-6)
+    fl4 = _fillet(fl4, "|X", 4)
     fl4 = _bore(cq, fl4, (-66, yc, z3), (1, 0, 0), PILOT, 7)
     b.add("J4_flange", "link3", fl4.val(), b.accent)
-    for dy in (-17, 17):
-        for dz in (-17, 17):
-            b.screw("m3", 8.0, "link3", (-1, 0, 0), (-66, yc + dy, z3 + dz))
+    for dy in (-13, 13):  # above and below the motor, not under it
+        for dz in (-21.5, 21.5):
+            b.screw("m3", 12.0, "link3", (-1, 0, 0), (-66, yc + dy, z3 + dz))
     b.lib("nema14_34", "link3", (1, 0, 0), (-66 - 34, yc, z3), tag="J4_motor")
     b.lib("bearing_6805", "link3", (1, 0, 0), (110.0, yc, z3))
     b.wire(
@@ -594,7 +657,11 @@ def build(params: dict[str, Any] | None = None) -> Design:
     # the bridge sits behind the wrist body's swept circle (r = 55 mm) so J5 can swing both ways
     bridge = _rounded_box(cq, (x5 - 66, x5 - 58), (yc - 24, yc + 24), (z3 - 22, z3 + 22), 0)
     bridge = bridge.faces("<X").edges().fillet(3.0)
-    dist = tube.union(yoke).union(bridge)
+    axle = _axle(cq, (-58, yc, z3), (1, 0, 0), [(162, 6.0), (14, 12.45)], 19)
+    b.add("J4_axle", "link4", axle, "steel_polished", density=STEEL)
+    # a wider place on the motor's side, so the screws of the flange stand beside the motor
+    seat = _rounded_box(cq, (x5 - 27, x5 + 27), (yc - 24, yc - 18), (z3 - 19, z3 + 19), 0)
+    dist = tube.union(yoke).union(bridge).union(_fillet(seat, "|Y", 5))
     dist = _bore(cq, dist, (x5, yc - 24, z3), (0, 1, 0), SHAFT, 7)
     b.add("wrist_yoke", "link4", dist.val(), b.housing)
     b.feature(
@@ -608,12 +675,12 @@ def build(params: dict[str, Any] | None = None) -> Design:
     ring = cq.Workplane("YZ", origin=(118, 0, 0)).center(yc, z3).circle(24).circle(22).extrude(6)
     ring = ring.cut(dist)  # with the shortest forearm the fork reaches into the ring
     b.add("J4_ring", "link4", ring.val(), b.accent)
-    fl5 = cq.Workplane("XZ", origin=(0, yc - 24, 0)).center(x5, z3).rect(40, 40).extrude(5)
+    fl5 = cq.Workplane("XZ", origin=(0, yc - 24, 0)).center(x5, z3).rect(54, 38).extrude(5)
     fl5 = _fillet(fl5, "|Y", 5)
     fl5 = _bore(cq, fl5, (x5, yc - 29, z3), (0, 1, 0), PILOT, 6)
     b.add("J5_flange", "link4", fl5.val(), b.accent)
-    for dx in (-16, 16):
-        for dz in (-16, 16):
+    for dx in (-21.5, 21.5):
+        for dz in (-13, 13):
             b.screw("m3", 8.0, "link4", (0, -1, 0), (x5 + dx, yc - 29, z3 + dz))
     b.lib("nema14_28", "link4", (0, 1, 0), (x5, yc - 29 - 28, z3), tag="J5_motor")
     b.wire(
@@ -662,17 +729,16 @@ def build(params: dict[str, Any] | None = None) -> Design:
 
     # ---- link6: tool flange and suction gripper -------------------------------------------
     horn_bottom = z6 - sts["body_height"] - 4.0 - 1.6
-    zf = horn_bottom - 0.6
+    zf = horn_bottom
     tool = cq.Workplane("XY", origin=(x5, yc, zf - 6)).circle(19).extrude(6)
-    tool = tool.faces("<Z").workplane().polarArray(13, 45, 360, 4).hole(2.9)
     tool = _fillet(tool, "%CIRCLE", 0.8)
     b.add("tool_flange", "link6", tool.val(), b.accent)
     for i in range(4):
-        a = math.radians(45 + 90 * i)
-        b.screw(
-            "m2_5", 8.0, "link6", (0, 0, -1), (x5 + 13 * math.cos(a), yc + 13 * math.sin(a), zf - 6)
-        )
+        a = math.radians(90 * i)
+        at = (x5 + 15.8 * math.cos(a), yc + 15.8 * math.sin(a), zf - 9)
+        b.screw("m2_5", 8.0, "link6", (0, 0, -1), at)
     ad = _rounded_box(cq, (x5 - 13, x5 + 13), (yc - 13, yc + 13), (zf - 6 - 20, zf - 6), 4)
+    ad = ad.union(cq.Workplane("XY", origin=(x5, yc, zf - 9)).circle(19).extrude(3))
     b.add("vacuum_adapter", "link6", ad.val(), "aluminum_brushed")
     zs = zf - 26
     stem = cq.Workplane("XY", origin=(x5, yc, zs - 16)).circle(4).extrude(16)
@@ -714,6 +780,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
     )
     b.add("hose_coupler", "link6", coupler, "brass", density=8.5)
 
+    b.drill()
     joints = [
         Joint("J1", "base", "link1", (0, 0, 100), (0, 0, 1), -170, 170, driver="nema17_48"),
         Joint("J2", "link1", "link2", (0, 0, z2), (0, -1, 0), -80, 85, driver="nema17_48"),
@@ -730,14 +797,14 @@ def build(params: dict[str, Any] | None = None) -> Design:
         b.features,
         notes=[
             "Generic desktop arm; dimensions are parameters, not a product copy.",
-            "Steppers are drawn without gearboxes; torque sizing is a separate analysis.",
+            "Each motor's shaft sits in the axle of its joint; gearboxes are not drawn, and "
+            "torque sizing is a separate analysis.",
             "Joint limits J2 -80..85, J3 -40..65, J5 -55..110 and J2+J3 >= -100 were chosen with "
             "the interference sweep; recorded checks: the test grid (45 degree steps) and an "
             "independent review run (15 degree steps, corner and 20 random poses: 150 poses, 0 "
-            "clashes). Parts of the same link are not compared with each other.",
-            "J2-J4 drive shafts and belts inside the housings are not modelled.",
-            "The interference sweep checks self-collision; reaching below the table top is a "
-            "workspace limit the controller enforces (z >= 0), reported separately.",
+            "clashes). Parts of the same link are compared in a test, not in the sweep.",
+            "The sweep checks the arm against itself. Joint limits do not keep the tool above "
+            "the table or off the base plate; the sweep counts such poses separately.",
         ],
         coupled=[
             (("J2", "J3"), -100.0, "shoulder and elbow folded back together reach the base tower")

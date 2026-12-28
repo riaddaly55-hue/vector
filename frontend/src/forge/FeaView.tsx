@@ -233,7 +233,11 @@ export function FeaView({ job, executionId, lying }: { job?: string; executionId
             <span data-testid="fea-legend-max">
               {view.analysis === "modal" ? t("fea.relative") : `${fmt(hi)} ${field === "stress" ? "MPa" : "mm"}`}
             </span>
+            {hi !== null && <span className="vx-fea-ticks" data-testid="fea-ticks">{[0.25, 0.5, 0.75].map((x) => <span key={x}>{fmt(hi * x, 3)}</span>)}</span>}
           </div>
+          {view.analysis === "static" && view.convergenceNodes.length > 2 && (
+            <p className="vx-chat-meta" data-testid="fea-which-mesh">{t("fea.which_mesh")}</p>
+          )}
           {view.analysis === "static" && field === "stress" && view.peakAtSupport && (
             <p className="vx-chat-meta" data-testid="fea-singular">{t("fea.singular")} ({fmt(view.peakAwayMpa ?? view.peakMpa)} MPa; {t("fea.at_support")} {fmt(view.peakMpa)} MPa)</p>
           )}

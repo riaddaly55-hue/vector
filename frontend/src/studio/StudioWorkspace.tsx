@@ -168,6 +168,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [opts, setOpts] = useState<RenderOptions>({ ao: true, bloom: true, dof: false, shadows: true, edges: false, look: "studio", exposure: 1 });
   const [light, setLight] = useState<LightState>(NO_LAMPS);
   const [fps, setFps] = useState(0);
+  const [speed, setSpeed] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(0);
   const [selMode, setSelMode] = useState<SelectMode>("part");
   const [brep, setBrep] = useState<BrepPick | null>(null);
@@ -896,6 +897,11 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
               {t(`studio.${k}` as MessageKey)}
             </label>
           ))}
+          <button type="button" data-testid="studio-speed" title={t("studio.speed_note")} disabled={!result || busy || speed === "…"} onClick={() => {
+            setSpeed("…");
+            void r.current?.benchmark().then((m) => setSpeed(`1920 × 1080 · ${result?.counts.triangles?.toLocaleString()} ${t("studio.triangles")} · ${m.fps} ${t("studio.fps")} · ${t("studio.speed_result")} ${m.p95} ms`));
+          }}>{t("studio.speed")}</button>
+          {speed && <span data-testid="studio-speed-result" dir="ltr">{speed}</span>}
         </div>
         <div className="vx-studio-timeline" aria-label={t("studio.timeline")} data-testid="studio-timeline">
           <strong>{t("studio.timeline")}</strong>

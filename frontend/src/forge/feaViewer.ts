@@ -25,6 +25,8 @@ export class FeaViewer {
   private wire: THREE.LineSegments;
   private edges: THREE.LineSegments;
   private marker: THREE.Group;
+  private marked = 0; // index of the marked vertex in the packed positions
+  private markAt: [number, number, number] = [0, 0, 0];
 
   constructor(
     private host: HTMLElement,
@@ -53,12 +55,11 @@ export class FeaViewer {
     this.edges = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x140c04 }));
     this.edges.frustumCulled = false; // it moves with the deformation
     root.add(this.edges);
-    // the unloaded shape as a pale ghost, so the deformation reads against it
+    // the unloaded shape as pale edges only: a filled ghost over the part could be read as stress
     const ref = new THREE.BufferGeometry();
     ref.setAttribute("position", new THREE.BufferAttribute(this.base, 3));
-    ref.setIndex(new THREE.BufferAttribute(d.indices, 1));
-    ref.computeVertexNormals();
-    root.add(new THREE.Mesh(ref, new THREE.MeshBasicMaterial({ color: 0xdca43c, transparent: true, opacity: 0.13, depthWrite: false })));
+    ref.setIndex(edges.getIndex());
+    root.add(new THREE.LineSegments(ref, new THREE.LineBasicMaterial({ color: 0xdca43c, transparent: true, opacity: 0.5 })));
     // mesh lines: the edges of the solved elements, sharing the deformed positions
     const lines = new THREE.BufferGeometry();
     lines.setAttribute("position", this.geo.getAttribute("position"));
@@ -124,9 +125,28 @@ export class FeaViewer {
       const dot = new THREE.Mesh(new THREE.SphereGeometry(r * 0.35, 16, 12), mat);
       ring.renderOrder = dot.renderOrder = 10;
       this.marker.add(ring, dot);
-      this.marker.position.set(...at);
+      // it belongs to the nearest point of the mesh and moves with it
+      let best = Infinity;
+      for (let i = 0; i < this.base.length; i += 3) {
+        const d = (this.base[i]! - at[0]) ** 2 + (this.base[i + 1]! - at[1]) ** 2 + (this.base[i + 2]! - at[2]) ** 2;
+        if (d < best) [best, this.marked] = [d, i];
+      }
+      this.markAt = at;
+      this.placeMarker(1);
     }
     this.request();
+  }
+
+  private placeMarker(phase: number): void {
+    const f = this.field, s = this.scale * phase, i = this.marked;
+    this.marker.position.set(...this.markAt);
+    if (f) this.marker.position.add(new THREE.Vector3(f[i]! * s, f[i + 1]! * s, f[i + 2]! * s));
+  }
+
+  private draw(): void {
+    // the ring looks at the camera from every side
+    this.marker.parent!.getWorldQuaternion(this.marker.quaternion).invert().multiply(this.camera.quaternion);
+    this.renderer.render(this.scene, this.camera);
   }
 
   /** Colour by a scalar per vertex over [lo, hi]. */
@@ -167,7 +187,8 @@ export class FeaViewer {
     for (let i = 0; i < arr.length; i++) arr[i] = this.base[i]! + (f ? f[i]! * s : 0);
     pos.needsUpdate = true;
     this.geo.computeVertexNormals();
-    this.renderer.render(this.scene, this.camera);
+    this.placeMarker(phase);
+    this.draw();
   }
 
   private fit(): void {
@@ -193,7 +214,7 @@ export class FeaViewer {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       const moving = this.controls.update();
-      this.renderer.render(this.scene, this.camera);
+      this.draw();
       if (moving) this.request();
     });
   }

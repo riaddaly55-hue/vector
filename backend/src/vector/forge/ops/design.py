@@ -870,10 +870,8 @@ def op_render(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         json.dump(job, fh)
     script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "render", "cycles_scene.py")
     shutil.copy(script, os.path.join(ctx.job_dir, "cycles_scene.py"))
-    shutil.copy(
-        os.path.join(os.path.dirname(script), "presets.json"),
-        os.path.join(ctx.job_dir, "presets.json"),
-    )
+    for name in ("presets.json", "studio.hdr"):
+        shutil.copy(os.path.join(os.path.dirname(script), name), os.path.join(ctx.job_dir, name))
     t0 = time.perf_counter()
     ctx.run_solver("blender-python", list(BLENDER_ARGV), ctx.solver_timeout_s)
     t_render = time.perf_counter() - t0

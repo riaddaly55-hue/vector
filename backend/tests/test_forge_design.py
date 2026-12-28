@@ -69,15 +69,13 @@ def test_the_arm_meets_the_b1_minimums(arm) -> None:
     ],
 )
 def test_parts_of_one_link_of_the_arm_do_not_cut_each_other(size: dict[str, float]) -> None:
-    """The sweep compares links that move against each other; this one the rest. Screws sit in
-    drawn-solid threads; cables lie 0.1 mm deep in the link, their clips 1 mm."""
+    """The sweep compares links that move against each other; this one the rest, screws too:
+    each has its hole. Cables lie 0.1 mm deep in the link, their clips 1 mm."""
     import itertools
 
     design = arm6.build(size)
     parts = [
-        (p, p.shape.BoundingBox())
-        for p in design.parts
-        if not p.name.startswith(("screw", "washer", "cable_clip"))
+        (p, p.shape.BoundingBox()) for p in design.parts if not p.name.startswith("cable_clip")
     ]
     for (p, a), (q, b) in itertools.combinations(parts, 2):
         if p.link != q.link or p.name.split("/")[0] == q.name.split("/")[0]:
@@ -89,6 +87,18 @@ def test_parts_of_one_link_of_the_arm_do_not_cut_each_other(size: dict[str, floa
         ):
             seat = 30.0 if "cable" in p.name + q.name or "hose" in p.name + q.name else 1.0
             assert p.shape.intersect(q.shape).Volume() < seat, (p.name, q.name)
+
+
+def test_every_joint_of_the_arm_has_an_axle_from_link_to_link(arm) -> None:
+    solid = {p.name: p.shape for p in arm.parts}
+    for axle, holds, motor in (
+        ("J1_axle", "turret", "J1_motor"), ("J2_axle", "upper_arm", "J2_motor"),
+        ("J3_axle", "forearm", "J3_motor"), ("J4_axle", "wrist_yoke", "J4_motor"),
+        ("wrist_body", "wrist_body", "J5_motor"),
+    ):  # fmt: skip
+        assert solid[axle].distance(solid[holds]) < 0.06, axle
+        shaft = next(p for p in arm.parts if p.name.startswith(motor) and "shaft" in p.name)
+        assert solid[axle].distance(shaft.shape) < 0.11, axle
 
 
 def test_every_cable_of_the_arm_ends_in_a_gland_on_a_solid(arm) -> None:

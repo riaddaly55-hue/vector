@@ -24,6 +24,8 @@ from typing import Any
 import bpy  # type: ignore[import-not-found]
 from mathutils import Vector  # type: ignore[import-not-found]
 
+HDRI = 0.15  # how much of the light comes from the picture of the studio
+
 
 def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, float(v)))
@@ -171,6 +173,17 @@ def main(job_path: str) -> None:
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.03, 0.025, 0.02, 1)
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.15
+    # the light studio is there for reflections; the camera itself sees the dark room
+    nodes, links = world.node_tree.nodes, world.node_tree.links
+    picture = nodes.new("ShaderNodeTexEnvironment")
+    picture.image = bpy.data.images.load(str(Path(__file__).parent / "studio.hdr"))
+    lit, mix, path = (nodes.new(f"ShaderNode{n}") for n in ("Background", "MixShader", "LightPath"))
+    lit.inputs["Strength"].default_value = HDRI
+    links.new(picture.outputs["Color"], lit.inputs["Color"])
+    links.new(path.outputs["Is Camera Ray"], mix.inputs[0])
+    links.new(lit.outputs["Background"], mix.inputs[1])
+    links.new(nodes["Background"].outputs["Background"], mix.inputs[2])
+    links.new(mix.outputs["Shader"], nodes["World Output"].inputs["Surface"])
     scene.world = world
 
     cam_data = bpy.data.cameras.new("camera")
