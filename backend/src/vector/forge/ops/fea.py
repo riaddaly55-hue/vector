@@ -319,7 +319,8 @@ class Mesh:
     xyz: Any  # (n, 3)
     tets: Any  # (m, 10) node tags, gmsh order
     groups: dict[str, Any]  # selector -> (k, 6) node tags of the surface triangles
-    surface: Any  # (k, 3) node tags of every boundary triangle (corners)
+    surface: Any  # (k, 6) node tags of every boundary triangle: corners, then mid-sides
+    drawn: dict[int, tuple[float, float, float]]  # for the picture: mid-sides on the CAD surface
     size: float
 
 
@@ -422,7 +423,17 @@ def _mesh(model: Model, size: float, scale: float, job_dir: str) -> Mesh:
             return np.concatenate(rows) if rows else np.zeros((0, 6), dtype=np.int64)
 
         group_tris = {sel: tri6(ts) for sel, ts in tags.items()}
-        surface = tri6([t for _, t in gmsh.model.getEntities(2)])[:, :3]
+        surface = tri6([t for _, t in gmsh.model.getEntities(2)])
+        drawn: dict[int, tuple[float, float, float]] = {}
+        if model.detailed:  # straight elements: only the picture gets the round holes
+            for _, t in gmsh.model.getEntities(2):
+                if gmsh.model.getType(2, t) != "Plane":
+                    mids = np.unique(tri6([t])[:, 3:])
+                    at = np.asarray(xyz).reshape(-1, 3)[np.searchsorted(ids, mids)]
+                    near, _ = gmsh.model.getClosestPoint(2, t, at.reshape(-1))
+                    drawn |= dict(
+                        zip(mids.tolist(), np.reshape(near, (-1, 3)).tolist(), strict=True)
+                    )
     finally:
         gmsh.finalize()
     return Mesh(
@@ -431,6 +442,7 @@ def _mesh(model: Model, size: float, scale: float, job_dir: str) -> Mesh:
         tets=tets,
         groups=group_tris,
         surface=surface,
+        drawn=drawn,
         size=size,
     )
 
@@ -850,16 +862,24 @@ def _display(res: dict[str, Any], analysis: str) -> dict[str, Any] | None:
     import numpy as np
 
     mesh, index = res["_mesh"], res["_index"]
-    tris = mesh.surface
+    # each six-node triangle is drawn as four, so holes look round
+    tris = mesh.surface[:, [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]]].reshape(-1, 3)
+    parts = 4
+    if len(tris) > DISPLAY_TRIANGLES:
+        tris, parts = mesh.surface[:, :3], 1
     if len(tris) > DISPLAY_TRIANGLES:
         return None
     used, inv = np.unique(tris.reshape(-1), return_inverse=True)
     rows = index[used]
+    xyz = mesh.xyz[rows].copy()
+    for i, tag in enumerate(used.tolist()):
+        xyz[i] = mesh.drawn.get(tag, xyz[i])
     out: dict[str, Any] = {
         "unit": "mm",
         "vertices": len(used),
         "triangles": len(tris),
-        "positions_b64": _b64(mesh.xyz[rows], "<f4"),
+        "triangles_per_element_face": parts,
+        "positions_b64": _b64(xyz, "<f4"),
         "indices_b64": _b64(inv.reshape(-1), "<u4"),
     }
     if analysis == "static":

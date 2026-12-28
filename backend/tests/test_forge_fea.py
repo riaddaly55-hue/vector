@@ -7,12 +7,14 @@ Every case runs the real mesher and solver in the isolated forge worker. Skipped
 from __future__ import annotations
 
 import asyncio
+import base64
 import importlib.util
 import math
 import shutil
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -66,9 +68,6 @@ def test_cantilever_matches_beam_theory(runner: ForgeRunner) -> None:
     assert disp["triangles"] > 0 and disp["von_mises_b64"] and disp["displacement_b64"]
     # the HUD draws the engine's own surface values: sizes agree and the drawn peaks are the
     # reported peaks (surface nodes carry the extremes of a cantilever)
-    import base64
-
-    import numpy as np
 
     pos = np.frombuffer(base64.b64decode(disp["positions_b64"]), "<f4").reshape(-1, 3)
     idx = np.frombuffer(base64.b64decode(disp["indices_b64"]), "<u4")
@@ -316,3 +315,10 @@ def test_arm_link_with_fillets_and_holes_converges_on_three_meshes(runner: Forge
     assert beam <= res["max_displacement_mm"] <= 2.5 * beam
     sf = res["safety_factor_yield"]
     assert sf == pytest.approx(276.0 / max(conv["rows"][1]["values"]), rel=1e-9)
+    # the picture shows the lightening hole round, on its true radius
+    disp = res["display"]
+    assert disp["triangles_per_element_face"] == 4
+    p = np.frombuffer(base64.b64decode(disp["positions_b64"]), "<f4").reshape(-1, 3)
+    r = np.hypot(p[:, 0], p[:, 2] - 0.38 * 220)
+    wall = r[(np.abs(p[:, 1]) < 18.5) & (r < 14)]
+    assert len(wall) > 100 and np.allclose(wall, 13.0, atol=0.02)

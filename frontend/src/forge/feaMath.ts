@@ -9,6 +9,8 @@ export interface FeaDisplay {
   unit: string;
   vertices: number;
   triangles: number;
+  /** 4: each element face is drawn as four triangles, corners cut off first, the middle last */
+  triangles_per_element_face?: number;
   positions_b64: string;
   indices_b64: string;
   displacement_b64?: string;
@@ -22,6 +24,8 @@ export interface DecodedFea {
   displacement: Float32Array | null;
   vonMises: Float32Array | null;
   modes: Float32Array[];
+  /** the edges of the solved elements, as pairs of vertices */
+  lines: Uint32Array;
 }
 
 export function decodeFea(d: FeaDisplay): DecodedFea {
@@ -38,6 +42,7 @@ export function decodeFea(d: FeaDisplay): DecodedFea {
   return {
     positions,
     indices,
+    lines: elementLines(indices, d.triangles_per_element_face === 4),
     displacement: vec(d.displacement_b64, d.vertices * 3),
     vonMises: vec(d.von_mises_b64, d.vertices),
     modes: (d.modes_b64 ?? []).map((m) => vec(m, d.vertices * 3)!),
@@ -112,6 +117,25 @@ export function norms(v: Float32Array): Float32Array {
   const out = new Float32Array(v.length / 3);
   for (let i = 0; i < out.length; i++) out[i] = Math.hypot(v[3 * i]!, v[3 * i + 1]!, v[3 * i + 2]!);
   return out;
+}
+
+/** Edges of the element faces: of every triangle, or of each group of four without the inner ones. */
+export function elementLines(indices: Uint32Array, four: boolean): Uint32Array {
+  const pairs = four ? [0, 1, 3, 4, 4, 5, 7, 8, 8, 6, 2, 0] : [0, 1, 1, 2, 2, 0];
+  const step = four ? 12 : 3;
+  const seen = new Set<string>();
+  const out: number[] = [];
+  for (let i = 0; i + step <= indices.length; i += step)
+    for (let k = 0; k < pairs.length; k += 2) {
+      const a = indices[i + pairs[k]!]!;
+      const b = indices[i + pairs[k + 1]!]!;
+      const key = a < b ? `${a},${b}` : `${b},${a}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(a, b);
+      }
+    }
+  return new Uint32Array(out);
 }
 
 /** Edges of a closed surface where two triangles meet at more than `deg`, as pairs of vertices. */

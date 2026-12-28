@@ -3,7 +3,7 @@ import { axisRotation, clampValue, decodeMesh, maxDiff, placements, type Instanc
 import { viewFromResult } from "../forge/AssemblyView";
 import { feaFromResult } from "../forge/FeaView";
 import { decodeDensity, historyPath, optFromResult, trussLayout } from "../forge/optMath";
-import { autoScale, colours, creases, decodeFea, maxNorm, ramp, type FeaDisplay } from "../forge/feaMath";
+import { autoScale, colours, creases, decodeFea, elementLines, maxNorm, ramp, type FeaDisplay } from "../forge/feaMath";
 import mechanism from "../forge/mechanism.fixture.json";
 import fixture from "../forge/robotArm.fixture.json";
 
@@ -219,5 +219,13 @@ describe("edges of the part in the strength view", () => {
       expect(Math.hypot(p[a]! - p[b]!, p[a + 1]! - p[b + 1]!, p[a + 2]! - p[b + 2]!)).toBe(1);
     }
     expect(creases(p, tris, 95).length).toBe(0);
+  });
+
+  it("draws the edges of the elements, not of the triangles inside them", () => {
+    // corners 0 1 2, mid-sides 3 4 5, as fea.solve writes them
+    const face = new Uint32Array([0, 3, 5, 3, 1, 4, 5, 4, 2, 3, 4, 5]);
+    const pairs = (e: Uint32Array) => Array.from({ length: e.length / 2 }, (_, i) => [e[2 * i]!, e[2 * i + 1]!].sort().join("-")).sort();
+    expect(pairs(elementLines(face, true))).toEqual(["0-3", "0-5", "1-3", "1-4", "2-4", "2-5"]);
+    expect(pairs(elementLines(new Uint32Array([0, 1, 2]), false))).toEqual(["0-1", "0-2", "1-2"]);
   });
 });

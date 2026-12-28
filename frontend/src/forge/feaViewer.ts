@@ -22,7 +22,7 @@ export class FeaViewer {
   private field: Float32Array | null = null;
   private scale = 0;
   private oscillate = false;
-  private wire: THREE.Mesh;
+  private wire: THREE.LineSegments;
   private edges: THREE.LineSegments;
   private marker: THREE.Group;
 
@@ -59,9 +59,13 @@ export class FeaViewer {
     ref.setIndex(new THREE.BufferAttribute(d.indices, 1));
     ref.computeVertexNormals();
     root.add(new THREE.Mesh(ref, new THREE.MeshBasicMaterial({ color: 0xdca43c, transparent: true, opacity: 0.13, depthWrite: false })));
-    // mesh lines: the solved surface triangles, sharing the deformed positions
-    this.wire = new THREE.Mesh(this.geo, new THREE.MeshBasicMaterial({ color: 0x140c04, wireframe: true, transparent: true, opacity: 0.45 }));
+    // mesh lines: the edges of the solved elements, sharing the deformed positions
+    const lines = new THREE.BufferGeometry();
+    lines.setAttribute("position", this.geo.getAttribute("position"));
+    lines.setIndex(new THREE.BufferAttribute(d.lines, 1));
+    this.wire = new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: 0x140c04, transparent: true, opacity: 0.55 }));
     this.wire.visible = false;
+    this.wire.frustumCulled = false;
     root.add(this.wire);
     // the max-stress marker: a ring and a stem, sized to the model
     this.marker = new THREE.Group();
