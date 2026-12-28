@@ -5,6 +5,14 @@ Maturity and evidence are recorded in [`vision/capability-catalog.yaml`](vision/
 not here. The mapping from the final vision to the catalog is in
 [`vision/final-vision-traceability.md`](vision/final-vision-traceability.md).
 
+## Checkpoint (2026-12-28: directive 5, one request for the whole studio)
+
+- Passed 4/5 since: robot arm integration test, capability 8. Milling (4): sixth review 3/5, all points fixed, seventh open. 16: sixth review open.
+- H (`machine.studio`): built, filmed, security audit done; its findings (work went on after Stop, a failed solver ended in a `KeyError`)
+  are fixed with tests (`tests/test_run_stops.py`). Independent review open.
+- Next: review of H, second look at the enclosure (B2) with its new film, evidence of the walker (B3), reviews of G, F and D, then A.
+- Not shown for lack of a graphics card: 30 pictures a second in the studio, 25 a second and 100 ms with the hologram.
+
 ## Checkpoint (2026-12-27, night: reviews of 4, 8, 9, 13, 16, `system.*` and the arm)
 
 - **Passed 4/5:** 9, 13, `system.*` (10 to 12). **3/5:** 4, 8, 16 and the robot arm; their findings are fixed with tests, second look open.
