@@ -264,6 +264,8 @@ def run_solver(name: str, args: list[str], timeout_s: float, stdin: str | None =
                 "OMP_NUM_THREADS": "1",
                 "HOME": _JOB_DIR[0],
                 "TMPDIR": _JOB_DIR[0],
+                # one memory pool per thread would fill the renderer's address space for nothing
+                **({"MALLOC_ARENA_MAX": "2"} if name == "blender-python" else {}),
             },
         )
     except subprocess.TimeoutExpired as exc:

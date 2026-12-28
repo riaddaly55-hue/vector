@@ -211,6 +211,8 @@ def main(job_path: str) -> None:
     scene.cycles.device = "CPU"
     scene.cycles.samples = samples
     scene.cycles.use_denoising = True
+    # full HD has to fit the worker's memory limit: 0.3 GB less than the "high" filter
+    scene.cycles.denoising_quality = "BALANCED"
     scene.cycles.max_bounces = 8
     scene.cycles.glossy_bounces = 4
     scene.cycles.transmission_bounces = 4
