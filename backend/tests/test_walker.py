@@ -98,6 +98,18 @@ def test_standing_feet_keep_their_place(machine) -> None:
         assert max(abs(s[0]) for s in shifts) < 0.5
 
 
+def test_the_motion_stays_inside_the_joints_at_every_size() -> None:
+    limits = {"1": walker.OUTWARD, "2": walker.SWING, "3": walker.KNEE}
+    base = {k: v[0] for k, v in walker.PARAMS.items()}
+    for up in range(120, 151, 5):
+        for low in range(135, 181, 5):
+            size = {**base, "upper_leg": float(up), "lower_leg": float(low)}
+            for key in walker.sequence(size)[0]["keys"]:
+                for joint, angle in key["angles"].items():
+                    lo, hi = limits[joint[-1]]
+                    assert lo <= angle <= hi, (up, low, key["t"], joint, angle)
+
+
 def test_parts_of_one_link_do_not_cut_each_other(machine) -> None:
     """The collision check compares links that move against each other; this one the rest."""
     screws = ("screw", "nut_", "washer")

@@ -19,14 +19,14 @@ Also checked on every build:
   servo needs 16 % of its stall torque, on two feet 47 %; a knee that lifts its leg against the spring needs 43 % (limit 50 %).
 - The linkage pins stay in their holes in all 301 frames of the motion "Crouch, step and lean".
 
-Not every size passes: at the largest size, or with 10 spring coils, standing on two feet needs 79 % or 51 %; with 6 coils lifting a
-leg needs 56 %. The studio then says "failed" for that check.
+Not every size passes. Standing on two feet needs 81 % at the largest size, 52 % with 10 spring coils and 66 % with a short upper leg
+(120 mm) on a long lower leg (180 mm); with 6 coils lifting a leg needs 56 %. The studio then says "failed" for that check.
 
 Checked once for the standard size: 0 collisions between parts of different links in 101 poses of that motion, one every 0.1 s
 ([log](collisions_101.json)). This check leaves out parts that are fixed to the same link; those are compared by a test: apart from
 screws, nuts and washers in their holes, no two cut each other.
 
-In the motion the feet that stand keep their place: they slide less than 0.3 mm and do not lift, also when the body leans 28 mm to a
+In the motion the feet that stand keep their place (standard size): they slide less than 0.3 mm and do not lift, also when the body leans 28 mm to a
 side. Two feet lift 42 mm in a step.
 
 The motion is a study of positions, not walking: balance, slip and impact of the feet are not calculated. No cables run between body and
@@ -49,3 +49,7 @@ Film: [`crouch_step_lean.mp4`](crouch_step_lean.mp4), 1920 × 1080, 10 s, export
 
 **Not shown:** 30 pictures a second at this number of triangles. The pictures were made in a container without a graphics card (1 picture
 a second); no computer with one was available.
+
+**Independent review:** 4/5 on the second look (2026-12-28). Still short of a professional picture: the brushed lines run diagonally on
+the nose, the middle top plates turn white under the light, the hood is open at the front, and the film has one camera. The step used to
+turn the hip up to 1.3° past its limit at some leg lengths; it is now limited, with a test over 70 sizes.

@@ -740,6 +740,15 @@ def reach(p: dict[str, float], drop: float = 0.0, out: float = 0.0) -> tuple[flo
     return math.degrees(side), swing, knee
 
 
+def _within(p: dict[str, float], drop: float) -> tuple[float, float, float]:
+    """``reach`` for ``drop`` mm, or as far as the hip and knee may turn at this size."""
+    while True:
+        side, swing, knee = reach(p, drop)
+        if SWING[0] <= swing <= SWING[1] and KNEE[0] <= knee <= KNEE[1]:
+            return side, swing, knee
+        drop -= math.copysign(min(0.5, abs(drop)), drop)
+
+
 def sequence(p: dict[str, float]) -> list[dict[str, Any]]:
     """Crouch, rise, step twice with each diagonal pair, lean both ways, stand. The feet that
     stand keep their place on the ground: at the keys exactly, between them within a few mm."""
@@ -753,8 +762,8 @@ def sequence(p: dict[str, float]) -> list[dict[str, Any]]:
         return out
 
     size = (p["upper_leg"] + p["lower_leg"]) / 280.0
-    stay, lift = (0.0, 0.0, 0.0), reach(p, 42.0 * size)
-    low, high = lift, reach(p, -22.0 * size)
+    stay, lift = (0.0, 0.0, 0.0), _within(p, 42.0 * size)
+    low, high = lift, _within(p, -22.0 * size)
     one, two = {"FL": lift, "RR": lift}, {"FR": lift, "RL": lift}
 
     def lean(mm: float) -> dict[str, float]:
