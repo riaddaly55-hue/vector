@@ -93,5 +93,5 @@ What changed: a ready worker prepares only the design in use and starts after th
 where the computer has two processors and 8 GB of memory; shapes and meshes that an edit leaves alone are kept; the home
 screen under a workspace stands still (it used more than one processor core here).
 
-Not under 5 s: the first build after the server starts, computers with less memory, and the four-legged machine, whose
-model alone takes about 14 s.
+Not under 5 s: the first build after the server starts, computers with less memory, and the four-legged machine. A ready
+worker keeps its legs and body apart: an edit to the legs takes about 10 s, an edit to the body about 23 s (both 23 s before).

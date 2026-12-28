@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
+import itertools
 import math
 from typing import Any
 
@@ -50,6 +50,9 @@ def moved(cq: Any, shape: Any, m: Mat) -> Any:
     return shape.moved(cq.Location(t))
 
 
+_COUNT = itertools.count()
+
+
 class Builder:
     """The placed parts of one design; copies share their solid, mesh and mass properties."""
 
@@ -59,22 +62,18 @@ class Builder:
         self.cq, self.p = cq, p
         self.parts: list[DesignPart] = []
         self.n: dict[str, int] = {}
-        text = ";".join(f"{k}={p[k]:.6g}" for k in sorted(p))
-        self.shapes: dict[str, list[Any]] = {}
-        self.key = f"{name}-" + hashlib.sha256(text.encode()).hexdigest()[:12]
+        self.name = name
 
     def put(
         self, kind: str, link: str, shape: Any, material: str, m: Mat, density: float, name: str
     ) -> None:
         """One copy of a part of our own. Copies of the same solid share their mesh and mass
         properties; another solid under the same ``kind`` gets its own."""
-        known = self.shapes.setdefault(kind, [])
-        n = next((i for i, q in enumerate(known) if q is shape), len(known))
-        if n == len(known):
-            known.append(shape)
+        if not hasattr(shape, "mesh_key"):  # stays with a shape that a warm worker keeps
+            shape.mesh_key = f"{self.name}/{kind}/{next(_COUNT)}"
         self.parts.append(
             DesignPart(name, link, moved(self.cq, shape, m), material, kind, density,
-                       local=shape, placement=m, mesh_key=f"{self.key}/{kind}/{n}")
+                       local=shape, placement=m, mesh_key=shape.mesh_key)
         )  # fmt: skip
 
     def lib(self, cid: str, m: Mat, links: dict[str, str], link: str, **over: float) -> None:

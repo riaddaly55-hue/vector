@@ -39,4 +39,4 @@ of our own as an HDR picture ([script](../../../../scripts/make_studio_hdr.py)),
 | ![rear](rear.jpg) | from behind: lightening holes, cable with clips along the upper arm |
 | ![exploded](exploded.jpg) | pulled apart |
 | ![pick and place](pick.jpg) | in the motion "Pick and place", over the pick-up point |
-| ![close](close.jpg) | full detail, 358,566 triangles, depth of field on |
+| ![close](close.jpg) | full detail, 337,704 triangles, depth of field on |

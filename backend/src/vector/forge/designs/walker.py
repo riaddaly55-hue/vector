@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from dataclasses import replace
 from typing import Any
 
 from vector.forge.designs import PARAM, Design, Joint, Pin, Strut, bounded
@@ -781,6 +782,30 @@ def sequence(p: dict[str, float]) -> list[dict[str, Any]]:
     return [{"name": "crouch_step_lean", "label": "Crouch, step and lean", "keys": keys}]
 
 
+_KEPT: dict[str, tuple[Any, Any]] = {}  # the last body and leg of a warm worker, with their sizes
+
+
+def _body(b: Builder, *look: str) -> _Body:
+    """The body with its parts in ``b``; kept for the next build, which may change only the legs."""
+    sizes = (*(b.p[k] for k in ("body_length", "body_width", "plate_gap")), *look)
+    if _KEPT.get("body", (None, None))[0] != sizes:
+        body = _Body(b, *look)
+        _KEPT["body"] = (sizes, (body, [replace(q) for q in b.parts], dict(b.n)))
+    body, parts, n = _KEPT["body"][1]
+    b.parts[:] = [replace(q) for q in parts]
+    b.n.update(n)
+    return body  # type: ignore[no-any-return]
+
+
+def _leg(b: Builder, *look: str) -> tuple[_Leg, dict[int, Any]]:
+    """One leg and its mirrored solids, kept for the next build, which may change only the body."""
+    sizes = (*(b.p[k] for k in ("upper_leg", "lower_leg", "plate_gap", "spring_coils")), *look)
+    if _KEPT.get("leg", (None, None))[0] != sizes:
+        leg = _Leg(b, *look)
+        _KEPT["leg"] = (sizes, (leg, {i: x[2].mirror("XZ") for i, x in enumerate(leg.own)}))
+    return _KEPT["leg"][1]  # type: ignore[no-any-return]
+
+
 def build(params: dict[str, Any]) -> Design:
     p = bounded(params, PARAMS)
     p["spring_coils"] = float(round(p["spring_coils"]))
@@ -788,9 +813,8 @@ def build(params: dict[str, Any]) -> Design:
     light = p["finish"] >= 0.5
     wall = "paint_gloss_white" if light else "anodized_dark"
     accent, low = ("gold" if light else "paint_gloss_orange"), "gunmetal"
-    body = _Body(b, accent, wall, low)
-    leg = _Leg(b, accent, wall, low)
-    mirror = {k: s.mirror("XZ") for k, s in ((i, x[2]) for i, x in enumerate(leg.own))}
+    body = _body(b, accent, wall, low)
+    leg, mirror = _leg(b, accent, wall, low)
     joints: list[Joint] = []
     pins: list[Pin] = []
     struts: list[Strut] = []

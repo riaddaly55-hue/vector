@@ -97,7 +97,7 @@ _LOCAL_PROPS: dict[str, Props] = {}
 
 Mesh = tuple[list[float], list[float], list[int]]
 _MESHES: OrderedDict[tuple[str, float, float], Mesh] = OrderedDict()  # by ``mesh_key``
-_MESHES_KEPT = 128
+_MESHES_KEPT = 512  # more than one machine has
 _LOCAL_VALID: dict[str, bool] = {}
 
 
@@ -510,20 +510,14 @@ def _transform_mesh(
     mesh: tuple[list[float], list[float], list[int]], m: tuple[float, ...]
 ) -> tuple[list[float], list[float], list[int]]:
     """Apply a rigid row-major 3x4 transform to flat positions and normals."""
+    import numpy as np
+
     pos, nrm, idx = mesh
-    a, b, c, tx, d, e, f, ty, g, h, i, tz = m
-    out_p: list[float] = []
-    out_n: list[float] = []
-    for k in range(0, len(pos), 3):
-        x, y, z = pos[k], pos[k + 1], pos[k + 2]
-        out_p += [
-            a * x + b * y + c * z + tx,
-            d * x + e * y + f * z + ty,
-            g * x + h * y + i * z + tz,
-        ]
-        x, y, z = nrm[k], nrm[k + 1], nrm[k + 2]
-        out_n += [a * x + b * y + c * z, d * x + e * y + f * z, g * x + h * y + i * z]
-    return out_p, out_n, idx
+    rows = np.array(m, dtype=float).reshape(3, 4)
+    turn, move = rows[:, :3].T, rows[:, 3]
+    p = np.array(pos, dtype=float).reshape(-1, 3) @ turn + move
+    n = np.array(nrm, dtype=float).reshape(-1, 3) @ turn
+    return p.ravel().tolist(), n.ravel().tolist(), idx
 
 
 def _linkage_checks(design: Any) -> list[dict[str, Any]]:
