@@ -413,12 +413,12 @@ def test_a_hole_from_the_side_needs_another_clamping(d: float) -> None:
     from vector.forge.cad_spec import PartSpec
     from vector.forge.catalog import OPERATIONS  # noqa: F401 - loads the operations
     from vector.forge.ops.cad import bbox, build_part
-    from vector.forge.ops.toolpaths import _underneath
+    from vector.forge.ops.toolpaths import _underneath, leaning
 
     _, solid = build_part(PartSpec.model_validate(_part([_BOX, _side(d, 20)])))
     verts, tris = solid.tessellate(0.02, 0.2)
     tri = np.array([(p.x, p.y, p.z) for p in verts])[np.array(tris)]
-    (hole,), _ = _underneath(tri, bbox(solid)[0][2])
+    (hole,), _ = _underneath(tri, leaning(solid, tri), bbox(solid)[0][2])
     assert hole["mm3"] == pytest.approx(math.pi * d**2 / 4 * 20, rel=0.03)
     assert abs(hole["x"]) < 1 and hole["z"] == pytest.approx(6 + d / 2, abs=0.1)
 
@@ -496,3 +496,108 @@ def test_a_small_edge_underneath_is_deburred_by_hand(
     part[1]["edges"] = "<Z"
     got = _run("mill", tmp_path, monkeypatch, part)
     assert got["verified"] is good and any("deburr" in a for a in got["assumed"]) is good
+
+
+def _recess(deep: float, *profiles: dict[str, Any]) -> list[Any]:
+    """Cut into the underside of a plate 12 mm thick."""
+    cuts = [{"op": "extrude", "plane": "XY", "offset": -11, "distance": 5 + deep, "mode": "cut",
+             "profile": p} for p in profiles]  # fmt: skip
+    return [{"op": "box", "x": 100, "y": 80, "z": 12}, *cuts]
+
+
+@pytest.mark.parametrize(
+    ("part", "mm3"),
+    [
+        (_recess(0.25, {"kind": "rect", "width": 50, "height": 30}), 375),
+        (_recess(0.29, {"kind": "rect", "width": 50, "height": 30}), 435),
+        (_recess(0.28, {"kind": "circle", "radius": 20}), 352),
+        (_recess(0.25, {"kind": "rect", "width": 5, "height": 90}), 100),
+        (_recess(0.25, {"kind": "rect", "width": 0.25, "height": 90}), 5),
+        (_recess(0.2, *({"kind": "rect", "width": 2, "height": 2, "center": [x, y]}
+                        for x in (-30, -10, 10, 30) for y in (-20, 0, 20))), 10),
+    ],
+    ids=["pocket 0.25", "pocket 0.29", "round", "groove", "fine groove", "marks"],
+)  # fmt: skip
+def test_a_shallow_recess_underneath_is_no_edge_to_deburr(
+    tmp_path: Path, monkeypatch: Any, part: Any, mm3: float
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, part)
+    said = next(c for c in got["checks"] if c["name"] == "from_one_side")
+    assert said["status"] == "failed" and not got["verified"]
+    assert float(said["detail"].split()[0]) == pytest.approx(mm3, rel=0.02)
+    assert not any("deburr" in a for a in got["assumed"])
+
+
+@pytest.mark.parametrize(
+    ("ends", "middle"), [(60, 58.4), (58.4, 60)], ids=["hourglass", "crowned roller"]
+)
+def test_a_wall_that_leans_in_and_out_again_is_an_overhang(
+    tmp_path: Path, monkeypatch: Any, ends: float, middle: float
+) -> None:
+    points = [[0, 0], [ends / 2, 0], [middle / 2, 15], [ends / 2, 30], [0, 30]]
+    got = _run("mill", tmp_path, monkeypatch,
+               [{"op": "revolve", "profile": {"kind": "polyline", "points": points}}],
+               tool_mm=8)  # fmt: skip
+    bad = {c["name"]: c["detail"] for c in got["checks"] if c["status"] != "passed"}
+    assert set(bad) == {"from_one_side", "all_cut"}
+    # the ring between the widest cylinder and the wall
+    a, b = ends / 2, middle / 2
+    frustum = math.pi * 15 / 3 * (a * a + a * b + b * b)
+    ring = math.pi * max(a, b) ** 2 * 15 - frustum
+    exact = ring * (2 if ends > middle else 1)  # the waist goes down to the lower half
+    assert float(bad["from_one_side"].split()[0]) == pytest.approx(exact, rel=0.03)
+
+
+@pytest.mark.parametrize(
+    ("cone", "down", "tool"),
+    [((40, 30, 10), 0.25, 6), ((40, 30, 20), 0.25, 6), ((25, 21, 8), 0.3, 3),
+     ((35, 33, 12), 0.5, 4)],
+)  # fmt: skip
+def test_a_cone_in_fine_levels_passes_with_its_bridges(
+    tmp_path: Path, monkeypatch: Any, cone: tuple[float, float, float], down: float, tool: float
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, _cone(*cone), step_down_mm=down, tool_mm=tool)
+    assert got["verified"], [c for c in got["checks"] if c["status"] != "passed"]
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        [{"op": "box", "x": 90, "y": 60, "z": 12}, {"op": "fillet", "radius": 6, "edges": "|Z"}],
+        [{"op": "cylinder", "radius": 30, "height": 12}],
+    ],
+    ids=["rounded plate", "disc"],
+)
+def test_a_round_outline_is_held_by_its_bridges(
+    tmp_path: Path, monkeypatch: Any, part: Any
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, part)
+    assert got["verified"] and not any("not opposite" in a for a in got["assumed"])
+
+
+def test_a_countersunk_hole_keeps_its_file(tmp_path: Path, monkeypatch: Any) -> None:
+    sink = {"kind": "polyline", "points": [[0, 1], [5, 6], [0, 6]]}
+    got = _run("mill", tmp_path, monkeypatch, [
+        {"op": "box", "x": 60, "y": 40, "z": 12},
+        {"op": "hole", "diameter": 5, "points": [[0, 0]]},
+        {"op": "revolve", "mode": "cut", "profile": sink},
+    ])  # fmt: skip
+    # the cone stays in steps, but the drill does not run fast into what lies there
+    assert [c["name"] for c in got["checks"] if c["status"] != "passed"] == ["all_cut"]
+    assert "part.nc" in got["kept"]
+
+
+@pytest.mark.parametrize(("angle", "good"), [(50, False), (57, True)])
+def test_a_corner_too_sharp_is_named(
+    tmp_path: Path, monkeypatch: Any, angle: float, good: bool
+) -> None:
+    half = 30 * math.tan(math.radians(angle) / 2)
+    wedge = {"kind": "polyline", "points": [[-15, 0], [15, half], [15, -half]]}
+    got = _run("mill", tmp_path, monkeypatch, [
+        {"op": "box", "x": 100, "y": 80, "z": 12},
+        {"op": "extrude", "plane": "XY", "offset": 0, "distance": 12, "mode": "cut",
+         "profile": wedge},
+    ])  # fmt: skip
+    assert got["verified"] is good
+    said = next(c["detail"] for c in got["checks"] if c["name"] == "all_cut")
+    assert ("corner sharper than 55°" in said) is not good

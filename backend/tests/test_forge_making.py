@@ -199,3 +199,17 @@ def test_overhang_in_printing(run: Any) -> None:
     r = run("cad.make", "make", process="printing", part=ball)
     # cap of a sphere steeper than 45 degrees: (1 - cos 45) / 2 of the surface
     assert r["overhang_share"] == pytest.approx((1 - math.cos(math.pi / 4)) / 2, abs=0.02)
+
+
+@needs_cad
+def test_a_hole_on_a_corner_of_the_plate_is_named(run: Any) -> None:
+    plate = {"op": "box", "x": 60, "y": 40, "z": 10}
+    hole = {"op": "hole", "diameter": 10, "points": [[30, 20]]}
+    got = run("cad.drawing", "drawing", part={**PLATE, "features": [plate, hole]})
+    assert any("hole of 10 mm cut by an edge at x 30, y 20" in q for q in got["not_drawn"])
+    # a rounded pocket has inner radii too, but they are corners and no holes
+    pocket = {"op": "extrude", "plane": "XY", "offset": 0, "distance": 10, "mode": "cut",
+              "profile": {"kind": "rect", "width": 20, "height": 10}}  # fmt: skip
+    round_ = {"op": "fillet", "radius": 3, "edges": "|Z"}
+    got = run("cad.drawing", "drawing", part={**PLATE, "features": [plate, pocket, round_]})
+    assert got["inner_radii_mm"] == [3] and not any("cut by" in q for q in got["not_drawn"])

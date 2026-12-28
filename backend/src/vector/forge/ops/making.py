@@ -213,6 +213,32 @@ def _steps(shape: Any, slots: list[dict[str, Any]]) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def cut_corners(shape: Any) -> list[tuple[float, Any]]:
+    """Hollow arcs that are no rounded corners: a hole centred on a corner or close to an edge
+    leaves less than half a turn, and the faces beside it do not run into it smoothly. The radius
+    and the middle of each axis."""
+    out = []
+    faces = shape.Faces()
+    for c in cylinders(shape):
+        if not c["hollow"] or c["turn"] > 0.45:
+            continue
+        # the straight sides of the face, where the arc begins and ends
+        sides = [e for e in c["face"].Edges()
+                 if e.geomType() == "LINE" and abs(abs(_dot(e.tangentAt(0.5).toTuple(), c["axis"]))
+                                                   - 1) < 1e-6]  # fmt: skip
+        smooth = 0
+        for e in sides:
+            p = e.positionAt(0.5)
+            n = c["face"].normalAt(p)
+            for f in faces:
+                if not f.isSame(c["face"]) and any(q.isSame(e) for q in f.Edges()):
+                    smooth += abs(f.normalAt(p).dot(n)) > 0.999
+        if sides and not smooth:
+            at = tuple((a + b) / 2 for a, b in zip(c["from"], c["to"], strict=True))
+            out.append((c["radius"], at))
+    return out
+
+
 def holes(shape: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[float]]:
     """Round holes, slots with round ends, and the radii of the other hollow corners."""
     groups: list[list[dict[str, Any]]] = []
@@ -509,6 +535,11 @@ def op_drawing(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     )
     lost = [r["tag"] for r in rows if r["view"] is None]
     open_ = [f"{t}: slanted, no true view" for t in lost]
+    cut = cut_corners(shape)
+    open_ += [f"hole of {2 * r:.4g} mm cut by an edge at x {p[0]:.4g}, y {p[1]:.4g}, z {p[2]:.4g}: "
+              "only its radius is given" for r, p in cut[:4]]  # fmt: skip
+    if len(cut) > 4:
+        open_.append(f"{len(cut) - 4} more holes cut by an edge")
     if steps["other"]:
         open_.append(f"{steps['other']} slanted, conical or curved faces have no sizes "
                      "of their own (take them from the DXF or STEP file)")  # fmt: skip

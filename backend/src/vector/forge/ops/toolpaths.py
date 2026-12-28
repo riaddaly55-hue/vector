@@ -313,7 +313,8 @@ SAFE = 5.0  # above the block
 REACH, DRILL_REACH = 5.0, 10.0  # usual working depths of cutters and drills, in diameters
 STEP = 0.25  # mm, how far a step on a slope may stand out from the face
 STANDS = 1.7  # a step on a rounding against one on a flat slope, at most
-UPRIGHT = 0.06  # below this slope the triangles of a round wall lean by their own error
+BURR = 0.3  # mm, an edge underneath broken by this much is deburred by hand
+HAIR = 0.005  # mm, half the width of a gap that is none
 GRID = 1e-5  # mm: outlines are joined on this raster; without one, slivers get lost
 DEEPER = 0.2  # into the board underneath, so that the part comes free
 
@@ -348,7 +349,7 @@ class _Shadow:
 
     def above(self, z: float) -> Any:
         """Call with falling heights."""
-        return self._joined(z).simplify(5e-4)  # without the zigzag of the raster
+        return _shut(self._joined(z)).simplify(5e-4)  # without the zigzag of the raster
 
     def _joined(self, z: float) -> Any:
         s = self.shapely
@@ -376,6 +377,18 @@ def _clip(t: Any, z: float) -> list[tuple[float, float]]:
             f = (z - a[2]) / (b[2] - a[2])
             out.append((float(a[0] + f * (b[0] - a[0])), float(a[1] + f * (b[1] - a[1]))))
     return out
+
+
+def _shut(g: Any) -> Any:
+    """Without the hairlines that the raster leaves between the triangles of a round outline."""
+    return g.buffer(HAIR, join_style="mitre").buffer(-HAIR, join_style="mitre")
+
+
+def _whole(g: Any) -> Any:
+    """Without splinters too."""
+    import shapely
+
+    return shapely.union_all([p for p in _polys(g) if not p.buffer(-2 * HAIR).is_empty])
 
 
 def _polys(g: Any) -> list[Any]:
@@ -514,8 +527,9 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         raise OperationError("invalid_spec", "the part has too much detail for this method")
     v = np.array([(p.x, p.y, p.z) for p in verts])
     tri = v[np.array(tris)]
+    lean = leaning(shape, tri)
     shadow = _Shadow(tri)
-    outline = _Shadow(tri).above(bottom - 1)
+    outline = _whole(_Shadow(tri).above(bottom - 1))
     outside = shapely.union_all([shapely.Polygon(p.exterior) for p in _polys(outline)])
     x0, y0, x1, y1 = outside.bounds
     around = shapely.box(x0 - 3 * tool, y0 - 3 * tool, x1 + 3 * tool, y1 + 3 * tool)
@@ -526,7 +540,8 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     window = shapely.union_all([window, *(q.buffer(r) for q in loose)])
     zone = shapely.union_all([outside.buffer(tool), *loose])  # where everything has to be gone
     tab_h = min(1.5, size[2] / 3)
-    beams, roots = _tabs(outside, tool, around, zone) if spec.tabs else ([], [])
+    crest = _whole(_Shadow(tri).above(bottom + tab_h))
+    beams, roots = _tabs(outside, tool, around, zone, crest) if spec.tabs else ([], [])
     tabs = shapely.union_all(beams)
     rooted = shapely.union_all(roots)  # a drafted wall stands back from the outline
     held = _grip(beams, outside)
@@ -542,11 +557,14 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
 
     code = _Code(0.0)
     before = 0.0
+    bare: dict[float, Any] = {}  # what the cutter would clear if no bridge stood there
     free_at: list[tuple[float, Any]] = []  # what must be empty down to each level
     for z in heights:
         last = z <= bottom + 1e-6
         keep = shadow.above(z)
         if z < bottom + tab_h - 1e-6:
+            if beams:
+                bare[z] = _reached(around.difference(keep.buffer(0)), r, [])
             keep = shapely.union_all([keep, rooted])
         free_at.append((z, around.difference(keep.buffer(0))))
         room = window.difference(keep.buffer(r + TOL, quad_segs=32))
@@ -573,11 +591,13 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         "G21 G90 G17 G94",
     ]
     tools = [(1, tool, "flat end mill", paths, rpm)]
+    reach_ = [Level(z, free, _reached(free, r, [])) for z, free in free_at] if holes else []
     for i, (d, spots) in enumerate(sorted(holes.items()), start=2):
         c = _Code(0.0)
         turn = min(spec.max_rpm, vc * 0.4 * 1000 / math.pi / d)
         speed = turn * 0.015 * d
         for x, y, a, b in sorted(spots):
+            a = _emptied(reach_, x, y, d / 2, a)
             end = b - (DEEPER + 0.3 * d if b <= bottom + 1e-3 else 0)
             c.over(x, y, a + 1)
             z = a
@@ -614,15 +634,14 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     sim = simulate(
         moves, {f"T{i}": d for i, d, *_ in tools}, tri, block, bottom, (reach, near, tabs, r)
     )
-    closed, corner_mm3 = _closed(reach, zone, r, tabs)
-    if beams and closed:  # what the cutter would clear if no bridge stood there
-        bare = around.difference(shadow.above(bottom))
-        could = _reached(bare, r, [c for c, b in drilled if b <= bottom + 1e-3])
+    closed, corner_mm3 = _closed(reach, zone, r, tabs, bare)
+    if beams and closed:
+        could = bare[min(bare)]
         for q in closed:
             spot = shapely.Point(q["x"], q["y"])
             if could.covers(spot) and spot.distance(tabs) < 2 * tool:
                 q["why"] = "held by a bridge: mill it without bridges, or turn the part"
-    steep, slope_mm3, stands = _slopes(tri, heights)
+    steep, slope_mm3, stands = _slopes(tri, lean, heights)
     missed = sorted(closed + sim["missed"] + steep, key=lambda q: -q["mm3"])
     left = corner_mm3 + slope_mm3 + sum(q["mm3"] for q in closed + sim["missed"])
     far = [f"{d:g} mm {name} {deepest:.0f} mm deep, {deepest / d:.0f} diameters: it would bend or "
@@ -631,7 +650,7 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
                (t, _deepest(t[3]) if t[0] > 1 else size[2] + spec.face_mm) for t in tools)
            if lines and deepest > (REACH if name != "drill" else DRILL_REACH) * d]  # fmt: skip
     tab_mm3 = float(tabs.intersection(zone).area) * tab_h
-    under, burrs = _underneath(tri, bottom)
+    under, burrs = _underneath(tri, lean, bottom)
     ap = min(down, size[2] + spec.face_mm)
     removal = ap * step * feed / 60  # mm³/s, the most in the open
     kw = 2 * ap * tool * feed / 60 * pressure / 1e6 / 2  # a full slot
@@ -705,6 +724,19 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _emptied(levels: list[Level], x: float, y: float, r: float, top: float) -> float:
+    """How far down the cutter has cleared the place of a hole: there the drill starts. In a
+    countersink that is above the hole itself."""
+    import shapely
+
+    disc, z = shapely.Point(x, y).buffer(r), 0.0
+    for lv in levels:
+        if lv.z < top - 1e-6 or not lv.cut.covers(disc):
+            break
+        z = lv.z
+    return max(z, top)
+
+
 def _deepest(lines: list[str]) -> float:
     return -min((float(m) for ln in lines for m in re.findall(r"Z(-?[\d.]+)", ln)), default=0.0)
 
@@ -771,28 +803,42 @@ def _places(tri: Any, which: Any) -> dict[int, int]:
     return {i: top(i) for i in root}
 
 
-def _lean(tri: Any) -> Any:
+def leaning(shape: Any, tri: Any) -> Any:
     """How far each triangle looks up (the upright part of its normal). Triangles of a round wall
-    tip in and out a little: nearly upright ones get the mean of the wall around them."""
+    tip in and out a little by their own error, so it is read from the surface of the CAD face.
+    ``tri`` are the triangles of ``shape.tessellate``, which go face by face."""
     import numpy as np
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepGProp import BRepGProp_Face
+    from OCP.gp import gp_Pnt, gp_Vec
+    from OCP.TopLoc import TopLoc_Location
 
     normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-    size = np.maximum(np.linalg.norm(normal, axis=1), 1e-12)
-    out = normal[:, 2] / size
-    wall = np.flatnonzero((np.abs(out) < UPRIGHT) & (size > 1e-9))
-    if not len(wall):
-        return out
-    side = normal[wall, :2] / np.maximum(np.hypot(*normal[wall, :2].T), 1e-12)[:, None]
-    place = _places(tri, wall)
-    where = np.array([place[int(i)] for i in wall])
-    z, share = out[wall], size[wall]
-    for k, i in enumerate(wall):
-        near = (where == where[k]) & (side @ side[k] > 0.94)  # 20 degrees to each side
-        out[i] = float((z[near] * share[near]).sum() / share[near].sum())
+    out = normal[:, 2] / np.maximum(np.linalg.norm(normal, axis=1), 1e-12)
+    k = 0
+    for face in shape.Faces():
+        mesh = BRep_Tool.Triangulation_s(face.wrapped, TopLoc_Location())
+        if mesh is None:
+            continue
+        here = range(k, k + mesh.NbTriangles())
+        k = here.stop
+        if face.geomType() == "PLANE" or not mesh.HasUVNodes():
+            continue
+        surface = BRepGProp_Face(face.wrapped)
+        p, n = gp_Pnt(), gp_Vec()
+        for i, t in zip(here, mesh.Triangles(), strict=True):
+            uv = [mesh.UVNode(t.Value(q)) for q in (1, 2, 3)]
+            surface.Normal(sum(q.X() for q in uv) / 3, sum(q.Y() for q in uv) / 3, p, n)
+            if n.Magnitude() > 1e-12:
+                out[i] = n.Z() / n.Magnitude()
+    if k != len(tri):
+        raise OperationError("no_result", "the triangles do not belong to the faces of the part")
     return out
 
 
-def _slopes(tri: Any, heights: list[float]) -> tuple[list[dict[str, Any]], float, float]:
+def _slopes(
+    tri: Any, slope: Any, heights: list[float]
+) -> tuple[list[dict[str, Any]], float, float]:
     """The steps that level cuts leave on faces that are neither level nor upright: places where
     they stand out too far, their volume in all, and how far the highest allowed one stands out.
 
@@ -803,7 +849,6 @@ def _slopes(tri: Any, heights: list[float]) -> tuple[list[dict[str, Any]], float
     import numpy as np
 
     seen = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, 2] / 2
-    slope = _lean(tri)
     lo, hi = tri[:, :, 2].min(axis=1), tri[:, :, 2].max(axis=1)
     which = np.flatnonzero((slope > 1e-4) & (seen > 1e-7) & (hi - lo > 1e-3))
     if not len(which):
@@ -836,18 +881,16 @@ def _slopes(tri: Any, heights: list[float]) -> tuple[list[dict[str, Any]], float
     return found, float(space.sum()), fine
 
 
-def _underneath(tri: Any, bottom: float) -> tuple[list[dict[str, float]], int]:
+def _underneath(tri: Any, lean: Any, bottom: float) -> tuple[list[dict[str, float]], int]:
     """Empty places below a face that looks down: side holes, pockets and chamfers underneath.
 
     From the faces of the part, not from the grid. The space under each face reaches down to the
-    next face that looks up, or to the underside. The second result counts edges broken by up to
-    0.3 mm around the underside: they are deburred by hand."""
+    next face that looks up, or to the underside. The second result counts edges of the
+    underside broken by up to 0.3 mm: they are deburred by hand."""
     import numpy as np
 
     n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, 2] / 2
-    low = np.flatnonzero(
-        (n < -1e-7) & (_lean(tri) < -1e-4) & (tri[:, :, 2].max(axis=1) > bottom + 0.01)
-    )
+    low = np.flatnonzero((n < -1e-7) & (lean < -1e-4) & (tri[:, :, 2].max(axis=1) > bottom + 0.01))
     if not len(low):
         return [], 0
     p, area, own = _pieces(tri, low, -n[low])
@@ -870,13 +913,15 @@ def _underneath(tri: Any, bottom: float) -> tuple[list[dict[str, float]], int]:
     space = area * (p[:, 2] - floor)
     place = _places(tri, low)
     group = np.array([place[int(i)] for i in own])
+    walls = _climbing(tri, low, bottom + BURR + 0.01)
     found, burrs = [], 0
     for g in np.unique(group):
         me = group == g
         mm3 = float(space[me].sum())
         if mm3 < 1e-3:
             continue
-        if p[me, 2].max() < bottom + 0.3 and floor[me].max() <= bottom:
+        mine = np.array([i for i in low if place[int(i)] == g])
+        if floor[me].max() <= bottom and _is_edge(tri[mine], bottom, walls):
             burrs += 1
             continue
         k = np.flatnonzero(me)[np.argmax(space[me] / area[me])]
@@ -885,6 +930,43 @@ def _underneath(tri: Any, bottom: float) -> tuple[list[dict[str, float]], int]:
     if sum(q["mm3"] for q in found) <= 1:
         found = []
     return sorted(found, key=lambda q: -q["mm3"]), burrs
+
+
+Side = frozenset[tuple[float, ...]]  # the two ends of one side of a triangle
+
+
+def _sides(t: Any) -> tuple[Side, Side, Side]:
+    a, b, c = ((round(float(x), 4), round(float(y), 4), round(float(z), 4)) for x, y, z in t)
+    return frozenset((a, b)), frozenset((b, c)), frozenset((c, a))
+
+
+def _climbing(tri: Any, low: Any, above: float) -> set[Side]:
+    """Sides of the walls that rise from near the underside to well above it."""
+    import numpy as np
+
+    rest = np.delete(tri, low, axis=0)
+    up = rest[(rest[:, :, 2].max(axis=1) > above) & (rest[:, :, 2].min(axis=1) < above)]
+    return {side for t in up for side in _sides(t)}
+
+
+def _is_edge(faces: Any, bottom: float, walls: set[Side]) -> bool:
+    """Is this a broken edge of the underside? Then it is low, narrow as seen from above, and
+    every upper side of it is that of a wall that goes on upwards. A recess, a groove or a mark
+    ends in a floor or a ridge instead."""
+    from collections import Counter
+
+    import shapely
+
+    if faces[:, :, 2].max() > bottom + BURR + 1e-3:
+        return False
+    once = [side for side, n in Counter(s for t in faces for s in _sides(t)).items() if n == 1]
+    upper = [side for side in once if max(q[2] for q in side) > bottom + 0.01]
+    ends = [side for side in upper if min(q[2] for q in side) <= bottom + 0.01]
+    if len(ends) == len(upper) or any(s not in walls for s in upper if s not in ends):
+        return False
+    # 0.3 mm wide, and somewhat more in the corners
+    flat = shapely.union_all(shapely.polygons(faces[:, :, :2]), grid_size=GRID)
+    return bool(flat.buffer(-0.6 * BURR).is_empty)
 
 
 def _grip(beams: list[Any], outside: Any) -> bool:
@@ -899,10 +981,13 @@ def _grip(beams: list[Any], outside: Any) -> bool:
     return True
 
 
-def _tabs(outside: Any, tool: float, around: Any, whole: Any) -> tuple[list[Any], list[Any]]:
+def _tabs(
+    outside: Any, tool: float, around: Any, whole: Any, crest: Any
+) -> tuple[list[Any], list[Any]]:
     """Up to four bridges a part, 3 mm wide, between it and the rest of the block. They stand on
     the outermost outline and where it runs on beside them, never in a slot or a hollow.
-    Second: the same with the 0.5 mm that reach into the part."""
+    Second: the same with the piece that reaches into the part, on a sloping wall as far as the
+    part stands back at the top of the bridge (``crest``)."""
     import shapely
 
     def uncut(stay: Any) -> int:
@@ -946,8 +1031,11 @@ def _tabs(outside: Any, tool: float, around: Any, whole: Any) -> tuple[list[Any]
             faces.sort(key=lambda q: (-q[0], abs((q[1] - cx) * uy + (q[2] - cy) * ux)))
             for _, x, y, (nx, ny) in faces[:: max(1, len(faces) // 12)]:
                 far = 3 * tool + 10
+                here = shapely.Point(x, y)
+                inward = shapely.LineString([here, (x - 3 * nx, y - 3 * ny)]).intersection(crest)
+                into = 0.5 + (0 if inward.is_empty else here.distance(inward))
                 line = shapely.LineString(
-                    [(x - 0.5 * nx, y - 0.5 * ny), (x + far * nx, y + far * ny)]
+                    [(x - into * nx, y - into * ny), (x + far * nx, y + far * ny)]
                 )
                 root = line.buffer(1.5, cap_style="flat")
                 beam = root.difference(p)
@@ -1118,7 +1206,7 @@ def _reached(free: Any, r: float, drilled: list[Any]) -> Any:
 
 
 def _closed(
-    levels: list[Level], zone: Any, r: float, tabs: Any
+    levels: list[Level], zone: Any, r: float, tabs: Any, bare: dict[float, Any] | None = None
 ) -> tuple[list[dict[str, Any]], float]:
     """Places where the cutter does not fit, and the volume of the plain round corners.
 
@@ -1139,9 +1227,16 @@ def _closed(
                 continue
             if was is None or was[0] is not lv.free:
                 was = (lv.free, lv.free.buffer(-r - TOL, quad_segs=32))
-            if _is_corner(p, lv.free) and _touches_both(p, lv.free, was[1], r + TOL):
+            turn = _corner(p, lv.free)
+            if turn <= 125 and _touches_both(p, lv.free, was[1], r + TOL):
                 if tabs.is_empty or p.distance(tabs) > 2 * TOL:  # else it goes with the bridge
                     corners += p.area * high
+                continue
+            # beside a bridge: no larger than a round corner, and cleared if it were not there
+            if (
+                bare and lv.z in bare and p.area < 0.35 * r * r and p.distance(tabs) < 2 * TOL
+                and p.buffer(-0.01).difference(bare[lv.z].buffer(3 * TOL)).is_empty
+            ):  # fmt: skip
                 continue
             old = next((q for g, q in found if g.intersects(p)), None)
             if not tabs.is_empty and p.distance(tabs) < 2 * TOL and p.buffer(-0.12).is_empty:
@@ -1153,7 +1248,9 @@ def _closed(
                     "mm": 0.0,
                     "x": round(at.x, 1),
                     "y": round(at.y, 1),
-                    "why": "too narrow for this cutter, or a step smaller than its radius",
+                    "why": "a corner sharper than 55°, which a round cutter leaves too full"
+                    if turn < 180 and _touches_both(p, lv.free, was[1], r + TOL)
+                    else "too narrow for this cutter, or a step smaller than its radius",
                 }
                 found.append((p, old))
             old["mm3"] += p.area * high
@@ -1161,13 +1258,13 @@ def _closed(
     return [q for _, q in found], corners
 
 
-def _is_corner(rest: Any, free: Any) -> bool:
-    """One wall without a break that turns to one side by at most 125 degrees."""
+def _corner(rest: Any, free: Any) -> float:
+    """By how many degrees the one wall around this leftover turns; no single wall: 360."""
     import shapely
 
     walls = free.boundary
     if rest.interiors:
-        return False
+        return 360
     pts = list(rest.exterior.coords)
     sides: list[Any] = []
     for a, b in pairwise(pts):
@@ -1179,7 +1276,7 @@ def _is_corner(rest: Any, free: Any) -> bool:
         else:
             sides.append(None)
     if None not in sides:
-        return False
+        return 360
     k = sides.index(None)
     runs: list[list[Any]] = [[]]
     for side in sides[k:] + sides[:k]:
@@ -1190,12 +1287,24 @@ def _is_corner(rest: Any, free: Any) -> bool:
             runs[-1].append(side)
     runs = [q for q in runs if sum(math.dist(*e) for e in q) > 0.05]
     if len(runs) != 1:
-        return False
-    turn = 0.0
-    for (a, b), (c, d) in pairwise(runs[0]):
-        one, two = math.atan2(b[1] - a[1], b[0] - a[0]), math.atan2(d[1] - c[1], d[0] - c[0])
-        turn += abs(math.remainder(two - one, 2 * math.pi))
-    return math.degrees(turn) <= 125
+        return 360
+
+    def bend(one: Any, two: Any) -> float:
+        way = [math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in (one, two)]
+        return abs(math.degrees(math.remainder(way[1] - way[0], 2 * math.pi)))
+
+    # where the cutter leaves the wall its own path is still on it for a bit, and runs back
+    parts: list[list[Any]] = [runs[0][:1]]
+    for one, two in pairwise(runs[0]):
+        if bend(one, two) > 150:
+            parts.append([])
+        parts[-1].append(two)
+    wall = max(parts, key=lambda p: sum(math.dist(*e) for e in p))
+    line = shapely.MultiLineString(wall)
+    if any(shapely.Point(q).distance(line) > HAIR for p in parts if p is not wall
+           for e in p for q in e):  # fmt: skip
+        return 360
+    return sum(bend(one, two) for one, two in pairwise(wall))
 
 
 def _touches_both(rest: Any, free: Any, room: Any, r: float) -> bool:
