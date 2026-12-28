@@ -630,7 +630,10 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
     "lab.records": [_TEXT, ("data.investigations", "id, title, status and stage of each")],
     "feasibility.analyze": [
         _TEXT,
-        ("data.classification.class", "feasibility class of the concept as described"),
+        (
+            "data.classification.class",
+            "feasibility class the analysis finds; check op nonempty, never guess it",
+        ),
     ],
     "math.solve": [
         ("result.solutions[0].x.exact", "one dict per solution, keyed by variable name"),

@@ -1,6 +1,9 @@
-"""ERA5 2 m temperature: monthly means and anomalies from the WeatherBench 2 Zarr copy.
+"""ERA5 weather near the surface: monthly means and anomalies, WeatherBench 2 Zarr copy.
 
 Source (public, no key): ``gs://weatherbench2`` served over HTTPS by ``storage.googleapis.com``.
+
+Variables: 2 m temperature, sea-level pressure, 10 m wind speed, precipitation and sea-surface
+temperature (:data:`VARIABLES`). They share one layout, shown here for the first:
 
 * 6-hourly series ``datasets/era5/1959-2023_01_10-6h-64x32_equiangular_conservative.zarr``:
   ``2m_temperature`` shape ``(time, longitude, latitude) = (93544, 64, 32)``, chunks
@@ -17,7 +20,8 @@ A monthly mean is the mean of the month's 6-hourly fields; its climatology is th
 climatology's fields for the same days of year (the year's own calendar, as xarray's
 ``dayofyear``) and the four hours. Anomaly = monthly mean − climatology. The global mean is
 area-weighted by the cosine of the cell-centre latitude (cells are equal in longitude and
-latitude, 5.625°).
+latitude, 5.625°). Sea-surface temperature has no value on land: those cells stay empty and the
+mean is over the sea cells.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import array
 import json
 import math
 import sys
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
@@ -34,7 +39,6 @@ from vector.earth import blosc
 BUCKET = "https://storage.googleapis.com/weatherbench2/datasets/"
 SERIES = BUCKET + "era5/1959-2023_01_10-6h-64x32_equiangular_conservative.zarr/"
 CLIMATOLOGY = BUCKET + "era5-hourly-climatology/1990-2019_6h_64x32_equiangular_conservative.zarr/"
-VAR = "2m_temperature"
 NLON, NLAT = 64, 32
 EPOCH = datetime(1959, 1, 1)
 STEP_H = 6
@@ -52,18 +56,73 @@ class Era5Error(ValueError):
     pass
 
 
+@dataclass(frozen=True)
+class Variable:
+    array: str  # name in the store
+    key: str  # name in the cache
+    title: str
+    unit: str
+    scale: float  # store unit → unit
+    span: float  # anomaly at the end of the colour scale (display only)
+    lo: float  # plausible global mean of a month
+    hi: float
+    source: str
+    units: tuple[str | None, ...]  # accepted ``units`` attribute of the store
+
+
+VARIABLES: dict[str, Variable] = {
+    "temperature": Variable(
+        "2m_temperature", "t2m", "2 m temperature", "K", 1.0, 6.0, 285.0, 290.5,
+        "Jones, P.D. et al. (1999) Rev. Geophys. 37, 173: global mean 14.0 °C (1961–1990), "
+        "seasonal cycle about 12–16 °C", ("K",),
+    ),
+    "sea_level_pressure": Variable(
+        "mean_sea_level_pressure", "msl", "sea-level pressure", "hPa", 0.01, 12.0, 1009.0, 1013.5,
+        "the mass of the air is nearly constant; near the standard 1013.25 hPa, a little less "
+        "because water vapour and warm air over the sea dominate", ("Pa",),
+    ),
+    "wind_speed": Variable(
+        "10m_wind_speed", "ws10", "10 m wind speed", "m/s", 1.0, 3.0, 4.5, 7.5,
+        "plausibility: about 3 m/s over land and 7 m/s over the sea (Archer & Jacobson 2005, "
+        "JGR 110, D12110), less here because each cell is an average over 5.6°",
+        ("m s**-1", None),
+    ),
+    "precipitation": Variable(
+        "total_precipitation_6hr", "tp6", "precipitation", "mm/day", 4000.0, 6.0, 2.6, 3.3,
+        "Hersbach et al. (2020) QJRMS 146, 1999: ERA5 about 2.9 mm/day, a little above the "
+        "satellite and gauge analysis GPCP (about 2.7)", ("m",),
+    ),
+    "sea_surface_temperature": Variable(
+        "sea_surface_temperature", "sst", "sea-surface temperature", "K", 1.0, 3.0, 288.0, 293.5,
+        "plausibility: about 18 °C over all seas; higher here where coastal and icy cells are "
+        "empty", ("K",),
+    ),
+}  # fmt: skip
+VAR = VARIABLES["temperature"].array
+
+
+def nino34(anom: list[float]) -> float | None:
+    """Mean anomaly of the box 5.6° S–5.6° N, 171.6–120.9° W: this grid's version of the
+    Niño 3.4 region (5° S–5° N, 170–120° W)."""
+    vals = [anom[i * NLAT + j] for i in range(34, 43) for j in (NLAT // 2 - 1, NLAT // 2)]
+    return None if any(math.isnan(v) for v in vals) else sum(vals) / len(vals)
+
+
 def chunk_url(root: str, name: str, *index: int) -> str:
     return root + name + "/" + ".".join(str(i) for i in index)
 
 
-def check_metadata(body: bytes, which: str) -> dict[str, Any]:
+def check_metadata(
+    body: bytes, which: str, var: Variable = VARIABLES["temperature"]
+) -> dict[str, Any]:
     """Check the ``.zmetadata`` of the series or the climatology against the expected layout."""
     try:
         meta = json.loads(body)["metadata"]
-        arr = meta[f"{VAR}/.zarray"]
-        dims = meta[f"{VAR}/.zattrs"]["_ARRAY_DIMENSIONS"]
+        arr = meta[f"{var.array}/.zarray"]
+        attrs = meta[f"{var.array}/.zattrs"]
+        dims = attrs["_ARRAY_DIMENSIONS"]
     except (ValueError, KeyError, TypeError) as exc:
-        raise Era5Error("the Zarr metadata has no 2m_temperature array") from exc
+        raise Era5Error(f"the Zarr metadata has no {var.array} array") from exc
     exp = EXPECTED_SERIES if which == "series" else EXPECTED_CLIM
     want_dims = (
         ["time", "longitude", "latitude"]
@@ -80,6 +139,8 @@ def check_metadata(body: bytes, which: str) -> dict[str, Any]:
         problems.append(f"compressor {comp}")
     if dims != want_dims:
         problems.append(f"dimensions {dims}")
+    if attrs.get("units") not in var.units:
+        problems.append(f"units {attrs.get('units')!r}")
     if which == "series":
         units = meta.get("time/.zattrs", {}).get("units")
         if units != "hours since 1959-01-01":
@@ -174,13 +235,18 @@ def longitudes() -> list[float]:
 
 
 def global_mean(field: list[float]) -> float:
-    """Area-weighted (cos latitude) mean of a field in source layout [lon][lat]."""
+    """Area-weighted (cos latitude) mean of a field in source layout [lon][lat], over the cells
+    that have a value."""
     w = [math.cos(math.radians(lat)) for lat in latitudes()]
     num = den = 0.0
     for i in range(NLON):
         for j in range(NLAT):
-            num += field[i * NLAT + j] * w[j]
-            den += w[j]
+            v = field[i * NLAT + j]
+            if not math.isnan(v):
+                num += v * w[j]
+                den += w[j]
+    if not den:
+        raise Era5Error("the field has no values")
     return num / den
 
 

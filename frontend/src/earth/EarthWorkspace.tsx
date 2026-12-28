@@ -29,6 +29,9 @@ import {
   type TerrainData,
   type TrendData,
   type ToolAnswer,
+  type Era5Variable,
+  type Region,
+  ERA5_VARIABLES,
 } from "./api";
 import { AnomalyLegend, GlobalTempChart, HindcastChart, OmoriChart } from "./ClimateCharts";
 import { decodeGrid, quakesAt, sampleField, sampleGrid, type Field, type TerrainGrid } from "./grid";
@@ -47,6 +50,8 @@ function unwrap<D>(a: ToolAnswer<D>, t: (k: MessageKey) => string): { data: D; p
   if (!a.output) throw new Error(a.execution.error?.message ?? a.execution.status);
   return { data: a.output.data, provenance: a.output.provenance };
 }
+
+const signed = (v: number) => `${v > 0 ? "+" : ""}${v}`;
 
 function fmtTime(ms: number): string {
   return new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC";
@@ -237,10 +242,13 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
   const [hc, setHc] = useState<Loaded<HindcastData>>(null);
   const [era, setEra] = useState<Loaded<Era5Data>>(null);
   const [eraYear, setEraYear] = useState(2016);
+  const [eraVar, setEraVar] = useState<Era5Variable>("temperature");
+  const [eraMean, setEraMean] = useState(false);
   const [eraIdx, setEraIdx] = useState(0);
   const [eraShow, setEraShow] = useState(true);
   const [eraPlaying, setEraPlaying] = useState(false);
   const [regional, setRegional] = useState<Loaded<RegionalData>>(null);
+  const [region, setRegion] = useState<Region>("southern_california");
   const [regYear, setRegYear] = useState(2019);
   const [regAfter, setRegAfter] = useState(true);
   const [source, setSource] = useState<"usgs" | "scedc">("usgs");
@@ -358,12 +366,19 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
 
   // the ERA5 frame on the globe (recolours the surface, relief kept), and its month scrubber
   const frame = era ? era.data.frames[Math.min(eraIdx, era.data.frames.length - 1)] : undefined;
+  const unit = era?.data.unit ?? "";
+  // one colour scale for the whole year, so that months can be compared
+  const meanRange = useMemo((): [number, number] | null => {
+    const all = era?.data.frames.flatMap((f) => f.mean.filter((v): v is number => v !== null)).sort((a, b) => a - b);
+    return all?.length ? [all[Math.floor(all.length * 0.01)]!, all[Math.floor(all.length * 0.99)]!] : null;
+  }, [era]);
   const field: Field | null = useMemo(
     () =>
       era && frame
-        ? { width: era.data.grid.width, height: era.data.grid.height, lon0: era.data.grid.lon0, lat0: era.data.grid.lat0, step: era.data.grid.step_deg, values: frame.anomaly_k }
+        ? { width: era.data.grid.width, height: era.data.grid.height, lon0: era.data.grid.lon0, lat0: era.data.grid.lat0, step: era.data.grid.step_deg,
+            ...(eraMean && meanRange ? { values: frame.mean, range: meanRange } : { values: frame.anomaly, span: era.data.anomaly_span }) }
         : null,
-    [era, frame],
+    [era, frame, eraMean, meanRange],
   );
   useEffect(() => {
     globe.current?.setAnomaly(eraShow ? field : null);
@@ -405,19 +420,19 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
   const runHc = () => task("hc", async () => setHc(unwrap(await earthApi.hindcast(1990), t)));
   const loadEra = () =>
     task("era", async () => {
-      const r = unwrap(await earthApi.era5(eraYear), t);
+      const r = unwrap(await earthApi.era5(eraYear, eraVar), t);
       setEra(r);
       setEraIdx(0);
       setEraPlaying(false);
     });
   const loadRegional = () =>
     task("regional", async () => {
-      const r = unwrap(await earthApi.regional(regYear, regAfter), t);
+      const r = unwrap(await earthApi.regional(region, regYear, regAfter), t);
       setRegional(r);
       setSource("scedc");
       setScrub(null);
       const m = r.data.aftershocks?.mainshock;
-      globe.current?.focus(m?.latitude ?? 34.5, m?.longitude ?? -118.0);
+      globe.current?.focus(m?.latitude ?? (region === "northern_california" ? 38.5 : 34.5), m?.longitude ?? (region === "northern_california" ? -122.0 : -118.0));
     });
 
   const layerInfo = (id: string) => info?.layers.find((l) => l.id === id);
@@ -516,8 +531,15 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
             </button>
           </div>
           <label className="vx-earth-field">
+            {t("earth.region")}{" "}
+            <select value={region} onChange={(e) => setRegion(e.target.value as Region)} data-testid="region">
+              <option value="southern_california">{t("earth.region.south")}</option>
+              <option value="northern_california">{t("earth.region.north")}</option>
+            </select>
+          </label>
+          <label className="vx-earth-field">
             {t("earth.reg_year")}{" "}
-            <input type="number" min={1932} max={new Date().getUTCFullYear()} value={regYear} onChange={(e) => setRegYear(Number(e.target.value))} />
+            <input type="number" min={region === "northern_california" ? 1966 : 1932} max={new Date().getUTCFullYear()} value={regYear} onChange={(e) => setRegYear(Number(e.target.value))} />
           </label>
           <label className="vx-earth-field">
             <input type="checkbox" checked={regAfter} onChange={(e) => setRegAfter(e.target.checked)} /> {t("earth.reg_aftershocks")}
@@ -534,7 +556,7 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
                 }}
               >
                 <option value="usgs">{t("earth.source_usgs")}</option>
-                <option value="scedc">{t("earth.source_scedc")}</option>
+                <option value="scedc">{t("earth.source_scedc").replace("{name}", regional.data.region === "northern_california" ? "NCEDC" : "SCEDC")}</option>
               </select>
             </label>
           )}
@@ -545,7 +567,7 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
                 {regional.data.count} · M{regional.data.max_magnitude} · {regional.data.returned} {t("earth.shown")}
               </p>
               <Prov p={regional.provenance} />
-              <Gutenberg g={{ ...regional.data.gutenberg_richter, checks: regional.data.checks }} fixture={false} label={t("earth.reg_label")} testId="gr-regional" />
+              <Gutenberg g={{ ...regional.data.gutenberg_richter, checks: regional.data.checks }} fixture={false} label={t("earth.reg_label").replace("{name}", regional.data.region === "northern_california" ? "NCEDC" : "SCEDC")} testId="gr-regional" />
               {regional.data.aftershocks && (
                 <div className="vx-earth-gr" data-testid="omori">
                   <h4>{t("earth.omori")}</h4>
@@ -600,23 +622,39 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
             </button>
           </div>
           <label className="vx-earth-field">
+            {t("earth.era_var")}{" "}
+            <select value={eraVar} onChange={(e) => setEraVar(e.target.value as Era5Variable)} data-testid="era-variable">
+              {ERA5_VARIABLES.map((v) => (
+                <option key={v} value={v}>
+                  {t(`earth.var.${v}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="vx-earth-field">
             {t("earth.era_year")}{" "}
             <input type="number" min={1959} max={2022} value={eraYear} onChange={(e) => setEraYear(Number(e.target.value))} />
           </label>
           <label className="vx-earth-field">
             <input type="checkbox" checked={eraShow} onChange={(e) => setEraShow(e.target.checked)} /> {t("earth.era_show")}
           </label>
+          <label className="vx-earth-field">
+            <input type="checkbox" checked={eraMean} onChange={(e) => setEraMean(e.target.checked)} data-testid="era-mean" /> {t("earth.era_mean")}
+          </label>
           {err("era")}
           {era && frame && (
             <>
-              <AnomalyLegend />
+              <AnomalyLegend span={era.data.anomaly_span} unit={unit} range={eraMean ? meanRange : null} />
               <p className="vx-ms-dim" data-testid="era-frame">
-                {frame.month} · {t("earth.era_global")} {frame.global_mean_k} K · {t("earth.era_anom")} {frame.global_anomaly_k > 0 ? "+" : ""}
-                {frame.global_anomaly_k} K
-                {frame.hadcrut5_anomaly_k !== undefined && frame.hadcrut5_anomaly_k !== null
-                  ? ` · ${t("earth.era_hadcrut")} ${frame.hadcrut5_anomaly_k > 0 ? "+" : ""}${frame.hadcrut5_anomaly_k} K`
-                  : ""}
+                {frame.month} · {t("earth.era_global")} {frame.global_mean} {unit} · {t("earth.era_anom")} {signed(frame.global_anomaly)} {unit}
+                {typeof frame.hadcrut5_anomaly === "number" ? ` · ${t("earth.era_hadcrut")} ${signed(frame.hadcrut5_anomaly)} K` : ""}
               </p>
+              {typeof frame.nino34_anomaly === "number" && (
+                <p data-testid="nino">
+                  {t("earth.nino")} <strong>{signed(frame.nino34_anomaly)} K</strong>{" "}
+                  {t(frame.nino34_anomaly >= 0.5 ? "earth.nino_warm" : frame.nino34_anomaly <= -0.5 ? "earth.nino_cold" : "earth.nino_neutral")}
+                </p>
+              )}
               <Prov p={era.provenance} />
               <Checks checks={era.data.checks} />
               <p className="vx-ms-dim">{era.data.method}</p>
@@ -700,8 +738,7 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
               }}
             />
             <span data-testid="era-scrub-label">
-              ERA5 {frame?.month} · {frame && frame.global_anomaly_k > 0 ? "+" : ""}
-              {frame?.global_anomaly_k} K
+              ERA5 {t(`earth.var.${era.data.variable}`)} · {frame?.month} · {frame ? signed(frame.global_anomaly) : ""} {unit}
             </span>
           </div>
         )}
@@ -805,7 +842,7 @@ export default function EarthWorkspace({ onClose }: EarthWorkspaceProps) {
               <>
                 <dt>ERA5 {frame.month}</dt>
                 <dd data-testid="era-pick">
-                  {sampleField(field, pick.lat, pick.lon).toFixed(2)} K {t("earth.era_anom")} ({t("earth.kind.reanalysis")})
+                  {Number.isNaN(sampleField(field, pick.lat, pick.lon)) ? "–" : sampleField(field, pick.lat, pick.lon).toFixed(2)} {unit} {eraMean ? "" : t("earth.era_anom")} ({t("earth.kind.reanalysis")})
                 </dd>
               </>
             )}

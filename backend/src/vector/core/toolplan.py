@@ -230,6 +230,11 @@ LOOKUP_TOOLS = frozenset(
         "earth.station_daily",
     }
 )
+#: findings a plan cannot know beforehand: guessing the class of a concept verifies nothing, and a
+#: wrong guess marked a good analysis as failed. Such a check asks only whether a finding came out.
+FINDINGS = {"feasibility.analyze": "classification.class"}
+#: plans of these tools alone may rest on presence checks
+PRESENCE_TOOLS = LOOKUP_TOOLS | frozenset(FINDINGS)
 MAX_REL_TOLERANCE = 0.05
 VALUE_OPS = frozenset({"equals", "approx", "between", "gt", "lt"})
 
@@ -635,11 +640,26 @@ def parse(text: str) -> tuple[ToolPlan | None, list[str]]:
     if not isinstance(data, dict):
         return None, ["the reply is not a JSON object"]
     try:
-        return ToolPlan.model_validate(data), []
+        return _open_findings(ToolPlan.model_validate(data)), []
     except ValidationError as exc:
         return None, [
             f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}"[:300] for e in exc.errors()[:20]
         ]
+
+
+def _open_findings(plan: ToolPlan) -> ToolPlan:
+    """A check that predicts one of :data:`FINDINGS` becomes "a finding came out"."""
+    tool = {s.id: s.tool_id for s in plan.steps}
+    checks = [
+        c.model_copy(update={"op": "nonempty", "value": None})
+        if c.op == "equals"
+        and _value_ref(c.value) is None
+        and (path := FINDINGS.get(tool.get(c.step, "")))
+        and c.path.removeprefix("data.") == path
+        else c
+        for c in plan.checks
+    ]
+    return plan.model_copy(update={"checks": checks})
 
 
 def refs(value: Any) -> list[str]:
@@ -735,7 +755,7 @@ def validate(
             errors.append(f"check {c.step}.{c.path}: op {c.op!r} needs a numeric value")
         if c.op == "between" and c.upper is None:
             errors.append(f"check {c.step}.{c.path}: 'between' needs upper")
-    lookup_only = all(s.tool_id in LOOKUP_TOOLS for s in plan.steps)
+    lookup_only = all(s.tool_id in PRESENCE_TOOLS for s in plan.steps)
     if plan.checks and not lookup_only and not any(c.op in VALUE_OPS for c in plan.checks):
         errors.append(
             "checks only test presence: add at least one check that compares a computed value "

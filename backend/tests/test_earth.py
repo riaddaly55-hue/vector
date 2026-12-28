@@ -417,6 +417,7 @@ def test_source_registry_labels() -> None:
         "raw.githubusercontent.com",
         "storage.googleapis.com",
         "scedc-pds.s3.amazonaws.com",
+        "ncedc-pds.s3.amazonaws.com",
     } == EARTH_HOSTS
 
 

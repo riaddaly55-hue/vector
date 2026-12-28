@@ -305,10 +305,10 @@ def test_era5_anomaly_from_fixture_chunks(tmp_path: Path) -> None:
     out = EarthService(tmp_path, fetch).era5_anomaly(year=1959, months=[1])
     (f,) = out["frames"]
     assert f["month"] == "1959-01" and f["steps"] == 124
-    assert f["global_mean_k"] == pytest.approx(288.0)
-    assert f["global_anomaly_k"] == pytest.approx(1.0)
-    assert f["hadcrut5_anomaly_k"] == pytest.approx(0.95)
-    assert len(f["anomaly_k"]) == era5.NLON * era5.NLAT and set(f["anomaly_k"]) == {1.0}
+    assert f["global_mean"] == pytest.approx(288.0)
+    assert f["global_anomaly"] == pytest.approx(1.0)
+    assert f["hadcrut5_anomaly"] == pytest.approx(0.95)
+    assert len(f["anomaly"]) == era5.NLON * era5.NLAT and set(f["anomaly"]) == {1.0}
     names = {c["name"]: c["passed"] for c in out["checks"]}
     assert all(names.values()), out["checks"]
     assert out["provenance"]["kind"] == "reanalysis"
@@ -821,3 +821,123 @@ def test_live_scedc_ridgecrest_aftershocks(tmp_path: Path) -> None:
     assert a["mainshock"]["time"].startswith("2019-07-06T03:19")
     assert 0.9 <= a["omori"]["p"] <= 1.5 and a["omori"]["n"] >= 100
     assert 0.8 <= d["gutenberg_richter"]["b"] <= 1.2
+
+
+# ---- round 4: more ERA5 variables, Northern California -----------------------------------------
+
+
+NCEDC_HEAD = (
+    "time,latitude,longitude,depth,mag,magType,nst,gap,dmin,rms,net,id,updated,place,type,"
+    "horizontalError,depthError,magError,magNst,status,locationSource,magSource"
+)
+
+
+def ncedc_line(  # FIXTURE lines in the provider's layout
+    time: str, lat: float, lon: float, mag: str, id_: int, *, mt: str = "d", et: str = "eq"
+) -> str:
+    return (
+        f'{time},{lat},{lon},8.0,{mag},{mt},9,90,2,0.05,NC,{id_},{time},"Test <b>Valley</b>, CA",'
+        f"{et},0.2,0.3,0.1,5,F,NC,NC"
+    )
+
+
+def test_ncedc_keeps_the_main_shock_with_an_unreadable_type() -> None:
+    from vector.earth import ncedc
+
+    lines = [
+        NCEDC_HEAD,
+        ncedc_line("1989-10-18T00:04:15.190Z", 37.04, -121.88, "6.90", 2, mt="w", et="\x19"),
+        ncedc_line("1989-01-01T00:04:31.330Z", 38.82, -122.78, "1.08", 1),
+        ncedc_line("1989-02-01T00:00:00.000Z", 38.0, -122.0, "0.00", 3, mt="Unk"),
+        ncedc_line("1989-02-01T00:00:01.000Z", 38.0, -122.0, "2.00", 4, et="qb"),
+        ncedc_line("1989-02-01T00:00:02.000Z", 0.0, 0.0, "2.00", 5),
+        ncedc_line("yesterday", 38.0, -122.0, "2.00", 6),
+    ]
+    got = ncedc.parse("\n".join(lines).encode())
+    assert [e["id"] for e in got["events"]] == ["1", "2"]
+    assert got["events"][1]["magnitude"] == 6.9
+    assert "M6.9 on 1989-10-18" in got["note"]
+    assert "<" not in got["events"][0]["place"]
+    assert got["skipped"] == {
+        "no magnitude": 1,
+        "event type qb": 1,
+        "non-physical value": 1,
+        "malformed": 1,
+    }
+    for bad in (b"a,b\n1,2\n", NCEDC_HEAD.encode(), b"\xff"):
+        with pytest.raises(ncedc.CatalogueError):
+            ncedc.parse(bad)
+    with pytest.raises(ncedc.CatalogueError):
+        ncedc.catalogue_url(1965)
+
+
+def test_regions_and_variables_reach_only_their_own_host() -> None:
+    from pydantic import ValidationError
+
+    from vector.earth.sources import NORTHERN_QUAKES, REGIONAL_QUAKES
+    from vector.tools.earth import Era5Args, RegionalArgs, _era5_scope, _regional_scope
+
+    ctx: Any = None
+    north = RegionalArgs(year=1989, region="northern_california")
+    assert _regional_scope(north, ctx) == [("net.fetch", NORTHERN_QUAKES.host)]
+    assert _regional_scope(RegionalArgs(), ctx) == [("net.fetch", REGIONAL_QUAKES.host)]
+    assert len(_era5_scope(Era5Args(), ctx)) == 2
+    assert len(_era5_scope(Era5Args(variable="wind_speed"), ctx)) == 1
+    with pytest.raises(ValidationError):
+        RegionalArgs(year=1950, region="northern_california")
+
+
+def test_sea_temperature_leaves_land_empty_and_reads_the_nino_box(tmp_path: Path) -> None:
+    var = era5.VARIABLES["sea_surface_temperature"]
+    cell = era5.NLON * era5.NLAT
+    land = 5 * era5.NLAT + 20
+
+    def field(k: float, warm: float) -> list[float]:
+        out = [k] * cell
+        for i in range(34, 43):
+            for j in (15, 16):
+                out[i * era5.NLAT + j] += warm
+        out[land] = math.nan
+        return out
+
+    routes = era5_routes(288.0, 287.0, {})
+    b = "application/octet-stream"
+    series = array.array("f", field(291.0, 2.0) * era5.TIME_CHUNK).tobytes()
+    clim = array.array("f", field(291.0, 0.0) * (4 * 366)).tobytes()
+    routes[era5.SERIES + ".zmetadata"] = (_rename(zmetadata("series"), var.array), b)
+    routes[era5.CLIMATOLOGY + ".zmetadata"] = (_rename(zmetadata("climatology"), var.array), b)
+    routes[era5.SERIES + f"{var.array}/0.0.0"] = (blosc_frame(series, 4, 262144), b)
+    routes[era5.SERIES + f"{var.array}/1.0.0"] = (blosc_frame(series, 4, 262144), b)
+    routes[era5.CLIMATOLOGY + f"{var.array}/0.0.0.0"] = (stored_frame(clim, 4), b)
+    out = EarthService(tmp_path, FakeFetcher(routes)).era5_anomaly(
+        year=1959, months=[1], variable="sea_surface_temperature"
+    )
+    f = out["frames"][0]
+    assert f["nino34_anomaly"] == pytest.approx(2.0)
+    assert f["mean"].count(None) == f["anomaly"].count(None) == 1
+    assert f["anomaly_range"] == [0.0, 2.0] and "hadcrut5_anomaly" not in f
+    json.dumps(out, allow_nan=False)
+    with pytest.raises(era5.Era5Error, match="units"):
+        era5.check_metadata(
+            _rename(zmetadata("series"), "mean_sea_level_pressure"),
+            "series",
+            era5.VARIABLES["sea_level_pressure"],
+        )
+
+
+def _rename(body: bytes, name: str) -> bytes:
+    return body.replace(b"2m_temperature", name.encode())
+
+
+@pytest.mark.skipif(not LIVE, reason="live network check; set EARTH_LIVE=1")
+def test_live_el_nino_and_loma_prieta(tmp_path: Path) -> None:
+    s = live_service(tmp_path)
+    warm = s.era5_anomaly(year=2015, months=[12], variable="sea_surface_temperature")
+    cold = s.era5_anomaly(year=1999, months=[1], variable="sea_surface_temperature")
+    assert warm["frames"][0]["nino34_anomaly"] > 2 and cold["frames"][0]["nino34_anomaly"] < -1
+    for v in ("sea_level_pressure", "wind_speed", "precipitation"):
+        out = s.era5_anomaly(year=2016, months=[1, 7], variable=v)
+        assert all(c["passed"] for c in out["checks"]), out["checks"]
+    quake = s.regional_catalogue(year=1989, region="northern_california", aftershocks=True)
+    assert quake["aftershocks"]["mainshock"]["magnitude"] == 6.9
+    assert 0.9 < quake["aftershocks"]["omori"]["p"] < 1.4

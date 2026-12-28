@@ -128,6 +128,35 @@ export function sphereMesh(g: TerrainGrid, rows: number, exaggeration: number) {
   return { positions, colors, indices };
 }
 
+/**
+ * Coast lines: where the terrain crosses sea level, as pairs of points [lat, lon, lat, lon, …] (marching squares
+ * between cell centres, wrapping at 180°). Land below sea level counts as sea: the grid holds heights only.
+ */
+export function coastLines(g: TerrainGrid): number[] {
+  const out: number[] = [];
+  const d = 360 / g.width;
+  const h = (x: number, y: number) => g.values[y * g.width + (x % g.width)]!;
+  for (let y = 0; y + 1 < g.height; y++) {
+    for (let x = 0; x < g.width; x++) {
+      const v = [h(x, y), h(x + 1, y), h(x + 1, y + 1), h(x, y + 1)] as const;
+      if (v.some((q) => !Number.isFinite(q))) continue;
+      const lat = 90 - (y + 0.5) * d;
+      const lon = -180 + (x + 0.5) * d;
+      const corner = [[lat, lon], [lat, lon + d], [lat - d, lon + d], [lat - d, lon]] as const;
+      const cuts: [number, number][] = [];
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4;
+        const [a, b] = [v[i]!, v[j]!];
+        if (a > 0 === b > 0) continue;
+        const t = a / (a - b);
+        cuts.push([corner[i]![0] + (corner[j]![0] - corner[i]![0]) * t, corner[i]![1] + (corner[j]![1] - corner[i]![1]) * t]);
+      }
+      for (let i = 0; i + 1 < cuts.length; i += 2) out.push(...cuts[i]!, ...cuts[i + 1]!);
+    }
+  }
+  return out;
+}
+
 export interface Quake {
   id: string;
   time: string;
@@ -162,10 +191,17 @@ export interface Field {
   lat0: number;
   /** cell size in degrees (equal in latitude and longitude) */
   step: number;
-  values: ArrayLike<number>;
+  /** null where the source has no value (sea temperature on land) */
+  values: ArrayLike<number | null>;
+  /** anomaly at the end of the colour scale (6 when absent: kelvin), or the range of a map of mean values */
+  span?: number;
+  range?: [number, number];
 }
 
-/** Bilinear sample between cell centres; longitude wraps, latitude clamps at the outermost rows. */
+/**
+ * Bilinear sample between cell centres; longitude wraps, latitude clamps at the outermost rows. NaN where the
+ * nearest cell is empty; an empty neighbour takes no part.
+ */
 export function sampleField(f: Field, lat: number, lon: number): number {
   const fx = (((lon - f.lon0) / f.step) % f.width + f.width) % f.width;
   const fy = Math.min(Math.max((f.lat0 - lat) / f.step, 0), f.height - 1);
@@ -175,11 +211,33 @@ export function sampleField(f: Field, lat: number, lon: number): number {
   const ty = fy - y0;
   const x1 = (x0 + 1) % f.width;
   const y1 = Math.min(y0 + 1, f.height - 1);
-  const at = (x: number, y: number) => Number(f.values[y * f.width + x]);
-  const top = at(x0, y0) * (1 - tx) + at(x1, y0) * tx;
-  const bottom = at(x0, y1) * (1 - tx) + at(x1, y1) * tx;
-  return top * (1 - ty) + bottom * ty;
+  const at = (x: number, y: number) => f.values[y * f.width + x] ?? NaN;
+  if (Number.isNaN(at(tx < 0.5 ? x0 : x1, ty < 0.5 ? y0 : y1))) return NaN;
+  let sum = 0;
+  let weight = 0;
+  for (const [x, y, w] of [[x0, y0, (1 - tx) * (1 - ty)], [x1, y0, tx * (1 - ty)], [x0, y1, (1 - tx) * ty], [x1, y1, tx * ty]] as const) {
+    const v = at(x, y);
+    if (Number.isNaN(v)) continue;
+    sum += v * w;
+    weight += w;
+  }
+  return sum / weight;
 }
+
+/** Colour of a value: the anomaly ramp stretched to the field's span, or a dark-to-bright ramp over its range. */
+export function fieldColor(f: Field, v: number): RGB {
+  if (!Number.isFinite(v)) return NO_DATA;
+  if (!f.range) return anomalyColor((v * 6) / (f.span ?? 6));
+  const [lo, hi] = f.range;
+  const t = Math.min(Math.max((v - lo) / (hi - lo || 1), 0), 1) * (MEAN_RAMP.length - 1);
+  const i = Math.min(Math.floor(t), MEAN_RAMP.length - 2);
+  const [a, b] = [MEAN_RAMP[i]!, MEAN_RAMP[i + 1]!];
+  const k = t - i;
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+}
+
+/** Map of mean values, evenly spaced from the lowest to the highest value. */
+export const MEAN_RAMP: RGB[] = [0x120c05, 0x3d2509, 0x7d4a10, 0xc67d1d, 0xf3b64c, 0xfff2d6].map(hex);
 
 /**
  * Diverging anomaly ramp (kelvin → sRGB) in the golden-on-black identity: below normal fades to pale ash,

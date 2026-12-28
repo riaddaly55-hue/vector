@@ -5,7 +5,7 @@
  */
 import { useI18n } from "../i18n/I18n";
 import type { GlobalTempData, HindcastData, RegionalData } from "./api";
-import { ANOMALY_RAMP } from "./grid";
+import { ANOMALY_RAMP, MEAN_RAMP } from "./grid";
 
 const W = 300;
 
@@ -113,19 +113,26 @@ export function OmoriChart({ a }: { a: NonNullable<RegionalData["aftershocks"]> 
 }
 
 /** The diverging anomaly ramp with its kelvin ticks. */
-export function AnomalyLegend() {
+export function AnomalyLegend({ span = 6, unit = "K", range = null }: { span?: number; unit?: string; range?: [number, number] | null }) {
   const { t } = useI18n();
-  const stops = ANOMALY_RAMP;
-  const lo = stops[0]![0], hi = stops[stops.length - 1]![0];
   const css = (c: [number, number, number]) => `rgb(${c.map((v) => Math.round(v * 255)).join(" ")})`;
-  const gradient = stops.map(([k, c]) => `${css(c)} ${(((k - lo) / (hi - lo)) * 100).toFixed(0)}%`).join(", ");
+  const end = ANOMALY_RAMP[ANOMALY_RAMP.length - 1]![0];
+  const gradient = range
+    ? MEAN_RAMP.map(css).join(", ")
+    : ANOMALY_RAMP.map(([k, c]) => `${css(c)} ${(((k + end) / (2 * end)) * 100).toFixed(0)}%`).join(", ");
+  const short = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1));
+  const ticks = range ? [short(range[0]), short((range[0] + range[1]) / 2), short(range[1])] : [`−${span}`, "0", `+${span}`];
+  const label = t(range ? "earth.era_legend_mean" : "earth.era_legend").replace("{unit}", unit);
   return (
-    <div className="vx-earth-legend" data-testid="anomaly-legend" aria-label={t("earth.era_legend")}>
+    <div className="vx-earth-legend" data-testid="anomaly-legend" aria-label={label}>
+      <span className="vx-ms-dim">{label}</span>
       <span className="vx-earth-legend-bar" style={{ background: `linear-gradient(90deg, ${gradient})` }} />
       <span className="vx-earth-legend-ticks">
-        <span>{lo} K</span>
-        <span>0</span>
-        <span>+{hi} K</span>
+        {ticks.map((v) => (
+          <span key={v} dir="ltr">
+            {v}
+          </span>
+        ))}
       </span>
     </div>
   );

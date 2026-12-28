@@ -736,7 +736,7 @@ class ToolPlanner:
             report.validation_errors = ["check repair changed what a check expects"]
             return None
         if not any(c.op in TP.VALUE_OPS for c in fixed.checks) and not all(
-            s.tool_id in TP.LOOKUP_TOOLS for s in fixed.steps
+            s.tool_id in TP.PRESENCE_TOOLS for s in fixed.steps
         ):
             return None
         return plan.model_copy(

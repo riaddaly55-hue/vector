@@ -212,7 +212,7 @@ CLIMATE_HINDCAST = Layer(
 
 ERA5_MONTHLY = Layer(
     id="era5_monthly",
-    title="ERA5 monthly 2 m temperature anomaly (WeatherBench 2 copy on Google Cloud)",
+    title="ERA5 monthly weather maps (WeatherBench 2 copy on Google Cloud)",
     kind="reanalysis",
     provider="ECMWF ERA5 from the Copernicus Climate Change Service, regridded by Google "
     "Research WeatherBench 2 (public bucket gs://weatherbench2)",
@@ -225,7 +225,8 @@ ERA5_MONTHLY = Layer(
     "doi:10.1029/2023MS004019",
     time_coverage="January 1959 to December 2022 (the copy ends 2023-01-10); climatology 1990-2019",
     resolution="64 × 32 cells (5.625°, conservative regridding of ERA5's 0.25°), 6-hourly "
-    "values averaged here to monthly means",
+    "values averaged here to monthly means; temperature, sea-level pressure, wind, precipitation "
+    "and sea-surface temperature",
     refresh_s=90 * 86400,
     tool="earth.reanalysis_anomaly",
     notes="reanalysis is model output constrained by observations, not a measurement; the "
@@ -252,6 +253,26 @@ REGIONAL_QUAKES = Layer(
     "here from the observed events",
 )
 
+NORTHERN_QUAKES = Layer(
+    id="regional_catalogue_north",
+    title="Northern California earthquake catalogue (NCEDC on AWS)",
+    kind="observation",
+    provider="Northern California Earthquake Data Center (UC Berkeley / USGS) on the AWS Open "
+    "Data Registry (ncedc-pds)",
+    host="ncedc-pds.s3.amazonaws.com",
+    licence="Open data; cite NCEDC (2014)",
+    licence_url="https://registry.opendata.aws/northern-california-earthquakes/",
+    citation="NCEDC (2014) Northern California Earthquake Data Center, UC Berkeley Seismological "
+    "Laboratory, doi:10.7932/NCEDC",
+    time_coverage="1966 to the present, one file per year",
+    resolution="individual events of type eq with a magnitude, as reported; magnitude types "
+    "mixed (mostly duration magnitude, Mw for large events)",
+    refresh_s=86400,
+    tool="earth.regional_catalogue",
+    notes="events with an unreadable type code in the source are kept and counted; the b-value, "
+    "completeness magnitude and Omori-Utsu fit are model results computed here",
+)
+
 LAYERS: dict[str, Layer] = {
     layer.id: layer
     for layer in (
@@ -266,6 +287,7 @@ LAYERS: dict[str, Layer] = {
         CLIMATE_HINDCAST,
         ERA5_MONTHLY,
         REGIONAL_QUAKES,
+        NORTHERN_QUAKES,
     )
 }
 EARTH_HOSTS: frozenset[str] = frozenset(

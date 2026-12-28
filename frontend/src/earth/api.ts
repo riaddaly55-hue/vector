@@ -197,16 +197,26 @@ export interface HindcastData {
 export interface Era5Frame {
   month: string;
   steps: number;
-  global_mean_k: number;
-  global_anomaly_k: number;
-  hadcrut5_anomaly_k?: number | null;
-  anomaly_k: number[];
-  mean_k: number[];
-  anomaly_range_k: [number, number];
+  global_mean: number;
+  global_anomaly: number;
+  hadcrut5_anomaly?: number | null;
+  nino34_anomaly?: number | null;
+  /** null where the source has no value (sea temperature on land) */
+  anomaly: (number | null)[];
+  mean: (number | null)[];
+  anomaly_range: [number, number];
 }
+
+export const ERA5_VARIABLES = ["temperature", "sea_level_pressure", "wind_speed", "precipitation", "sea_surface_temperature"] as const;
+export type Era5Variable = (typeof ERA5_VARIABLES)[number];
+export type Region = "southern_california" | "northern_california";
 
 export interface Era5Data {
   year: number;
+  variable: Era5Variable;
+  title: string;
+  unit: string;
+  anomaly_span: number;
   months: number[];
   grid: { width: number; height: number; lon0: number; lat0: number; step_deg: number; layout: string };
   climatology: string;
@@ -232,6 +242,7 @@ export interface OmoriFit {
 
 export interface RegionalData {
   year: number;
+  region: Region;
   count: number;
   returned: number;
   max_magnitude: number;
@@ -281,7 +292,7 @@ export const earthApi = {
       test_start_year: fit_end_year + 1,
       test_end_year: 2024,
     }),
-  era5: (year: number) => api.post<ToolAnswer<Era5Data>>("/earth/era5-anomaly", { year }),
-  regional: (year: number, aftershocks: boolean) =>
-    api.post<ToolAnswer<RegionalData>>("/earth/regional-catalogue", { year, aftershocks }),
+  era5: (year: number, variable: Era5Variable) => api.post<ToolAnswer<Era5Data>>("/earth/era5-anomaly", { year, variable }),
+  regional: (region: Region, year: number, aftershocks: boolean) =>
+    api.post<ToolAnswer<RegionalData>>("/earth/regional-catalogue", { region, year, aftershocks }),
 };

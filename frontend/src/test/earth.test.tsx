@@ -7,7 +7,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { vi } from "vitest";
 import { parseCommand } from "../components/shell/command";
 import type { Era5Data, GutenbergData, HindcastData, Provenance, QuakeData, RegionalData, TerrainData, ToolAnswer, TrendData } from "../earth/api";
-import { ANOMALY_RAMP, anomalyColor, decodeGrid, elevationColor, latLonToVec3, NO_DATA, quakesAt, sampleField, sampleGrid, sphereMesh, vec3ToLatLon, type Quake } from "../earth/grid";
+import { ANOMALY_RAMP, anomalyColor, coastLines, decodeGrid, elevationColor, fieldColor, MEAN_RAMP, latLonToVec3, NO_DATA, quakesAt, sampleField, sampleGrid, sphereMesh, vec3ToLatLon, type Quake } from "../earth/grid";
 import { earthAr, earthEn } from "../i18n/earthMessages";
 import { I18nProvider } from "../i18n/I18n";
 
@@ -384,18 +384,18 @@ const hindcastFixture: HindcastData = {
 };
 
 const eraFixture: Era5Data = {
-  year: 2016, months: [1, 2],
+  year: 2016, months: [1, 2], variable: "temperature", title: "2 m temperature", unit: "K", anomaly_span: 6,
   grid: { width: 4, height: 2, lon0: -180, lat0: 45, step_deg: 90, layout: "fixture" },
   climatology: "fixture", method: "FIXTURE method",
   frames: [
-    { month: "2016-01", steps: 124, global_mean_k: 286.1, global_anomaly_k: 0.53, hadcrut5_anomaly_k: 0.57, anomaly_k: [1, 1, 1, 1, 2, 2, 2, 2], mean_k: [], anomaly_range_k: [1, 2] },
-    { month: "2016-02", steps: 116, global_mean_k: 286.6, global_anomaly_k: 0.68, hadcrut5_anomaly_k: 0.67, anomaly_k: [3, 3, 3, 3, 3, 3, 3, 3], mean_k: [], anomaly_range_k: [3, 3] },
+    { month: "2016-01", steps: 124, global_mean: 286.1, global_anomaly: 0.53, hadcrut5_anomaly: 0.57, anomaly: [1, 1, 1, 1, 2, 2, 2, 2], mean: [], anomaly_range: [1, 2] },
+    { month: "2016-02", steps: 116, global_mean: 286.6, global_anomaly: 0.68, hadcrut5_anomaly: 0.67, anomaly: [3, 3, 3, 3, 3, 3, 3, 3], mean: [], anomaly_range: [3, 3] },
   ],
   checks: [{ name: "ERA5 global-mean anomaly against HadCRUT5", value: 0.04, reference: "< 0.15 K", passed: true }],
 };
 
 const regionalFixture = (): RegionalData => ({
-  year: 2019, count: 3, returned: 2, max_magnitude: 7.1, skipped: { "event type qb": 1 }, magnitude_types: { l: 2, w: 1 },
+  year: 2019, region: "southern_california", count: 3, returned: 2, max_magnitude: 7.1, skipped: { "event type qb": 1 }, magnitude_types: { l: 2, w: 1 },
   gutenberg_richter: gr({ checks: [] }),
   aftershocks: {
     mainshock: { id: "m", time: "2019-07-06T03:19:53Z", magnitude: 7.1, magnitude_type: "w", latitude: 35.77, longitude: -117.6 },
@@ -409,6 +409,19 @@ const regionalFixture = (): RegionalData => ({
     { name: "b-value against the published Southern California value", value: 1.16, reference: "≈ 1.0 (0.8–1.2)", passed: true, caveat: "the catalogue mixes magnitude types (l: 2, w: 1)" },
     { name: "Omori–Utsu p of the aftershock sequence", value: 1.12, reference: "typical 0.9–1.5", passed: true },
   ],
+});
+
+describe("coast lines", () => {
+  it("run where the height crosses sea level", () => {
+    const values = new Float32Array(32).fill(-100);
+    for (const y of [1, 2]) for (const x of [3, 4]) values[y * 8 + x] = 100; // an island of four cells of 45°
+    const line = coastLines({ width: 8, height: 4, values });
+    expect(line.length).toBe(4 * 8); // one piece in each of the eight squares around it
+    const lats = line.filter((_, i) => i % 2 === 0), lons = line.filter((_, i) => i % 2 === 1);
+    expect([Math.min(...lats), Math.max(...lats)]).toEqual([-45, 45]);
+    expect([Math.min(...lons), Math.max(...lons)]).toEqual([-45, 45]);
+    expect(coastLines({ width: 8, height: 4, values: new Float32Array(32).fill(NaN) })).toEqual([]);
+  });
 });
 
 describe("earth round 3 workspace", () => {
@@ -446,12 +459,37 @@ describe("earth round 3 workspace", () => {
     const layer = screen.getByTestId("era-layer");
     fireEvent.click(layer.querySelector("button")!);
     await waitFor(() => expect(screen.getByTestId("era-frame").textContent).toContain("2016-01"));
-    expect(api.era5).toHaveBeenCalledWith(2016);
+    expect(api.era5).toHaveBeenCalledWith(2016, "temperature");
     expect(screen.getByTestId("anomaly-legend")).toBeTruthy();
     expect(screen.getByTestId("prov-era5_monthly").textContent).toContain("reanalysis");
     expect(screen.getByTestId("era-frame").textContent).toContain("HadCRUT5 (observation) +0.57 K");
     fireEvent.change(screen.getByLabelText("Month"), { target: { value: "1" } });
     expect(screen.getByTestId("era-scrub-label").textContent).toContain("2016-02 · +0.68 K");
+  });
+
+  it("shows sea temperature with the Niño 3.4 value and leaves land empty", async () => {
+    const sst: Era5Data = {
+      ...eraFixture,
+      variable: "sea_surface_temperature",
+      anomaly_span: 3,
+      frames: [{ month: "2015-12", steps: 124, global_mean: 291.86, global_anomaly: 0.34, nino34_anomaly: 2.43, anomaly: [null, 1, 1, 1, 2, 2, 2, 2], mean: [null, 290, 291, 292, 293, 294, 295, 296], anomaly_range: [1, 2] }],
+    };
+    api.era5.mockResolvedValue(answer(sst, prov("era5_monthly", "reanalysis")));
+    ui();
+    fireEvent.change(screen.getByTestId("era-variable"), { target: { value: "sea_surface_temperature" } });
+    fireEvent.click(screen.getByTestId("era-layer").querySelector("button")!);
+    expect((await screen.findByTestId("nino")).textContent).toContain("+2.43 K warm, as in an El Niño");
+    expect(api.era5).toHaveBeenCalledWith(2016, "sea_surface_temperature");
+    expect(screen.getByTestId("anomaly-legend").textContent).toContain("+3");
+    fireEvent.click(screen.getByTestId("era-mean"));
+    expect(screen.getByTestId("anomaly-legend").textContent).toContain("Monthly mean (K)");
+
+    const f = { width: 4, height: 2, lon0: -180, lat0: 45, step: 90, values: sst.frames[0]!.anomaly, span: 3 };
+    expect(sampleField(f, 45, -180)).toBeNaN(); // the empty cell
+    expect(sampleField(f, 45, -130)).toBeCloseTo(1); // beside it: only the cells with a value count
+    expect(fieldColor(f, NaN)).toEqual(NO_DATA);
+    expect(fieldColor(f, 3)).toEqual(anomalyColor(6));
+    fieldColor({ ...f, range: [0, 10] }, 10).forEach((v, i) => expect(v).toBeCloseTo(MEAN_RAMP[MEAN_RAMP.length - 1]![i]!));
   });
 
   it("loads an SCEDC year onto the globe and shows the b-value and the Omori fit", async () => {
@@ -461,7 +499,7 @@ describe("earth round 3 workspace", () => {
     const layer = screen.getByTestId("regional-layer");
     fireEvent.click(layer.querySelector("button")!);
     await waitFor(() => expect(screen.getByTestId("omori").textContent).toContain("1.12 ± 0.05"));
-    expect(api.regional).toHaveBeenCalledWith(2019, true);
+    expect(api.regional).toHaveBeenCalledWith("southern_california", 2019, true);
     expect(screen.getByTestId("omori-chart")).toBeTruthy();
     expect(screen.getByTestId("gr-regional").textContent).toContain("SCEDC");
     // the mixed-magnitude caveat sits beside the pass mark of the b-value check

@@ -38,6 +38,7 @@ from vector.earth import (
     Fetcher,
     catalogue,
     ghcn,
+    ncedc,
     scedc,
 )
 from vector.earth.openmeteo import Variable
@@ -48,6 +49,7 @@ from vector.earth.sources import (
     EARTHQUAKES,
     ERA5_MONTHLY,
     GLOBAL_TEMPERATURE,
+    NORTHERN_QUAKES,
     REGIONAL_QUAKES,
     STATION_TREND,
     STATIONS,
@@ -284,12 +286,20 @@ class Era5Args(Args):
     months: list[Annotated[int, Field(ge=1, le=12)]] = Field(
         default_factory=lambda: list(range(1, 13)), min_length=1, max_length=12
     )
-    compare_hadcrut5: bool = True
+    variable: Literal[
+        "temperature",
+        "sea_level_pressure",
+        "wind_speed",
+        "precipitation",
+        "sea_surface_temperature",
+    ] = "temperature"
+    compare_hadcrut5: bool = Field(default=True, description="temperature only")
     refresh: bool = False
 
 
 class RegionalArgs(Args):
     year: int = Field(default=2019, ge=1932, le=2100)
+    region: Literal["southern_california", "northern_california"] = "southern_california"
     south: Lat | None = None
     north: Lat | None = None
     west: Lon | None = None
@@ -306,6 +316,8 @@ class RegionalArgs(Args):
     def _check(self) -> RegionalArgs:
         if self.year > scedc.last_year():
             raise ValueError(f"year must be {scedc.last_year()} or earlier (no future catalogue)")
+        if self.region == "northern_california" and self.year < ncedc.FIRST_YEAR:
+            raise ValueError(f"the Northern California catalogue starts in {ncedc.FIRST_YEAR}")
         edges = (self.south, self.north, self.west, self.east)
         if any(e is None for e in edges) and any(e is not None for e in edges):
             raise ValueError("give all four box edges (south, north, west, east) or none")
@@ -365,9 +377,14 @@ def _net_scope(host: str | None) -> Any:
 
 def _era5_scope(a: Any, _ctx: ToolContext) -> list[tuple[str, str | None]]:
     scopes: list[tuple[str, str | None]] = [("net.fetch", ERA5_MONTHLY.host)]
-    if getattr(a, "compare_hadcrut5", False):
+    if getattr(a, "compare_hadcrut5", False) and a.variable == "temperature":
         scopes.append(("net.fetch", GLOBAL_TEMPERATURE.host))  # the HadCRUT5 cross-check
     return scopes
+
+
+def _regional_scope(a: Any, _ctx: ToolContext) -> list[tuple[str, str | None]]:
+    north = getattr(a, "region", "") == "northern_california"
+    return [("net.fetch", (NORTHERN_QUAKES if north else REGIONAL_QUAKES).host)]
 
 
 def _scoped(handler: Any, scope: Any) -> Any:
@@ -627,15 +644,20 @@ async def _era5(a: Era5Args, ctx: ToolContext) -> EarthOut:
         stop=Stop(deadline_s=ERA5_DEADLINE_S),
         year=a.year,
         months=list(a.months),
+        variable=a.variable,
         compare=a.compare_hadcrut5,
         refresh=a.refresh,
     )
-    parts = [f"{f['month']} {f['global_anomaly_k']:+.2f} K" for f in d["frames"]]
+    unit = d["unit"]
+    parts = [
+        f"{f['month']} {f['global_anomaly']:+.2f} {unit}"
+        + (f" (Niño 3.4 {f['nino34_anomaly']:+.2f})" if f.get("nino34_anomaly") else "")
+        for f in d["frames"]
+    ]
     return _wrap(
         "earth.reanalysis_anomaly",
         d,
-        "ERA5 reanalysis 2 m temperature global-mean anomaly against 1990-2019: "
-        + ", ".join(parts),
+        f"ERA5 reanalysis {d['title']} global-mean anomaly against 1990-2019: " + ", ".join(parts),
     )
 
 
@@ -648,6 +670,7 @@ async def _regional(a: RegionalArgs, ctx: ToolContext) -> EarthOut:
     d = await _call(
         _svc(ctx).regional_catalogue,
         year=a.year,
+        region=a.region,
         box=box,
         completeness_magnitude=a.completeness_magnitude,
         mc_rule=a.mc_rule,
@@ -658,7 +681,8 @@ async def _regional(a: RegionalArgs, ctx: ToolContext) -> EarthOut:
         refresh=a.refresh,
     )
     text = (
-        f"SCEDC {a.year}: {d['count']} local earthquakes, largest M{d['max_magnitude']}; "
+        f"{'NCEDC' if a.region == 'northern_california' else 'SCEDC'} {a.year}: "
+        f"{d['count']} local earthquakes, largest M{d['max_magnitude']}; "
         + _gr_text(d["gutenberg_richter"])
     )
     af = d.get("aftershocks") or {}
@@ -676,7 +700,11 @@ async def _regional(a: RegionalArgs, ctx: ToolContext) -> EarthOut:
 
 
 # 0.2.0: earth.earthquakes gained the Gutenberg-Richter fit (description and output)
-_NET_VERSIONS = {"earth.earthquakes": "0.2.0"}
+_NET_VERSIONS = {
+    "earth.earthquakes": "0.2.0",
+    "earth.reanalysis_anomaly": "0.2.0",  # five variables; field names without the unit
+    "earth.regional_catalogue": "0.2.0",  # Northern California
+}
 
 
 def _net_tool(
@@ -880,10 +908,12 @@ def earth_tools() -> list[Tool]:
         ),
         _net_tool(
             "earth.reanalysis_anomaly",
-            "ERA5 monthly temperature anomaly maps",
-            "Global maps (64 x 32 cells, 5.625 degrees) of ERA5 reanalysis 2 m temperature: "
-            "monthly mean and anomaly against 1990-2019 for chosen months of a year 1959-2022, "
-            "with area-weighted global means checked against HadCRUT5.",
+            "ERA5 monthly weather maps",
+            "Global maps (64 x 32 cells, 5.625 degrees) of the ERA5 reanalysis: 2 m temperature, "
+            "sea-level pressure, 10 m wind speed, precipitation or sea-surface temperature "
+            "(with the Niño 3.4 anomaly: El Niño, La Niña). Monthly mean and anomaly against "
+            "1990-2019 for chosen months of a year 1959-2022, with area-weighted global means; "
+            "temperature is checked against HadCRUT5.",
             Era5Args,
             _era5,
             ERA5_MONTHLY.host,
@@ -891,14 +921,16 @@ def earth_tools() -> list[Tool]:
         ),
         _net_tool(
             "earth.regional_catalogue",
-            "Southern California earthquake catalogue (SCEDC)",
-            "One year of the SCEDC Southern California earthquake catalogue (1932-): local "
-            "events, optionally in a latitude/longitude box; Gutenberg-Richter b-value with the "
+            "California earthquake catalogues (SCEDC, NCEDC)",
+            "One year of the Southern (SCEDC, 1932-) or Northern (NCEDC, 1966-) California "
+            "earthquake catalogue: events, optionally in a latitude/longitude box; "
+            "Gutenberg-Richter b-value with the "
             "completeness magnitude by b-value stability or maximum curvature; optionally the "
             "Omori-Utsu decay (K, c, p by maximum likelihood) of the largest event's "
             "aftershocks.",
             RegionalArgs,
             _regional,
             REGIONAL_QUAKES.host,
+            _regional_scope,
         ),
     ]

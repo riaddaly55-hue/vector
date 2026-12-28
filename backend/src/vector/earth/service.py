@@ -28,6 +28,7 @@ from vector.earth import (
     era5,
     ghcn,
     globaltemp,
+    ncedc,
     omori,
     openmeteo,
     quakes,
@@ -44,6 +45,7 @@ from vector.earth.sources import (
     ENERGY_BALANCE,
     ERA5_MONTHLY,
     GLOBAL_TEMPERATURE,
+    NORTHERN_QUAKES,
     REGIONAL_QUAKES,
     SEISMIC_B,
     STATION_TREND,
@@ -858,12 +860,17 @@ class EarthService:
         *,
         year: int,
         months: list[int] | None = None,
+        variable: str = "temperature",
         compare: bool = True,
         refresh: bool = False,
         stop: Stop | None = None,
     ) -> dict[str, Any]:
         months = sorted(set(months or list(range(1, 13))))
         stop = stop or Stop()
+        var = era5.VARIABLES.get(variable)
+        if var is None:
+            raise EarthError("invalid", "variable must be one of " + ", ".join(era5.VARIABLES))
+        compare = compare and variable == "temperature"
         if not months or any(not 1 <= m <= 12 for m in months):
             raise EarthError("invalid", "months must be 1–12")
         trace = _Trace(ERA5_MONTHLY)
@@ -886,10 +893,12 @@ class EarthService:
 
         try:
             era5.check_metadata(
-                get("era5:series:meta", era5.SERIES + ".zmetadata", 2_000_000), "series"
+                get("era5:series:meta", era5.SERIES + ".zmetadata", 2_000_000), "series", var
             )
             era5.check_metadata(
-                get("era5:clim:meta", era5.CLIMATOLOGY + ".zmetadata", 2_000_000), "climatology"
+                get("era5:clim:meta", era5.CLIMATOLOGY + ".zmetadata", 2_000_000),
+                "climatology",
+                var,
             )
         except era5.Era5Error as exc:
             self.cache.drop("era5:series:meta")
@@ -901,10 +910,10 @@ class EarthService:
         )
         if any(abs(a - b) > 1e-6 for a, b in zip(lats, era5.latitudes(), strict=True)):
             raise EarthError("malformed", "the latitude coordinate differs from the 5.625° grid")
-        clim_key = "era5:clim:t2m"
+        clim_key = f"era5:clim:{var.key}"
         clim = decode(
             clim_key,
-            get(clim_key, era5.chunk_url(era5.CLIMATOLOGY, era5.VAR, 0, 0, 0, 0), era5.MAX_CHUNK),
+            get(clim_key, era5.chunk_url(era5.CLIMATOLOGY, var.array, 0, 0, 0, 0), era5.MAX_CHUNK),
             4 * 366 * era5.NLON * era5.NLAT,
         )
         cell = era5.NLON * era5.NLAT
@@ -931,44 +940,50 @@ class EarthService:
                     raise EarthError("malformed", str(exc)) from exc
             for c in range(i0 // era5.TIME_CHUNK, (i1 - 1) // era5.TIME_CHUNK + 1):
                 if c not in data_chunks:
-                    key = f"era5:series:t2m:{c}"
+                    key = f"era5:series:{var.key}:{c}"
                     n = min(era5.TIME_CHUNK, era5.SERIES_LEN - c * era5.TIME_CHUNK) * cell
                     data_chunks[c] = decode(
-                        key, get(key, era5.chunk_url(era5.SERIES, era5.VAR, c, 0, 0), 4_000_000), n
+                        key, get(key, era5.chunk_url(era5.SERIES, var.array, c, 0, 0), 4_000_000), n
                     )
-            mean = era5.monthly_mean(data_chunks, i0, i1)
-            base = era5.climatology_mean(clim, era5.days_of_year(year, m))
+            k = var.scale
+            mean = [v * k for v in era5.monthly_mean(data_chunks, i0, i1)]
+            base = [v * k for v in era5.climatology_mean(clim, era5.days_of_year(year, m))]
             anom = [a - b for a, b in zip(mean, base, strict=True)]
-            g_mean = era5.global_mean(mean)
-            g_anom = era5.global_mean(anom)
+            try:
+                g_mean, g_anom = era5.global_mean(mean), era5.global_mean(anom)
+            except era5.Era5Error as exc:
+                raise EarthError("malformed", str(exc)) from exc
+            known = [v for v in anom if not math.isnan(v)]
             frame: dict[str, Any] = {
                 "month": f"{year}-{m:02d}",
                 "steps": i1 - i0,
-                "global_mean_k": round(g_mean, 3),
-                "global_anomaly_k": round(g_anom, 3),
-                "anomaly_k": [round(v, 2) for v in era5.to_display(anom)],
-                "mean_k": [round(v, 2) for v in era5.to_display(mean)],
-                "anomaly_range_k": [round(min(anom), 2), round(max(anom), 2)],
+                "global_mean": round(g_mean, 3),
+                "global_anomaly": round(g_anom, 3),
+                "anomaly": [None if math.isnan(v) else round(v, 2) for v in era5.to_display(anom)],
+                "mean": [None if math.isnan(v) else round(v, 2) for v in era5.to_display(mean)],
+                "anomaly_range": [round(min(known), 2), round(max(known), 2)],
             }
+            if variable == "sea_surface_temperature":
+                n34 = era5.nino34(anom)
+                frame["nino34_anomaly"] = None if n34 is None else round(n34, 2)
             if hadcrut is not None:
                 ref = hadcrut.get((year, m))
-                frame["hadcrut5_anomaly_k"] = None if ref is None else round(ref, 3)
+                frame["hadcrut5_anomaly"] = None if ref is None else round(ref, 3)
             frames.append(frame)
         checks = [
             {
-                "name": "area-weighted global-mean 2 m temperature of every month",
-                "value": [f["global_mean_k"] for f in frames],
-                "reference": "285–290.5 K (12–17 °C)",
-                "passed": all(285.0 <= f["global_mean_k"] <= 290.5 for f in frames),
-                "source": "Jones, P.D. et al. (1999) Rev. Geophys. 37, 173: global mean 14.0 °C "
-                "(1961–1990), seasonal cycle about 12–16 °C",
+                "name": f"area-weighted global mean of the {var.title}, every month",
+                "value": [f["global_mean"] for f in frames],
+                "reference": f"{var.lo:g}–{var.hi:g} {var.unit}",
+                "passed": all(var.lo <= f["global_mean"] <= var.hi for f in frames),
+                "source": var.source,
             },
         ]
         if hadcrut is not None:
             pairs = [
-                (f["global_anomaly_k"], f["hadcrut5_anomaly_k"])
+                (f["global_anomaly"], f["hadcrut5_anomaly"])
                 for f in frames
-                if f.get("hadcrut5_anomaly_k") is not None
+                if f.get("hadcrut5_anomaly") is not None
             ]
             worst = max((abs(a - b) for a, b in pairs), default=None)
             checks.append(
@@ -986,6 +1001,10 @@ class EarthService:
         return {
             "year": year,
             "months": months,
+            "variable": variable,
+            "title": var.title,
+            "unit": var.unit,
+            "anomaly_span": var.span,
             "grid": {
                 "width": era5.NLON,
                 "height": era5.NLAT,
@@ -1000,7 +1019,14 @@ class EarthService:
             "checks": checks,
             "method": "monthly mean of the 6-hourly fields; anomaly against the mean of the "
             "climatology's fields for the same days of year and hours; global means weighted "
-            "by cos(latitude)",
+            "by cos(latitude)"
+            + (
+                "; empty cells: land and coast; Niño 3.4: mean anomaly of 5.6° S–5.6° N, "
+                "172–121° W on this grid, against 1990–2019, so it differs a little from the "
+                "index NOAA publishes"
+                if variable == "sea_surface_temperature"
+                else ""
+            ),
             "provenance": trace.provenance(),
         }
 
@@ -1026,12 +1052,13 @@ class EarthService:
                     out[(y, m)] = v - clim
         return out
 
-    # ---- regional catalogue (SCEDC) ----------------------------------------------------------
+    # ---- regional catalogues (SCEDC, NCEDC) --------------------------------------------------
 
     def regional_catalogue(
         self,
         *,
         year: int,
+        region: str = "southern_california",
         box: tuple[float, float, float, float] | None = None,
         completeness_magnitude: float | None = None,
         mc_rule: str = "mbs",
@@ -1042,19 +1069,25 @@ class EarthService:
         max_events: int = 2000,
         refresh: bool = False,
     ) -> dict[str, Any]:
-        trace = _Trace(REGIONAL_QUAKES)
+        north = region == "northern_california"
+        if not north and region != "southern_california":
+            raise EarthError("invalid", "region must be southern_california or northern_california")
+        trace = _Trace(NORTHERN_QUAKES if north else REGIONAL_QUAKES)
+        source = ncedc if north else scedc
         try:
-            url = scedc.catalogue_url(year)
+            url = source.catalogue_url(year)
         except scedc.CatalogueError as exc:
             raise EarthError("invalid", str(exc)) from exc
-        key = f"scedc:{year}"
-        body = self._get(trace, key, url, BINARY_TYPES, scedc.MAX_BYTES, refresh=refresh)
+        key = f"{'ncedc' if north else 'scedc'}:{year}"
+        body = self._get(trace, key, url, BINARY_TYPES, source.MAX_BYTES, refresh=refresh)
         try:
-            parsed = scedc.parse(body)
+            parsed = source.parse(body)
         except scedc.CatalogueError as exc:
             self.cache.drop(key)
             raise EarthError("malformed", str(exc)) from exc
         events = parsed["events"]
+        if parsed.get("note"):
+            trace.warnings.append(parsed["note"])
         if box is not None:
             s, n, w, e = box
             events = [ev for ev in events if s <= ev["latitude"] <= n and w <= ev["longitude"] <= e]
@@ -1075,11 +1108,16 @@ class EarthService:
         enough = gr["n_used"] >= seismic.MIN_EVENTS_FOR_GLOBAL_CHECK
         checks = [
             {
-                "name": "b-value against the published Southern California value",
+                "name": "b-value against the usual value"
+                if north
+                else "b-value against the published Southern California value",
                 "value": gr["b"],
                 "reference": "≈ 1.0 (0.8–1.2)",
                 "passed": (0.8 <= gr["b"] <= 1.2) if enough else None,
-                "source": "Hutton, Woessner & Hauksson (2010) BSSA 100(2), 423–446: b close to "
+                "source": "Frohlich & Davis (1993) JGR 98(B1), 631–644: b is close to 1 in "
+                "most catalogues (a general value, not one for this region)"
+                if north
+                else "Hutton, Woessner & Hauksson (2010) BSSA 100(2), 423–446: b close to "
                 "1.0 for the SCSN catalogue",
                 "note": "scored only with at least 100 events at or above Mc; a year dominated "
                 "by one aftershock sequence can legitimately differ from the long-term value"
@@ -1092,6 +1130,7 @@ class EarthService:
             checks[0]["caveat"] = mixed[0]  # shown beside the pass mark, not only in the warnings
         result: dict[str, Any] = {
             "year": year,
+            "region": region,
             "box": list(box) if box else None,
             "count": len(events),
             "skipped": parsed["skipped"],
@@ -1111,7 +1150,12 @@ class EarthService:
         shown = sorted(events, key=lambda ev: -ev["magnitude"])[:max_events]
         shown.sort(key=lambda ev: ev["time_ms"])
         result["events"] = [
-            {**ev, "place": f"{ev['latitude']:.3f}°, {ev['longitude']:.3f}° (SCEDC local)"}
+            {
+                **ev,
+                "place": ev.get("place")
+                or f"{ev['latitude']:.3f}°, {ev['longitude']:.3f}° "
+                + ("(NCEDC)" if north else "(SCEDC local)"),
+            }
             for ev in shown
         ]
         result["returned"] = len(shown)

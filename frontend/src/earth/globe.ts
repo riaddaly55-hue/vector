@@ -8,7 +8,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
-  anomalyColor,
+  coastLines,
+  fieldColor,
   latLonToVec3,
   quakeSize,
   sampleField,
@@ -61,6 +62,7 @@ export class Globe {
   private pickables: THREE.Object3D[] = [];
   private down: { x: number; y: number } | null = null;
   private rim: THREE.Mesh;
+  private coast = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf3b64c, transparent: true, opacity: 0.55 }));
   // terrain colours (linear) kept so an anomaly overlay can be removed again
   private terrainColors: Float32Array | null = null;
   private anomaly: Field | null = null;
@@ -99,7 +101,7 @@ export class Globe {
       new THREE.SphereGeometry(1.025, 96, 48),
       new THREE.MeshBasicMaterial({ color: 0xdca43c, transparent: true, opacity: 0.06, side: THREE.BackSide }),
     ));
-    this.scene.add(rim, this.quakeGroup, this.stationGroup);
+    this.scene.add(rim, this.coast, this.quakeGroup, this.stationGroup);
     this.scene.add(new THREE.AmbientLight(0xfff3e2, 0.55));
     const sun = new THREE.DirectionalLight(0xffe7b0, 1.6);
     sun.position.set(4, 2, 3);
@@ -147,11 +149,16 @@ export class Globe {
     (this.surface.material as THREE.Material).dispose();
     this.surface.geometry = geo;
     this.surface.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.1 });
+    const line = coastLines(grid);
+    const at = new Float32Array((line.length / 2) * 3);
+    for (let i = 0; i < line.length / 2; i++) at.set(latLonToVec3(line[2 * i]!, line[2 * i + 1]!, 1.002), 3 * i);
+    this.coast.geometry.dispose();
+    this.coast.geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(at, 3));
     this.applyColors();
     this.dirty = true;
   }
 
-  /** Colour the surface by an anomaly field (kelvin), or restore the terrain colours with `null`. */
+  /** Colour the surface by a weather field, or restore the terrain colours with `null`. */
   setAnomaly(field: Field | null) {
     this.anomaly = field;
     this.applyColors();
@@ -179,7 +186,12 @@ export class Globe {
     const out = attr.array as Float32Array;
     for (let i = 0; i < pos.count; i++) {
       const [lat, lon] = vec3ToLatLon(pos.getX(i), pos.getY(i), pos.getZ(i));
-      const c = anomalyColor(sampleField(this.anomaly, lat, lon));
+      const v = sampleField(this.anomaly, lat, lon);
+      if (Number.isNaN(v) && this.terrainColors?.length === out.length) {
+        for (let k = 3 * i; k < 3 * i + 3; k++) out[k] = this.terrainColors[k]! * 0.25; // no value here: the ground, dimmed
+        continue;
+      }
+      const c = fieldColor(this.anomaly, v);
       out[3 * i] = srgbToLinear(c[0]);
       out[3 * i + 1] = srgbToLinear(c[1]);
       out[3 * i + 2] = srgbToLinear(c[2]);
@@ -273,6 +285,8 @@ export class Globe {
     this.surface.geometry.dispose();
     (this.surface.material as THREE.Material).dispose();
     this.rim.geometry.dispose();
+    this.coast.geometry.dispose();
+    this.coast.material.dispose();
     (this.rim.material as THREE.Material).dispose();
     for (const x of [this.quakeGeo, this.quakeMat, this.quakeRecentMat, this.stationGeo, this.stationMat]) x.dispose();
     this.renderer.dispose();

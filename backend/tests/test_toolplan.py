@@ -1512,3 +1512,36 @@ def test_a_repair_that_lists_a_done_step_last_skips_nothing_and_asks_as_the_syst
                            ("math.substitute", "system:plan"),
                            ("math.substitute", "system:plan")]  # fmt: skip
     assert [s.id for s in report.steps if s.status == "completed"] == ["s1", "s3", "s2"]
+
+
+def test_a_plan_does_not_fail_an_analysis_by_guessing_its_finding() -> None:
+
+    plan, errors = TP.parse(
+        json.dumps(
+            {
+                "needs_tools": True,
+                "steps": [
+                    {
+                        "id": "s1",
+                        "purpose": "classify",
+                        "tool_id": "feasibility.analyze",
+                        "arguments": {"concept": "magnetic levitation hoverboard"},
+                    }
+                ],
+                "checks": [
+                    {
+                        "step": "s1",
+                        "path": "data.classification.class",
+                        "op": "equals",
+                        "value": "requires a breakthrough",
+                    }
+                ],
+                "answer_template": "{s1.data.classification.class}",
+            }
+        )
+    )
+    assert plan is not None, errors
+    assert plan.checks[0].op == "nonempty"
+    known = {"s1": {"data": {"classification": {"class": "difficult"}}}}
+    assert TP.run_check(plan.checks[0], known).passed
+    assert not TP.run_check(plan.checks[0], {"s1": {"data": {}}}).passed

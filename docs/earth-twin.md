@@ -233,7 +233,7 @@ clears it.
 | NOAA GHCN-Daily | `noaa-ghcn-pds.s3.amazonaws.com` | 200 | yes (since round 1) |
 | NOAA GFS | `noaa-gfs-bdp-pds.s3.amazonaws.com` | 200 (listing) | no (forecast GRIB2; not needed yet) |
 | SCEDC catalogue | `scedc-pds.s3.amazonaws.com` | 200, yearly files 1932–2026 | **yes** |
-| NCEDC catalogue | `ncedc-pds.s3.amazonaws.com` | 200, yearly `.ehpcsv` 1966– | no (next) |
+| NCEDC catalogue | `ncedc-pds.s3.amazonaws.com` | 200, yearly `.ehpcsv` 1966– | yes (round 4) |
 | WeatherBench 2 ERA5 Zarr | `storage.googleapis.com` | 200 / 206 | **yes** |
 | ARCO-ERA5 (0.25°) | `storage.googleapis.com` | 206 | no (one 0.25° field per chunk; 64 × 32 is enough for the globe) |
 | HadCRUT5 + GISTEMP (`datasets/global-temp`) | `raw.githubusercontent.com` | 200 | **yes** |
@@ -398,16 +398,50 @@ changed). Frontend: typecheck clean, vitest 300 passed (21 files; earth.test.tsx
 Secret scan: 1069 files, 0 findings. Full backend suite: 1707 passed, 183 skipped, 1 failed
 (`test_forge.py::test_frontend_fixtures_match_the_engine` needs numpy, not installed here).
 
+## Round 4 evidence (2026-12-28)
+
+**Five weather fields from the same ERA5 store** (`earth.reanalysis_anomaly` 0.2.0, `variable`): air
+temperature, sea-level pressure, 10 m wind, precipitation, sea-surface temperature. The globe shows the
+anomaly against 1990–2019 or the monthly mean, on one scale for the whole year. Metadata checks now
+include the unit. HadCRUT5 is compared for air temperature only. Cells without a value (sea temperature
+on land) stay empty: 1040 of 2048. Live results, 1–4 s per call:
+
+| Field | Result | Check |
+|---|---|---|
+| Sea-surface temperature, Dec 2015 | global +0.343 K; Niño 3.4 **+2.43 K** (Nov +2.54) | El Niño of 2015/16 |
+| the same, Dec 1997 and Jan 1999 | Niño 3.4 +2.59 K and −1.73 K | El Niño of 1997/98, La Niña of 1998/99 |
+| Sea-level pressure 2016 | global mean 1011.33–1011.59 hPa | inside the physical range |
+| 10 m wind 2016 | 6.13–6.22 m/s | inside the physical range |
+| Precipitation 2016 | 2.94–3.06 mm/day | inside the physical range |
+
+The Niño 3.4 value is the mean over 5°S–5°N, 170–120°W on a 5.6° grid against 1990–2019. It is not
+NOAA's index, which uses other data and base periods. ±0.5 K sets the words shown beside it.
+
+**Northern California** (`earth.regional_catalogue` 0.2.0, `region`; host `ncedc-pds.s3.amazonaws.com`):
+
+| Year | Events | b (Mc) | Aftershocks |
+|---|---|---|---|
+| 1989 (Loma Prieta, M6.9) | 24,058 | 0.834 ± 0.019 (2.4) | p = 1.117 ± 0.028, c = 0.79 d, 3862 events; KS 0.0133 below the 5 % value 0.0219 |
+| 2023 | 26,629 | 0.674 (0.9): **check not passed** | 7 events, no fit |
+
+The low b of 2023 comes with mostly duration magnitudes at a low Mc; it is shown as failed, not
+explained away. In the 1989 file the M6.9 itself has an unreadable type code. Such events are kept, and
+the HUD says so.
+
+**Globe:** coast lines, computed from the terrain grid where it crosses sea level (so dry land below sea
+level, such as the Caspian depression, also gets one).
+
+Pictures in `docs/verification/earth-round4/`: `sst.jpg` (December 2015), `rain.jpg` (July 2016, monthly
+mean), `quake.jpg` (1989). The red USGS message in them is this network refusing that host.
+
 ## Next
 
 1. USGS and Open-Meteo layers live (still refused here): the live b-value against the global
-   b ≈ 1 and the matched-day anomaly. Meanwhile the NCEDC catalogue (`ncedc-pds`, reachable) can
-   give Northern California the same b-value and Omori analysis.
+   b ≈ 1 and the matched-day anomaly.
 2. Climate: a forcing-efficacy option (volcanic, aerosol) and a deep-ocean heat-uptake check for
    the two-layer model (its recent warm bias, +0.12 °C on 1991–2024, is open); GISTEMP-based
    hindcast numbers recorded; the 2025 forcing when IGCC publishes it.
-3. ERA5: more variables from the same store (sea-level pressure, precipitation, sea-surface
-   temperature) and a "same month across years" scrubber; a finer grid (1.5°) if the globe needs it.
+3. ERA5: a "same month across years" scrubber; a finer grid (1.5°) if the globe needs it.
 4. Seismic: b-value maps per region, Mc by goodness of fit next to stability, ETAS-free
    declustering before the b-value of a sequence year; hydrology relations still open.
 5. Still open (low): a timed-out tool stops ERA5 at its next request or decode, but a single
