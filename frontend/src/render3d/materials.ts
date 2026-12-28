@@ -64,7 +64,9 @@ const LINES = `
 varying vec3 vOnPart;
 float cellNoise(vec2 q) { return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453); }
 float brushing(vec3 p) {
-  vec2 q = vec2((p.y + 0.73 * p.z) * 3.0, p.x * 0.05);
+  // one direction per face: along the part, never diagonal; faces that look sideways use the height
+  bool sideways = abs(normalize(cross(dFdx(p), dFdy(p))).y) > 0.9;
+  vec2 q = sideways ? vec2(p.z * 3.0, p.x * 0.05) : vec2(p.y * 3.0, (p.x + p.z) * 0.05);
   vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f);
   float n = mix(mix(cellNoise(i), cellNoise(i + vec2(1.0, 0.0)), f.x), mix(cellNoise(i + vec2(0.0, 1.0)), cellNoise(i + 1.0), f.x), f.y);
   return (n - 0.5) * clamp(1.6 - fwidth(q.x), 0.0, 1.0);

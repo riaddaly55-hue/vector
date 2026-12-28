@@ -156,20 +156,21 @@ def main(job_path: str) -> None:
     floor.data.materials.append(fm)
 
     r = radius
-    _area("key", Vector((r * 2.2, -r * 2.4, r * 3.2)), target, r * 2.6, 900 * r * r, (1, 0.96, 0.9))
+    # weak enough that bare aluminium keeps its shading and amber stays amber
+    _area("key", Vector((r * 2.2, -r * 2.4, r * 3.2)), target, r * 2.6, 225 * r * r, (1, 0.96, 0.9))
     _area(
-        "fill", Vector((-r * 3.0, -r * 1.6, r * 1.4)), target, r * 3.0, 160 * r * r, (1, 0.93, 0.86)
+        "fill", Vector((-r * 3.0, -r * 1.6, r * 1.4)), target, r * 3.0, 40 * r * r, (1, 0.93, 0.86)
     )
     _area(
-        "rim_l", Vector((-r * 1.8, r * 2.6, r * 2.2)), target, r * 1.2, 700 * r * r, (1, 0.82, 0.6)
+        "rim_l", Vector((-r * 1.8, r * 2.6, r * 2.2)), target, r * 1.2, 175 * r * r, (1, 0.82, 0.6)
     )
     _area(
-        "rim_r", Vector((r * 2.4, r * 2.2, r * 1.2)), target, r * 1.0, 500 * r * r, (1, 0.9, 0.78)
+        "rim_r", Vector((r * 2.4, r * 2.2, r * 1.2)), target, r * 1.0, 125 * r * r, (1, 0.9, 0.78)
     )
     world = bpy.data.worlds.new("studio")
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.03, 0.025, 0.02, 1)
-    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.6
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.15
     scene.world = world
 
     cam_data = bpy.data.cameras.new("camera")
