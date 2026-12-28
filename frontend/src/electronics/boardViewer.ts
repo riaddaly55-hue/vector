@@ -1,6 +1,7 @@
 /** A two-layer board in WebGL, as laid out: copper, holes, ground area, parts by their sizes. Lengths in mm. */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { power } from "../render3d/power";
 
 type XY = [number, number];
@@ -75,6 +76,7 @@ export class BoardViewer {
     this.scene.add(key, back);
     this.r = Math.hypot(w, h) / 2;
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    remote(this.controls);
     this.controls.enableDamping = true;
     this.controls.addEventListener("change", () => this.request());
     this.look(false);

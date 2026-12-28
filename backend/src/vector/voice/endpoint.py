@@ -44,6 +44,7 @@ class EndpointEvent:
     audio: bytes = b""  # "end": the whole utterance, pre-roll included
     speech_ms: float = 0.0
     forced: bool = False  # ended by max_utterance_s
+    silence_ms: float = 0.0  # silence before the end was decided
 
 
 @dataclass
@@ -99,7 +100,11 @@ class Endpointer:
             ev = EndpointEvent("discard", speech_ms=self._speech_ms)
         else:
             ev = EndpointEvent(
-                "end", audio=b"".join(self._utt), speech_ms=self._speech_ms, forced=forced
+                "end",
+                audio=b"".join(self._utt),
+                speech_ms=self._speech_ms,
+                forced=forced,
+                silence_ms=self._silence_ms,
             )
         self.reset()
         return ev
@@ -107,6 +112,11 @@ class Endpointer:
     @property
     def speech_ms(self) -> float:
         return self._speech_ms if self.in_speech else 0.0
+
+    @property
+    def silence_ms(self) -> float:
+        """Silence at the end of the open utterance so far."""
+        return self._silence_ms if self.in_speech else 0.0
 
     @property
     def utterance_ms(self) -> float:

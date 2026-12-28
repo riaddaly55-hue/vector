@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { usePlayback } from "../viewer/usePlayback";
 import { api } from "../api/client";
 import { useI18n } from "../i18n/I18n";
 import { JOB, jobOfExecution } from "./AssemblyView";
@@ -15,6 +16,7 @@ export function MultibodyView({ job, executionId, start }: { job?: string; execu
   const [problem, setProblem] = useState<string | null>(null);
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(true);
+  usePlayback(setPlaying);
   const [plane, setPlane] = useState<Plane | null>(start ?? null);
   const [seriesKey, setSeriesKey] = useState<string | null>(null);
   const raf = useRef<number | null>(null);

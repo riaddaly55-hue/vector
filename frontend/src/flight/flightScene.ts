@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { bladeGeometry, fadingTube } from "../render3d/rotorGeometry";
 import { between, rotorCentre, shownAngles, toThree, turning, type FlightLog, type FlightVehicle } from "./playback";
@@ -195,6 +196,7 @@ export function createFlightScene(canvas: HTMLCanvasElement, log: FlightLog, veh
 
   const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.02, 4000);
   const controls = new OrbitControls(camera, canvas);
+  remote(controls);
   controls.maxPolarAngle = Math.PI / 2 - 0.02;
   controls.minDistance = size * 0.6;
   controls.maxDistance = span * 4;

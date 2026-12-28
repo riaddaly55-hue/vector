@@ -7,7 +7,7 @@ cloud adapter is implemented today.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -96,6 +96,7 @@ class SpeechRecognizer(Protocol):
         language: str | None = None,
         allowed_languages: Sequence[str] = ("ar", "en"),
         prompt: str | None = None,
+        vocabulary: Mapping[str, str] | None = None,
         fast: bool = False,
     ) -> Transcript: ...
 

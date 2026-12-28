@@ -26,6 +26,8 @@ import {
   type VerificationResult,
 } from "./types";
 
+import { best } from "../viewer/results";
+
 export const CHAT_PROTOCOL = "vector.chat.v1";
 const ACTIVE_KEY = "vector.chat.active";
 const MAX_BACKOFF_MS = 30_000;
@@ -66,6 +68,8 @@ export interface LiveRequest {
   outcome?: Outcome;
   /** A model-planned engine mission's plan card (`plan.*` events; see chat/plan.ts). */
   plan?: PlanView;
+  /** a spoken request: the voice connection runs it and carries its events (`follow`) */
+  spoken?: boolean;
   /** The socket dropped while this request was in flight; it is re-sent on reconnect. */
   interrupted?: boolean;
   /** Found running on the server when a conversation was loaded (other tab or reload). */
@@ -109,6 +113,8 @@ export interface ChatState {
   recent?: RecentRequest | null;
   /** the solver job the last finished engine request left (the studio opens it) */
   engineResult?: { toolId: string; job: string; requestId: string; asked: string } | null;
+  /** what a finished spoken request has to show: it opens by itself (viewer/results.ts) */
+  result?: { toolId: string; executionId: string; requestId: string } | null;
 }
 
 export interface RecentRequest {
@@ -297,7 +303,7 @@ export class ChatStore {
       // are re-sent (same request_id) on reconnect to obtain their stored outcome.
       this.set({
         connection: "reconnecting",
-        live: this.state.live.map((l) => (l.outcome ? l : { ...l, interrupted: true })),
+        live: this.state.live.map((l) => (l.outcome || l.spoken ? l : { ...l, interrupted: true })),
       });
       if (wasReady) this.retry();
       else void this.diagnose();
@@ -400,6 +406,9 @@ export class ChatStore {
     return this.state.live.some((l) => !l.outcome && l.conversationId === conversationId);
   }
 
+  /** runs of the requests in progress that have something to look at */
+  private shown: { requestId: string; toolId: string; executionId: string }[] = [];
+
   /** Set by the shell while the engineering studio is open. */
   studio: (() => StudioModel | null) | null = null;
 
@@ -420,6 +429,18 @@ export class ChatStore {
     if (!activeId && this.state.draftProjectId) msg.project_id = this.state.draftProjectId;
     this.transmit(msg);
     return { ok: true, requestId };
+  }
+
+  /** A spoken request the voice connection has started: shown and followed like a typed one. */
+  follow(requestId: string, content: string, conversationId: string | null = null): void {
+    if (this.liveById(requestId)) return;
+    const live: LiveRequest = { requestId, conversationId, content, phase: "waiting", phases: ["waiting"], text: "", spoken: true };
+    this.set({ live: [...this.state.live, live], alert: null });
+  }
+
+  /** The voice connection closed: what it was running cannot be followed any more. */
+  unfollow(): void {
+    for (const l of this.state.live) if (l.spoken && !l.outcome) this.finish(l.requestId, "cancelled", {});
   }
 
   cancel(requestId: string): boolean {
@@ -574,6 +595,7 @@ export class ChatStore {
         this.patchLive(id, { engine: typeof ev.engine === "string" ? ev.engine : "engine", tool: typeof ev.tool_id === "string" ? ev.tool_id : undefined });
         return;
       case "engine.result":
+        if (typeof ev.tool_id === "string" && typeof ev.execution_id === "string") this.shown.push({ requestId: id, toolId: ev.tool_id, executionId: ev.execution_id });
         if (typeof ev.tool_id === "string" && typeof ev.job === "string") this.set({ engineResult: { toolId: ev.tool_id, job: ev.job, requestId: id, asked: this.liveById(id)?.content ?? "" } });
         return;
       case "task.route":
@@ -684,6 +706,13 @@ export class ChatStore {
     this.patchLive(requestId, { ...patch, outcome, phase, phases: step(live.phases, phase), interrupted: false });
     const done = this.liveById(requestId);
     if (done) this.set({ recent: recentOf(done, outcome, this.now()) });
+    if (done?.spoken) {
+      const runs = this.shown.filter((x) => x.requestId === requestId);
+      for (const s of done.plan?.steps ?? []) if (s.state === "completed" && s.executionId) runs.push({ requestId, toolId: s.toolId, executionId: s.executionId });
+      const show = best(runs);
+      if (show) this.set({ result: { ...show, requestId } });
+    }
+    this.shown = this.shown.filter((x) => x.requestId !== requestId);
     // waiting for the owner's approval is not an error: the Orb shows it as waiting, not as an alert
     if (ALERT_OUTCOMES.has(outcome) && error?.cause !== "awaiting_approval") {
       this.set({ alert: { cause: String(error?.cause ?? error?.code ?? outcome), requestId } });

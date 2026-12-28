@@ -160,6 +160,7 @@ class ChatCommand(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=1, le=200_000)
     mode: Mode = "auto"
     studio: StudioModel | None = None
+    spoken: bool = False  # the reply will be read aloud: a model is asked for a short one
 
 
 @dataclass(frozen=True)
@@ -550,6 +551,7 @@ class CoreEngine:
             # 3. load context
             await self._transition(h, TaskState.CONTEXT_LOADING)
             g = self.context.gather(user_msg, cmd.context)
+            g.spoken = cmd.spoken
             self._visual_context(h, g)
             privacy = self._history_privacy(cmd, u, g)
             privacy = self._memory_privacy(h, cmd, u, g, privacy)
@@ -2339,8 +2341,10 @@ class CoreEngine:
         text = ENGINES.reply(intent, res, lang)
         h.parts.append(text)
         job = (res.output.get("data") or {}).get("job")
+        shown: dict[str, Any] = {"tool_id": intent.tool_id, "execution_id": res.execution_id}
         if isinstance(job, str):  # the HUD opens the solver job (e.g. in the studio)
-            await self._send(h, {"type": "engine.result", "tool_id": intent.tool_id, "job": job})
+            shown["job"] = job
+        await self._send(h, {"type": "engine.result", **shown})
         await self._send(h, {"type": "chat.delta", "text": text})
         await self._transition(h, TaskState.VERIFYING)
         message = self._store_message(

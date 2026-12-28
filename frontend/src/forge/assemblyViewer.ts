@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { decodeMesh, placements, type InlineMesh, type InstanceInfo, type JointInfo, type Mat4 } from "./assemblyMath";
 import { power } from "../render3d/power";
 
@@ -84,6 +85,7 @@ export class AssemblyViewer {
     this.camera.position.set(centre.x + size * 0.9, centre.y + size * 0.6, centre.z + size * 1.0);
     this.camera.updateProjectionMatrix();
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    remote(this.controls);
     this.controls.target.copy(centre);
     this.controls.enableDamping = true;
     this.controls.minDistance = size * 0.2;

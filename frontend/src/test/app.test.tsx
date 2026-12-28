@@ -157,11 +157,11 @@ describe("App", () => {
 
   it("edits the owner's personality and behaviour settings from Settings > General", async () => {
     const owner = {
-      settings: { tone: "warm", detail: "balanced", language: "auto", explanation_depth: "standard", explain_before_acting: "one_line", initiative: "high", interaction_style: "partner" },
+      settings: { tone: "warm", detail: "balanced", language: "auto", explanation_depth: "standard", explain_before_acting: "one_line", initiative: "high", interaction_style: "partner", humour: "dry", talk: "short" },
       options: {
         tone: ["warm", "neutral", "formal", "energetic"], detail: ["brief", "balanced", "detailed"], language: ["auto", "en", "ar"],
         explanation_depth: ["minimal", "standard", "deep"], explain_before_acting: ["none", "one_line", "short_plan"],
-        initiative: ["low", "medium", "high"], interaction_style: ["partner", "executor", "teacher"],
+        initiative: ["low", "medium", "high"], interaction_style: ["partner", "executor", "teacher"], humour: ["off", "dry", "more"], talk: ["minimal", "short", "full"],
       },
       updated_at: null,
     };
@@ -171,7 +171,7 @@ describe("App", () => {
     fireEvent.click(within(settings).getByRole("button", { name: "General" }));
     const form = await within(settings).findByTestId("owner-settings");
     expect(within(form).getByText("Personality & behaviour")).toBeInTheDocument();
-    expect(form.querySelectorAll("select")).toHaveLength(7);
+    expect(form.querySelectorAll("select")).toHaveLength(9);
     const tone = within(form).getByRole("combobox", { name: "Tone" });
     expect(tone).toHaveValue("warm");
     await act(async () => fireEvent.change(tone, { target: { value: "formal" } }));
@@ -351,9 +351,9 @@ describe("Home screen", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("img", { name: /^Core state/ })).toBeNull();
     expect(document.querySelector(".vx-backdrop, .vx-top, .vx-rail, .vx-dock")).toBeNull();
-    // the Orb is the only control, and the idle screen makes no backend requests
+    // the Orb is the only control, and the idle screen asks one thing: whether VECTOR can listen here
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Open workspaces"]);
-    expect(spy).not.toHaveBeenCalled();
+    expect(spy.mock.calls.map(([url]) => String(url))).toEqual(["/api/v1/voice/status"]);
   });
 
   it("opens the workspaces with Ctrl+K or the Orb, and Esc returns home", async () => {

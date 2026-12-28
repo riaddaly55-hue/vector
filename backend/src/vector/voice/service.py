@@ -24,6 +24,7 @@ from vector.kernel.hardware import detect
 from vector.voice.endpoint import EndpointConfig
 from vector.voice.ports import Location, VoiceUnavailable
 from vector.voice.session import SessionConfig
+from vector.voice.stt import VOCABULARY
 
 MANIFEST = Path(__file__).with_name("models.json")
 TTS_REPO = "supertone-oss-archive/supertonic-3"
@@ -96,6 +97,8 @@ class VoiceService:
         self._stt: Any = None
         self._wake_stt: Any = None
         self._tts: Any = None
+        # short lines already synthesised, kept between sessions while the voice is loaded
+        self.phrases: dict[tuple[str, str], list[Any]] = {}
         self._sessions = 0
         self._last_release = time.monotonic()
         self._unload_handle: asyncio.TimerHandle | None = None
@@ -211,6 +214,7 @@ class VoiceService:
             endpoint=EndpointConfig(end_silence_ms=float(self.config.end_silence_ms)),
             speed=self.config.speed,
             wake_mode=wake_mode,
+            vocabulary=VOCABULARY,
         )
 
     # ---- lifetime ---------------------------------------------------------------------------
@@ -235,6 +239,7 @@ class VoiceService:
             if self._tts is not None:
                 self._tts.unload()
             self._tts = None
+            self.phrases.clear()
 
     def close(self) -> None:
         self.unload()

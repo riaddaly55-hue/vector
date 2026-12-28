@@ -2,6 +2,7 @@
  * imagers, distance sensors, inertial units, fusion, calibration, diagnostics, environment and the
  * data-sheet library. Every run goes through Guardian (``sensor.*``); no sensor is read. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePlayback } from "../viewer/usePlayback";
 import { api } from "../api/client";
 import { LineChart } from "../flight/LineChart";
 import { useI18n } from "../i18n/I18n";
@@ -39,6 +40,7 @@ function Stage({ r, chosen, onPick, onMove }: { r: Result; chosen: number; onPic
   const { t } = useI18n();
   const canvas = useRef<HTMLCanvasElement>(null), scene = useRef<SensorScene | null>(null), last = useRef<{ key: string; eye: Eye } | null>(null), touch = useRef({ onPick, onMove });
   const [time, setTime] = useState(0), [playing, setPlaying] = useState(true), [ok, setOk] = useState(true);
+  usePlayback(setPlaying);
   const input = useMemo(() => sceneOf(r, chosen)!, [r, chosen]), moving = input.kind === "attitude" || input.kind === "beam";
   const span = input.kind === "attitude" ? n(r.body.seconds) || 60 : 3;
   useEffect(() => { touch.current = { onPick, onMove }; });

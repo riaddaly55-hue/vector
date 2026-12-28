@@ -6,7 +6,14 @@ The Core coordinates; it does not contain provider code. Model calls go Core -> 
 
 from vector.core.context import ContextBundle, ContextManager, ContextOverflow
 from vector.core.lifecycle import TERMINAL, InvalidTransition, TaskState
-from vector.core.orchestrator import ChatCommand, CoreConfig, CoreEngine, Emit, TaskOutcome
+from vector.core.orchestrator import (
+    ChatCommand,
+    CoreConfig,
+    CoreEngine,
+    Emit,
+    StudioModel,
+    TaskOutcome,
+)
 from vector.core.understanding import Understanding, understand
 from vector.core.verification import Check, Verification
 
@@ -21,6 +28,7 @@ __all__ = [
     "CoreEngine",
     "Emit",
     "InvalidTransition",
+    "StudioModel",
     "TaskOutcome",
     "TaskState",
     "Understanding",

@@ -1,5 +1,6 @@
 /** 3D playback of one simulated flight with live telemetry and charts that share its clock. */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { usePlayback } from "../viewer/usePlayback";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
 import { createFlightScene, type FlightScene } from "./flightScene";
@@ -60,6 +61,7 @@ export function Playback({ d, events }: { d: SimData; events: Events }) {
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [playing, end, rate]);
+  usePlayback((on) => { if (on) setTime((now) => (now >= end ? 0 : now)); setPlaying(on); });
   useEffect(() => { if (time >= end) setPlaying(false); }, [time, end]);
 
   const charts = useMemo(() => {

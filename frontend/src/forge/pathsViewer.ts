@@ -2,6 +2,7 @@
  * the level chosen; for milling also the block as the simulated cutter leaves it. */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { segments, type PathsData } from "./pathsMath";
 import { power } from "../render3d/power";
 
@@ -48,6 +49,7 @@ export class PathsViewer {
     this.camera.far = r * 100;
     this.camera.position.copy(middle).add(new THREE.Vector3(0.55, 0.75, 1).normalize().multiplyScalar((r / Math.sin((17.5 * Math.PI) / 180)) * 1.08));
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    remote(this.controls);
     this.controls.target.copy(middle);
     this.controls.enableDamping = true;
     this.controls.addEventListener("change", () => this.request());

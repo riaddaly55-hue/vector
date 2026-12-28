@@ -10,6 +10,7 @@
  * chat and direct edits meet on one job id.
  */
 import { power } from "../render3d/power";
+import { viewers } from "../viewer/control";
 import { newLamp, type Lamp } from "../render3d/lamps";
 import { LightPanel, NO_LAMPS, referenceLux, type LightState } from "./LightPanel";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -697,6 +698,21 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     return r.current.nodeList().find((n) => n.name === selected) ?? null;
   }, [selected]);
   const busy = status.kind === "busy";
+  // the same remote control as every view, plus what only the studio can do
+  const remoteNow = useRef({ undo, redo, play: () => {}, pause: stopPlay });
+  remoteNow.current = {
+    undo, redo, pause: stopPlay,
+    play: () => {
+      if (keys.length) return play();
+      const m = result?.motions?.[0];
+      if (m) setOpening({ motion: m.name }); // the design's own first motion
+    },
+  };
+  const canPlay = keys.length > 0 || !!result?.motions?.length;
+  useEffect(() => viewers.register({
+    explode: setExplode, undo: () => remoteNow.current.undo(), redo: () => remoteNow.current.redo(),
+    ...(canPlay ? { play: () => remoteNow.current.play(), pause: () => remoteNow.current.pause() } : {}),
+  }), [canPlay]);
   const h = history.current;
   const openHolo = async () => {
     if (!job || !result) return;

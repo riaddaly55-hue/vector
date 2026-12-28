@@ -31,6 +31,9 @@ class OwnerSettings(BaseModel):
     explain_before_acting: Literal["none", "one_line", "short_plan"] = "one_line"
     initiative: Literal["low", "medium", "high"] = "high"
     interaction_style: Literal["partner", "executor", "teacher"] = "partner"
+    # how much humour, and how much is said aloud ("more serious", "talk less" change them)
+    humour: Literal["off", "dry", "more"] = "dry"
+    talk: Literal["minimal", "short", "full"] = "short"
 
 
 DEFAULT = OwnerSettings()

@@ -5,6 +5,10 @@
 - **One encoder pass.** Whisper always encodes a 30 s window, which is most of the cost of a short
   utterance (1.4 s of 1.8 s for small on two threads). Language detection and transcription share
   that pass instead of computing it twice (see ``_EncoderReuse``).
+- **Only as much window as the speech needs.** The encoder accepts shorter inputs, so the padding
+  after the utterance is cut to ``MARGIN_S``. Measured on two CPU threads: 2.4-3.3 s became
+  0.5-1.2 s per command with the same words; margins below about 2 s start to repeat words.
+- **Vocabulary.** The names the owner uses (workspaces, parts, units) are given as a short prompt.
 - **Arabic routing.** An optional second model can be configured for Arabic (``arabic_model``),
   e.g. large-v3-turbo, which is far more accurate on Arabic but heavier. The main model detects the
   language; Arabic audio is then transcribed by the Arabic model. Which models are used, and why,
@@ -19,13 +23,18 @@ from __future__ import annotations
 import importlib
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from vector.voice.audio import SAMPLE_RATE
 from vector.voice.ports import Location, Transcript, TranscriptSegment, VoiceUnavailable
 
+MARGIN_S = 4.0  # silence kept after the speech when the encoder window is cut
+VOCABULARY = {
+    "en": "Vector, studio, robotic arm, gearbox, bracket, stress, torque, rotate, explode, zoom.",
+    "ar": "فيكتور، الاستوديو، دراع روبوت، الموديل، لف شمال، لف يمين، قرب، فك، عزم، إجهاد، موتور.",
+}
 TOKENS_PER_S = 12  # measured references peak at 10.2 tokens/s (Egyptian), 8.5 (FLEURS Arabic)
 
 
@@ -58,6 +67,7 @@ class _EncoderReuse:
         self._encode = model.encode
         self._pending: tuple[Any, Any] | None = None
         self.hits = 0  # encoder passes saved
+        self.keep: int | None = None  # frames of the window that hold speech and its margin
         model.encode = self.encode
 
     def first_window(self, model: Any, audio: Any) -> Any:
@@ -66,7 +76,7 @@ class _EncoderReuse:
         # the same slice WhisperModel.transcribe takes for its first window (last frame dropped)
         frames = min(fx.nb_max_frames, max(features.shape[-1] - 1, 1))
         window = self._pad(features[:, :frames], fx.nb_max_frames)
-        output = self._encode(window)
+        output = self._encode(self._cut(window))
         self._pending = (window, output)
         return output
 
@@ -82,7 +92,13 @@ class _EncoderReuse:
         ):
             self.hits += 1
             return pending[1]
-        return self._encode(features)
+        return self._encode(self._cut(features))
+
+    def _cut(self, features: Any) -> Any:
+        """Without the padding the encoder does not need (an even number of frames)."""
+        if self.keep is None or features.shape[-1] <= self.keep:
+            return features
+        return self._np.ascontiguousarray(features[..., : self.keep])
 
     def _pad(self, features: Any, frames: int) -> Any:
         np = self._np
@@ -157,6 +173,7 @@ class WhisperRecognizer:
         language: str | None = None,
         allowed_languages: Sequence[str] = ("ar", "en"),
         prompt: str | None = None,
+        vocabulary: Mapping[str, str] | None = None,
         fast: bool = False,
     ) -> Transcript:
         np = self._np
@@ -164,6 +181,12 @@ class WhisperRecognizer:
         dur = len(audio) / SAMPLE_RATE
         t0 = time.perf_counter()
         with self._lock:
+            # one window of up to 30 s: longer audio is encoded in several full windows
+            keep = min(3000, round((dur + MARGIN_S) * 50) * 2) if dur + MARGIN_S < 30 else None
+            for name, d in self._dirs.items():
+                if d is not None:
+                    self._model(name)
+                    self._reuse[name].keep = keep
             if language is None:
                 language, lprob = self.detect(audio, allowed_languages)
             else:
@@ -178,6 +201,7 @@ class WhisperRecognizer:
                 vad_filter=False,
                 condition_on_previous_text=False,
                 initial_prompt=prompt,
+                hotwords=(vocabulary or {}).get(language),
                 without_timestamps=fast,
                 **decode_guards(dur),
             )

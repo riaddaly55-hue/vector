@@ -1,5 +1,6 @@
 /** The wearer's view while the head moves: the real thing and the drawing that should lie on it. */
 import { useEffect, useRef, useState } from "react";
+import { usePlayback } from "../viewer/usePlayback";
 import { useI18n } from "../i18n/I18n";
 import { pick, type Data } from "../sensors/spec";
 
@@ -8,6 +9,7 @@ const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [
 
 export function OverlayStage({ d }: { d: Data }) {
   const { t } = useI18n(), canvas = useRef<HTMLCanvasElement>(null), [at, setAt] = useState(0), [playing, setPlaying] = useState(true);
+  usePlayback(setPlaying);
   const real = pick(d, "view.real") as P[][], drawn = pick(d, "view.drawn") as P[][], [w, h] = d.size as P, count = real.length, frame = Math.min(count - 1, Math.floor(at * count));
   useEffect(() => {
     if (!playing) return;

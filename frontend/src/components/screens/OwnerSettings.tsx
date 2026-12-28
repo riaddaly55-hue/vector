@@ -14,6 +14,8 @@ export const OWNER_FIELDS = [
   "explain_before_acting",
   "initiative",
   "interaction_style",
+  "humour",
+  "talk",
 ] as const;
 type Field = (typeof OWNER_FIELDS)[number];
 type Settings = Record<Field, string>;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { captureTokenFromLocation, connectWith, TOKEN_LOST, type AccessResult } from "./api/client";
 import { ChatStore } from "./chat/store";
 import { Home } from "./components/home/Home";
@@ -6,11 +6,16 @@ import { Shell } from "./components/shell/Shell";
 import { Wordmark } from "./components/ui/Wordmark";
 import { useStageFit } from "./components/shell/stage";
 import { I18nProvider, useI18n } from "./i18n/I18n";
-import { motion, type WakeSource } from "./motion/controller";
+import { motion } from "./motion/controller";
 import type { Choreography } from "./motion/choreo";
 import { Presence } from "./motion/Presence";
 import { OrbLayer } from "./orb/OrbLayer";
 import { DASHBOARD_PLACEMENT, HOME_PLACEMENT } from "./orb/placement";
+import { readAsk, STUDIO_EVENT } from "./components/chat/studioEvent";
+import { useVoice, voiceCoreState } from "./voice/useVoice";
+import { VoiceBar } from "./voice/VoiceBar";
+import { followResults } from "./workspaces/results";
+import { Workspaces } from "./workspaces/store";
 
 /** Shown without a valid token: paste the link (GitHub's sign-in drops what follows its #) or the token. */
 function Connect({ lost, onToken }: { lost: boolean; onToken: () => void }) {
@@ -73,56 +78,73 @@ export const WAKE_REVEAL_DELAY = 160;
 export const HOME_REVEAL_DELAY = 140;
 
 /**
- * Hidden by default, available on demand: the app opens on the home screen (Orb, clock, date). Ctrl/⌘+K or
- * a click on the Orb wakes the workspaces, which today is the existing dashboard with every screen it
- * reaches; Esc returns home. The one Orb stays mounted across views and only moves and scales; the views
+ * Voice first: the app opens on the home screen (Orb, clock, date). A click on the Orb switches the
+ * microphone on; results open by themselves. Ctrl/⌘+K wakes the workspaces and the text, and so does the
+ * Orb where VECTOR's voice is not installed; Esc returns home. The one Orb stays mounted across views and only moves and scales; the views
  * enter and leave with motion (`Presence`), never in a single frame. The conversation lives here, not in the
  * workspaces, so an answer that is still streaming survives a return home.
  */
 function Main() {
   const fit = useStageFit();
-  const [view, setView] = useState<View>("home");
-  const current = useRef<View>("home");
   const chat = useMemo(() => new ChatStore(), []);
   useEffect(() => () => chat.dispose(), [chat]);
+  const ws = useMemo(() => new Workspaces(), []);
+  useEffect(() => followResults(chat, ws), [chat, ws]);
+  const shown = useSyncExternalStore(ws.subscribe, () => ws.state.shown);
+  const view: View = shown ? "workspaces" : "home";
+  const voice = useVoice(chat, ws);
 
-  const go = useCallback((to: View, source: WakeSource = "keyboard") => {
-    if (current.current === to) {
-      // already there: the Orb still answers, so no request goes without feedback
-      if (to === "workspaces") motion.emit({ type: "acknowledge" });
-      return;
-    }
-    current.current = to;
-    motion.setView(to);
-    motion.emit(to === "workspaces" ? { type: "wake", source } : { type: "home" });
-    setView(to);
-  }, []);
+  // the Orb answers every wake and every return, whoever asked for it
+  const was = useRef<View>("home");
+  useLayoutEffect(() => {
+    if (was.current === view) return;
+    was.current = view;
+    motion.setView(view);
+    motion.emit(view === "workspaces" ? { type: "wake", source: ws.state.by } : { type: "home" });
+  }, [view, ws]);
+  // on the home screen nothing else tells the Orb what is going on
+  const heard = voiceCoreState(voice.view);
+  useEffect(() => {
+    if (view === "home") motion.emit({ type: "activity", state: heard ?? "idle" });
+  }, [view, heard]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        go("workspaces", "keyboard");
+        if (ws.state.shown) motion.emit({ type: "acknowledge" }); // no request goes without an answer
+        else ws.wake("keyboard");
+        if (voice.usable) ws.setChat(true, "keyboard"); // where VECTOR talks, Ctrl+K is for the text
       }
+      if (e.key === "Escape" && !e.defaultPrevented && !ws.state.shown && voice.live) voice.client.stop();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go]);
+  }, [ws, voice.live, voice.usable, voice.client]);
+  useEffect(() => {
+    const onStudio = (e: Event) => ws.open("studio", { ...readAsk((e as CustomEvent<unknown>).detail) }, "pointer", { fresh: true });
+    window.addEventListener(STUDIO_EVENT, onStudio);
+    return () => window.removeEventListener(STUDIO_EVENT, onStudio);
+  }, [ws]);
 
   const onWorkspacesEnter = useCallback((c: Choreography) => motion.sequence(c.groupsAt, c.membersAt, c.duration), []);
   const onWorkspacesReady = useCallback(() => motion.emit({ type: "ready" }), []);
-  const goHome = useCallback(() => go("home"), [go]);
-  const wake = useCallback(() => go("workspaces", "pointer"), [go]);
+  const onOrb = () => {
+    if (voice.live) voice.client.stop();
+    else if (voice.usable) void voice.client.start();
+    else ws.wake("pointer");
+  };
 
   return (
     <div className="vx-viewport" data-view={view}>
       <OrbLayer placement={view === "home" ? HOME_PLACEMENT : DASHBOARD_PLACEMENT} fit={fit} />
       <Presence show={view === "home"} enter={{ delay: HOME_REVEAL_DELAY }}>
-        <Home fit={fit} onOpen={wake} />
+        <Home fit={fit} onOpen={onOrb} voice={voice.live ? "live" : voice.usable ? "ready" : null} />
       </Presence>
       <Presence show={view === "workspaces"} enter={{ delay: WAKE_REVEAL_DELAY }} onEnter={onWorkspacesEnter} onEntered={onWorkspacesReady}>
-        <Shell fit={fit} chat={chat} onHome={goHome} />
+        <Shell fit={fit} chat={chat} ws={ws} voice={voice} />
       </Presence>
+      <VoiceBar voice={voice} />
     </div>
   );
 }

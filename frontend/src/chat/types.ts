@@ -51,6 +51,7 @@ export interface Understanding {
 /** Server -> client frames. Task events carry request_id, task_id and conversation_id. */
 export interface ServerEvent {
   type: string;
+  execution_id?: string;
   request_id?: string;
   task_id?: string;
   conversation_id?: string;

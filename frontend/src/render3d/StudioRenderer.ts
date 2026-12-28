@@ -11,6 +11,7 @@
 import { buildLamps, disposeLamps, glowNits, seen, type Glow, type Lamp } from "./lamps";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
@@ -244,6 +245,7 @@ export class StudioRenderer {
     this.scene.add(this.root, this.edges);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    remote(this.controls);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.addEventListener("start", () => { this.moving = true; this.kick(); });

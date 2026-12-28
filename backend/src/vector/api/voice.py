@@ -8,6 +8,9 @@ Client -> server, JSON text frames:
   {"type": "mic.state", "on": bool, "muted"?: bool}
   {"type": "wake.mode", "enabled": bool}
   {"type": "speak.text", "text": "...", "language"?: "ar"|"en"}
+  {"type": "ui.context", "model_open": bool, "studio"?: {...}, "conversation_id"?: "..."}
+  {"type": "approval.decided", "approval_id": "...", "approve": bool}
+  {"type": "ui.unable"}  (what is open cannot do the last ``ui.command``: VECTOR says so)
   {"type": "turn.cancel"} | {"type": "playback.state", "playing": bool}
   {"type": "session.stop"} | {"type": "ping"}
 Client -> server, binary frames: PCM16 little-endian mono 16 kHz, whole 512-sample frames;
@@ -18,7 +21,10 @@ Server -> client, JSON: ``ready``, ``voice.state``, ``vad.start``, ``vad.end``, 
 ``stt.partial``, ``stt.final``, ``wake.detected``, Core's ``task.*``/``chat.*`` events (marked
 ``"source": "voice"``), ``tts.start``, ``tts.chunk`` (followed by its audio as one binary frame:
 PCM16 mono at the chunk's sample rate), ``tts.end``, ``playback.stop``, ``voice.unavailable``,
-``error``, ``pong``, ``session.stopped``.
+``error``, ``pong``, ``session.stopped``; ``turn.started`` (request id and words of a spoken
+request), ``ui.command`` (``vector.voice.commands``: what the interface is asked to do),
+``approval.ask`` (with the one-time word to show, for low-risk steps) and ``approval.closed``.
+All of them are documented in docs/interface-contract.md.
 """
 
 from __future__ import annotations
@@ -35,9 +41,12 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from vector.api.auth import tokens_match
 from vector.api.data import Ctx
+from vector.api.voice_approvals import GuardianApprovals
+from vector.core import StudioModel
+from vector.kernel import persona
 from vector.voice.audio import FRAME_BYTES
 from vector.voice.ports import VoiceUnavailable
-from vector.voice.session import VoiceSession
+from vector.voice.session import ViewContext, VoiceSession
 from vector.voice.wake import WakePhrases, WakeSpotter
 
 log = logging.getLogger(__name__)
@@ -82,7 +91,7 @@ class _Speak(BaseModel):
 
 class _Simple(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    type: Literal["turn.cancel", "session.stop", "ping"]
+    type: Literal["turn.cancel", "ui.unable", "session.stop", "ping"]
 
 
 class _Playback(BaseModel):
@@ -91,8 +100,30 @@ class _Playback(BaseModel):
     playing: bool
 
 
+class _Context(BaseModel):
+    """What the interface shows: commands about "it", and requests about the open model."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["ui.context"]
+    model_open: bool = False
+    studio: StudioModel | None = None
+    conversation_id: str | None = Field(default=None, max_length=64)
+
+
+class _Decided(BaseModel):
+    """A button of the approval card was pressed and Guardian has the decision."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["approval.decided"]
+    approval_id: str = Field(max_length=80)
+    approve: bool
+
+
 _Inbound = TypeAdapter(
-    Annotated[_Start | _Mic | _Wake | _Speak | _Simple | _Playback, Field(discriminator="type")]
+    Annotated[
+        _Start | _Mic | _Wake | _Speak | _Simple | _Playback | _Context | _Decided,
+        Field(discriminator="type"),
+    ]
 )
 
 
@@ -111,10 +142,15 @@ async def voice_socket(ws: WebSocket) -> None:
     c.guardian.audit.append(ACTOR, "voice.connect", "ok", {})
     service = c.voice
     lock = asyncio.Lock()
+    warm: asyncio.Task[None] | None = None
     session: VoiceSession | None = None
 
     def audit(action: str, result: str, detail: dict[str, Any]) -> None:
         c.guardian.audit.append(ACTOR, action, result, detail)
+
+    def save_settings(settings: persona.OwnerSettings) -> None:
+        persona.OwnerSettingsStore(c.db).save(settings)
+        audit("owner.settings.update", "ok", {"by": "voice"})
 
     async def send(event: dict[str, Any]) -> None:
         if ws.client_state is not WebSocketState.CONNECTED:
@@ -177,6 +213,9 @@ async def voice_socket(ws: WebSocket) -> None:
             wake=wake,
             audit=audit,
             actor=ACTOR,
+            approvals=GuardianApprovals(c),
+            save_settings=save_settings,
+            phrases=service.phrases,
         )
         await s.start()
         service.acquire()
@@ -227,6 +266,8 @@ async def voice_socket(ws: WebSocket) -> None:
                     await send({"type": "error", "code": "already_started"})
                 else:
                     session = await start(msg)
+                    if session is not None:
+                        warm = asyncio.create_task(session.warm_up())
             elif session is None:
                 await send({"type": "error", "code": "not_started"})
             elif isinstance(msg, _Mic):
@@ -238,10 +279,18 @@ async def voice_socket(ws: WebSocket) -> None:
                     await unavailable(exc)
             elif isinstance(msg, _Speak):
                 await session.speak(msg.text, msg.language)
+            elif isinstance(msg, _Context):
+                session.view = ViewContext(model_open=msg.model_open, studio=msg.studio)
+                if msg.conversation_id:
+                    session.conversation_id = msg.conversation_id
+            elif isinstance(msg, _Decided):
+                await session.decided(msg.approval_id, msg.approve)
             elif isinstance(msg, _Playback):
                 await session.on_playback(msg.playing)
             elif msg.type == "turn.cancel":
                 await session.cancel_turn()
+            elif msg.type == "ui.unable":
+                await session.unable()
             elif msg.type == "session.stop":
                 await session.close()
                 audit("voice.session", "stopped", session.snapshot() | {"timings": None})
@@ -251,6 +300,8 @@ async def voice_socket(ws: WebSocket) -> None:
     except (WebSocketDisconnect, ConnectionError):
         pass
     finally:
+        if warm is not None:
+            warm.cancel()
         if session is not None:
             with contextlib.suppress(BaseException):
                 await session.close()

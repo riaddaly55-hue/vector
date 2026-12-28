@@ -7,10 +7,11 @@ import { ClockWidget } from "./ClockWidget";
 /**
  * The idle home screen: the Orb, the clock and the date on pure black, and nothing else
  * ("HIDDEN BY DEFAULT — AVAILABLE ON DEMAND"). The Orb itself is drawn by the app-level `OrbLayer` at
- * `HOME_PLACEMENT`; this view adds the clock and an invisible hit target over the Orb that opens the
- * workspaces (as do Ctrl/⌘+K).
+ * `HOME_PLACEMENT`; this view adds the clock and an invisible hit target over the Orb: a click switches the
+ * microphone on (and off) where VECTOR's voice is installed, and opens the workspaces where it is not
+ * (Ctrl/⌘+K always opens them).
  */
-export function Home({ fit, onOpen }: { fit: StageFit; onOpen: () => void }) {
+export function Home({ fit, onOpen, voice = null }: { fit: StageFit; onOpen: () => void; voice?: "ready" | "live" | null }) {
   const { t } = useI18n();
   const now = useClock();
   const hit = stageHitCircle(HOME_PLACEMENT);
@@ -20,13 +21,13 @@ export function Home({ fit, onOpen }: { fit: StageFit; onOpen: () => void }) {
       <button
         type="button"
         className="vx-orb-hit"
-        aria-label={t("home.open")}
+        aria-label={t(voice === "live" ? "voice.stop" : voice === "ready" ? "voice.orb" : "home.open")}
         aria-describedby="vx-home-hint"
         onClick={onOpen}
         style={{ left: hit.cx - hit.r, top: hit.cy - hit.r, width: 2 * hit.r, height: 2 * hit.r }}
       />
       <span id="vx-home-hint" className="vx-sr">
-        {t("home.open_hint")}
+        {t(voice ? "voice.orb_hint" : "home.open_hint")}
       </span>
     </main>
   );

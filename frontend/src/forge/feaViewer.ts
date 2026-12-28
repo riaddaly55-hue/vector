@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { colours, creases, norms, type DecodedFea } from "./feaMath";
 import { power } from "../render3d/power";
 
@@ -91,6 +92,7 @@ export class FeaViewer {
     this.camera.position.copy(centre).add(dir);
     this.camera.updateProjectionMatrix();
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    remote(this.controls);
     this.controls.target.copy(centre);
     this.controls.enableDamping = true;
     this.controls.minDistance = size * 0.1;

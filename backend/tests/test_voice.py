@@ -667,6 +667,7 @@ def test_voice_settings_defaults_and_preview_profile() -> None:
     assert s.voice_allow_cloud_audio is False and s.voice_verify_models is True
     assert s.voice_wake_phrases == ["vector", "فيكتور"]
     assert load_profile_yaml("preview")["voice_enabled"] is False
+    assert load_profile_yaml("try")["voice_enabled"] is True  # voice first (directive #9 B)
 
 
 # ---- API ------------------------------------------------------------------------------------

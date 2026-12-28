@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import {
   coastLines,
   fieldColor,
@@ -86,6 +87,7 @@ export class Globe {
     this.camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
     this.camera.position.set(0.9, 1.2, 3.4);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    remote(this.controls);
     this.controls.enableDamping = true;
     this.controls.minDistance = 1.3;
     this.controls.maxDistance = 8;

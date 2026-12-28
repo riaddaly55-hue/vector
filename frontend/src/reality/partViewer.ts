@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { decode } from "./buffers";
 import { power } from "../render3d/power";
 
@@ -65,6 +66,7 @@ export class PartViewer {
     this.camera.position.set(size * 0.9, size * 0.75, size * 1.05);
     this.camera.updateProjectionMatrix();
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    remote(this.controls);
     this.controls.enableDamping = true;
     this.controls.minDistance = size * 0.3;
     this.controls.maxDistance = size * 6;

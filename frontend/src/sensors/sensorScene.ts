@@ -2,6 +2,7 @@
  * front of its target, a beam, attitudes and calibration views. Metres, z up. */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { net, reach, type Block, type Mount, type V3 } from "./sight";
@@ -214,6 +215,7 @@ export function createSensorScene(canvas: HTMLCanvasElement, d: SceneInput, touc
   scene.add(key, key.target, rim, rim.target, new THREE.HemisphereLight(0xffe2b8, 0x120c06, 0.4));
 
   const controls = new OrbitControls(camera, canvas);
+  remote(controls);
   controls.maxPolarAngle = Math.PI * 0.495;
   const draw = () => renderer.render(scene, camera);
   controls.addEventListener("change", draw);

@@ -2,6 +2,7 @@
  * belts, shafts, bearings and small elements, each with its calculation and a moving 3D drawing.
  * Every run goes through Guardian (``actuator.*``). */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePlayback } from "../viewer/usePlayback";
 import { api } from "../api/client";
 import { LineChart, type Mark, type Series } from "../flight/LineChart";
 import { useI18n } from "../i18n/I18n";
@@ -24,6 +25,7 @@ function Stage({ r }: { r: Result }) {
   const { t } = useI18n();
   const canvas = useRef<HTMLCanvasElement>(null), scene = useRef<ActuatorScene | null>(null);
   const [turn, setTurn] = useState(0), [playing, setPlaying] = useState(true), [rate, setRate] = useState(1), [ok, setOk] = useState(true);
+  usePlayback(setPlaying);
   const end = r.mode === "servo" ? (arr(r.out.data, "simulation.log.t_s").at(-1) ?? 1) : 0;
   useEffect(() => {
     const c = canvas.current;

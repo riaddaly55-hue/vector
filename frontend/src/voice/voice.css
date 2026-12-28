@@ -1,0 +1,10 @@
+/* the microphone's light and Guardian's question, over every screen (colours from theme/tokens.css) */
+.vx-voice-bar { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 900; display: inline-flex; align-items: center; gap: 10px; max-width: 92vw; padding: 6px 14px; font-size: 14px; color: var(--vx-text); background: rgba(0, 0, 0, 0.72); border: 1px solid var(--vx-accent-line); border-radius: var(--vx-radius-sm); }
+.vx-voice-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--vx-accent); }
+.vx-voice-dot[data-muted="true"] { background: var(--vx-danger); }
+.vx-voice-bar button, .vx-voice-ask button { padding: 6px 12px; font: inherit; color: var(--vx-accent); background: transparent; border: 1px solid var(--vx-accent-line); border-radius: var(--vx-radius-sm); cursor: pointer; }
+.vx-voice-ask { position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%); z-index: 901; width: min(460px, 92vw); padding: 16px 20px; color: var(--vx-text); background: #000; border: 1px solid var(--vx-accent); border-radius: var(--vx-radius-sm); }
+.vx-voice-ask h2 { margin: 0 0 6px; font-size: 16px; font-weight: 500; }
+.vx-voice-ask p { margin: 6px 0; }
+.vx-voice-ask div { display: flex; gap: 10px; margin-top: 10px; }
+.vx-voice-word { color: var(--vx-accent-hot); font-size: 20px; }

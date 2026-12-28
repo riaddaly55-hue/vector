@@ -67,6 +67,10 @@ export interface VoiceHooks {
   onSpeech?: (active: boolean, level: number) => void;
   /** a voice turn reached Core's terminal event (the conversation can be reloaded) */
   onTurnDone?: (conversationId: string | null) => void;
+  /** every event of the voice connection except audio (docs/interface-contract.md lists them) */
+  onEvent?: (event: Record<string, unknown> & { type: string }) => void;
+  /** the voice connection ended, for any reason */
+  onClosed?: () => void;
 }
 
 const OFF: VoiceView = {
@@ -90,6 +94,7 @@ export class VoiceClient {
   private pendingAudio: { sampleRate: number } | null = null;
   private generation = 0;
   private pendingFrames: ArrayBuffer[] = [];
+  private leaving = false;
 
   constructor(private readonly deps: VoiceDeps = {}, private readonly hooks: VoiceHooks = {}) {}
 
@@ -179,6 +184,28 @@ export class VoiceClient {
     this.json({ type: "turn.cancel" });
   }
 
+  /** What the interface shows: commands about "it" and requests about the open model use this. */
+  sendContext(ctx: { model_open: boolean; studio?: unknown; conversation_id?: string }): void {
+    if (this.ready) this.json({ type: "ui.context", ...ctx });
+  }
+
+  /** What is open could not do the last spoken command: VECTOR says so. */
+  unable(): void {
+    this.json({ type: "ui.unable" });
+  }
+
+  /** A button of the approval card was pressed; Guardian has the decision already. */
+  decided(approvalId: string, approve: boolean): void {
+    this.json({ type: "approval.decided", approval_id: approvalId, approve });
+  }
+
+  /** Switch the microphone off once VECTOR has finished its sentence. */
+  stopAfterSpeech(): void {
+    this.capture?.setMuted(true);
+    this.leaving = true;
+    setTimeout(() => { if (this.leaving) this.stop(); }, 6000);
+  }
+
   setWakeMode(enabled: boolean): void {
     this.json({ type: "wake.mode", enabled });
   }
@@ -189,7 +216,9 @@ export class VoiceClient {
   }
 
   private teardown(): void {
+    const was = this.ready;
     this.ready = false;
+    this.leaving = false;
     this.pendingFrames = [];
     const s = this.socket;
     this.socket = null; // first: nothing more is sent once stop has been decided
@@ -209,6 +238,7 @@ export class VoiceClient {
     this.hooks.onMic?.(false);
     this.hooks.onInputLevel?.(0);
     this.hooks.onSpeech?.(false, 0);
+    if (was) this.hooks.onClosed?.();
   }
 
   private json(obj: object): void {
@@ -227,6 +257,7 @@ export class VoiceClient {
 
   private onPlaying(playing: boolean): void {
     if (!playing) this.hooks.onSpeech?.(false, 0);
+    if (!playing && this.leaving) return this.stop();
     this.json({ type: "playback.state", playing });
   }
 
@@ -281,6 +312,7 @@ export class VoiceClient {
           this.hooks.onTurnDone?.(typeof ev.conversation_id === "string" ? ev.conversation_id : null);
         }
     }
+    if (typeof ev.type === "string") this.hooks.onEvent?.(ev as Record<string, unknown> & { type: string });
   }
 }
 

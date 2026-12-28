@@ -7,7 +7,8 @@ This is the owner's way to use V.E.C.T.O.R. without installing anything. The cod
 
 | On | Off |
 |---|---|
-| Conversation and missions in the HUD (English and Arabic) | Voice (no microphone in a codespace) |
+| **Voice first**: click the Orb and talk, in Egyptian Arabic, English or a mix (your browser records and plays; recognition and VECTOR's voice run in the codespace, no audio is stored) | |
+| Conversation and missions in the HUD (English and Arabic) | |
 | Core planning by the **Gemini free tier** (`GEMINI_API_KEY`) | Local-model fallback (a codespace has no local model) |
 | Tools: math, units, statistics, simulation, CAD, scholarly search (OpenAlex, arXiv) | API docs (`/api/v1/docs`, `openapi.json` return 404) |
 | Guardian approvals you can **approve or deny from the HUD** | Public port (keep 8765 Private) |
@@ -25,16 +26,31 @@ This is the owner's way to use V.E.C.T.O.R. without installing anything. The cod
 4. The terminal prints, between two lines of dashes:
    `Open the HUD: https://<codespace>-8765.app.github.dev/#token=…`. Open that link. GitHub
    asks you to sign in because the forwarded port is **private**.
-5. Click the Orb to open the workspaces, type a mission in **Ask V.E.C.T.O.R....** and press
-   Enter. The answer shows the steps that ran, the checks, and a footer such as
+   If the page says **Connect to V.E.C.T.O.R.** instead (the sign-in dropped the end of the link),
+   run `./scripts/hud-link.sh` in the terminal and paste the whole link, or only the token, into
+   the field there.
+5. **Talk:** click the Orb once and allow the microphone. A small light with *Listening* stays on
+   while it is on; click the Orb again, press Esc or say "go to sleep" to switch it off. Say for
+   example "Design a robotic arm with a 600 mm reach" or «صمم دراع روبوت مداه ستمية ملي»; the model
+   opens by itself, then "rotate it to the left", «قرّب شوية», "undo", "close".
+   **Type:** press Ctrl+K (or say "show the text"), write a mission in **Ask V.E.C.T.O.R....** and
+   press Enter. The answer shows the steps that ran, the checks, and a footer such as
    `Planned by gemini/… · 3 steps · verified`.
 6. A risky action (for example a home-device command) does not run by itself: it appears in the
    **Tasks** panel. Hover the row and press **Approve** or **Deny**. Approving runs that one held
    call (the grant is single-use and bound to its exact arguments), and the panel shows
    "Approved and run".
 
-Existing codespace: `git pull`, then `./scripts/try.sh` again. It installs new dependencies and
-rebuilds the HUD whenever the checked-out commit changed.
+Existing codespace: one command, whether V.E.C.T.O.R. is running or not. It gets the newest version,
+installs what is new (the voice models once, about 1 GB, with progress), restarts and prints the
+link:
+
+```bash
+./scripts/update.sh
+```
+
+On a weak laptop (a Chromebook, four cores or fewer) the 3D views start in **light mode** by
+themselves; say "full quality" or "light mode", or choose it in Settings.
 
 The observe-only preview (chat off, approvals read-only) is still available as
 `./scripts/preview.sh`.
@@ -86,7 +102,7 @@ direct model answer.
 | 23 | `Make a gear pair with 20 and 40 teeth, module 2 mm` | The modelling workspace opens with the gear pair in WebGL, turning at its real ratio (12 → −6 rpm, ω₂/ω₁ = −0.5) from the scene's motion laws, with contact ratio and clearances in Relationships. Pause, speed, explode, section and Fit view work. The reply is labelled as built by rules, not a model answer. |
 | 24 | Preview → **Structural & thermal**: run the cantilever beam, then **Heated plate** (also **Show the simulation** on a completed simulation step in a plan card) | The beam is drawn from the solver's real nodal displacements, scaled for display with the factor printed (e.g. ×100, tip 1.67 mm at n4), each member coloured by its computed stress (6.25 – 25 MPa) with the closed-form tip deflection beside it ("closed form agrees"). The heated plate shows every solver node as a heatmap cell (41 × 21, 300 – 315 K) with the hottest node ringed and the Fourier-series check (max difference 0.0127 K). Hover any member, node or cell for its number. |
 | 25 | Any planned mission (rows 1–11) on a day flash-lite's free quota is used up | The plan card and the theater say **Planned by gemini/gemini-3-flash-preview · fallback**: the router moved to Gemini's other free model (its own quota) instead of stopping. When both are used up the reply says so and that the quota resets at midnight Pacific (08:00 UTC), at once rather than after 90 s of retries. |
-| 26 | In try-it mode (no local voice models), press the **mic** once: read the notice, **Allow**, then **hold** the mic (or hold Space on it) and say `Model a 120 x 80 x 6 mm mounting plate with 2 holes of 8 mm diameter on a 60 mm pitch`; release. Switch the HUD to Arabic to speak Arabic. | Browser voice, labelled as such: nothing listens before you agree, and only while you hold. The Orb shows **Listening…** and a "● Listening · browser speech" chip shows the words as heard; on release they run as a normal request, and the reply to a spoken request is read aloud by your browser's voice ("Speaking · browser voice"; press the mic or Esc to stop). Typed requests are never spoken. In Chrome the audio of each press goes to Google's speech service; right-click the mic to turn browser speech off. |
+| 26 | Only where VECTOR's own voice is not installed: press the **mic** once: read the notice, **Allow**, then **hold** the mic (or hold Space on it) and say `Model a 120 x 80 x 6 mm mounting plate with 2 holes of 8 mm diameter on a 60 mm pitch`; release. Switch the HUD to Arabic to speak Arabic. | Browser voice, labelled as such: nothing listens before you agree, and only while you hold. The Orb shows **Listening…** and a "● Listening · browser speech" chip shows the words as heard; on release they run as a normal request, and the reply to a spoken request is read aloud by your browser's voice ("Speaking · browser voice"; press the mic or Esc to stop). Typed requests are never spoken. In Chrome the audio of each press goes to Google's speech service; right-click the mic to turn browser speech off. |
 | 27 | Open the conversation and type `hello Victor`; then tick **Private / local only** under the message box and send `My private note`; untick it. Also try the **local only** toggle on a project in the sidebar. | Plain chat is answered by Gemini and every reply is labelled **Gemini free tier · leaves this device** (owner decision for the try profile). A message marked local only shows a "local only" tag and is answered with an honest notice: no local model is installed in try mode, so it is not answered and nothing left the device. A confidential message earlier in the conversation no longer blocks later questions: it is left out of what is sent. |
 
 #### New in Directive #4 (engineering capabilities, generic textbook cases)

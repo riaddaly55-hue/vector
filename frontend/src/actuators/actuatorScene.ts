@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { beltPath, cardan, cycloidPose, flexPoint, lookup, meshAngle, planetaryPose, type Member } from "./motion";
@@ -562,6 +563,7 @@ export function createActuatorScene(canvas: HTMLCanvasElement, mode: string, dat
   scene.add(floor, grid);
 
   const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.02, 60), controls = new OrbitControls(camera, canvas);
+  remote(controls);
   controls.minDistance = 0.6;
   controls.maxDistance = 9;
   const view = made.side ? new THREE.Vector3(0.42, 0.34, 1) : new THREE.Vector3(0.5, 0.32, 1), half = size.clone().multiplyScalar(k / 2);

@@ -1,19 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { api } from "../../api/client";
+import { SIM_TOOLS, simulationOf } from "../../viewer/results";
 import { useI18n } from "../../i18n/I18n";
 
+export { SIM_TOOLS };
+
 const SimulationVisual = lazy(() => import("../../sim/SimulationVisual"));
-
-/** Tools whose runs are stored simulations the HUD can draw. */
-export const SIM_TOOLS: ReadonlySet<string> = new Set(["science.simulate_structural", "science.simulate_thermal"]);
-
-/** The simulation id a tool execution stored (its output's computation_id). */
-async function simulationOf(executionId: string): Promise<string> {
-  const view = await api.get<{ result?: { output?: { computation_id?: string } } }>(`/tools/executions/${encodeURIComponent(executionId)}`);
-  const id = view.result?.output?.computation_id;
-  if (!id) throw new Error("no_simulation");
-  return id;
-}
 
 /** "Show the simulation" for a completed structural or thermal step. */
 export function ViewSimulation({ executionId }: { executionId: string }) {

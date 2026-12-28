@@ -9,6 +9,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { remote } from "../viewer/orbit";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { decode } from "./buffers";
 import { coordinates, explodeOffset, worldPoses } from "./kinematics";
@@ -228,6 +229,7 @@ export class RealityViewer {
     this.camera = new THREE.PerspectiveCamera(32, 1, 0.001, 50);
     this.camera.position.set(0.22, 0.16, 0.26);
     this.controls = new OrbitControls(this.camera, this.canvas);
+    remote(this.controls);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.screenSpacePanning = true;

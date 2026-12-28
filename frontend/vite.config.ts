@@ -85,6 +85,8 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
+    // the list of names for commands is shared with the backend (src/components/shell/command.ts)
+    fs: { allow: ["..", "../backend/src/vector/config"] },
     // Same-origin in the browser; the dev server forwards API + WebSocket traffic.
     proxy: {
       "/api": { target: backend, changeOrigin: false, ws: true },

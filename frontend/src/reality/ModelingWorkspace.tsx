@@ -8,6 +8,8 @@
  * service and Guardian; showing or hiding a part, exploding, sectioning and the clock are view state only.
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { usePlayback } from "../viewer/usePlayback";
+import { viewers } from "../viewer/control";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
 import { motion } from "../motion/controller";
@@ -77,6 +79,9 @@ export default function ModelingWorkspace({ sceneId, onClose }: ModelingWorkspac
   const [solvers, setSolvers] = useState<SolverInfo[]>([]);
   const [sim, setSim] = useState<SimulationResult | null>(null);
   const [recent, setRecent] = useState<SceneBrief[]>([]);
+
+  usePlayback(setPlaying);
+  useEffect(() => viewers.register({ explode: setExplode }), []);
 
   // the Orb answers the opening and closing of a workspace, like every other workspace
   useEffect(() => {

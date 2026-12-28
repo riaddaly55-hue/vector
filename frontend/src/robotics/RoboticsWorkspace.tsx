@@ -1,6 +1,7 @@
 /** Robotics workspace (Directive #6 M2): assembly cells with several robots, motion around
  * obstacles, trajectories, poses and reach. Every run goes through Guardian (``robot.*``). */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePlayback } from "../viewer/usePlayback";
 import { api } from "../api/client";
 import { LineChart } from "../flight/LineChart";
 import { useI18n } from "../i18n/I18n";
@@ -51,6 +52,7 @@ function Stage({ r, q, time, onMove, seek }: { r: Result; q: number[] | null; ti
   const { t } = useI18n();
   const canvas = useRef<HTMLCanvasElement>(null), scene = useRef<RobotScene | null>(null), last = useRef<{ key: string; eye: Eye } | null>(null);
   const [playing, setPlaying] = useState(true), [rate, setRate] = useState(1), [ok, setOk] = useState(true);
+  usePlayback(setPlaying);
   const end = endOf(r), moved = useRef(onMove);
   useEffect(() => { moved.current = onMove; });
   useEffect(() => {

@@ -1,5 +1,3 @@
-import { STUDIO_EVENT, STUDIO_TOOLS } from "../chat/View3D";
-import { readAsk } from "../chat/studioEvent";
 import type { Lamp } from "../../render3d/lamps";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
@@ -33,11 +31,13 @@ import { motion } from "../../motion/controller";
 import { Presence } from "../../motion/Presence";
 import { useGlide } from "../../motion/useGlide";
 import { Backdrop } from "./Backdrop";
-import { parseCommand } from "./command";
+import { parseCommand, viewLabel } from "./command";
 import { CoreSlot } from "./CoreSlot";
 import { MissionTheater } from "./MissionTheater";
 import { stageStyle, type StageFit } from "./stage";
-import { useVoice } from "../../voice/useVoice";
+import type { Voice } from "../../voice/useVoice";
+import { voiceProblem } from "../../voice/VoiceBar";
+import type { OpenView, ViewName, Workspaces } from "../../workspaces/store";
 import { useBrowserVoice } from "../../voice/useBrowserVoice";
 import { perceptionApi } from "../../perception/api";
 import { camera } from "../../perception/camera";
@@ -66,11 +66,17 @@ const FeasibilityWorkspace = lazy(() => import("../../feasibility/FeasibilityWor
 const StudioWorkspace = lazy(() => import("../../studio/StudioWorkspace"));
 const MissionWorkspace = lazy(() => import("../../missions/MissionWorkspace"));
 const ResearchWorkspace = lazy(() => import("../../research/ResearchWorkspace"));
+const ResultWorkspace = lazy(() => import("../../viewer/ResultWorkspace"));
 const PreviewWorkspace = lazy(() => import("../../preview/PreviewWorkspace"));
 
-const voiceProblemKeys: Record<string, true> = Object.fromEntries(
-  ["mic_denied", "mic_no_device", "mic_unsupported", "mic_failed", "socket_closed", "unavailable_tts", "unavailable_stt", "unavailable_vad"].map((k) => [`voice.problem.${k}`, true]),
-);
+// the workspaces that need nothing but a way to close, with the words shown while they load
+const PLAIN: Partial<Record<ViewName, [ComponentType<{ onClose: () => void }>, MessageKey]>> = {
+  researchLab: [ResearchWorkspace, "rs.loading"], earth: [EarthWorkspace, "earth.loading"], feasibility: [FeasibilityWorkspace, "fz.loading"],
+  flight: [FlightWorkspace, "fl.loading"], actuators: [ActuatorWorkspace, "ac.loading"], robotics: [RoboticsWorkspace, "rb.loading"],
+  sensors: [SensorWorkspace, "sn.loading"], headset: [HeadsetWorkspace, "hs.loading"], protection: [ProtectWorkspace, "pr.loading"],
+  machine: [MachineWorkspace, "mc.loading"], electronics: [ElectronicsWorkspace, "ec.loading"], telemetry: [TelemetryWorkspace, "tm.loading"],
+  projects: [ProjectsWorkspace, "pj.loading"], testlab: [TestlabWorkspace, "tl.loading"], vlab: [VlabWorkspace, "vl.loading"],
+};
 
 // `to`: the design-sheet screen the item opens (null = the dashboard itself)
 const RAIL: { key: MessageKey; Icon: Icon; y: number; x: number; to: ScreenId | null }[] = [
@@ -112,8 +118,9 @@ interface ShellProps {
   fit: StageFit;
   /** The conversation, owned by the app so that it survives a return to the home screen. */
   chat: ChatStore;
-  /** Return to the home screen (Esc when no drawer or screen is open). */
-  onHome: () => void;
+  /** what is open (this view only draws it) */
+  ws: Workspaces;
+  voice: Voice;
 }
 
 /**
@@ -121,7 +128,7 @@ interface ShellProps {
  * the owner opens it from the home screen (Orb or Ctrl/⌘+K). The Orb in its centre is the app-level
  * `OrbLayer` at `DASHBOARD_PLACEMENT`; this view draws no orb, pedestal or floor of its own.
  */
-export function Shell({ fit, chat, onHome }: ShellProps) {
+export function Shell({ fit, chat, ws, voice }: ShellProps) {
   const { t, lang } = useI18n();
   const status = usePolling<SystemStatus>("/system/status", 2000);
   const [held, setHeld] = useState<string | null>(null);
@@ -130,57 +137,18 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const approvals = usePolling<{ items: ApprovalItem[] }>("/guardian/approvals?include=approved", 3000);
   const coreEvent = useLatestEvent("core.state");
   const now = useNow();
-  const [drawer, setDrawer] = useState<DrawerKind>(null);
-  const [screenId, setScreenId] = useState<ScreenId | null>(null);
-  // the modelling workspace: closed (null) or open on a scene (or on none yet)
-  const [modeling, setModeling] = useState<{ sceneId: string | null } | null>(null);
-  // the spatial intelligence workspace (camera perception, Day 5); the camera itself starts only from its button
-  const [spatial, setSpatial] = useState(false);
-  // the missions workspace (Mission Engine v0): closed (null) or open, optionally on one mission
-  const [researchLab, setResearchLab] = useState(false);
-  // the integrated preview hub: every domain with its real status and one real operation
-  const [preview, setPreview] = useState(false);
-  // the Earth digital twin (standing track, docs/earth-twin.md)
-  const [earth, setEarth] = useState(false);
-  // the fiction-to-feasibility analyzer (Directive #6 M9)
-  const [feasibility, setFeasibility] = useState(false);
-  // propulsion and flight (Directive #6 M1)
-  const [flight, setFlight] = useState(false);
-  // actuators and mechanisms (Directive #6 M3)
-  const [actuators, setActuators] = useState(false);
-  // robots and assembly cells (Directive #6 M2)
-  const [robotics, setRobotics] = useState(false);
-  const [sensors, setSensors] = useState(false);
-  const [headset, setHeadset] = useState(false);
-  const [lighting, setLighting] = useState(false);
-  const [protection, setProtection] = useState(false);
-  const [machine, setMachine] = useState(false);
-  const [electronics, setElectronics] = useState(false);
-  const [telemetry, setTelemetry] = useState(false);
-  const [projects, setProjects] = useState(false);
-  const [testlab, setTestlab] = useState(false);
-  const [vlab, setVlab] = useState(false);
-  // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
-  const [studio, setStudio] = useState<{ job: string | null; asked?: string; lamp?: Partial<Lamp>; motion?: string; ratio?: number; payload?: number; slower?: number } | null>(null);
-  useEffect(() => {
-    const onStudio = (e: Event) => {
-      const ask = readAsk((e as CustomEvent<unknown>).detail);
-      if (ask.job) setDrawer(null); // the conversation would cover the model
-      setStudio(ask);
-    };
-    window.addEventListener(STUDIO_EVENT, onStudio);
-    return () => window.removeEventListener(STUDIO_EVENT, onStudio);
-  }, []);
+  const open = useSyncExternalStore(ws.subscribe, () => ws.state);
+  const { stack } = open, screenId = open.screen as ScreenId | null, setScreenId = useCallback((id: ScreenId | null) => ws.setScreen(id), [ws]);
+  // the drawers of the dashboard are this view's own; the conversation is part of what is open
+  const [side, setSide] = useState<Exclude<DrawerKind, "chat">>(null);
+  const drawer: DrawerKind = open.chat ? "chat" : side;
+  const setDrawer = useCallback((d: DrawerKind) => {
+    setSide(d === "chat" ? null : d);
+    if ((d === "chat") !== ws.state.chat) ws.setChat(d === "chat");
+  }, [ws]);
+  useEffect(() => { if (stack.length) setSide(null); }, [stack]); // a drawer would cover what has just opened
   // a lamp from the light lab, lighting the open or default model
-  const showLamp = useCallback((lamp: Partial<Lamp>) => { setLighting(false); setStudio((s) => ({ job: null, ...s, lamp })); }, []);
-  // an engine request that built a design: show it in the studio (open or not)
-  const engineResult = useSyncExternalStore(chat.subscribe, () => chat.getState().engineResult ?? null);
-  useEffect(() => {
-    if (!engineResult || !STUDIO_TOOLS.has(engineResult.toolId)) return;
-    setDrawer(null); // the conversation would cover the model
-    setStudio({ job: engineResult.job, asked: engineResult.asked });
-  }, [engineResult]);
-  const [missions, setMissions] = useState<{ missionId: string | null; planId?: string | null } | null>(null);
+  const showLamp = useCallback((lamp: Partial<Lamp>) => { ws.close("lighting"); ws.open("studio", { lamp }); }, [ws]);
   const cameraView = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const [accent, setAccentState] = useState(storedAccent);
   const [coreTier, setCoreTierState] = useState<CoreTierSetting>(storedCoreTier);
@@ -203,35 +171,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     return () => clearTimeout(id);
   }, [chatRecent]);
   const chatConnection = useSyncExternalStore(chat.subscribe, () => chat.getState().connection);
-  // a modelling request answered in the conversation opens its scene
-  const chatScene = useSyncExternalStore(chat.subscribe, () => chat.getState().scene ?? null);
-  useEffect(() => {
-    if (chatScene) setModeling({ sceneId: chatScene.sceneId });
-  }, [chatScene]);
-  // a mission launched from the conversation opens the missions workspace on it
-  const chatMission = useSyncExternalStore(chat.subscribe, () => chat.getState().mission ?? null);
-  useEffect(() => {
-    if (!chatMission) return;
-    setDrawer(null); // the workspace shows the mission; the Core's reply stays in the conversation
-    setMissions({ missionId: chatMission.missionId, planId: chatMission.planId ?? null });
-  }, [chatMission]);
-  // the Core asked to look: open the workspace so the user can answer (it shows the request; no camera starts)
+  // the Core asked to look: the workspace shows the request (no camera starts)
   const perceptionAsk = useSyncExternalStore(chat.subscribe, () => chat.getState().perceptionRequest ?? null);
-  // The conversation dialog sits above workspaces: move it aside while the request is shown, and bring it
-  // back once the request is answered or declined so the reply is seen.
-  const askFromChat = useRef(false);
-  useEffect(() => {
-    if (!perceptionAsk) return;
-    setSpatial(true);
-    setDrawer((d) => {
-      if (d === "chat") askFromChat.current = true;
-      return d === "chat" ? null : d;
-    });
-  }, [perceptionAsk]);
-  const askDone = useCallback(() => {
-    if (askFromChat.current) setDrawer("chat");
-    askFromChat.current = false;
-  }, []);
 
   // Accent chosen in Settings > Appearance (stored per browser); the default leaves tokens.css alone.
   useEffect(() => applyAccent(accent, false), [accent]);
@@ -242,9 +183,8 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   useEffect(() => chat.setEnabled(s?.chat_enabled), [chat, s?.chat_enabled]);
   const chatUsable = s?.chat_enabled === true && chatConnection !== "auth_failed" && chatConnection !== "disabled";
   // Voice: the microphone switches on only from a click on the mic button, and its live state is always shown.
-  const voice = useVoice(chat);
-  const voiceLive = voice.view.status === "live" || voice.view.status === "starting";
-  const voiceUsable = chatUsable && voice.availability?.enabled === true && voice.availability.ready;
+  const voiceLive = voice.live;
+  const voiceUsable = chatUsable && voice.usable;
   const voiceLabel = voiceLive
     ? `${voice.view.muted ? t("voice.muted") : t("voice.live")} — ${t("voice.stop")}`
     : voiceUsable
@@ -261,8 +201,9 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const browserListening = browserVoice.view.status === "listening";
   const browserSpeaking = browserVoice.view.status === "speaking";
   const browserProblem = browserVoice.view.problem;
-  const voiceNote = voice.view.problem
-    ? t((`voice.problem.${voice.view.problem.code}` in voiceProblemKeys ? `voice.problem.${voice.view.problem.code}` : "voice.problem.other") as MessageKey)
+  const problem = voiceProblem(voice.view);
+  const voiceNote = problem
+    ? t(problem)
     : voiceLive
       ? voice.view.heard || t(`voice.stage.${voice.view.stage}` as MessageKey)
       : browserListening
@@ -331,11 +272,11 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         e.preventDefault();
         return;
       }
-      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && modeling === null && !spatial && missions === null && !preview && !earth && !feasibility && !flight && !actuators && !robotics && !sensors && !headset && !lighting && !protection && !testlab && !machine && !electronics && !telemetry && !projects && !vlab && studio === null) onHome();
+      if (e.key === "Escape" && !e.defaultPrevented && drawer === null && screenId === null && !stack.length) ws.home();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, screenId, modeling, spatial, missions, preview, earth, feasibility, flight, actuators, robotics, sensors, headset, lighting, protection, testlab, machine, electronics, telemetry, projects, vlab, studio, onHome, voice.client, browserVoice.speech]);
+  }, [drawer, screenId, stack, ws, voice.client, browserVoice.speech]);
   const [draft, setDraft] = useState("");
   const close = useCallback(() => {
     setDrawer(null);
@@ -356,98 +297,16 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     if (nav) {
       if (!spoken) setCommand(""); // spoken words never wipe what the owner typed
       setCommandNote(null);
-      if (nav.kind === "home") onHome();
-      else if (nav.kind === "spatial") {
-        setDrawer(null);
-        setSpatial(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("sp.title")}`, failed: false });
-      } else if (nav.kind === "missions") {
-        setDrawer(null);
-        setMissions((m) => m ?? { missionId: null });
-        setCommandNote({ text: `${t("command.opening")} ${t("ms.title")}`, failed: false });
-      } else if (nav.kind === "preview") {
-        setDrawer(null);
-        setPreview(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("pv.title")}`, failed: false });
-      } else if (nav.kind === "studio") {
-        setDrawer(null);
-        setStudio({ job: null });
-        setCommandNote({ text: `${t("command.opening")} ${t("studio.title")}`, failed: false });
-      } else if (nav.kind === "feasibility") {
-        setDrawer(null);
-        setFeasibility(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("fz.title")}`, failed: false });
-      } else if (nav.kind === "flight") {
-        setDrawer(null);
-        setFlight(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("fl.title")}`, failed: false });
-      } else if (nav.kind === "actuators") {
-        setDrawer(null);
-        setActuators(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("ac.title")}`, failed: false });
-      } else if (nav.kind === "robotics") {
-        setDrawer(null);
-        setRobotics(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("rb.title")}`, failed: false });
-      } else if (nav.kind === "sensors") {
-        setDrawer(null);
-        setSensors(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("sn.title")}`, failed: false });
-      } else if (nav.kind === "headset") {
-        setDrawer(null);
-        setHeadset(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("hs.title")}`, failed: false });
-      } else if (nav.kind === "lighting") {
-        setDrawer(null);
-        setLighting(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("li.title")}`, failed: false });
-      } else if (nav.kind === "protection") {
-        setDrawer(null);
-        setProtection(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("pr.title")}`, failed: false });
-      } else if (nav.kind === "projects") {
-        setDrawer(null);
-        setProjects(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("pj.title")}`, failed: false });
-      } else if (nav.kind === "telemetry") {
-        setDrawer(null);
-        setTelemetry(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("tm.title")}`, failed: false });
-      } else if (nav.kind === "electronics") {
-        setDrawer(null);
-        setElectronics(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("ec.title")}`, failed: false });
-      } else if (nav.kind === "machine") {
-        setDrawer(null);
-        setMachine(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("mc.title")}`, failed: false });
-      } else if (nav.kind === "testlab") {
-        setDrawer(null);
-        setTestlab(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("tl.title")}`, failed: false });
-      } else if (nav.kind === "vlab") {
-        setDrawer(null);
-        setVlab(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("vl.title")}`, failed: false });
-      } else if (nav.kind === "earth") {
-        setDrawer(null);
-        setEarth(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("earth.title")}`, failed: false });
-      } else if (nav.kind === "researchLab") {
-        setDrawer(null);
-        setResearchLab(true);
-        setCommandNote({ text: `${t("command.opening")} ${t("rs.title")}`, failed: false });
-      } else if (nav.kind === "modeling") {
-        setDrawer(null);
-        setModeling((m) => m ?? { sceneId: null });
-        setCommandNote({ text: `${t("command.opening")} ${t("model.title")}`, failed: false });
-      } else if (nav.kind === "dashboard" || nav.kind === "close") {
+      if (nav.kind === "home") ws.home();
+      else if (nav.kind === "dashboard" || nav.kind === "close") {
         setDrawer(null);
         setScreenId(null);
       } else {
         setDrawer(null);
-        setScreenId(nav.screen);
-        setCommandNote({ text: `${t("command.opening")} ${t(nav.label)}`, failed: false });
+        const label = nav.kind === "open" ? nav.label : viewLabel(nav.kind);
+        if (nav.kind === "open") setScreenId(nav.screen);
+        else ws.open(nav.kind);
+        setCommandNote({ text: `${t("command.opening")} ${label ? t(label) : ""}`, failed: false });
       }
       return null;
     }
@@ -466,7 +325,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
       return undefined;
     }
     const sent = command.trim() ? chat.send(command) : null;
-    if (!studio) setDrawer("chat"); // in the studio the answer is the model itself, and its note
+    if (!ws.isOpen("studio")) setDrawer("chat"); // in the studio the answer is the model itself, and its note
     return sent?.ok ? sent.requestId : undefined;
   }
   // after ``chat.setEnabled`` above, so that the conversation is already opening
@@ -503,6 +362,56 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   useGlide(rail, railGlide, railKey, "y");
   useGlide(dock, dockGlide, dockKey, "x");
   const bigGraph = useMemo(() => (drawer === "graph" && caps.data ? layoutCapabilityGraph(caps.data.items, 320, 1.8) : null), [drawer, caps.data]);
+
+  /** One open workspace; the store decides what is open and in which order. */
+  const workspace = ({ view, args }: OpenView) => {
+    const close = () => ws.close(view), text = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : null);
+    const plain = PLAIN[view];
+    if (plain) {
+      const Plain = plain[0];
+      return <Suspense fallback={<p className="vx-sr" role="status">{t(plain[1])}</p>}><Plain onClose={close} /></Suspense>;
+    }
+    switch (view) {
+      case "modeling": return <ModelingWorkspace sceneId={text("sceneId")} onClose={close} />;
+      case "missions":
+        return <MissionWorkspace missionId={text("missionId")} planId={text("planId")} onClose={close} onOpenModeling={(sceneId) => { close(); ws.open("modeling", { sceneId }); }} />;
+      case "studio": {
+        const a = args as Partial<{ asked: string; lamp: Partial<Lamp>; motion: string; ratio: number; payload: number; slower: number }>;
+        return <StudioWorkspace job={text("job")} asked={a.asked} lamp={a.lamp} motion={a.motion} ratio={a.ratio} payload={a.payload} slower={a.slower} chat={chat} onClose={close} />;
+      }
+      case "result": return <ResultWorkspace toolId={text("toolId") ?? ""} executionId={text("executionId") ?? ""} onClose={close} />;
+      case "lighting": return <LightWorkspace onClose={close} onStudio={showLamp} />;
+      case "preview":
+        return (
+          <PreviewWorkspace
+            onClose={close}
+            onOpen={(to, arg) => {
+              close();
+              if (to === "missions" || to === "spatial") ws.open(to);
+              else if (to === "research") ws.open("researchLab");
+              else if (to === "modeling") ws.open("modeling", { sceneId: arg ?? null });
+              else if (to === "chat") setDrawer("chat");
+              else if (to === "approvals") setDrawer("guardian");
+            }}
+          />
+        );
+      case "spatial":
+        return (
+          <PerceptionWorkspace
+            ask={perceptionAsk}
+            onAnswered={(id) => chat.clearPerceptionRequest(id)}
+            onClose={() => {
+              close();
+              if (!perceptionAsk) return;
+              void perceptionApi.decline(perceptionAsk.id, "closed").catch(() => undefined);
+              chat.clearPerceptionRequest(perceptionAsk.id);
+            }}
+            onOpenModeling={(sceneId) => { close(); ws.open("modeling", { sceneId }); }}
+          />
+        );
+      default: return null;
+    }
+  };
 
   return (
     <ChatContext.Provider value={chat}>
@@ -729,146 +638,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         </nav>
 
         <ScreenHost id={screenId} data={screenData} actions={screenActions} />
-        {modeling && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("model.loading")}</p>}>
-            <ModelingWorkspace sceneId={modeling.sceneId} onClose={() => setModeling(null)} />
-          </Suspense>
-        )}
-        {missions && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("ms.loading")}</p>}>
-            <MissionWorkspace
-              missionId={missions.missionId}
-              planId={missions.planId ?? null}
-              onClose={() => setMissions(null)}
-              onOpenModeling={(sceneId) => {
-                setMissions(null);
-                setModeling({ sceneId });
-              }}
-            />
-          </Suspense>
-        )}
-        {studio && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("studio.loading")}</p>}>
-            <StudioWorkspace job={studio.job} asked={studio.asked} lamp={studio.lamp} motion={studio.motion} ratio={studio.ratio} payload={studio.payload} slower={studio.slower} chat={chat} onClose={() => setStudio(null)} />
-          </Suspense>
-        )}
-        {feasibility && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("fz.loading")}</p>}>
-            <FeasibilityWorkspace onClose={() => setFeasibility(false)} />
-          </Suspense>
-        )}
-        {flight && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("fl.loading")}</p>}>
-            <FlightWorkspace onClose={() => setFlight(false)} />
-          </Suspense>
-        )}
-        {actuators && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("ac.loading")}</p>}>
-            <ActuatorWorkspace onClose={() => setActuators(false)} />
-          </Suspense>
-        )}
-        {robotics && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("rb.loading")}</p>}>
-            <RoboticsWorkspace onClose={() => setRobotics(false)} />
-          </Suspense>
-        )}
-        {sensors && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("sn.loading")}</p>}>
-            <SensorWorkspace onClose={() => setSensors(false)} />
-          </Suspense>
-        )}
-        {headset && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("hs.loading")}</p>}>
-            <HeadsetWorkspace onClose={() => setHeadset(false)} />
-          </Suspense>
-        )}
-        {lighting && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("li.loading")}</p>}>
-            <LightWorkspace onClose={() => setLighting(false)} onStudio={showLamp} />
-          </Suspense>
-        )}
-        {protection && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("pr.loading")}</p>}>
-            <ProtectWorkspace onClose={() => setProtection(false)} />
-          </Suspense>
-        )}
-        {projects && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("pj.loading")}</p>}>
-            <ProjectsWorkspace onClose={() => setProjects(false)} />
-          </Suspense>
-        )}
-        {telemetry && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("tm.loading")}</p>}>
-            <TelemetryWorkspace onClose={() => setTelemetry(false)} />
-          </Suspense>
-        )}
-        {electronics && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("ec.loading")}</p>}>
-            <ElectronicsWorkspace onClose={() => setElectronics(false)} />
-          </Suspense>
-        )}
-        {machine && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("mc.loading")}</p>}>
-            <MachineWorkspace onClose={() => setMachine(false)} />
-          </Suspense>
-        )}
-        {testlab && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("tl.loading")}</p>}>
-            <TestlabWorkspace onClose={() => setTestlab(false)} />
-          </Suspense>
-        )}
-        {vlab && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("vl.loading")}</p>}>
-            <VlabWorkspace onClose={() => setVlab(false)} />
-          </Suspense>
-        )}
-        {earth && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("earth.loading")}</p>}>
-            <EarthWorkspace onClose={() => setEarth(false)} />
-          </Suspense>
-        )}
-        {researchLab && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("rs.loading")}</p>}>
-            <ResearchWorkspace onClose={() => setResearchLab(false)} />
-          </Suspense>
-        )}
-        {preview && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("pv.loading")}</p>}>
-            <PreviewWorkspace
-              onClose={() => setPreview(false)}
-              onOpen={(to, arg) => {
-                setPreview(false);
-                if (to === "missions") setMissions({ missionId: null });
-                else if (to === "research") setResearchLab(true);
-                else if (to === "modeling") setModeling({ sceneId: arg ?? null });
-                else if (to === "spatial") setSpatial(true);
-                else if (to === "chat") setDrawer("chat");
-                else if (to === "approvals") setDrawer("guardian");
-              }}
-            />
-          </Suspense>
-        )}
-        {spatial && (
-          <Suspense fallback={<p className="vx-sr" role="status">{t("sp.loading")}</p>}>
-            <PerceptionWorkspace
-              ask={perceptionAsk}
-              onAnswered={(id) => {
-                chat.clearPerceptionRequest(id);
-                askDone();
-              }}
-              onClose={() => {
-                if (perceptionAsk) void perceptionApi.decline(perceptionAsk.id, "closed").catch(() => undefined);
-                if (perceptionAsk) chat.clearPerceptionRequest(perceptionAsk.id);
-                setSpatial(false);
-                askDone();
-              }}
-              onOpenModeling={(sceneId) => {
-                setSpatial(false);
-                setModeling({ sceneId });
-              }}
-            />
-          </Suspense>
-        )}
+        {stack.map((v) => <Suspense key={v.view} fallback={<p className="vx-sr" role="status">{t("forge.loading")}</p>}>{workspace(v)}</Suspense>)}
         {/* the camera indicator over every view: shown exactly while a capture track is live */}
         {cameraView.capturing && (
           <div className="vx-sp-pill" role="status" data-testid="camera-pill">
