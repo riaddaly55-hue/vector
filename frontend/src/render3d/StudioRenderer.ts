@@ -318,6 +318,12 @@ export class StudioRenderer {
       this.ground.visible = groundVis;
       this.edges.visible = edgesVis;
     }
+    if (this.bokeh.enabled) {
+      // sharp on the near side of what the view turns around; the blur grows with the size of the model, not in mm
+      const u = this.bokeh.uniforms as Record<string, { value: number }>;
+      u["focus"]!.value = Math.max(this.camera.near, this.camera.position.distanceTo(this.controls.target) - 0.4 * this.radius);
+      u["aperture"]!.value = 0.004 / this.radius;
+    }
     this.composer.render();
   }
 
@@ -421,7 +427,6 @@ export class StudioRenderer {
       this.fitted = { center: this.center.clone(), radius: r };
     }
     this.controls.update();
-    (this.bokeh.uniforms as Record<string, { value: number }>)["focus"]!.value = this.camera.position.distanceTo(this.center);
     this.gtao.updateGtaoMaterial({ radius: r * 0.12, distanceExponent: 1, thickness: r * 0.05, scale: 1 });
     // explode directions: from the model centre to each node's centre
     for (const [name, node] of this.nodes) {
