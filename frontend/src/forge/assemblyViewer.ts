@@ -35,6 +35,11 @@ export class AssemblyViewer {
   private frame = 0;
   private root = new THREE.Group();
   private groups = new Map<string, THREE.Group>();
+  /** where each part moves to when the model is taken apart (mm, engine axes) */
+  private apart = new Map<string, THREE.Vector3>();
+  private amount = 0;
+  private values: Record<string, number> = {};
+  private raf = 0;
 
   constructor(
     private host: HTMLElement,
@@ -77,6 +82,7 @@ export class AssemblyViewer {
     this.scene.add(key);
 
     this.setJoints({});
+    this.spread();
     const box = new THREE.Box3().setFromObject(this.root);
     const centre = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3()).length() || 1;
@@ -85,7 +91,7 @@ export class AssemblyViewer {
     this.camera.position.set(centre.x + size * 0.9, centre.y + size * 0.6, centre.z + size * 1.0);
     this.camera.updateProjectionMatrix();
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    remote(this.controls);
+    remote(this.controls, { explode: (amount) => this.explode(amount) });
     this.controls.target.copy(centre);
     this.controls.enableDamping = true;
     this.controls.minDistance = size * 0.2;
@@ -99,13 +105,43 @@ export class AssemblyViewer {
 
   /** Re-place every part for the given joint values (degrees, or spec units for prismatic joints). */
   setJoints(values: Record<string, number>): void {
+    this.values = values;
     const world = placements(this.instances, this.joints, values);
     for (const [name, g] of this.groups) {
       const m = world[name];
       if (m) g.matrix.copy(toMatrix(m));
+      const off = this.apart.get(name);
+      if (off && this.amount > 0) g.matrix.premultiply(new THREE.Matrix4().makeTranslation(off.x * this.amount, off.y * this.amount, off.z * this.amount));
       g.matrixWorldNeedsUpdate = true;
     }
     this.request();
+  }
+
+  /** Parts in the order of the chain move away from the first one, far enough to stand clear of each other. */
+  private spread(): void {
+    this.root.updateMatrixWorld(true);
+    const all = new THREE.Box3().setFromObject(this.root), middle = all.getCenter(new THREE.Vector3()), size = all.getSize(new THREE.Vector3()).length() || 1;
+    for (const [name, g] of this.groups) {
+      const box = new THREE.Box3().setFromObject(g);
+      if (box.isEmpty()) continue;
+      const d = box.getCenter(new THREE.Vector3()).sub(middle);
+      if (d.length() < size * 0.01) d.set(0, 0, size * 0.12);
+      // the root turns the engine's axes (Z up) into the scene's (Y up): back again
+      this.apart.set(name, new THREE.Vector3(d.x, -d.z, d.y).multiplyScalar(0.7));
+    }
+  }
+
+  /** 0 assembled … 1 apart, moving there in half a second. */
+  explode(amount: number): void {
+    const from = this.amount, t0 = performance.now();
+    cancelAnimationFrame(this.raf);
+    const step = () => {
+      const k = Math.min(1, (performance.now() - t0) / 500);
+      this.amount = from + (amount - from) * k * k * (3 - 2 * k);
+      this.setJoints(this.values);
+      if (k < 1) this.raf = requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
   }
 
   private fit(): void {
@@ -131,6 +167,7 @@ export class AssemblyViewer {
 
   dispose(): void {
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.raf);
     this.resize?.disconnect();
     this.controls.dispose();
     this.scene.traverse((o) => {

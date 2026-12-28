@@ -185,7 +185,7 @@ export class VoiceClient {
   }
 
   /** What the interface shows: commands about "it" and requests about the open model use this. */
-  sendContext(ctx: { model_open: boolean; studio?: unknown; conversation_id?: string }): void {
+  sendContext(ctx: { model_open: boolean; studio?: unknown; conversation_id?: string; showing?: string }): void {
     if (this.ready) this.json({ type: "ui.context", ...ctx });
   }
 

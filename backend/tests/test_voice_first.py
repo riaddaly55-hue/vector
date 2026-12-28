@@ -468,3 +468,53 @@ def test_the_transcript_is_ready_before_the_pause_ends() -> None:
         await h.session.close()
 
     run(go())
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Make the upper arm 320 mm long.", {"reach_mm": 600.0, "upper_mm": 320.0}),
+        ("make the reach 700 mm and the payload 2 kg", {"reach_mm": 700.0, "payload_kg": 2.0}),
+        ("make the arm 50 mm longer", {"reach_mm": 650.0}),
+        ("make the forearm 20 mm shorter", {"reach_mm": 580.0, "upper_mm": 330.0}),
+        ("خلي العضد 320 مم", {"reach_mm": 600.0, "upper_mm": 320.0}),
+        ("زود المدى 50 مم", {"reach_mm": 650.0}),
+        ("خلي الدراع يشيل 2 كجم", {"reach_mm": 600.0, "payload_kg": 2.0}),
+        ("don't make the arm 700 mm", None),
+        ("what if the reach is 700 mm", None),
+        ("set the upper arm to 600 mm", None),  # longer than the arm allows
+        ("make the arm stronger", None),
+    ],
+)
+def test_a_change_to_the_arm_just_designed(text: str, want: dict[str, float] | None) -> None:
+    from vector.core import revise
+
+    got = revise.read(text, "machine.arm", {"reach_mm": 600.0})
+    assert (got.arguments if got else None) == want
+    assert revise.read(text, "forge.fea", {"reach_mm": 600.0}) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "args"),
+    [
+        ("صمم دراع روبوت طوله 600 ملي.", {"reach_mm": 600.0}),
+        ("عايز اعمل دراع روبوت طوله 600 مم ويشيل 2 كجم", {"reach_mm": 600.0, "payload_kg": 2.0}),
+        ("اعمل دراع روبوت يشيل كيلو", {"payload_kg": 1.0}),
+    ],
+)
+def test_everyday_egyptian_designs_the_arm(text: str, args: dict[str, float]) -> None:
+    from vector.core.engines import read_intent
+
+    got = read_intent(text)
+    assert got is not None and (got.tool_id, got.arguments) == ("machine.arm", args)
+
+
+def test_the_label_of_the_tool_is_not_said() -> None:
+    from vector.voice.spoken import summary
+
+    said = summary(
+        "Designing a robot arm (about a minute) (engine: arm design (CAD, solver), tool "
+        "machine.arm)\n\nRobot arm, 600 mm reach: 5.9 kg. All 17 checks are met.",
+        "en",
+    )
+    assert said == "Robot arm, 600 millimetres reach: 5.9 kilograms. All 17 checks are met."

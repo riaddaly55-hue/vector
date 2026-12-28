@@ -6,6 +6,8 @@ import { download } from "../forge/AssemblyView";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
 import type { Run } from "./StudioRun";
+import { usePlayback } from "../viewer/usePlayback";
+import { viewers } from "../viewer/control";
 import "./machine.css";
 
 const AssemblyView = lazy(() => import("../forge/AssemblyView"));
@@ -77,6 +79,10 @@ export function ArmView({ data, executionId, checks = true }: { data?: Arm; exec
       .catch((e: Error) => live && setProblem(e.message));
     return () => { live = false; };
   }, [data, executionId, t]);
+  const [apart, setApart] = useState(0);
+  // "play" and "take it apart" work from any tab: the view that does it opens first
+  usePlayback((on) => { if (on) setTab("motion"); }, !!arm && arm.kind !== "studio" && !!jobOf(arm, "motion", "forge.multibody"));
+  useEffect(() => viewers.register({ explode: (amount) => { setApart(amount); setTab("model"); } }), []);
   if (problem) return <p className="vx-chat-meta" role="alert">{problem}</p>;
   if (!arm) return <p className="vx-chat-meta">{t("mc.loading")}</p>;
   if (arm.kind === "studio") return <Suspense fallback={<p className="vx-chat-meta">{t("mc.loading")}</p>}><StudioRun run={arm as unknown as Run} checks={checks} /></Suspense>;
@@ -92,7 +98,7 @@ export function ArmView({ data, executionId, checks = true }: { data?: Arm; exec
       </div>
       <div className="vx-mc-view" role="tabpanel">
         <Suspense fallback={<p className="vx-chat-meta">{t("mc.loading")}</p>}>
-          {tab === "model" && <AssemblyView job={arm.job} />}
+          {tab === "model" && <AssemblyView job={arm.job} apart={apart} />}
           {tab === "strength" && (fea ? <FeaView key={fea} job={fea} lying /> : <p>{t("mc.none")}</p>)}
           {tab === "motion" && (motion ? <MultibodyView key={motion} job={motion} start="xz" /> : <p>{t("mc.none")}</p>)}
           {tab === "drawings" && (sheets[sheet] ? <>

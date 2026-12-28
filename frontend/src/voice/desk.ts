@@ -46,8 +46,8 @@ export class VoiceDesk {
 
   /** The words about to be spoken are about what is on the screen now. */
   tellContext(): void {
-    const studio = this.chat.studio?.() ?? undefined, active = this.chat.getState().activeId ?? undefined;
-    this.client().sendContext({ model_open: this.viewers.open, ...(studio ? { studio } : {}), ...(active ? { conversation_id: active } : {}) });
+    const studio = this.chat.studio?.() ?? undefined, active = this.chat.getState().activeId ?? undefined, shown = this.ws.top;
+    this.client().sendContext({ model_open: this.viewers.open, ...(studio ? { studio } : {}), ...(active ? { conversation_id: active } : {}), ...(shown?.view === "result" ? { showing: String(shown.args.executionId) } : {}) });
   }
 
   onEvent(ev: Event): void {

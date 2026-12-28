@@ -124,6 +124,7 @@ class ViewContext:
 
     model_open: bool = False
     studio: StudioModel | None = None
+    showing: str | None = None  # the tool run whose result is on the screen
 
 
 @dataclass
@@ -634,6 +635,7 @@ class VoiceSession:
             content=text,
             conversation_id=self.conversation_id,
             studio=self.view.studio,
+            showing=self.view.showing,
             spoken=True,
         )
         stream = SentenceStream()

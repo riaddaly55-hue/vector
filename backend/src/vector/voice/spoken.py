@@ -24,7 +24,8 @@ _ID = re.compile(
     re.IGNORECASE,
 )
 _PATH = re.compile(r"(?<![\w])(?:~|\.{0,2})?/(?:[\w.-]+/)+[\w.-]*")
-_TOOL = re.compile(r"\(\s*(?:engine|المحرك)\s*:[^)]*\)", re.IGNORECASE)
+# "(engine: robot arm (CAD, solver), tool machine.arm)": what ran, not what came out
+_TOOL = re.compile(r"\(\s*(?:engine|المحرك)\s*:(?:[^()]|\([^()]*\))*\)", re.IGNORECASE)
 _DOTTED = re.compile(r"\b[a-z_]{2,}\.[a-z_]{2,}(?:\.[a-z_]+)*\b")  # science.numerical, s1.data.x
 _TABLE = re.compile(r"\||\t|\s{3,}\S+\s{3,}|^\s*[-=:+ ]{4,}\s*$")
 _JSON = re.compile(r'^\s*[\[{}\]"]|":\s')
@@ -286,7 +287,8 @@ def failed_check(text: str) -> bool:
 def summary(text: str, language: str, *, sentences: int = 3, max_chars: int = 420) -> str:
     """The sentences to say for a finished reply; empty when nothing in it can be said."""
     kept: list[str] = []
-    for line in clean_lines(text):
+    results = "\n".join(line for line in text.splitlines() if not _TOOL.search(line))
+    for line in clean_lines(results) or clean_lines(text):  # what was asked for is not the result
         for s in split_sentences(line):
             s = s.strip()
             if len(s) >= 3 and not _QUESTION_OFFER.match(s) and s not in kept:

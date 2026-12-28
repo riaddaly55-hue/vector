@@ -28,6 +28,7 @@ from vector.core import engines as ENGINES
 from vector.core import missions as MISSIONS
 from vector.core import modeling as MODELING
 from vector.core import perception as PERCEPTION
+from vector.core import revise as REVISE
 from vector.core import safety as SAFETY
 from vector.core import toolplan as TOOLPLAN
 from vector.core.context import (
@@ -160,6 +161,8 @@ class ChatCommand(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=1, le=200_000)
     mode: Mode = "auto"
     studio: StudioModel | None = None
+    # the run whose result is on the screen: "make the arm longer" starts from that one
+    showing: str | None = Field(default=None, max_length=64)
     spoken: bool = False  # the reply will be read aloud: a model is asked for a short one
 
 
@@ -516,7 +519,7 @@ class CoreEngine:
                 if planned is not None:
                     return planned
             if self.engines is not None:
-                eng = ENGINES.read_intent(cmd.content)
+                eng = self._revision(h, user_msg, cmd) or ENGINES.read_intent(cmd.content)
                 if eng is not None and self.engines.available(eng.tool_id):
                     if eng.target is None:
                         return await self._engine(h, u, eng, actor, started)
@@ -2100,6 +2103,29 @@ class CoreEngine:
             )
         return [m.content for m in rows if m.role == "user" and m.seq < user_msg.seq][-3:]
 
+    def _revision(
+        self, h: _Handle, user_msg: Message, cmd: ChatCommand
+    ) -> ENGINES.EngineIntent | None:
+        """A change to the design this conversation made last ("the upper arm 320 mm")."""
+        if user_msg.seq <= 1 or cmd.mode != "auto":
+            return None
+        with self.store.read() as uow:
+            rows = list(
+                uow.messages.list(
+                    h.record.conversation_id, after_seq=max(0, user_msg.seq - 21), limit=20
+                )
+            )
+        runs = [
+            meta
+            for m in reversed(rows)
+            if (meta := m.metadata or {}).get("kind") == "engine.result"
+            and isinstance(meta.get("arguments"), dict)
+        ]
+        on_screen = [r for r in runs if cmd.showing and r.get("execution_id") == cmd.showing]
+        for run in (on_screen or runs)[:1]:
+            return REVISE.read(cmd.content, str(run.get("tool_id")), run["arguments"])
+        return None
+
     def _pending_model(self, h: _Handle, user_msg: Message) -> dict[str, Any] | None:
         """The pending modelling request, when the message just before this one asked for it."""
         if user_msg.seq <= 1:
@@ -2359,6 +2385,8 @@ class CoreEngine:
                 "generated_by": RULES,
                 "tool_id": intent.tool_id,
                 "execution_id": res.execution_id,
+                # a later "make the upper arm longer" starts from these
+                **({"arguments": intent.arguments} if intent.tool_id == REVISE.ARM else {}),
                 # text of papers and pages stays data when a model reads this turn later
                 **({"quotes": True} if intent.tool_id.startswith(TOOLPLAN.QUOTING) else {}),
             },

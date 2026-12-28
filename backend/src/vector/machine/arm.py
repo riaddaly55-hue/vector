@@ -62,10 +62,11 @@ class Need:
     hours: float = 2.0
     sag_mm: float = 0.9  # elastic, arm stretched out with its payload
     safety: float = 2.0  # against yield
+    upper: float | None = None  # shoulder to elbow; else 55 % of the reach
 
     @property
     def upper_mm(self) -> float:
-        return round(0.55 * self.reach_mm)
+        return self.upper or round(0.55 * self.reach_mm)
 
     @property
     def fore_mm(self) -> float:

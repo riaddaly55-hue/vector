@@ -31,6 +31,7 @@ class ArmArgs(Args):
     """A small robot arm with three driven axes: turn, shoulder, elbow."""
 
     reach_mm: Num = _f(300, 900, 450.0, "shoulder axis to the flange with the arm straight")
+    upper_mm: Num | None = _f(100, 640, None, "shoulder to elbow, 35-70 % of the reach; else 55 %")
     payload_kg: Num = _f(0.1, 5, 1.0, "gripper included")
     move_s: Num = _f(0.4, 5, 1.0, "time for a quarter turn of an axis")
     hours: Num = _f(0.1, 24, 2.0, "running time on the battery")
@@ -570,9 +571,16 @@ async def _design(run: _Run, need: arm.Need, a: ArmArgs) -> tuple[Any, ...]:
 async def _arm(a: ArmArgs, ctx: ToolContext) -> ForgeOut:
     if ctx.lab is None or ctx.lab.tools is None or ctx.forge is None:
         raise ToolError("unavailable", "the design chain is not configured", status=503)
+    if a.upper_mm is not None and not 0.35 * a.reach_mm <= a.upper_mm <= 0.7 * a.reach_mm:
+        raise ToolError(
+            "invalid_params",
+            f"an upper arm of {a.upper_mm:g} mm does not suit a reach of {a.reach_mm:g} mm: "
+            f"{0.35 * a.reach_mm:.0f} to {0.7 * a.reach_mm:.0f} mm fit",
+        )
     need = arm.Need(
-        a.reach_mm, a.payload_kg, a.move_s, a.hours, a.sag_mm or a.reach_mm / 500, a.safety
-    )
+        a.reach_mm, a.payload_kg, a.move_s, a.hours, a.sag_mm or a.reach_mm / 500, a.safety,
+        a.upper_mm,
+    )  # fmt: skip
     if not _ONE.acquire(blocking=False):  # it keeps the solvers busy for a minute
         raise ToolError("busy", "another arm is being designed; try again in a minute")
     search: asyncio.Task[None] | None = None
@@ -652,7 +660,7 @@ def machine_tools() -> list[Tool]:
                 side_effect="compute",
                 status="implemented",
                 timeout_s=300.0,
-                version="0.4.0",
+                version="0.5.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Every step is a tool call of its own, decided by Guardian. "
                 "Methods, checks and limits in docs/machine.md.",

@@ -8,7 +8,8 @@ Client -> server, JSON text frames:
   {"type": "mic.state", "on": bool, "muted"?: bool}
   {"type": "wake.mode", "enabled": bool}
   {"type": "speak.text", "text": "...", "language"?: "ar"|"en"}
-  {"type": "ui.context", "model_open": bool, "studio"?: {...}, "conversation_id"?: "..."}
+  {"type": "ui.context", "model_open": bool, "studio"?: {...}, "conversation_id"?: "...",
+   "showing"?: "<execution id of the result on the screen>"}
   {"type": "approval.decided", "approval_id": "...", "approve": bool}
   {"type": "ui.unable"}  (what is open cannot do the last ``ui.command``: VECTOR says so)
   {"type": "turn.cancel"} | {"type": "playback.state", "playing": bool}
@@ -108,6 +109,7 @@ class _Context(BaseModel):
     model_open: bool = False
     studio: StudioModel | None = None
     conversation_id: str | None = Field(default=None, max_length=64)
+    showing: str | None = Field(default=None, max_length=64)
 
 
 class _Decided(BaseModel):
@@ -280,7 +282,9 @@ async def voice_socket(ws: WebSocket) -> None:
             elif isinstance(msg, _Speak):
                 await session.speak(msg.text, msg.language)
             elif isinstance(msg, _Context):
-                session.view = ViewContext(model_open=msg.model_open, studio=msg.studio)
+                session.view = ViewContext(
+                    model_open=msg.model_open, studio=msg.studio, showing=msg.showing
+                )
                 if msg.conversation_id:
                     session.conversation_id = msg.conversation_id
             elif isinstance(msg, _Decided):

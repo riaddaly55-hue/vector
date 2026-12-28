@@ -90,10 +90,11 @@ export async function jobOfExecution(executionId: string): Promise<{ job: string
 }
 
 /** An interactive 3D view of a forge CAD result: rotate, zoom, and move each joint within its limits. */
-export function AssemblyView({ job, executionId, artifacts }: { job?: string; executionId?: string; artifacts?: string[] }) {
+export function AssemblyView({ job, executionId, artifacts, apart = 0 }: { job?: string; executionId?: string; artifacts?: string[]; apart?: number }) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
-  const viewer = useRef<{ setJoints(v: Record<string, number>): void; dispose(): void } | null>(null);
+  const start = useRef(apart); // opened already taken apart (0 assembled … 1 apart)
+  const viewer = useRef<{ setJoints(v: Record<string, number>): void; explode(amount: number): void; dispose(): void } | null>(null);
   const [view, setView] = useState<ForgeView | null>(null);
   const [values, setValues] = useState<Record<string, number>>({});
   const valuesRef = useRef(values);
@@ -127,6 +128,7 @@ export function AssemblyView({ job, executionId, artifacts }: { job?: string; ex
         if (live && host.current) {
           viewer.current = new AssemblyViewer(host.current, view.parts, view.instances, view.joints);
           viewer.current.setJoints(valuesRef.current); // slider moves made while loading
+          if (start.current) viewer.current.explode(start.current);
         }
       })
       .catch(() => live && setProblem("webgl"));

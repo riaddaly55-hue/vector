@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from math import log
 from typing import Any, Protocol
 
+from vector.core.egyptian import to_standard
 from vector.feasibility.concepts import find as find_concepts
 from vector.feasibility.routing import law_screen, route
 
@@ -2058,7 +2059,7 @@ _ARM_WORDS = """you could would i want need like us
     صم صمم صمّم أريد اريد تصميم ذراع روبوت الروبوت روبوتية آلية صغيرة صغير بسيطة كاملة مدى بمدى
     المدى مداها مداه حمولة بحمولة وحمولة الحمولة حمل تحمل ترفع يرفع وزن بوزن كغ كغم كيلوغرام جرام
     غرام مم ملم سم متر ثلاثة محاور مع بطارية تعمل لمدة ساعة ساعات ساعتين
-    كجم كيلو كيلوجرام بوزن بحمل لحمل حتى نحو
+    كجم كيلو كيلوجرام يحمل ويحمل طول بوزن بحمل لحمل حتى نحو
     ذراعا روبوتيا آليا لحمولة ولحمولة صغيرا يصل سطح المكتب
     هل يمكنك تستطيع أحتاج احتاج
     و من في على إلى لي"""
@@ -2724,6 +2725,13 @@ RECOGNISERS: list[Callable[[str], EngineIntent | None]] = [
 
 def read_intent(text: str) -> EngineIntent | None:
     """The engine operation this message asks for, or None (then the Core answers normally)."""
+    found = _recognise(text)
+    if found is None and (again := to_standard(text)) != text:
+        found = _recognise(again)
+    return found
+
+
+def _recognise(text: str) -> EngineIntent | None:
     for rec in RECOGNISERS:
         try:
             intent = rec(text)
