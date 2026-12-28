@@ -10,7 +10,7 @@ crank and push rod to every lower leg. In the studio, choose "Four-legged machin
 | vents | 27 plates with vent slots |
 | bolts | 180 fasteners of the parts library |
 | layered plates | 40 closed cover plates besides the 27 with slots; body sides, top and legs carry a second layer over the first; gaps of 1.5 mm (parameter "plate gap") |
-| at least 500,000 triangles at full level of detail | more after "Full detail" (new count and pictures of the corrected machine follow); 668,702 already in the fast build |
+| at least 500,000 triangles at full level of detail | 1,691,076 after "Full detail"; 668,702 already in the fast build |
 
 Also checked on every build:
 
@@ -36,10 +36,11 @@ legs. Nothing was built for real.
 |---|---|
 | ![dimensions](dimensions.jpg) | the machine as it opens, with its dimensions |
 | ![still](still.jpg) | standing, without dimensions |
-| ![close-up](close_up.jpg) | full detail, depth of field on: servo, crank, push rod, spring strut and vents |
+| ![close-up](close_up.jpg) | full detail, depth of field on: nose, spring struts, cranks and push rods |
 | ![crouch](crouch.jpg) | crouching: struts short, body lower, feet on the ground |
 | ![step](step.jpg) | in the middle of a step, two feet lifted |
 | ![lean](lean.jpg) | leaning to one side on four feet |
+| ![front](front.jpg) | from the front |
 | ![rear](rear.jpg) | from behind: fan and grille |
 | ![top](top.jpg) | from above: cooling fins, light strip, metal hatches between the painted plates |
 | ![white and gold](white.jpg) | the second finish |
