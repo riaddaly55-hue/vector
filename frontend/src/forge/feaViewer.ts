@@ -5,7 +5,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { colours, norms, type DecodedFea } from "./feaMath";
+import { colours, creases, norms, type DecodedFea } from "./feaMath";
 
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 
@@ -22,8 +22,8 @@ export class FeaViewer {
   private field: Float32Array | null = null;
   private scale = 0;
   private oscillate = false;
-  private undeformed: THREE.LineSegments;
   private wire: THREE.Mesh;
+  private edges: THREE.LineSegments;
   private marker: THREE.Group;
 
   constructor(
@@ -45,17 +45,20 @@ export class FeaViewer {
     const root = new THREE.Group();
     if (lying) root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)));
     else root.rotation.x = -Math.PI / 2; // engine is Z up, three.js is Y up
-    root.add(new THREE.Mesh(this.geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
-    // the undeformed outline, faint, so the deformation reads against the original shape
+    root.add(new THREE.Mesh(this.geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })));
+    // the edges of the part, on the deformed shape: they share its positions
+    const edges = new THREE.BufferGeometry();
+    edges.setAttribute("position", this.geo.getAttribute("position"));
+    edges.setIndex(new THREE.BufferAttribute(creases(d.positions, d.indices, 30), 1));
+    this.edges = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x140c04 }));
+    this.edges.frustumCulled = false; // it moves with the deformation
+    root.add(this.edges);
+    // the unloaded shape as a pale ghost, so the deformation reads against it
     const ref = new THREE.BufferGeometry();
     ref.setAttribute("position", new THREE.BufferAttribute(this.base, 3));
     ref.setIndex(new THREE.BufferAttribute(d.indices, 1));
-    this.undeformed = new THREE.LineSegments(
-      new THREE.EdgesGeometry(ref, 30),
-      new THREE.LineBasicMaterial({ color: 0xdca43c, transparent: true, opacity: 0.3 }),
-    );
-    ref.dispose();
-    root.add(this.undeformed);
+    ref.computeVertexNormals();
+    root.add(new THREE.Mesh(ref, new THREE.MeshBasicMaterial({ color: 0xdca43c, transparent: true, opacity: 0.13, depthWrite: false })));
     // mesh lines: the solved surface triangles, sharing the deformed positions
     this.wire = new THREE.Mesh(this.geo, new THREE.MeshBasicMaterial({ color: 0x140c04, wireframe: true, transparent: true, opacity: 0.45 }));
     this.wire.visible = false;

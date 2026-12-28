@@ -409,16 +409,15 @@ def test_what_lies_underneath_needs_another_clamping(
 
 @pytest.mark.parametrize("d", [3, 5])
 def test_a_hole_from_the_side_needs_another_clamping(d: float) -> None:
-    np = pytest.importorskip("numpy")
+    pytest.importorskip("cadquery")
     from vector.forge.cad_spec import PartSpec
     from vector.forge.catalog import OPERATIONS  # noqa: F401 - loads the operations
     from vector.forge.ops.cad import bbox, build_part
-    from vector.forge.ops.toolpaths import _underneath, leaning
+    from vector.forge.ops.toolpaths import _underneath, meshed
 
     _, solid = build_part(PartSpec.model_validate(_part([_BOX, _side(d, 20)])))
-    verts, tris = solid.tessellate(0.02, 0.2)
-    tri = np.array([(p.x, p.y, p.z) for p in verts])[np.array(tris)]
-    (hole,), _ = _underneath(tri, leaning(solid, tri), bbox(solid)[0][2])
+    tri, lean = meshed(solid)
+    (hole,), _ = _underneath(tri, lean, bbox(solid)[0][2])
     assert hole["mm3"] == pytest.approx(math.pi * d**2 / 4 * 20, rel=0.03)
     assert abs(hole["x"]) < 1 and hole["z"] == pytest.approx(6 + d / 2, abs=0.1)
 
@@ -539,7 +538,7 @@ def test_a_wall_that_leans_in_and_out_again_is_an_overhang(
                [{"op": "revolve", "profile": {"kind": "polyline", "points": points}}],
                tool_mm=8)  # fmt: skip
     bad = {c["name"]: c["detail"] for c in got["checks"] if c["status"] != "passed"}
-    assert set(bad) == {"from_one_side", "all_cut"}
+    assert set(bad) == {"from_one_side"}  # its steps stand out 0.21 mm: allowed
     # the ring between the widest cylinder and the wall
     a, b = ends / 2, middle / 2
     frustum = math.pi * 15 / 3 * (a * a + a * b + b * b)
@@ -601,3 +600,93 @@ def test_a_corner_too_sharp_is_named(
     assert got["verified"] is good
     said = next(c["detail"] for c in got["checks"] if c["name"] == "all_cut")
     assert ("corner sharper than 55°" in said) is not good
+
+
+def _drilled(size: tuple[float, float, float], nx: int, ny: int, d: float) -> list[dict[str, Any]]:
+    x, y, z = size
+    spots = [[(i - (nx - 1) / 2) * x / (nx + 0.3), (j - (ny - 1) / 2) * y / (ny + 0.3)]
+             for i in range(nx) for j in range(ny)]  # fmt: skip
+    return [{"op": "box", "x": x, "y": y, "z": z}, {"op": "hole", "diameter": d, "points": spots}]
+
+
+@pytest.mark.parametrize(
+    ("size", "nx", "ny", "d"), [((100, 80, 8), 8, 5, 5), ((200, 120, 8), 12, 10, 6)]
+)
+def test_plates_with_many_holes_are_milled(
+    tmp_path: Path, monkeypatch: Any, size: Any, nx: int, ny: int, d: float
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, _drilled(size, nx, ny, d))
+    assert got["verified"] and got["holes_drilled"] == nx * ny
+    assert any("bridges, 1.5 mm high" in a for a in got["assumed"])
+
+
+@pytest.mark.parametrize("radius", [5, 40, 90])
+def test_the_mesh_is_as_close_to_a_ball_as_it_says(radius: float) -> None:
+    np = pytest.importorskip("numpy")
+    cq = pytest.importorskip("cadquery")
+    from vector.forge.catalog import OPERATIONS  # noqa: F401 - loads the operations
+    from vector.forge.ops.toolpaths import TOL, meshed
+
+    tri, lean = meshed(cq.Workplane().sphere(radius).val())
+    middle = tri.mean(axis=1)
+    off = radius - np.linalg.norm(middle, axis=1)
+    assert off.min() > -1e-6 and off.max() < 2.5 * TOL
+    # the slope of the surface over the middle of each triangle
+    assert np.abs(lean - middle[:, 2] / np.linalg.norm(middle, axis=1)).max() < 0.02
+
+
+def test_a_rounded_plate_with_holes_says_where_steps_stay(tmp_path: Path, monkeypatch: Any) -> None:
+    box, holes = _drilled((150, 100, 20), 4, 3, 6)
+    got = _run("mill", tmp_path, monkeypatch, [
+        box, {"op": "fillet", "radius": 10, "edges": "|Z"},
+        {"op": "fillet", "radius": 3, "edges": ">Z"}, holes,
+    ])  # fmt: skip
+    assert [c["name"] for c in got["checks"] if c["status"] == "failed"] == ["all_cut"]
+    assert "slope or a rounded edge" in got["missed"][0]["why"] and got["holes_drilled"] == 12
+
+
+@pytest.mark.parametrize(("width", "high"), [(1, "0.8"), (2, "0.6"), (2.9, "0.6"), (6, "0.6")])
+def test_bridges_do_not_lie_on_a_thin_flange(
+    tmp_path: Path, monkeypatch: Any, width: float, high: str
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, [
+        {"op": "box", "x": 60, "y": 40, "z": 0.8},
+        {"op": "extrude", "plane": "XY", "offset": 0.3, "distance": 10.1, "mode": "add",
+         "profile": {"kind": "rect", "width": 60 - 2 * width, "height": 40 - 2 * width}},
+    ])  # fmt: skip
+    assert got["verified"] and any(f"bridges, {high} mm high" in a for a in got["assumed"])
+
+
+def test_an_outline_of_many_short_sides_is_milled(tmp_path: Path, monkeypatch: Any) -> None:
+    pts = []
+    for k in range(360):
+        a = math.radians(k)
+        r = 30 + 3 * math.cos(3 * a)
+        pts.append([r * math.cos(a), r * math.sin(a)])
+    lobes = {"op": "extrude", "plane": "XY", "offset": 0, "distance": 10,
+             "profile": {"kind": "polyline", "points": pts}}  # fmt: skip
+    assert _run("mill", tmp_path, monkeypatch, [lobes], tool_mm=20)["verified"]
+
+
+@pytest.mark.parametrize("chamfer", [True, False])
+def test_drills_go_through_a_broken_edge_but_not_through_a_floor(
+    tmp_path: Path, monkeypatch: Any, chamfer: bool
+) -> None:
+    more = (
+        [{"op": "hole", "diameter": 5, "points": [[0, 0]]},
+         {"op": "revolve", "mode": "cut", "profile": {"kind": "polyline", "points": [
+             [0, -5], [2.75, -5], [2.5, -4.75], [0, -4.75]]}}]
+        if chamfer else
+        [{"op": "extrude", "plane": "XY", "offset": -4.75, "distance": 20, "mode": "cut",
+          "profile": {"kind": "circle", "radius": 2.5}}]
+    )  # fmt: skip
+    got = _run("mill", tmp_path, monkeypatch, [{"op": "box", "x": 60, "y": 40, "z": 10}, *more])
+    assert got["verified"] and got["holes_drilled"] == 1
+
+
+def test_a_flat_cone_with_fine_levels(tmp_path: Path, monkeypatch: Any) -> None:
+    cone = [{"op": "revolve", "profile": {
+        "kind": "polyline", "points": [[0, 0], [25, 0], [5, 4], [0, 4]]}}]  # fmt: skip
+    got = _run("mill", tmp_path, monkeypatch, cone, step_down_mm=0.2)
+    assert got["verified"] and any("held from underneath" in a for a in got["assumed"])
+    assert not _run("mill", tmp_path, monkeypatch, cone, step_down_mm=0.5)["verified"]

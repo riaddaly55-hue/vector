@@ -3,7 +3,7 @@ import { axisRotation, clampValue, decodeMesh, maxDiff, placements, type Instanc
 import { viewFromResult } from "../forge/AssemblyView";
 import { feaFromResult } from "../forge/FeaView";
 import { decodeDensity, historyPath, optFromResult, trussLayout } from "../forge/optMath";
-import { autoScale, colours, decodeFea, maxNorm, ramp, type FeaDisplay } from "../forge/feaMath";
+import { autoScale, colours, creases, decodeFea, maxNorm, ramp, type FeaDisplay } from "../forge/feaMath";
 import mechanism from "../forge/mechanism.fixture.json";
 import fixture from "../forge/robotArm.fixture.json";
 
@@ -204,5 +204,20 @@ describe("structural optimization view model", () => {
     const p = historyPath([1000, 100, 10], 300, 60).split(" ").map((s) => s.split(",").map(Number));
     expect(p[1]![1]).toBeCloseTo(30, 5); // log10 midpoint
     expect(historyPath([5], 300, 60)).toBe("");
+  });
+});
+
+describe("edges of the part in the strength view", () => {
+  it("finds the twelve edges of a box and none across its faces", () => {
+    const p = new Float32Array([0, 1].flatMap((z) => [0, 1].flatMap((y) => [0, 1].flatMap((x) => [x, y, z]))));
+    const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    const tris = new Uint32Array(quads.flatMap(([a, b, c, d]) => [a!, b!, c!, a!, c!, d!]));
+    const e = creases(p, tris, 30);
+    expect(e.length).toBe(24);
+    for (let i = 0; i < e.length; i += 2) {
+      const [a, b] = [e[i]! * 3, e[i + 1]! * 3];
+      expect(Math.hypot(p[a]! - p[b]!, p[a + 1]! - p[b + 1]!, p[a + 2]! - p[b + 2]!)).toBe(1);
+    }
+    expect(creases(p, tris, 95).length).toBe(0);
   });
 });

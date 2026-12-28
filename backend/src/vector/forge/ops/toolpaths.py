@@ -312,10 +312,12 @@ TOL = 0.02  # mm, between the solid and its triangles
 SAFE = 5.0  # above the block
 REACH, DRILL_REACH = 5.0, 10.0  # usual working depths of cutters and drills, in diameters
 STEP = 0.25  # mm, how far a step on a slope may stand out from the face
-STANDS = 1.7  # a step on a rounding against one on a flat slope, at most
 BURR = 0.3  # mm, an edge underneath broken by this much is deburred by hand
 HAIR = 0.005  # mm, half the width of a gap that is none
 GRID = 1e-5  # mm: outlines are joined on this raster; without one, slivers get lost
+BACK = 1.5  # mm, how far up a slope a bridge may reach
+THIN = 0.4  # mm, the lowest bridge that holds anything
+MOST = 60_000  # triangles
 DEEPER = 0.2  # into the board underneath, so that the part comes free
 
 
@@ -381,7 +383,10 @@ def _clip(t: Any, z: float) -> list[tuple[float, float]]:
 
 def _shut(g: Any) -> Any:
     """Without the hairlines that the raster leaves between the triangles of a round outline."""
-    return g.buffer(HAIR, join_style="mitre").buffer(-HAIR, join_style="mitre")
+    out = g.buffer(HAIR, join_style="mitre").buffer(-HAIR, join_style="mitre")
+    if not out.is_valid:  # mitres of very short sides can cross
+        out = g.buffer(HAIR, quad_segs=4).buffer(-HAIR, quad_segs=4).buffer(0)
+    return out
 
 
 def _whole(g: Any) -> Any:
@@ -492,7 +497,6 @@ def _speeds(spec: MillSpec) -> tuple[str, float, float, float, float]:
 
 
 def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
-    import numpy as np
     import shapely
 
     from vector.forge.ops.making import cylinders
@@ -518,16 +522,7 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     feed = rpm * spec.flutes * share * tool
     plunge = feed / 3
 
-    # the kernel keeps the angle but not the tolerance on cones: the angle that gives TOL / 2
-    turn_ = min(0.2, 2 * math.sqrt(TOL / max(size[0], size[1])))
-    verts, tris = shape.tessellate(TOL, turn_)
-    if len(tris) > 60_000:
-        verts, tris = shape.copy().tessellate(TOL, 0.1)
-    if len(tris) > 60_000:
-        raise OperationError("invalid_spec", "the part has too much detail for this method")
-    v = np.array([(p.x, p.y, p.z) for p in verts])
-    tri = v[np.array(tris)]
-    lean = leaning(shape, tri)
+    tri, lean = meshed(shape)
     shadow = _Shadow(tri)
     outline = _whole(_Shadow(tri).above(bottom - 1))
     outside = shapely.union_all([shapely.Polygon(p.exterior) for p in _polys(outline)])
@@ -539,15 +534,16 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
              if q.distance(around.boundary) > 1e-6]  # fmt: skip
     window = shapely.union_all([window, *(q.buffer(r) for q in loose)])
     zone = shapely.union_all([outside.buffer(tool), *loose])  # where everything has to be gone
-    tab_h = min(1.5, size[2] / 3)
-    crest = _whole(_Shadow(tri).above(bottom + tab_h))
-    beams, roots = _tabs(outside, tool, around, zone, crest) if spec.tabs else ([], [])
+    tab_h, crest = _bridge_height(tri, outside, bottom, min(1.5, size[2] / 3))
+    beams, roots = _tabs(outside, tool, around, zone, crest) if spec.tabs and tab_h else ([], [])
     tabs = shapely.union_all(beams)
     rooted = shapely.union_all(roots)  # a drafted wall stands back from the outline
     held = _grip(beams, outside)
     hold = "" if held else (
         f"only {len(beams)} holding bridge{'s' * (len(beams) > 1)}, not opposite each other: "
         "clamp the part as well, it can turn in the last pass" if beams else
+        "its rim is too thin or too flat for holding bridges: "
+        "the part must be held from underneath" if spec.tabs and not tab_h else
         "no holding bridges: the part must be held from underneath")  # fmt: skip
     stops = [z for z in shadow.flats if bottom + 1e-3 < z <= part_top + 1e-6]
     if beams:
@@ -565,7 +561,7 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         if z < bottom + tab_h - 1e-6:
             if beams:
                 bare[z] = _reached(around.difference(keep.buffer(0)), r, [])
-            keep = shapely.union_all([keep, rooted])
+            keep = shapely.union_all([keep, rooted], grid_size=GRID)
         free_at.append((z, around.difference(keep.buffer(0))))
         room = window.difference(keep.buffer(r + TOL, quad_segs=32))
         _cut_level(code, room, before, z - (DEEPER if last else 0), step, tool, feed, plunge)
@@ -580,6 +576,10 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             continue
         a, b = sorted((h["from"][2], h["to"][2]), reverse=True)
         free = not shadow_over(tri, h["from"][0], h["from"][1], a, d / 2)
+        if b - bottom <= BURR + 1e-3 and not outline.covers(
+            shapely.Point(h["from"][0], h["from"][1])
+        ):
+            b = bottom  # right through, also where its lower edge is broken
         if spec.drill and free and d >= 0.5:
             holes.setdefault(d, []).append((h["from"][0], h["from"][1], a, b))
         else:
@@ -803,36 +803,110 @@ def _places(tri: Any, which: Any) -> dict[int, int]:
     return {i: top(i) for i in root}
 
 
-def leaning(shape: Any, tri: Any) -> Any:
-    """How far each triangle looks up (the upright part of its normal). Triangles of a round wall
-    tip in and out a little by their own error, so it is read from the surface of the CAD face.
-    ``tri`` are the triangles of ``shape.tessellate``, which go face by face."""
+def meshed(shape: Any) -> tuple[Any, Any]:
+    """Triangles of a solid within ``TOL`` of it; how far each looks up (the upright part of its
+    normal).
+
+    Triangles of a round wall tip in and out a little by their own error, so the slope is read
+    from the surface of the CAD face. ``Shape.tessellate`` takes the tolerance as a share of the
+    size, which misses large round faces by tenths of a millimetre: here it is in mm."""
     import numpy as np
     from OCP.BRep import BRep_Tool
     from OCP.BRepGProp import BRepGProp_Face
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepTools import BRepTools
     from OCP.gp import gp_Pnt, gp_Vec
+    from OCP.TopAbs import TopAbs_Orientation
     from OCP.TopLoc import TopLoc_Location
 
-    normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-    out = normal[:, 2] / np.maximum(np.linalg.norm(normal, axis=1), 1e-12)
-    k = 0
-    for face in shape.Faces():
-        mesh = BRep_Tool.Triangulation_s(face.wrapped, TopLoc_Location())
-        if mesh is None:
-            continue
-        here = range(k, k + mesh.NbTriangles())
-        k = here.stop
-        if face.geomType() == "PLANE" or not mesh.HasUVNodes():
-            continue
-        surface = BRepGProp_Face(face.wrapped)
-        p, n = gp_Pnt(), gp_Vec()
-        for i, t in zip(here, mesh.Triangles(), strict=True):
-            uv = [mesh.UVNode(t.Value(q)) for q in (1, 2, 3)]
-            surface.Normal(sum(q.X() for q in uv) / 3, sum(q.Y() for q in uv) / 3, p, n)
-            if n.Magnitude() > 1e-12:
-                out[i] = n.Z() / n.Magnitude()
-    if k != len(tri):
-        raise OperationError("no_result", "the triangles do not belong to the faces of the part")
+    for tol in (TOL / 2, TOL):
+        BRepTools.Clean_s(shape.wrapped)
+        BRepMesh_IncrementalMesh(shape.wrapped, tol, False, 0.5, False)
+        meshes = [
+            (f, at, BRep_Tool.Triangulation_s(f.wrapped, at))
+            for f, at in ((f, TopLoc_Location()) for f in shape.Faces())
+        ]
+        if any(m is None for *_, m in meshes):
+            raise OperationError("no_result", "a face of the part could not be divided")
+        if sum(m.NbTriangles() for *_, m in meshes) <= MOST:
+            break
+    else:
+        raise OperationError("invalid_spec", "the part has too much detail for this method")
+    tri: list[Any] = []
+    lean: list[Any] = []
+    p, n = gp_Pnt(), gp_Vec()
+    for face, at, mesh in meshes:
+        kind = face.geomType()
+        move = at.Transformation()
+        nodes = np.array([
+            (q.X(), q.Y(), q.Z())
+            for q in (mesh.Node(i).Transformed(move) for i in range(1, mesh.NbNodes() + 1))
+        ])  # fmt: skip
+        index = np.array([[t.Value(k) for k in (1, 2, 3)] for t in mesh.Triangles()])
+        if face.wrapped.Orientation() == TopAbs_Orientation.TopAbs_REVERSED:
+            index = index[:, [0, 2, 1]]
+        t = nodes[index - 1]
+        normal = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        up = normal[:, 2] / np.maximum(np.linalg.norm(normal, axis=1), 1e-12)
+        if kind != "PLANE" and mesh.HasUVNodes():
+            surface = BRepGProp_Face(face.wrapped)
+            for i, corners in enumerate(index):
+                uv = [mesh.UVNode(int(q)) for q in corners]
+                surface.Normal(sum(q.X() for q in uv) / 3, sum(q.Y() for q in uv) / 3, p, n)
+                if n.Magnitude() > 1e-12:
+                    up[i] = n.Z() / n.Magnitude()
+        tri.append(t)
+        lean.append(up)
+    return np.concatenate(tri), np.concatenate(lean)
+
+
+def _bridge_height(tri: Any, outside: Any, bottom: float, most: float) -> tuple[float, Any]:
+    """No higher than the part is where bridges can stand, or they would lie on a thin flange or
+    far up a shallow slope. Second: the part at that height. Height 0: the rim is too thin."""
+    import numpy as np
+    import shapely
+
+    low, high = tri[:, :, 2].min(axis=1), tri[:, :, 2].max(axis=1)
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, 2]
+    rim = shapely.union_all([p.exterior for p in _polys(outside)]).buffer(0.05)
+    shapely.prepare(rim)
+    for i in np.flatnonzero((n > 1e-7) & (high - low < 1e-6)
+                            & (low > bottom + 1e-3) & (low < bottom + most - 1e-6)):  # fmt: skip
+        if rim.intersects(shapely.Polygon(tri[i][:, :2])):
+            most = min(most, float(low[i]) - bottom)
+    crest = shapely.Polygon()
+    while most >= THIN:
+        crest = _whole(_Shadow(tri).above(bottom + most))
+        full = shapely.union_all([shapely.Polygon(p.exterior) for p in _polys(crest)])
+        if full.buffer(BACK + 0.01, quad_segs=32).covers(outside.buffer(-0.01)):
+            return most, crest
+        most *= 0.7
+    return 0.0, crest
+
+
+def _off(points: Any, tri: Any, within: Any) -> Any:
+    """Distance of each point from the triangles, no more than ``within`` (one value a point)."""
+    import numpy as np
+    import shapely
+
+    boxes = shapely.box(*tri[:, :, :2].min(axis=1).T, *tri[:, :, :2].max(axis=1).T)
+    near = shapely.box(points[:, 0] - within, points[:, 1] - within,
+                       points[:, 0] + within, points[:, 1] + within)  # fmt: skip
+    i, j = shapely.STRtree(boxes).query(near, predicate="intersects")
+    p, (a, b, c) = points[i], tri[j].transpose(1, 0, 2)
+    best = np.full(len(p), np.inf)
+    for u, v in ((a, b), (b, c), (c, a)):  # the sides
+        d = v - u
+        k = np.einsum("ij,ij->i", p - u, d) / np.maximum(np.einsum("ij,ij->i", d, d), 1e-18)
+        best = np.minimum(best, np.linalg.norm(p - u - np.clip(k, 0, 1)[:, None] * d, axis=1))
+    n = np.cross(b - a, c - a)
+    size = np.maximum(np.linalg.norm(n, axis=1), 1e-18)
+    inside = np.all([np.einsum("ij,ij->i", np.cross(v - u, p - u), n) >= 0
+                     for u, v in ((a, b), (b, c), (c, a))], axis=0)  # fmt: skip
+    flat = np.abs(np.einsum("ij,ij->i", p - a, n)) / size
+    best = np.where(inside, np.minimum(best, flat), best)
+    out = np.array(within, float)
+    np.minimum.at(out, i, best)
     return out
 
 
@@ -843,9 +917,8 @@ def _slopes(
     they stand out too far, their volume in all, and how far the highest allowed one stands out.
 
     From the faces and the levels, so the size of the part plays no role. Over a point of a slope
-    the material ends at the next level above it; the step stands out from the face by that height
-    times the cosine of the slope. On a rounding, whose facets are lower than the step, it can be
-    up to 1.7 times as much."""
+    the material ends at the next level above it; how far the step stands out is the distance of
+    that upper corner from the part."""
     import numpy as np
 
     seen = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, 2] / 2
@@ -854,27 +927,41 @@ def _slopes(
     if not len(which):
         return [], 0.0, 0.0
     cuts = np.array(sorted({0.0, *heights}))  # the top of the block is one too
-    out: dict[int, float] = {}
+    feet: list[Any] = []  # corners of the triangles, and where a level crosses their sides
+    owner: list[int] = []
     for i in which:
-        # the highest step on this triangle: from its foot, or from a level, to the next level
-        foot = [lo[i], *(z for z in cuts if lo[i] + 1e-4 < z < hi[i] - 1e-4)]
-        ends = [(z, float(cuts[np.searchsorted(cuts, z + 1e-4)])) for z in foot]
-        gap = max((q - z) * (1 if q <= hi[i] + 1e-3 else STANDS) for z, q in ends)
-        out[int(i)] = gap * float(slope[i])
+        here = [q for q in tri[i] if q[2] < hi[i] - 1e-4]  # the face goes on above them
+        for z in cuts[(cuts > lo[i] + 1e-4) & (cuts < hi[i] - 1e-4)]:
+            for u, v in ((0, 1), (1, 2), (2, 0)):
+                a, b = tri[i][u], tri[i][v]
+                if (a[2] - z) * (b[2] - z) < 0:
+                    here.append(a + (b - a) * (z - a[2]) / (b[2] - a[2]))
+        feet += here
+        owner += [int(i)] * len(here)
+    foot, of = np.array(feet), np.array(owner)
+    gap = cuts[np.minimum(np.searchsorted(cuts, foot[:, 2] + 1e-4), len(cuts) - 1)] - foot[:, 2]
     p, area, own = _pieces(tri, which, seen[which])
     over = cuts[np.minimum(np.searchsorted(cuts, p[:, 2] - 1e-6), len(cuts) - 1)] - p[:, 2]
     space = area * np.maximum(over, 0)
     place = _places(tri, which)
     group = np.array([place[int(i)] for i in own])
+    foot_group = np.array([place[int(i)] for i in of])
     found: list[dict[str, Any]] = []
     fine = 0.0
     for g in np.unique(group):
-        worst = max((i for i in which if place[int(i)] == g), key=lambda i: out[int(i)])
-        if out[int(worst)] <= STEP:
-            fine = max(fine, out[int(worst)])
+        mine = np.flatnonzero((foot_group == g) & (gap > 1e-4))
+        if not len(mine):
             continue
-        at = tri[worst].mean(axis=0)
-        found.append({"mm3": float(space[group == g].sum()), "mm": out[int(worst)],
+        # the corners that promise most, measured: the others are lower
+        mine = mine[np.argsort(-gap[mine] * slope[of[mine]])[:400]]
+        tops = foot[mine] + np.outer(gap[mine], (0, 0, 1))
+        off = _off(tops, tri, gap[mine])
+        k = int(np.argmax(off))
+        if off[k] <= STEP:
+            fine = max(fine, float(off[k]))
+            continue
+        at = foot[mine[k]]
+        found.append({"mm3": float(space[group == g].sum()), "mm": float(off[k]),
                       "x": round(float(at[0]), 1), "y": round(float(at[1]), 1),
                       "why": "steps on a slope or a rounded edge, which needs lower levels, "
                       "a chamfer or a ball cutter"})  # fmt: skip
@@ -1053,7 +1140,7 @@ def _tabs(
                     mine.append(beam)
                     roots[id(beam)] = root
                     held = [roots[id(b)] for b in (*out, *mine)]
-                    if uncut(shapely.union_all([outside, *held])) <= base:
+                    if uncut(shapely.union_all([outside, *held], grid_size=GRID)) <= base:
                         break
                     mine.pop()
         out += mine

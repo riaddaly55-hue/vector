@@ -66,7 +66,7 @@ Views "3D print" and "Milling" of the lab, or in chat: "Slice a 60 x 40 x 10 mm 
 
 - **Print** runs PrusaSlicer in the sandbox and reads its G-code back: number of layers, outline, the area inside the outline of five
   layers against the section of the solid (3 % allowed), plastic, time (the slicer's estimate) and overhangs without support.
-- **Milling** makes rings on every level around the part seen from above, with ramps, up to four holding bridges (3 mm wide, 1.5 mm high,
+- **Milling** makes rings on every level around the part seen from above, with ramps, up to four holding bridges (3 mm wide, at most 1.5 mm high and never higher than the rim they stand on,
   never in a slot or a hollow; a part that they do not hold on two opposite sides says so, also in the G-code) and drilling, then
   moves the cutter over a height map of the block: nothing cut too deep, no rapid move through material, nothing under an overhang (holes from the side, pockets, grooves and chamfers underneath, from 1 mm³ in all, are named with their place: another clamping; edges of the underside broken by up to 0.3 mm are noted to be deburred by hand; a recess, groove or mark underneath is no edge, however shallow),
   no tool deeper than 5 (drill 10) of its diameters. Material left is judged place by place with the exact outline on every level: only a round corner is allowed,

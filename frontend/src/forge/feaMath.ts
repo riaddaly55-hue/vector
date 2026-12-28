@@ -113,3 +113,31 @@ export function norms(v: Float32Array): Float32Array {
   for (let i = 0; i < out.length; i++) out[i] = Math.hypot(v[3 * i]!, v[3 * i + 1]!, v[3 * i + 2]!);
   return out;
 }
+
+/** Edges of a closed surface where two triangles meet at more than `deg`, as pairs of vertices. */
+export function creases(positions: Float32Array, indices: Uint32Array, deg: number): Uint32Array {
+  const n = indices.length / 3;
+  const normal = new Float32Array(n * 3);
+  for (let t = 0; t < n; t++) {
+    const [a, b, c] = [indices[3 * t]! * 3, indices[3 * t + 1]! * 3, indices[3 * t + 2]! * 3];
+    const u = [0, 1, 2].map((k) => positions[b + k]! - positions[a + k]!) as [number, number, number];
+    const v = [0, 1, 2].map((k) => positions[c + k]! - positions[a + k]!) as [number, number, number];
+    const x = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const size = Math.hypot(...x) || 1;
+    x.forEach((q, k) => (normal[3 * t + k] = q / size));
+  }
+  const limit = Math.cos((deg * Math.PI) / 180);
+  const first = new Map<string, number>();
+  const out: number[] = [];
+  for (let t = 0; t < n; t++) {
+    for (let k = 0; k < 3; k++) {
+      const a = indices[3 * t + k]!;
+      const b = indices[3 * t + ((k + 1) % 3)]!;
+      const key = a < b ? `${a},${b}` : `${b},${a}`;
+      const s = first.get(key);
+      if (s === undefined) first.set(key, t);
+      else if (normal[3 * s]! * normal[3 * t]! + normal[3 * s + 1]! * normal[3 * t + 1]! + normal[3 * s + 2]! * normal[3 * t + 2]! < limit) out.push(a, b);
+    }
+  }
+  return new Uint32Array(out);
+}

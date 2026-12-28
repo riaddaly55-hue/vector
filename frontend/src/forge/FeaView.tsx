@@ -215,6 +215,7 @@ export function FeaView({ job, executionId, lying }: { job?: string; executionId
             <span data-testid="fea-scale">
               {t("fea.scale")} ×{fmt(scale, 3)}
               {view.analysis === "modal" && ` (${t("fea.mode_amplitude")})`}
+              {` · ${t("fea.ghost")}`}
             </span>
             <input type="range" data-testid="fea-scale-slider" min={0} max={3} step={0.05} value={factor} onChange={(e) => setFactor(Number(e.target.value))} />
           </label>

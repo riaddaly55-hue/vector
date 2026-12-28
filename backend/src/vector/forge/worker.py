@@ -315,7 +315,8 @@ def handle(request: dict[str, Any]) -> dict[str, Any]:
     except MemoryError:
         return _error("memory_limit", "the operation ran out of memory", isolation=report)
     except Exception as exc:  # report, never crash without a response
-        return _error("operation_failed", f"{type(exc).__name__}: {exc}", isolation=report)
+        said = f"this input could not be processed ({type(exc).__name__}: {str(exc)[:300]})"
+        return _error("operation_failed", said, isolation=report)
     outputs = [o for o in ctx.outputs if os.path.isfile(os.path.join(_JOB_DIR[0], o))]
     return {
         "ok": True,

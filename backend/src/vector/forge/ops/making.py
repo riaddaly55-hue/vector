@@ -536,8 +536,13 @@ def op_drawing(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     lost = [r["tag"] for r in rows if r["view"] is None]
     open_ = [f"{t}: slanted, no true view" for t in lost]
     cut = cut_corners(shape)
-    open_ += [f"hole of {2 * r:.4g} mm cut by an edge at x {p[0]:.4g}, y {p[1]:.4g}, z {p[2]:.4g}: "
-              "only its radius is given" for r, p in cut[:4]]  # fmt: skip
+    low = bbox(shape)[0]
+    for radius, at in cut[:4]:
+        x, y, z = (a - b for a, b in zip(at, low, strict=True))
+        open_.append(
+            f"hole of {2 * radius:.4g} mm cut by an edge, its middle at x {x:.4g}, y {y:.4g}, "
+            f"z {z:.4g} from the lowest corner of the part: only its radius is given"
+        )
     if len(cut) > 4:
         open_.append(f"{len(cut) - 4} more holes cut by an edge")
     if steps["other"]:

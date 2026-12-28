@@ -24,7 +24,7 @@ from vector.forge.library import get as component
 PARAMS: dict[str, PARAM] = {
     "radius": (130.0, 115.0, 170.0, "mm", "Radius at the hinge line"),
     "dome_height": (165.0, 140.0, 210.0, "mm", "Dome height above the hinge line"),
-    "gap": (1.5, 1.0, 2.0, "mm", "Gap between panels"),
+    "gap": (1.5, 1.05, 2.0, "mm", "Gap between panels"),
     "thickness": (3.0, 2.4, 4.0, "mm", "Panel thickness"),
     "petal_angle": (72.0, 30.0, 80.0, "deg", "Opening angle of the petals"),
     "crown_angle": (62.0, 20.0, 75.0, "deg", "Opening angle of the crown panels"),
@@ -96,6 +96,7 @@ class _Builder(Builder):
         super().__init__("enclosure", p)
         self.line = _Profile(p)
         self.features: list[dict[str, Any]] = []
+        self.sharp = 0  # panels and trims whose edges could not be broken
         silver = p["finish"] >= 0.5
         self.wall = "aluminum_anodized_silver" if silver else "anodized_dark"
         self.low = "gunmetal"
@@ -120,8 +121,11 @@ def _panels(b: _Builder) -> dict[str, Any]:
         try:
             done = body.newObject([outer]).edges().chamfer(r)
         except Exception:  # OpenCascade refuses some sizes; the plain panel stays
+            done = None
+        if done is None or not done.val().isValid():
+            b.sharp += 1
             return body
-        return done if done.val().isValid() else body
+        return done
 
     def panel(lo: float, hi: float) -> Any:
         lo, hi = line.step(lo, gap / 2), line.step(hi, -gap / 2)
@@ -151,13 +155,19 @@ def _panels(b: _Builder) -> dict[str, Any]:
         # an open frame with two bars across it, not a flat plate
         wide = width - 9.0
         if wide > 4:
-            cut = cq.Workplane("XY", origin=(line.a, 0, -50)).rect(2 * line.a, wide).extrude(600)
             ends = [line.step(lo, 5.0), line.step(hi, -5.0)]
             third = (ends[1] - ends[0]) / 3
             for k in range(3):
                 a = line.step(ends[0] + third * k, 1.5 if k else 0.0)
                 b_ = line.step(ends[0] + third * (k + 1), -1.5 if k < 2 else 0.0)
-                body = body.cut(line.ring(cq, a, b_, -3.0, 0.0).intersect(cut))
+                # a flat-sided block square on the wall: OpenCascade gets a cut wrong whose
+                # inner face is the same surface of revolution as that of the plate
+                (r0, z0), (r1, z1) = line.at(a), line.at(b_)
+                n = line.normal((a + b_) / 2)
+                tilt = math.degrees(math.atan2(n[1], n[0]))
+                block = cq.Workplane("XY").box(14.0, wide, math.hypot(r1 - r0, z1 - z0))
+                block = block.rotate((0, 0, 0), (0, 1, 0), -tilt)
+                body = body.cut(block.translate(((r0 + r1) / 2, 0.0, (z0 + z1) / 2)))
         return soft(body, 0.6)
 
     up = line.phi_of(HINGE_Z + 24)
@@ -471,6 +481,14 @@ def build(params: dict[str, Any]) -> Design:
             "Servo cables, wiring and the seals between the panels are not modelled.",
             "Collisions along the opening motion were checked with exact solids for the default "
             "sizes and for combinations of the smallest and largest ones, not for this build.",
+            *(
+                [
+                    f"{b.sharp} of 6 kinds of panels and trims keep sharp edges: the chamfer does "
+                    "not work at this size."
+                ]
+                if b.sharp
+                else []
+            ),
         ],
         dimensions=_dimensions(p),
         mass_basis="printed ABS panels, aluminium brackets and frame as solid bodies; servos and "

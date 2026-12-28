@@ -30,6 +30,32 @@ def box():
     return enclosure.build({})
 
 
+def test_the_trims_are_open_frames(box) -> None:
+    """Three windows with nothing in them or in front of them, and two bars between."""
+    line = enclosure._Profile({"radius": 130.0, "dome_height": 165.0, "thickness": 3.0})
+    trim = next(q.shape for q in box.parts if q.name == "petal_trim_1")
+    lo = line.step(line.phi_of(enclosure.HINGE_Z + 24), 5)
+    hi = line.step(enclosure.CROWN_AT * 0.80, -5)
+    inner = [line.step(lo, 5.0), line.step(hi, -5.0)]
+
+    def filled(share: float, y: float = 0.0) -> list[float]:
+        """Depths in front of the wall at which there is material."""
+        phi = inner[0] + (inner[1] - inner[0]) * share
+        out = []
+        for k in range(1, 40):
+            r, z = line.at(phi, -k / 10)
+            if trim.isInside((math.sqrt(r * r - y * y), y, z)):
+                out.append(k / 10)
+        return out
+
+    for share in (1 / 6, 1 / 2, 5 / 6):
+        assert filled(share) == [] and filled(share, 6.0) == []
+        assert 1.6 <= max(filled(share, 10.8)) <= 1.8
+    for share in (-0.04, 1 / 3, 2 / 3, 1.04):
+        assert 1.6 <= max(filled(share)) <= 1.8
+    assert len(trim.Solids()) == 1
+
+
 def test_it_has_the_panels_servos_and_even_gaps(box) -> None:
     panels = {p.name: p.shape for p in box.parts if p.kind.endswith("_panel")}
     servos = {p.name.split("/")[0] for p in box.parts if p.library == "servo_mg90s"}

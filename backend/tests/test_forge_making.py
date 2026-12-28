@@ -206,7 +206,7 @@ def test_a_hole_on_a_corner_of_the_plate_is_named(run: Any) -> None:
     plate = {"op": "box", "x": 60, "y": 40, "z": 10}
     hole = {"op": "hole", "diameter": 10, "points": [[30, 20]]}
     got = run("cad.drawing", "drawing", part={**PLATE, "features": [plate, hole]})
-    assert any("hole of 10 mm cut by an edge at x 30, y 20" in q for q in got["not_drawn"])
+    assert any("cut by an edge, its middle at x 60, y 40, z 5" in q for q in got["not_drawn"])
     # a rounded pocket has inner radii too, but they are corners and no holes
     pocket = {"op": "extrude", "plane": "XY", "offset": 0, "distance": 10, "mode": "cut",
               "profile": {"kind": "rect", "width": 20, "height": 10}}  # fmt: skip
