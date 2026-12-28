@@ -21,6 +21,8 @@ Also checked on every build:
 Checked once for the standard size: 0 collisions in 101 poses of that motion, one every 0.1 s, 4,522 pairs of parts cut with each other
 ([log](collisions_101.json); `forge.design`, action `motion`, 101 poses).
 
+In the motion the lowest foot stays on the ground: the body sinks when the legs bend, and two feet lift in a step.
+
 The motion is a study of positions, not walking: balance, slip and impact of the feet are not calculated. No cables run between body and
 legs. Nothing was built for real.
 
@@ -28,7 +30,7 @@ legs. Nothing was built for real.
 |---|---|
 | ![dimensions](dimensions.jpg) | the machine as it opens, with its dimensions |
 | ![still](still.jpg) | standing, without dimensions |
-| ![step](step.jpg) | in the middle of the motion, one leg lifted |
+| ![step](step.jpg) | in the middle of a step, two feet lifted |
 | ![close-up](close_up.jpg) | full detail: servo, crank, push rod, spring strut and vents |
 
 Film: [`crouch_step_lean.mp4`](crouch_step_lean.mp4), 1920 × 1080, 10 s, exported by the studio itself (made smaller with ffmpeg).

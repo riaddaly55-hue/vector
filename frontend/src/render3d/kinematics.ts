@@ -77,8 +77,12 @@ function strutMatrices(s: StrutDef, ma: THREE.Matrix4, mb: THREE.Matrix4): Recor
   return { [s.barrel]: barrel, [s.rod]: towards(mb, b, a, pa), [s.spring]: barrel.clone().multiply(stretch) };
 }
 
-/** World matrix of every link for the given joint angles (degrees). */
-export function linkMatrices(links: string[], joints: JointDef[], angles: Record<string, number>, struts: StrutDef[] = []): Record<string, THREE.Matrix4> {
+/** A ball the machine stands on: its middle at the zero pose (model frame) and its radius, mm. */
+export interface FootDef { link: string; at: [number, number, number]; radius: number }
+
+/** World matrix of every link for the given joint angles (degrees). With `feet`, the whole machine
+ * sinks or rises so that its lowest foot stays at the height it has in the zero pose. */
+export function linkMatrices(links: string[], joints: JointDef[], angles: Record<string, number>, struts: StrutDef[] = [], feet: FootDef[] = []): Record<string, THREE.Matrix4> {
   const byChild = new Map(joints.map((j) => [j.child, j]));
   const out: Record<string, THREE.Matrix4> = {};
   const solve = (link: string): THREE.Matrix4 => {
@@ -90,6 +94,11 @@ export function linkMatrices(links: string[], joints: JointDef[], angles: Record
   };
   for (const l of links) solve(l);
   for (const s of struts) Object.assign(out, strutMatrices(s, solve(s.link_a), solve(s.link_b)));
+  if (feet.length) {
+    const low = Math.min(...feet.map((f) => new THREE.Vector3(...f.at).applyMatrix4(solve(f.link)).z - f.radius));
+    const lift = new THREE.Matrix4().makeTranslation(0, 0, Math.min(...feet.map((f) => f.at[2] - f.radius)) - low);
+    for (const m of Object.values(out)) m.premultiply(lift);
+  }
   return out;
 }
 

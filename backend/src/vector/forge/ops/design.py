@@ -720,6 +720,7 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
             for j in design.joints
         ],
         "struts": [asdict(s) for s in design.struts],
+        "feet": [{"link": k, "at": list(at), "radius": r} for k, at, r in design.feet],
         "motions": design.motions,
         "coupled_limits": [
             {"joints": list(c[0]), "min_sum_deg": c[1], "why": c[2]} for c in design.coupled

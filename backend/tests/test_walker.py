@@ -57,6 +57,26 @@ def test_struts_and_linkages_stay_together_over_the_motion(machine) -> None:
     assert len(struts_off(short, {})) == 4
 
 
+def test_it_stands_on_four_feet(machine) -> None:
+    from vector.forge.designs.kit import point
+
+    assert len(machine.feet) == 4
+    # each point is the middle of its rubber ball, and all four are equally high
+    balls = {q.link: q.shape.BoundingBox() for q in machine.parts if q.kind.endswith("foot")}
+    for link, at, r in machine.feet:
+        box = balls[link]
+        assert (box.zmin, (box.ymin + box.ymax) / 2) == pytest.approx((at[2] - r, at[1]), abs=0.1)
+    assert max(q[1][2] for q in machine.feet) == pytest.approx(min(q[1][2] for q in machine.feet))
+
+    def low(angles: dict[str, float]) -> list[float]:
+        poses = link_poses(machine, angles)
+        return sorted(point(poses[k], at)[2] for k, at, _ in machine.feet)
+
+    crouch, step = low(_all(0, 15, 30)), low({"FL2": 14, "FL3": 30, "RR2": 14, "RR3": 30})
+    assert crouch[3] - crouch[0] < 1e-6 and crouch[0] > low({})[0] + 20  # the body sinks by this
+    assert step[1] == pytest.approx(low({})[0]) and step[2] > step[1] + 20  # two feet stay down
+
+
 def test_strut_length_by_hand(machine) -> None:
     """Hip turn alone changes nothing; the knee turns one pin about the knee axis."""
     rest = strut_lengths(machine, {})

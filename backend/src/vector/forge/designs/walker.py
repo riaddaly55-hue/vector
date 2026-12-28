@@ -35,6 +35,7 @@ KINDS = {"pistons": "strut_rod", "springs": "strut_spring", "vents": "vent_plate
 
 SERVO = "servo_ds3218"
 AL, STEEL, ABS, RUBBER = 2.70, 7.85, 1.05, 1.15  # g/cm3
+FOOT = 13.0  # mm, radius of the ball feet
 BEND = 36.0  # each leg half leans this far from upright, deg
 OUTWARD, SWING, KNEE = (-8.0, 20.0), (-25.0, 15.0), (-25.0, 30.0)  # deg
 
@@ -342,7 +343,7 @@ class _Leg:
         boot = self.ribbed(0.0, MID, ankle - 9.0, -dn + 11.0, 9.0, 3.2)
         boot = boot.cut(self.cq.Workplane("XY", origin=(0, MID, -dn - 5)).circle(4.5).extrude(60))
         self.add("ankle_boot", "lower", boot, "rubber_black", RUBBER, at)
-        ball = self.cq.Workplane("XY").sphere(13.0)
+        ball = self.cq.Workplane("XY").sphere(FOOT)
         for k in range(12):  # tread
             groove = self.box((-1.0, 1.0), (10.9, 15), (-13, 13))
             ball = ball.cut(groove.rotate((0, 0, 0), (1, 0, 0), 30.0 * k))
@@ -734,6 +735,7 @@ def build(params: dict[str, Any]) -> Design:
     joints: list[Joint] = []
     pins: list[Pin] = []
     struts: list[Strut] = []
+    feet: list[tuple[str, tuple[float, float, float], float]] = []
     links = ["base"]
     flip: Mat = (1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
     for name, side, rear in (("FL", 1.0, 0), ("FR", -1.0, 0), ("RL", -1.0, 1), ("RR", 1.0, 1)):
@@ -792,6 +794,7 @@ def build(params: dict[str, Any]) -> Design:
                   where["barrel"], where["strutrod"], where["spring"], SEAT_A, SEAT_B,
                   (COIL - WIRE / 2, COIL + WIRE / 2), leg.short - 1.0, leg.far + 1.0)
         )  # fmt: skip
+        feet.append((where["lower"], spot(point(leg.lower, (0.0, MID, -leg.dn))), FOOT))
         links += [where[k] for k in LINKS]
     rate = _spring_rate(p)
     return Design(
@@ -815,6 +818,7 @@ def build(params: dict[str, Any]) -> Design:
         motions=sequence(),
         pins=pins,
         struts=struts,
+        feet=feet,
     )
 
 

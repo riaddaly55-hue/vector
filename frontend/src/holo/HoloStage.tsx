@@ -68,7 +68,7 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
     onClose();
   }, [onClose]);
 
-  const poseAt = useCallback((a: Record<string, number>) => linkMatrices(result.links, result.joints, clampAngles(result.joints, result.coupled_limits, a), result.struts), [result]);
+  const poseAt = useCallback((a: Record<string, number>) => linkMatrices(result.links, result.joints, clampAngles(result.joints, result.coupled_limits, a), result.struts, result.feet), [result]);
 
   // the picture of the camera covers the stage; hands are given in shares of that picture
   const frame = useCallback(() => {

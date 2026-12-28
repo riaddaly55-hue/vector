@@ -103,6 +103,9 @@ class Design:
     motions: list[dict[str, Any]] = field(default_factory=list)
     pins: list[Pin] = field(default_factory=list)
     struts: list[Strut] = field(default_factory=list)
+    # what it stands on: link, middle of the ball (world, zero pose) and radius. A viewer lowers or
+    # lifts the whole machine so that the lowest foot stays on the ground
+    feet: list[tuple[str, tuple[float, float, float], float]] = field(default_factory=list)
 
     def pose(self, angles: dict[str, float]) -> dict[str, float]:
         """The angles with those of the joints that follow others."""

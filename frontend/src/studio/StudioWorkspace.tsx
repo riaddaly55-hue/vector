@@ -16,7 +16,7 @@ import * as THREE from "three";
 import { api, getToken } from "../api/client";
 import { useI18n } from "../i18n/I18n";
 import type { MessageKey } from "../i18n/messages";
-import { clampAngles, linkMatrices, settable, type CoupledLimit, type JointDef, type StrutDef } from "../render3d/kinematics";
+import { clampAngles, linkMatrices, settable, type CoupledLimit, type JointDef, type FootDef, type StrutDef } from "../render3d/kinematics";
 import { StudioRenderer, type BrepPick, type Look, type RenderOptions, type SelectMode } from "../render3d/StudioRenderer";
 import { History, loadVersions, saveVersion, type StudioState, type Version } from "./history";
 import { exportGif, exportMp4, frameTimes } from "./export";
@@ -70,6 +70,8 @@ export interface DesignResult {
   joints: JointDef[];
   coupled_limits: CoupledLimit[];
   struts?: StrutDef[];
+  /** what it stands on: the lowest foot stays on the ground */
+  feet?: FootDef[];
   /** ready-made motions of the design */
   motions?: { name: string; label: string; keys: { t: number; angles: Record<string, number> }[] }[];
   counts: Record<string, number>;
@@ -249,7 +251,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     const rr = r.current;
     if (!rr) return;
     shown.current = a;
-    const mats = linkMatrices(res.links, res.joints, a, res.struts);
+    const mats = linkMatrices(res.links, res.joints, a, res.struts, res.feet);
     const list: [string, THREE.Matrix4][] = [];
     for (const [node, link] of nodesOf.current) if (mats[link]) list.push([node, mats[link]!]);
     rr.setNodeMatrices(list);
@@ -848,7 +850,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           {result && (
             <DimensionLayer
               renderer={ready} dims={showDims && explode === 0 && playT === null ? result.dimensions ?? NO_DIMS : NO_DIMS} values={values}
-              matrices={() => linkMatrices(result.links, result.joints, shown.current, result.struts)} onCommit={setParam} points={measure ? points : NO_POINTS}
+              matrices={() => linkMatrices(result.links, result.joints, shown.current, result.struts, result.feet)} onCommit={setParam} points={measure ? points : NO_POINTS}
             />
           )}
           {limited && <p className="vx-studio-status vx-studio-error vx-studio-limited" role="status" dir="ltr" data-testid="studio-limited">{limited}</p>}
