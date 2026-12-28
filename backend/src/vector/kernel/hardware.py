@@ -53,6 +53,13 @@ def _read_meminfo(proc: Path) -> dict[str, int]:
     return out
 
 
+def roomy(proc: Path = _PROC, cpus: int | None = None) -> bool:
+    """Room for a CAD worker that waits ready: two processors and 8 GB of memory (a computer sold
+    with 8 GB reports a little less)."""
+    total = _read_meminfo(proc).get("MemTotal", 0)
+    return (cpus or os.cpu_count() or 1) >= 2 and total >= 7.4 * 1024 * 1024
+
+
 def _read_cpu(proc: Path) -> tuple[str | None, bool | None]:
     try:
         text = (proc / "cpuinfo").read_text()

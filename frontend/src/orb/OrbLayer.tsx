@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { StageFit } from "../components/shell/stage";
+import { isCovered } from "../motion/covered";
 import { motion } from "../motion/controller";
 import { easingFn } from "../motion/easing";
 import { loopStarted, loopStopped, orbFrames } from "../motion/frameStats";
@@ -211,6 +212,7 @@ export function OrbLayer({ placement, fit }: Props) {
     let raf = 0;
     let last = -1;
     let stopped = false;
+    let covered = false;
     loopOn.current = true;
     loopStarted();
     orbFrames.gap();
@@ -220,6 +222,17 @@ export function OrbLayer({ placement, fit }: Props) {
       const interval = motion.frameInterval;
       if (interval === 0) return; // static now: the subscription stops this loop
       if (last >= 0 && now - last < interval * 0.9) return;
+      if (isCovered()) {
+        if (!covered) motion.pause(now);
+        covered = true;
+        return;
+      }
+      if (covered) {
+        motion.resume(now);
+        orbFrames.gap();
+        covered = false;
+        last = -1;
+      }
       const dt = last < 0 ? 0 : now - last;
       last = now;
       if (drawFrame(now, motion.sample(now))) {

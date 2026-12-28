@@ -526,43 +526,41 @@ def face_mesh(
     # a kept shape may carry the mesh of another quality, which OpenCascade would reuse
     BRepTools.Clean_s(shape.wrapped)
     BRepMesh_IncrementalMesh(shape.wrapped, tol, True, ang, True)
-    pos: list[Any] = []
-    nrm: list[Any] = []
-    idx: list[Any] = []
-    base = 0
+    pos: list[tuple[float, float, float]] = []
+    idx: list[tuple[int, int, int]] = []
     for face in shape.Faces():
         loc = TopLoc_Location()
         poly = BRep_Tool.Triangulation_s(face.wrapped, loc)
         if poly is None or not poly.NbTriangles():
             continue  # a face OpenCascade cannot mesh is skipped
-        tr = loc.Transformation()
-        nv = poly.NbNodes()
-        pts = np.array([poly.Node(i).Transformed(tr).Coord() for i in range(1, nv + 1)])
-        tris = np.array([poly.Triangle(i).Get() for i in range(1, poly.NbTriangles() + 1)]) - 1
+        base = len(pos) - 1  # OpenCascade counts from 1
+        nodes = range(1, poly.NbNodes() + 1)
+        if loc.IsIdentity():
+            pos += [poly.Node(i).Coord() for i in nodes]
+        else:
+            tr = loc.Transformation()
+            pos += [poly.Node(i).Transformed(tr).Coord() for i in nodes]
+        tris = [poly.Triangle(i).Get() for i in range(1, poly.NbTriangles() + 1)]
         if face.wrapped.Orientation() == TopAbs_REVERSED:
-            tris = tris[:, [0, 2, 1]]
-        a, b, c = pts[tris[:, 0]], pts[tris[:, 1]], pts[tris[:, 2]]
-        n = np.cross(b - a, c - a)
-        acc = np.zeros_like(pts)
-        for k in range(3):
-            np.add.at(acc, tris[:, k], n)
-        ln = np.linalg.norm(acc, axis=1)
-        good = ln > 1e-12
-        acc[good] /= ln[good, None]
-        # a vertex used only by degenerate triangles has no normal; a zero normal would be
-        # normalised to NaN in the shader (and blooms the whole frame black), so use +Z
-        acc[~good] = (0.0, 0.0, 1.0)
-        pos.append(pts)
-        nrm.append(acc)
-        idx.append(tris + base)
-        base += nv
+            idx += [(i + base, k + base, j + base) for i, j, k in tris]
+        else:
+            idx += [(i + base, j + base, k + base) for i, j, k in tris]
     if not pos:
         return [], [], []
-    return (
-        np.concatenate(pos).ravel().tolist(),
-        np.concatenate(nrm).ravel().tolist(),
-        np.concatenate(idx).ravel().astype(int).tolist(),
-    )
+    # faces share no vertices, so the normals of the whole shape are summed at once
+    pts, tri = np.array(pos), np.array(idx)
+    a, b, c = pts[tri[:, 0]], pts[tri[:, 1]], pts[tri[:, 2]]
+    n = np.cross(b - a, c - a)
+    acc = np.zeros_like(pts)
+    for k in range(3):
+        np.add.at(acc, tri[:, k], n)
+    ln = np.linalg.norm(acc, axis=1)
+    good = ln > 1e-12
+    acc[good] /= ln[good, None]
+    # a vertex used only by degenerate triangles has no normal; a zero normal would be
+    # normalised to NaN in the shader (and blooms the whole frame black), so use +Z
+    acc[~good] = (0.0, 0.0, 1.0)
+    return pts.ravel().tolist(), acc.ravel().tolist(), tri.ravel().tolist()
 
 
 def write_glb(path: str, nodes: list[dict[str, Any]], extras: dict[str, Any] | None = None) -> int:

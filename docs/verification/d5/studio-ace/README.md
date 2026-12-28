@@ -82,3 +82,16 @@ planner, which is told what is open. Run in the HUD at 9f0458a:
 | `fourth_boards.jpg` | the six electronics boards with their own layouts. Connector and chip places were typed from the usual board drawings and are approximate |
 
 Tests: `backend/tests/test_studio_chat.py` (37).
+
+## Rebuild times again, 2026-12-28 (the arm with axles, bushings and a hole for every screw)
+
+The added detail had doubled the work, and the ready workers were off unless a setting turned them on: 12 to 14 s in the
+studio. Now, edit to "Rebuilt" in the browser, an edit every 7 s: upper arm 4.2 s, forearm 4.7 s, base diameter 4.4 s, arm
+thickness 4.6 s. Measured on four processors without a graphics card.
+
+What changed: a ready worker prepares only the design in use and starts after the job, not next to it; it is on by itself
+where the computer has two processors and 8 GB of memory; shapes and meshes that an edit leaves alone are kept; the home
+screen under a workspace stands still (it used more than one processor core here).
+
+Not under 5 s: the first build after the server starts, computers with less memory, and the four-legged machine, whose
+model alone takes about 14 s.

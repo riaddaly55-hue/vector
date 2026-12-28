@@ -15,6 +15,8 @@
   font-size: 12px;
   animation: vx-ms-in 280ms var(--vx-ease) both;
 }
+/* under a workspace the home screen's gauges change without moving: each step would blur the whole screen again */
+:root:has(.vx-ms) :is(.vx-ring-value, .vx-value-flash) { animation: none; transition: none; }
 @keyframes vx-ms-in {
   from { opacity: 0; transform: scale(0.985); }
   to { opacity: 1; transform: none; }

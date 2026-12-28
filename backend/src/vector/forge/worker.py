@@ -359,23 +359,29 @@ def _probe() -> dict[str, str]:
     return tests
 
 
-def warm() -> None:
+def warm(name: str) -> None:
     """Start-up work a spare worker does before its request arrives: import the engines and
-    build the designs' default parts once (memoized library parts, OpenCascade start-up).
+    build the design in use once (memoized parts and meshes, OpenCascade start-up).
     It reads no request data and writes nothing; any failure only means a colder job."""
     import contextlib
     import io
+    import select
+
+    def wanted() -> bool:  # looks whether the request has come, without reading it
+        return bool(select.select([sys.stdin], [], [], 0)[0])
 
     with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(Exception):
-        from vector.forge import catalog  # noqa: F401 - registers the operations
-        from vector.forge.designs import warm_all
+        from vector.forge import (
+            catalog,  # noqa: F401 - registers the operations
+            designs,
+        )
 
-        warm_all()
+        designs.warm(name, wanted)
 
 
 def main() -> None:
-    if "--warm" in sys.argv[1:]:
-        warm()
+    if len(sys.argv) == 3 and sys.argv[1] == "--warm":
+        warm(sys.argv[2])
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if len(raw) > MAX_REQUEST:
         response = _error("invalid_request", "request too large")
@@ -406,3 +412,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    # the answer is out and the files are closed: no need to free thousands of shapes one by one
+    os._exit(0)

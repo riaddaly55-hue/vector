@@ -254,7 +254,7 @@ class WorkerExecutor:
         finally:
             self._release(reserve)
             self.completed += 1
-            self._refill()
+            self._refill()  # only after the job, so warming never slows it
 
     async def _run(
         self,
@@ -265,8 +265,6 @@ class WorkerExecutor:
         body = json.dumps(request, ensure_ascii=False).encode()
         t0 = time.monotonic()
         spare = self._take_spare()
-        if self.cpus >= 4:
-            self._refill()  # with fewer CPUs only after the job, so warming never slows it
         if spare is not None:
             proc, workdir = spare
             with _LOCK:

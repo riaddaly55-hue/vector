@@ -422,3 +422,26 @@ def test_no_cable_of_the_arm_is_bent_tighter_than_its_own_radius() -> None:
             sides = sum(f.Area() for f in p.shape.Faces() if f.geomType() != "PLANE")
             r = (ends[0].Area() / 3.141592653589793) ** 0.5
             assert p.shape.Volume() == pytest.approx(sides * r / 2, rel=1e-3), p.name
+
+
+def test_a_spare_prepares_the_design_in_use_and_stops_when_it_is_needed(tmp_path: Path) -> None:
+
+    from vector.forge import designs
+    from vector.forge.ops import design as ops
+    from vector.forge.runner import ArtifactStore, ForgeRunner
+
+    asked = iter([False, False, False, True])
+    ops._MESHES.clear()
+    designs.warm("arm6", lambda: next(asked))
+    assert len(ops._MESHES) <= 2  # it stopped after a few parts
+    designs.warm("no_such_design")  # nothing to do, and nothing is imported by that name
+
+    async def go() -> tuple[str, ...] | None:
+        runner = ForgeRunner(ArtifactStore(tmp_path / "a"), warm=True)
+        runner.executor.spare_count = 0
+        await runner.run("design.build", {"design": "nope"})
+        assert runner.executor.warm_args == ("--warm", "arm6")
+        await runner.run("design.build", {"design": "enclosure", "params": {"no_such": 1}})
+        return runner.executor.warm_args
+
+    assert asyncio.run(go()) == ("--warm", "enclosure")

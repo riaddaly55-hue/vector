@@ -4,7 +4,8 @@ label)) and ``build(params) -> Design``; builders run only inside the forge work
 
 from __future__ import annotations
 
-import itertools
+import importlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -138,15 +139,22 @@ def bounded(params: dict[str, Any], spec: dict[str, PARAM]) -> dict[str, float]:
     return out
 
 
-def warm_all(tol: float = 0.12, ang: float = 0.35) -> None:
-    """Build each design once with its defaults and tessellate its shared library parts (draft
-    tolerance), so a warm worker's first job reuses the memoized parts and their meshes."""
-    from vector.forge.designs import arm6, enclosure, walker
-    from vector.forge.ops.design import _mesh, part_props
+WARM = ("arm6", "enclosure", "walker")  # the designs a spare worker can prepare
 
-    seen: set[str] = set()
-    for p in itertools.chain(*(d.build({}).parts for d in (arm6, enclosure, walker))):
-        if p.local is not None and p.mesh_key and p.mesh_key not in seen:
-            seen.add(p.mesh_key)
-            _mesh(p.mesh_key, p.local, tol, ang)
-            part_props(p)
+
+def warm(name: str, wanted: Callable[[], bool] = lambda: False) -> None:
+    """Build one design with its defaults and tessellate it (draft tolerance), so the next job of
+    a warm worker reuses its library parts, their meshes and every kept shape. Stops between two
+    steps as soon as a request is ``wanted``."""
+    from vector.forge.ops.design import _TOL, _mesh, part_props
+
+    if name not in WARM or wanted():
+        return
+    design = importlib.import_module(f"vector.forge.designs.{name}").build({})
+    for p in design.parts:
+        if wanted():
+            return
+        if p.mesh_key:
+            _mesh(p.mesh_key, p.shape if p.local is None else p.local, *_TOL["draft"])
+            if p.local is not None:
+                part_props(p)

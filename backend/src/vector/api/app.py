@@ -85,7 +85,7 @@ from vector.kernel import persona
 from vector.kernel.capabilities import MATURITY_LABELS, CapabilityRegistry
 from vector.kernel.config import Settings
 from vector.kernel.events import EventBus
-from vector.kernel.hardware import detect
+from vector.kernel.hardware import detect, roomy
 from vector.kernel.metrics import MetricsSampler
 from vector.knowledge import KnowledgeGraph
 from vector.memory import MemoryService
@@ -351,7 +351,7 @@ def build_tools(
     forge = ForgeService(
         settings.data_dir / "artifacts" / "forge",
         enabled=settings.forge_enabled,
-        warm=settings.forge_warm_worker,
+        warm=roomy() if settings.forge_warm_worker is None else settings.forge_warm_worker,
     )
     perception = PerceptionService(
         enabled=settings.perception_enabled, ttl_s=settings.perception_observation_ttl_s

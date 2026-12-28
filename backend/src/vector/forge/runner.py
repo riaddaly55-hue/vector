@@ -20,6 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from vector.forge.designs import WARM
 from vector.forge.limits import ForgeLimits, Profile
 from vector.scientific.errors import ComputeError
 from vector.scientific.executor import WorkerExecutor
@@ -213,7 +214,7 @@ class ForgeRunner:
             aggregate_memory_mb=8192,
             module="vector.forge.worker",
             collect=self._collect,
-            warm_args=("--warm",) if warm else None,
+            warm_args=("--warm", WARM[0]) if warm else None,
         )
 
     def _collect(self, workdir: str, response: dict[str, Any]) -> None:
@@ -234,6 +235,8 @@ class ForgeRunner:
         job: str | None = None,
     ) -> dict[str, Any]:
         limits = ForgeLimits.for_profile(profile)
+        if self.executor.warm_args and args.get("design") in WARM:
+            self.executor.warm_args = ("--warm", args["design"])  # the next spares prepare it
         if operation.split(".", 1)[0] in SOLVER_OPERATIONS or operation in SOLVER_SINGLE:
             limits = limits.model_copy(update={"reserve_memory_mb": 2 * limits.memory_mb})
         job = job if job and _JOB_RE.fullmatch(job) else new_job_id()

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n/I18n";
+import { isCovered } from "../../motion/covered";
 import { motion } from "../../motion/controller";
 import { loopStarted, loopStopped } from "../../motion/frameStats";
 import type { MessageKey } from "../../i18n/messages";
@@ -131,6 +132,7 @@ function Waveform({ state, accent }: { state: CoreState; accent: string }) {
       raf = requestAnimationFrame(draw);
       const interval = motion.frameInterval;
       if (last >= 0 && now - last < interval * 0.9) return;
+      if (isCovered()) return;
       const dt = last < 0 ? 0 : (now - last) / 1000;
       last = now;
       amp.current += (target.current - amp.current) * (1 - Math.exp(-dt / AMP_EASE));

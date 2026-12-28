@@ -17,6 +17,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in list(__import__("os").environ):
         if key.startswith("VECTOR_") or key == "GEMINI_API_KEY":
             monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("VECTOR_FORGE_WARM_WORKER", "false")  # no workers left waiting
     monkeypatch.chdir(tmp_path)  # no stray .env files
 
 

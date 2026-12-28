@@ -279,3 +279,13 @@ def test_roadmap_counts_match_the_registry() -> None:
     assert m, "the roadmap must state the registry counts"
     summary = CapabilityRegistry.load().summary()
     assert (int(m[1]), int(m[2]), int(m[3])) == (summary["M3"], summary["M2"], summary["M1"])
+
+
+def test_a_cad_worker_waits_ready_only_where_there_is_room(tmp_path: Path) -> None:
+    from vector.kernel.hardware import roomy
+
+    (tmp_path / "meminfo").write_text("MemTotal:        8021504 kB\n")
+    assert roomy(tmp_path, 4) and not roomy(tmp_path, 1)
+    (tmp_path / "meminfo").write_text("MemTotal:        3906250 kB\n")
+    assert not roomy(tmp_path, 4)
+    assert not roomy(tmp_path / "nothing", 4)
