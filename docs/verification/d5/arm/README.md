@@ -6,10 +6,10 @@ A generic, original arm. In the studio choose "Six-axis arm", or say "Design a s
 | Minimum of B1 | Result |
 |---|---|
 | 6 revolute joints | 6; two depend on each other (shoulder and elbow), their common limit is enforced |
-| at least 40 parts | 113 solids, 45 different kinds |
+| at least 40 parts | 121 solids, 46 different kinds |
 | 6 motors of the library | 2 × NEMA 17 48 mm, NEMA 17 40 mm, NEMA 14 34 mm, NEMA 14 28 mm, servo STS3215 |
 | at least 24 fasteners | 42 screws (28 M3, 6 M4, 4 M6, 4 M2.5) and 4 washers |
-| rounded exterior, cables, gripper, base | rounded housings, cables along both links, suction gripper with bellows, base plate |
+| rounded exterior, cables, gripper, base | rounded housings; four cables, each from a gland on the housing to a gland on its motor; suction gripper with bellows, base plate |
 | no collision over a sweep | 0 in 188 poses: every joint through its range in steps of 15° or less, the corners of the coupled joints, 60 random poses, all parts cut with each other ([log](sweep.json), 393 s). Also 0 in 101 poses of "Pick and place" |
 | STEP, parts list, mass | buttons in the studio and files of `forge.design`; 9.05 kg, an upper bound because housings are drawn solid |
 

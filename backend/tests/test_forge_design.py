@@ -60,6 +60,50 @@ def test_the_arm_meets_the_b1_minimums(arm) -> None:
     assert all(j.driver for j in arm.joints)
 
 
+@pytest.mark.parametrize(
+    "size",
+    [
+        {},
+        {"upper_arm_length": 160, "forearm_length": 185, "arm_width": 30},
+        {"upper_arm_length": 320, "forearm_length": 315, "arm_width": 56},
+    ],
+)
+def test_parts_of_one_link_of_the_arm_do_not_cut_each_other(size: dict[str, float]) -> None:
+    """The sweep compares links that move against each other; this one the rest. Screws sit in
+    drawn-solid threads; cables lie 0.1 mm deep in the link, their clips 1 mm."""
+    import itertools
+
+    design = arm6.build(size)
+    parts = [
+        (p, p.shape.BoundingBox())
+        for p in design.parts
+        if not p.name.startswith(("screw", "washer", "cable_clip"))
+    ]
+    for (p, a), (q, b) in itertools.combinations(parts, 2):
+        if p.link != q.link or p.name.split("/")[0] == q.name.split("/")[0]:
+            continue
+        if all(
+            getattr(a, f"{k}min") < getattr(b, f"{k}max")
+            and getattr(b, f"{k}min") < getattr(a, f"{k}max")
+            for k in "xyz"
+        ):
+            seat = 30.0 if "cable" in p.name + q.name or "hose" in p.name + q.name else 1.0
+            assert p.shape.intersect(q.shape).Volume() < seat, (p.name, q.name)
+
+
+def test_every_cable_of_the_arm_ends_in_a_gland_on_a_solid(arm) -> None:
+    solid = {p.name: p for p in arm.parts}
+    for n in (1, 2, 3, 4):
+        for end in (1, 2):
+            gland = solid[f"link{n}_cable_gland_{end}"]
+            gap = min(
+                gland.shape.distance(p.shape)
+                for p in arm.parts
+                if p.link == gland.link and "cable" not in p.name
+            )
+            assert gap < 0.05, gland.name
+
+
 def test_parameters_are_bounded_and_rebuild_the_geometry() -> None:
     with pytest.raises(ValueError, match="upper_arm_length"):
         bounded({"upper_arm_length": 999}, arm6.PARAMS)

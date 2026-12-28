@@ -174,6 +174,41 @@ class _Builder:
                 )
             )
 
+    def wire(
+        self,
+        name: str,
+        link: str,
+        a: tuple[Point, Point],
+        b: tuple[Point, Point],
+        via: Sequence[Point] = (),
+        r: float = 2.6,
+        straight: tuple[Point, Point] | None = None,
+    ) -> None:
+        """A cable from one surface to another: a gland at each end (point, outward normal)
+        and the cable between them, square to both surfaces. ``straight`` is a stretch that
+        lies flat, with ``via`` after it."""
+        cq = self.cq
+        v = cq.Vector
+        out, back = v(*a[1]), v(*b[1]) * -1
+        first = [v(*a[0]), v(*a[0]) + out * GLAND]
+        last = [*(v(*p) for p in via), v(*b[0]) - back * GLAND, v(*b[0])]
+        if straight:
+            p, q = v(*straight[0]), v(*straight[1])
+            along = (q - p).normalized()
+            edges = [
+                cq.Edge.makeSpline([*first, p], [out, along]),
+                cq.Edge.makeLine(p, q),
+                cq.Edge.makeSpline([q, *last], [along, back]),
+            ]
+        else:
+            edges = [cq.Edge.makeSpline([*first, *last], [out, back])]
+        path = cq.Workplane("XY").newObject([cq.Wire.assembleEdges(edges)])
+        cable = _sweep(cq, path, first[0], out, r)
+        self.add(name, link, cable.val(), "rubber_black", density=RUBBER)
+        for i, (at, normal) in enumerate((a, b), 1):
+            gland = _place(cq, _gland(cq, r).val(), normal, at)
+            self.add(f"{name}_gland_{i}", link, gland, "plastic_black", "cable_gland", ABS)
+
     def screw(
         self,
         size: str,
@@ -251,18 +286,38 @@ def upper_arm(cq: Any, length: float, width: float, fillet: float, y0: float = 0
         return cut
 
 
-def _cable(cq: Any, pts: Sequence[tuple[float, float, float]], r: float = 3.2) -> Any:
+Point = tuple[float, float, float]
+
+
+def _sweep(cq: Any, path: Any, start: Any, tangent: Any, r: float) -> Any:
+    """A round cable along a path."""
+    side = tangent.cross(cq.Vector(0, 0, 1))
+    xdir = side.normalized() if abs(tangent.z) < 0.95 else cq.Vector(1, 0, 0)
+    plane = cq.Plane(origin=start, xDir=xdir, normal=tangent)
+    return cq.Workplane(plane).circle(r).sweep(path, isFrenet=False, transition="round")
+
+
+def _cable(cq: Any, pts: Sequence[Point], r: float = 3.2) -> Any:
     path = cq.Workplane("XY").spline([cq.Vector(*p) for p in pts], includeCurrent=False)
     start, nxt = cq.Vector(*pts[0]), cq.Vector(*pts[1])
-    tangent = (nxt - start).normalized()
-    plane = cq.Plane(
-        origin=start,
-        xDir=tangent.cross(cq.Vector(0, 0, 1)).normalized()
-        if abs(tangent.z) < 0.95
-        else cq.Vector(1, 0, 0),
-        normal=tangent,
-    )
-    return cq.Workplane(plane).circle(r).sweep(path, isFrenet=False, transition="round")
+    return _sweep(cq, path, start, (nxt - start).normalized(), r)
+
+
+PILOT, SHAFT = 11.1, 2.6  # holes for the centring rim and the shaft of the steppers (radius, mm)
+GLAND = 8.0  # height of a cable gland (mm)
+
+
+def _gland(cq: Any, r: float) -> Any:
+    """A cable gland standing on z = 0: a hexagon with a rounded cap nut round the cable."""
+    base = cq.Workplane("XY").polygon(6, 2 * r + 7.5).extrude(3.0)
+    cap = _fillet(cq.Workplane("XY", origin=(0, 0, 3)).circle(r + 2.6).extrude(5.0), ">Z", 1.4)
+    return base.union(cap).cut(cq.Workplane("XY", origin=(0, 0, -1)).circle(r).extrude(10.0))
+
+
+def _bore(cq: Any, wp: Any, at: Point, along: Point, r: float, depth: float) -> Any:
+    """Cut a round hole of radius ``r`` that starts 1 mm before ``at`` and goes ``along``."""
+    drill = cq.Workplane("XY", origin=(0, 0, -1)).circle(r).extrude(depth + 1)
+    return wp.cut(cq.Workplane(obj=_place(cq, drill.val(), along, at)))
 
 
 def _label(
@@ -392,6 +447,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
     turret = _fillet(turret, ">Z or <Z", 2.5)
     block = _rounded_box(cq, (-44, 44), (-50, 50), (125, z2 + 35), 16, 12)
     shoulder = turret.union(block)
+    shoulder = _bore(cq, shoulder, (0, 50, z2), (0, -1, 0), SHAFT, 20)
     b.add("turret", "link1", shoulder.val(), b.housing)
     b.feature("turret", "rounded_box", length=88.0, width=100.0, height=z2 + 35 - 125)
     cover = _rounded_box(cq, (44, 46), (-30, 30), (138, z2 + 18), 6)
@@ -408,18 +464,18 @@ def build(params: dict[str, Any] | None = None) -> Design:
     )
     fl2 = cq.Workplane("XZ", origin=(0, 50, 0)).center(0, z2).rect(56, 56).extrude(-6)
     fl2 = _fillet(fl2, "|Y", 6)
+    fl2 = _bore(cq, fl2, (0, 56, z2), (0, -1, 0), PILOT, 7)
     b.add("J2_flange", "link1", fl2.val(), b.accent)
     for dx in (-23.0, 23.0):
         for dz in (-23.0, 23.0):
             b.screw("m3", 10.0, "link1", (0, 1, 0), (dx, 56, z2 + dz))
     b.lib("nema17_48", "link1", (0, -1, 0), (0, 56 + 48, z2), tag="J2_motor")
-    b.add(
-        "link1_cable",
-        "link1",
-        _cable(cq, [(-47, 0, 128), (-52, 30, 165), (-30, 70, z2 + 30), (0, 100, z2 + 27)]).val(),
-        "rubber_black",
-        density=RUBBER,
-    )
+    motor17, motor14 = 21.15, 17.6  # half the width of the motor bodies
+    b.wire(
+        "link1_cable", "link1",
+        ((0, 30, z2 + 35), (0, 0, 1)), ((0, 88, z2 + motor17), (0, 0, 1)),
+        [(0, 60, z2 + 53)], 3.2,
+    )  # fmt: skip
 
     # ---- link2: upper arm with cover, hub cap, J3 flange and motor, cable with clips ---------
     y_in, y_out = -52.0, -52.0 - W
@@ -460,22 +516,29 @@ def build(params: dict[str, Any] | None = None) -> Design:
     z3 = z2 + L2
     fl3 = cq.Workplane("XZ", origin=(0, y_out, 0)).center(0, z3).rect(52, 52).extrude(6)
     fl3 = _fillet(fl3, "|Y", 6)
+    fl3 = _bore(cq, fl3, (0, y_out - 6, z3), (0, 1, 0), PILOT, 7)
     b.add("J3_flange", "link2", fl3.val(), b.accent)
     for dx in (-21.5, 21.5):
         for dz in (-21.5, 21.5):
             b.screw("m3", 10.0, "link2", (0, -1, 0), (dx, y_out - 6, z3 + dz))
     b.lib("nema17_40", "link2", (0, 1, 0), (0, y_out - 6 - 40, z3), tag="J3_motor")
 
-    # the cable runs along the -X side of the link (the tangent line between the r40 and r34
-    # hubs), lying on it; each clip wraps the cable and is seated 1 mm into the link
+    # the cable leaves the link near the shoulder, lies along its -X side (the tangent line
+    # between the r40 and r34 hubs) and ends at the J3 motor; the clips are seated in the link
     def side_x(z: float) -> float:
         return -0.86 * (40.0 - 6.0 * (z - z2) / L2)  # _link_profile web, k = 0.86
 
     rc, yc2 = 3.2, y_in - W * 0.35  # cable radius and its plane
-    cab2 = [(side_x(z) - rc + 0.1, yc2, z) for z in (z2 + 40, z2 + L2 * 0.5, z3 - 40)]
-    b.add("link2_cable", "link2", _cable(cq, cab2, rc).val(), "rubber_black", density=RUBBER)
+    lo, hi = z2 + 70, z3 - 52
+    zg, ym = z2 + 50, y_out - 6 - 26
+    b.wire(
+        "link2_cable", "link2",
+        ((side_x(zg), yc2, zg), (-1, 0, 0)), ((-motor17, ym, z3), (-1, 0, 0)),
+        [(-43, (yc2 + y_out) / 2, z3 - 20)], rc,  # round the hub of J3
+        straight=((side_x(lo) - rc + 0.1, yc2, lo), (side_x(hi) - rc + 0.1, yc2, hi)),
+    )  # fmt: skip
     for t in (0.3, 0.7):
-        zk = z2 + 40 + (L2 - 80) * t
+        zk = lo + (hi - lo) * t
         sxk = side_x(zk)
         clip = _rounded_box(
             cq, (sxk - 2 * rc - 2.5, sxk + 1.0), (yc2 - rc - 2, yc2 + rc + 2), (zk - 4, zk + 4), 1.2
@@ -495,28 +558,29 @@ def build(params: dict[str, Any] | None = None) -> Design:
     beam = _rounded_box(cq, (-60, 110), (-50, -12), (z3 - 24, z3 + 24), 10)
     beam = _fillet(beam, ">Z or <Z", 6)
     fore = elbow.union(beam)
+    fore = _bore(cq, fore, (-60, yc, z3), (1, 0, 0), SHAFT, 20)
     b.add("forearm", "link3", fore.val(), b.housing)
     b.feature("forearm", "beam", length=170.0, width=38.0, height=48.0)
-    top = _rounded_box(cq, (-30, 80), (-44, -18), (z3 + 24, z3 + 25.4), 5)
+    # in front of the round elbow, which stands higher than the beam
+    top = _rounded_box(cq, (30, 104), (-44, -18), (z3 + 24, z3 + 25.4), 5)
     b.add("forearm_cover", "link3", top.val(), b.cover)
-    for xx in (-24, 74):
+    for xx in (36, 98):
         for yy in (-39, -23):
             b.screw("m3", 6.0, "link3", (0, 0, 1), (xx, yy, z3 + 25.4))
     fl4 = cq.Workplane("YZ", origin=(-60, 0, 0)).center(yc, z3).rect(40, 40).extrude(-6)
     fl4 = _fillet(fl4, "|X", 5)
+    fl4 = _bore(cq, fl4, (-66, yc, z3), (1, 0, 0), PILOT, 7)
     b.add("J4_flange", "link3", fl4.val(), b.accent)
     for dy in (-17, 17):
         for dz in (-17, 17):
             b.screw("m3", 8.0, "link3", (-1, 0, 0), (-66, yc + dy, z3 + dz))
     b.lib("nema14_34", "link3", (1, 0, 0), (-66 - 34, yc, z3), tag="J4_motor")
     b.lib("bearing_6805", "link3", (1, 0, 0), (110.0, yc, z3))
-    b.add(
-        "link3_cable",
-        "link3",
-        _cable(cq, [(-56, yc, z3 + 31), (20, yc + 2, z3 + 31), (104, yc, z3 + 30)], 2.8).val(),
-        "rubber_black",
-        density=RUBBER,
-    )
+    b.wire(
+        "link3_cable", "link3",
+        ((-44, yc, z3 + 24), (0, 0, 1)), ((-84, yc, z3 + motor14), (0, 0, 1)),
+        [(-64, yc, z3 + 44)],
+    )  # fmt: skip
 
     # ---- link4: distal forearm and wrist yoke, J5 motor -----------------------------------
     x5 = L3  # J5 axis x
@@ -530,6 +594,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
     bridge = _rounded_box(cq, (x5 - 66, x5 - 58), (yc - 24, yc + 24), (z3 - 22, z3 + 22), 4)
     dist = tube.union(yoke).union(bridge)
     dist = _fillet(dist, "|Y", 3)
+    dist = _bore(cq, dist, (x5, yc - 24, z3), (0, 1, 0), SHAFT, 7)
     b.add("wrist_yoke", "link4", dist.val(), b.housing)
     b.feature(
         "wrist_yoke",
@@ -540,23 +605,21 @@ def build(params: dict[str, Any] | None = None) -> Design:
         tube_r=22.0,
     )
     ring = cq.Workplane("YZ", origin=(118, 0, 0)).center(yc, z3).circle(24).circle(22).extrude(6)
+    ring = ring.cut(dist)  # with the shortest forearm the fork reaches into the ring
     b.add("J4_ring", "link4", ring.val(), b.accent)
     fl5 = cq.Workplane("XZ", origin=(0, yc - 24, 0)).center(x5, z3).rect(40, 40).extrude(5)
     fl5 = _fillet(fl5, "|Y", 5)
+    fl5 = _bore(cq, fl5, (x5, yc - 29, z3), (0, 1, 0), PILOT, 6)
     b.add("J5_flange", "link4", fl5.val(), b.accent)
     for dx in (-16, 16):
         for dz in (-16, 16):
             b.screw("m3", 8.0, "link4", (0, -1, 0), (x5 + dx, yc - 29, z3 + dz))
     b.lib("nema14_28", "link4", (0, 1, 0), (x5, yc - 29 - 28, z3), tag="J5_motor")
-    b.add(
-        "link4_cable",
-        "link4",
-        _cable(
-            cq, [(124, yc, z3 + 25), (x5 - 40, yc - 12, z3 + 27), (x5 - 6, yc - 60, z3 + 18)], 2.6
-        ).val(),
-        "rubber_black",
-        density=RUBBER,
-    )
+    b.wire(
+        "link4_cable", "link4",
+        ((x5 - 43, yc - 24, z3), (0, -1, 0)), ((x5 - motor14, yc - 48, z3), (-1, 0, 0)),
+        [(x5 - 38, yc - 44, z3)], 2.2,
+    )  # fmt: skip
 
     # ---- link5: wrist body and J6 servo ----------------------------------------------------
     z6 = z3 - 52.0  # wrist body bottom / servo top
