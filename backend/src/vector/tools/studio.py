@@ -313,9 +313,10 @@ async def _studio(a: StudioArgs, ctx: ToolContext) -> ForgeOut:
                        report.studio(data, datetime.now(UTC).date().isoformat())),
         store.put_text(got["job"], "parts.csv", plan.csv(rows)),
     ]  # fmt: skip
-    missed = [c["what"] for c in run.checks if not c["ok"]]
+    missed = [c["what"] for c in run.checks if not c["ok"] and c["value"] is not None]
+    unseen = [c["what"] for c in run.checks if not c["ok"] and c["value"] is None]
     skipped = [s["title"] for s in run.stages if s["status"] == "skipped"]
-    data["text_ar"] = _arabic(data, a.payload_kg, len(missed), skipped)
+    data["text_ar"] = _arabic(data, a.payload_kg, len(missed) + len(unseen), skipped)
     return ForgeOut(
         tool=TID,
         verdict="verified" if ok else "not_verified",
@@ -325,7 +326,9 @@ async def _studio(a: StudioArgs, ctx: ToolContext) -> ForgeOut:
             f"Six-axis arm, {data['mass_kg']:.1f} kg, for {a.payload_kg:g} kg, designed and "
             f"checked in {data['seconds']:.0f} s. "
             + (f"All {len(run.checks)} checks are met. " if ok
-               else f"Not met: {', '.join(missed) or 'a stage failed'}. ")
+               else f"Not met: {', '.join(missed)}. " if missed
+               else "" if unseen else "A stage failed. ")
+            + (f"Not checked (no result): {', '.join(unseen)}. " if unseen else "")
             + (f"Left out: {', '.join(skipped)}. " if skipped else "")
             + NOTE
         ),
@@ -354,7 +357,7 @@ def studio_tools() -> list[Tool]:
                 side_effect="compute",
                 status="implemented",
                 timeout_s=300.0,
-                version="0.3.1",
+                version="0.3.2",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Every step is a tool call of its own, decided by Guardian. "
                 "Methods, checks and limits in docs/machine.md.",

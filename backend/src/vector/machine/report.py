@@ -29,7 +29,8 @@ def checks(rows: list[dict[str, Any]]) -> list[str]:
     out = ["## Checks", "", "| Check | Value | Limit | Met | How |", "|---|---|---|---|---|"]
     return out + [
         f"| {c['what']} | {_val(c['value'], c['unit'])} | {_val(c['limit'], c['unit'])} | "
-        f"{'yes' if c['ok'] else '**no**'} | {c['how']} |"
+        f"{'yes' if c['ok'] else '**not checked**' if c['value'] is None else '**no**'} | "
+        f"{c['how']} |"
         for c in rows
     ]
 

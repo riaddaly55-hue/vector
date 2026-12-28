@@ -576,9 +576,8 @@ def op_mill(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             continue
         a, b = sorted((h["from"][2], h["to"][2]), reverse=True)
         free = not shadow_over(tri, h["from"][0], h["from"][1], a, d / 2)
-        if b - bottom <= BURR + 1e-3 and not outline.covers(
-            shapely.Point(h["from"][0], h["from"][1])
-        ):
+        opening = outline.distance(shapely.Point(h["from"][0], h["from"][1]))
+        if b - bottom <= BURR + 1e-3 and opening >= 0.98 * d / 2:
             b = bottom  # right through, also where its lower edge is broken
         if spec.drill and free and d >= 0.5:
             holes.setdefault(d, []).append((h["from"][0], h["from"][1], a, b))
@@ -952,16 +951,21 @@ def _slopes(
         mine = np.flatnonzero((foot_group == g) & (gap > 1e-4))
         if not len(mine):
             continue
-        # the corners that promise most, measured: the others are lower
-        mine = mine[np.argsort(-gap[mine] * slope[of[mine]])[:400]]
-        tops = foot[mine] + np.outer(gap[mine], (0, 0, 1))
-        off = _off(tops, tri, gap[mine])
-        k = int(np.argmax(off))
-        if off[k] <= STEP:
-            fine = max(fine, float(off[k]))
+        # a corner stands out by no more than its height: measured from the highest down, in
+        # blocks, until the next one is lower than the farthest found
+        mine = mine[np.argsort(-gap[mine])]
+        far, at = 0.0, foot[mine[0]]
+        for start in range(0, len(mine), 400):
+            some = mine[start : start + 400]
+            if gap[some[0]] <= far:
+                break
+            off = _off(foot[some] + np.outer(gap[some], (0, 0, 1)), tri, gap[some])
+            if off.max() > far:
+                far, at = float(off.max()), foot[some[int(np.argmax(off))]]
+        if far <= STEP:
+            fine = max(fine, far)
             continue
-        at = foot[mine[k]]
-        found.append({"mm3": float(space[group == g].sum()), "mm": float(off[k]),
+        found.append({"mm3": float(space[group == g].sum()), "mm": far,
                       "x": round(float(at[0]), 1), "y": round(float(at[1]), 1),
                       "why": "steps on a slope or a rounded edge, which needs lower levels, "
                       "a chamfer or a ball cutter"})  # fmt: skip

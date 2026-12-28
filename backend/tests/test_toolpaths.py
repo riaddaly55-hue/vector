@@ -690,3 +690,24 @@ def test_a_flat_cone_with_fine_levels(tmp_path: Path, monkeypatch: Any) -> None:
     got = _run("mill", tmp_path, monkeypatch, cone, step_down_mm=0.2)
     assert got["verified"] and any("held from underneath" in a for a in got["assumed"])
     assert not _run("mill", tmp_path, monkeypatch, cone, step_down_mm=0.5)["verified"]
+
+
+@pytest.mark.parametrize("ledge", [11.8, 12.3, 13.0])
+def test_a_narrow_ledge_does_not_hide_the_steps_beside_it(
+    tmp_path: Path, monkeypatch: Any, ledge: float
+) -> None:
+    points = [[0, 0], [40.2 + ledge, 0], [40.2, ledge], [40, ledge], [40, 20], [0, 20]]
+    got = _run("mill", tmp_path, monkeypatch,
+               [{"op": "revolve", "profile": {"kind": "polyline", "points": points}}],
+               step_down_mm=3)  # fmt: skip
+    bad = {c["name"] for c in got["checks"] if c["status"] != "passed"}
+    assert bad == {"all_cut"}
+
+
+def test_a_thin_lip_under_a_hole_is_no_broken_edge(tmp_path: Path, monkeypatch: Any) -> None:
+    ops = [{"op": "box", "x": 40, "y": 30, "z": 8},
+           {"op": "hole", "diameter": 2, "points": [[0, 0]]},
+           {"op": "hole", "diameter": 5, "depth": 7.75, "points": [[0, 0]]}]  # fmt: skip
+    got = _run("mill", tmp_path, monkeypatch, ops)
+    deep = next(c for c in got["checks"] if c["name"] == "not_too_deep")
+    assert deep["status"] == "passed", deep

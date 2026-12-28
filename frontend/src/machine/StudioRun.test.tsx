@@ -37,6 +37,12 @@ describe("the studio's whole run", () => {
       { job: "fj_0123456789abcdef", motion: "pick_and_place", slower: 1.2, ratio: 50, payload: 0.5 },
     ]);
   });
+  it("says when a check has no result, instead of not met", () => {
+    show(run({ checks: [{ ...check("collisions", false), value: null }, check("yield", false)] } as Partial<Run>));
+    const rows = screen.getByTestId("mc-checks").textContent!;
+    expect(rows).toContain("not checked");
+    expect(rows).toContain("not met");
+  });
   it("hands the shell every field that makes sense", () => {
     const ask = { job: "fj_0123456789abcdef", motion: "pick_and_place", ratio: 50, payload: 0.5, slower: 1.2 };
     expect(readAsk(ask)).toEqual(ask);

@@ -257,7 +257,11 @@ async def test_what_fails_is_never_called_met(
     _answers(ctx, monkeypatch, **over)
     out = await _studio(StudioArgs(), ctx)
     assert out.verdict == "not_verified" and missed in out.text
-    assert "**no**" in store.kept["report.md"]
+    if None in over.values():  # the step gave no result: not the same as a missed limit
+        assert "**not checked**" in store.kept["report.md"]
+        assert "Not checked (no result): " in out.text and "Not met" not in out.text
+    else:
+        assert "**no**" in store.kept["report.md"] and "Not met: " in out.text
 
 
 @pytest.mark.anyio

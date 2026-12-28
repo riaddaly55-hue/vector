@@ -538,7 +538,7 @@ def op_drawing(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     cut = cut_corners(shape)
     low = bbox(shape)[0]
     for radius, at in cut[:4]:
-        x, y, z = (a - b for a, b in zip(at, low, strict=True))
+        x, y, z = (round(a - b, 6) + 0.0 for a, b in zip(at, low, strict=True))
         open_.append(
             f"hole of {2 * radius:.4g} mm cut by an edge, its middle at x {x:.4g}, y {y:.4g}, "
             f"z {z:.4g} from the lowest corner of the part: only its radius is given"

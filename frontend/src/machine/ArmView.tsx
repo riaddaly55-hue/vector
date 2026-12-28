@@ -38,7 +38,7 @@ export function Checks({ arm }: { arm: Arm }) {
       <thead><tr><th>{t("mc.t.check")}</th><th>{t("mc.t.value")}</th><th>{t("mc.t.limit")}</th><th /></tr></thead>
       <tbody>{arm.checks.map((c) => <tr key={c.key} data-bad={!c.ok || undefined} title={c.how}>
         <td>{lang === "ar" ? t(`mc.c.${c.key.startsWith("part_") ? "part" : c.key}` as MessageKey) : c.what}</td><td><bdi>{say(c.value, c.unit, lang)}</bdi></td><td><bdi>{say(c.limit, c.unit, lang)}</bdi></td>
-        <td>{t(c.ok ? "mc.met" : "mc.missed")}</td></tr>)}</tbody>
+        <td>{t(c.ok ? "mc.met" : c.value === null ? "mc.not_checked" : "mc.missed")}</td></tr>)}</tbody>
     </table>
   );
 }
