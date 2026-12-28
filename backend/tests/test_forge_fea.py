@@ -268,6 +268,31 @@ def test_fea_spec_validation() -> None:
 
 
 @fea
+def test_no_pose_of_the_arm_needs_more_than_the_strength_load() -> None:
+    import itertools
+
+    import vector.forge.catalog  # noqa: F401  (loads the operations first)
+    from vector.forge.designs import arm6
+    from vector.forge.ops.design import twin_model
+    from vector.forge.ops.fea import farthest
+    from vector.machine import studio
+
+    for size, kg in (({}, 0.5), ({"upper_arm_length": 320.0, "forearm_length": 315.0}, 3.0)):
+        design = arm6.build(size)
+        bound = farthest(design, kg)[0] / 1000
+        model = studio.loaded(twin_model(design)["model"], kg)
+        lim = {j.name: (j.lower, j.upper) for j in design.joints}
+        grid = [
+            [a + (b - a) * k / 12 for k in range(13)] for a, b in (lim["J2"], lim["J3"], lim["J5"])
+        ]
+        worst = max(
+            abs(studio.gravity(model, {"J2": a, "J3": b, "J4": r, "J5": c})["J2"])
+            for a, b, c in itertools.product(*grid) for r in (0.0, 90.0)
+        )  # fmt: skip
+        assert worst <= bound <= 1.2 * worst
+
+
+@fea
 def test_arm_link_with_fillets_and_holes_converges_on_three_meshes(runner: ForgeRunner) -> None:
     res = solve(runner, {"template": "arm6_upper_arm"})
     assert res["verified"], [c for c in res["checks"] if c["status"] != "passed"]

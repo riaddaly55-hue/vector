@@ -342,6 +342,29 @@ def test_a_planned_rebuild_keeps_the_added_parts() -> None:
         ("صمّم ذراعًا سداسية المحاور طول العضد 260 مم لحمولة 0.5 كغ، وافحص المتانة والحركة والفيزياء "
          "وارسم صورة واكتب تقريرًا",
          {"params": {"upper_arm_length": 260}, "parts": [], "picture": True, "payload_kg": 0.5}),
+        ("Make a six-axis arm with a 250 mm upper arm and a 230 mm forearm, check strength and "
+         "physics",
+         {"params": {"upper_arm_length": 250, "forearm_length": 230}, "parts": [],
+          "picture": True}),
+        ("Build me a 6-axis arm, 280 mm upper arm, 240 mm forearm, payload 1.2 kg. Do FEA, physics "
+         "simulation, photoreal render and a PDF report",
+         {"params": {"upper_arm_length": 280, "forearm_length": 240}, "parts": [],
+          "picture": True, "payload_kg": 1.2}),
+        ("Design a six axis robot arm that can lift 800 g, run the stress analysis and render it",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 0.8}),
+        ("Design a six-axis arm for 2 lb, check its strength and render it",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 0.907185}),
+        ("Design a six-axis arm with two NEMA 17 motors on the base plate and a Raspberry Pi 4 on "
+         "the base plate, render it and check strength",
+         {"params": {}, "parts": ["nema17_34", "nema17_34", "rpi4"], "picture": True}),
+        ("اعمل لي ذراعا بستة محاور بطول عضد 280 مم وساعد 240 مم، مع فحص المتانة والمحاكاة والتقرير",
+         {"params": {"upper_arm_length": 280, "forearm_length": 240}, "parts": [],
+          "picture": True}),
+        ("صمم ذراعا سداسية المحاور تحمل 1 كغ مع محرك نيما 17 وأردوينو أونو على القاعدة وافحص "
+         "المتانة وارسم صورة",
+         {"params": {}, "parts": ["nema17_34", "arduino_uno"], "picture": True, "payload_kg": 1}),
+        ("صمم ذراعا سداسية المحاور لحمولة نصف كيلو وافحص المتانة وارسم صورة",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 0.5}),
     ],
 )  # fmt: skip
 def test_the_whole_chain_in_one_request(text: str, want: dict[str, Any]) -> None:
@@ -355,6 +378,9 @@ def test_the_whole_chain_in_one_request(text: str, want: dict[str, Any]) -> None
 @pytest.mark.parametrize(
     "text",
     [
+        "Design a six-axis arm for -1 kg, check strength and simulate",
+        "Design a six-axis arm weighing 5 kg, check its strength and render it",
+        "Show me the report and picture of the six-axis arm",
         "Design a robot arm with 450 mm reach for 1 kg",  # the machine lab's arm
         "Render the six-axis arm",  # one job
         "Do not render or simulate the six-axis arm",
@@ -369,6 +395,23 @@ def test_the_whole_chain_in_one_request(text: str, want: dict[str, Any]) -> None
 def test_what_is_not_understood_does_not_start_the_whole_chain(text: str) -> None:
     got = ask.read(text)
     assert got is None or got.tool != "machine.studio"
+
+
+def test_the_whole_chain_takes_the_arm_that_is_open() -> None:
+    got = ask.read("Check the strength and motion of the six-axis arm", OPEN)
+    assert got is not None and got.arguments == {
+        "params": {"upper_arm_length": 240, "forearm_length": 220, "plate_size": 260},
+        "parts": ["nema17_40"], "picture": True,
+    }  # fmt: skip
+    assert "open in the studio" in got.text["en"] and "260 mm wide" in got.text["en"]
+    new = ask.read("Design a six-axis arm and check its strength and motion", OPEN)
+    assert new is not None and new.arguments == {"params": {}, "parts": [], "picture": True}
+    none = ask.read("Check the strength and motion of the six-axis arm")
+    assert none is not None and "No arm is open" in none.text["en"]
+    many = {**OPEN, "added": OPEN["added"] * 5}
+    much = ask.read("Check the strength and motion of the six-axis arm", many)
+    assert much is not None and much.arguments is None and "four at most" in much.text["en"]
+    assert ask.read("Show me the report and picture of the six-axis arm") is None
 
 
 @pytest.mark.parametrize(

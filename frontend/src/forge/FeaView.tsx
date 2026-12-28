@@ -234,7 +234,7 @@ export function FeaView({ job, executionId, lying }: { job?: string; executionId
             </span>
           </div>
           {view.analysis === "static" && field === "stress" && view.peakAtSupport && (
-            <p className="vx-chat-meta" data-testid="fea-singular">{t("fea.singular")} ({fmt(view.peakMpa)} MPa)</p>
+            <p className="vx-chat-meta" data-testid="fea-singular">{t("fea.singular")} ({fmt(view.peakAwayMpa ?? view.peakMpa)} MPa; {t("fea.at_support")} {fmt(view.peakMpa)} MPa)</p>
           )}
         </div>
       )}

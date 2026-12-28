@@ -22,7 +22,7 @@ import { History, loadVersions, saveVersion, type StudioState, type Version } fr
 import { exportGif, exportMp4, frameTimes } from "./export";
 import { mateFromPick, newKey, specOf, type AddedRow, type AddedSpec, type MateSpec } from "./added";
 import { DimensionLayer, EditableValue, type Dimension, type DimensionValue } from "./DimensionLayer";
-import { withGearbox, type TwinModelFile } from "../twin/designTwin";
+import { withGearbox, withPayload, type TwinModelFile } from "../twin/designTwin";
 import type { TwinDesign } from "../twin/TwinPanel";
 import { duration, explodeStudy, jointSweepStudy, sample, sortKeys, type Keyframe } from "./motion";
 import { StudioAsk } from "./StudioAsk";
@@ -46,6 +46,10 @@ export interface StudioWorkspaceProps {
   motion?: string;
   /** open the physics twin with gearboxes of this ratio */
   ratio?: number;
+  /** what the cup carries in the twin, kg */
+  payload?: number;
+  /** the motion takes this many times longer */
+  slower?: number;
   /** the conversation: words typed here change the open model */
   chat?: ChatStore;
 }
@@ -132,7 +136,7 @@ export function nodeLinks(nodes: { name: string; extras: Record<string, unknown>
   return out;
 }
 
-export default function StudioWorkspace({ onClose, job: initialJob = null, design: first = "arm6", chat, asked, lamp, motion, ratio }: StudioWorkspaceProps) {
+export default function StudioWorkspace({ onClose, job: initialJob = null, design: first = "arm6", chat, asked, lamp, motion, ratio, payload, slower }: StudioWorkspaceProps) {
   const { t, lang } = useI18n();
   // which design is open; the chat's jobs and the history can bring another one
   const [design, setDesign] = useState(first);
@@ -184,6 +188,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   // the design draws its motors without gearboxes: the twin applies an assumed reduction
   const [gearRatio, setGearRatio] = useState(50);
   const [gearEff, setGearEff] = useState(0.8);
+  const [load, setLoad] = useState(0); // kg at the cup of the arm
   const [exportInfo, setExportInfo] = useState("");
   const resultRef = useRef<DesignResult | null>(null);
   const anglesRef = useRef<Record<string, number>>({});
@@ -367,7 +372,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           else history.current = new History(state);
           setTimeline((tl) => [...tl, { at: new Date().toLocaleTimeString(), label: asked ? `“${asked.slice(0, 60)}”` : t("studio.from_chat"), seconds: null, job: initialJob, ok: true, state }].slice(-40));
           setStatus({ kind: "idle", text: t("studio.from_chat") });
-          if (motion) setOpening({ motion, ratio });
+          if (motion) setOpening({ motion, ratio, payload, slower });
           return;
         } catch (e) {
           setStatus({ kind: "error", text: String(e) });
@@ -560,14 +565,15 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       .catch(() => { if (live) setTwinFile(null); });
     return () => { live = false; };
   }, [twin, job, twinName]);
+  const carries = result?.design === "arm6"; // the only design with a cup
   const twinDesign = useMemo<TwinDesign | undefined>(() => {
     if (!twinFile || !result) return undefined;
     return {
       label: `${result.name} (${t("studio.twin_this")})`,
-      model: withGearbox(twinFile.model, gearRatio, gearEff, twinFile.links),
+      model: withPayload(withGearbox(twinFile.model, gearRatio, gearEff, twinFile.links), carries ? load : 0),
       study: keys.length >= 2 ? { keys: sortKeys(keys).map((k) => ({ ...k, angles: clampAngles(result.joints, [], k.angles) })), at: (tt: number) => clampAngles(result.joints, [], sample(keys, tt).angles) } : undefined,
     };
-  }, [twinFile, result, gearRatio, gearEff, keys, t]);
+  }, [twinFile, result, gearRatio, gearEff, load, carries, keys, t]);
   // the twin drives the detailed model: MuJoCo's joint angles, straight to the renderer
   const onTwin = useCallback((q: Record<string, number> | null) => {
     const res = resultRef.current;
@@ -615,13 +621,13 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   };
 
   // a run of the whole chain opens with its motion, playing or as the twin's task
-  const [opening, setOpening] = useState<{ motion: string; ratio?: number } | null>(null);
+  const [opening, setOpening] = useState<{ motion: string; ratio?: number; payload?: number; slower?: number } | null>(null);
   useEffect(() => {
     const m = opening && result?.motions?.find((x) => x.name === opening.motion);
     if (!m) return;
-    if (!keys.length) { readyMade(m.keys); return; } // set first: it is played once it is there
+    if (!keys.length) { readyMade(m.keys.map((k) => ({ ...k, t: k.t * (opening.slower ?? 1) }))); return; } // set first: it is played once it is there
     setOpening(null);
-    if (opening.ratio) { setGearRatio(opening.ratio); setTwin(true); } else play();
+    if (opening.ratio) { setGearRatio(opening.ratio); setLoad(opening.payload ?? 0); setTwin(true); } else play();
   }, [opening, result, keys]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => stopPlay(), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1008,9 +1014,10 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
                 <div className="vx-studio-row" data-testid="studio-gearbox">
                   <label>{t("studio.gear_ratio")} <input type="number" min={1} max={500} step={1} value={gearRatio} onChange={(e) => setGearRatio(Math.min(500, Math.max(1, Number(e.target.value) || 1)))} data-testid="studio-gear-ratio" /></label>
                   <label>{t("studio.gear_eff")} <input type="number" min={0.3} max={1} step={0.05} value={gearEff} onChange={(e) => setGearEff(Math.min(1, Math.max(0.3, Number(e.target.value) || 0.8)))} data-testid="studio-gear-eff" /></label>
+                  {carries && <label>{t("studio.payload")} <input type="number" min={0} max={5} step={0.1} value={load} onChange={(e) => setLoad(Math.min(5, Math.max(0, Number(e.target.value) || 0)))} data-testid="studio-payload" /></label>}
                 </div>
                 <small className="vx-ms-dim" data-testid="studio-twin-basis">
-                  {twinFile.links.reduce((a, l) => a + l.mass_kg, 0).toFixed(3)} kg · {twinFile.links.length} {t("studio.links")} · {t("studio.gear_assumed")} · {twinFile.basis}
+                  {twinFile.links.reduce((a, l) => a + l.mass_kg, 0).toFixed(3)} kg{carries && load > 0 ? ` + ${load} kg` : ""} · {twinFile.links.length} {t("studio.links")} · {t("studio.gear_assumed")} · {twinFile.basis}
                 </small>
               </>
             )}

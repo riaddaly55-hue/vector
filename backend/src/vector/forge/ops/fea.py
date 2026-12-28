@@ -68,42 +68,62 @@ def _cq() -> Any:
     return cq
 
 
+CUP_TO_LOAD = 25.0  # mm from the lip of the cup to the middle of the payload (a 50 mm cube)
+
+
+def farthest(design: Any, payload_kg: float) -> tuple[float, float, float]:
+    """The weight moment about J2 that no pose of the arm exceeds (N mm), the mass J2 carries (kg)
+    and the distance of the payload (mm).
+
+    Every part beyond J2 counts at the longest distance its joints could ever give it: the links
+    laid out in one line and the part's own distance from the last joint before it, whatever way
+    J4 and J6 are turned (triangle inequality)."""
+    from vector.forge.ops.design import part_masses
+
+    at = {j.name: j.origin for j in design.joints}
+    upper, fore = math.dist(at["J2"], at["J3"]), math.dist(at["J3"], at["J5"])
+    link: dict[str, tuple[float, tuple[float, float, float]]] = {
+        "link2": (0.0, at["J2"]), "link3": (upper, at["J3"]), "link4": (upper, at["J3"]),
+        "link5": (upper + fore, at["J5"]), "link6": (upper + fore, at["J5"]),
+    }  # fmt: skip
+    moment = grams = 0.0
+    lip = math.inf
+    for part, g in part_masses(design):
+        if part.link not in link:
+            continue
+        so_far, joint = link[part.link]
+        c = part.shape.Center()
+        moment += g * (so_far + math.dist((c.x, c.y, c.z), joint))
+        grams += g
+        if part.link == "link6":
+            lip = min(lip, part.shape.BoundingBox().zmin)
+    reach = upper + fore + abs(at["J5"][2] - lip) + CUP_TO_LOAD
+    moment += payload_kg * 1000.0 * reach
+    return moment / 1000.0 * 9.80665, grams / 1000.0, reach
+
+
 def _arm_link(spec: FeaSpec) -> Model:
     """The B1 arm's upper link (fillets, bearing bores, lightening holes), J2 at the origin and J3
     at z = L, loaded by the arm's own masses from the built design.
 
     Load case (an upper bound, stated in the result): the arm stretched out horizontally, every
-    part of link2 to link6 (motors, housings, fasteners, cables, gripper) plus the payload at its
-    full distance from the J2 axis; the J2 moment of all that weight times the dynamic factor is
-    applied as an equivalent force at the J3 bore (same J2 moment: the root stress is right, the
-    shear is conservative). The J2 bore is held. The link's own body weight is in the moment."""
+    part of link2 to link6 (motors, housings, fasteners, cables, gripper) and the payload at the
+    longest distance the joints can ever give it (``farthest``); the J2 moment of all that weight
+    times the dynamic factor is applied as an equivalent force at the J3 bore (same J2 moment: the
+    root stress is right, the shear is conservative). The J2 bore is held. The link's own
+    body weight is in the moment."""
     from vector.forge.designs import arm6, bounded
     from vector.forge.fea_spec import ARM_LINK_GEOMETRY, ARM_LINK_PARAMS
-    from vector.forge.ops.design import part_masses
 
     cq = _cq()
     p = bounded(spec.params, ARM_LINK_PARAMS | {k: arm6.PARAMS[k] for k in ARM_LINK_GEOMETRY})
     L, W, F = p["upper_arm_length"], p["arm_width"], p["housing_fillet"]
     shape = arm6.upper_arm(cq, L, W, F, W / 2).val()
     design = arm6.build({k: p[k] for k in ARM_LINK_GEOMETRY})
-    j2 = next(j for j in design.joints if j.name == "J2")
-    distal = {"link2", "link3", "link4", "link5", "link6"}
-    moment = 0.0  # g mm about J2 (stretched out: the distance from the J2 axis, Y)
-    mass = 0.0
-    reach = 0.0
-    for part, grams in part_masses(design):
-        if part.link not in distal:
-            continue
-        c = part.shape.Center()
-        r = math.hypot(c.x - j2.origin[0], c.z - j2.origin[2])
-        moment += grams * r
-        mass += grams
-        reach = max(reach, r)
+    static, mass, reach = farthest(design, p["payload_kg"])
     del design  # only its masses are needed: free the B-reps before meshing
     gc.collect()
-    payload = p["payload_kg"] * 1000.0
-    moment += payload * reach
-    g_moment = moment / 1000.0 * 9.81 * p["dynamic_factor"]  # N mm
+    g_moment = static * p["dynamic_factor"]  # N mm
     force = g_moment / L
     r2, r3 = arm6.BORE_J2 + 2.0, arm6.BORE_J3 + 2.0
     h = spec.mesh_size_mm or min(W, 40.0) * 0.26
@@ -126,12 +146,13 @@ def _arm_link(spec: FeaSpec) -> Model:
             **p,
             "load_case": (
                 f"upper bound: arm stretched out horizontally; J2 bore held; link2-link6 parts "
-                f"({mass / 1000:.2f} kg from the built design, solid housings) plus "
-                f"{p['payload_kg']:g} kg payload at {reach:.0f} mm, each at its full distance from "
-                f"J2, x {p['dynamic_factor']:g} dynamic factor: J2 moment {g_moment / 1000:.1f} N m"
+                f"({mass:.2f} kg from the built design, solid housings) plus "
+                f"{p['payload_kg']:g} kg payload at {reach:.0f} mm, each at the longest distance "
+                f"from J2 its joints allow, x {p['dynamic_factor']:g} dynamic factor: "
+                f"J2 moment {g_moment / 1000:.1f} N m"
                 f" applied as {force:.1f} N at the J3 bore"
             ),
-            "distal_mass_kg": round(mass / 1000, 3),
+            "distal_mass_kg": round(mass, 3),
             "j2_moment_nm": round(g_moment / 1000, 2),
             "end_force_n": force,
         },

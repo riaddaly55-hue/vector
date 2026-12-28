@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { farthest, saturated, torqueLimits, withGearbox } from "./designTwin";
+import { farthest, saturated, torqueLimits, withGearbox, withPayload } from "./designTwin";
 
 const model = {
   name: "arm",
@@ -10,6 +10,17 @@ const model = {
 };
 
 describe("design twin", () => {
+  it("hangs the payload at the cup, 25 mm under the last link", () => {
+    const joint = { name: "J6", pos: [0.3, 0, 0.4] }, geoms = [{ type: "box", pos: [0.3, 0, 0.35], size: [0.02, 0.02, 0.05] }];
+    const arm = { ...model, bodies: [{ name: "link6", joint, geoms }] };
+    const got = withPayload(arm, 0.5).bodies as unknown as { name: string; parent: string; inertial: { mass: number; pos: number[]; inertia: number[] } }[];
+    expect(got).toHaveLength(2);
+    expect(got[1]).toMatchObject({ name: "payload", parent: "link6", inertial: { mass: 0.5 } });
+    expect(got[1]!.inertial.pos[2]).toBeCloseTo(0.275, 9);
+    expect(got[1]!.inertial.inertia[0]).toBeCloseTo((0.5 * 0.05 ** 2) / 6, 12);
+    expect(withPayload(arm, 0)).toBe(arm);
+  });
+
   it("scales datasheet torque limits by an assumed gearbox, leaving the original intact", () => {
     const g = withGearbox(model, 20, 0.85);
     expect(g.actuators[0]!.forcerange![1]).toBeCloseTo(9.35, 6);

@@ -35,9 +35,12 @@ OPEN = [
     "The housings are drawn solid, so the arm is heavier here than a hollow one.",
     "Only the upper arm was calculated with finite elements; bolts, bearings and the other links "
     "were not.",
+    "The gearbox is chosen for this pick and place. Stretched out farther than on its way, the arm "
+    "can need more than half of a drive to hold still.",
     "The motors are taken to keep half of their holding torque up to 600 turns a minute, which is "
     "typical; the data sheet of motor and driver decides.",
-    "The simulation knows no contacts: the cup holds the payload from start to end.",
+    "The simulation knows no contacts: the cup holds the payload from start to end. The payload "
+    "itself is not in the collision check.",
     "No device that notices people is part of the design.",
 ]
 Name = Annotated[str, StringConstraints(max_length=40)]
@@ -148,10 +151,16 @@ async def _strength(run: _Run, s: dict[str, Any], a: StudioArgs, params: dict[st
         {"template": "arm6_upper_arm", "params": {**size, "payload_kg": a.payload_kg}},
     )  # fmt: skip
     safe = got.get("safety_factor_yield") if got else None
+    moment = ((got or {}).get("load_basis") or {}).get("j2_moment_nm")
     run.check("yield", "Safety of the upper arm against yield", safe is not None and safe >= SAFETY,
-              safe, SAFETY, "", "finite elements, arm stretched out, twice the weight")  # fmt: skip
+              safe, SAFETY, "", "finite elements, twice the weight with every part as "
+              "far out as its joints could ever bring it"
+              + (f": {moment:.3g} N·m at J2" if moment else ""))  # fmt: skip
+    rows = ((got or {}).get("convergence") or {}).get("rows") or []
+    most = max((v for r in rows if "Mises" in r["quantity"] for v in r["values"]),
+               default=(got or {}).get("max_von_mises_away_from_supports_mpa"))  # fmt: skip
     s["text"] = (
-        f"Upper arm of aluminium: {got['max_von_mises_away_from_supports_mpa']:.2g} MPa at most, "
+        f"Upper arm of aluminium: {most:.2g} MPa at most on three meshes, "
         f"{got['max_displacement_mm'] * 1000:.2g} µm of sag, "
         f"{safe:.0f} times safe against yield." if got and safe else "Not calculated."
     )  # fmt: skip
@@ -187,18 +196,19 @@ async def _physics(
         run.check("follow", "Farthest from the plan", False, None, LAG, "°", "no result")
         s["text"] = "Not simulated."
         return
-    top = {n: sim["max_abs_tau"][n] / size["limit_nm"][n] for n in size["limit_nm"]}
-    most = max(top, key=lambda n: top[n])
-    run.check("peak", "Largest share of a drive in motion", top[most] < 0.97, 100 * top[most], 97,
-              "%", f"joint {most}, MuJoCo with the payload all the way")  # fmt: skip
     full = await asyncio.to_thread(_file, run.ctx, sim["job"], "result.json")
-    who, far = await asyncio.to_thread(plan.lag, full["display"]["series"], size["keys"])
+    series = full["display"]["series"]
+    most, top = await asyncio.to_thread(plan.used, series, size)
+    run.check("peak", "Largest share of a drive in motion", 0 < top < 0.97, 100 * top, 97, "%",
+              f"joint {most}, MuJoCo with the payload all the way; share of the torque the motor "
+              "is taken to have left at its speed")  # fmt: skip
+    who, far = await asyncio.to_thread(plan.lag, series, size["keys"])
     run.check("follow", "Farthest from the plan", far <= LAG, far, LAG, "°",
               f"joint {who}, position servos behind the gearboxes")  # fmt: skip
     s.update(torques=sim["max_abs_tau"], limits=size["limit_nm"])
     s["text"] = (
         f"Pick and place in {size['seconds']:.1f} s with gearboxes of {size['ratio']:g}:1: at most "
-        f"{sim['max_abs_tau'][most]:.2g} N·m at {most} ({100 * top[most]:.0f} % of the drive), "
+        f"{100 * top:.0f} % of what a drive can give ({most}), "
         f"{far:.1f}° from the plan at most."
     )
 
@@ -344,7 +354,7 @@ def studio_tools() -> list[Tool]:
                 side_effect="compute",
                 status="implemented",
                 timeout_s=300.0,
-                version="0.2.0",
+                version="0.3.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Every step is a tool call of its own, decided by Guardian. "
                 "Methods, checks and limits in docs/machine.md.",

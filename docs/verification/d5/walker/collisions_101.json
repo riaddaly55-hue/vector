@@ -1,0 +1,19 @@
+{
+ "motion": "crouch_step_lean",
+ "seconds": 10.0,
+ "pins": 4,
+ "frames_with_loose_pins": 0,
+ "loose": [],
+ "frames": 101,
+ "frames_with_clashes": 0,
+ "failures": [],
+ "pairs_cut": 4522,
+ "verified": true,
+ "checks": [
+  {
+   "name": "no collision along the motion",
+   "status": "passed",
+   "detail": "101 poses, 4522 pairs of parts cut with each other"
+  }
+ ]
+}

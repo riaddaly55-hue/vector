@@ -109,7 +109,7 @@ ARM_LINK_PARAMS: dict[str, tuple[float, float, float, str, str]] = {
         0.0,
         3.0,
         "kg",
-        "Payload at the tool flange (the arm's own masses come from the built design)",
+        "Payload at the cup (the arm's own masses come from the built design)",
     ),
     "dynamic_factor": (2.0, 1.0, 5.0, "", "Acceleration / impact factor on the weight"),
 }

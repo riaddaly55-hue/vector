@@ -134,62 +134,124 @@ _ANNOUNCED = re.compile(
     r"^\W*(?:an?\s+|the\s+)?(?:short\s+|brief\s+)?"
     r"(?:introduction|overview|review|survey)\s+(?:to|of|on)\b"
     # a review that says what it found is a finding, and often the best one
-    r"(?!.*\b(?:show|found|find|reveal|indicat|suggest|conclud|report|confirm|demonstrat|support|"
-    r"point|agree|give|gave|yield|establish|identif|estimat|observ|prov)\w*)",
+    r"(?!.*\b(?:show(?:s|ed|n)?|finds|found|findings?\s+that|reveal(?:s|ed)?|indicate[sd]?|"
+    r"suggest(?:s|ed)?|conclude[sd]?|report(?:s|ed)?|confirm(?:s|ed)?|demonstrate[sd]?|"
+    r"supports|points\s+to|agrees?|gives|gave|yields|yielded|establish(?:es|ed)|identifie[sd]|"
+    r"estimate[sd]|observed|proves|proved)\b)"
+    r"(?!.*[:;].*\b(?:increas|decreas|improv|reduc|fell|rose|raise|drop|double)\w*)",
     re.I | re.S,
 )
 
-
-#: numbers that are no result: the list of references, figures and tables, years, what was
-#: counted, and the circumstances ("at 400 °C", "for 2 h")
+_N = r"[-−]?\d+(?:[.,]\d+)*"
+_SPAN = rf"{_N}(?:\s*(?:to|and|–|-)\s*{_N})?"
+#: numbers that are never a result: the list of references, figures and tables, years, how many
+#: were tested, the error of a value
 _BESIDE = re.compile(
-    r"\[\s*\d[\d,;\s–-]*\]"
+    r"\[\s*\d[\d,;\s–-]*\]|\(\s*\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*\s*\)"
     r"|\b(?:Figs?|Figures?|Tables?|Refs?|References?|Eqs?|Equations?|Sections?|Chapters?)\.?"
     r"\s*\(?\d+(?:[.\-–]\d+)*\w?\)?"
     r"|\((?:[^()]*\s)?(?:19|20)\d\d[a-z]?\)|\b(?:in|since|from)\s+(?:19|20)\d\d\b(?!\s*[%°A-Za-z/])"
-    r"|\bn\s*=\s*\d+"
-    r"|\b\d[\d,]*\s+(?:[a-z-]+\s+)?(?:samples?|specimens?|stud(?:y|ies)|papers?|articles?|trials?|"
-    r"experiments?|groups?|patients|participants|datasets?|measurements)\b"
-    r"|\b(?:at|for|after|within|during|under|below|above|near|until)\s+(?:about\s+|around\s+)?"
-    r"[-−]?\d+(?:[.,]\d+)*(?:\s*(?:to|and|–|-)\s*\d+(?:[.,]\d+)*)?"
-    r"\s*(?:°\s*[CF]|K|h|hours?|min|minutes?|s|seconds?|days?|weeks?|months?|years?|bar|atm)\b",
+    rf"|\bn\s*=\s*\d+|±\s*{_N}",
+    re.I,
+)
+#: numbers that are mostly circumstances: "at 400 °C", "for 2 h", "in 24 samples"
+_AROUND = re.compile(
+    r"\b(?:in\s+|of\s+)?\d[\d,]*\s+(?:[a-z-]+\s+)?(?:samples?|specimens?|stud(?:y|ies)|papers?|"
+    r"articles?|trials?|experiments?|groups?|patients|participants|datasets?|measurements|plants|"
+    r"rods|coupons|batches)\b"
+    r"|\b(?:at|for|after|within|during|under|below|above|near|until|between)\s+"
+    r"(?:(?:about|around|a|temperatures?\s+(?:of|between))\s+){0,3}"
+    rf"{_SPAN}\s*(?:°\s*[CF]|K|h|hours?|min|minutes?|s|seconds?|days?|weeks?|months?|years?|bar|atm)"
+    r"(?![\w/])"
+    rf"|\b(?:at|with)\s+{_SPAN}\s*(?:°\s*C|K)\s*/\s*(?:min|s|h)\b"
+    rf"|\bunder\s+{_SPAN}\s*[kM]?Pa\b|\bloads?\s+of\s+{_SPAN}\s*[kM]?N\b"
+    rf"|\b{_SPAN}\s*[µμm]m[\s-]thick\b",
     re.I,
 )
 #: after these words such a number is the result: "melts at 1085 °C", "failed after 200 h"
 _THEN = re.compile(
-    r"\b(?:melt|boil|soften|freez|solidif|transition|transform|occur|peak|fail|decompos|ignit|"
-    r"crystalli[sz]|start|began|begin|onset|last|surviv|break|broke|is|was|are|were|be|lies?|lay|"
+    r"\b(?:melt|boil|soften|harden|freez|solidif|transition|transform|occur|peak|fail|decompos|"
+    r"ignit|crystalli[sz]|recrystalli[sz]|degrad|cure|stable|form|start|began|begin|onset|last|"
+    r"surviv|break|broke|is|was|are|were|be|lies?|lay|"
     r"found|measured|observed|appear|happen|rupture|yield|limit|maximum|minimum|optim)\w*\W*$",
     re.I,
 )
+#: with such a word a percentage is the size of a change, and a statement says something even
+#: without a number
+_CHANGED = re.compile(
+    r"\b(?:increas|decreas|improv|enhanc|rais|rose|rise|reduc|lower|higher|greater|boost|declin|"
+    r"drop|fell|gain|worsen|soften|harden|strengthen|weaken|doubl|tripl|halv|"
+    r"bec[ao]me\s+(?:softer|harder|stronger|weaker))\w*",
+    re.I,
+)
 _NUMBER = re.compile(
-    r"(?<![\w.])([-−]?\d+(?:[.,]\d+)*)(?![\w.]*\d)"
-    r"(?:\s*(%|percent\b|per cent\b|times\b|fold\b|-fold\b|"
+    r"(?<![\w.])([-−]?\d+(?:[.,]\d+)*(?:[eE][-+−]?\d+)?)(?![\w.]*\d)"
+    r"(?:\s*(%|percent\b|per cent\b|times\b|fold\b|-fold\b|°\s*C\b|K\b|cm\b|"
     r"[pnµμmkMG](?:W|Pa|J|V|A|Hz|N|Ω|eV|m|g|s|F|H)(?![A-Za-z])))?"
 )
-_PREFIX = {"p": 1e-12, "n": 1e-9, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "M": 1e6, "G": 1e9}
+_PREFIX = {
+    "p": 1e-12, "n": 1e-9, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "c": 1e-2, "k": 1e3, "M": 1e6,
+    "G": 1e9,
+}  # fmt: skip
+#: the degree sign as PDF files write it
+_CELSIUS = re.compile(r"\s*[´`]?\s*(?:[°◦∘º˚]\s*C\b|℃|\bdegrees?\s+(?:Celsius|C)\b)")
+_FOLDS = {
+    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "hundred": 100,
+}  # fmt: skip
+_FOLD = re.compile(
+    rf"\b({'|'.join(_FOLDS)})[\s-]?fold\b|\bby\s+a\s+factor\s+of\s+(\d+(?:\.\d+)?)", re.I
+)
 
 
 def _float(x: str) -> float:
+    x, _, power = x.replace("−", "-").lower().partition("e")
     whole = re.sub(r",(?=\d{3}(?!\d))", "", x)
-    return float(whole.replace(",", ".")) if whole.count(",") + whole.count(".") < 2 else 0.0
+    got = float(whole.replace(",", ".")) if whole.count(",") + whole.count(".") < 2 else 0.0
+    return got * 10.0 ** max(-300, min(300, int(power or 0)))
 
 
-def _results(claim: str) -> list[tuple[float, bool]]:
-    """The numbers a statement gives as its result, in the unit without prefix, and whether each
-    one is the size of a change (percent, times)."""
-    out = []
+#: a number of a result, its kind ("%", "times", "C", "K" or "") and how far another one may be
+#: from it to say the same
+Result = tuple[float, str, float]
 
-    def beside(m: re.Match[str]) -> str:
-        kept = m.group(0)[:1].isalpha() and _THEN.search(claim[: m.start()])
-        return m.group(0) if kept else " "
 
-    for m in _NUMBER.finditer(_BESIDE.sub(beside, claim)):
-        unit = m.group(2) or ""
-        change = unit.endswith(("%", "cent", "times", "fold"))
-        scale = _PREFIX.get(unit[:1], 1.0) if unit and not change else 1.0
-        out.append((_float(m.group(1).replace("−", "-")) * scale, change))
+def _results(claim: str) -> list[Result]:
+    """The numbers a statement gives as its result, in the unit without prefix. Circumstances
+    count only where they are the result ("melts at 1085 °C") or where nothing else is said
+    ("stable for 50 h")."""
+    text = _CELSIUS.sub(" °C", claim)
+    text = _FOLD.sub(lambda m: f"{_FOLDS[m[1].lower()] if m[1] else m[2]} times", text)
+    text = _BESIDE.sub(" ", text)
+    changed = bool(_CHANGED.search(text))
+    said = changed or bool(_NUMBER.search(_AROUND.sub(" ", text)))
+
+    def around(m: re.Match[str]) -> str:
+        return m[0] if not said or _THEN.search(text[: m.start()]) else " "
+
+    out: list[Result] = []
+    for m in _NUMBER.finditer(_AROUND.sub(around, text)):
+        unit = re.sub(r"[°\s-]", "", m[2] or "")
+        value = _float(m[1])
+        if unit in ("%", "percent"):
+            out.append((value, "%", 0.25 if changed else 0.1))
+        elif unit in ("times", "fold"):
+            out.append((value, "times", 0.25))
+        elif unit in ("C", "K"):
+            out.append((value, unit, 0.1))
+        else:
+            out.append((value * (_PREFIX[unit[0]] if unit else 1.0), "", 0.1))
     return out
+
+
+def _same(p: Result, q: Result) -> bool:
+    a, b = p[0], q[0]
+    if {p[1], q[1]} == {"C", "K"}:
+        a, b = (x[0] + 273.15 * (x[1] == "C") for x in (p, q))
+        return abs(a - b) <= 0.01 * max(a, b)
+    if p[1] != q[1] and {p[1], q[1]} & {"%", "times"}:
+        return False
+    return abs(a - b) <= min(p[2], q[2]) * max(abs(a), abs(b)) + 1e-30
 
 
 def _alike(a: Evidence, b: Evidence) -> bool:
@@ -198,13 +260,8 @@ def _alike(a: Evidence, b: Evidence) -> bool:
     and "it rose by 8 %" agree as well."""
     few, many = sorted((_results(a.claim), _results(b.claim)), key=len)
     if not few:
-        return all(change for _, change in many)
-
-    def same(p: tuple[float, bool], q: tuple[float, bool]) -> bool:
-        near = 0.25 if p[1] else 0.1
-        return p[1] == q[1] and abs(p[0] - q[0]) <= near * max(abs(p[0]), abs(q[0])) + 1e-30
-
-    return all(any(same(p, q) for q in many) for p in few)
+        return all(kind == "times" or (kind == "%" and near > 0.1) for _, kind, near in many)
+    return all(any(_same(p, q) for q in many) for p in few)
 
 
 def answer(

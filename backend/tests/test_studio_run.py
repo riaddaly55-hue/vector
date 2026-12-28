@@ -114,6 +114,18 @@ def test_the_plan_has_few_enough_points_and_the_lag_is_the_farthest() -> None:
     assert plan.lag(series, KEYS) == ("J2", 2.5)
 
 
+def test_a_fast_motor_has_less_to_give() -> None:
+    size = {"limit_nm": {"J1": 10.0, "J2": 10.0}, "rpm_per_deg_s": {"J1": 10.0, "J2": 0.0}}
+    series = {
+        "tau:J1": [4.0, -4.0],
+        "qd:J1": [0.0, -60.0],
+        "tau:J2": [5.0, 5.0],
+        "qd:J2": [0.0, 60.0],
+    }
+    assert plan.used(series, size) == ("J1", pytest.approx(0.8))  # half its torque at 600 rpm
+    assert plan.used({**series, "qd:J1": [0.0, 0.0]}, size) == ("J2", pytest.approx(0.5))
+
+
 def test_arguments_are_checked_before_anything_runs() -> None:
     assert StudioArgs(params={"upper_arm_length": 260}).payload_kg == 0.5
     for bad in (
@@ -149,6 +161,9 @@ def _answers(ctx: Any, monkeypatch: Any, **over: Any) -> list[tuple[str, dict[st
     held = size["hold_nm"]
     lines = [0.0, 1.0, 2.0]
     series = {"t": lines, **{f"q:{j}": [plan._eased(KEYS, t)[j] for t in lines] for j in held}}
+    tau = over.pop("tau", {})
+    series |= {f"tau:{j}": [tau.get(j, 1.0)] * 3 for j in held}
+    series |= {f"qd:{j}": [0.0] * 3 for j in held}
     files["result.json"] = {"display": {"series": series}}
     monkeypatch.setattr(studio, "_file", lambda _ctx, _job, name: files[name])
     good = [{"name": "solids", "status": "passed"}]
@@ -229,7 +244,7 @@ async def test_a_whole_run_meets_its_checks_and_writes_the_report(monkeypatch: A
         ({"forge.fea": None}, "Safety of the upper arm"),
         ({"statics": {"holding_torques": {"J1": 0.0, "J2": 5.0}}}, "Holding torque"),
         ({"simulate": None}, "Farthest from the plan"),
-        ({"simulate": {"job": "fj_0123456789abcdee", "max_abs_tau": {"J1": 1.0, "J2": 99.0}}},
+        ({"tau": {"J2": 99.0}},
          "Largest share of a drive in motion"),
     ],
 )  # fmt: skip

@@ -161,7 +161,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [testlab, setTestlab] = useState(false);
   const [vlab, setVlab] = useState(false);
   // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
-  const [studio, setStudio] = useState<{ job: string | null; asked?: string; lamp?: Partial<Lamp>; motion?: string; ratio?: number } | null>(null);
+  const [studio, setStudio] = useState<{ job: string | null; asked?: string; lamp?: Partial<Lamp>; motion?: string; ratio?: number; payload?: number; slower?: number } | null>(null);
   useEffect(() => {
     const onStudio = (e: Event) => {
       const ask = (e as CustomEvent<StudioAsk>).detail ?? {};
@@ -749,7 +749,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         )}
         {studio && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("studio.loading")}</p>}>
-            <StudioWorkspace job={studio.job} asked={studio.asked} lamp={studio.lamp} motion={studio.motion} ratio={studio.ratio} chat={chat} onClose={() => setStudio(null)} />
+            <StudioWorkspace job={studio.job} asked={studio.asked} lamp={studio.lamp} motion={studio.motion} ratio={studio.ratio} payload={studio.payload} slower={studio.slower} chat={chat} onClose={() => setStudio(null)} />
           </Suspense>
         )}
         {feasibility && (

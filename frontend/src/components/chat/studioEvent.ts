@@ -7,4 +7,8 @@ export interface StudioAsk {
   motion?: string;
   /** open the physics twin with gearboxes of this ratio; the motion then waits for "drive" */
   ratio?: number;
+  /** what the cup carries in the twin, kg */
+  payload?: number;
+  /** the motion takes this many times longer (its motors would turn too fast) */
+  slower?: number;
 }

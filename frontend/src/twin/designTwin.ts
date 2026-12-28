@@ -38,6 +38,19 @@ export function withGearbox<T extends TwinModelFile["model"]>(model: T, ratio: n
   };
 }
 
+const HANG = 0.025; // m from the lip of the cup to the middle of a payload cube of 50 mm
+
+/** The model with a payload hanging at the cup of its last link (the same body as `loaded` in vector/machine/studio.py). */
+export function withPayload<T extends TwinModelFile["model"]>(model: T, kg: number): T {
+  type Vec = [number, number, number];
+  type Body = { name?: string; joint?: { pos?: Vec }; geoms?: { pos: Vec; size: Vec }[] };
+  const last = model.bodies?.[model.bodies.length - 1] as Body | undefined, box = last?.geoms?.[0], at = last?.joint?.pos;
+  if (!(kg > 0) || !last || !box || !at) return model;
+  const pos = [at[0], at[1], box.pos[2] - box.size[2] - HANG], i = (kg * (2 * HANG) ** 2) / 6;
+  const load = { name: "payload", parent: last.name, inertial: { mass: kg, pos, inertia: [i, i, i, 0, 0, 0] }, geoms: [{ type: "box", size: [HANG, HANG, HANG], pos }] };
+  return { ...model, bodies: [...model.bodies!, load] };
+}
+
 /** Joint-side torque limit per joint (N·m), or null when the actuator has none. */
 export function torqueLimits(model: TwinModelFile["model"]): Record<string, number | null> {
   return Object.fromEntries(model.actuators.map((a) => [a.joint, a.forcerange ? Math.max(Math.abs(a.forcerange[0]), Math.abs(a.forcerange[1])) : null]));

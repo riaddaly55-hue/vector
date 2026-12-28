@@ -157,6 +157,7 @@ def size(twin: dict[str, Any], keys: list[dict[str, Any]], payload_kg: float) ->
         "ratio": ratio, "share": share(ratio), "slower": slower, "seconds": end * slower,
         "rpm": max(rpm.values(), default=0.0) / slower,
         "hold_nm": need, "worst": worst, "limit_nm": {n: limit(n, ratio) for n in need},
+        "rpm_per_deg_s": {n: 0.0 if n in geared else ratio / 6 for n in need},
         "keys": [{"t": k["t"] * slower, "angles": k["angles"]} for k in keys],
     }  # fmt: skip
 
@@ -208,6 +209,19 @@ def lag(series: dict[str, list[float]], keys: list[dict[str, Any]]) -> tuple[str
             now = series.get(f"q:{j}")
             if now and abs(now[i] - want) > out[1]:
                 out = (j, abs(now[i] - want))
+    return out
+
+
+def used(series: dict[str, list[float]], size: dict[str, Any]) -> tuple[str, float]:
+    """The joint whose motor came nearest to what it can give at the speed it had, and the share.
+    A stepper is taken to lose torque evenly down to half at RPM."""
+    out = ("", 0.0)
+    for j, limit in size["limit_nm"].items():
+        for tau, w in zip(series.get(f"tau:{j}", []), series.get(f"qd:{j}", []), strict=True):
+            fast = min(1.0, abs(w) * size["rpm_per_deg_s"][j] / RPM)
+            share = abs(tau) / max(limit * (1 - 0.5 * fast), 1e-9)
+            if share > out[1]:
+                out = (j, share)
     return out
 
 

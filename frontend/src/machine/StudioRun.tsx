@@ -10,7 +10,7 @@ import { Checks, jobOf, Parts, Steps, type Arm } from "./ArmView";
 const FeaView = lazy(() => import("../forge/FeaView"));
 const MultibodyView = lazy(() => import("../forge/MultibodyView"));
 
-export interface Run extends Arm { kind: "studio"; seconds: number; added: string[]; drive: { ratio: number; slower: number; seconds: number } }
+export interface Run extends Arm { kind: "studio"; seconds: number; need: { payload_kg: number }; added: string[]; drive: { ratio: number; slower: number; seconds: number } }
 export const RUN_TABS = ["picture", "strength", "physics", "steps", "parts"] as const;
 
 function Picture({ job, name }: { job: string; name: string }) {
@@ -30,7 +30,7 @@ export function StudioRun({ run, checks }: { run: Run; checks: boolean }) {
   const shot = run.stages.find((s) => s.key === "picture")?.file, picture = shot ? jobOf(run, "picture", "forge.render") : undefined, fea = jobOf(run, "strength", "forge.fea"), physics = jobOf(run, "physics", "forge.multibody");
   const [tab, setTab] = useState<(typeof RUN_TABS)[number]>(picture ? "picture" : "strength"), [problem, setProblem] = useState<string | null>(null);
   const save = (name: string) => void download(run.job, name).catch((e: Error) => setProblem(e.message));
-  const open = (twin: boolean) => window.dispatchEvent(new CustomEvent(STUDIO_EVENT, { detail: { job: run.job, motion: "pick_and_place", ...(twin ? { ratio: run.drive.ratio } : {}) } }));
+  const open = (twin: boolean) => window.dispatchEvent(new CustomEvent(STUDIO_EVENT, { detail: { job: run.job, motion: "pick_and_place", slower: run.drive.slower, ...(twin ? { ratio: run.drive.ratio, payload: run.need.payload_kg } : {}) } }));
   return (
     <div className="vx-mcv" data-testid="mc-studio">
       <div className="vx-mc-tabs" role="tablist">

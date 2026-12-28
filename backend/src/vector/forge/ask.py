@@ -39,9 +39,9 @@ _ARM_NAMES: list[tuple[str, str]] = [
     ("arm_width", r"(?:upper[\s-]?arm|arm)(?:'s)?\s+(?:thickness|width)|"
                   r"(?:thickness|width)\s+of\s+the\s+(?:upper\s+)?arm|(?:سماكة|عرض)\s+(?:العضد|الذراع)"),
     ("upper_arm_length", r"(?:length\s+of\s+the\s+)?upper[\s-]?arm(?:'s)?(?:\s+length)?|"
-                         r"(?:طول\s+)?(?:العضد|الذراع\s+(?:العلوية|العلوي|العليا))"),
+                         r"(?:طول\s+)?(?:العضد|(?<=\s)عضد(?=\s+\d)|الذراع\s+(?:العلوية|العلوي|العليا))"),
     ("forearm_length", r"(?:length\s+of\s+the\s+)?(?:forearm|fore[\s-]arm|lower\s+arm)(?:'s)?"
-                       r"(?:\s+length)?|(?:طول\s+)?(?:الساعد|الذراع\s+(?:السفلية|السفلي|السفلى))"),
+                       r"(?:\s+length)?|(?:طول\s+)?(?:الساعد|(?<=\s)و?ساعد(?=\s+\d)|الذراع\s+(?:السفلية|السفلي|السفلى))"),
     ("plate_size", r"(?:size\s+of\s+the\s+)?base[\s-]?plate(?:\s+(?:size|width))?|"
                    r"(?:مقاس\s+|حجم\s+)?(?:لوح|لوحة|صفيحة)\s+القاعدة"),
     ("base_diameter", r"(?:diameter\s+of\s+the\s+)?base(?:\s+tower)?(?:\s+diameter)?|"
@@ -112,6 +112,9 @@ _VALUE = re.compile(
     r"narrower|thinner|smaller|less|أعلى|اعلى|أطول|اطول|أعرض|اعرض|أكبر|اكبر|أقصر|اقصر|أصغر|اصغر|أضيق|اضيق|"
     r"أخفض|اخفض)\b)?",
     re.I,
+)
+_BEFORE = re.compile(
+    r"(?<![\w.,+-])\d+(?:[.,]\d+)?\s*(?:mm|cm|in(?:ch(?:es)?)?|\"|مم|ملم|سم)?\s+$", re.I
 )
 _LESS = re.compile(r"short|narrow|thin|small|less|lower|قصر|صغر|ضيق|خفض", re.I)
 _GROW = re.compile(
@@ -438,12 +441,21 @@ def _changes(
     out: dict[str, float] = {}
     missing: list[str] = []
     used = [m.span() for _, m in found]
+    # "a 250 mm upper arm and a 230 mm forearm": each value stands right before its name
+    ahead = [_BEFORE.search(text[: m.start()]) for _, m in found]
+    if sum(b is not None for b in ahead) < 2 or ahead[0] is None:
+        ahead = [None] * len(found)
     head = text[: found[0][1].start()] if found else ""
     fixed: set[str] = set()  # given as a value, not as a change
     done = 0
     for i, (name, m) in enumerate(found):
         end = found[i + 1][1].start() if i + 1 < len(found) else len(text)
+        own, following = ahead[i], ahead[i + 1] if i + 1 < len(found) else None
+        if following is not None:
+            end = following.start()
         shift, val = m.end(), _VALUE.search(text[m.end() : end])
+        if own is not None and not val:
+            shift, val = 0, _VALUE.search(text[: m.start()], own.start())
         if val is None and i == 0:
             shift, val = 0, _VALUE.search(head)
         if val is None:
@@ -537,6 +549,7 @@ _AR_WORDS = {
     "صامولة": "nut", "محمل": "bearing", "محملا": "bearing", "المحمل": "bearing", "نيما": "nema",
     "حساس": "sensor", "مستشعر": "sensor", "بطارية": "battery", "لوحة": "board",
     "ترس": "gear", "بكرة": "pulley", "المحركات": "motor", "محركات": "motor", "البراغي": "screw",
+    "أردوينو": "arduino", "اردوينو": "arduino", "أونو": "uno", "اونو": "uno",
     "راسبيري": "raspberry", "راسبري": "raspberry", "باي": "pi",
     "براغي": "screw", "المحامل": "bearing", "محامل": "bearing",
 }  # fmt: skip
@@ -659,10 +672,11 @@ _AXES = re.compile(
     re.I,
 )
 _LOAD = re.compile(
-    r"(?:(?:for|with|to\s+(?:lift|carry|hold)|that\s+(?:lifts|carries|holds)|lifting|carrying|and)\s+)?"
-    r"(?:an?\s+)?(?:(?:payload|load)\s+(?:of\s+)?)?(?P<n>\d+(?:[.,]\d+)?)\s*(?P<u>kg|kilos?|kilograms?|g|grams?)\b"
+    r"(?:(?:for|with|(?:to|that\s+can|which\s+can|able\s+to|can)\s+(?:lift|carry|hold)|"
+    r"(?:that|which)\s+(?:lifts|carries|holds)|lifting|carrying|and)\s+)?"
+    r"(?:an?\s+)?(?:(?:payload|load)\s+(?:of\s+)?)?(?P<n>(?<!-)\d+(?:[.,]\d+)?)\s*(?P<u>kg|kilos?|kilograms?|g|grams?|lbs?|pounds?)\b"
     r"(?:\s+(?:payload|load|part|weight))?|"
-    r"(?:ل|ب)?(?:حمولة|حمل|لحمل|وزن)\s+(?P<m>\d+(?:[.,]\d+)?)\s*(?P<v>كغم|كغ|كجم|كيلوغرام|كيلو|غرام|جرام|غ)(?!\w)",
+    r"(?:ل|ب)?(?:حمولة|حمل|لحمل|تحمل|يحمل|ترفع|لرفع)\s+(?P<m>(?<!-)\d+(?:[.,]\d+)?|نصف|ربع)\s*(?P<v>كغم|كغ|كجم|كيلوغرام|كيلو|غرام|جرام|غ)(?!\w)",
     re.I,
 )
 _NO_PICTURE = re.compile(
@@ -677,6 +691,7 @@ _MOUNTED = re.compile(
     re.I,
 )
 _CHAIN = """
+    aluminium aluminum pdf فحص
     all alone analyse analysis analyze as at bill by calculate can check checked checks collision
     compute could deliver desktop do draw each end engineering file finally finish first full get
     give go i in including into its last list materials me need new next now of one onto out photo
@@ -689,27 +704,44 @@ _CHAIN = """
     بطول طول طولها طوله لي من فضلك أريد اريد و في على كل لحمولة لحمل أنشئ انشئ قائمة القطع التقرير
 """
 _CHAIN_WORDS = frozenset(_CHAIN.split())
+_KILOS = {"g": 0.001, "gr": 0.001, "غر": 0.001, "جر": 0.001, "غ": 0.001, "lb": 0.45359237,
+          "po": 0.45359237}  # fmt: skip
 _HEAVIEST = 3.0  # kg, of the strength model
 
 
 def _listed(what: str) -> list[Component] | None:
     """The library parts of "a NEMA 17 motor and a Raspberry Pi 4", or None if one is unclear."""
     out: list[Component] = []
-    for one in re.split(r"\s*(?:,|،|\band\b|(?<!\w)و(?=\s|\w))\s*", _english(what)):
-        name = re.sub(r"^(?:an?|the|one)\s+", "", one.strip(), flags=re.I)
+    for one in re.split(r"\s*(?:,|،|\band\b|(?<!\w)و(?=\s|\w))\s*", what):
+        n = re.match(r"(?:(two|three|four|[2-4])\s+(?=\D)|(?:an?|the|one)\s+)", one, re.I)
+        name = _english(one[n.end() :] if n else one)
         if not name:
             continue
         rows = _components(name)
         if not rows or (len(rows) > 1 and not re.search(r"\d", name)):
             return None
-        out.append(rows[0])
+        many = (n[1] or "1").lower() if n else "1"
+        out += [rows[0]] * (_COUNT.get(many) or int(many))
     return out
 
 
-def everything(line: str) -> Edit | None:
+_MADE = re.compile(  # a new arm; without one of these words the arm on the screen is meant
+    r"\b(?:design|build|make|create|new|another|want|need)\b|(?<!\w)(?:و?صمم|تصميم|ابن|اصنع|اعمل|أنشئ|انشئ|"
+    r"أريد|اريد|جديدة)(?!\w)",
+    re.I,
+)
+_SEEN = re.compile(  # results that are there already, no reason to calculate for minutes
+    r"^(?:please\s+)?(?:show|open|print|where|give|send|write|see|view|display)\b|"
+    r"\balready\b|^(?:اعرض|أرني|ارني|افتح|أعطني|اعطني|اطبع|اكتب|هات)\s",
+    re.I,
+)
+
+
+def everything(line: str, studio: dict[str, Any] | None = None) -> Edit | None:
     """ "Design a six-axis arm with a 260 mm upper arm for 0.5 kg, check its strength, simulate it,
     render a picture and write the report": all of it in one run. Two jobs besides the design, or
-    "everything", make it one; anything not understood leaves it to the planner."""
+    "everything", make it one; anything not understood leaves it to the planner. Without "design"
+    or the like the arm open in the studio is taken, with its sizes and added parts."""
     t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789."))
     t = re.sub("[\u064b-\u0652]", "", t)
     if not _AXES.search(t):
@@ -719,22 +751,26 @@ def everything(line: str) -> Edit | None:
     if _NOT.search(t) or _ASK.search(_ALL.sub("it", t, 1) if _ALL.match(t) else t):
         return None
     jobs = {k for k, rx in _JOB.items() if rx.search(t)}
-    if len(jobs) < 2 and not _ALL.search(t):
+    whole, made = bool(_ALL.search(t)), bool(_MADE.search(t))
+    if len(jobs) < 2 and not whole:
         return None
-    mounted = _MOUNTED.search(t)
+    if not made and not whole and _SEEN.search(t):
+        return None
+    opened = _model(ARM, studio) if not made and _opened(studio) is ARM else None
     parts: list[Component] = []
-    if mounted:
+    while mounted := _MOUNTED.search(t):
         found = _listed(mounted["what"] or mounted["ar"])
-        if not found or len(found) > 4:
+        if not found or len(parts) + len(found) > 4:
             return None
-        parts = found
+        parts += found
         t = t[: mounted.start()] + " , " + t[mounted.end() :]
     t = _AXES.sub(" ", _ALL.sub(" ", t))
     load = _LOAD.search(t)
     kg = None
     if load:
         n, unit = load["n"] or load["m"], (load["u"] or load["v"]).lower()
-        kg = _number(n) * (0.001 if unit[0] == "g" or unit in ("غرام", "جرام", "غ") else 1.0)
+        one = _KILOS.get(unit[:2], 1.0)
+        kg = round(one * ({"نصف": 0.5, "ربع": 0.25}.get(n) or _number(n)), 6)
         t = t[: load.start()] + " " + t[load.end() :]
     for rx in _JOB.values():
         t = rx.sub(" ", t)
@@ -745,6 +781,27 @@ def everything(line: str) -> Edit | None:
     left = [w for w in re.findall(r"[^\W_]+", rest.lower())]
     if any(w not in _CHAIN_WORDS and w[1:] not in _CHAIN_WORDS for w in left):
         return None
+    old = opened.added if opened else []
+    if any(a.get("length") for a in old):
+        return Edit({
+            "en": "The open arm has an added part cut to its own length, which this run cannot "
+            "take along. Nothing was started.",
+            "ar": "في الذراع المفتوحة قطعة مضافة بطول خاص لا يستطيع هذا التشغيل أخذها. "
+            "لم يبدأ شيء.",
+        })  # fmt: skip
+    if len(old) + len(parts) > 4:
+        return Edit({
+            "en": f"The open arm has {len(old)} added parts; this run takes four at most, on the "
+            "base plate. Nothing was started.",
+            "ar": f"في الذراع المفتوحة {len(old)} قطع مضافة؛ يقبل هذا التشغيل أربعًا على الأكثر "
+            "على لوح القاعدة. لم يبدأ شيء.",
+        })  # fmt: skip
+    if opened:
+        parts = [CATALOGUE[str(a["component"])] for a in old] + parts
+        now = {k: v for k, v in opened.params.items() if v != arm6.PARAMS[k][0]}
+        if parts and "plate_size" not in sizes:
+            now["plate_size"] = 260.0  # said in the text
+        sizes = now | sizes
     if kg is not None and not 0 < kg <= _HEAVIEST:
         return Edit({
             "en": f"This arm is calculated for a payload up to {_HEAVIEST:g} kg, not {kg:g} kg; "
@@ -768,15 +825,29 @@ def everything(line: str) -> Edit | None:
     args: dict[str, Any] = {"params": sizes, "parts": [c.id for c in parts], "picture": picture}
     if kg is not None:
         args["payload_kg"] = kg
+    which = (
+        ("The arm open in the studio in one go", "الذراع المفتوحة في الاستوديو دفعة واحدة")
+        if opened
+        else ("Six-axis arm in one go", "الذراع سداسية المحاور دفعة واحدة")
+        if made or sizes
+        else ("No arm is open, so the standard six-axis arm in one go",
+              "لا توجد ذراع مفتوحة، فالذراع القياسية سداسية المحاور دفعة واحدة")
+    )  # fmt: skip
+    grown = opened is not None and bool(parts) and opened.params["plate_size"] != 260
+    names = ", ".join(c.name for c in parts)
+    pdf = bool(re.search(r"\bpdf\b", line, re.I))
+    wide = (" (made 260 mm wide)", " (بعد توسيعه إلى 260 مم)") if grown else ("", "")
     return Edit(
         {
-            "en": "Six-axis arm in one go: design, collisions along its motion, strength, physics, "
+            "en": f"{which[0]}: design, collisions along its motion, strength, physics, "
             + ("picture, " if picture else "") + "parts list and report (two to four minutes)"
-            + (f". On the base plate: {', '.join(c.name for c in parts)}" if parts else ""),
-            "ar": "الذراع سداسية المحاور دفعة واحدة: التصميم والتصادم على طول الحركة والمتانة "
+            + (f". On the base plate{wide[0]}: {names}" if parts else "")
+            + (". The report is a Markdown file, not a PDF" if pdf else ""),
+            "ar": f"{which[1]}: التصميم والتصادم على طول الحركة والمتانة "
             "والفيزياء" + (" والصورة" if picture else "")
             + " وقائمة القطع والتقرير (من دقيقتين إلى أربع)"
-            + (f". على لوح القاعدة: {', '.join(c.name for c in parts)}" if parts else ""),
+            + (f". على لوح القاعدة{wide[1]}: {names}" if parts else "")
+            + (". التقرير ملف Markdown وليس PDF" if pdf else ""),
         },
         args,
         "machine.studio",
@@ -789,7 +860,7 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
     if len(text) > MAX_TEXT:
         return None
     line = " ".join(text.split()).strip(" .!")
-    whole = everything(line)
+    whole = everything(line, studio)
     if whole is not None:
         return whole
     opened = _opened(studio)
