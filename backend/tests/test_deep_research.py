@@ -277,6 +277,61 @@ def test_statements_with_other_numbers_do_not_say_the_same() -> None:
     assert alike(k.format("foil", 398), "The thermal conductivity of copper foil was 401 W/mK.")
     assert alike("Annealing softens copper.", "Annealing makes copper soft.")
     assert alike("It lasted 1,200 cycles.", "It lasted 1200 cycles.")
+    # numbers that are no result: references, what was counted, circumstances, years
+    rose = "Annealing increased the thermal conductivity of copper films"
+    for more in (" [12].", " [3, 5–7].", " (Smith, 2019).", " (Fig. 3).", " at 400 °C.",
+                 " after 2 h at 673 K.", " by 8 % in 24 samples [27].", " by 9 % in 41 samples."):  # fmt: skip
+        assert alike(rose + ".", rose + more), more
+        assert alike(rose + " by 8 % in 60 samples.", rose + more), more
+    assert not alike(rose + " by 8 % at 400 °C.", rose + " by 40 % at 400 °C.")
+    assert not alike(rose + " by 8 %.", rose + " to 8 W/mK.")
+    for said in (
+        "The alloy melts at {} °C.",
+        "The coil failed after {} h.",
+        "The peak lies near {} K.",
+    ):
+        assert not alike(said.format(1085), said.format(660)), said
+        assert alike(said.format(1085), said.format(1083)), said
+    assert alike(k.format("film", 0.75), "The thermal conductivity of the film was 750 mW/mK.")
+    assert not alike(k.format("film", 0.75), "The thermal conductivity of the film was 750 W/mK.")
+
+
+def _statements(tmp_path: Path, *texts: str) -> list[dict[str, Any]]:
+    """The answer to a question without a value, from one paper for each text."""
+    from types import SimpleNamespace
+
+    spec = SimpleNamespace(english="q", concepts=["annealing", "thermal conductivity", "copper"])
+    ev = [SimpleNamespace(id=f"e{i}", source_id=f"s{i}", claim=t, excerpt_quality="complete",
+                          source_relevance="direct", evidence_type="finding",
+                          location=SimpleNamespace(page=1)) for i, t in enumerate(texts)]  # fmt: skip
+    src = {e.source_id: (SimpleNamespace(id=e.source_id), None) for e in ev}
+    claims = [{"id": "c", "evidence_ids": [e.id for e in ev], "status": "supported"}]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(synthesis.figures, "asked", lambda _s: None)
+        m.setattr(synthesis, "work_of", lambda s: s.id)
+        m.setattr(synthesis, "link", lambda *_a: "")
+        out = synthesis.answer(spec, None, claims, ev, src, {k: k for k in src})  # type: ignore
+    points: list[dict[str, Any]] = out["points"]
+    return points
+
+
+def test_papers_that_agree_are_not_split_by_their_references(tmp_path: Path) -> None:
+    rose = "Annealing increased the thermal conductivity of copper films"
+    got = _statements(tmp_path, f"{rose} [12].", f"{rose} [3].", f"{rose} [27].")
+    assert got[0]["confidence"] == "high" and "3 independent" in got[0]["why"]
+    got = _statements(tmp_path, f"{rose}.", f"{rose} by 8 %.", f"{rose} by 40 %.")
+    assert got[0]["confidence"] == "low"
+    assert "two independent sources say the same, but 1 worded alike gives other" in got[0]["why"]
+
+
+def test_a_review_that_reports_a_result_is_shown_and_a_title_is_not(tmp_path: Path) -> None:
+    told = "A review of {} studies showed that annealing increased the thermal conductivity of "
+    told += "copper by {} %."
+    got = _statements(tmp_path, *(told.format(a, b) for a, b in ((22, 8), (40, 9), (31, 8))))
+    assert got and got[0]["confidence"] == "high"
+    for title in ("An introduction to annealing and the thermal conductivity of copper.",
+                  "A review of the thermal conductivity of annealed copper."):  # fmt: skip
+        assert _statements(tmp_path, title) == []
 
 
 @pytest.mark.parametrize(

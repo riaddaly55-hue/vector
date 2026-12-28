@@ -132,12 +132,42 @@ def _on_topic(spec: ResearchSpec, known: frozenset[str]) -> Callable[[str], bool
 
 _ANNOUNCED = re.compile(
     r"^\W*(?:an?\s+|the\s+)?(?:short\s+|brief\s+)?"
-    r"(?:introduction|overview|review|survey)\s+(?:to|of|on)\b",
-    re.I,
+    r"(?:introduction|overview|review|survey)\s+(?:to|of|on)\b"
+    # a review that says what it found is a finding, and often the best one
+    r"(?!.*\b(?:show|found|find|reveal|indicat|suggest|conclud|report|confirm|demonstrat|support|"
+    r"point|agree|give|gave|yield|establish|identif|estimat|observ|prov)\w*)",
+    re.I | re.S,
 )
 
 
-_NUMBER = re.compile(r"(?<![\w.])[-−]?\d+(?:[.,]\d+)*(?![\w])")
+#: numbers that are no result: the list of references, figures and tables, years, what was
+#: counted, and the circumstances ("at 400 °C", "for 2 h")
+_BESIDE = re.compile(
+    r"\[\s*\d[\d,;\s–-]*\]"
+    r"|\b(?:Figs?|Figures?|Tables?|Refs?|References?|Eqs?|Equations?|Sections?|Chapters?)\.?"
+    r"\s*\(?\d+(?:[.\-–]\d+)*\w?\)?"
+    r"|\((?:[^()]*\s)?(?:19|20)\d\d[a-z]?\)|\b(?:in|since|from)\s+(?:19|20)\d\d\b(?!\s*[%°A-Za-z/])"
+    r"|\bn\s*=\s*\d+"
+    r"|\b\d[\d,]*\s+(?:[a-z-]+\s+)?(?:samples?|specimens?|stud(?:y|ies)|papers?|articles?|trials?|"
+    r"experiments?|groups?|patients|participants|datasets?|measurements)\b"
+    r"|\b(?:at|for|after|within|during|under|below|above|near|until)\s+(?:about\s+|around\s+)?"
+    r"[-−]?\d+(?:[.,]\d+)*(?:\s*(?:to|and|–|-)\s*\d+(?:[.,]\d+)*)?"
+    r"\s*(?:°\s*[CF]|K|h|hours?|min|minutes?|s|seconds?|days?|weeks?|months?|years?|bar|atm)\b",
+    re.I,
+)
+#: after these words such a number is the result: "melts at 1085 °C", "failed after 200 h"
+_THEN = re.compile(
+    r"\b(?:melt|boil|soften|freez|solidif|transition|transform|occur|peak|fail|decompos|ignit|"
+    r"crystalli[sz]|start|began|begin|onset|last|surviv|break|broke|is|was|are|were|be|lies?|lay|"
+    r"found|measured|observed|appear|happen|rupture|yield|limit|maximum|minimum|optim)\w*\W*$",
+    re.I,
+)
+_NUMBER = re.compile(
+    r"(?<![\w.])([-−]?\d+(?:[.,]\d+)*)(?![\w.]*\d)"
+    r"(?:\s*(%|percent\b|per cent\b|times\b|fold\b|-fold\b|"
+    r"[pnµμmkMG](?:W|Pa|J|V|A|Hz|N|Ω|eV|m|g|s|F|H)(?![A-Za-z])))?"
+)
+_PREFIX = {"p": 1e-12, "n": 1e-9, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "M": 1e6, "G": 1e9}
 
 
 def _float(x: str) -> float:
@@ -145,18 +175,36 @@ def _float(x: str) -> float:
     return float(whole.replace(",", ".")) if whole.count(",") + whole.count(".") < 2 else 0.0
 
 
+def _results(claim: str) -> list[tuple[float, bool]]:
+    """The numbers a statement gives as its result, in the unit without prefix, and whether each
+    one is the size of a change (percent, times)."""
+    out = []
+
+    def beside(m: re.Match[str]) -> str:
+        kept = m.group(0)[:1].isalpha() and _THEN.search(claim[: m.start()])
+        return m.group(0) if kept else " "
+
+    for m in _NUMBER.finditer(_BESIDE.sub(beside, claim)):
+        unit = m.group(2) or ""
+        change = unit.endswith(("%", "cent", "times", "fold"))
+        scale = _PREFIX.get(unit[:1], 1.0) if unit and not change else 1.0
+        out.append((_float(m.group(1).replace("−", "-")) * scale, change))
+    return out
+
+
 def _alike(a: Evidence, b: Evidence) -> bool:
-    """Whether two statements worded alike also give the same numbers: every number of the one
-    with fewer stands in the other, within 10 %."""
-
-    def numbers(e: Evidence) -> list[float]:
-        found = (m.group(0).replace("−", "-") for m in _NUMBER.finditer(e.claim))
-        return [_float(x) for x in found]
-
-    few, many = sorted((numbers(a), numbers(b)), key=len)
+    """Whether two statements worded alike also give the same results: every one of the
+    statement with fewer stands in the other, within 10 % (a change within a quarter). "It rose"
+    and "it rose by 8 %" agree as well."""
+    few, many = sorted((_results(a.claim), _results(b.claim)), key=len)
     if not few:
-        return not many
-    return all(any(abs(p - q) <= 0.1 * max(abs(p), abs(q)) for q in many) for p in few)
+        return all(change for _, change in many)
+
+    def same(p: tuple[float, bool], q: tuple[float, bool]) -> bool:
+        near = 0.25 if p[1] else 0.1
+        return p[1] == q[1] and abs(p[0] - q[0]) <= near * max(abs(p[0]), abs(q[0])) + 1e-30
+
+    return all(any(same(p, q) for q in many) for p in few)
 
 
 def answer(
@@ -183,8 +231,12 @@ def answer(
             continue  # title, authors and addresses run together on a first page
         if items and _ANNOUNCED.search(items[0].claim):
             continue  # names the topic, says nothing about it
-        apart = {work_of(sources[e.source_id][0]) for e in items if not _alike(items[0], e)}
-        items = [e for e in items if _alike(items[0], e)]
+        same: list[Evidence] = []  # each agrees with every other: 8 % and 40 % both fit "it rose"
+        for e in items:
+            if all(_alike(s, e) for s in same):
+                same.append(e)
+        apart = {work_of(sources[e.source_id][0]) for e in items if e not in same}
+        items = same
         if not items or items[0].id in in_figure or not on_topic(items[0].claim):
             continue
         works = {work_of(sources[e.source_id][0]) for e in items}
@@ -200,7 +252,7 @@ def answer(
         apart -= works
         if apart and c["status"] != "contested":
             level = "low" if len(works) < 3 else "medium"
-            why += f"; {len(apart)} with similar words give other numbers"
+            why += f", but {len(apart)} worded alike give{'s' * (len(apart) == 1)} other numbers"
         points.append(
             {
                 "statement": items[0].claim,
