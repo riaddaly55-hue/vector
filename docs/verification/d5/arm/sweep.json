@@ -1,0 +1,9 @@
+{
+ "poses": 188,
+ "self_collisions": 0,
+ "below_table": 0,
+ "failures": [],
+ "method": "exact OpenCascade boolean common between parts of different links, tolerance 0.5 mm3, joint steps 15 deg",
+ "design": "arm6",
+ "random_poses": 60
+}
