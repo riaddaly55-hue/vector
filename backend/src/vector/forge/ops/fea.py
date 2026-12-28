@@ -106,7 +106,7 @@ def _arm_link(spec: FeaSpec) -> Model:
     """The B1 arm's upper link (fillets, bearing bores, lightening holes), J2 at the origin and J3
     at z = L, loaded by the arm's own masses from the built design.
 
-    Load case (an upper bound, stated in the result): the arm stretched out horizontally, every
+    Load case (an upper bound, stated in the result): more than any pose can ask, every
     part of link2 to link6 (motors, housings, fasteners, cables, gripper) and the payload at the
     longest distance the joints can ever give it (``farthest``); the J2 moment of all that weight
     times the dynamic factor is applied as an equivalent force at the J3 bore (same J2 moment: the
@@ -145,7 +145,7 @@ def _arm_link(spec: FeaSpec) -> Model:
             "template": "arm6_upper_arm",
             **p,
             "load_case": (
-                f"upper bound: arm stretched out horizontally; J2 bore held; link2-link6 parts "
+                f"upper bound beyond any pose the arm can reach; J2 bore held; link2-link6 parts "
                 f"({mass:.2f} kg from the built design, solid housings) plus "
                 f"{p['payload_kg']:g} kg payload at {reach:.0f} mm, each at the longest distance "
                 f"from J2 its joints allow, x {p['dynamic_factor']:g} dynamic factor: "

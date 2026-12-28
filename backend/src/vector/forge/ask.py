@@ -674,7 +674,7 @@ _AXES = re.compile(
 _LOAD = re.compile(
     r"(?:(?:for|with|(?:to|that\s+can|which\s+can|able\s+to|can)\s+(?:lift|carry|hold)|"
     r"(?:that|which)\s+(?:lifts|carries|holds)|lifting|carrying|and)\s+)?"
-    r"(?:an?\s+)?(?:(?:payload|load)\s+(?:of\s+)?)?(?P<n>(?<!-)\d+(?:[.,]\d+)?)\s*(?P<u>kg|kilos?|kilograms?|g|grams?|lbs?|pounds?)\b"
+    r"(?:an?\s+)?(?:(?:payload|load)\s+(?:of\s+)?)?(?P<n>(?<!-)\d+(?:[.,]\d+)?)\s*(?P<u>kg|kilos?|kilograms?|g|grams?|lbs?|pounds?|oz|ounces?)\b"
     r"(?:\s+(?:payload|load|part|weight))?|"
     r"(?:ل|ب)?(?:حمولة|حمل|لحمل|تحمل|يحمل|ترفع|لرفع)\s+(?P<m>(?<!-)\d+(?:[.,]\d+)?|نصف|ربع)\s*(?P<v>كغم|كغ|كجم|كيلوغرام|كيلو|غرام|جرام|غ)(?!\w)",
     re.I,
@@ -705,7 +705,7 @@ _CHAIN = """
 """
 _CHAIN_WORDS = frozenset(_CHAIN.split())
 _KILOS = {"g": 0.001, "gr": 0.001, "غر": 0.001, "جر": 0.001, "غ": 0.001, "lb": 0.45359237,
-          "po": 0.45359237}  # fmt: skip
+          "po": 0.45359237, "oz": 0.028349523, "ou": 0.028349523}  # fmt: skip
 _HEAVIEST = 3.0  # kg, of the strength model
 
 
@@ -737,6 +737,29 @@ _SEEN = re.compile(  # results that are there already, no reason to calculate fo
 )
 
 
+_PLAIN = (  # other ways to write an amount or a count, brought to the one the rules read
+    (re.compile(r"(?<=\d)-(?=(?:kg|g|lbs?|mm|cm)\b)", re.I), " "),
+    (re.compile(r"\b(?:that|which)\s+(?:must|should|has\s+to|have\s+to|needs?\s+to|will|would|"
+                r"could)\s+(?:be\s+able\s+to\s+)?(?=(?:lift|carry|hold)\b)", re.I), "that can "),
+    (re.compile(r"(?<=\d)(\s*mm)\s+(?:thick|wide)\s+upper\s+arm\b", re.I),
+     r"\1 upper arm width"),
+    (re.compile(r"\b(pi\s+\d|uno)\s+(?:boards?|computers?)\b", re.I), r"\1"),
+    (re.compile(r"(?<!\w)(\d+)\s*(كغم|كغ|كجم|كيلوغرام|كيلو)\s+ونصف(?!\w)"), r"\1.5 \2"),
+    (re.compile(r"(?<!\w)(?:كيلوغرام|كيلو)(?:\s+واحد)?\s+ونصف(?!\w)"), "1.5 كغ"),
+    (re.compile(r"(?<!\w)(?:كيلوغرام|كيلو)\s+واحد(?!\w)"), "1 كغ"),
+    (re.compile(r"(?<!\w)(?:(?:التي|الذي)\s+)?(?:تستطيع|يستطيع|تقدر|يمكنها|قادرة\s+على)\s+"
+                r"(?:أن\s+)?(?:رفع|حمل|ترفع|تحمل)(?!\w)"), "ترفع"),
+    (re.compile(r"(?<!\w)(و?)محركين(?!\w)"), r"\1two محرك"),
+)  # fmt: skip
+_WITH = re.compile(  # "with a Raspberry Pi 4": where it goes is said in the answer
+    r"(?:[,،]?\s*(?:(?:and\s+)?(?:with|add)|and)\s+(?P<what>(?:(?!\band\b|\bwith\b)[^,;:.])+?)|"
+    r"[,،]?\s*و?(?:مع|أضف|اضف)\s+(?P<ar>[^،,;:.]+?))"
+    r"(?=\s*(?:[,،;:]|\.(?!\d)|$|\b(?:for|to|that|and|then)\b|(?<!\w)(?:و\w|لحمولة|ترفع|تحمل)))",
+    re.I,
+)
+_SIZED = re.compile(r"(?<!\w)[وب](?=(?:ساعد|عضد)\s+\d)")  # "بساعد 240 مم وعضد 280 مم"
+
+
 def everything(line: str, studio: dict[str, Any] | None = None) -> Edit | None:
     """ "Design a six-axis arm with a 260 mm upper arm for 0.5 kg, check its strength, simulate it,
     render a picture and write the report": all of it in one run. Two jobs besides the design, or
@@ -746,6 +769,9 @@ def everything(line: str, studio: dict[str, Any] | None = None) -> Edit | None:
     t = re.sub("[\u064b-\u0652]", "", t)
     if not _AXES.search(t):
         return None
+    for rx, plain in _PLAIN:
+        t = rx.sub(plain, t)
+    t = _SIZED.sub(" ", t)
     picture = not _NO_PICTURE.search(t)
     t = _NO_PICTURE.sub(" ", t)
     if _NOT.search(t) or _ASK.search(_ALL.sub("it", t, 1) if _ALL.match(t) else t):
@@ -764,6 +790,14 @@ def everything(line: str, studio: dict[str, Any] | None = None) -> Edit | None:
             return None
         parts += found
         t = t[: mounted.start()] + " , " + t[mounted.end() :]
+    for more in reversed(list(_WITH.finditer(t))):
+        what = more["what"] or more["ar"]
+        found = _listed(what) if re.search(r"[^\W\d_]{3}", what) else None
+        # motors without a place may be meant as the drives of the arm
+        drives = any(c.family in ("stepper", "bldc", "servo") for c in found or [])
+        if found and not drives and len(parts) + len(found) <= 4:
+            parts = found + parts
+            t = t[: more.start()] + " , " + t[more.end() :]
     t = _AXES.sub(" ", _ALL.sub(" ", t))
     load = _LOAD.search(t)
     kg = None
@@ -789,6 +823,16 @@ def everything(line: str, studio: dict[str, Any] | None = None) -> Edit | None:
             "ar": "في الذراع المفتوحة قطعة مضافة بطول خاص لا يستطيع هذا التشغيل أخذها. "
             "لم يبدأ شيء.",
         })  # fmt: skip
+    away = [a for a in old if (a.get("mate") or {}).get("host", "base_plate") != "base_plate"]
+    if away:
+        names = ", ".join(CATALOGUE[str(a["component"])].name for a in away)
+        return Edit({
+            "en": f"The open arm carries {names} away from the base plate. This run takes added "
+            "parts on the base plate only, and moving them would leave their weight out of the "
+            "strength and the torques. Nothing was started.",
+            "ar": f"في الذراع المفتوحة {names} مثبتة بعيدًا عن لوح القاعدة. يقبل هذا التشغيل القطع "
+            "المضافة على لوح القاعدة فقط، ونقلها يُسقط وزنها من حساب المتانة والعزوم. لم يبدأ شيء.",
+        })  # fmt: skip
     if len(old) + len(parts) > 4:
         return Edit({
             "en": f"The open arm has {len(old)} added parts; this run takes four at most, on the "
@@ -802,7 +846,7 @@ def everything(line: str, studio: dict[str, Any] | None = None) -> Edit | None:
         if parts and "plate_size" not in sizes:
             now["plate_size"] = 260.0  # said in the text
         sizes = now | sizes
-    if kg is not None and not 0 < kg <= _HEAVIEST:
+    if kg is not None and not 0 <= kg <= _HEAVIEST:
         return Edit({
             "en": f"This arm is calculated for a payload up to {_HEAVIEST:g} kg, not {kg:g} kg; "
             "nothing was started.",

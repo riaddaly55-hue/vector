@@ -49,7 +49,7 @@ CAPABILITY = "forge.compute"
 _VERSIONS = {
     "forge.cad_part": "0.2.0",
     "forge.cad_assembly": "0.2.0",
-    "forge.fea": "0.6.0",
+    "forge.fea": "0.6.1",
     "forge.body": "0.2.0",
     "forge.design": "0.6.0",
     "forge.render": "0.5.0",

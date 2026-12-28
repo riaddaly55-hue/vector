@@ -153,8 +153,8 @@ async def _strength(run: _Run, s: dict[str, Any], a: StudioArgs, params: dict[st
     safe = got.get("safety_factor_yield") if got else None
     moment = ((got or {}).get("load_basis") or {}).get("j2_moment_nm")
     run.check("yield", "Safety of the upper arm against yield", safe is not None and safe >= SAFETY,
-              safe, SAFETY, "", "finite elements, twice the weight with every part as "
-              "far out as its joints could ever bring it"
+              safe, SAFETY, "", "finite elements, twice the weight, an upper "
+              "bound beyond any pose the arm can reach"
               + (f": {moment:.3g} N·m at J2" if moment else ""))  # fmt: skip
     rows = ((got or {}).get("convergence") or {}).get("rows") or []
     most = max((v for r in rows if "Mises" in r["quantity"] for v in r["values"]),
@@ -354,7 +354,7 @@ def studio_tools() -> list[Tool]:
                 side_effect="compute",
                 status="implemented",
                 timeout_s=300.0,
-                version="0.3.0",
+                version="0.3.1",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Every step is a tool call of its own, decided by Guardian. "
                 "Methods, checks and limits in docs/machine.md.",

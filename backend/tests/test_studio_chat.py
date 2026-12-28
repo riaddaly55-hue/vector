@@ -365,6 +365,32 @@ def test_a_planned_rebuild_keeps_the_added_parts() -> None:
          {"params": {}, "parts": ["nema17_34", "arduino_uno"], "picture": True, "payload_kg": 1}),
         ("صمم ذراعا سداسية المحاور لحمولة نصف كيلو وافحص المتانة وارسم صورة",
          {"params": {}, "parts": [], "picture": True, "payload_kg": 0.5}),
+        ("Design a six-axis arm that must hold 400 g, check its strength and render it",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 0.4}),
+        ("Design a six-axis arm with three Raspberry Pi 4 boards on the base plate and a 0.5-kg "
+         "payload, check strength and render it",
+         {"params": {}, "parts": ["rpi4"] * 3, "picture": True, "payload_kg": 0.5}),
+        ("Design a six-axis arm for 3.5 oz, check strength and physics",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 0.099223}),
+        ("Design a six-axis arm with a 40 mm thick upper arm and a 220 mm base plate, check "
+         "strength and physics",
+         {"params": {"arm_width": 40, "plate_size": 220}, "parts": [], "picture": True}),
+        ("Design a six-axis arm with a 260 mm upper arm and a Raspberry Pi 4, check strength and "
+         "physics",
+         {"params": {"upper_arm_length": 260}, "parts": ["rpi4"], "picture": True}),
+        ("Design a six-axis arm for 0 kg, check strength and physics",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 0}),
+        ("صمم ذراعا سداسية المحاور تستطيع رفع 800 غرام وافحص المتانة وارسم صورة",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 0.8}),
+        ("صمم ذراعا سداسية المحاور بساعد 240 مم وعضد 280 مم وافحص المتانة وارسم صورة",
+         {"params": {"forearm_length": 240, "upper_arm_length": 280}, "parts": [],
+          "picture": True}),
+        ("صمم ذراعا سداسية المحاور لحمولة كيلوغرام واحد وافحص المتانة وارسم صورة",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 1}),
+        ("صمم ذراعا سداسية المحاور لحمولة 1 كغ ونصف وافحص المتانة وارسم صورة",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 1.5}),
+        ("صمم ذراعا سداسية المحاور مع محركين نيما 17 على لوح القاعدة وافحص المتانة وارسم صورة",
+         {"params": {}, "parts": ["nema17_34"] * 2, "picture": True}),
     ],
 )  # fmt: skip
 def test_the_whole_chain_in_one_request(text: str, want: dict[str, Any]) -> None:
@@ -389,6 +415,10 @@ def test_the_whole_chain_in_one_request(text: str, want: dict[str, Any]) -> None
         "Design a six-axis arm with 400 mm reach, render it and write a report",  # no such setting
         "Render and simulate a six-axis arm with a bearing on the base plate",  # which one?
         "design and simulate a six-axis arm and tell me what it costs",
+        # its drives, or parts on the plate?
+        "Design a six-axis arm with NEMA 17 motors, check strength and physics",
+        "Design a six-axis arm with a Raspberry Pi 4 on the wrist, check strength and physics",
+        "Design a six-axis arm that must not hold 400 g, check strength and physics",
         "صمم ذراعا سداسية المحاور مع أردوينو 4 على لوح القاعدة، وافحص المتانة والفيزياء",
     ],
 )
@@ -408,6 +438,9 @@ def test_the_whole_chain_takes_the_arm_that_is_open() -> None:
     assert new is not None and new.arguments == {"params": {}, "parts": [], "picture": True}
     none = ask.read("Check the strength and motion of the six-axis arm")
     assert none is not None and "No arm is open" in none.text["en"]
+    far = {**OPEN["added"][0], "mate": {"host": "upper_arm", "normal": [0, 0, 1]}}
+    away = ask.read("Check the strength and motion of the six-axis arm", {**OPEN, "added": [far]})
+    assert away is not None and away.arguments is None and "away from the base" in away.text["en"]
     many = {**OPEN, "added": OPEN["added"] * 5}
     much = ask.read("Check the strength and motion of the six-axis arm", many)
     assert much is not None and much.arguments is None and "four at most" in much.text["en"]

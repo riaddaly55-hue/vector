@@ -58,6 +58,8 @@ The detailed model draws 1 picture a second here without a graphics card, so in 
 - The first review (3.5/5) found the load of the strength calculation about 20 % too low, the twin without the payload, common sentences
   that did not start the run and the open arm being ignored. All four are changed; `test_no_pose_of_the_arm_needs_more_than_the_strength_load`
   holds the load above every pose.
+- The second review (4/5, passed) searched 60,000 poses of its own: at most 26.4 N·m with twice the weight, below the 28.9 N·m used here.
+  It found that a part mounted elsewhere on the open arm was moved to the base plate; that is refused now, after this film.
 - Stopping the chat left the solvers running. Now every step ends with the run (`backend/tests/test_run_stops.py`).
 
 The steps inside the report and the files are in English in both languages.

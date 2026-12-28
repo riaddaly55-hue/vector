@@ -44,12 +44,14 @@ It takes two to four minutes on four cores without a graphics card. Payload up t
 |---|---|---|
 | Design | `forge.design` | the detailed arm with its own checks; added parts stand in the middle of the free strip beside the tower, without overlap and within the edges of the plate |
 | Motion | `forge.design` (motion) | the ready-made pick and place, cut exactly in 25 positions: do parts of different links meet? |
-| Strength | `forge.fea` | upper arm alone, aluminium, with the payload and the arm's own weight |
+| Strength | `forge.fea` | upper arm alone, aluminium, with twice the weight of payload and arm at a moment about J2 that no pose exceeds |
 | Physics | `forge.multibody` | smallest gearbox of 10 to 100:1 that holds with half the torque; holding torque in MuJoCo against the sum of the levers; then the whole motion with position servos |
 | Picture | `forge.render` | Blender Cycles, 1280 × 720; left out (and said so) if it is not ready in time |
 
 The answer shows picture, strength, physics, steps, parts and checks with value and limit, a report (Markdown) and a parts list (CSV).
-"Open in the studio" plays the motion on the detailed model; "Physics with control panel" opens the twin with the chosen gearbox.
+"Open in the studio" plays the motion on the detailed model; "Physics with control panel" opens the twin with the chosen gearbox and the payload.
+Without "design" or a similar word the six-axis arm open in the studio is taken, with its sizes and the parts on its base plate; parts
+mounted elsewhere on it are refused, because their weight would be left out.
 A request with words or sizes that are not understood goes to the planner instead of starting something else.
 Stopping the chat, or a step that breaks or runs out of time, stops every solver the run started. `machine.arm` and `machine.studio`
 have their own capability `machine.run` (R1: allowed and audited); each step is decided by Guardian as well.
