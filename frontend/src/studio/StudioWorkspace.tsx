@@ -593,6 +593,10 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     setAngles(a);
     pose(res, a);
     setExplode(pose_.explode);
+    // a rebuild (full detail, a new size) keeps the pose of the study
+    const now: StudioState = { ...good.current, angles: a };
+    if (wanted.current === good.current) wanted.current = now;
+    good.current = now;
   };
 
   const stopPlay = () => {

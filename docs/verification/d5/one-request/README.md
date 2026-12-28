@@ -34,7 +34,7 @@ drive's full torque (the report counts what is left at the motor's speed). The p
 
 ## Film and pictures
 
-[`run.mp4`](run.mp4), 61 s: question and answer at double speed, the wait of 3 minutes at 20 times the speed.
+[`run.mp4`](run.mp4), 61 s: question and answer at double speed, the wait of 3.5 minutes at 20 times the speed.
 The detailed model draws 1 picture a second here without a graphics card, so in the last scene it jumps.
 
 | Picture | What it shows |
