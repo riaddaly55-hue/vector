@@ -226,7 +226,7 @@ def parts(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _cell(text: str) -> str:
     """A text that a spreadsheet would read as a formula stays a text."""
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t") else text
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
 def csv(rows: list[dict[str, Any]]) -> str:

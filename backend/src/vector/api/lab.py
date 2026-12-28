@@ -77,7 +77,7 @@ def register(worker: Worker, service: Any) -> None:
             raise JobError(exc.code, exc.message) from exc
         except asyncio.CancelledError:
             # stopping the job must stop the experiment, not only the waiting for it
-            for r in service.history(statuses=["running"], tool_id=job.payload["tool"]):
+            for r in service.history(statuses=["running", "proposed"], tool_id=job.payload["tool"]):
                 if r.origin.get("job") == job.id:
                     with contextlib.suppress(ToolError):
                         service.cancel(r.id, by=OWNER)

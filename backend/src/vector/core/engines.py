@@ -2778,6 +2778,8 @@ def reply(intent: EngineIntent, res: EngineResult, lang: str) -> str:
     head = intent.summary.get(lang) or intent.summary["en"]
     out = res.output
     body = format_result(out.get("result")) or str(out.get("text") or "").strip()
+    if lang == "ar" and isinstance(out.get("data"), dict) and out["data"].get("text_ar"):
+        body = str(out["data"]["text_ar"])  # the tool said it in Arabic as well
     if not body and isinstance(out.get("device"), dict):
         body = _home_text(out, lang)
     ver = out.get("verification") or {}

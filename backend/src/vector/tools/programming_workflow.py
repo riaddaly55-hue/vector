@@ -848,6 +848,15 @@ async def _execute(a: WorkflowArgs, ctx: ToolContext) -> WorkflowOut:
         prec["verification_status"] = f"tests_{verdict}"
         _update(svc, prow, prec, prow.status)
         row = _update(svc, row, rec, verdict)
+    except asyncio.CancelledError:
+        # stopped from outside: say where, so that the record does not stay "running"
+        rec["error"] = {"code": "cancelled", "message": "the workflow was stopped", "stage": stage}
+        if (applied or stage == "apply") and not git.get("commit"):
+            rec["error"]["uncommitted"] = "the patch may be on the work branch, not committed"
+        rec["git"] = git
+        _event(svc, rec, "failed", stage=stage, code="cancelled")
+        _update(svc, row, rec, "failed")
+        raise
     except (ToolError, ExecError) as exc:
         err = exc if isinstance(exc, ToolError) else _x(exc)
         rec["error"] = {"code": err.code, "message": err.message, "stage": stage}

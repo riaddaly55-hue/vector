@@ -121,3 +121,79 @@ async def test_a_step_that_breaks_takes_the_others_with_it(
     assert rec.status == "failed"
     await asyncio.sleep(0.05)
     assert live == [] and not _ONE.locked()
+
+
+def _effect(tmp_path: Path, side: str = "device_control") -> tuple[Any, list[str], asyncio.Event]:
+    """One slot, a tool that holds it, and a tool whose effect must not happen once stopped."""
+    done: list[str] = []
+    go = asyncio.Event()
+
+    async def hold(a: Any, ctx: Any) -> Any:
+        await go.wait()
+        return service.EchoOut(text="held")
+
+    async def act(a: Any, ctx: Any) -> Any:
+        done.append("sent")
+        await asyncio.sleep(0.1)
+        done.append("confirmed")
+        return service.EchoOut(text=a.text)
+
+    e = service.make_env(tmp_path, extra=[
+        service.echo_tool("test.hold", handler=hold, timeout_s=30),
+        service.echo_tool("test.act", handler=act, side_effect=side, timeout_s=30),
+    ])  # fmt: skip
+    e.svc._sem = asyncio.Semaphore(1)
+    return e, done, go
+
+
+async def _soon(e: Any, tool: str, status: str) -> Any:
+    for _ in range(100):
+        for r in e.svc.history(limit=10):
+            if r.tool_id == tool and r.status == status:
+                return r
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{tool} never became {status}")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("how", ["by id", "requester gone"])
+async def test_a_call_stopped_in_the_queue_never_happens(tmp_path: Path, how: str) -> None:
+    e, done, go = _effect(tmp_path)
+    first = asyncio.create_task(e.svc.submit("test.hold", {"text": "x"}, actor="user:owner"))
+    await _soon(e, "test.hold", "running")
+    second = asyncio.create_task(e.svc.submit("test.act", {"text": "x"}, actor="user:owner"))
+    waiting = await _soon(e, "test.act", "proposed")
+    await asyncio.sleep(0.02)
+    if how == "by id":
+        e.svc.cancel(waiting.id, by="user:owner")
+        assert (await second).status == "cancelled"  # at once, not when the place is free
+    else:
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+    go.set()
+    assert (await first).status == "completed"
+    await asyncio.sleep(0.02)
+    assert done == [] and e.svc.get_record(waiting.id).status == "cancelled"
+    third = await e.svc.submit("test.act", {"text": "y"}, actor="user:owner")  # the place is free
+    assert third.status == "completed" and e.svc._sem._value == 1
+
+
+@pytest.mark.anyio
+async def test_a_change_that_has_begun_is_recorded_as_what_it_was(tmp_path: Path) -> None:
+    e, done, _ = _effect(tmp_path)
+    task = asyncio.create_task(e.svc.submit("test.act", {"text": "x"}, actor="user:owner"))
+    rec = await _soon(e, "test.act", "running")
+    await asyncio.sleep(0.02)
+    task.cancel()  # the chat is gone: the switch that is being set gets its true record
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.2)
+    assert done == ["sent", "confirmed"] and e.svc.get_record(rec.id).status == "completed"
+    done.clear()
+    task = asyncio.create_task(e.svc.submit("test.act", {"text": "z"}, actor="user:owner"))
+    rec = await _soon(e, "test.act", "running")
+    await asyncio.sleep(0.02)
+    e.svc.cancel(rec.id, by="user:owner")  # stopped by the owner: it says what is not known
+    got = await task
+    assert got.status == "cancelled" and "may have happened" in got.error["message"]

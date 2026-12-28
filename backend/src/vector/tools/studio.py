@@ -226,6 +226,19 @@ async def _in_time(run: _Run, s: dict[str, Any], work: Any, left: float) -> None
         s["status"], s["text"] = "skipped", "No picture: it was not ready in time."
 
 
+def _arabic(data: dict[str, Any], payload: float, missed: int, skipped: list[str]) -> str:
+    n = len(data["checks"])
+    return (
+        f"ذراع سداسية المحاور وزنها {data['mass_kg']:.1f} كغ لحمولة {payload:g} كغ، صُممت وفُحصت في "
+        f"{data['seconds']:.0f} ثانية. "
+        + (f"تحققت كل الفحوص وعددها {n}. " if data["ok"]
+           else f"لم يتحقق من الفحوص {missed} من {n}. " if missed
+           else "لم تكتمل إحدى الخطوات. ")
+        + (f"خطوات تُركت: {len(skipped)}. " if skipped else "")
+        + "نتائج محسوبة ومحاكاة، لم يُصنع شيء ولم يُقس."
+    )  # fmt: skip
+
+
 async def _studio(a: StudioArgs, ctx: ToolContext) -> ForgeOut:
     if ctx.lab is None or ctx.lab.tools is None or ctx.forge is None:
         raise ToolError("unavailable", "the design chain is not configured", status=503)
@@ -292,6 +305,7 @@ async def _studio(a: StudioArgs, ctx: ToolContext) -> ForgeOut:
     ]  # fmt: skip
     missed = [c["what"] for c in run.checks if not c["ok"]]
     skipped = [s["title"] for s in run.stages if s["status"] == "skipped"]
+    data["text_ar"] = _arabic(data, a.payload_kg, len(missed), skipped)
     return ForgeOut(
         tool=TID,
         verdict="verified" if ok else "not_verified",

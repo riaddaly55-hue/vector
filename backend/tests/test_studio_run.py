@@ -12,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from vector.machine import studio as plan
-from vector.tools.studio import StudioArgs, _mounted
+from vector.tools.studio import StudioArgs, _arabic, _mounted
 
 
 def _twin(limit: float = 0.5) -> dict[str, Any]:
@@ -271,3 +271,10 @@ async def test_a_design_that_cannot_be_built_ends_the_run_and_frees_the_place(
         await _studio(StudioArgs(params={"plate_size": 230}, parts=["rpi4"]), ctx)
     _answers(ctx, monkeypatch)
     assert (await _studio(StudioArgs(), ctx)).verdict == "verified"
+
+
+def test_the_answer_is_also_said_in_arabic() -> None:
+    data = {"mass_kg": 9.83, "seconds": 200.4, "ok": True, "checks": [1] * 9}
+    got = _arabic(data, 0.5, 0, [])
+    assert "9.8" in got and "200" in got and "وعددها 9" in got and "لم يُصنع شيء" in got
+    assert "2 من 9" in _arabic({**data, "ok": False}, 0.5, 2, ["Picture"])

@@ -239,7 +239,7 @@ def echo_tool(tool_id: str = "test.echo", **kw: Any) -> Tool:
             output_model=output_model,
             capabilities=caps,
             risk=risk,
-            side_effect="none",
+            side_effect=kw.pop("side_effect", "none"),
             status=kw.pop("status", "implemented"),
             documentation="test only",
             **kw,

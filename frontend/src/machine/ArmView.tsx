@@ -23,7 +23,10 @@ export interface Arm {
 }
 export const TABS = ["model", "strength", "motion", "drawings", "steps", "parts"] as const;
 export type Tab = (typeof TABS)[number];
-const say = (v: number | null, unit: string) => (v === null ? "—" : `${Number(v.toPrecision(3))}${unit ? ` ${unit}` : ""}`);
+/** Units that are words, in Arabic (% and ° are the same). */
+const WORDS: Record<string, string> = { overlaps: "تداخل", "mm over the edge": "مم خارج الحافة", rpm: "دورة/دقيقة" };
+const word = (unit: string, lang: string) => (lang === "ar" ? WORDS[unit] ?? unit.replace(/^of (\d+)$/, "من $1") : unit);
+const say = (v: number | null, unit: string, lang: string) => (v === null ? "—" : `${Number(v.toPrecision(3))}${unit ? ` ${word(unit, lang)}` : ""}`);
 
 /** The last job a tool left in a step. */
 export const jobOf = (a: Arm, stage: string, tool: string) => a.stages.find((s) => s.key === stage)?.calls.filter((c) => c.tool === tool && c.job).at(-1)?.job;
@@ -34,7 +37,7 @@ export function Checks({ arm }: { arm: Arm }) {
     <table className="vx-fz-table vx-mc-checks" data-testid="mc-checks">
       <thead><tr><th>{t("mc.t.check")}</th><th>{t("mc.t.value")}</th><th>{t("mc.t.limit")}</th><th /></tr></thead>
       <tbody>{arm.checks.map((c) => <tr key={c.key} data-bad={!c.ok || undefined} title={c.how}>
-        <td>{lang === "ar" ? t(`mc.c.${c.key.startsWith("part_") ? "part" : c.key}` as MessageKey) : c.what}</td><td><bdi>{say(c.value, c.unit)}</bdi></td><td><bdi>{say(c.limit, c.unit)}</bdi></td>
+        <td>{lang === "ar" ? t(`mc.c.${c.key.startsWith("part_") ? "part" : c.key}` as MessageKey) : c.what}</td><td><bdi>{say(c.value, c.unit, lang)}</bdi></td><td><bdi>{say(c.limit, c.unit, lang)}</bdi></td>
         <td>{t(c.ok ? "mc.met" : "mc.missed")}</td></tr>)}</tbody>
     </table>
   );

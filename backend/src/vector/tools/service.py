@@ -21,7 +21,7 @@ import json
 import resource
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -40,7 +40,14 @@ from vector.persistence.models import (
 from vector.persistence.ports import Store
 from vector.programming import WORKFLOW_EXEC_TOOL_IDS
 from vector.tools.base import Tool, ToolContext
-from vector.tools.models import TERMINAL, Provenance, ToolError, args_digest, canonical
+from vector.tools.models import (
+    TERMINAL,
+    Provenance,
+    ToolDefinition,
+    ToolError,
+    args_digest,
+    canonical,
+)
 from vector.tools.registry import ToolRegistry
 from vector.tools.trust import envelope, wrap
 
@@ -85,6 +92,8 @@ def excerpt(out: dict[str, Any], limit: int = 3000) -> str:
 
 MAX_NESTING_DEPTH = 3  # a tool -> its nested call -> that call's nested call
 MAX_CHILDREN = 40  # nested calls one execution may make
+#: what a tool with one of these side effects has begun cannot be taken back
+EFFECTS = ("local_write", "device_control")
 STOPPING = 5.0  # seconds to wait for a stopped execution to write its record
 
 
@@ -110,6 +119,8 @@ class ToolService:
         self._lineage: dict[str, tuple[int, tuple[str, ...]]] = {}
         self._children: dict[str, int] = {}
         self._inside: dict[str, set[str]] = {}  # running calls made by a running call
+        self._begun: set[str] = set()  # calls whose handler was started
+        self._stopped: dict[str, str] = {}  # why a call was stopped, if not by the user
         self._cancels: dict[str, asyncio.Event] = {}
         self.max_concurrent = max(1, min(max_concurrent, 4))
 
@@ -525,17 +536,23 @@ class ToolService:
             self._lineage.pop(rec.id, None)
             self._children.pop(rec.id, None)
             self._inside.pop(rec.id, None)
+            self._cancels.pop(rec.id, None)
+            self._stopped.pop(rec.id, None)
+            self._begun.discard(rec.id)
 
         task.add_done_callback(ended)
         try:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
             # whoever asked is gone (chat stopped, a step out of time): the work ends as well,
-            # with everything it started, and is recorded as cancelled
-            cancel.set()
-            self._stop_inside(rec.id)
-            if not task.done():
-                await asyncio.wait({task}, timeout=STOPPING)
+            # with everything it started, and is recorded as cancelled. Only a change of a file
+            # or device that has begun is left to finish, so that its record tells the truth
+            if not (rec.id in self._begun and d.side_effect in EFFECTS):
+                self._stopped.setdefault(rec.id, "the request it was made for has ended")
+                cancel.set()
+                self._stop_inside(rec.id)
+                if not task.done():
+                    await asyncio.wait({task}, timeout=STOPPING)
             raise
 
     async def _execute(
@@ -550,7 +567,20 @@ class ToolService:
     ) -> ToolExecutionRecord:
         d = tool.definition
         queued = time.monotonic()
-        async with contextlib.nullcontext() if nested else self._sem:
+        async with contextlib.nullcontext() if nested else self._place(cancel):
+            if cancel.is_set():  # stopped while it waited: nothing of it may happen
+                finished = self._clock()
+                stopped = {"code": "cancelled", "message": self._why(rec, d)}
+                rec = self._save(
+                    rec.model_copy(
+                        update={"status": "cancelled", "error": stopped, "finished_at": finished}
+                    ),
+                    ("cancelled", {"stage": "queued"}),
+                )
+                self._audit(rec.actor, f"execute:{rec.tool_id}", "cancelled", rec,
+                            approval_id=approval_id, triggered_by=triggered_by)  # fmt: skip
+                return rec
+            self._begun.add(rec.id)
             started = self._clock()
             rec = self._save(
                 rec.model_copy(update={"status": "running", "started_at": started}),
@@ -582,7 +612,7 @@ class ToolService:
                     self._stop_inside(rec.id)
                     status, error = (
                         "cancelled",
-                        {"code": "cancelled", "message": "cancelled by the user"},
+                        {"code": "cancelled", "message": self._why(rec, d)},
                     )
             except TimeoutError:
                 runner.cancel()
@@ -600,7 +630,7 @@ class ToolService:
             if status == "failed" and cancel.is_set():  # it stopped itself because it was told to
                 status, error = (
                     "cancelled",
-                    {"code": "cancelled", "message": "cancelled by the user"},
+                    {"code": "cancelled", "message": self._why(rec, d)},
                 )
             metrics = {
                 "duration_ms": int((time.monotonic() - t0) * 1000),
@@ -679,10 +709,34 @@ class ToolService:
             self._cancels.pop(rec.id, None)
             return rec
 
+    @contextlib.asynccontextmanager
+    async def _place(self, cancel: asyncio.Event) -> AsyncIterator[None]:
+        """A free place for a call, or straight on if it is cancelled while it waits."""
+        got = asyncio.ensure_future(self._sem.acquire())
+        stop = asyncio.ensure_future(cancel.wait())
+        try:
+            await asyncio.wait({got, stop}, return_when=asyncio.FIRST_COMPLETED)
+            yield
+        finally:
+            stop.cancel()
+            if got.done() and not got.cancelled():
+                self._sem.release()
+            else:
+                got.cancel()
+                got.add_done_callback(lambda f: None if f.cancelled() else self._sem.release())
+
+    def _why(self, rec: ToolExecutionRecord, d: ToolDefinition) -> str:
+        why = self._stopped.get(rec.id)
+        text = f"stopped: {why}" if why else "cancelled by the user"
+        if rec.id in self._begun and d.side_effect in EFFECTS:
+            text += "; it had begun, so the change may have happened"
+        return text
+
     def _stop_inside(self, execution_id: str) -> None:
         """A call that ends early takes the calls it made with it."""
         for child in list(self._inside.get(execution_id, ())):
             if child in self._tasks:
+                self._stopped.setdefault(child, "the run that started it has ended")
                 self._cancels.setdefault(child, asyncio.Event()).set()
 
     # ---- control -------------------------------------------------------------------------
@@ -693,7 +747,7 @@ class ToolService:
         rec = self.get_record(execution_id)
         if rec.status in TERMINAL:
             raise ToolError("invalid_state", f"execution is already {rec.status}", status=409)
-        if rec.status == "running" and execution_id in self._tasks:
+        if execution_id in self._tasks:  # running, or allowed and waiting for a place
             self._cancels.setdefault(execution_id, asyncio.Event()).set()
             with self.store.transaction() as uow:
                 self._event(uow, execution_id, "cancel_requested", {"by": by})
