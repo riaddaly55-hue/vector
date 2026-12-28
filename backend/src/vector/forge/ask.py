@@ -146,6 +146,17 @@ _ARM = re.compile(
     r"\bdetailed\s+(?:6|six)[\s-]?(?:axis|dof)\b|(?:الذراع|ذراع)\s+(?:\S+\s+){0,3}(?:المفصّ?لة|التفصيلية)",
     re.I,
 )
+# a plain "design a six-axis arm" is this one too; with a task or a load it is the whole chain's
+_ARM_ASKED = (
+    r"^(?:please\s+)?(?:(?:open|show|load|build|design|make|create|model)\s+(?:me\s+)?(?:an?|the)\s+"
+    r"(?:detailed\s+)?(?:6|six)[\s-]?axis\s+(?:desktop\s+)?(?:robot(?:ic)?\s+)?arm|"
+    r"(?:من فضلك\s+)?(?:افتح|اعرض|ابن|صمم|صمّم|أنشئ|اصنع)\s+(?:لي\s+)?(?:الذراع|ذراع[اً]*)\s+"
+    r"(?:(?:روبوت|روبوتي[اًة]*|آلي[اًة]*|الآلية|الروبوتية)\s+)?(?:ال)?سداسي(?:ة|ا|ًا)?\s+(?:ال)?محاور)"
+)
+_ARM_PLAIN = re.compile(
+    _ARM_ASKED + r"(?:\s+in\s+the\s+(?:engineering\s+)?studio|\s+في\s+الاستوديو)?$", re.I
+)
+_ARM_ASKED_FOR = re.compile(_ARM_ASKED + r"(?=\s|$)", re.I)
 _ENCLOSURE = re.compile(
     r"\b(?:(?:opening|transforming|unfolding|folding|moving|motori[sz]ed)\s+(?:curved\s+)?"
     r"(?:panels?\s+)?enclosure|(?:curved\s+)?panel(?:l?ed)?\s+enclosure|"
@@ -914,7 +925,9 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
         else WALKER
         if _WALKER.search(line)
         else ARM
-        if _ARM.search(line) or (_STUDIO.search(line) and _SIX.search(line))
+        if _ARM.search(line)
+        or _ARM_ASKED_FOR.search(line)
+        or (_STUDIO.search(line) and _SIX.search(line))
         else None
     )
     d = said or opened
@@ -944,7 +957,8 @@ def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
             "ar": f"بناء {d.what[1]} لاستوديو الهندسة",
         })  # fmt: skip
     if got is None:
-        if named and not parts and _OPEN.search(line) and not no and not question:
+        opens = _ARM_PLAIN.search(line) or (_OPEN.search(line) and not _ARM_ASKED_FOR.search(line))
+        if named and not parts and opens and not no and not question:
             return m.edit({
                 "en": f"Building {d.what[0]} for the engineering studio",
                 "ar": f"بناء {d.what[1]} لاستوديو الهندسة",

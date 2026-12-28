@@ -10,13 +10,13 @@ A generic, original arm. In the studio choose "Six-axis arm", or say "Design a s
 | 6 motors of the library | 2 × NEMA 17 48 mm, NEMA 17 40 mm, NEMA 14 34 mm, NEMA 14 28 mm, servo STS3215 |
 | at least 24 fasteners | 42 screws (28 M3, 6 M4, 4 M6, 4 M2.5) and 4 washers |
 | rounded exterior, cables, gripper, base | rounded housings; four cables, each from a gland on the housing to a gland on its motor; suction gripper with bellows, base plate |
-| no collision over a sweep | 0 in 188 poses: every joint through its range in steps of 15° or less, the corners of the coupled joints, 60 random poses, all parts cut with each other ([log](sweep.json), 393 s). Also 0 in 101 poses of "Pick and place" |
+| no collision over a sweep | 0 in 188 poses: every joint through its range in steps of 15° or less, the corners of the coupled joints, 60 random poses, all parts cut with each other ([log](sweep.json)). Also 0 in 101 poses of "Pick and place" |
 | STEP, parts list, mass | buttons in the studio and files of `forge.design`; 9.05 kg, an upper bound because housings are drawn solid |
 
 | Minimum of D | Result |
 |---|---|
 | real-time surfaces, 10 or more materials, environment light, soft shadows, ambient occlusion, bloom, tone mapping, depth of field | all in `frontend/src/render3d`; the switches are under the model |
-| Blender still 1920 × 1080 in at most 10 minutes | [picture](../after/arm_cycles_1080p.jpg); 277 s for the whole job (build, export, render) on four shared processor cores without a graphics card, measured on 2026-12-28; the one-request run makes its own in every run ([times](../one-request/README.md)) |
+| Blender still 1920 × 1080 in at most 10 minutes | [picture](../after/arm_cycles_1080p.jpg); 277 s for the whole job (build, export, render); the one-request run makes its own in every run ([times](../one-request/README.md)) |
 | 10 s turntable film | [film](../after/arm_turntable_cycles.mp4): 240 frames, 960 × 540, 1728 s of computing on four shared processor cores |
 | at least 30 pictures a second at 1080p with 500,000 triangles | **not shown.** The machine to test it with exists ([walker](../walker/README.md), 640,158 triangles), but no computer with a graphics card was available; without one it is about 1 a second |
 

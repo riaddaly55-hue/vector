@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Prose } from "./Prose";
 import { messages as table } from "../../i18n/messages";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
@@ -122,7 +123,7 @@ const Stored = memo(function Stored({ m, task }: { m: StoredMessage; task?: Task
         <Egress provider={meta.provider as string | undefined} leaves={meta.leaves_device} cost={meta.cost_status} />
         {status !== "completed" && <span className="vx-tag" data-status={status}>{k(`status.${status}`, "status.incomplete")}</span>}
       </span>
-      <p dir="auto">{m.content}</p>
+      <Prose text={m.content} />
       {meta.kind === "engine.result" && PART_TOOLS.has(String(meta.tool_id)) && typeof meta.execution_id === "string" && (
         <View3D executionId={meta.execution_id} />
       )}
@@ -202,7 +203,7 @@ function Live({ l }: { l: LiveRequest }) {
             {l.fallback ? ` · ${t("chat.fallback")}` : ""}
             <Egress provider={l.provider} leaves={l.leavesDevice} cost={l.costStatus} />
           </span>
-          {l.text && <p dir="auto">{l.text}</p>}
+          {l.text && <Prose text={l.text} />}
           {plan && <PlanCard plan={plan} />}
           {l.outcome === "completed" && <Verification v={l.verification} />}
         </li>

@@ -125,7 +125,7 @@
 .vx-value-flash { animation: vx-value-flash var(--vx-dur-deliberate) var(--vx-ease-standard); }
 @keyframes vx-value-flash { 25% { color: var(--vx-accent-hot); text-shadow: 0 0 8px var(--vx-accent-glow); } }
 /* streaming text: the newest words arrive with a soft caret of light */
-.vx-chat-msg[aria-busy="true"] p::after {
+.vx-chat-msg[aria-busy="true"] .vx-prose > :last-child::after {
   content: ""; display: inline-block; width: 0.5em; height: 1em; margin-inline-start: 2px; vertical-align: -0.15em;
   background: linear-gradient(180deg, transparent, var(--vx-accent-bright), transparent);
   animation: vx-caret 0.9s steps(2, jump-none) infinite;

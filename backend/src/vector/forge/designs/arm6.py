@@ -233,7 +233,8 @@ def _rounded_box(
         .box(x[1] - x[0], y[1] - y[0], z[1] - z[0], centered=False)
         .translate((x[0], y[0], z[0]))
     )
-    b = _fillet(b, "|Z", r)
+    if r:
+        b = _fillet(b, "|Z", r)
     if top:
         b = _fillet(b, ">Z", top)
     return b
@@ -450,7 +451,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
     shoulder = _bore(cq, shoulder, (0, 50, z2), (0, -1, 0), SHAFT, 20)
     b.add("turret", "link1", shoulder.val(), b.housing)
     b.feature("turret", "rounded_box", length=88.0, width=100.0, height=z2 + 35 - 125)
-    cover = _rounded_box(cq, (44, 46), (-30, 30), (138, z2 + 18), 6)
+    cover = _fillet(_rounded_box(cq, (44, 46), (-30, 30), (138, z2 + 18), 0), "|X", 6)
     b.add("turret_cover", "link1", cover.val(), b.cover)
     for dy in (-24, 24):
         for dz in (144, z2 + 12):
@@ -591,9 +592,9 @@ def build(params: dict[str, Any] | None = None) -> Design:
         hub = cq.Workplane("XZ", origin=(0, y1, 0)).center(x5, z3).circle(22).extrude(y1 - y0)
         yoke = yoke.union(cheek).union(hub)
     # the bridge sits behind the wrist body's swept circle (r = 55 mm) so J5 can swing both ways
-    bridge = _rounded_box(cq, (x5 - 66, x5 - 58), (yc - 24, yc + 24), (z3 - 22, z3 + 22), 4)
+    bridge = _rounded_box(cq, (x5 - 66, x5 - 58), (yc - 24, yc + 24), (z3 - 22, z3 + 22), 0)
+    bridge = bridge.faces("<X").edges().fillet(3.0)
     dist = tube.union(yoke).union(bridge)
-    dist = _fillet(dist, "|Y", 3)
     dist = _bore(cq, dist, (x5, yc - 24, z3), (0, 1, 0), SHAFT, 7)
     b.add("wrist_yoke", "link4", dist.val(), b.housing)
     b.feature(

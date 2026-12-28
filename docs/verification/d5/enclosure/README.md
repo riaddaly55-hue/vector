@@ -37,7 +37,7 @@ Nothing was built for real.
 | ![still](still.jpg) | the model alone, 1920 × 1080, a frame of the film |
 | ![linkage](linkage.jpg) | one linkage at full detail: servo on its bracket, crank, rod, both pins, and the hinge |
 | ![Arabic](arabic.jpg) | Arabic, open |
-| ![twin](twin.jpg) | physics twin (MuJoCo) driving the motion, crown servos starting to open |
+| ![twin](twin.jpg) | physics twin (MuJoCo) driving the motion: the big model shows the joint angles MuJoCo calculates, here with the panels open |
 
 Film: [`open_close.mp4`](open_close.mp4), 1920 × 1080, 301 frames, 10 s, exported by the studio itself (made smaller with ffmpeg). The pictures were made with software
 rendering in a container (1–2 frames a second); speed on a graphics card was not measured.

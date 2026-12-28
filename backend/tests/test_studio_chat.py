@@ -87,6 +87,40 @@ def test_the_named_design_needs_no_open_studio(text: str) -> None:
     assert got.arguments["added"] == []
 
 
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Design a six-axis arm", {}),
+        ("please build me a 6-axis robot arm in the studio", {}),
+        ("Show the six axis desktop robotic arm.", {}),
+        ("صمم ذراعًا سداسية المحاور", {}),
+        ("صمم ذراع روبوت سداسية المحاور في الاستوديو", {}),
+        ("Design a six-axis arm with a 260 mm upper arm", {"upper_arm_length": 260}),
+    ],
+)
+def test_a_plain_six_axis_arm_opens_the_studio(text: str, want: dict[str, float]) -> None:
+    got = ask.read(text)
+    assert got is not None and got.arguments is not None
+    assert got.arguments["design"] == "arm6"
+    assert got.arguments["params"] == {k: v[0] for k, v in PARAMS.items()} | want
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Design a six-axis arm that sorts apples",
+        "Design a six-axis arm for welding a frame",
+        "Design a six-axis arm and explain its kinematics",
+        "do not design a six-axis arm",
+        "How would you design a six-axis arm?",
+        "Design a robot arm",
+    ],
+)
+def test_a_six_axis_arm_with_a_task_is_not_the_plain_one(text: str) -> None:
+    got = ask.read(text)
+    assert got is None or got.tool != "forge.design" or got.arguments is None
+
+
 def test_open_by_name() -> None:
     got = ask.read("open the detailed 6-axis arm in the studio")
     assert got is not None and got.arguments is not None

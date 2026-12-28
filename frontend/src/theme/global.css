@@ -350,6 +350,15 @@ button:disabled { cursor: not-allowed; }
 .vx-chat-empty { flex: 1; }
 .vx-chat-msg { position: relative; padding: 11px 15px; border-radius: var(--vx-radius-sm); border: 1px solid var(--vx-line); background: var(--vx-surface-raised); max-width: 88%; }
 .vx-chat-msg p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--vx-t-body); color: var(--vx-grey-50); unicode-bidi: plaintext; }
+.vx-prose .vx-prose-head { margin-top: 12px; color: var(--vx-accent); font-weight: 600; }
+.vx-prose .vx-prose-item { display: flex; gap: 8px; margin-top: 3px; }
+.vx-prose .vx-prose-item > span:first-child { flex: none; color: var(--vx-accent); }
+.vx-prose strong { font-weight: 600; color: var(--vx-white, var(--vx-grey-50)); }
+.vx-prose code { font-family: var(--vx-font-mono, monospace); font-size: 0.92em; }
+.vx-prose pre { margin: 8px 0 0; padding: 8px 10px; overflow-x: auto; border: 1px solid var(--vx-line); border-radius: var(--vx-radius-sm); }
+.vx-prose table { display: block; margin-top: 8px; overflow-x: auto; border-collapse: collapse; font: var(--vx-t-body); }
+.vx-prose th, .vx-prose td { padding: 4px 10px; border-bottom: 1px solid var(--vx-line); text-align: start; }
+.vx-prose hr { margin: 10px 0 0; border: 0; border-top: 1px solid var(--vx-line); }
 .vx-chat-msg[data-role="user"] { align-self: flex-end; border-color: var(--vx-accent-line); background: linear-gradient(180deg, var(--vx-accent-faint), transparent); }
 .vx-chat-msg[data-role="assistant"] { align-self: flex-start; box-shadow: inset 2px 0 0 color-mix(in srgb, var(--vx-accent) 55%, transparent); }
 [dir="rtl"] .vx-chat-msg[data-role="assistant"] { box-shadow: inset -2px 0 0 color-mix(in srgb, var(--vx-accent) 55%, transparent); }
