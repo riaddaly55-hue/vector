@@ -37,7 +37,41 @@ export function getToken(): string | null {
 }
 
 export function clearToken(): void {
+  if (sessionStorage.getItem(TOKEN_KEY) === null) return;
   sessionStorage.removeItem(TOKEN_KEY);
+  window.dispatchEvent(new Event(TOKEN_LOST));
+}
+
+/** Fired when the gateway refused the stored token: the page asks for the link again. */
+export const TOKEN_LOST = "vector:token-lost";
+
+/** The token in what the owner pasted: the whole link (cut or not) or the token alone; null when there is none. */
+export function parseAccess(pasted: string): string | null {
+  const text = pasted.trim();
+  const inLink = /(?:^|[#?&])token=([A-Za-z0-9_-]+)/.exec(text)?.[1];
+  const token = inLink ?? text;
+  return TOKEN_PATTERN.test(token) ? token : null;
+}
+
+export type AccessResult = "ok" | "malformed" | "refused" | "unreachable";
+
+/**
+ * Connect with a pasted link or token: checked against the gateway first, then kept for this tab only
+ * (sessionStorage: it survives a reload and ends with the tab). Never put in a URL, a message or a log.
+ */
+export async function connectWith(pasted: string): Promise<AccessResult> {
+  const token = parseAccess(pasted);
+  if (!token) return "malformed";
+  let res: Response;
+  try {
+    res = await fetch("/api/v1/system/status", { headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, credentials: "same-origin" });
+  } catch {
+    return "unreachable";
+  }
+  if (res.status === 401 || res.status === 403) return "refused";
+  if (!res.ok) return "unreachable";
+  sessionStorage.setItem(TOKEN_KEY, token);
+  return "ok";
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {

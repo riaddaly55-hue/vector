@@ -9,9 +9,10 @@
  * execution decided by Guardian: the same tool the chat planner calls, on the same model, so
  * chat and direct edits meet on one job id.
  */
+import { power } from "../render3d/power";
 import { newLamp, type Lamp } from "../render3d/lamps";
 import { LightPanel, NO_LAMPS, referenceLux, type LightState } from "./LightPanel";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { api, getToken } from "../api/client";
 import { useI18n } from "../i18n/I18n";
@@ -169,6 +170,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
   const [light, setLight] = useState<LightState>(NO_LAMPS);
   const [fps, setFps] = useState(0);
   const [speed, setSpeed] = useState<string | null>(null);
+  const lightMode = useSyncExternalStore(power.subscribe, () => power.light);
   const [loaded, setLoaded] = useState(0);
   const [selMode, setSelMode] = useState<SelectMode>("part");
   const [brep, setBrep] = useState<BrepPick | null>(null);
@@ -845,6 +847,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
         <div className="vx-studio-view" ref={host} data-testid="studio-view" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }} onDrop={onDrop}>
           <div className="vx-studio-hud">
             <span data-testid="studio-fps">{fps} {t("studio.fps")}</span>
+            {lightMode && <span data-testid="studio-light">{t("studio.light")}</span>}
             {result && <span>{result.counts.triangles?.toLocaleString()} {t("studio.triangles")}</span>}
             {measure && <span>{t("studio.measure_hint")}</span>}
             {distance !== null && <span data-testid="studio-distance">{t("studio.distance")} {distance.toFixed(2)} mm</span>}

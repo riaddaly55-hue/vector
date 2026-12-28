@@ -25,6 +25,7 @@ import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 import { material } from "./materials";
 import { faceInfo, faceRegion, nearestEdge, type EdgeInfo, type FaceInfo, type Vec3 } from "./brep";
+import { power } from "./power";
 
 export type Look = "studio" | "hologram" | "clay";
 export type SelectMode = "part" | "face" | "edge";
@@ -188,7 +189,7 @@ export class StudioRenderer {
   constructor(private host: HTMLElement, opts: Partial<RenderOptions> = {}) {
     this.opts = { ...this.opts, ...opts };
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(power.pixelRatio);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = this.opts.exposure;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -249,6 +250,10 @@ export class StudioRenderer {
     this.controls.addEventListener("end", () => { this.moving = false; });
     this.controls.addEventListener("change", () => this.invalidate());
 
+    const info = this.renderer.getContext().getExtension("WEBGL_debug_renderer_info");
+    if (info && /swiftshader|llvmpipe|software/i.test(String(this.renderer.getContext().getParameter(info.UNMASKED_RENDERER_WEBGL)))) power.software();
+    this.offPower = power.subscribe(() => { this.applyOptions(); this.fit(); });
+
     this.buildComposer(THREE.HalfFloatType, 4);
     this.applyOptions();
 
@@ -300,10 +305,20 @@ export class StudioRenderer {
     this.composer.addPass(new OutputPass());
   }
 
+  private offPower: () => void = () => undefined;
+  /** the speed test and films draw with every effect, whatever the mode */
+  private forceFull = false;
+  private probed = false;
+  private get plain(): boolean { return power.light && !this.forceFull; }
+
   private saved = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
 
   /** Render one frame: the emissive-only bloom pass (when enabled), then the full chain. */
   private renderFrame(): void {
+    if (this.plain) {
+      this.renderer.render(this.scene, this.camera); // light mode: the model, its materials and one shadow, no effects
+      return;
+    }
     const bloomOn = this.bloom.enabled;
     this.mix.enabled = bloomOn;
     if (bloomOn) {
@@ -343,6 +358,8 @@ export class StudioRenderer {
 
   /** Render one frame of the background through the HDR chain; if it comes back black, fall back. */
   private probeHdr(): void {
+    this.probed = !this.plain;
+    if (this.plain) return; // asked again when the effects come on
     const bloomWas = this.bloom.enabled;
     this.bloom.enabled = true;
     this.renderFrame();
@@ -961,6 +978,7 @@ export class StudioRenderer {
         this.renderFrame();
         this.onDraw?.();
         this.frameTimes.push(now);
+        if (this.moving || this.turntable) power.sample(dt);
         while (this.frameTimes.length && now - this.frameTimes[0]! > 1000) this.frameTimes.shift();
         this.onFrame?.(this.frameTimes.length);
       }
@@ -972,6 +990,8 @@ export class StudioRenderer {
   /** Draw for `ms` while the camera goes round, at full HD with every effect on: pictures a second, and the time 95 % stay under. */
   async benchmark(ms = 5000): Promise<{ fps: number; p95: number; frames: number }> {
     const [opts, at] = [{ ...this.opts }, this.camera.position.clone()];
+    this.forceFull = true;
+    if (!this.probed) this.probeHdr();
     this.setOptions({ ao: true, bloom: true, dof: true, shadows: true });
     this.film({ width: 1920, height: 1080 });
     this.renderFrame(); // compiles what the effects need, outside the measurement
@@ -979,6 +999,7 @@ export class StudioRenderer {
       return await this.measure(ms);
     } finally {
       this.camera.position.copy(at);
+      this.forceFull = false;
       this.setOptions(opts);
       this.film(null);
     }
@@ -1018,13 +1039,16 @@ export class StudioRenderer {
   /** Draw at a fixed number of pixels while a film is made, whatever the window; null: back to the window. */
   film(size: { width: number; height: number } | null): void {
     this.filming = size;
+    this.forceFull = size !== null;
+    if (this.forceFull && !this.probed) this.probeHdr();
+    this.applyOptions();
     this.fit();
   }
 
   fit(): void {
     const w = this.filming?.width ?? Math.max(1, this.host.clientWidth);
     const h = this.filming?.height ?? Math.max(1, this.host.clientHeight);
-    const ratio = this.filming ? 1 : Math.min(window.devicePixelRatio || 1, 2); // may change with the monitor
+    const ratio = this.filming ? 1 : power.pixelRatio; // may change with the monitor
     if (this.renderer.getPixelRatio() !== ratio)
       for (const x of [this.renderer, this.composer, this.bloomComposer]) x.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
@@ -1042,6 +1066,7 @@ export class StudioRenderer {
     this.setLamps(null); // the materials are shared: leave them as they were
     this.setSection(null);
     this.disposed = true;
+    this.offPower();
     cancelAnimationFrame(this.raf);
     this.resize?.disconnect();
     this.controls.dispose();

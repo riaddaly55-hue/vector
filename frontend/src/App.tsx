@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { captureTokenFromLocation } from "./api/client";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { captureTokenFromLocation, connectWith, TOKEN_LOST, type AccessResult } from "./api/client";
 import { ChatStore } from "./chat/store";
 import { Home } from "./components/home/Home";
 import { Shell } from "./components/shell/Shell";
@@ -12,17 +12,49 @@ import { Presence } from "./motion/Presence";
 import { OrbLayer } from "./orb/OrbLayer";
 import { DASHBOARD_PLACEMENT, HOME_PLACEMENT } from "./orb/placement";
 
-function Connect() {
-  const { t } = useI18n();
+/** Shown without a valid token: paste the link (GitHub's sign-in drops what follows its #) or the token. */
+function Connect({ lost, onToken }: { lost: boolean; onToken: () => void }) {
+  const { t, lang, setLang } = useI18n();
+  const [text, setText] = useState("");
+  const [state, setState] = useState<AccessResult | "idle" | "checking">("idle");
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (state === "checking") return;
+    setState("checking");
+    const res = await connectWith(text);
+    setState(res);
+    if (res === "ok") onToken();
+  };
+  const problem = state === "malformed" || state === "refused" || state === "unreachable" ? t(`connect.${state}`) : "";
   return (
     <div className="vx-connect">
       <div>
         <h1 className="vx-logo"><Wordmark /></h1>
         <h2>{t("connect.title")}</h2>
-        <p className="vx-muted">{t("connect.body")}</p>
-        <p>
-          <code>vector serve</code>
-        </p>
+        <p className="vx-muted">{t(lost ? "connect.lost" : "connect.body")}</p>
+        <p><code dir="ltr">./scripts/hud-link.sh</code></p>
+        <form className="vx-connect-form" onSubmit={(e) => void submit(e)}>
+          {/* a password field: the token is not shown, not suggested and not kept by the browser's history */}
+          <input
+            type="password"
+            dir="ltr"
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            value={text}
+            aria-label={t("connect.field")}
+            placeholder={t("connect.field")}
+            aria-invalid={problem ? true : undefined}
+            aria-describedby="vx-connect-note"
+            onChange={(e) => {
+              setText(e.target.value);
+              if (state !== "checking") setState("idle");
+            }}
+          />
+          <button type="submit" disabled={!text.trim() || state === "checking"}>{t(state === "checking" ? "connect.checking" : "connect.go")}</button>
+        </form>
+        <p id="vx-connect-note" className="vx-muted" role="status">{problem || t("connect.keep")}</p>
+        <button type="button" className="vx-connect-lang" lang={lang === "ar" ? "en" : "ar"} onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{lang === "ar" ? "English" : "العربية"}</button>
       </div>
     </div>
   );
@@ -96,6 +128,11 @@ function Main() {
 }
 
 export function App() {
-  const [token] = useState(() => captureTokenFromLocation());
-  return <I18nProvider>{token ? <Main /> : <Connect />}</I18nProvider>;
+  const [access, setAccess] = useState<"in" | "out" | "lost">(() => (captureTokenFromLocation() ? "in" : "out"));
+  useEffect(() => {
+    const lost = () => setAccess("lost");
+    window.addEventListener(TOKEN_LOST, lost);
+    return () => window.removeEventListener(TOKEN_LOST, lost);
+  }, []);
+  return <I18nProvider>{access === "in" ? <Main /> : <Connect lost={access === "lost"} onToken={() => setAccess("in")} />}</I18nProvider>;
 }

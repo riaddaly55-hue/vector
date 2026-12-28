@@ -26,6 +26,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -34,6 +35,7 @@ HF = "https://huggingface.co"
 DEFAULT_SET = "voice-runtime"
 GITHUB_RAW = "https://raw.githubusercontent.com"
 CHUNK = 1 << 20
+TRIES = 6
 
 
 def default_dest(subdir: str = "voice") -> Path:
@@ -70,6 +72,25 @@ def verify(path: Path, entry: dict) -> str | None:
     return None
 
 
+def _open(req: urllib.request.Request):
+    """The request, tried again after a pause when the host is busy (429, 503) or the line broke."""
+    for attempt in range(TRIES):
+        try:
+            return urllib.request.urlopen(req, timeout=120)  # noqa: S310 - https checked by caller
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == TRIES - 1:
+                raise
+            asked = exc.headers.get("Retry-After", "")
+            wait = min(int(asked), 120) if asked.isdigit() else 5 * 2**attempt
+        except OSError:
+            if attempt == TRIES - 1:
+                raise
+            wait = 5 * 2**attempt
+        print(f"  the host is busy; trying again in {wait} s", flush=True)
+        time.sleep(wait)
+    raise OSError("unreachable")
+
+
 def download(entry: dict, path: Path) -> None:
     if entry.get("host", "huggingface") == "github":
         url = f"{GITHUB_RAW}/{entry['repo']}/{entry['revision']}/{entry['path']}"
@@ -80,9 +101,17 @@ def download(entry: dict, path: Path) -> None:
     if not url.startswith("https://"):
         raise SystemExit(f"refusing non-https URL {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "vector-voice-fetch/1"})  # noqa: S310
-    with urllib.request.urlopen(req, timeout=600) as resp, part.open("wb") as out:  # noqa: S310
+    total, done, shown = entry["bytes"], 0, 0
+    with _open(req) as resp, part.open("wb") as out:
         for block in iter(lambda: resp.read(CHUNK), b""):
             out.write(block)
+            done += len(block)
+            if done > total:
+                break  # more than the pinned size: refused by the check that follows
+            step = 100 * done // total // 10
+            if step > shown and total > 20 * CHUNK:
+                shown = step
+                print(f"  {shown * 10} %", end="\n" if shown == 10 else "", flush=True)
     os.replace(part, path)
 
 

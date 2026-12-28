@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { colours, creases, norms, type DecodedFea } from "./feaMath";
+import { power } from "../render3d/power";
 
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 
@@ -35,7 +36,7 @@ export class FeaViewer {
     lying = false,
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(power.pixelRatio);
     this.renderer.setClearColor(0x0b0a09, 1);
     host.appendChild(this.renderer.domElement);
 

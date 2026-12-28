@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { decodeMesh, placements, type InlineMesh, type InstanceInfo, type JointInfo, type Mat4 } from "./assemblyMath";
+import { power } from "../render3d/power";
 
 export interface ViewerPart {
   name: string;
@@ -41,7 +42,7 @@ export class AssemblyViewer {
     private joints: JointInfo[],
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(power.pixelRatio);
     this.renderer.setClearColor(0x0b0a09, 1);
     host.appendChild(this.renderer.domElement);
 

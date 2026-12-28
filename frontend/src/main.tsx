@@ -5,6 +5,7 @@ import { afterFirstOrbFrame } from "./orb/firstFrame";
 import { motion } from "./motion/controller";
 import { installMotionQA } from "./motion/qa";
 import { storedCoreTier } from "./theme/accent";
+import { power } from "./render3d/power";
 import "@fontsource/inter/300.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
@@ -22,6 +23,7 @@ import "./theme/motion.css";
 // The Orb's quality follows Settings > Appearance > Core style (stored per browser; "auto" adapts).
 motion.setTierSetting(storedCoreTier());
 installMotionQA();
+power.mark();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root element missing");

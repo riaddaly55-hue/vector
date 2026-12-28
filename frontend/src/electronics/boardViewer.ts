@@ -1,6 +1,7 @@
 /** A two-layer board in WebGL, as laid out: copper, holes, ground area, parts by their sizes. Lengths in mm. */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { power } from "../render3d/power";
 
 type XY = [number, number];
 export interface BoardItem { name: string; label: string; look: string; foot: string; body: [number, number, number]; x: number; y: number; turn: number; /** x, y, width, height, drill, round, net */ pads: [number, number, number, number, number, boolean, string][] }
@@ -22,7 +23,7 @@ export class BoardViewer {
 
   constructor(private host: HTMLElement, private d: BoardData) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(power.pixelRatio);
     this.renderer.setClearColor(0x0b0a09, 1);
     host.appendChild(this.renderer.domElement);
     const [w, h] = d.size, root = new THREE.Group();

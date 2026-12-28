@@ -8,6 +8,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { beltPath, cardan, cycloidPose, flexPoint, lookup, meshAngle, planetaryPose, type Member } from "./motion";
+import { power } from "../render3d/power";
 
 const GOLD = 0xdca43c, ORANGE = 0xef792f, EMBER = 0xaf5500, LIGHT = 0xffd27a, BLACK = 0x060504, STEEL = 0x9a8f7c, DARK = 0x3a3226;
 const TAU = 2 * Math.PI;
@@ -569,7 +570,7 @@ export function createActuatorScene(canvas: HTMLCanvasElement, mode: string, dat
   let placed = false;
   const resize = () => {
     const cw = canvas.clientWidth || 960, ch = canvas.clientHeight || 540;
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(power.pixelRatio);
     renderer.setSize(cw, ch, false);
     camera.aspect = cw / ch;
     camera.updateProjectionMatrix();

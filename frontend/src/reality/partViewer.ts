@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { decode } from "./buffers";
+import { power } from "../render3d/power";
 
 export interface PartBuffers {
   encoding: string;
@@ -25,7 +26,7 @@ export class PartViewer {
 
   constructor(private host: HTMLElement, buffers: PartBuffers) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(power.pixelRatio);
     this.renderer.setClearColor(0x0b0a09, 1);
     host.appendChild(this.renderer.domElement);
 

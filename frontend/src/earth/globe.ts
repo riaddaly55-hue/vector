@@ -20,6 +20,7 @@ import {
   type Quake,
   type TerrainGrid,
 } from "./grid";
+import { power } from "../render3d/power";
 
 export interface GlobePick {
   kind: "quake" | "station" | "surface";
@@ -79,7 +80,7 @@ export class Globe {
     private onPick: (p: GlobePick | null) => void,
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(power.pixelRatio);
     this.renderer.setClearColor(SPACE);
     host.appendChild(this.renderer.domElement);
     this.camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);

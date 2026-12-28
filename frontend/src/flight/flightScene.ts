@@ -8,6 +8,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { bladeGeometry, fadingTube } from "../render3d/rotorGeometry";
 import { between, rotorCentre, shownAngles, toThree, turning, type FlightLog, type FlightVehicle } from "./playback";
+import { power } from "../render3d/power";
 
 const GOLD = 0xdca43c, ORANGE = 0xef792f, EMBER = 0xaf5500, LIGHT = 0xffd27a, BLACK = 0x060504;
 const RAD = Math.PI / 180;
@@ -249,7 +250,7 @@ export function createFlightScene(canvas: HTMLCanvasElement, log: FlightLog, veh
   };
   const resize = () => {
     const w = canvas.clientWidth || 960, h = canvas.clientHeight || 540;
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(power.pixelRatio);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();

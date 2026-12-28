@@ -5,6 +5,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { net, reach, type Block, type Mount, type V3 } from "./sight";
+import { power } from "../render3d/power";
 
 const GOLD = 0xdca43c, ORANGE = 0xef792f, EMBER = 0xaf5500, LIGHT = 0xffd27a, BLACK = 0x060504, STEEL = 0x9a8f7c, DARK = 0x2c2620;
 export const TINTS = [LIGHT, ORANGE, GOLD, 0xc9b48a, 0xe8a05a, 0x8a6a3a, 0xf0c27a, EMBER];
@@ -265,7 +266,7 @@ export function createSensorScene(canvas: HTMLCanvasElement, d: SceneInput, touc
   let placed = false;
   const resize = () => {
     const w = canvas.clientWidth || 960, h = canvas.clientHeight || 540;
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(power.pixelRatio);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();

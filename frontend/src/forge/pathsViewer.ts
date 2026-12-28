@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { segments, type PathsData } from "./pathsMath";
+import { power } from "../render3d/power";
 
 export const COLOURS: Record<string, number> = {
   wall: 0xffd27a, inner: 0xdca43c, solid: 0xb8741e, infill: 0x7a4f1a, support: 0x9a5a3a, skirt: 0x5a4a34, cut: 0xffc55a, drill: 0xff8a3a,
@@ -20,7 +21,7 @@ export class PathsViewer {
 
   constructor(private host: HTMLElement, private d: PathsData) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(power.pixelRatio);
     this.renderer.setClearColor(0x0b0a09, 1);
     host.appendChild(this.renderer.domElement);
     const root = new THREE.Group();
