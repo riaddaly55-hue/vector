@@ -934,6 +934,8 @@ export class StudioRenderer {
         this.camera.position.copy(this.controls.target).add(off);
         this.dirty = true;
       }
+      // gliding on after a turn takes some hundred frames: fine at 60 a second, minutes on a slow computer
+      this.controls.enableDamping = dt < 100;
       const damping = this.controls.update();
       if (this.dirty || damping || this.moving) {
         this.dirty = false;
