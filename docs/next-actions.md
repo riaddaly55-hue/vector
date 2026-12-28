@@ -7,10 +7,10 @@ not here. The mapping from the final vision to the catalog is in
 
 ## Checkpoint (2026-12-28: directive 5, one request for the whole studio)
 
-- Passed 4/5 since: robot arm integration test, capability 8. Milling (4): sixth review 3/5, all points fixed, seventh open. 16: sixth review open.
-- H (`machine.studio`): built, filmed, security audit done; its findings (work went on after Stop, a failed solver ended in a `KeyError`)
-  are fixed with tests (`tests/test_run_stops.py`). Independent review open.
-- Next: review of H, second look at the enclosure (B2) with its new film, evidence of the walker (B3), reviews of G, F and D, then A.
+- Passed 4/5 since: robot arm integration test, capabilities 8 and 16, and H (`machine.studio`, one request for the whole studio, second review).
+- Milling (4): seventh review 3/5, both false "verified" fixed with tests (0584d9d); eighth review running.
+- Next: linkage close-up and second review of the enclosure (B2); film and first review of the walker (B3); evidence of F with the new load;
+  one more hologram run and review of G; then D, B1 and A.
 - Not shown for lack of a graphics card: 30 pictures a second in the studio, 25 a second and 100 ms with the hologram.
 
 ## Checkpoint (2026-12-27, night: reviews of 4, 8, 9, 13, 16, `system.*` and the arm)

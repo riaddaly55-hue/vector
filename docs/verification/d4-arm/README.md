@@ -32,4 +32,4 @@ this arm (17 checks now), missing sizes in the drawings, more ways to ask. Six s
 | 900 mm, 0.2 kg, 1 s | 28 × 8 mm, 5.9 kg, 1498 USD | 36 mm, 120:1 | 67 °C | 1.71 / 1.8 mm | 17 of 17 |
 | 900 mm, 5 kg, 1 s | 48 × 20 mm, 22.5 kg, 2823 USD | 100 mm, 80:1 | 71 °C | 1.67 / 1.8 mm | 17 of 17 |
 
-Automated: `backend/tests/test_machine.py`. The second review is open.
+Automated: `backend/tests/test_machine.py`. The second review gave 4/5: passed.
