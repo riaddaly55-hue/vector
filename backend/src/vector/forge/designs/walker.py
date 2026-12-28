@@ -33,10 +33,12 @@ PARAMS: dict[str, PARAM] = {
 MINIMUMS = {"pistons": 4, "springs": 4, "vents": 10, "fasteners": 150, "motors": 12}
 KINDS = {"pistons": "strut_rod", "springs": "strut_spring", "vents": "vent_plate"}
 
-SERVO = "servo_ds3218"
+SERVO = "servo_rds3235"
 AL, STEEL, ABS, RUBBER = 2.70, 7.85, 1.05, 1.15  # g/cm3
 FOOT = 13.0  # mm, radius of the ball feet
 BEND = 36.0  # each leg half leans this far from upright, deg
+LIFTED = 0.1  # N·m, allowed for the weight of a lifted lower leg
+LEAN = 28.0  # mm, sideways shift of the body in the motion
 OUTWARD, SWING, KNEE = (-8.0, 20.0), (-25.0, 15.0), (-25.0, 30.0)  # deg
 
 # across the leg, y in the frame L (mm)
@@ -52,7 +54,8 @@ STRUT_A = (22.0, -20.0)  # pin on the upper leg, from the hip, and
 STRUT_B = (20.0, -35.0)  # on the lower leg, from the knee, for a leg of the default length
 EYE = 6.5
 SEAT_A, SEAT_B = 26.5, 13.0
-COIL, WIRE = 8.6, 1.6  # mean radius and wire diameter of the spring
+COIL, WIRE = 8.6, 1.4  # mean radius and wire diameter of the spring
+SINK = 2.2  # mm, screw heads in the cover plates
 MIRROR = "mirrored_"
 LINKS = ("hip", "upper", "lower", "crank", "rod", "barrel", "strutrod", "spring")
 
@@ -278,13 +281,16 @@ class _Leg:
         top = top.cut(side).cut(hole)
         for z in (-8.0, -40.0):  # gaps between the plates of the second layer
             top = top.cut(self.box((-40, 40), (50, 90), (z - gap / 2, z + gap / 2)))
+        spots = [(-17.0, 3.0), (17.0, 3.0), (-15.5, -50.0), (15.5, -50.0), (0.0, 17.0)]
+        for x, z in spots:  # the heads sit in the plates
+            top = top.cut(self.disc(x, z, 3.1, y0 + 8.0 - SINK, y0 + 9.0))
         for k, piece in enumerate(sorted(top.solids().vals(), key=lambda q: -q.Center().z)):
             part = self.bevel(self.cq.Workplane(piece), ">Y", 0.8)
             self.add(f"thigh_armour_{k + 1}_panel", "upper", part, self.accent, ABS, at)
-        for x, z in ((-17.0, 3.0), (17.0, 3.0), (-15.5, -40.0 - 10), (15.5, -50.0), (0.0, 17.0)):
+        for x, z in spots:
             ring = self.disc(x, z, 3.0, OUTER + PLATE, y0).cut(self.disc(x, z, 1.6, 50, 70))
             self.add("cover_spacer", "upper", ring, "brass", 8.5, at)
-            self.lib("screw_m3", mul(at, self.outward(x, y0 + 8.0, z)), "upper", length=12.0)
+            self.lib("screw_m3", mul(at, self.outward(x, y0 + 8.0 - SINK, z)), "upper", length=10.0)
         # ribbed conduit of the servo lead along the rear edge of the inner plate
         tube = self.ribbed(-17.0, MID, -22.0, -52.0, 3.4, 2.4)
         self.add("leg_conduit", "upper", tube, "rubber_black", RUBBER, at)
@@ -308,11 +314,13 @@ class _Leg:
         beam = self.web([(0.0, 0.0, 10.0), (0.0, -48.0, 9.0), (0.0, ankle, 7.0)], 33.0, 48.0)
         beam = beam.cut(self.disc(bx, bz, 16.0, 30, 52)).union(hub)
         for y0, y1 in ((31.0, MID - 5.2), (MID + 5.2, 50.0)):
-            beam = beam.union(self.web([(0.0, 0.0, 6.0), (bx, bz, 5.5), (0.0, -56.0, 7.0)], y0, y1))
+            beam = beam.union(self.web([(0.0, 0.0, 6.0), (bx, bz, 5.5), (0.0, -49.5, 6.0)], y0, y1))
         for y in (28.0, 43.0):  # weight pockets
             pocket = self.web([(0.0, -58.0, 4.6), (0.0, ankle + 12, 3.6)], y, y + 10.0)
             beam = beam.cut(pocket)
         beam = beam.cut(self.disc(0, 0, 3.0, 0, 90)).cut(self.disc(bx, bz, 2.5, 0, 90))
+        socket = self.cq.Workplane("XY", origin=(0, MID, -dn)).circle(4.5)
+        beam = beam.cut(socket.extrude(dn + ankle + 7.0))
         self.add("lower_leg_beam", "lower", beam, "aluminum_brushed", AL, at)
         shaft = self.disc(0, 0, 2.97, INNER + 0.2, CRANK_Y + 3.0)
         shaft = shaft.union(self.disc(0, 0, 5.0, CRANK_Y + 2.05, CRANK_Y + 4.0))
@@ -338,10 +346,11 @@ class _Leg:
                 y = z1 if side == "outer" else z0
                 self.lib("screw_m3", mul(at, place(0.0, y, z)), "lower", length=9.0)
         # ankle: rod, ribbed boot and ball foot
-        rod = self.cq.Workplane("XY", origin=(0, MID, -dn + 6)).circle(4.5).extrude(dn + ankle + 4)
+        rod = self.cq.Workplane("XY", origin=(0, MID, -dn + 6)).circle(4.5).extrude(dn + ankle + 1)
         self.add("ankle_rod", "lower", rod, "aluminum_anodized_silver", AL, at)
         boot = self.ribbed(0.0, MID, ankle - 9.0, -dn + 11.0, 9.0, 3.2)
         boot = boot.cut(self.cq.Workplane("XY", origin=(0, MID, -dn - 5)).circle(4.5).extrude(60))
+        boot = boot.cut(self.cq.Workplane("XY").sphere(FOOT + 0.05).translate((0, MID, -dn)))
         self.add("ankle_boot", "lower", boot, "rubber_black", RUBBER, at)
         ball = self.cq.Workplane("XY").sphere(FOOT)
         for k in range(12):  # tread
@@ -462,6 +471,11 @@ class _Body:
                 if s * (s * y + 11.5 * c) + 3 < inside - 1:
                     hole = cq.Workplane("YZ", origin=(self.end - 6, s * y + 11.5 * c, 11.5 * d))
                     nose = nose.cut(hole.circle(2.4).extrude(7))
+        slots = [(4.5 * k, z) for k in range(-6, 7) for z in (-29.0,)]
+        grille = cq.Workplane("YZ", origin=(self.end - 6, 0, 0)).pushPoints(slots)
+        nose = nose.cut(grille.slot2D(12, 2.2, 90).extrude(7))  # air inlet under the sensors
+        ribs = cq.Workplane("YZ", origin=(self.end - 1.2, 0, 0))
+        nose = nose.cut(ribs.pushPoints([(0, 25), (0, 30), (0, 35)]).slot2D(50, 1.6).extrude(2))
         turn = turn_z(180)
         for at in (ONE, turn):
             self.add("bulkhead", plate, "aluminum_brushed", AL, at=at)
@@ -499,23 +513,29 @@ class _Body:
             rows = [(0, -24 + 7 * k) for k in range(7)]
             body = body.cut(slots.pushPoints(rows).slot2D(step - 34, 3.2).extrude(12))
             kind = f"side_{i + 1}_vent_plate"
+            heads = [(x - c, h) for x in (x0 + 8, x1 - 8) for h in (-33.5, 27.0)]
+            sunk = cq.Workplane("XZ", origin=(c, w + 1, 0)).pushPoints(heads)
+            body = body.cut(sunk.circle(3.1).extrude(1 + 1.5))
+            # the louvres end before the servos of the hips
+            far = self.half - 32.0
+            b0, b1 = max(x0 + 12, -far + 3), min(x1 - 12, far - 3)
             blades = None
             for _, z in rows:  # louvre blades behind the slots
-                blade = self.box((x0 + 12, x1 - 12), (-0.6, 0.6), (-4, 4))
+                blade = self.box((b0, b1), (-0.6, 0.6), (-4, 4))
                 blade = blade.rotate((0, 0, 0), (1, 0, 0), 38).translate((0, w - 6.4, z + 1))
                 blades = blade if blades is None else blades.union(blade)
             assert blades is not None
-            comb = blades.union(self.box((x0 + 9, x0 + 12), (w - 10, w - 3), (-34, 34)))
-            comb = comb.union(self.box((x1 - 12, x1 - 9), (w - 10, w - 3), (-34, 34)))
+            comb = blades.union(self.box((b0 - 3, b0), (w - 10, w - 3), (-34, 34)))
+            comb = comb.union(self.box((b1, b1 + 3), (w - 10, w - 3), (-34, 34)))
             trim = self.box((x0 + 6, x1 - 6), (w + 0.05, w + 2), (31, 36.5)).edges("|Y").chamfer(2)
             for at in (ONE, turn_z(180)):
                 self.add(kind, body, self.wall, ABS, at=at)
-                self.add("louvre_blades", comb, "plastic_black", ABS, at=at)
+                self.add("louvre_blades", comb, "aluminum_anodized_silver", AL, at=at)
                 self.add("side_trim", trim, self.accent, ABS, at=at)
             for s in (-1, 1):
                 for x in (x0 + 8, x1 - 8):
                     for h in (-33.5, 27.0):
-                        self.screw("screw_m3", self.side(x, s * w, h), 6)
+                        self.screw("screw_m3", self.side(x, s * (w - 1.5), h), 6)
 
     def _hood(self) -> None:
         """The layered top: base covers, raised plates, cooling fins, a light strip, conduits."""
@@ -564,14 +584,21 @@ class _Body:
                 name = f"hood_{i + 1}{'ab'[k % 2]}_" + ("vent_plate" if vent else "panel")
                 self.add(name, body, self.wall, ABS)
             raised = upper.intersect(self.box((x0 + 3, x1 - 3), (-w, w), (0, 200)))
-            raised = raised.cut(self.box((x0, x1), (-13, 13), (z0, z0 + 40)))
+            raised = raised.cut(self.box((x0, x1), (-14.2, 14.2), (z0, z0 + 40)))
             for k, half in enumerate(raised.solids().vals()):
                 body = cq.Workplane(half)
-                name = f"hood_raised_{i + 1}{'ab'[k % 2]}_panel"
-                self.add(name, body.faces(">Z").edges().chamfer(0.8), self.accent, ABS)
+                body = body.faces(">Z").edges().chamfer(0.8)
                 y = half.Center().y
+                top = cq.Workplane("XY", origin=(0, 0, z0 + 17.6 - SINK))
+                body = body.cut(top.pushPoints([(x0 + 8, y), (x1 - 8, y)]).circle(3.1).extrude(9))
+                if vent:  # metal plates with long slots between the painted ones
+                    rows = [(c, y + v) for v in (-6.0, 0.0, 6.0)]
+                    slot = cq.Workplane("XY", origin=(0, 0, z0)).pushPoints(rows)
+                    body = body.cut(slot.slot2D(x1 - x0 - 30, 2.8).extrude(40))
+                name = f"hood_raised_{i + 1}{'ab'[k % 2]}_" + ("vent_plate" if vent else "panel")
+                self.add(name, body, self.low if vent else self.accent, AL if vent else ABS)
                 for x in (x0 + 8, x1 - 8):
-                    self.screw("screw_m3", self.up(x, y, z0 + 17.6), 10)
+                    self.screw("screw_m3", self.up(x, y, z0 + 17.6 - SINK), 8)
             for y in (-(w - 21), w - 21):
                 self.add("hood_spacer", self._ring(c, y, 44.0, z0 + 10), "brass", 8.5)
         # spine: fins, light strip
@@ -658,7 +685,7 @@ class _Body:
                     .circle(6)
                     .extrude(1.0)
                 )
-            self.add("lens_barrel", ring, "gunmetal", AL)
+            self.add("lens_barrel", ring, "aluminum_anodized_silver", AL)
             glass = cq.Workplane("YZ", origin=(e + 12, y, 3)).circle(6.55).extrude(5)
             self.add("lens", glass.faces(">X").edges().fillet(2.0), "display_glass", 2.5)
             glow.append(self.box((e + 19.6, e + 20.6), (y - 9, y + 9), (-12.5, -10.5)))
@@ -684,7 +711,7 @@ class _Body:
         self.add("fan_vent_plate", grille, "gunmetal", AL)
 
     def _inside(self) -> None:
-        pack: Mat = (0.0, 0.0, 1.0, -80.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -29.5)
+        pack: Mat = (0.0, 0.0, 1.0, -80.0, 1.0, 0.0, 0.0, -30.0, 0.0, 1.0, 0.0, -29.5)
         self.b.lib("pack_3s_18650", pack, {}, "base")
         d = component("rpi4").dims
         x, y = 0.0, -d["width"] / 2
@@ -695,28 +722,51 @@ class _Body:
             self.b.lib("screw_m2_5", shift(x + px, y + py, -31 + d["pcb_t"]), {}, "base", length=5)
 
 
-def sequence() -> list[dict[str, Any]]:
-    """Crouch, rise, step twice with each diagonal pair, lean both ways, stand."""
+def reach(p: dict[str, float], drop: float = 0.0, out: float = 0.0) -> tuple[float, float, float]:
+    """Joint angles (deg) that move a foot from its place as drawn, relative to the body:
+    ``drop`` mm up and ``out`` mm sideways, never forward or back."""
+    up, dn = p["upper_leg"], p["lower_leg"]
+    lean = math.radians(BEND)
+    x, high = (dn - up) * math.sin(lean), (up + dn) * math.cos(lean) - drop
+    # sideways: the foot is MID outside the axis of the hip, whatever its angle
+    h = math.sqrt((MID + out) ** 2 + high**2 - MID**2)
+    side = math.atan2(MID + out, high) - math.atan2(MID, h)
+    # two links in the plane of the leg, knee towards the rear
+    d = math.hypot(x, h)
+    at_hip = math.acos((up * up + d * d - dn * dn) / (2 * up * d))
+    upper = at_hip - math.atan2(x, h)
+    lower = math.asin((x + up * math.sin(upper)) / dn)
+    swing, knee = math.degrees(upper) - BEND, math.degrees(upper + lower) - 2 * BEND
+    return math.degrees(side), swing, knee
+
+
+def sequence(p: dict[str, float]) -> list[dict[str, Any]]:
+    """Crouch, rise, step twice with each diagonal pair, lean both ways, stand. The feet that
+    stand keep their place on the ground: at the keys exactly, between them within a few mm."""
     legs = ("FL", "FR", "RL", "RR")
 
     def pose(**by_leg: tuple[float, float, float]) -> dict[str, float]:
         out = {}
         for leg in legs:
             for k, v in enumerate(by_leg.get(leg, by_leg.get("all", (0.0, 0.0, 0.0)))):
-                out[f"{leg}{k + 1}"] = float(v)
+                out[f"{leg}{k + 1}"] = round(float(v), 4)
         return out
 
-    lift = (0.0, 14.0, 30.0)
-    stay, low = (0.0, 0.0, 0.0), (0.0, 15.0, 30.0)
+    size = (p["upper_leg"] + p["lower_leg"]) / 280.0
+    stay, lift = (0.0, 0.0, 0.0), reach(p, 42.0 * size)
+    low, high = lift, reach(p, -22.0 * size)
     one, two = {"FL": lift, "RR": lift}, {"FR": lift, "RL": lift}
-    left = {"FL": (12, 0, 0), "RL": (12, 0, 0), "FR": (-8, 0, 0), "RR": (-8, 0, 0)}
-    right = {"FL": (-8, 0, 0), "RL": (-8, 0, 0), "FR": (12, 0, 0), "RR": (12, 0, 0)}
+
+    def lean(mm: float) -> dict[str, float]:
+        away, near = reach(p, out=mm), reach(p, out=-mm)
+        return pose(FL=away, RL=away, FR=near, RR=near)
+
     steps: list[tuple[float, dict[str, float]]] = [
         (0.0, pose(all=stay)), (1.2, pose(all=low)), (1.6, pose(all=low)),
-        (2.6, pose(all=(0.0, -10.0, -20.0))), (3.4, pose(all=stay)),
+        (2.6, pose(all=high)), (3.4, pose(all=stay)),
         (4.0, pose(**one)), (4.6, pose(all=stay)), (5.2, pose(**two)), (5.8, pose(all=stay)),
         (6.4, pose(**one)), (7.0, pose(all=stay)), (7.6, pose(**two)), (8.2, pose(all=stay)),
-        (8.8, pose(**left)), (9.4, pose(**right)), (10.0, pose(all=stay)),
+        (8.8, lean(LEAN)), (9.1, pose(all=stay)), (9.4, lean(-LEAN)), (10.0, pose(all=stay)),
     ]  # fmt: skip
     keys = [{"t": t, "angles": a} for t, a in steps]
     return [{"name": "crouch_step_lean", "label": "Crouch, step and lean", "keys": keys}]
@@ -755,7 +805,6 @@ def build(params: dict[str, Any]) -> Design:
             label = (MIRROR if reflect else "") + kind
             part = f"{name}_{kind}" + (f"_{k}" if k > 1 else "")
             b.put(label, where[link], shape, mat, place, rho, part)
-            b.parts[-1].mesh_key = f"{b.key}/{label}/{k}"
         for at, horn, link, horn_link in leg.servos:
             b.lib(SERVO, lib_at(at), {"horn": where[horn_link]}, where[link])
             for q in b.parts[-3:]:
@@ -815,7 +864,7 @@ def build(params: dict[str, Any]) -> Design:
         dimensions=_dimensions(p, body, leg),
         mass_basis="covers as solid ABS, plates as solid aluminium; servos, battery and board at "
         "datasheet mass",
-        motions=sequence(),
+        motions=sequence(p),
         pins=pins,
         struts=struts,
         feet=feet,
@@ -862,6 +911,21 @@ def checks(params: dict[str, Any], mass_g: float) -> list[dict[str, Any]]:
                 f"{need['spring']:.2f} N·m off the knee",
             }
         )
+    # a lifted leg folds its knee against the spring, with nothing on the foot to help
+    up, folded = p["upper_leg"], reach(p, 42.0 * (p["upper_leg"] + p["lower_leg"]) / 280.0)[2]
+    here, step = _strut_length(up, folded), 1e-3
+    lever = (here - _strut_length(up, folded + step)) / math.radians(step)
+    spring = _spring_rate(p) * (_strut_length(up, KNEE[0]) - here) * lever / 1000
+    need_all = spring + LIFTED
+    rows.append(
+        {
+            "name": "knee servos lift the legs against the springs",
+            "status": "passed" if need_all <= 0.5 * limit else "failed",
+            "detail": f"knee bent by {folded:.0f} deg: {spring:.2f} N·m from the spring and "
+            f"{LIFTED:.1f} N·m for the leg itself, {need_all / limit:.0%} of the stall torque "
+            "(limit 50%)",
+        }
+    )
     return rows
 
 

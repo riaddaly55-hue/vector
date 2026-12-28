@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 from dataclasses import replace
@@ -43,7 +44,7 @@ def test_it_has_the_dense_hardware(machine) -> None:
     for word, least in (("spring", 4), ("vent", 8), ("rod", 4)):
         assert sum(word in k for k in kinds) >= least, word
     # body, horn and screws of a servo are parts of one instance
-    assert len({p.name.split("/")[0] for p in machine.parts if p.library == "servo_ds3218"}) == 12
+    assert len({p.name.split("/")[0] for p in machine.parts if p.library == "servo_rds3235"}) == 12
     assert len(machine.parts) > 400 and len(machine.struts) == 4
 
 
@@ -75,6 +76,46 @@ def test_it_stands_on_four_feet(machine) -> None:
     crouch, step = low(_all(0, 15, 30)), low({"FL2": 14, "FL3": 30, "RR2": 14, "RR3": 30})
     assert crouch[3] - crouch[0] < 1e-6 and crouch[0] > low({})[0] + 20  # the body sinks by this
     assert step[1] == pytest.approx(low({})[0]) and step[2] > step[1] + 20  # two feet stay down
+
+
+def test_standing_feet_keep_their_place(machine) -> None:
+    """Crouching, rising and leaning: the body moves, the feet neither slide nor lift."""
+    from vector.forge.designs.kit import point
+
+    def feet(t: float) -> list[tuple[float, float, float]]:
+        poses = link_poses(machine, at_time(machine.motions[0]["keys"], t))
+        return [point(poses[link], at) for link, at, _ in machine.feet]
+
+    start = feet(0.0)
+    for t in (0.6, 1.2, 2.1, 2.6, 3.0, 8.5, 8.8, 9.4, 9.7):
+        now = feet(t)
+        shifts = [
+            [a - b for a, b in zip(q, p, strict=True)] for q, p in zip(now, start, strict=True)
+        ]
+        for axis in range(3):  # all four alike: only the body moves
+            values = [s[axis] for s in shifts]
+            assert max(values) - min(values) < 0.6, (t, axis, values)
+        assert max(abs(s[0]) for s in shifts) < 0.5
+
+
+def test_parts_of_one_link_do_not_cut_each_other(machine) -> None:
+    """The collision check compares links that move against each other; this one the rest."""
+    screws = ("screw", "nut_", "washer")
+    for link in ("base", "FL_hip", "FL_upper", "FL_lower"):
+        parts = [
+            (p, p.shape.BoundingBox())
+            for p in machine.parts
+            if p.link == link and not p.name.startswith(screws)
+        ]
+        for (p, a), (q, b) in itertools.combinations(parts, 2):
+            if p.name.split("/")[0] == q.name.split("/")[0]:
+                continue
+            if all(
+                getattr(a, f"{k}min") < getattr(b, f"{k}max")
+                and getattr(b, f"{k}min") < getattr(a, f"{k}max")
+                for k in "xyz"
+            ):
+                assert p.shape.intersect(q.shape).Volume() < 1.0, (p.name, q.name)
 
 
 def test_strut_length_by_hand(machine) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,6 +17,24 @@ from vector.forge.designs.check import clashes, sweep
 @pytest.fixture(scope="module")
 def arm():
     return arm6.build({})
+
+
+@pytest.mark.parametrize("name", ["arm6", "enclosure", "walker"])
+def test_only_equal_solids_share_a_mesh(name: str) -> None:
+    """The studio draws the first solid of a key for every part with that key."""
+    import importlib
+
+    design = importlib.import_module(f"vector.forge.designs.{name}").build({})
+    first: dict[str, tuple[Any, float, Any]] = {}
+    for p in design.parts:
+        if p.local is None or not p.mesh_key:
+            continue
+        kept = first.get(p.mesh_key)
+        if kept is None:
+            first[p.mesh_key] = (p.local, p.local.Volume(), p.local.Center())
+        elif not kept[0].isSame(p.local):
+            assert p.local.Volume() == pytest.approx(kept[1], rel=1e-9), p.name
+            assert (p.local.Center() - kept[2]).Length < 1e-6, p.name
 
 
 def test_the_arm_meets_the_b1_minimums(arm) -> None:

@@ -57,6 +57,35 @@ export const PRESET_NAMES = Object.keys(PRESETS);
 
 const cache = new Map<string, THREE.MeshPhysicalMaterial>();
 
+/** Fine brushing lines on metal, computed from the position on the part (mm), so no texture or UV map is
+ * needed. They fade out where a line would be thinner than a pixel, or the surface would flicker. */
+const GRAIN: Record<string, number> = { aluminum_brushed: 1, gunmetal: 0.7, steel_polished: 0.35 };
+const LINES = `
+varying vec3 vOnPart;
+float cellNoise(vec2 q) { return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453); }
+float brushing(vec3 p) {
+  vec2 q = vec2((p.y + 0.73 * p.z) * 3.0, p.x * 0.05);
+  vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f);
+  float n = mix(mix(cellNoise(i), cellNoise(i + vec2(1.0, 0.0)), f.x), mix(cellNoise(i + vec2(0.0, 1.0)), cellNoise(i + 1.0), f.x), f.y);
+  return (n - 0.5) * clamp(1.6 - fwidth(q.x), 0.0, 1.0);
+}`;
+
+function brushed(m: THREE.Material, amount: number): void {
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vOnPart;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvOnPart = position;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>${LINES}`)
+      .replace("#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+         float line = brushing(vOnPart) * ${amount.toFixed(2)};
+         roughnessFactor = clamp(roughnessFactor + 0.3 * line, 0.05, 1.0);
+         diffuseColor.rgb *= 1.0 + 0.22 * line;`);
+  };
+  m.customProgramCacheKey = () => `brushed-${amount}`;
+}
+
 /** A shared material for a preset name; unknown names fall back to brushed aluminium. */
 export function material(name: string | undefined): THREE.MeshPhysicalMaterial {
   const key = name && PRESETS[name] ? name : "aluminum_brushed";
@@ -79,6 +108,7 @@ export function material(name: string | undefined): THREE.MeshPhysicalMaterial {
     m.emissive = new THREE.Color(p.emissive);
     m.emissiveIntensity = p.emissiveIntensity ?? 1;
   }
+  if (GRAIN[key]) brushed(m, GRAIN[key]);
   m.name = key;
   cache.set(key, m);
   return m;
