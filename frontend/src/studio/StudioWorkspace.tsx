@@ -15,6 +15,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import * as THREE from "three";
 import { api, getToken } from "../api/client";
 import { useI18n } from "../i18n/I18n";
+import { say } from "./words";
 import type { MessageKey } from "../i18n/messages";
 import { clampAngles, linkMatrices, settable, type CoupledLimit, type JointDef, type FootDef, type StrutDef } from "../render3d/kinematics";
 import { StudioRenderer, type BrepPick, type Look, type RenderOptions, type SelectMode } from "../render3d/StudioRenderer";
@@ -710,7 +711,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
       <header className="vx-ms-head">
         <span className="vx-ms-emblem" aria-hidden />
         <h2>{t("studio.title")}</h2>
-        <span className="vx-ms-note" data-testid="studio-name">{result?.name ?? design}</span>
+        <span className="vx-ms-note" data-testid="studio-name">{lang === "ar" ? t(`studio.design.${design}` as MessageKey) : (result?.name ?? design)}</span>
         <select className="vx-studio-pick" value={design} disabled={busy} aria-label={t("studio.design")} data-testid="studio-design" onChange={(e) => void build({ design: e.target.value, params: {}, angles: {}, parts: [] }, t(`studio.design.${e.target.value}` as MessageKey))}>
           {DESIGNS.map((d) => <option key={d} value={d}>{t(`studio.design.${d}` as MessageKey)}</option>)}
         </select>
@@ -734,13 +735,13 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
         <ol className="vx-studio-features" data-testid="studio-features">
           {result?.features.map((f) => (
             <li key={f.name} title={JSON.stringify(f.dims)}>
-              <span className="vx-studio-kind">{f.kind}</span> {f.name}
+              <span className="vx-studio-kind">{say(f.kind, lang)}</span> {say(f.name, lang)}
               <small> {Object.entries(f.dims).map(([k, v], i) => {
                 const spec = f.drives?.[k] ? values[f.drives[k]!] : undefined;
                 return (
                   <span key={k}>{i ? " · " : ""}{spec
-                    ? <EditableValue className="vx-studio-dimlink" text={`${k} ${v}`} value={spec.value} spec={spec} testId={`feature-${f.name}-${k}`} report onCommit={(x) => setParam(f.drives![k]!, x)} />
-                    : `${k} ${v}`}</span>
+                    ? <EditableValue className="vx-studio-dimlink" text={`${say(k, lang)} ${v}`} value={spec.value} spec={spec} testId={`feature-${f.name}-${k}`} report onCommit={(x) => setParam(f.drives![k]!, x)} />
+                    : `${say(k, lang)} ${v}`}</span>
                 );
               })}</small>
             </li>
@@ -912,7 +913,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
         <div data-testid="studio-params">
           {result?.parameters.map((p) => (
             <label key={p.name} className="vx-studio-param">
-              <span>{p.label}</span>
+              <span>{say(p.label, lang)}</span>
               <input
                 type="number"
                 min={p.min}
@@ -924,7 +925,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
                 onKeyDown={(e) => { if (e.key === "Enter") commitParam(p.name); }}
                 onBlur={() => commitParam(p.name)}
               />
-              <small>{p.unit} [{p.min}–{p.max}]</small>
+              <small>{say(p.unit, lang)} <bdi>[{p.min}–{p.max}]</bdi></small>
             </label>
           ))}
         </div>
@@ -1049,7 +1050,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           <>
             <h3>{t("studio.counts")}</h3>
             <dl className="vx-studio-dl" data-testid="studio-counts">
-              {Object.entries(result.counts).map(([k, v]) => (<span key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v.toLocaleString()}</dd></span>))}
+              {Object.entries(result.counts).map(([k, v]) => (<span key={k} style={{ display: "contents" }}><dt>{say(k, lang)}</dt><dd>{v.toLocaleString()}</dd></span>))}
               <dt>{t("studio.mass")}</dt><dd data-testid="studio-mass-total">{(result.mass_g / 1000).toFixed(2)} kg</dd>
               {added.length > 0 && (<><dt>{t("studio.added")}</dt><dd>{added.length}</dd></>)}
             </dl>
