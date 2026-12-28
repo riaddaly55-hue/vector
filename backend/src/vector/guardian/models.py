@@ -291,6 +291,15 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
             description="Compute control loops, batteries, wiring, heat networks, failure analysis "
             "and stop logic on validated input; no code, files, network, processes or devices",
         ),
+        # A whole design in one request (machine.arm, machine.studio)
+        CapabilitySpec(
+            "machine.run",
+            Risk.R1,
+            description="Take a design through several tools in a row, up to five minutes of "
+            "solver work on this computer, and keep a report and a parts list with its files; "
+            "every step is a tool call that Guardian decides for itself; R1: allowed and "
+            "audited, not asked at the default autonomy",
+        ),
         # Telemetry (Directive #4: 9, 13): the link model, and the live feed
         CapabilitySpec(
             "telemetry.model",

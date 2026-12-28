@@ -301,3 +301,20 @@ def test_the_render_tool_can_be_the_first_thing_a_fresh_server_uses() -> None:
         check=True,
         timeout=60,
     )
+
+
+def test_parts_beside_the_tower_stand_on_the_plate_without_reaching_over_it() -> None:
+    from vector.forge.added import AddedSpec, add_parts
+    from vector.tools.studio import _mounted
+
+    wide = ["rpi4", "nema17_34", "pack_4s_21700", "nema23_76"]
+    design = arm6.build({"plate_size": 260})
+    rows = add_parts(design, [AddedSpec.model_validate(x) for x in _mounted(wide)])
+    assert [(r["status"], r["over_edge_mm"], r["overlaps"]) for r in rows] == [
+        ("mated", 0.0, [])
+    ] * 4
+    assert all(r["mate"]["beside"] is None for r in rows)  # from here on an ordinary mate
+    # on a small plate the board does reach over, and the build says how far
+    small = arm6.build({"plate_size": 190})
+    row = add_parts(small, [AddedSpec.model_validate(_mounted(["rpi4"])[0])])[0]
+    assert row["over_edge_mm"] > 0 or row["overlaps"]

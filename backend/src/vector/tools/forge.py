@@ -51,8 +51,8 @@ _VERSIONS = {
     "forge.cad_assembly": "0.2.0",
     "forge.fea": "0.5.0",
     "forge.body": "0.2.0",
-    "forge.design": "0.5.0",
-    "forge.render": "0.4.0",
+    "forge.design": "0.6.0",
+    "forge.render": "0.5.0",
     "forge.make": "0.2.0",
     "forge.drawing": "0.2.0",
     "forge.mill": "0.2.0",
@@ -212,6 +212,8 @@ class DesignArgs(Args):
     @model_validator(mode="after")
     def _added_keys(self) -> DesignArgs:
         unique_keys(self.added)
+        if self.action == "motion" and len(self.added) > 8:
+            raise ValueError("a motion is checked with at most 8 added parts")
         return self
 
 

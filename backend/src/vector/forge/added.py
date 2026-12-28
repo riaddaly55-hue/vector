@@ -42,6 +42,9 @@ class MateSpec(BaseModel):
     flip: bool = False
     spin: float = Field(default=0.0, ge=-360, le=360)
     depth: float = Field(default=0.0, ge=-500, le=500)  # along the normal; negative goes in
+    # on a face that looks up: in the middle of the free strip on that side of what stands there,
+    # long side along the edge. The build answers with the offset and spin that this gave
+    beside: Literal["+x", "-x", "+y", "-y"] | None = None
 
     @field_validator("normal", "centre", "offset")
     @classmethod
@@ -128,6 +131,60 @@ def placement(
     r = [sum(m[4 * i + k] * o[k] for k in range(3)) for i in range(3)]
     at = tuple(target[k] + normal[k] * mate.depth - r[k] for k in range(3))
     return z, (at[0], at[1], at[2])
+
+
+def _in_the_strip(
+    design: Any, comp: Any, spec: AddedSpec, mate: MateSpec, host: Any, pieces: Any
+) -> MateSpec:
+    """The mate with offset and spin set, so that the part stands beside what is already there."""
+    import cadquery as cq
+
+    from vector.forge.designs.arm6 import _place
+
+    side = mate.beside or "+x"
+    along, sign = (0 if side[1] == "x" else 1), (1.0 if side[0] == "+" else -1.0)
+    across = 1 - along
+    c = mate.centre
+    seen = []
+    for spin in (0.0, 90.0):
+        turned = mate.model_copy(update={"spin": spin, "offset": (0.0, 0.0, 0.0)})
+        z, at = placement(comp, spec, turned, c, (0.0, 0.0, 1.0))
+        bs = [_place(cq, s, z, at, spin).BoundingBox() for _, s, _ in pieces]
+        lo = [min(getattr(b, k) for b in bs) for k in ("xmin", "ymin", "zmin")]
+        hi = [max(getattr(b, k) for b in bs) for k in ("xmax", "ymax", "zmax")]
+        seen.append((hi[along] - lo[along], spin, lo, hi))
+    deep, spin, lo, hi = min(seen, key=lambda x: (round(x[0], 3), x[1]))
+    half = (hi[across] - lo[across]) / 2
+    plate = _box(host.shape)
+    edge = sign * plate[along + 3 if sign > 0 else along]  # outward positive from here on
+    inner = -math.inf
+    for p in design.parts:
+        if p is host or p.link != host.link:
+            continue
+        b = _box(p.shape)
+        if b[2] >= hi[2] or b[5] <= c[2] + 0.1:  # above the part, or in the plate
+            continue
+        if b[across] >= c[across] + half or b[across + 3] <= c[across] - half:
+            continue
+        inner = max(inner, sign * b[along + 3 if sign > 0 else along])
+    middle = (inner + edge) / 2 if inner > -math.inf else edge - deep / 2 - 0.5
+    middle = min(middle, edge - deep / 2 - 0.2)  # rather too close to the others than over the edge
+    offset = [0.0, 0.0, 0.0]
+    offset[along] = sign * middle - (lo[along] + hi[along]) / 2
+    offset[across] = c[across] - (lo[across] + hi[across]) / 2
+    return mate.model_copy(
+        update={"offset": (offset[0], offset[1], 0.0), "spin": spin, "beside": None}
+    )
+
+
+def _over_the_edge(host: Any, placed: list[Any]) -> float:
+    """How far the part reaches over the edge of the face-up plate it stands on, mm."""
+    plate = _box(host.shape)
+    out = 0.0
+    for s in placed:
+        b = _box(s)
+        out = max(out, plate[0] - b[0], plate[1] - b[1], b[3] - plate[3], b[4] - plate[4])
+    return round(out, 2)
 
 
 def _find_face(shape: Any, mate: MateSpec) -> tuple[Vec, Vec] | None:
@@ -233,6 +290,7 @@ def add_parts(design: Any, specs: list[AddedSpec]) -> list[dict[str, Any]]:
         pieces = build_shared(spec.component, **over)
         resolved: MateSpec | None = None
         status, link = "ground", base
+        host: Any = None
         if spec.mate is not None:
             host = next(
                 (p for p in design.parts if node_name(p.name) == node_name(spec.mate.host)), None
@@ -248,6 +306,8 @@ def add_parts(design: Any, specs: list[AddedSpec]) -> list[dict[str, Any]]:
                     resolved = spec.mate.model_copy(update={"centre": ring[0], "radius": ring[1]})
             if resolved is not None and host is not None:
                 status, link = "mated", host.link
+                if resolved.beside and _unit(resolved.normal)[2] > COS_TOL:
+                    resolved = _in_the_strip(design, comp, spec, resolved, host, pieces)
         if resolved is not None:
             n = _unit(resolved.normal)
             c, o = resolved.centre, resolved.offset
@@ -275,6 +335,7 @@ def add_parts(design: Any, specs: list[AddedSpec]) -> list[dict[str, Any]]:
             at = (beside - lo[0], -(lo[1] + hi[1]) / 2, floor - lo[2])
             beside += hi[0] - lo[0] + 10.0
         instance = f"added_{spec.key}"
+        first = len(design.parts)
         key = spec.component + "".join(f";{a}={v:g}" for a, v in over.items())
         for sub, shape, mat in pieces:
             design.parts.append(
@@ -300,6 +361,9 @@ def add_parts(design: Any, specs: list[AddedSpec]) -> list[dict[str, Any]]:
                 "status": status,
                 "link": link,
                 "instance": instance,
+                "over_edge_mm": _over_the_edge(host, [p.shape for p in design.parts[first:]])
+                if status == "mated" and spec.mate and spec.mate.beside and host is not None
+                else None,
             }
         )
     boxes_of = {p.name: _box(p.shape) for p in design.parts}

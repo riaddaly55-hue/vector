@@ -124,10 +124,15 @@ def test_arguments_are_checked_before_anything_runs() -> None:
             StudioArgs.model_validate(bad)
 
 
-def test_added_parts_stand_on_different_sides_of_the_tower() -> None:
+def test_added_parts_go_to_different_sides_of_the_tower() -> None:
     got = _mounted(["rpi4", "rpi4", "nema17_40", "rpi_pico"])
     assert len({x["key"] for x in got}) == 4
-    assert len({x["mate"]["offset"] for x in got}) == 4
+    assert len({x["mate"]["beside"] for x in got}) == 4
+
+
+def test_a_name_like_a_formula_stays_text_in_the_parts_list() -> None:
+    row = {"item": "=1+1", "qty": 1, "what": 'a "b"', "kg": 0.1, "how": "@x"}
+    assert '"\'=1+1",1,"a ""b""",0.1,"\'@x"' in plan.csv([row])
 
 
 def _answers(ctx: Any, monkeypatch: Any, **over: Any) -> list[tuple[str, dict[str, Any]]]:

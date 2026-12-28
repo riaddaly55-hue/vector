@@ -85,6 +85,7 @@ def excerpt(out: dict[str, Any], limit: int = 3000) -> str:
 
 MAX_NESTING_DEPTH = 3  # a tool -> its nested call -> that call's nested call
 MAX_CHILDREN = 40  # nested calls one execution may make
+STOPPING = 5.0  # seconds to wait for a stopped execution to write its record
 
 
 class ToolService:
@@ -517,13 +518,25 @@ class ToolService:
         )
         self._tasks[rec.id] = task
         self._lineage.setdefault(rec.id, (0, (rec.tool_id,)))
-        try:
-            return await asyncio.shield(task)
-        finally:
+
+        def ended(_: asyncio.Task[Any]) -> None:
+            # with the task, not with who waits for it: until then it can be cancelled by its id
             self._tasks.pop(rec.id, None)
             self._lineage.pop(rec.id, None)
             self._children.pop(rec.id, None)
             self._inside.pop(rec.id, None)
+
+        task.add_done_callback(ended)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # whoever asked is gone (chat stopped, a step out of time): the work ends as well,
+            # with everything it started, and is recorded as cancelled
+            cancel.set()
+            self._stop_inside(rec.id)
+            if not task.done():
+                await asyncio.wait({task}, timeout=STOPPING)
+            raise
 
     async def _execute(
         self,

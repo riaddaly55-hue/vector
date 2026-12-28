@@ -18,13 +18,13 @@ from vector.machine import report
 from vector.machine import studio as plan
 from vector.tools.base import Args, Tool, ToolContext, define
 from vector.tools.forge import ForgeOut
-from vector.tools.machine import _ONE, CAP, NOTE, _Run
+from vector.tools.machine import _ONE, CAP, NOTE, _Run, _together
 from vector.tools.models import Limits, ToolError
 from vector.tools.sensing import Num, _f, _health, _sources
 
 TID = "machine.studio"
 PLATE = 260.0  # mm, the widest base plate: room for added parts beside the tower
-PLACES = ((100.0, 0.0), (0.0, 100.0), (-100.0, 0.0), (0.0, -100.0))
+SIDES = ("+x", "+y", "-x", "-y")  # of the tower, one for each added part
 SAFETY = 2.0
 LAG = 3.0  # degrees
 BUDGET = 285.0  # seconds; a tool may take 300
@@ -84,7 +84,7 @@ def _mounted(parts: list[str]) -> list[dict[str, Any]]:
         {
             "key": f"{re.sub('[^a-z0-9_]', '_', p)[:20]}_{i + 1}", "component": p,
             "mate": {"host": "base_plate", "normal": (0, 0, 1), "centre": (0, 0, 8),
-                     "offset": (*PLACES[i], 0)},
+                     "beside": SIDES[i]},
         }
         for i, p in enumerate(parts)
     ]  # fmt: skip
@@ -112,9 +112,12 @@ async def _build(run: _Run, a: StudioArgs, params: dict[str, float]) -> dict[str
               "", "every solid valid; parts, motors, screws and joints counted")  # fmt: skip
     for x in got.get("added") or []:
         hits = x.get("overlaps") or []
+        over = x.get("over_edge_mm") or 0.0
         run.check(f"part_{x['key']}", f"{x['name']} sits free on the plate",
-                  x["status"] == "mated" and not hits, float(len(hits)), 0, "overlaps",
-                  "cut with every other solid")  # fmt: skip
+                  x["status"] == "mated" and not hits and over <= 0,
+                  over if over > 0 else float(len(hits)), 0,
+                  "mm over the edge" if over > 0 else "overlaps",
+                  "cut with every other solid; stands within the edges of the plate")  # fmt: skip
     s["text"] = (
         f"{count['parts']} solids, {count['joints']} joints, {count['motors']} motors and "
         f"{count['fasteners']} fasteners from the library, {got['mass_g'] / 1000:.2f} kg."
@@ -259,7 +262,7 @@ async def _studio(a: StudioArgs, ctx: ToolContext) -> ForgeOut:
                 _in_time(run, stages["picture"], _picture(run, stages["picture"], params, parts),
                          BUDGET - (time.monotonic() - t0))
             )  # fmt: skip
-        await asyncio.gather(*jobs)
+        await _together(*jobs)
     finally:
         _ONE.release()
     order = ["model", *[c["key"] for c in run.checks if c["key"].startswith("part_")],
@@ -323,11 +326,11 @@ def studio_tools() -> list[Tool]:
                 input_model=StudioArgs,
                 output_model=ForgeOut,
                 capabilities=(CAP,),
-                risk=0,
-                side_effect="none",
+                risk=1,
+                side_effect="compute",
                 status="implemented",
                 timeout_s=300.0,
-                version="0.1.0",
+                version="0.2.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Every step is a tool call of its own, decided by Guardian. "
                 "Methods, checks and limits in docs/machine.md.",

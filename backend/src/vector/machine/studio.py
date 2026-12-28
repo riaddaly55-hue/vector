@@ -224,11 +224,16 @@ def parts(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]  # fmt: skip
 
 
+def _cell(text: str) -> str:
+    """A text that a spreadsheet would read as a formula stays a text."""
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t") else text
+
+
 def csv(rows: list[dict[str, Any]]) -> str:
     out = ["item,quantity,description,mass each (kg),basis of the mass"]
     for r in rows:
         item, what, how = (
-            '"' + str(r[k]).replace('"', '""') + '"' for k in ("item", "what", "how")
+            '"' + _cell(str(r[k])).replace('"', '""') + '"' for k in ("item", "what", "how")
         )
         out.append(f"{item},{r['qty']:g},{what},{r['kg']:g},{how}")
     return "\n".join([*out, f"total,,,{sum(r['qty'] * r['kg'] for r in rows):.3f},"]) + "\n"

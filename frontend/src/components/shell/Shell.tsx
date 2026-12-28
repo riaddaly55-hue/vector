@@ -166,7 +166,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
     const onStudio = (e: Event) => {
       const ask = (e as CustomEvent<StudioAsk>).detail ?? {};
       if (ask.job) setDrawer(null); // the conversation would cover the model
-      setStudio({ job: typeof ask.job === "string" ? ask.job : null, motion: ask.motion, ratio: ask.ratio });
+      setStudio({ job: typeof ask.job === "string" ? ask.job : null, motion: typeof ask.motion === "string" ? ask.motion : undefined, ratio: ask.ratio && ask.ratio >= 1 && ask.ratio <= 500 ? ask.ratio : undefined });
     };
     window.addEventListener(STUDIO_EVENT, onStudio);
     return () => window.removeEventListener(STUDIO_EVENT, onStudio);

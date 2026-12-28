@@ -20,7 +20,7 @@ from vector.tools.forge import ForgeOut
 from vector.tools.models import Limits, ToolError
 from vector.tools.sensing import Num, _f, _health, _sources
 
-CAP = "system.model"
+CAP = "machine.run"
 TID = "machine.arm"
 SEARCH = "web.search_scholarly"
 PATIENCE = 20.0  # seconds to wait for the owner once the design is ready
@@ -92,6 +92,10 @@ class _Run:
         data: dict[str, Any] = out.get("data") or {}
         if data.get("job"):
             call["job"] = data["job"]
+        if out.get("verdict") == "failed" and data.get("error"):  # a solver that gave no result
+            call["verdict"], call["why"] = "failed", str(data["error"].get("message", ""))[:300]
+            s["status"] = "skipped" if optional else "failed"
+            return None
         if out.get("verdict") in ("failed", "not_verified"):
             call["verdict"] = out["verdict"]
             s["status"] = "failed"
@@ -118,6 +122,17 @@ class _Run:
                 "how": how,
             }
         )
+
+
+async def _together(*jobs: Any) -> list[Any]:
+    """All of them; if one breaks, the others are stopped before anything else happens."""
+    tasks = [asyncio.ensure_future(j) for j in jobs]
+    try:
+        return list(await asyncio.gather(*tasks))
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _literature(run: _Run, s: dict[str, Any]) -> None:
@@ -519,7 +534,7 @@ async def _workshop(run: _Run, d: arm.Design) -> dict[str, Any]:
         for n in names
     ]  # fmt: skip
     costs = [run.call(s, "forge.make", {"part": p, "process": "milling"}) for p in parts.values()]
-    got = await asyncio.gather(*jobs, *costs)
+    got = await _together(*jobs, *costs)
     s["drawings"] = [
         {"part": n, "job": g["job"]} for n, g in zip(names, got, strict=False) if g and "job" in g
     ]
@@ -633,11 +648,11 @@ def machine_tools() -> list[Tool]:
                 input_model=ArmArgs,
                 output_model=ForgeOut,
                 capabilities=(CAP,),
-                risk=0,
-                side_effect="none",
+                risk=1,
+                side_effect="compute",
                 status="implemented",
                 timeout_s=300.0,
-                version="0.3.0",
+                version="0.4.0",
                 limits=Limits(max_output_bytes=2_000_000),
                 documentation="Every step is a tool call of its own, decided by Guardian. "
                 "Methods, checks and limits in docs/machine.md.",

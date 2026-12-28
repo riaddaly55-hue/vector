@@ -771,10 +771,11 @@ def everything(line: str) -> Edit | None:
     return Edit(
         {
             "en": "Six-axis arm in one go: design, collisions along its motion, strength, physics, "
-            + ("picture, " if picture else "") + "parts list and report (about two minutes)"
+            + ("picture, " if picture else "") + "parts list and report (two to four minutes)"
             + (f". On the base plate: {', '.join(c.name for c in parts)}" if parts else ""),
             "ar": "الذراع سداسية المحاور دفعة واحدة: التصميم والتصادم على طول الحركة والمتانة "
-            "والفيزياء" + (" والصورة" if picture else "") + " وقائمة القطع والتقرير (نحو دقيقتين)"
+            "والفيزياء" + (" والصورة" if picture else "")
+            + " وقائمة القطع والتقرير (من دقيقتين إلى أربع)"
             + (f". على لوح القاعدة: {', '.join(c.name for c in parts)}" if parts else ""),
         },
         args,
