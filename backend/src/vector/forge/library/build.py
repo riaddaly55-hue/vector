@@ -519,9 +519,12 @@ def face_mesh(
     import numpy as np
     from OCP.BRep import BRep_Tool
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepTools import BRepTools
     from OCP.TopAbs import TopAbs_REVERSED
     from OCP.TopLoc import TopLoc_Location
 
+    # a kept shape may carry the mesh of another quality, which OpenCascade would reuse
+    BRepTools.Clean_s(shape.wrapped)
     BRepMesh_IncrementalMesh(shape.wrapped, tol, True, ang, True)
     pos: list[Any] = []
     nrm: list[Any] = []

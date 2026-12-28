@@ -142,12 +142,11 @@ def warm_all(tol: float = 0.12, ang: float = 0.35) -> None:
     """Build each design once with its defaults and tessellate its shared library parts (draft
     tolerance), so a warm worker's first job reuses the memoized parts and their meshes."""
     from vector.forge.designs import arm6, enclosure, walker
-    from vector.forge.library.build import face_mesh
-    from vector.forge.ops.design import part_props
+    from vector.forge.ops.design import _mesh, part_props
 
     seen: set[str] = set()
     for p in itertools.chain(*(d.build({}).parts for d in (arm6, enclosure, walker))):
         if p.local is not None and p.mesh_key and p.mesh_key not in seen:
             seen.add(p.mesh_key)
-            face_mesh(p.local, tol, ang)
+            _mesh(p.mesh_key, p.local, tol, ang)
             part_props(p)

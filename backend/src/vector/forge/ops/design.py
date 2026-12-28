@@ -14,7 +14,7 @@ import math
 import os
 import shutil
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from dataclasses import asdict
 from typing import Any, Literal, get_args
 
@@ -93,6 +93,36 @@ def _module(name: str) -> Any:
 Props = tuple[float, tuple[float, float, float], tuple[tuple[float, float, float], ...]]
 # mass properties of shared library solids, kept with the memoized solids of a warm worker
 _LOCAL_PROPS: dict[str, Props] = {}
+
+
+Mesh = tuple[list[float], list[float], list[int]]
+_MESHES: OrderedDict[tuple[str, float, float], Mesh] = OrderedDict()  # by ``mesh_key``
+_MESHES_KEPT = 128
+_LOCAL_VALID: dict[str, bool] = {}
+
+
+def _mesh(key: str | None, shape: Any, tol: float, ang: float) -> Mesh:
+    """The mesh of a shape; one with a key is kept for the next build of a warm worker."""
+    from vector.forge.library.build import face_mesh
+
+    if not key:
+        return face_mesh(shape, tol, ang)
+    k = (key, tol, ang)
+    if k not in _MESHES:
+        _MESHES[k] = face_mesh(shape, tol, ang)
+        if len(_MESHES) > _MESHES_KEPT:
+            _MESHES.popitem(last=False)
+    _MESHES.move_to_end(k)
+    return _MESHES[k]
+
+
+def _valid(p: Any) -> bool:
+    """OpenCascade's own check; the copies of a library solid are checked once, unmoved."""
+    if p.local is None or p.placement is None or not p.mesh_key:
+        return bool(p.shape.isValid())
+    if p.mesh_key not in _LOCAL_VALID:
+        _LOCAL_VALID[p.mesh_key] = bool(p.local.isValid())
+    return _LOCAL_VALID[p.mesh_key]
 
 
 def _solid_props(shape: Any) -> Props:
@@ -549,7 +579,7 @@ def _linkage_checks(design: Any) -> list[dict[str, Any]]:
 
 
 def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any]:
-    from vector.forge.library.build import face_mesh, write_glb
+    from vector.forge.library.build import write_glb
 
     t0 = time.perf_counter()
     mod = _module(args.design)
@@ -562,20 +592,17 @@ def _write_design(args: DesignArgs, ctx: JobContext, stem: str) -> dict[str, Any
     except (TypeError, ValueError) as exc:
         raise OperationError("invalid_parameter", str(exc)[:300]) from exc
     t_build = time.perf_counter() - t0
-    invalid = [p.name for p in design.parts if not p.shape.isValid()]
+    invalid = [p.name for p in design.parts if not _valid(p)]
     solids = [len(p.shape.Solids()) for p in design.parts]
     tol, ang = _TOL[args.quality]
     nodes = []
     bounds: dict[str, Bounds] = {}
-    shared: dict[str, tuple[list[float], list[float], list[int]]] = {}
     for p in design.parts:
         if p.local is not None and p.placement is not None and p.mesh_key:
             # a library instance: tessellate the component once, transform each copy
-            if p.mesh_key not in shared:
-                shared[p.mesh_key] = face_mesh(p.local, tol, ang)
-            pos, nrm, idx = _transform_mesh(shared[p.mesh_key], p.placement)
+            pos, nrm, idx = _transform_mesh(_mesh(p.mesh_key, p.local, tol, ang), p.placement)
         else:
-            pos, nrm, idx = face_mesh(p.shape, tol, ang)
+            pos, nrm, idx = _mesh(p.mesh_key, p.shape, tol, ang)
         if not idx:
             continue
         xyz = (pos[0::3], pos[1::3], pos[2::3])

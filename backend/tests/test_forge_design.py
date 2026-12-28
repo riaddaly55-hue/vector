@@ -391,3 +391,34 @@ def test_parts_beside_the_tower_stand_on_the_plate_without_reaching_over_it() ->
     small = arm6.build({"plate_size": 190})
     row = add_parts(small, [AddedSpec.model_validate(_mounted(["rpi4"])[0])])[0]
     assert row["over_edge_mm"] > 0 or row["overlaps"]
+
+
+def test_a_warm_worker_builds_the_same_as_a_fresh_one(tmp_path) -> None:
+    """Kept shapes and meshes must not change what a second build gives, whatever came between."""
+    import vector.forge.catalog as catalog
+    from vector.forge.ops.design import op_build
+
+    def build(name: str, quality: str, **params: float) -> tuple[bytes, float]:
+        folder = tmp_path / name
+        folder.mkdir()
+        ctx = catalog.JobContext(str(folder), 60.0, lambda *a, **k: "")
+        out = op_build({"design": "arm6", "params": params, "quality": quality}, ctx)
+        return (folder / out["files"]["glb"]).read_bytes(), out["mass_g"]
+
+    first = build("first", "draft")
+    build("other", "standard", upper_arm_length=250.0)
+    assert build("again", "draft") == first
+
+
+def test_no_cable_of_the_arm_is_bent_tighter_than_its_own_radius() -> None:
+    from vector.forge.designs import arm6
+
+    for params in ({}, {"upper_arm_length": 170.0, "arm_width": 56.0}):
+        cables = [p for p in arm6.build(params).parts if p.name.endswith("_cable")]
+        assert len(cables) == 4
+        for p in cables:
+            # a tube swept round too tight a bend loses volume against area times length
+            ends = [f for f in p.shape.Faces() if f.geomType() == "PLANE"]
+            sides = sum(f.Area() for f in p.shape.Faces() if f.geomType() != "PLANE")
+            r = (ends[0].Area() / 3.141592653589793) ** 0.5
+            assert p.shape.Volume() == pytest.approx(sides * r / 2, rel=1e-3), p.name

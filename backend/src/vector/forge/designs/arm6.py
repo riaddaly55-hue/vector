@@ -12,8 +12,10 @@ Zero pose: upper arm vertical, forearm horizontal along +X, tool pointing down.
 
 from __future__ import annotations
 
+import functools
 import math
-from collections.abc import Sequence
+from collections import OrderedDict
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -112,6 +114,32 @@ def _fillet(wp: Any, sel: str, r: float) -> Any:
         return wp
 
 
+_KEPT = 160  # shapes kept between two builds of a warm worker
+
+
+def _keep(make: Callable[..., Any]) -> Callable[..., Any]:
+    """Keep the shapes of a function of plain numbers: changing one dimension leaves most of the
+    arm as it was. A fillet that was refused is reported again with the kept shape."""
+    kept: OrderedDict[Any, tuple[Any, list[str]]] = OrderedDict()
+
+    @functools.wraps(make)
+    def get(*args: Any, **named: Any) -> Any:
+        key = (args, tuple(sorted(named.items())))
+        if key in kept:
+            kept.move_to_end(key)
+            shape, refused = kept[key]
+            _FILLET_FAILED.extend(refused)
+            return shape
+        before = len(_FILLET_FAILED)
+        shape = make(*args, **named)
+        kept[key] = (shape, _FILLET_FAILED[before:])
+        if len(kept) > _KEPT:
+            kept.popitem(last=False)
+        return shape
+
+    return get
+
+
 class _Builder:
     def __init__(self, p: dict[str, float]) -> None:
         self.cq = _cq()
@@ -190,23 +218,10 @@ class _Builder:
         and the cable between them, square to both surfaces. ``straight`` is a stretch that
         lies flat, with ``via`` after it."""
         cq = self.cq
-        v = cq.Vector
-        out, back = v(*a[1]), v(*b[1]) * -1
-        first = [v(*a[0]), v(*a[0]) + out * GLAND]
-        last = [*(v(*p) for p in via), v(*b[0]) - back * GLAND, v(*b[0])]
-        if straight:
-            p, q = v(*straight[0]), v(*straight[1])
-            along = (q - p).normalized()
-            edges = [
-                cq.Edge.makeSpline([*first, p], [out, along]),
-                cq.Edge.makeLine(p, q),
-                cq.Edge.makeSpline([q, *last], [along, back]),
-            ]
-        else:
-            edges = [cq.Edge.makeSpline([*first, *last], [out, back])]
-        path = cq.Workplane("XY").newObject([cq.Wire.assembleEdges(edges)])
-        cable = _sweep(cq, path, first[0], out, r)
-        self.add(name, link, cable.val(), "rubber_black", density=RUBBER)
+        cable = _wire(cq, a, b, tuple(via), r, straight)
+        self.add(name, link, cable, "rubber_black", density=RUBBER)
+        # the mesh of a kept cable is kept too (it is the slowest one of the arm)
+        self.parts[-1].mesh_key = f"wire:{(a, b, tuple(via), r, straight)!r}"
         for i, (at, normal) in enumerate((a, b), 1):
             gland = _place(cq, _gland(cq, r).val(), normal, at)
             self.add(f"{name}_gland_{i}", link, gland, "plastic_black", "cable_gland", ABS)
@@ -226,26 +241,32 @@ class _Builder:
 
     def drill(self) -> None:
         """Cut the hole of every screw into the parts it goes through and into."""
-        # the quick box may be a little too large, which is enough to pick the holes
-        box = self.cq.BoundBox._fromTopoDS
-        holes = [(link, h, box(h.wrapped, optimal=False)) for link, h in self.drills]
+        holes = [(link, h, _box(h)) for link, h in self.drills]
         for i, p in enumerate(self.parts):
             if p.library or p.material == "rubber_black":  # cables: no screw goes through
                 continue
-            bb = box(p.shape.wrapped, optimal=False)
+            bb = _box(p.shape)
             mine = [h for link, h, hb in holes if link == p.link and _touch(bb, hb)]
             if mine:
                 self.parts[i] = replace(p, shape=p.shape.cut(*mine))
 
 
-def _touch(a: Any, b: Any) -> bool:
-    return all(
-        getattr(a, f"{k}min") < getattr(b, f"{k}max")
-        and getattr(b, f"{k}min") < getattr(a, f"{k}max")
-        for k in "xyz"
-    )
+def _box(shape: Any) -> tuple[float, ...]:
+    """A quick box, a little too large at most, which is enough to pick the holes: (x, y, z) of
+    the low corner, then of the high one."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape.wrapped, box, False)
+    return tuple(box.Get())
 
 
+def _touch(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    return all(a[i] < b[i + 3] and b[i] < a[i + 3] for i in range(3))
+
+
+@_keep
 def _rounded_box(
     cq: Any,
     x: tuple[float, float],
@@ -266,6 +287,7 @@ def _rounded_box(
     return b
 
 
+@_keep
 def _link_profile(cq: Any, r0: float, r1: float, length: float, y0: float, width: float) -> Any:
     """A two-hub link in the XZ plane from z=0 to z=length, extruded from y0 by -width."""
     k = 0.86
@@ -284,6 +306,7 @@ BORE_J2, BORE_J3 = 11.0, 9.0  # bearing-seat bores in the upper arm hubs (radius
 JUNCTION_FILLET = 8.0  # web-to-hub fillet of the upper arm (mm)
 
 
+@_keep
 def upper_arm(cq: Any, length: float, width: float, fillet: float, y0: float = 0.0) -> Any:
     """The upper arm link with J2 at the origin and J3 at z = length: a two-hub profile with
     filleted web-to-hub junctions and outline edges, bearing-seat bores through both hubs and
@@ -324,6 +347,46 @@ def _sweep(cq: Any, path: Any, start: Any, tangent: Any, r: float) -> Any:
     return cq.Workplane(plane).circle(r).sweep(path, isFrenet=False, transition="round")
 
 
+def _bend(cq: Any, a: Any, from_: Any, b: Any, to: Any) -> Any:
+    """A round bend from ``a`` along ``from_`` to ``b`` along ``to``: a Bézier curve with the
+    handles of a circular arc of that turning angle, so the cable is never bent sharply."""
+    turn = math.acos(max(-1.0, min(1.0, from_.dot(to))))
+    k = (b - a).Length / (3 * math.cos(turn / 4) ** 2)
+    return cq.Edge.makeBezier([a, a + from_ * k, b - to * k, b])
+
+
+@_keep
+def _wire(
+    cq: Any,
+    a: tuple[Point, Point],
+    b: tuple[Point, Point],
+    via: tuple[Point, ...],
+    r: float,
+    straight: tuple[Point, Point] | None,
+) -> Any:
+    """The cable of ``_Builder.wire`` between two (point, outward normal)."""
+    v = cq.Vector
+    out, back = v(*a[1]), v(*b[1]) * -1
+    p0, p1 = v(*a[0]), v(*b[0])
+    start, end = p0 + out * GLAND, p1 - back * GLAND
+    stops = [(v(*p), None) for p in via] + [(end, back)]
+    edges = [cq.Edge.makeLine(p0, start)]
+    here, along = start, out
+    if straight:
+        p, q = v(*straight[0]), v(*straight[1])
+        flat = (q - p).normalized()
+        edges += [_bend(cq, here, along, p, flat), cq.Edge.makeLine(p, q)]
+        here, along = q, flat
+    for i, (p, way) in enumerate(stops):
+        if way is None:  # a point in between: on towards the next one
+            way = (stops[i + 1][0] - here).normalized()
+        edges.append(_bend(cq, here, along, p, way))
+        here, along = p, way
+    edges.append(cq.Edge.makeLine(end, p1))
+    path = cq.Workplane("XY").newObject([cq.Wire.assembleEdges(edges)])
+    return _sweep(cq, path, p0, out, r).val()
+
+
 def _cable(cq: Any, pts: Sequence[Point], r: float = 3.2) -> Any:
     path = cq.Workplane("XY").spline([cq.Vector(*p) for p in pts], includeCurrent=False)
     start, nxt = cq.Vector(*pts[0]), cq.Vector(*pts[1])
@@ -334,6 +397,7 @@ PILOT, SHAFT = 11.1, 2.6  # holes for the centring rim and the shaft of the step
 GLAND = 8.0  # height of a cable gland (mm)
 
 
+@_keep
 def _gland(cq: Any, r: float) -> Any:
     """A cable gland standing on z = 0: a hexagon with a rounded cap nut round the cable."""
     base = cq.Workplane("XY").polygon(6, 2 * r + 7.5).extrude(3.0)
@@ -366,6 +430,7 @@ def _bush(cq: Any, at: Point, along: Point, inner: float, outer: float, length: 
     return _place(cq, ring.val(), along, at)
 
 
+@_keep
 def _label(
     cq: Any, at: tuple[float, float, float], normal: tuple[float, float, float], size: float = 18.0
 ) -> Any:
@@ -581,29 +646,34 @@ def build(params: dict[str, Any] | None = None) -> Design:
             b.screw("m3", 10.0, "link2", (0, -1, 0), (dx, y_out - 6, z3 + dz))
     b.lib("nema17_40", "link2", (0, 1, 0), (0, y_out - 6 - 40, z3), tag="J3_motor")
 
-    # the cable leaves the link near the shoulder, lies along its -X side (the tangent line
+    # the cable leaves the link near the shoulder, runs along its -X side (the tangent line
     # between the r40 and r34 hubs) and ends at the J3 motor; the clips are seated in the link
     def side_x(z: float) -> float:
         return -0.86 * (40.0 - 6.0 * (z - z2) / L2)  # _link_profile web, k = 0.86
 
     rc, yc2 = 3.2, y_in - W * 0.35  # cable radius and its plane
-    lo, hi = z2 + 70, z3 - 52
-    zg, ym = z2 + 50, y_out - 6 - 26
+    off = 12.0  # from the link to the middle of the cable: room for a round bend at the gland
+    lo, hi = z2 + 74, z3 - 52
+    zg, ym = z2 + 42, y_out - 6 - 26
     b.wire(
         "link2_cable", "link2",
         ((side_x(zg), yc2, zg), (-1, 0, 0)), ((-motor17, ym, z3), (-1, 0, 0)),
         [(-43, (yc2 + y_out) / 2, z3 - 20)], rc,  # round the hub of J3
-        straight=((side_x(lo) - rc + 0.1, yc2, lo), (side_x(hi) - rc + 0.1, yc2, hi)),
+        straight=((side_x(lo) - off, yc2, lo), (side_x(hi) - off, yc2, hi)),
     )  # fmt: skip
     for t in (0.3, 0.7):
         zk = lo + (hi - lo) * t
         sxk = side_x(zk)
         clip = _rounded_box(
-            cq, (sxk - 2 * rc - 2.5, sxk + 1.0), (yc2 - rc - 2, yc2 + rc + 2), (zk - 4, zk + 4), 1.2
+            cq,
+            (sxk - off - rc - 2.5, sxk + 1.0),
+            (yc2 - rc - 2, yc2 + rc + 2),
+            (zk - 4, zk + 4),
+            1.2,
         )
         clip = clip.cut(
             cq.Workplane("XY")
-            .center(sxk - rc + 0.1, yc2)
+            .center(sxk - off, yc2)
             .circle(rc)
             .extrude(12)
             .translate((0, 0, zk - 6))
