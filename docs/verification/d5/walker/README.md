@@ -30,6 +30,7 @@ legs. Nothing was built for real.
 |---|---|
 | ![dimensions](dimensions.jpg) | the machine as it opens, with its dimensions |
 | ![still](still.jpg) | standing, without dimensions |
+| ![crouch](crouch.jpg) | crouching: struts short, body lower, feet on the ground |
 | ![step](step.jpg) | in the middle of a step, two feet lifted |
 | ![close-up](close_up.jpg) | full detail: servo, crank, push rod, spring strut and vents |
 
