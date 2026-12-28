@@ -29,6 +29,6 @@ so are names like "316L" and "4H-SiC". The fourth
 review (3/5) found names ending in a number ("Inconel 718") unread and other materials taken as certain. Now a value counts as certain only
 in a few plain sentence forms; a test runs eight kinds of names through eight right and eight wrong forms. The fifth review (3/5)
 found statements with different numbers counted as agreeing, and the second value of a comparison taken for the subject; both are fixed.
-The sixth review gave 3/5: references like [12] counted as results, and findings of review papers were dropped. Both are fixed with tests; the seventh is open.
+The sixth and seventh reviews gave 3/5: references like [12] counted as results, findings of review papers were dropped, and results such as "stable for 50 h" were taken for circumstances. All are fixed with tests (`backend/tests/test_research_alike.py`). The eighth review gave **4/5**, for made-up sentences and local PDFs; real publishers' papers were not part of it. Still possible: "declines after 2 years" and "declines after 12 years" count as the same, and agreeing papers may be split by amounts, sample names or mixed units (h and min).
 
 Not done: reading of tables, papers of publishers tried live.

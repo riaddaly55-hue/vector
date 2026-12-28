@@ -151,7 +151,8 @@ _BESIDE = re.compile(
     r"|\b(?:Figs?|Figures?|Tables?|Refs?|References?|Eqs?|Equations?|Sections?|Chapters?)\.?"
     r"\s*\(?\d+(?:[.\-–]\d+)*\w?\)?"
     r"|\((?:[^()]*\s)?(?:19|20)\d\d[a-z]?\)|\b(?:in|since|from)\s+(?:19|20)\d\d\b(?!\s*[%°A-Za-z/])"
-    rf"|\bn\s*=\s*\d+|±\s*{_N}",
+    rf"|\bn\s*=\s*\d+|±\s*{_N}|\bp\s*[<=>≤]\s*{_N}"
+    rf"|\b\d\d\s*%\s*(?:CI|confidence\s+intervals?)\b(?:\s*[:=]?\s*{_SPAN})?",
     re.I,
 )
 #: numbers that are mostly circumstances: "at 400 °C", "for 2 h", "in 24 samples"
@@ -165,7 +166,9 @@ _AROUND = re.compile(
     r"(?![\w/])"
     rf"|\b(?:at|with)\s+{_SPAN}\s*(?:°\s*C|K)\s*/\s*(?:min|s|h)\b"
     rf"|\bunder\s+{_SPAN}\s*[kM]?Pa\b|\bloads?\s+of\s+{_SPAN}\s*[kM]?N\b"
-    rf"|\b{_SPAN}\s*[µμm]m[\s-]thick\b",
+    rf"|\b{_SPAN}\s*[µμm]m[\s-]thick\b"
+    rf"|\bat\s+{_SPAN}\s*(?:k?W|m?A|k?V|rpm)\b|\bpH\s+(?:of\s+)?{_N}"
+    rf"|\bdoses?\s+of\s+{_SPAN}\s*[µμm]?g\b",
     re.I,
 )
 #: after these words such a number is the result: "melts at 1085 °C", "failed after 200 h"
@@ -184,6 +187,13 @@ _CHANGED = re.compile(
     r"bec[ao]me\s+(?:softer|harder|stronger|weaker))\w*",
     re.I,
 )
+#: "the improved cell", "reduced graphene oxide": the word names a thing and tells of no change
+_NAMED = re.compile(
+    r"\b(the|an?|our|this|these)\s+(?:improved|enhanced|reduced|hardened|raised|lower|higher|greater|"
+    r"softened|strengthened)\s+(?=\w)",
+    re.I,
+)
+_LIMIT = re.compile(r"(?:above|below|until)\b", re.I)
 _NUMBER = re.compile(
     r"(?<![\w.])([-−]?\d+(?:[.,]\d+)*(?:[eE][-+−]?\d+)?)(?![\w.]*\d)"
     r"(?:\s*(%|percent\b|per cent\b|times\b|fold\b|-fold\b|°\s*C\b|K\b|cm\b|"
@@ -223,18 +233,23 @@ def _results(claim: str) -> list[Result]:
     text = _CELSIUS.sub(" °C", claim)
     text = _FOLD.sub(lambda m: f"{_FOLDS[m[1].lower()] if m[1] else m[2]} times", text)
     text = _BESIDE.sub(" ", text)
+    text = _NAMED.sub(r"\1 ", text)
     changed = bool(_CHANGED.search(text))
     said = changed or bool(_NUMBER.search(_AROUND.sub(" ", text)))
 
     def around(m: re.Match[str]) -> str:
-        return m[0] if not said or _THEN.search(text[: m.start()]) else " "
+        # "the strength drops above 500 K": the limit is the result, unless it opens the sentence
+        limit = m.start() > 12 and _LIMIT.match(m[0])
+        return m[0] if not said or limit or _THEN.search(text[: m.start()]) else " "
 
     out: list[Result] = []
-    for m in _NUMBER.finditer(_AROUND.sub(around, text)):
+    text = _AROUND.sub(around, text)
+    for m in _NUMBER.finditer(text):
         unit = re.sub(r"[°\s-]", "", m[2] or "")
         value = _float(m[1])
         if unit in ("%", "percent"):
-            out.append((value, "%", 0.25 if changed else 0.1))
+            by = changed and not re.search(r"\bto\s*$", text[: m.start()])
+            out.append((value, "%", 0.25 if by else 0.1))
         elif unit in ("times", "fold"):
             out.append((value, "times", 0.25))
         elif unit in ("C", "K"):

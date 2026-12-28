@@ -92,6 +92,40 @@ SAME = [
 ]
 
 
+# a word of change stands in the sentence, but the number is the result
+CHANGE = [
+    ("The improved cells had an efficiency of {} %.", 20, 26),
+    ("The efficiency of the cells rose to {} %.", 20, 26),
+    ("The enhanced cells remained in use for {} h.", 100, 3000),
+    ("The strength of the steel dropped sharply above {} K.", 500, 900),
+    ("The reduced graphene oxide film remained stable for {} h.", 50, 5000),
+    ("The hardened steel fails at {} °C.", 300, 600),
+    ("The hardness increased until {} h and then fell.", 4, 48),
+    ("Resistance drops to zero below {} K.", 9, 92),
+    ("The pump delivers {} litres per minute.", 12, 40),
+    ("The fatigue life was {} cycles.", "10,000", "2,000,000"),
+    ("The reactor runs at {} bar.", 10, 150),
+    ("The motor turns at {} rpm.", 1500, 9000),
+]
+CIRCUMSTANCE = [
+    ("Creatine increased strength{}.", " (p < 0.05)", " (p < 0.01)"),
+    ("Creatine increased strength{}.", " (95 % CI 3 to 9)", ""),
+    ("Welding at {} A increased the hardness of the joint.", 100, 140),
+    ("Grinding at {} rpm improved the surface.", 1500, 3000),
+    ("A dose of {} mg reduced pain.", 200, 400),
+]
+
+
+@pytest.mark.parametrize(("text", "a", "b"), CHANGE)
+def test_a_word_of_change_does_not_hide_the_result(text: str, a: object, b: object) -> None:
+    assert not _alike(text.format(a) + "|" + text.format(b))
+
+
+@pytest.mark.parametrize(("text", "a", "b"), CIRCUMSTANCE)
+def test_settings_and_statistics_are_no_result(text: str, a: object, b: object) -> None:
+    assert _alike(text.format(a) + "|" + text.format(b))
+
+
 def _alike(pair: str) -> bool:
     a, b = (SimpleNamespace(claim=x) for x in pair.split("|"))
     return synthesis._alike(a, b)  # type: ignore[arg-type]
