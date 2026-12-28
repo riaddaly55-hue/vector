@@ -24,10 +24,18 @@ it("a machine with feet stands on the lowest one in every pose", () => {
     const pose = clampAngles(joints, [], angles);
     const free = linkMatrices(links, joints, pose);
     const got = linkMatrices(links, joints, pose, [], feet);
-    expect(new Vector3(...at).applyMatrix4(got.FL_lower!).z).toBeCloseTo(-230, 6);
-    // the body takes the difference, sideways nothing moves
+    // the foot stays where it is and the body takes the difference
+    const foot = new Vector3(...at).applyMatrix4(got.FL_lower!);
+    foot.toArray().forEach((v, i) => expect(v).toBeCloseTo(at[i]!, 6));
     const drop = new Vector3(...at).applyMatrix4(free.FL_lower!).z + 230;
     expect(got.base!.elements[14]!).toBeCloseTo(-drop, 6);
-    expect(got.base!.elements[12]!).toBe(0);
   }
+});
+
+it("a lifted foot has no say in where the machine stands", () => {
+  const swing: JointDef = { name: "s", parent: "base", child: "leg", origin: [0, 0, 0], axis: [0, 1, 0], lower_deg: -90, upper_deg: 90 };
+  const feet = [{ link: "base", at: [50, 0, -100] as [number, number, number], radius: 5 }, { link: "leg", at: [0, 0, -100] as [number, number, number], radius: 5 }];
+  const got = linkMatrices(["base", "leg"], [swing], { s: 40 }, [], feet); // lifts the second foot by 23 mm
+  expect(got.base!.elements[12]!).toBeCloseTo(0, 9);
+  expect(got.base!.elements[14]!).toBeCloseTo(0, 9);
 });

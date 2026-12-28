@@ -81,7 +81,8 @@ function strutMatrices(s: StrutDef, ma: THREE.Matrix4, mb: THREE.Matrix4): Recor
 export interface FootDef { link: string; at: [number, number, number]; radius: number }
 
 /** World matrix of every link for the given joint angles (degrees). With `feet`, the whole machine
- * sinks or rises so that its lowest foot stays at the height it has in the zero pose. */
+ * moves so that its lowest foot stays at the height it has in the zero pose, and the feet on the ground
+ * keep their place. */
 export function linkMatrices(links: string[], joints: JointDef[], angles: Record<string, number>, struts: StrutDef[] = [], feet: FootDef[] = []): Record<string, THREE.Matrix4> {
   const byChild = new Map(joints.map((j) => [j.child, j]));
   const out: Record<string, THREE.Matrix4> = {};
@@ -95,8 +96,13 @@ export function linkMatrices(links: string[], joints: JointDef[], angles: Record
   for (const l of links) solve(l);
   for (const s of struts) Object.assign(out, strutMatrices(s, solve(s.link_a), solve(s.link_b)));
   if (feet.length) {
-    const low = Math.min(...feet.map((f) => new THREE.Vector3(...f.at).applyMatrix4(solve(f.link)).z - f.radius));
-    const lift = new THREE.Matrix4().makeTranslation(0, 0, Math.min(...feet.map((f) => f.at[2] - f.radius)) - low);
+    const now = feet.map((f) => new THREE.Vector3(...f.at).applyMatrix4(solve(f.link)));
+    const low = Math.min(...now.map((p, i) => p.z - feet[i]!.radius));
+    // feet on the ground hold the machine in place sideways too; one that lifts lets go over 2 mm
+    const grip = now.map((p, i) => Math.max(0, 1 - (p.z - feet[i]!.radius - low) / 2));
+    const all = grip.reduce((s, g) => s + g, 0);
+    const slide = (k: "x" | "y", n: 0 | 1) => now.reduce((s, p, i) => s + grip[i]! * (feet[i]!.at[n] - p[k]), 0) / all;
+    const lift = new THREE.Matrix4().makeTranslation(slide("x", 0), slide("y", 1), Math.min(...feet.map((f) => f.at[2] - f.radius)) - low);
     for (const m of Object.values(out)) m.premultiply(lift);
   }
   return out;

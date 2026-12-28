@@ -981,14 +981,15 @@ export class StudioRenderer {
   /** Draw at a fixed number of pixels while a film is made, whatever the window; null: back to the window. */
   film(size: { width: number; height: number } | null): void {
     this.filming = size;
-    const ratio = size ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-    for (const x of [this.renderer, this.composer, this.bloomComposer]) x.setPixelRatio(ratio);
     this.fit();
   }
 
   fit(): void {
     const w = this.filming?.width ?? Math.max(1, this.host.clientWidth);
     const h = this.filming?.height ?? Math.max(1, this.host.clientHeight);
+    const ratio = this.filming ? 1 : Math.min(window.devicePixelRatio || 1, 2); // may change with the monitor
+    if (this.renderer.getPixelRatio() !== ratio)
+      for (const x of [this.renderer, this.composer, this.bloomComposer]) x.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = "100%";
     this.renderer.domElement.style.height = "100%";
