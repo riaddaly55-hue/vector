@@ -5,6 +5,7 @@ stand-ins for the solvers. Found by the security audit of 2026-12-28."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,9 +16,11 @@ pytest.importorskip("numpy")
 
 import tests.test_studio_run as run
 import tests.test_tools as service
+from vector.guardian.models import USER
 from vector.tools import studio
 from vector.tools.forge import ForgeOut
 from vector.tools.machine import _ONE
+from vector.tools.models import ToolError
 
 TOOLS = ("forge.design", "forge.fea", "forge.multibody", "forge.render")
 BROKEN = {"job": "fj_0123456789abcdef", "error": {"code": "capacity_exhausted", "message": "full"}}
@@ -197,3 +200,47 @@ async def test_a_change_that_has_begun_is_recorded_as_what_it_was(tmp_path: Path
     e.svc.cancel(rec.id, by="user:owner")  # stopped by the owner: it says what is not known
     got = await task
     assert got.status == "cancelled" and "may have happened" in got.error["message"]
+
+
+@pytest.mark.anyio
+async def test_a_second_click_does_not_make_a_queued_action_unstoppable(tmp_path: Path) -> None:
+    e, done, go = _effect(tmp_path)
+    ask = service.echo_tool("test.ask", handler=e.registry.get("test.act").handler, risk=4,
+                            capabilities=("fs.delete",))  # fmt: skip
+    ask.scopes = lambda a, ctx: [("fs.delete", str(ctx.workspace.root / "x"))]
+    e.registry.register(ask)
+    rec = await e.svc.submit("test.ask", {"text": "x"}, actor="user:owner")
+    assert rec.status == "awaiting_approval"
+    e.guardian.resolve(rec.approval_id, True, by=USER)
+    hold = asyncio.create_task(e.svc.submit("test.hold", {"text": "x"}, actor="user:owner"))
+    await _soon(e, "test.hold", "running")
+    first = asyncio.create_task(e.svc.execute_approved(rec.id, by="user:owner"))
+    await asyncio.sleep(0.03)
+    with pytest.raises(ToolError) as err:
+        await e.svc.execute_approved(rec.id, by="user:owner")
+    assert err.value.status == 409
+    e.svc.cancel(rec.id, by="user:owner")
+    assert (await first).status == "cancelled"
+    go.set()
+    await hold
+    assert done == []
+
+
+@pytest.mark.anyio
+async def test_a_child_nobody_waits_for_still_stops_with_its_parent(tmp_path: Path) -> None:
+    e, done, _ = _effect(tmp_path)
+
+    async def parent(a: Any, ctx: Any) -> Any:
+        child = e.svc.submit("test.act", {"text": "x"}, actor=ctx.actor, within=ctx.execution_id)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(child, 0.02)
+        await asyncio.sleep(30)
+
+    e.registry.register(service.echo_tool("test.parent", handler=parent, timeout_s=60))
+    task = asyncio.create_task(e.svc.submit("test.parent", {"text": "x"}, actor="user:owner"))
+    rec = await _soon(e, "test.parent", "running")
+    await asyncio.sleep(0.05)
+    e.svc.cancel(rec.id, by="user:owner")
+    assert (await task).status == "cancelled"
+    await asyncio.sleep(0.15)
+    assert done == ["sent"] and not e.svc._stopped and not e.svc._inside

@@ -94,6 +94,7 @@ MAX_NESTING_DEPTH = 3  # a tool -> its nested call -> that call's nested call
 MAX_CHILDREN = 40  # nested calls one execution may make
 #: what a tool with one of these side effects has begun cannot be taken back
 EFFECTS = ("local_write", "device_control")
+SHORT = 60.0  # seconds: the longest timeout of a change that may finish on its own
 STOPPING = 5.0  # seconds to wait for a stopped execution to write its record
 
 
@@ -291,7 +292,7 @@ class ToolService:
             try:
                 return await self._run(rec, nested=within is not None)
             finally:
-                if within is not None:
+                if within is not None and rec.id not in self._tasks:  # else when its task ends
                     self._inside.get(within, set()).discard(rec.id)
                 self._lineage.pop(rec.id, None)
         return rec
@@ -443,6 +444,8 @@ class ToolService:
                 "forbidden", "only the user can trigger an approved execution", status=403
             )
         rec = self.get_record(execution_id)
+        if execution_id in self._tasks:  # a second click while it waits for a place
+            raise ToolError("invalid_state", "the execution has been started", status=409)
         if rec.status != "awaiting_approval" or not rec.approval_id:
             raise ToolError("invalid_state", f"execution is {rec.status}", status=409)
         approval = self.guardian.get_approval(rec.approval_id)
@@ -539,20 +542,22 @@ class ToolService:
             self._cancels.pop(rec.id, None)
             self._stopped.pop(rec.id, None)
             self._begun.discard(rec.id)
+            for calls in self._inside.values():
+                calls.discard(rec.id)
 
         task.add_done_callback(ended)
         try:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
             # whoever asked is gone (chat stopped, a step out of time): the work ends as well,
-            # with everything it started, and is recorded as cancelled. Only a change of a file
-            # or device that has begun is left to finish, so that its record tells the truth
-            if not (rec.id in self._begun and d.side_effect in EFFECTS):
+            # with everything it started, and is recorded as cancelled. Only a short change of a
+            # file or device that has begun is left to finish, so that its record tells the truth
+            short = d.side_effect in EFFECTS and d.timeout_s <= SHORT
+            if not task.done() and not (rec.id in self._begun and short):
                 self._stopped.setdefault(rec.id, "the request it was made for has ended")
                 cancel.set()
                 self._stop_inside(rec.id)
-                if not task.done():
-                    await asyncio.wait({task}, timeout=STOPPING)
+                await asyncio.wait({task}, timeout=STOPPING)
             raise
 
     async def _execute(
@@ -745,7 +750,7 @@ class ToolService:
         if not by.startswith("user:"):
             raise ToolError("forbidden", "only the user can cancel tool executions", status=403)
         rec = self.get_record(execution_id)
-        if rec.status in TERMINAL:
+        if rec.status in TERMINAL and execution_id not in self._tasks:
             raise ToolError("invalid_state", f"execution is already {rec.status}", status=409)
         if execution_id in self._tasks:  # running, or allowed and waiting for a place
             self._cancels.setdefault(execution_id, asyncio.Event()).set()
