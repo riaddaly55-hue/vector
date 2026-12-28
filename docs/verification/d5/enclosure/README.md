@@ -16,7 +16,7 @@ Also measured:
 
 - The 12 rod pins stay in their holes in all 301 frames of the film (allowed play 0.15 mm).
 - Strongest holding torque 0.077 N·m, 36 % of the servo's stall torque (0.216 N·m, data sheet).
-- 335 solids in 241 parts, 60 fasteners, 169,086 triangles, 3.04 kg (housings solid, so an upper bound).
+- 335 solids in 241 parts, 60 fasteners, 168,414 triangles (369,374 at full detail), 3.04 kg (housings solid, so an upper bound).
 - Physics twin (MuJoCo): only the servos are driven, the panels follow through the rods; less than 3° behind while opening (tested for the
   first 5 s; closing was not measured).
   While the twin runs without a motion, the sliders of the studio tell the servos where to go.
@@ -33,10 +33,13 @@ Nothing was built for real.
 | ![closed](closed.jpg) | after: closed |
 | ![half open](half.jpg) | crown panels open, petals starting |
 | ![open](open.jpg) | fully open, brackets, cranks and rods visible |
-| ![clean](clean.jpg) | the same without dimensions, large view |
-| ![linkage](linkage.jpg) | servo, bracket, crank, rod and pins close up |
+| ![clean](clean.jpg) | the same without dimensions, closer |
+| ![still](still.jpg) | the model alone, 1920 × 1080, a frame of the film |
+| ![linkage](linkage.jpg) | one linkage at full detail: servo on its bracket, crank, rod, both pins, and the hinge |
 | ![Arabic](arabic.jpg) | Arabic, open |
 | ![twin](twin.jpg) | physics twin (MuJoCo) driving the motion, crown servos starting to open |
 
 Film: [`open_close.mp4`](open_close.mp4), 1920 × 1080, 301 frames, 10 s, exported by the studio itself (made smaller with ffmpeg). The pictures were made with software
 rendering in a container (1–2 frames a second); speed on a graphics card was not measured.
+A few one-pixel dark dots beside the open panels in the film (and in the still taken from it) come from the video compression, on its
+16-pixel grid; the studio pictures do not have them.

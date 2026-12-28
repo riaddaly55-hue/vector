@@ -19,7 +19,7 @@ Without a camera the mouse does the same (drag, Shift and drag, wheel, click).
 |---|---|
 | at least 6 gestures | 8, all recognised from camera pictures in the film below |
 | false triggers measured | locked: 0 takeovers in 88 s of ordinary hands. in control: 1 wrong action in 64 s (a swipe seen while the picture changed) |
-| hologram composited over the camera | yes: real geometry of the design (enclosure: 169,086 triangles), its motion and its parts |
+| hologram composited over the camera | yes: real geometry of the design (enclosure: 168,414 triangles), its motion and its parts |
 | camera only on the owner's start, with an indicator | yes; no camera stream before consent, stream gone after stop; closing the view or leaving the tab stops it |
 | Guardian | consent, start, stop, mode and the kind of each gesture are in the audit log; never a picture |
 | at least 25 pictures a second tracked | **not shown yet**: see below |
