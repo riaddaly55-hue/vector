@@ -3337,6 +3337,7 @@ def toolplan_text(report: Any, lang: str) -> str:
         lines.append(
             f"{mark} {s.id} {s.tool_id} ({s.role}){by}: {s.status}; "
             + (f"تحقق الأداة: {ver}" if ar else f"tool verification: {ver}")
+            + (f" — {str(s.error)[:300]}" if s.status == "failed" and s.error else "")
         )
     for c in report.checks:
         mark = "✓" if c["passed"] else "✗"

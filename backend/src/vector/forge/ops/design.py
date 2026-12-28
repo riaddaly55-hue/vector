@@ -868,6 +868,9 @@ def op_part(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     }
 
 
+SAMPLING_S = 150  # of a still; loading before it and denoising after it fit the solver's 270 s
+
+
 def op_render(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     spec = RenderArgs.model_validate(args)
     built = _write_design(spec, ctx, spec.design)
@@ -886,6 +889,7 @@ def op_render(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         "azimuth": spec.azimuth,
         "elevation": spec.elevation,
         "dof": spec.dof,
+        "sampling_s": SAMPLING_S,
     }
     with open(os.path.join(ctx.job_dir, "render_job.json"), "w") as fh:
         json.dump(job, fh)
@@ -925,6 +929,11 @@ def op_render(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
         shutil.copy(os.path.join(frames_dir, "frame_0001.png"), out_png)
         shutil.rmtree(frames_dir, ignore_errors=True)  # encoded: free the disk now
     files["png"] = ctx.keep(os.path.basename(out_png))
+    cut: dict[str, Any] = {}
+    if not frames:
+        with open(os.path.join(ctx.job_dir, "render_report.json")) as fh:
+            if json.load(fh)["stopped_early"]:
+                cut = {"samples_note": f"fewer were taken: stopped after {SAMPLING_S} s"}
     return {
         **built,
         "files": files,
@@ -934,6 +943,7 @@ def op_render(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
             "width": spec.width,
             "height": spec.height,
             "samples": spec.samples,
+            **cut,
             "frames": frames,
             "seconds": round(t_render, 1),
         },

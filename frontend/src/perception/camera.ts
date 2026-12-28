@@ -147,7 +147,7 @@ export class CameraController {
     const video: MediaTrackConstraints = {
       width: { ideal: opts.width ?? 640 },
       height: { ideal: opts.height ?? 480 },
-      frameRate: { ideal: opts.fps ?? 30, max: 30 },
+      frameRate: { ideal: opts.fps ?? 30, max: Math.max(30, opts.fps ?? 30) },
     };
     if (!(await this.agreed)) {
       if (!over()) this.set({ phase: "error", problem: "policy" });

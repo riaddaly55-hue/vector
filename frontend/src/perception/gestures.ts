@@ -239,6 +239,10 @@ export interface TrackerOptions {
   /** palm displacement (fraction of the frame width) within `swipeMs` that counts as a swipe */
   swipeDistance: number;
   swipeMs: number;
+  /** these gestures count at once when seen in `frames` pictures in a row, each with at least `score` */
+  fast?: { gestures: readonly Gesture[]; score: number; frames: number };
+  /** a hand that shows no known gesture does not keep the active mode alive */
+  idleNeedsGesture?: boolean;
 }
 
 export const DEFAULT_TRACKER: TrackerOptions = {
@@ -253,6 +257,9 @@ interface HandTrack {
   holdFired: boolean;
   last: { x: number; y: number } | null;
   path: { x: number; y: number; t: number }[];
+  /** the gesture seen clearly in the last pictures, and in how many */
+  sureOf: Gesture | null;
+  sure: number;
 }
 
 export interface HandFrame {
@@ -264,6 +271,8 @@ export interface HandFrame {
   palm: { x: number; y: number };
   /** pinch point (between the thumb and index tips) in the same coordinates */
   pinch: { x: number; y: number };
+  /** repeated from an earlier picture: it proves nothing new */
+  stale?: boolean;
 }
 
 export class GestureTracker {
@@ -301,7 +310,7 @@ export class GestureTracker {
     this.stats.frames++;
     const out: GestureEvent[] = [];
     const o = this.opts;
-    if (frame.length) this.lastSeen = t;
+    if (o.idleNeedsGesture ? frame.some((h) => !h.stale && h.gesture && h.score >= o.minScore) : frame.length) this.lastSeen = t;
     else if (this.mode === "active" && t - this.lastSeen > o.idleMs) out.push(...this.setMode("armed"));
     for (const [g, last] of this.latched) if (t - last >= o.releaseMs) this.latched.delete(g);
     const seen = new Set<string>();
@@ -309,15 +318,18 @@ export class GestureTracker {
       seen.add(h.id);
       let tr = this.hands.get(h.id);
       if (!tr) {
-        tr = { recent: [], confirmed: null, since: t, holdFired: false, last: null, path: [] };
+        tr = { recent: [], confirmed: null, since: t, holdFired: false, last: null, path: [], sureOf: null, sure: 0 };
         this.hands.set(h.id, tr);
       }
-      tr.recent.push(h.score >= o.minScore ? h.gesture : null);
+      if (!h.stale) tr.recent.push(h.score >= o.minScore ? h.gesture : null);
+      if (!h.stale) tr.sure = h.gesture && h.score >= (o.fast?.score ?? 1) && tr.sureOf === h.gesture ? tr.sure + 1 : 1;
+      if (!h.stale) tr.sureOf = h.gesture && h.score >= (o.fast?.score ?? 1) ? h.gesture : null;
       if (tr.recent.length > o.window) tr.recent.shift();
       const votes = new Map<Gesture, number>();
       for (const g of tr.recent) if (g) votes.set(g, (votes.get(g) ?? 0) + 1);
       let winner: Gesture | null = null;
       for (const [g, n] of votes) if (n >= o.confirm) winner = g;
+      if (o.fast && tr.sureOf && o.fast.gestures.includes(tr.sureOf) && tr.sure >= o.fast.frames) winner = tr.sureOf;
       if (winner !== tr.confirmed) {
         if (tr.confirmed) out.push({ type: "released", gesture: tr.confirmed, hand: h.id });
         tr.confirmed = winner;

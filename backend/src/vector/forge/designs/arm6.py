@@ -872,7 +872,9 @@ def build(params: dict[str, Any] | None = None) -> Design:
             "Joint limits J2 -80..85, J3 -40..65, J5 -55..110 and J2+J3 >= -100 were chosen with "
             "the interference sweep; recorded checks: the test grid (45 degree steps) and an "
             "independent review run (15 degree steps, corner and 20 random poses: 150 poses, 0 "
-            "clashes). Parts of the same link are compared in a test, not in the sweep.",
+            "clashes), all at the standard size. A much smaller arm can touch itself inside these "
+            "limits: check it with the sweep. Parts of the same link are compared in a test, not "
+            "in the sweep.",
             "The sweep checks the arm against itself. Joint limits do not keep the tool above "
             "the table or off the base plate; the sweep counts such poses separately.",
         ],

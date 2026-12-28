@@ -9,6 +9,7 @@ starting point for detailed design, not an approval to fly.
 from __future__ import annotations
 
 import cmath
+import dataclasses
 import itertools
 import math
 from dataclasses import dataclass
@@ -56,8 +57,30 @@ def _power_max_w(d: Design, mass: float) -> float:
     return rotor_hover(t, d.rotor_diameter_m, d.rotors, d.figure_of_merit).shaft_power_w
 
 
+def _closest(d: Design) -> str:
+    """What would close: less endurance or larger rotors, the rest unchanged."""
+
+    def ok(**change: float) -> bool:
+        return bool(_close(dataclasses.replace(d, **change))["closed"])  # type: ignore[arg-type]
+
+    found = []
+    minutes = next((m for m in range(int(d.endurance_min), 0, -1) if ok(endurance_min=m)), None)
+    if minutes:
+        found.append(f"up to {minutes} min")
+    tenths = range(math.ceil(d.rotor_diameter_m * 10), 61)
+    size = next((k / 10 for k in tenths if ok(rotor_diameter_m=k / 10)), None)
+    if size:
+        found.append(f"with rotors of {size:g} m or more")
+    return f" The rest unchanged, it closes {' or '.join(found)}" if found else ""
+
+
 def close_mass(d: Design) -> dict[str, Any]:
     """Fixed-point mass closure: every component that scales with mass is iterated."""
+    out = _close(d)
+    return out if out["closed"] else {**out, "reason": f"{out['reason']}.{_closest(d)}".rstrip(".")}
+
+
+def _close(d: Design) -> dict[str, Any]:
     fixed = d.payload_kg + d.systems_kg
     m = fixed * 2
     hist = []

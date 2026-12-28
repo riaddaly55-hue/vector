@@ -84,6 +84,7 @@ export const studioEn = {
   "studio.not_verified": "NOT verified",
   "studio.fps": "fps",
   "studio.speed": "Speed test",
+  "studio.speed_failed": "The speed test did not finish. Keep this tab in front and try again",
   "studio.speed_note": "Turns the model for 5 seconds at 1920 × 1080 with every effect on",
   "studio.speed_result": "95 % of the pictures within",
   "studio.triangles": "triangles",
@@ -185,6 +186,7 @@ export const studioEn = {
   "studio.holo.g.point": "Point and hold: name a part",
   "studio.holo.g.right": "Open palm, swipe right: take apart / together",
   "studio.holo.g.left": "Open palm, swipe left: back to the start",
+  "studio.holo.g.release": "Both palms open, held: give control back",
   "studio.holo.mouse": "Mouse: drag to turn, wheel for size, click for a part",
 } as const;
 
@@ -272,6 +274,7 @@ export const studioAr: Record<keyof typeof studioEn, string> = {
   "studio.not_verified": "غير متحقق منه",
   "studio.fps": "إطار/ث",
   "studio.speed": "اختبار السرعة",
+  "studio.speed_failed": "لم يكتمل اختبار السرعة. أبقِ هذا التبويب أمامك وحاول مجددًا",
   "studio.speed_note": "يدير النموذج 5 ثوانٍ بدقة 1920 × 1080 مع كل المؤثرات",
   "studio.speed_result": "95 % من الصور خلال",
   "studio.triangles": "مثلث",
@@ -373,5 +376,6 @@ export const studioAr: Record<keyof typeof studioEn, string> = {
   "studio.holo.g.point": "أشر وثبّت: اسم القطعة",
   "studio.holo.g.right": "كف مفتوحة، مسحة لليمين: فكّ / تركيب",
   "studio.holo.g.left": "كف مفتوحة، مسحة لليسار: العودة للبداية",
+  "studio.holo.g.release": "الكفان مفتوحتان وثابتتان: أعد التحكم",
   "studio.holo.mouse": "الفأرة: اسحب للتدوير، العجلة للحجم، انقر لقطعة",
 };

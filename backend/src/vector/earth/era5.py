@@ -68,6 +68,7 @@ class Variable:
     hi: float
     source: str
     units: tuple[str | None, ...]  # accepted ``units`` attribute of the store
+    gaps: float = 0.0  # largest share of cells that may have no value
 
 
 VARIABLES: dict[str, Variable] = {
@@ -95,7 +96,7 @@ VARIABLES: dict[str, Variable] = {
     "sea_surface_temperature": Variable(
         "sea_surface_temperature", "sst", "sea-surface temperature", "K", 1.0, 3.0, 288.0, 293.5,
         "plausibility: about 18 °C over all seas; higher here where coastal and icy cells are "
-        "empty", ("K",),
+        "empty", ("K",), 0.6,
     ),
 }  # fmt: skip
 VAR = VARIABLES["temperature"].array

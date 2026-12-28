@@ -48,8 +48,10 @@ export class HoloScene {
   /** no graphics card: the processor draws, so the picture is kept small and calm */
   readonly software: boolean;
 
-  constructor(readonly canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true });
+  /** Draws in a canvas of its own inside `host`: a canvas whose context was given up cannot be used again. */
+  constructor(host: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, premultipliedAlpha: true });
+    host.appendChild(this.renderer.domElement);
     this.renderer.setPixelRatio(1);
     const gl = this.renderer.getContext();
     const info = gl.getExtension("WEBGL_debug_renderer_info");
@@ -247,5 +249,6 @@ export class HoloScene {
     for (const m of [this.glow, this.depth, this.line]) m.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
   }
 }

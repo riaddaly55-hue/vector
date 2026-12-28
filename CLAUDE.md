@@ -12,7 +12,14 @@ the Model Router, every tool gated by Guardian. Tagline: THINK BEYOND THE KNOWN.
 - **Claude Code (you)** — the implementer. Follow the current directive; when it conflicts with
   older documents, the directive wins unless it would weaken safety or Guardian.
 
-## Current phase: SUPERVISOR DIRECTIVES #6/#7/#8 (owner priority)
+## Current phase: SUPERVISOR DIRECTIVE #9 — finish line (owner priority)
+
+Ready for free testing: A easy start, B voice first, C personality, D close open items, E release
+candidate, F the present HUD is temporary (no polish; logic below the interface, documented in
+`docs/interface-contract.md`). No new modules until done; the Earth twin pauses. Order and status:
+`docs/directive-9.md`.
+
+## Previous phase: SUPERVISOR DIRECTIVES #6/#7/#8 (owner priority)
 
 Owner-first behaviour (#7), full systems mastery M1-M9 (#6), universal scientific research and
 virtual experimentation (#8). Plan, order and the boundary note: `docs/directive-6.md`;

@@ -648,10 +648,17 @@ def parse(text: str) -> tuple[ToolPlan | None, list[str]]:
 
 
 def _open_findings(plan: ToolPlan) -> ToolPlan:
-    """A check that predicts one of :data:`FINDINGS` becomes "a finding came out"."""
+    """A check that predicts one of :data:`FINDINGS` becomes "a finding came out"; the check
+    itself says so, and what the plan had guessed."""
     tool = {s.id: s.tool_id for s in plan.steps}
     checks = [
-        c.model_copy(update={"op": "nonempty", "value": None})
+        c.model_copy(
+            update={
+                "op": "nonempty",
+                "value": None,
+                "why": f"open finding; the plan had guessed {str(c.value)[:80]!r}",
+            }
+        )
         if c.op == "equals"
         and _value_ref(c.value) is None
         and (path := FINDINGS.get(tool.get(c.step, "")))
@@ -761,6 +768,16 @@ def validate(
             "checks only test presence: add at least one check that compares a computed value "
             "(op equals, approx, between, gt or lt) with an expected value or another step"
         )
+    for s in plan.steps:
+        path = FINDINGS.get(s.tool_id)
+        if (
+            lookup_only
+            and path
+            and not any(
+                c.step == s.id and c.path.removeprefix("data.") == path for c in plan.checks
+            )
+        ):
+            errors.append(f"{s.id}: add a check with op nonempty on data.{path}")
     if not plan.checks:
         errors.append(
             "no checks: add at least one check on an output (compare a computed value with "
@@ -793,7 +810,7 @@ def default_agent(tool_id: str, agents: Mapping[str, Sequence[str]]) -> str | No
 
 #: tools whose results hold what others wrote: pages, papers, files, titles of the literature
 OUTSIDE = ("web.", "research.", "documents.", "files.", "lab.investigate", "lab.records",
-           "project.board")  # fmt: skip
+           "project.board", "earth.")  # fmt: skip
 #: the same, and what quotes it again
 QUOTING = (*OUTSIDE, "project.")
 

@@ -899,7 +899,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           ))}
           <button type="button" data-testid="studio-speed" title={t("studio.speed_note")} disabled={!result || busy || speed === "…"} onClick={() => {
             setSpeed("…");
-            void r.current?.benchmark().then((m) => setSpeed(`1920 × 1080 · ${result?.counts.triangles?.toLocaleString()} ${t("studio.triangles")} · ${m.fps} ${t("studio.fps")} · ${t("studio.speed_result")} ${m.p95} ms`));
+            void r.current?.benchmark().then((m) => setSpeed(`1920 × 1080 · ${result?.counts.triangles?.toLocaleString()} ${t("studio.triangles")} · ${m.fps} ${t("studio.fps")} · ${t("studio.speed_result")} ${m.p95} ms`), () => setSpeed(t("studio.speed_failed")));
           }}>{t("studio.speed")}</button>
           {speed && <span data-testid="studio-speed-result" dir="ltr">{speed}</span>}
         </div>

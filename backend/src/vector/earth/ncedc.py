@@ -26,10 +26,12 @@ from vector.earth.scedc import MAX_SKIP_KEYS, CatalogueError, last_year
 BASE_URL = "https://ncedc-pds.s3.amazonaws.com/earthquake_catalogs/NCEDC/"
 FIRST_YEAR = 1966
 MAX_BYTES = 32_000_000
+MAX_EVENTS = 200_000  # the largest real year has about 60,000
+MAX_TYPES = 20
 COLUMNS = ("time", "latitude", "longitude", "depth", "mag", "magType", "id", "type", "place")
-_TOKEN = re.compile(r"^[A-Za-z0-9]{1,4}$")
-_ID = re.compile(r"^\d{1,12}$")
-_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$")
+_TOKEN = re.compile(r"^[A-Za-z0-9]{1,4}\Z")
+_ID = re.compile(r"^\d{1,12}\Z")
+_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z\Z")
 _PLACE = re.compile(r"[^\w .,'()/-]")
 
 
@@ -45,8 +47,8 @@ def _token(value: str) -> str:
     return value if _TOKEN.match(value) else "other"
 
 
-def parse(body: bytes) -> dict[str, Any]:
-    """Earthquakes of one catalogue file, sorted by time."""
+def parse(body: bytes, year: int | None = None) -> dict[str, Any]:
+    """Earthquakes of one catalogue file, sorted by time; ``year``: the year it is for."""
     try:
         text = body.decode("ascii")
     except UnicodeDecodeError as exc:
@@ -75,6 +77,9 @@ def parse(body: bytes) -> dict[str, Any]:
             if not _TIME.match(f["time"]) or not _ID.match(f["id"]):
                 skip("malformed")
                 continue
+            if year is not None and int(f["time"][:4]) != year:
+                skip("another year")
+                continue
             odd = bool(f["type"]) and all(ord(c) < 32 for c in f["type"])
             if not odd and f["type"] != "eq":
                 skip(f"event type {_token(f['type'])}")
@@ -95,6 +100,7 @@ def parse(body: bytes) -> dict[str, Any]:
                 or not -3 <= mag <= 10.5
                 or not -90 <= lat <= 90
                 or not -180 <= lon <= 180
+                or not -10 <= depth <= 1000
                 or (lat == 0 and lon == 0)
             ):
                 skip("non-physical value")
@@ -110,6 +116,8 @@ def parse(body: bytes) -> dict[str, Any]:
                 "place": _PLACE.sub("", f["place"])[:80],
                 "id": f["id"],
             }
+            if len(events) >= MAX_EVENTS:
+                raise CatalogueError(f"more than {MAX_EVENTS} earthquakes in one year")
             events.append(event)
             if odd:
                 unreadable.append(event)
@@ -121,7 +129,9 @@ def parse(body: bytes) -> dict[str, Any]:
     out: dict[str, Any] = {
         "events": events,
         "skipped": dict(skipped),
-        "magnitude_types": dict(Counter(e["magnitude_type"] for e in events)),
+        "magnitude_types": dict(
+            Counter(e["magnitude_type"] for e in events).most_common(MAX_TYPES)
+        ),
     }
     if unreadable:
         top = max(unreadable, key=lambda e: e["magnitude"])

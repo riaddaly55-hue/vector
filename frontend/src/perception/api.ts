@@ -9,7 +9,7 @@ type Detail = Record<string, string | number | boolean | null>;
 export const perceptionApi = {
   status: () => api.get<PerceptionStatus>(`${BASE}/status`),
   /** Camera and consent changes go to the Guardian audit log. */
-  event: (type: CameraEvent, detail: Detail = {}) => api.post<PerceptionStatus>(`${BASE}/events`, { type, detail }),
+  event: (type: CameraEvent, detail: Detail = {}) => api.post<PerceptionStatus>(`${BASE}/events`, { type, detail }, { keepalive: true }), // also when the page is just closing
   observe: (observation: Observation, conversationId: string | null) =>
     api.post<{ scene: Scene; explanation: Explanation }>(`${BASE}/observations`, { observation, conversation_id: conversationId }),
   latest: (lang: "en" | "ar", conversationId?: string | null) =>

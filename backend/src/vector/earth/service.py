@@ -949,6 +949,12 @@ class EarthService:
             mean = [v * k for v in era5.monthly_mean(data_chunks, i0, i1)]
             base = [v * k for v in era5.climatology_mean(clim, era5.days_of_year(year, m))]
             anom = [a - b for a, b in zip(mean, base, strict=True)]
+            empty = sum(math.isnan(v) for v in anom)
+            if any(math.isinf(v) for v in anom) or empty > var.gaps * cell:
+                self.cache.drop(clim_key)
+                for c in data_chunks:
+                    self.cache.drop(f"era5:series:{var.key}:{c}")
+                raise EarthError("malformed", f"the {var.title} field has holes or infinite values")
             try:
                 g_mean, g_anom = era5.global_mean(mean), era5.global_mean(anom)
             except era5.Era5Error as exc:
@@ -1081,7 +1087,7 @@ class EarthService:
         key = f"{'ncedc' if north else 'scedc'}:{year}"
         body = self._get(trace, key, url, BINARY_TYPES, source.MAX_BYTES, refresh=refresh)
         try:
-            parsed = source.parse(body)
+            parsed = ncedc.parse(body, year) if north else scedc.parse(body)
         except scedc.CatalogueError as exc:
             self.cache.drop(key)
             raise EarthError("malformed", str(exc)) from exc

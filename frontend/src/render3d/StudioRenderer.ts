@@ -989,7 +989,10 @@ export class StudioRenderer {
     const t0 = performance.now();
     let prev = t0;
     while (performance.now() - t0 < ms) {
-      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      await new Promise<void>((r, no) => {
+        const late = setTimeout(() => no(new Error("no pictures: the tab is hidden")), 20_000);
+        requestAnimationFrame(() => (clearTimeout(late), r()));
+      });
       const off = this.camera.position.clone().sub(this.controls.target);
       off.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.01);
       this.camera.position.copy(this.controls.target).add(off);

@@ -421,8 +421,8 @@ def _sources(_a: Any, out: Any) -> tuple[str, str, str | None, list[str]]:
     ref = retrieved[0]["url"] if retrieved else f"earth:{out.tool}"
     kind = "web" if retrieved else "tool"
     texts = [out.text]
-    if out.tool == "earth.earthquakes":
-        texts += [str(e.get("place", "")) for e in out.data.get("events", [])[:200]]
+    if out.tool in ("earth.earthquakes", "earth.regional_catalogue"):
+        texts += [str(e.get("place", "")) for e in out.data.get("events", [])]
     return kind, ref, None, texts
 
 

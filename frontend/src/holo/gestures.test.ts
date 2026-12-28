@@ -84,7 +84,7 @@ describe("hologram gestures", () => {
     expect(go).toEqual([{ type: "explode" }]);
     p.play(12, () => [hand("open_palm", 0.75)]);
     expect(p.play(9, (s) => [hand("open_palm", 0.75 - 0.5 * s)])).toEqual([]);
-    p.play(60, () => [hand("open_palm", 0.75)]);
+    p.play(75, () => [hand("open_palm", 0.75)]);
     expect(p.play(9, (s) => [hand("open_palm", 0.75 - 0.5 * s)])).toEqual([{ type: "reset" }]);
   });
 
@@ -114,5 +114,69 @@ describe("hologram gestures", () => {
     p.wake();
     expect(p.g.setOn(false)).toEqual([{ type: "mode", mode: "off" }]);
     expect(p.play(60, () => [hand("open_palm")])).toEqual([]);
+  });
+
+  it("does not take one movement back for a command, however late it comes", () => {
+    const right = (s: number) => [hand("open_palm", 0.3 + 0.4 * s)];
+    const left = (s: number) => [hand("open_palm", 0.7 - 0.4 * s)];
+    const p = new Player();
+    p.play(36, () => [hand("open_palm", 0.3)]);
+    expect(p.play(9, right)).toEqual([{ type: "explode" }]);
+    p.play(36, () => [hand("open_palm", 0.7)]); // 1.2 s at the new place
+    expect(p.play(9, left)).toEqual([]);
+    p.play(24, () => [hand(null, 0.7)]);
+    expect(p.play(9, left)).toEqual([{ type: "reset" }]); // this one was meant
+  });
+
+  it("does not take an open hand that moves aside, or a gesture that ended, for a command", () => {
+    const p = new Player();
+    p.play(36, () => [hand("open_palm", 0.3)]);
+    expect(p.play(21, (s) => [hand("open_palm", 0.3 + 0.3 * s)])).toEqual([]); // 0.7 s for 30 % of the picture
+    p.play(15, () => [hand("two_finger", 0.3)]);
+    expect(p.play(9, (s) => [hand(null, 0.3 + 0.4 * s)])).toEqual([]);
+  });
+
+  it("gives control back to two open palms, and not at once again to the same hands", () => {
+    const p = new Player().wake();
+    const both = () => [hand("open_palm", 0.3, 0.5, "left"), hand("open_palm", 0.7)];
+    expect(p.play(60, both)).toEqual([{ type: "mode", mode: "armed" }]);
+    expect(p.play(90, both)).toEqual([]);
+    p.play(30, () => []);
+    expect(p.wake().g.mode).toBe("active");
+  });
+
+  it("gives control back when hands rest in the picture without a gesture", () => {
+    const p = new Player().wake();
+    expect(p.play(30 * 9, () => [hand(null)])).toEqual([{ type: "mode", mode: "armed" }]);
+  });
+
+  it("does not listen to a hand far away while in control", () => {
+    const p = new Player().wake();
+    expect(p.play(30, (s) => [{ ...hand("fist", 0.3 + 0.3 * s, 0.5, "left"), size: 0.05 }])).toEqual([]);
+  });
+
+  it("carries with two fists as far as they went, not twice as far", () => {
+    const p = new Player().wake();
+    const got = p.play(40, (s) => [hand("fist", 0.2 + 0.3 * s, 0.5, "left"), hand("fist", 0.6 + 0.3 * s)]);
+    expect(sum(got, "carry", "dx")).toBeGreaterThan(0.25);
+    expect(sum(got, "carry", "dx")).toBeLessThanOrEqual(0.3 + 1e-9);
+  });
+
+  it("names the next part when the finger moves on without letting go", () => {
+    const p = new Player().wake();
+    p.play(15, () => []);
+    const got = [...p.play(40, () => [hand("point", 0.3)]), ...p.play(12, (s) => [hand("point", 0.3 + 0.3 * s)]), ...p.play(30, () => [hand("point", 0.6)])];
+    expect(got.map((c) => c.type === "select" && c.x)).toEqual([0.3, 0.6]);
+  });
+
+  it("follows a clear pinch from its second picture, and an unclear one later", () => {
+    const first = (score: number) => {
+      const p = new Player().wake();
+      p.play(20, () => []);
+      for (let k = 1; k < 20; k++) if (p.play(1, () => [{ ...hand("pinch", 0.3 + 0.02 * k), score }]).length) return k;
+      return null;
+    };
+    expect(first(0.95)).toBe(3); // seen in two pictures, moves with the third
+    expect(first(0.75)).toBe(5);
   });
 });

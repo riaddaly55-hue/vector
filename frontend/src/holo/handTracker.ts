@@ -6,10 +6,16 @@ import type { FromWorker, ToWorker } from "./hands.worker";
 
 export interface Tracked { hands: RawHand[]; at: number; ms: number }
 
+/** Loading may take long on a slow computer; reading one picture may not. */
+const START_MS = 60_000;
+const READ_MS = 5_000;
+
 export class HandTracker {
+  private watch: ReturnType<typeof setTimeout> | undefined;
   private worker: Worker | null = null;
   private busy = false;
   private stopped = false;
+  private broken: (reason: string) => void = () => undefined;
   private giveUp: ((e: Error) => void) | null = null;
   private handle = 0;
   /** when the newest picture that nobody has read yet was taken */
@@ -26,14 +32,17 @@ export class HandTracker {
     this.worker = worker;
     await new Promise<void>((done, fail) => {
       this.giveUp = fail;
-      const broken = (reason: string) => {
+      const broken = (this.broken = (reason: string) => {
+        clearTimeout(this.watch);
         fail(new Error(reason));
         this.onFailure?.(reason);
-      };
+      });
+      this.watch = setTimeout(() => broken("the hand tracker did not start"), START_MS);
       worker.onerror = (e) => broken(e.message || "the hand tracker stopped");
       worker.onmessageerror = () => broken("the hand tracker sent something unreadable");
       worker.onmessage = (e: MessageEvent<FromWorker>) => {
         const m = e.data;
+        clearTimeout(this.watch);
         if (m.type === "ready") {
           this.delegate = m.delegate;
           done();
@@ -72,14 +81,19 @@ export class HandTracker {
     if (this.busy || at === null || !video?.videoWidth) return;
     this.busy = true;
     this.fresh = null;
+    this.watch = setTimeout(() => this.broken("the hand tracker stopped answering"), READ_MS);
     createImageBitmap(video).then(
       (image) => (this.worker ? this.post({ type: "frame", image, at }, [image]) : image.close()),
-      () => (this.busy = false),
+      () => {
+        clearTimeout(this.watch);
+        this.busy = false;
+      },
     );
   }
 
   stop(): void {
     this.stopped = true;
+    clearTimeout(this.watch);
     this.giveUp?.(new Error("stopped"));
     this.video?.cancelVideoFrameCallback(this.handle);
     this.video = null;

@@ -33,9 +33,9 @@ const BONES: [number, number][] = [
   [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12],
   [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
 ];
-const HELP: [string, Gesture | "pair" | "right" | "left"][] = [
+const HELP: [string, Gesture | "pair" | "right" | "left" | "release"][] = [
   ["g.open_palm", "open_palm"], ["g.pinch", "pinch"], ["g.pinch2", "pair"], ["g.fist", "fist"],
-  ["g.two_finger", "two_finger"], ["g.point", "point"], ["g.right", "right"], ["g.left", "left"],
+  ["g.two_finger", "two_finger"], ["g.point", "point"], ["g.right", "right"], ["g.left", "left"], ["g.release", "release"],
 ];
 const cssVar = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 const quantile = (xs: number[], q: number) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * q))] ?? 0;
@@ -46,7 +46,7 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
   const cam = useSyncExternalStore(camera.subscribe, camera.getSnapshot);
   const box = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const scene = useRef<HoloScene | null>(null);
   const tracker = useRef<HandTracker | null>(null);
@@ -63,8 +63,12 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
   const log = useRef<{ times: number[]; delays: number[]; shownAt: number; read: number; drew: number; hands: number; said: Map<string, number> }>({ times: [], delays: [], shownAt: 0, read: 0, drew: 0, hands: 0, said: new Map() });
   const stillWanted = useRef(typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches);
 
+  /** consent given here is for the hologram only: another view asks again */
+  const lent = useRef(false);
   const close = useCallback(() => {
     camera.stop("closed");
+    if (lent.current) camera.revokeConsent();
+    lent.current = false;
     onClose();
   }, [onClose]);
 
@@ -124,7 +128,11 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
         return;
       case "turn": s.turn(c.dx, c.dy); break;
       case "scale": s.scale(c.factor, c.roll); break;
-      case "carry": s.carry(c.dx, c.dy); break;
+      case "carry": {
+        const f = frame(); // the picture is cut at the sides or above and below
+        s.carry((c.dx * f.cw) / f.w, (c.dy * f.ch) / f.h);
+        break;
+      }
       case "scrub": {
         const keys = (result.motions?.[0]?.keys ?? []).map((k) => ({ ...k, explode: 0 }));
         if (keys.length < 2) return;
@@ -230,9 +238,10 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
   // ---- camera and hand tracking
   const start = async () => {
     setAsking(false);
+    lent.current ||= !camera.getSnapshot().consent;
     camera.grantConsent();
     camera.attach(video.current);
-    if (!(await camera.start({ width: 640, height: 480, fps: 30 }))) return;
+    if (!(await camera.start({ width: 640, height: 480, fps: scene.current?.software ? 30 : 60 }))) return;
     setTrackerState("starting");
     const tk = new HandTracker();
     tracker.current?.stop();
@@ -273,6 +282,8 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
 
   useEffect(() => () => {
     camera.stop("closed");
+    if (lent.current) camera.revokeConsent();
+    lent.current = false;
     camera.attach(null);
     tracker.current?.stop();
   }, []);
@@ -358,7 +369,7 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
     <div className="vx-holo" ref={box} role="dialog" aria-label={tr("title")} data-testid="holo" data-mode={mode} dir={lang === "ar" ? "rtl" : "ltr"}>
       <video ref={video} muted playsInline aria-hidden className="vx-holo-video" data-live={live} />
       {live && <div className="vx-holo-shade" />}
-      <canvas ref={canvas} className="vx-holo-canvas" {...mouse} />
+      <div ref={canvas} className="vx-holo-canvas" {...mouse} />
       <canvas ref={overlay} className="vx-holo-hands" aria-hidden />
       <div className="vx-holo-top">
         <strong>{result.name}</strong>
@@ -382,7 +393,7 @@ export default function HoloStage({ glb, linkOf, result, angles, onClose }: Holo
       )}
       <div className="vx-holo-foot">
         <span className="vx-holo-hint" data-testid="holo-hint" role="status">{hint}</span>
-        {part && <span className="vx-holo-part" data-testid="holo-part"><bdi>{part}</bdi></span>}
+        {part && <span className="vx-holo-part" data-testid="holo-part"><bdi>{part.replaceAll("_", " ")}</bdi></span>}
         {live && trackerState === "ready" && (
           <small data-testid="holo-meter">
             {tr("tracking")} <bdi>{meter.fps.toFixed(0)} fps</bdi> ({tracker.current?.delegate === "GPU" ? tr("card") : tr("software")}) · {tr("delay")} <bdi>{meter.p50.toFixed(0)} ms</bdi>

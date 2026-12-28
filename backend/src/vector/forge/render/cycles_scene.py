@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -248,8 +249,15 @@ def main(job_path: str) -> None:
         scene.render.filepath = str(Path(job["out"]) / "frame_")
         bpy.ops.render.render(animation=True)
     else:
+        # a slow computer gets the picture with fewer samples, not a timeout without one
+        scene.cycles.time_limit = _clamp(job.get("sampling_s", 0), 0, 3600)
         scene.render.filepath = job["out"]
+        t0 = time.perf_counter()
         bpy.ops.render.render(write_still=True)
+        limit = scene.cycles.time_limit
+        # Blender does not tell how many samples it took, only the time says it was cut short
+        report = {"stopped_early": bool(limit and time.perf_counter() - t0 >= limit)}
+        Path("render_report.json").write_text(json.dumps(report))
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ A generic, original arm. In the studio choose "Six-axis arm", or say "Design a s
 | 6 motors of the library | 2 × NEMA 17 48 mm, NEMA 17 40 mm, NEMA 14 34 mm, NEMA 14 28 mm, servo STS3215 |
 | at least 24 fasteners | 42 screws and 4 washers |
 | rounded exterior, cables, gripper, base | rounded housings; four cables, each from a gland on the housing to a gland on its motor; suction gripper with bellows, base plate |
-| no collision over a sweep | 0 in 188 poses: every joint through its range in steps of 15° or less, the corners of the coupled joints, 60 random poses, all parts of different links cut with each other ([log](sweep.json)). Parts of the same link are compared in a test, screws too |
+| no collision over a sweep | 0 in 188 poses (standard size only): every joint through its range in steps of 15° or less, the corners of the coupled joints, 60 random poses, all parts of different links cut with each other ([log](sweep.json)). Parts of the same link are compared in a test, screws too |
 | STEP, parts list, mass | buttons in the studio and files of `forge.design`; 9.64 kg, an upper bound because housings are drawn solid |
 
 | Minimum of D | Result |

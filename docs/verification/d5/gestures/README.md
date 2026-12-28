@@ -14,6 +14,16 @@ Without a camera the mouse does the same (drag, Shift and drag, wheel, click).
 | point and hold | name the part and light it up |
 | open palm, swipe right | take apart, or together again |
 | open palm, swipe left | back to the start |
+| both palms open, held 1 s | gives control back |
+
+**Changed after the first review (3/5), 2026-12-28.** The view no longer breaks when React mounts it twice (development
+server). Ordinary movements no longer count as commands: an open hand that moves aside, the hand coming back after a swipe
+(soon or late), a hand whose two-finger gesture has ended, a hand far away. Control ends after eight seconds without a known
+gesture, even when a hand rests in the picture. Two fists carry as far as they went. A clear pinch or fist counts from its second
+picture (67 ms at 30 pictures a second), an unclear one from the fourth. The shown delay runs from the camera's picture to the
+drawn hologram; this confirmation and the smoothing of the hand (15 to 70 ms, more when slow) come on top. A stalled tracker is
+noticed after 5 s and the camera goes off. Consent given here is not carried over to the perception view.
+**The film, pictures and numbers below are from before these changes** and have to be taken again.
 
 | Minimum of the directive | Result |
 |---|---|
