@@ -50,6 +50,6 @@ Film: [`crouch_step_lean.mp4`](crouch_step_lean.mp4), 1920 × 1080, 10 s, export
 **Not shown:** 30 pictures a second at this number of triangles. The pictures were made in a container without a graphics card (1 picture
 a second); no computer with one was available.
 
-**Independent review:** 4/5 on the second look (2026-12-28). Still short of a professional picture: the brushed lines run diagonally on
-the nose, the middle top plates turn white under the light, the hood is open at the front, and the film has one camera. The step used to
+**Independent review:** 4/5 on the second look (2026-12-28). The brushed lines ran diagonally on the nose; they now follow each face
+(after the pictures above were taken). Still short of a professional picture: the middle top plates turn white under the light, the hood is open at the front, and the film has one camera. The step used to
 turn the hip up to 1.3° past its limit at some leg lengths; it is now limited, with a test over 70 sizes.
