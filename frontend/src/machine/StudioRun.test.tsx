@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { STUDIO_EVENT, type StudioAsk } from "../components/chat/studioEvent";
+import { readAsk, STUDIO_EVENT, type StudioAsk } from "../components/chat/studioEvent";
 import { I18nProvider } from "../i18n/I18n";
 import { machineAr, machineEn } from "../i18n/machineMessages";
 import { StudioRun, type Run } from "./StudioRun";
@@ -36,6 +36,12 @@ describe("the studio's whole run", () => {
       { job: "fj_0123456789abcdef", motion: "pick_and_place", slower: 1.2 },
       { job: "fj_0123456789abcdef", motion: "pick_and_place", slower: 1.2, ratio: 50, payload: 0.5 },
     ]);
+  });
+  it("hands the shell every field that makes sense", () => {
+    const ask = { job: "fj_0123456789abcdef", motion: "pick_and_place", ratio: 50, payload: 0.5, slower: 1.2 };
+    expect(readAsk(ask)).toEqual(ask);
+    expect(readAsk({ job: 3, ratio: 0, payload: -1, slower: NaN })).toEqual({ job: null });
+    expect(readAsk(undefined).job).toBeNull();
   });
   it("shows the steps, and parts too light to weigh as such", () => {
     show(run());

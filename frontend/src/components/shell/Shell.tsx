@@ -1,5 +1,5 @@
 import { STUDIO_EVENT, STUDIO_TOOLS } from "../chat/View3D";
-import type { StudioAsk } from "../chat/studioEvent";
+import { readAsk } from "../chat/studioEvent";
 import type { Lamp } from "../../render3d/lamps";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
@@ -164,9 +164,9 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [studio, setStudio] = useState<{ job: string | null; asked?: string; lamp?: Partial<Lamp>; motion?: string; ratio?: number; payload?: number; slower?: number } | null>(null);
   useEffect(() => {
     const onStudio = (e: Event) => {
-      const ask = (e as CustomEvent<StudioAsk>).detail ?? {};
+      const ask = readAsk((e as CustomEvent<unknown>).detail);
       if (ask.job) setDrawer(null); // the conversation would cover the model
-      setStudio({ job: typeof ask.job === "string" ? ask.job : null, motion: typeof ask.motion === "string" ? ask.motion : undefined, ratio: ask.ratio && ask.ratio >= 1 && ask.ratio <= 500 ? ask.ratio : undefined });
+      setStudio(ask);
     };
     window.addEventListener(STUDIO_EVENT, onStudio);
     return () => window.removeEventListener(STUDIO_EVENT, onStudio);

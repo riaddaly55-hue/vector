@@ -12,3 +12,14 @@ export interface StudioAsk {
   /** the motion takes this many times longer (its motors would turn too fast) */
   slower?: number;
 }
+
+/** What the event asks for, each field only when it makes sense. */
+export function readAsk(detail: unknown): Omit<StudioAsk, "job"> & { job: string | null } {
+  const ask = (detail ?? {}) as Record<string, unknown>;
+  const within = (v: unknown, lo: number, hi: number) => (typeof v === "number" && v >= lo && v <= hi ? v : undefined);
+  return {
+    job: typeof ask.job === "string" ? ask.job : null,
+    motion: typeof ask.motion === "string" ? ask.motion : undefined,
+    ratio: within(ask.ratio, 1, 500), payload: within(ask.payload, 0, 5), slower: within(ask.slower, 1, 100),
+  };
+}
