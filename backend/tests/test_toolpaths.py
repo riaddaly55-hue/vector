@@ -418,7 +418,7 @@ def test_a_hole_from_the_side_needs_another_clamping(d: float) -> None:
     _, solid = build_part(PartSpec.model_validate(_part([_BOX, _side(d, 20)])))
     verts, tris = solid.tessellate(0.02, 0.2)
     tri = np.array([(p.x, p.y, p.z) for p in verts])[np.array(tris)]
-    (hole,) = _underneath(tri, bbox(solid)[0][2])
+    (hole,), _ = _underneath(tri, bbox(solid)[0][2])
     assert hole["mm3"] == pytest.approx(math.pi * d**2 / 4 * 20, rel=0.03)
     assert abs(hole["x"]) < 1 and hole["z"] == pytest.approx(6 + d / 2, abs=0.1)
 
@@ -434,3 +434,65 @@ def test_a_part_that_can_turn_is_said(tmp_path: Path, monkeypatch: Any) -> None:
     got = _run("mill", tmp_path, monkeypatch, _plate(STAR, 8))
     assert any("no holding bridges" in a for a in got["assumed"])
     assert "(no holding bridges" in (tmp_path / "part.nc").read_text()
+
+
+def _edged(x: float, y: float, op: str, size: float) -> list[Any]:
+    key = "length" if op == "chamfer" else "radius"
+    return [{"op": "box", "x": x, "y": y, "z": 12}, {"op": op, key: size, "edges": ">Z"}]
+
+
+@pytest.mark.parametrize("plate", [(60, 40), (150, 100), (300, 200)])
+@pytest.mark.parametrize(
+    ("op", "size", "good"),
+    [("chamfer", 0.3, True), ("chamfer", 0.5, False), ("chamfer", 2, False),
+     ("fillet", 0.5, True), ("fillet", 1, False)],
+)  # fmt: skip
+def test_a_broken_edge_is_judged_the_same_on_every_plate(
+    tmp_path: Path, monkeypatch: Any, plate: tuple[int, int], op: str, size: float, good: bool
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, _edged(*plate, op, size))
+    assert got["verified"] is good
+    x, y = plate
+    # nothing of the edge was cut: all of it is left
+    across = size**2 / 2 if op == "chamfer" else size**2 * (1 - math.pi / 4)
+    assert got["left_mm3"] == pytest.approx(across * 2 * (x + y), rel=0.05)
+
+
+def _cone(wide: float, narrow: float, high: float) -> list[Any]:
+    points = [[0, 0], [wide / 2, 0], [narrow / 2, high], [0, high]]
+    return [{"op": "revolve", "profile": {"kind": "polyline", "points": points}}]
+
+
+@pytest.mark.parametrize(
+    ("wide", "narrow", "high"), [(60, 59.8, 20), (40, 39.6, 20), (60, 59.6, 12)]
+)
+@pytest.mark.parametrize("tabs", [True, False])
+def test_a_slightly_tapered_part_is_no_overhang(
+    tmp_path: Path, monkeypatch: Any, wide: float, narrow: float, high: float, tabs: bool
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, _cone(wide, narrow, high), tabs=tabs)
+    assert got["verified"], [c for c in got["checks"] if c["status"] != "passed"]
+
+
+@pytest.mark.parametrize("sizes", [(40, 30, 10), (200, 194, 20)])
+def test_a_steep_cone_is_left_in_steps_but_never_cut_into(
+    tmp_path: Path, monkeypatch: Any, sizes: tuple[float, float, float]
+) -> None:
+    got = _run("mill", tmp_path, monkeypatch, _cone(*sizes))
+    bad = [c["name"] for c in got["checks"] if c["status"] != "passed"]
+    assert bad == ["all_cut"]  # steps, and no other place
+
+
+def test_a_wall_that_leans_outwards_is_an_overhang(tmp_path: Path, monkeypatch: Any) -> None:
+    got = _run("mill", tmp_path, monkeypatch, _cone(59.8, 60, 20))
+    assert "from_one_side" in [c["name"] for c in got["checks"] if c["status"] != "passed"]
+
+
+@pytest.mark.parametrize(("size", "good"), [(0.2, True), (1, False)])
+def test_a_small_edge_underneath_is_deburred_by_hand(
+    tmp_path: Path, monkeypatch: Any, size: float, good: bool
+) -> None:
+    part = _edged(60, 40, "chamfer", size)
+    part[1]["edges"] = "<Z"
+    got = _run("mill", tmp_path, monkeypatch, part)
+    assert got["verified"] is good and any("deburr" in a for a in got["assumed"]) is good
