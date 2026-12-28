@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../api/client";
 import { useI18n } from "../../i18n/I18n";
+import { STUDIO_EVENT } from "./studioEvent";
 
 // three.js loads only when the owner opens a view (a separate chunk; the chat never downloads it otherwise)
 const PartView = lazy(() => import("../../reality/PartView"));
@@ -54,7 +55,7 @@ export function ViewForge({ executionId }: { executionId: string }) {
 const ArmView = lazy(() => import("../../machine/ArmView"));
 
 /** Runs that design a whole machine: model, strength, motion, drawings, checks, parts and report. */
-export const MACHINE_TOOLS: ReadonlySet<string> = new Set(["machine.arm"]);
+export const MACHINE_TOOLS: ReadonlySet<string> = new Set(["machine.arm", "machine.studio"]);
 
 /** The whole window for the design: the view at the start side, the checks beside it. Escape closes it. */
 function LargeMachine({ executionId, close }: { executionId: string; close: () => void }) {
@@ -62,7 +63,8 @@ function LargeMachine({ executionId, close }: { executionId: string; close: () =
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
     window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
+    window.addEventListener(STUDIO_EVENT, close); // the studio opens underneath: make way for it
+    return () => { window.removeEventListener("keydown", key, true); window.removeEventListener(STUDIO_EVENT, close); };
   }, [close]);
   return createPortal(
     <section className="vx-mc-large" role="dialog" aria-modal="true" aria-label={t("mc.title")} dir={lang === "ar" ? "rtl" : "ltr"} data-testid="mc-large-view">
@@ -194,8 +196,7 @@ export function ViewOpt({ executionId }: { executionId: string }) {
 /** Forge design runs (the detailed engineering designs): opened in the engineering studio. */
 export const STUDIO_TOOLS: ReadonlySet<string> = new Set(["forge.design"]);
 
-/** The event the shell listens for to open the studio on one forge job (chat → studio link). */
-export const STUDIO_EVENT = "vector:studio";
+export { STUDIO_EVENT };
 
 /** "Open in studio" for one forge.design execution: the studio loads the same job and edits it. */
 export function OpenStudio({ executionId }: { executionId: string }) {

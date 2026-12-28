@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { messages as table } from "../../i18n/messages";
 import { useI18n } from "../../i18n/I18n";
 import type { MessageKey } from "../../i18n/messages";
@@ -10,6 +10,9 @@ import { Drawer } from "../panels/Drawer";
 import { planFromStored } from "../../chat/plan";
 import { PlanCard } from "./PlanCard";
 import { DRAWING_TOOLS, ELECTRONICS_TOOLS, FEA_TOOLS, FORGE_TOOLS, MACHINE_TOOLS, MB_TOOLS, OPT_TOOLS, OpenStudio, PART_TOOLS, PATH_TOOLS, STUDIO_TOOLS, View3D, ViewDrawing, ViewElectronics, ViewFea, ViewForge, ViewMachine, ViewMultibody, ViewOpt, ViewPaths } from "./View3D";
+
+// a run of minutes shows its steps while it works
+const Progress = lazy(() => import("../../machine/ArmView").then((m) => ({ default: m.Progress })));
 
 const has = (key: string): key is MessageKey => key in table.en;
 
@@ -186,6 +189,7 @@ function Live({ l }: { l: LiveRequest }) {
         </span>
         <p dir="auto">{l.content}</p>
         <Stages phases={l.phases} final={!!l.outcome} />
+        {!l.outcome && l.phase === "executing" && l.tool && MACHINE_TOOLS.has(l.tool) && <Suspense fallback={null}><Progress /></Suspense>}
         {l.reattached && !l.outcome && <p className="vx-chat-meta">{t("chat.reattached")}</p>}
         {l.interrupted && !l.outcome && <p className="vx-chat-cause" role="status">{t("conn.reconnecting")}</p>}
       </li>

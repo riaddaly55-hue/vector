@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Profile = Literal["quick", "standard", "heavy", "render", "render_long"]
+Profile = Literal["quick", "standard", "long", "heavy", "render", "render_long"]
 
 
 class ForgeLimits(BaseModel):
@@ -31,6 +31,8 @@ class ForgeLimits(BaseModel):
     def for_profile(cls, profile: Profile) -> ForgeLimits:
         if profile == "quick":
             return cls(profile=profile, timeout_s=45, cpu_s=40, solver_timeout_s=35)
+        if profile == "long":  # one tool call at the longest a tool may take
+            return cls(profile=profile, timeout_s=290, cpu_s=280)
         if profile == "heavy":
             return cls(
                 profile=profile, timeout_s=900, cpu_s=880, memory_mb=6144, solver_timeout_s=850

@@ -40,3 +40,6 @@ tr[data-bad] td { color: var(--vx-orange); }
 @media (max-width: 900px) { .vx-mc-large .vx-mcv { grid-template-columns: minmax(0, 1fr); } }
 .vx-mc-large .vx-mb-stage { max-width: none; max-height: calc(100vh - 330px); }
 .vx-mc-large .vx-mb-chart svg { max-width: none; }
+.vx-mc-picture { display: block; width: 100%; max-height: calc(100vh - 190px); object-fit: contain; border-radius: 6px; }
+.vx-chat-msg .vx-mc-progress { height: auto; padding: 8px 0 0; place-content: start; }
+.vx-chat-msg .vx-mc-progress p { font-size: 13px; }

@@ -8,6 +8,10 @@ import itertools
 from dataclasses import dataclass, field
 from typing import Any
 
+# of a turntable film
+TURNTABLE_MAX_PIXELS = 1920 * 1080
+TURNTABLE_PIXEL_BUDGET = 1920 * 1080 * 240  # all frames together (~0.5-1 GB of PNG at most)
+
 PARAM = tuple[float, float, float, str, str]
 
 

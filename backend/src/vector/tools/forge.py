@@ -51,8 +51,8 @@ _VERSIONS = {
     "forge.cad_assembly": "0.2.0",
     "forge.fea": "0.5.0",
     "forge.body": "0.2.0",
-    "forge.design": "0.4.0",
-    "forge.render": "0.3.0",
+    "forge.design": "0.5.0",
+    "forge.render": "0.4.0",
     "forge.make": "0.2.0",
     "forge.drawing": "0.2.0",
     "forge.mill": "0.2.0",
@@ -196,7 +196,7 @@ class BodyArgs(Args):
 class DesignArgs(Args):
     """A detailed generic design (arm, enclosure, legged machine) or one library component."""
 
-    action: Literal["build", "part", "library"] = "build"
+    action: Literal["build", "part", "library", "motion"] = "build"
     design: Literal["arm6", "enclosure", "walker"] = "arm6"
     params: dict[Annotated[str, StringConstraints(max_length=40)], float] = Field(
         default_factory=dict, max_length=16
@@ -207,6 +207,7 @@ class DesignArgs(Args):
     component: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9_]+$")
     query: str = Field(default="", max_length=60)
     family: str | None = Field(default=None, max_length=24)
+    poses: int = Field(default=25, ge=2, le=101, description="action motion: poses to check")
 
     @model_validator(mode="after")
     def _added_keys(self) -> DesignArgs:
@@ -230,10 +231,16 @@ class RenderArgs(Args):
     azimuth: float = Field(default=35.0, ge=-360, le=360)
     elevation: float = Field(default=16.0, ge=-10, le=85)
     dof: bool = True
+    added: list[AddedSpec] = Field(default_factory=list, max_length=MAX_ADDED)
+
+    @model_validator(mode="after")
+    def _added_keys(self) -> RenderArgs:
+        unique_keys(self.added)
+        return self
 
     @model_validator(mode="after")
     def _turntable_budget(self) -> RenderArgs:
-        from vector.forge.ops.design import TURNTABLE_MAX_PIXELS, TURNTABLE_PIXEL_BUDGET
+        from vector.forge.designs import TURNTABLE_MAX_PIXELS, TURNTABLE_PIXEL_BUDGET
 
         if self.mode == "turntable":
             if self.width * self.height > TURNTABLE_MAX_PIXELS:
@@ -416,7 +423,7 @@ async def _run_cad(
     tool: str,
     operation: str,
     args: dict[str, Any],
-    profile: Profile | Literal["render"],
+    profile: Profile | Literal["render", "long"],
     describe: Callable[[dict[str, Any]], str] | None = None,
 ) -> ForgeOut:
     svc = _forge(ctx)
@@ -591,6 +598,16 @@ async def _design(a: DesignArgs, ctx: ToolContext) -> Out:
             "standard",
             lambda r: f"{r['component']['name']}, {r['component']['triangles']} triangles",
         )
+    if a.action == "motion":
+        return await _run_cad(
+            ctx,
+            DESIGN,
+            "design.motion",
+            {"design": a.design, "params": a.params, "poses": a.poses,
+             "added": [x.model_dump() for x in a.added]},
+            "long",
+            lambda r: f"{r['motion']}: {r['checks'][0]['detail']}",
+        )  # fmt: skip
     return await _run_cad(
         ctx,
         DESIGN,
@@ -1304,11 +1321,11 @@ def forge_tools() -> list[Tool]:
          "spring struts and layered covers (leg lengths, body length and width, plate gap, spring "
          "coils, finish); returns joints with limits, assembly tree, BOM, mass, a GLB for the "
          "studio (STEP on request); added: library parts mated to a face or a circular edge. "
-         "library: search the 74 parametric parts (servos, steppers, BLDC, bearings, ISO M2-M8 "
-         "fasteners, boards, displays, cells, packs, connectors) with datasheet dimensions. "
-         "part: one component.",
+         "library: search the 74 parametric parts (servos, steppers, bearings, fasteners, "
+         "boards, displays, cells) with datasheet dimensions. part: one component. "
+         "motion: collisions along the ready-made motion.",
          DesignArgs, _design, _compute_scope(DESIGN), (CAPABILITY,), 0, "compute", _cad_health,
-         150.0),
+         300.0),
         (RENDER, "Forge Photoreal Render",
          "Offline photoreal render of a detailed design with Blender Cycles on the CPU: studio "
          "lights, seamless backdrop, physically based materials, depth of field, denoising; "

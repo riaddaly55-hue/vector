@@ -493,9 +493,9 @@ class CoreEngine:
                         text,
                         {"code": "studio_question", "message": text},
                     )
-                if edit is not None and self.engines.available("forge.design"):
+                if edit is not None and self.engines.available(edit.tool):
                     intent_ = ENGINES.EngineIntent(
-                        "forge.design", edit.arguments, "CAD (OpenCascade B-rep)", edit.text
+                        edit.tool, edit.arguments, edit.engine, edit.text
                     )
                     return await self._engine(h, u, intent_, actor, started)
             # a multi-part engine request ("... then ...") goes to the model planner first: a

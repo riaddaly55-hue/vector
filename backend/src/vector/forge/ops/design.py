@@ -22,11 +22,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from vector.forge.added import MAX_ADDED, AddedSpec, add_parts, unique_keys
 from vector.forge.catalog import BLENDER_ARGV, JobContext, Operation, OperationError
+from vector.forge.designs import TURNTABLE_MAX_PIXELS, TURNTABLE_PIXEL_BUDGET
 
 DesignName = Literal["arm6", "enclosure", "walker"]
 DESIGNS = get_args(DesignName)
-TURNTABLE_MAX_PIXELS = 1920 * 1080
-TURNTABLE_PIXEL_BUDGET = 1920 * 1080 * 240  # all frames together (~0.5-1 GB of PNG at most)
 
 
 class DesignArgs(BaseModel):
@@ -774,6 +773,40 @@ def op_build(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     return _write_design(spec, ctx, spec.design)
 
 
+class MotionArgs(DesignArgs):
+    poses: int = Field(default=25, ge=2, le=101)
+
+
+def op_motion(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+    """Do parts of different links meet along the design's ready-made motion? Exact cuts of the
+    CAD solids in evenly spaced poses; the parts the user added are included."""
+    from vector.forge.designs.check import motion
+
+    spec = MotionArgs.model_validate(args)
+    try:
+        design = _module(spec.design).build(spec.params)
+    except ValueError as exc:
+        raise OperationError("invalid_parameter", str(exc)[:300]) from exc
+    if spec.added:
+        add_parts(design, spec.added)
+    if not design.motions:
+        raise OperationError("no_motion", f"{spec.design} has no ready-made motion")
+    m = design.motions[0]
+    end = m["keys"][-1]["t"]
+    got = motion(design, m["keys"], [end * k / (spec.poses - 1) for k in range(spec.poses)])
+    hits = [p for f in got["failures"] for p in f["pairs"]]
+    ok = not got["frames_with_clashes"] and not got["frames_with_loose_pins"]
+    return {
+        "motion": m["name"], "seconds": end, **got, "verified": ok,
+        "checks": [{
+            "name": "no collision along the motion",
+            "status": "passed" if ok else "failed",
+            "detail": "; ".join(f"{a} and {b} share {v:g} mm³" for a, b, v in hits[:4])
+            or f"{got['frames']} poses, {got['pairs_cut']} pairs of parts cut with each other",
+        }],
+    }  # fmt: skip
+
+
 def op_part(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     from vector.forge.library import CATALOGUE
     from vector.forge.library.build import build, face_mesh, write_glb
@@ -889,6 +922,12 @@ def op_render(args: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
 
 OPS = [
     Operation("design.build", op_build, preload=("cadquery",), summary="build a detailed design"),
+    Operation(
+        "design.motion",
+        op_motion,
+        preload=("cadquery",),
+        summary="collisions of a design along its ready-made motion",
+    ),
     Operation("design.part", op_part, preload=("cadquery",), summary="build a library part"),
     Operation(
         "design.render",

@@ -22,7 +22,8 @@ from vector.forge.library.build import build_shared as build_component
 
 PARAMS: dict[str, PARAM] = {
     "upper_arm_length": (220.0, 160.0, 320.0, "mm", "Upper arm length (J2 to J3)"),
-    "forearm_length": (215.0, 165.0, 315.0, "mm", "Forearm length (J3 to J5)"),
+    # shorter than 185 mm the wrist fork would run into the J4 bearing
+    "forearm_length": (215.0, 185.0, 315.0, "mm", "Forearm length (J3 to J5)"),
     "base_diameter": (124.0, 104.0, 170.0, "mm", "Base tower diameter"),
     "arm_width": (40.0, 30.0, 56.0, "mm", "Upper arm thickness"),
     "housing_fillet": (8.0, 3.0, 14.0, "mm", "Housing edge fillet"),
@@ -33,6 +34,7 @@ PARAMS: dict[str, PARAM] = {
 # Directive #5 item B1 minimums, checked on every build
 MINIMUMS = {"joints": 6, "parts": 40, "motors": 6, "fasteners": 24}
 
+SHOULDER_Z = 107 + 18 + 55.0  # J2 axis height
 AL, STEEL, ABS, RUBBER = 2.70, 7.85, 1.05, 1.15  # g/cm3
 
 
@@ -301,6 +303,34 @@ def _dimensions(
     ]
 
 
+def pick_and_place(p: dict[str, float]) -> list[dict[str, Any]]:
+    """Down to the left, take, over to the right, put down, back: the cup looks down at every
+    stop, for every length of the arm. The angles follow from the triangle of the two links."""
+    up, fore = p["upper_arm_length"], p["forearm_length"]
+    cup = 162.2  # mm from the wrist down to the lip of the cup, as built
+    reach = 0.8 * (up + fore)
+
+    def stop(j1: float, tip: float, turn: float) -> dict[str, float]:
+        rise = tip + cup - SHOULDER_Z  # of the wrist over the shoulder
+        far = math.hypot(reach, rise)
+        elbow = math.acos((up**2 + fore**2 - far**2) / (2 * up * fore))
+        first = math.acos((up**2 + far**2 - fore**2) / (2 * up * far))
+        j2 = math.degrees(math.atan2(rise, reach) + first) - 90.0
+        j3 = math.degrees(elbow) - 90.0
+        a = {"J1": j1, "J2": j2, "J3": j3, "J4": 0.0, "J5": -j2 - j3, "J6": turn}
+        return {k: round(v, 3) for k, v in a.items()}
+
+    rest = dict.fromkeys(("J1", "J2", "J3", "J4", "J5", "J6"), 0.0)
+    high, low = 180.0, 90.0
+    steps: list[tuple[float, dict[str, float]]] = [
+        (0.0, rest), (1.6, stop(45, high, 0)), (2.4, stop(45, low, 0)), (2.8, stop(45, low, 0)),
+        (3.6, stop(45, high, 0)), (6.0, stop(-45, high, 90)), (6.8, stop(-45, low, 90)),
+        (7.2, stop(-45, low, 90)), (8.0, stop(-45, high, 90)), (10.0, rest),
+    ]  # fmt: skip
+    return [{"name": "pick_and_place", "label": "Pick and place",
+             "keys": [{"t": t, "angles": a} for t, a in steps]}]  # fmt: skip
+
+
 def build(params: dict[str, Any] | None = None) -> Design:
     p = bounded(params or {}, PARAMS)
     _FILLET_FAILED.clear()
@@ -357,7 +387,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
     )
 
     # ---- link1: turret and shoulder block, J2 flange and motor ---------------------------------
-    z2 = 107 + 18 + 55.0  # J2 axis height
+    z2 = SHOULDER_Z
     turret = cq.Workplane("XY", origin=(0, 0, 107)).circle(R - 2).extrude(18)
     turret = _fillet(turret, ">Z or <Z", 2.5)
     block = _rounded_box(cq, (-44, 44), (-50, 50), (125, z2 + 35), 16, 12)
@@ -648,6 +678,7 @@ def build(params: dict[str, Any] | None = None) -> Design:
         coupled=[
             (("J2", "J3"), -100.0, "shoulder and elbow folded back together reach the base tower")
         ],
+        motions=pick_and_place(p),
         dimensions=_dimensions(p, z2, z3, y_in, y_out, yc),
         mass_basis="upper bound: the housings, turret and links are modelled as solid bodies "
         "(no internal shelling or ribs); motors, bearings and fasteners at datasheet or "

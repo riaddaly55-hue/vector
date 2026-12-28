@@ -25,6 +25,49 @@ def _val(x: float | None, unit: str) -> str:
     return "–" if x is None else f"{x:.3g} {unit}".strip()
 
 
+def checks(rows: list[dict[str, Any]]) -> list[str]:
+    out = ["## Checks", "", "| Check | Value | Limit | Met | How |", "|---|---|---|---|---|"]
+    return out + [
+        f"| {c['what']} | {_val(c['value'], c['unit'])} | {_val(c['limit'], c['unit'])} | "
+        f"{'yes' if c['ok'] else '**no**'} | {c['how']} |"
+        for c in rows
+    ]
+
+
+def steps(stages: list[dict[str, Any]]) -> list[str]:
+    out = ["", "## Steps", ""]
+    for i, s in enumerate(stages, 1):
+        out += [f"### {i}. {s['title']} ({s['status']})", "", s["text"], ""]
+        for c in s["calls"]:
+            more = c.get("text") or c.get("why") or ""
+            ref = f", files {c['job']}" if c.get("job") else ""
+            out.append(f"- `{c['tool']}` {c['status']}{ref}: {more}")
+        out.append("")
+    return out
+
+
+def studio(data: dict[str, Any], date: str) -> str:
+    """Report of a studio run: the detailed six-axis arm from one request."""
+    n = data["need"]
+    out = [
+        "# Six-axis arm: studio report", "",
+        f"{date}. Made by VECTOR in {data['seconds']:.0f} s from one request. Calculated and "
+        "simulated, not built or measured.", "",
+        "## Result", "",
+        f"- Sizes: {', '.join(f'{k} {v}' for k, v in data['sizes'].items())}.",
+        f"- Payload {n['payload_kg']:g} kg; {data['mass_kg']:.2f} kg of arm ({data['basis']}).",
+        *([f"- Added from the library: {', '.join(data['added'])}."] if data["added"] else []),
+        f"- {sum(c['ok'] for c in data['checks'])} of {len(data['checks'])} checks are met.", "",
+        *checks(data["checks"]), *steps(data["stages"]),
+        "## Parts", "",
+        "| Part | Number | Material or kind | kg | Mass from |", "|---|---|---|---|---|",
+        *[f"| {r['item']} | {r['qty']:g} | {r['what']} | {r['kg']:g} | {r['how']} |"
+          for r in data["bom"]],
+        "", "## Not covered", "", *[f"- {x}" for x in data["open"]], "",
+    ]  # fmt: skip
+    return "\n".join(out)
+
+
 def write(data: dict[str, Any], date: str) -> str:
     n, d = data["need"], data["design"]
     out = [
@@ -42,24 +85,9 @@ def write(data: dict[str, Any], date: str) -> str:
         f"{data['cost_usd']:.0f} USD (rough estimate).",
         f"- {sum(c['ok'] for c in data['checks'])} of {len(data['checks'])} checks are met.",
         "",
-        "## Checks",
-        "",
-        "| Check | Value | Limit | Met | How |",
-        "|---|---|---|---|---|",
+        *checks(data["checks"]),
+        *steps(data["stages"]),
     ]
-    for c in data["checks"]:
-        out.append(
-            f"| {c['what']} | {_val(c['value'], c['unit'])} | {_val(c['limit'], c['unit'])} | "
-            f"{'yes' if c['ok'] else '**no**'} | {c['how']} |"
-        )
-    out += ["", "## Steps", ""]
-    for i, s in enumerate(data["stages"], 1):
-        out += [f"### {i}. {s['title']} ({s['status']})", "", s["text"], ""]
-        for c in s["calls"]:
-            more = c.get("text") or c.get("why") or ""
-            ref = f", files {c['job']}" if c.get("job") else ""
-            out.append(f"- `{c['tool']}` {c['status']}{ref}: {more}")
-        out.append("")
     out += [
         "## Parts",
         "",

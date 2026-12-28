@@ -34,6 +34,27 @@ puts the part on a stand, because its shoulder is too high for the table.
 seals, pins, the axle of the turret and the mounting holes of the drives are not designed; the give of gearboxes and pins is not in
 the sag; no gripper; no device that notices people; the emergency stop needs a competent person. The report lists these.
 
+## The studio's six-axis arm in one request (`machine.studio`)
+
+Say "Design a six-axis arm with a 260 mm upper arm, a NEMA 17 motor and a Raspberry Pi 4 on the base plate for 0.5 kg, check its
+strength, simulate the physics, render a picture and write the report", or "do everything for a six-axis arm"; Arabic works too.
+It takes about two minutes on four cores without a graphics card. Payload up to 3 kg, up to four parts of the library on the base plate.
+
+| Step | Tools | What is decided |
+|---|---|---|
+| Design | `forge.design` | the detailed arm with its own checks; added parts must sit on the plate without overlap |
+| Motion | `forge.design` (motion) | the ready-made pick and place, cut exactly in 25 positions: do parts of different links meet? |
+| Strength | `forge.fea` | upper arm alone, aluminium, with the payload and the arm's own weight |
+| Physics | `forge.multibody` | smallest gearbox of 10 to 100:1 that holds with half the torque; holding torque in MuJoCo against the sum of the levers; then the whole motion with position servos |
+| Picture | `forge.render` | Blender Cycles, 1280 × 720; left out (and said so) if it is not ready in time |
+
+The answer shows picture, strength, physics, steps, parts and checks with value and limit, a report (Markdown) and a parts list (CSV).
+"Open in the studio" plays the motion on the detailed model; "Physics with control panel" opens the twin with the chosen gearbox.
+A request with words or sizes that are not understood goes to the planner instead of starting something else.
+
+**Assumed or left out:** gearboxes are added in the calculation (80 % efficiency), they are not in the CAD model; the payload hangs on the
+last link; strength is checked for the upper arm only; bearings, screws and heat are not checked. The housings are drawn solid, so the arm is heavier than a hollow one. The report lists these.
+
 ## Workshop: print layers and milling paths (`forge.slice`, `forge.mill`)
 
 Views "3D print" and "Milling" of the lab, or in chat: "Slice a 60 x 40 x 10 mm plate with four 5 mm holes in PETG",

@@ -60,14 +60,18 @@ export function viewFromResult(job: string, res: Raw, artifacts: string[] = []):
 
 export const JOB = /^fj_[0-9a-f]{16}$/;
 
-export async function download(job: string, name: string): Promise<void> {
+export async function load(job: string, name: string): Promise<Blob> {
   const token = getToken();
   const res = await fetch(`/api/v1/forge/artifacts/${job}/${encodeURIComponent(name)}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     credentials: "same-origin",
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const url = URL.createObjectURL(await res.blob());
+  return res.blob();
+}
+
+export async function download(job: string, name: string): Promise<void> {
+  const url = URL.createObjectURL(await load(job, name));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;

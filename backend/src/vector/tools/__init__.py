@@ -34,6 +34,7 @@ from vector.tools.scholarly import ScholarlyBackend, scholarly_tools
 from vector.tools.science import ComputeService, science_tools
 from vector.tools.sensing import sensor_tools
 from vector.tools.service import ToolService
+from vector.tools.studio import studio_tools
 from vector.tools.summarize import Summarizer
 from vector.tools.systems import system_tools
 from vector.tools.telemetry import telemetry_tools
@@ -70,6 +71,7 @@ def builtin_tools() -> list[Tool]:
         *system_tools(),
         *telemetry_tools(),
         *machine_tools(),
+        *studio_tools(),
         *testlab_tools(),
         *lab_tools(),
         *project_tools(),
@@ -130,6 +132,7 @@ __all__ = [
     "robotics_tools",
     "science_tools",
     "sensor_tools",
+    "studio_tools",
     "system_tools",
     "testlab_tools",
     "web_tools",

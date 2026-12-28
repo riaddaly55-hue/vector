@@ -42,6 +42,10 @@ export interface StudioWorkspaceProps {
   asked?: string;
   /** a lamp calculated in the light lab: it lights the model */
   lamp?: Partial<Lamp>;
+  /** a ready-made motion to set when the job is open; it plays, unless the twin is asked for */
+  motion?: string;
+  /** open the physics twin with gearboxes of this ratio */
+  ratio?: number;
   /** the conversation: words typed here change the open model */
   chat?: ChatStore;
 }
@@ -128,7 +132,7 @@ export function nodeLinks(nodes: { name: string; extras: Record<string, unknown>
   return out;
 }
 
-export default function StudioWorkspace({ onClose, job: initialJob = null, design: first = "arm6", chat, asked, lamp }: StudioWorkspaceProps) {
+export default function StudioWorkspace({ onClose, job: initialJob = null, design: first = "arm6", chat, asked, lamp, motion, ratio }: StudioWorkspaceProps) {
   const { t, lang } = useI18n();
   // which design is open; the chat's jobs and the history can bring another one
   const [design, setDesign] = useState(first);
@@ -363,6 +367,7 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
           else history.current = new History(state);
           setTimeline((tl) => [...tl, { at: new Date().toLocaleTimeString(), label: asked ? `“${asked.slice(0, 60)}”` : t("studio.from_chat"), seconds: null, job: initialJob, ok: true, state }].slice(-40));
           setStatus({ kind: "idle", text: t("studio.from_chat") });
+          if (motion) setOpening({ motion, ratio });
           return;
         } catch (e) {
           setStatus({ kind: "error", text: String(e) });
@@ -608,6 +613,16 @@ export default function StudioWorkspace({ onClose, job: initialJob = null, desig
     };
     playing.current = { raf: requestAnimationFrame(step) };
   };
+
+  // a run of the whole chain opens with its motion, playing or as the twin's task
+  const [opening, setOpening] = useState<{ motion: string; ratio?: number } | null>(null);
+  useEffect(() => {
+    const m = opening && result?.motions?.find((x) => x.name === opening.motion);
+    if (!m) return;
+    if (!keys.length) { readyMade(m.keys); return; } // set first: it is played once it is there
+    setOpening(null);
+    if (opening.ratio) { setGearRatio(opening.ratio); setTwin(true); } else play();
+  }, [opening, result, keys]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => stopPlay(), []); // eslint-disable-line react-hooks/exhaustive-deps
 

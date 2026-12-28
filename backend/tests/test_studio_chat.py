@@ -18,7 +18,7 @@ from vector.tools.forge import DesignArgs
 
 OPEN: dict[str, Any] = {
     "design": "arm6",
-    "params": {"upper_arm_length": 240.0, "forearm_length": 200.0},
+    "params": {"upper_arm_length": 240.0, "forearm_length": 220.0},
     "added": [{"key": "nema17_1", "component": "nema17_40", "length": None, "mate": None}],
 }
 
@@ -29,7 +29,7 @@ OPEN: dict[str, Any] = {
         ("Change the upper arm length to 260 mm", {"upper_arm_length": 260}),
         ("set the forearm to 25 cm", {"forearm_length": 250}),
         ("make the upper arm 20 mm longer", {"upper_arm_length": 260}),
-        ("Shorten the forearm by 15 mm.", {"forearm_length": 185}),
+        ("Shorten the forearm by 15 mm.", {"forearm_length": 205}),
         ("increase the upper arm length by 10%", {"upper_arm_length": 264}),
         ("upper arm to 300 mm and forearm to 280 mm",
          {"upper_arm_length": 300, "forearm_length": 280}),
@@ -39,8 +39,8 @@ OPEN: dict[str, Any] = {
         ("set the housing fillet to 5 mm", {"housing_fillet": 5}),
         ("make it white", {"finish": 1}),
         ("غيّر طول العضد إلى 260 مم", {"upper_arm_length": 260}),
-        ("اجعل الساعد أطول بمقدار 20 مم", {"forearm_length": 220}),
-        ("اجعل الساعد 20 مم أقصر", {"forearm_length": 180}),
+        ("اجعل الساعد أطول بمقدار 20 مم", {"forearm_length": 240}),
+        ("اجعل الساعد 20 مم أقصر", {"forearm_length": 200}),
         ("change the upper arm from 240 mm to 280 mm", {"upper_arm_length": 280}),
         ("غيّر العضد من 240 مم إلى 280 مم", {"upper_arm_length": 280}),
         ("set both the upper arm and the forearm to 250 mm",
@@ -48,15 +48,15 @@ OPEN: dict[str, Any] = {
         ("make the upper arm 20 mm longer and the forearm 230 mm",
          {"upper_arm_length": 260, "forearm_length": 230}),
         ("increase the upper arm by 10 and the forearm by 5",
-         {"upper_arm_length": 250, "forearm_length": 205}),
+         {"upper_arm_length": 250, "forearm_length": 225}),
         ("make the forearm 230 mm long please", {"forearm_length": 230}),
         ("could you make the forearm 230 mm?", {"forearm_length": 230}),
-        ("زد طول الساعد 20 مم", {"forearm_length": 220}),
-        ("قصّر الساعد 20 مم", {"forearm_length": 180}),
-        ("قصر الساعد 20 مم", {"forearm_length": 180}),
-        ("اجعل الساعد أطول بـ 20 مم", {"forearm_length": 220}),
-        ("اجعل الساعد أطول ب20 مم", {"forearm_length": 220}),
-        ("اجعل الساعد أقصر 20 مم", {"forearm_length": 180}),
+        ("زد طول الساعد 20 مم", {"forearm_length": 240}),
+        ("قصّر الساعد 20 مم", {"forearm_length": 200}),
+        ("قصر الساعد 20 مم", {"forearm_length": 200}),
+        ("اجعل الساعد أطول بـ 20 مم", {"forearm_length": 240}),
+        ("اجعل الساعد أطول ب20 مم", {"forearm_length": 240}),
+        ("اجعل الساعد أقصر 20 مم", {"forearm_length": 200}),
         ("كبّر العضد 10%", {"upper_arm_length": 264}),
         ("أريد الساعد 230 مم", {"forearm_length": 230}),
         ("خلي الساعد 230 مم", {"forearm_length": 230}),
@@ -180,7 +180,7 @@ def test_a_change_without_a_value_asks_for_it() -> None:
     got = ask.read("make the forearm longer", OPEN)
     assert got is not None and got.arguments is None and "Which value" in got.text["en"]
     q = ask.read("how long is the forearm?", OPEN)
-    assert q is not None and q.arguments is None and "200 mm" in q.text["en"]
+    assert q is not None and q.arguments is None and "220 mm" in q.text["en"]
     half = ask.read("set the upper arm to 250 mm and the forearm", OPEN)
     assert half is not None and half.arguments is None and "both" in half.text["en"]
 
@@ -271,7 +271,7 @@ def test_a_chat_request_changes_the_open_model(ctx: AppContext) -> None:
     assert out.state is TaskState.COMPLETED, out.error
     tool, args = fake.calls[0]
     assert tool == "forge.design" and args["params"]["upper_arm_length"] == 260
-    assert args["params"]["forearm_length"] == 200 and args["added"] == OPEN["added"]
+    assert args["params"]["forearm_length"] == 220 and args["added"] == OPEN["added"]
     assert "240 mm → 260 mm" in out.text
     built = [e for e in events if e["type"] == "engine.result"]
     assert built and built[0]["job"] == "fj_0123456789abcdef"
@@ -310,3 +310,75 @@ def test_a_planned_rebuild_keeps_the_added_parts() -> None:
     keep_added_parts(plan, studio)
     got = [s["arguments"].get("added") for s in plan["steps"]]
     assert got == [studio["added"], None, []]
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Design a six-axis arm with a 260 mm upper arm for 0.5 kg, check its strength, simulate "
+         "the physics, render a picture and write the report",
+         {"params": {"upper_arm_length": 260}, "parts": [], "picture": True, "payload_kg": 0.5}),
+        ("Build a 6-axis robot arm with a NEMA 17 motor and a Raspberry Pi 4 on the base plate: "
+         "motion, strength, physics, picture and report",
+         {"params": {}, "parts": ["nema17_34", "rpi4"], "picture": True}),
+        ("Design a six-axis arm with a 260 mm upper arm, a NEMA 17 motor and a Raspberry Pi 4 on "
+         "the base plate for 0.5 kg, check its strength, simulate the physics, render a picture "
+         "and write the report",
+         {"params": {"upper_arm_length": 260}, "parts": ["nema17_34", "rpi4"], "picture": True,
+          "payload_kg": 0.5}),
+        ("Design a six-axis arm for 1 kg with a Raspberry Pi 4 on its base, then check the "
+         "strength, the motion and the physics and give me a report",
+         {"params": {}, "parts": ["rpi4"], "picture": True, "payload_kg": 1}),
+        ("صمم ذراعا سداسية المحاور مع راسبيري باي 4 على لوح القاعدة، وافحص المتانة والفيزياء، "
+         "وارسم صورة",
+         {"params": {}, "parts": ["rpi4"], "picture": True}),
+        ("أريد ذراعا روبوتية سداسية المحاور لحمل 500 غرام: تصميم ومتانة ومحاكاة وصورة وتقرير",
+         {"params": {}, "parts": [], "picture": True, "payload_kg": 0.5}),
+        ("Do everything for a detailed six-axis arm without a picture",
+         {"params": {}, "parts": [], "picture": False}),
+        ("take the 6 dof robotic arm with upper arm 260 mm and forearm 230 mm from start to finish",
+         {"params": {"upper_arm_length": 260, "forearm_length": 230}, "parts": [],
+          "picture": True}),
+        ("صمّم ذراعًا سداسية المحاور طول العضد 260 مم لحمولة 0.5 كغ، وافحص المتانة والحركة والفيزياء "
+         "وارسم صورة واكتب تقريرًا",
+         {"params": {"upper_arm_length": 260}, "parts": [], "picture": True, "payload_kg": 0.5}),
+    ],
+)  # fmt: skip
+def test_the_whole_chain_in_one_request(text: str, want: dict[str, Any]) -> None:
+    from vector.tools.studio import StudioArgs
+
+    got = ask.read(text)
+    assert got is not None and got.tool == "machine.studio" and got.arguments == want
+    StudioArgs.model_validate(got.arguments)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Design a robot arm with 450 mm reach for 1 kg",  # the machine lab's arm
+        "Render the six-axis arm",  # one job
+        "Do not render or simulate the six-axis arm",
+        "How strong is a six-axis arm and how is its motion simulated?",
+        "Render a six-axis arm with a gripper and simulate it picking a tomato",
+        "Design a six-axis arm with 400 mm reach, render it and write a report",  # no such setting
+        "Render and simulate a six-axis arm with a bearing on the base plate",  # which one?
+        "design and simulate a six-axis arm and tell me what it costs",
+        "صمم ذراعا سداسية المحاور مع أردوينو 4 على لوح القاعدة، وافحص المتانة والفيزياء",
+    ],
+)
+def test_what_is_not_understood_does_not_start_the_whole_chain(text: str) -> None:
+    got = ask.read(text)
+    assert got is None or got.tool != "machine.studio"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Do everything for a six-axis arm that lifts 5 kg",
+        "Do everything for a six-axis arm with a 400 mm upper arm",
+        "Do everything for a six-axis arm with a 200 mm base plate and a nema17_40 on the plate",
+    ],
+)
+def test_the_whole_chain_says_what_is_out_of_range(text: str) -> None:
+    got = ask.read(text)
+    assert got is not None and got.arguments is None and "nothing was started" in got.text["en"]

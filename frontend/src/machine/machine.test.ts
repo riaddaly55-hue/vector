@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseCommand } from "../components/shell/command";
 import { machineAr, machineEn } from "../i18n/machineMessages";
 import { jobOf, TABS, type Arm } from "./ArmView";
+import { RUN_TABS } from "./StudioRun";
 import { segments } from "../forge/pathsMath";
 import { bodyOf, HEADS, MODES, partOf, plots, SPEC } from "./spec";
 
@@ -13,7 +14,7 @@ describe("machine lab", () => {
       for (const f of SPEC[m]) { expect(words[`mc.f.${f.key}`], f.key).toBeTruthy(); if (f.key !== "plastic" && f.key !== "up") for (const o of f.options ?? []) expect(words[`mc.o.${o}`], o).toBeTruthy(); }
       for (const [path] of HEADS[m]) expect(words[`mc.h.${path}`], path).toBeTruthy();
     }
-    for (const k of TABS) expect(words[`mc.tab.${k}`]).toBeTruthy();
+    for (const k of [...TABS, ...RUN_TABS]) expect(words[`mc.tab.${k}`]).toBeTruthy();
     for (const [k, v] of Object.entries(machineAr)) expect(v, k).toMatch(/[\u0600-\u06ff]/);
   });
   it("sends numbers as numbers and tables as typed", () => {

@@ -261,3 +261,43 @@ def test_twin_model_carries_the_design_mass_and_saturates_without_a_gearbox(arm)
     assert abs(sag) > 10 and abs(tau) == pytest.approx(0.55, 1e-3)  # saturated: it falls
     sag, tau = settle(40.0)
     assert abs(sag) < 2 and tau == pytest.approx(hold["J2"], rel=0.05)  # held, τ = statics
+
+
+@pytest.mark.parametrize(
+    "sizes",
+    [
+        {"forearm_length": 185, "upper_arm_length": 160, "base_diameter": 104, "arm_width": 30},
+        {"forearm_length": 185, "upper_arm_length": 320, "base_diameter": 170, "arm_width": 56},
+        {"forearm_length": 315, "upper_arm_length": 160, "base_diameter": 170, "arm_width": 30},
+    ],
+)
+def test_the_smallest_and_largest_arms_do_not_touch_themselves_at_rest(sizes) -> None:
+    assert clashes(arm6.build(sizes), {}) == []
+
+
+def test_the_ready_made_motion_is_cut_with_the_added_parts_in_place(tmp_path: Path) -> None:
+    from vector.forge.catalog import JobContext
+    from vector.forge.ops.design import op_motion
+    from vector.tools.studio import _mounted
+
+    ctx = JobContext(str(tmp_path), 60, lambda *_a, **_k: "")
+    size = {"plate_size": 260}
+    beside = _mounted(["rpi4"])
+    got = op_motion({"params": size, "added": beside, "poses": 2}, ctx)
+    assert got["motion"] == "pick_and_place" and got["frames"] == 2 and got["verified"]
+    # beside the turning column, where the upper arm stands
+    aside = {"host": "turret", "normal": (0, 0, 1), "centre": (0, 0, 215), "offset": (-40, -100, 0)}
+    in_the_way = [{**beside[0], "mate": aside}]
+    got = op_motion({"params": size, "added": in_the_way, "poses": 2}, ctx)
+    assert not got["verified"] and got["checks"][0]["status"] == "failed"
+
+
+def test_the_render_tool_can_be_the_first_thing_a_fresh_server_uses() -> None:
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [sys.executable, "-c", "from vector.tools.forge import RenderArgs; RenderArgs()"],
+        check=True,
+        timeout=60,
+    )

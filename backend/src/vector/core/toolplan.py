@@ -166,6 +166,8 @@ PLANNER_TOOLS: tuple[str, ...] = (
     "testlab.effects",
     # a whole robot arm in one go (docs/machine.md)
     "machine.arm",
+    # the detailed six-axis arm through the whole studio chain
+    "machine.studio",
     # systems of a machine (R0: pure models)
     "system.control",
     "system.feedback",

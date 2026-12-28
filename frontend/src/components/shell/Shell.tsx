@@ -1,4 +1,5 @@
 import { STUDIO_EVENT, STUDIO_TOOLS } from "../chat/View3D";
+import type { StudioAsk } from "../chat/studioEvent";
 import type { Lamp } from "../../render3d/lamps";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FormEvent } from "react";
 import { useLatestEvent, usePolling } from "../../api/hooks";
@@ -160,11 +161,12 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
   const [testlab, setTestlab] = useState(false);
   const [vlab, setVlab] = useState(false);
   // the engineering studio (Directive #5 item A): closed (null) or open, optionally on a forge job
-  const [studio, setStudio] = useState<{ job: string | null; asked?: string; lamp?: Partial<Lamp> } | null>(null);
+  const [studio, setStudio] = useState<{ job: string | null; asked?: string; lamp?: Partial<Lamp>; motion?: string; ratio?: number } | null>(null);
   useEffect(() => {
     const onStudio = (e: Event) => {
-      const job = (e as CustomEvent<{ job?: string }>).detail?.job ?? null;
-      setStudio({ job: typeof job === "string" ? job : null });
+      const ask = (e as CustomEvent<StudioAsk>).detail ?? {};
+      if (ask.job) setDrawer(null); // the conversation would cover the model
+      setStudio({ job: typeof ask.job === "string" ? ask.job : null, motion: ask.motion, ratio: ask.ratio });
     };
     window.addEventListener(STUDIO_EVENT, onStudio);
     return () => window.removeEventListener(STUDIO_EVENT, onStudio);
@@ -747,7 +749,7 @@ export function Shell({ fit, chat, onHome }: ShellProps) {
         )}
         {studio && (
           <Suspense fallback={<p className="vx-sr" role="status">{t("studio.loading")}</p>}>
-            <StudioWorkspace job={studio.job} asked={studio.asked} lamp={studio.lamp} chat={chat} onClose={() => setStudio(null)} />
+            <StudioWorkspace job={studio.job} asked={studio.asked} lamp={studio.lamp} motion={studio.motion} ratio={studio.ratio} chat={chat} onClose={() => setStudio(null)} />
           </Suspense>
         )}
         {feasibility && (

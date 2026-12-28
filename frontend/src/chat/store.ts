@@ -55,6 +55,8 @@ export interface LiveRequest {
   localOnly?: boolean;
   /** Set by `engine.intent`: the answer is an engine's result selected by rules, not a model's text. */
   engine?: string;
+  /** the tool behind it, once the core has chosen one */
+  tool?: string;
   understanding?: Understanding;
   /** what was open in the studio when the request was sent (a re-send carries the same) */
   studio?: StudioModel;
@@ -569,7 +571,7 @@ export class ChatStore {
         this.patchLive(id, { understanding: ev.understanding });
         return;
       case "engine.intent":
-        this.patchLive(id, { engine: typeof ev.engine === "string" ? ev.engine : "engine" });
+        this.patchLive(id, { engine: typeof ev.engine === "string" ? ev.engine : "engine", tool: typeof ev.tool_id === "string" ? ev.tool_id : undefined });
         return;
       case "engine.result":
         if (typeof ev.tool_id === "string" && typeof ev.job === "string") this.set({ engineResult: { toolId: ev.tool_id, job: ev.job, requestId: id, asked: this.liveById(id)?.content ?? "" } });

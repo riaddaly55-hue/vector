@@ -344,6 +344,8 @@ class Edit:
 
     text: dict[str, str]
     arguments: dict[str, Any] | None = None
+    tool: str = "forge.design"
+    engine: str = "CAD (OpenCascade B-rep)"
 
 
 @dataclass(frozen=True)
@@ -509,6 +511,8 @@ def _small(word: str) -> bool:
 def _components(words: str) -> list[Component]:
     """Library parts whose id, name or family holds every word (plural and spacing ignored)."""
     text = re.sub(r"\b(nema|m|gt)\s+(\d)", r"\1\2", words.lower())
+    if re.search(r"[^\W\da-z_]", text):  # a word in another alphabet nobody translated
+        return []
     toks = [
         t[:-1] if len(t) > 3 and t.endswith("s") else t
         for t in re.findall(r"[a-z0-9.]+", text)
@@ -533,6 +537,7 @@ _AR_WORDS = {
     "صامولة": "nut", "محمل": "bearing", "محملا": "bearing", "المحمل": "bearing", "نيما": "nema",
     "حساس": "sensor", "مستشعر": "sensor", "بطارية": "battery", "لوحة": "board",
     "ترس": "gear", "بكرة": "pulley", "المحركات": "motor", "محركات": "motor", "البراغي": "screw",
+    "راسبيري": "raspberry", "راسبري": "raspberry", "باي": "pi",
     "براغي": "screw", "المحامل": "bearing", "محامل": "bearing",
 }  # fmt: skip
 
@@ -623,11 +628,169 @@ def _remove(text: str, m: _Model) -> Edit | None:
     )
 
 
+# --- the six-axis arm through the whole chain in one request (tool machine.studio)
+
+_JOBS = {
+    "picture": r"render(?:ing|ed)?s?|pictures?|images?|photos?|photoreal(?:istic)?|still|"
+               r"صورة|صوره|واقعية",
+    "strength": r"strength|strong|stress(?:es)?|fea|finite[\s-]elements?|"
+                r"المتانة|متانة|متانتها|متانته|الإجهاد|الاجهاد|إجهاد",
+    "motion": r"motions?|movements?|animat\w+|pick[\s-]and[\s-]place|collisions?|"
+              r"الحركة|حركة|حركتها|حركته|التصادم|الالتقاط",
+    "physics": r"physics|simulat\w+|mujoco|torques?|control\s+panel|"
+               r"الفيزياء|فيزياء|محاكاة|المحاكاة|العزوم|حاك",
+    "report": r"reports?|write[\s-]?up|تقريرا?|التقرير",
+    "parts": r"parts?\s+list|bom|bill\s+of\s+materials|قائمة\s+(?:القطع|قطع|الأجزاء)",
+}  # fmt: skip
+_JOB = {
+    k: re.compile(rf"\b(?:{v})\b|(?<!\w)[وب]?ا?ل?(?:{v})(?!\w)", re.I) for k, v in _JOBS.items()
+}
+_ALL = re.compile(
+    r"\b(?:do\s+)?(?:everything|the\s+(?:whole|full|entire)\s+(?:chain|run|lot)|from\s+start\s+to\s+"
+    r"finish|end[\s-]to[\s-]end|full\s+studio\s+run|studio\s+run)\b|كل\s+شيء|كل\s+الخطوات|من\s+البداية\s+"
+    r"(?:إلى|الى|حتى)\s+النهاية",
+    re.I,
+)
+_AXES = re.compile(
+    r"\b(?:6|six)[\s-]*(?:axis|axes|dof)\s+(?:\w+\s+){0,2}arm\b|"
+    r"\b(?:robot(?:ic)?\s+)?arm\s+with\s+(?:6|six)\s+(?:axes|joints)\b|\bdetailed\s+(?:\w+\s+){0,2}arm\b|"
+    r"ذراعا?\s+(?:\S+\s+){0,2}?(?:سداسية|سداسي|بستة|بست|ذات\s+ستة|ذات\s+6)\s*(?:المحاور|محاور)?|"
+    r"الذراع\s+(?:\S+\s+)?(?:السداسية|سداسية)\s*(?:المحاور)?",
+    re.I,
+)
+_LOAD = re.compile(
+    r"(?:(?:for|with|to\s+(?:lift|carry|hold)|that\s+(?:lifts|carries|holds)|lifting|carrying|and)\s+)?"
+    r"(?:an?\s+)?(?:(?:payload|load)\s+(?:of\s+)?)?(?P<n>\d+(?:[.,]\d+)?)\s*(?P<u>kg|kilos?|kilograms?|g|grams?)\b"
+    r"(?:\s+(?:payload|load|part|weight))?|"
+    r"(?:ل|ب)?(?:حمولة|حمل|لحمل|وزن)\s+(?P<m>\d+(?:[.,]\d+)?)\s*(?P<v>كغم|كغ|كجم|كيلوغرام|كيلو|غرام|جرام|غ)(?!\w)",
+    re.I,
+)
+_NO_PICTURE = re.compile(
+    r"[,،]?\s*(?:but\s+|and\s+)?(?:without|no)\s+(?:an?\s+|any\s+|the\s+)?(?:render(?:ing)?s?|pictures?|images?|photos?)\b|"
+    r"[,،]?\s*(?:بدون|دون|بلا)\s+صورة",
+    re.I,
+)
+_MOUNTED = re.compile(
+    r"(?:[,،]?\s*(?:(?:and\s+)?(?:with|add|mount|put|place|fit)|and)\s+|,\s*)(?P<what>(?:(?!\bwith\b|\bmm\b).)+?)\s+"
+    r"(?:mounted\s+)?(?:on|to|onto)\s+(?:it['’]?s\s+|the\s+)?(?:base(?:\s*plate)?|plate|foot)\b|"
+    r"[,،]?\s*و?(?:مع|أضف|اضف|ركب|ضع)\s+(?P<ar>.+?)\s+على\s+(?:لوح\s+)?(?:القاعدة|قاعدته|قاعدتها)",
+    re.I,
+)
+_CHAIN = """
+    all alone analyse analysis analyze as at bill by calculate can check checked checks collision
+    compute could deliver desktop do draw each end engineering file finally finish first full get
+    give go i in including into its last list materials me need new next now of one onto out photo
+    please plus prepare produce run same shot show simulate small step steps strong studio take test
+    tested that then through together too up verify via want well what whole will would write you
+    your lifts carries holds
+    افحص احسب اكتب ارسم وارسم واكتب وافحص واحسب اختبر واختبر قم بتصميم تصميم التصميم صمم
+    ابن اصنع اعمل نفذ مع ثم
+    لها له كاملة كامل واحدة دفعة طلب واحد الذراع ذراع ذراعا آلية الية روبوت روبوتية مكتبية مفصلة
+    بطول طول طولها طوله لي من فضلك أريد اريد و في على كل لحمولة لحمل أنشئ انشئ قائمة القطع التقرير
+"""
+_CHAIN_WORDS = frozenset(_CHAIN.split())
+_HEAVIEST = 3.0  # kg, of the strength model
+
+
+def _listed(what: str) -> list[Component] | None:
+    """The library parts of "a NEMA 17 motor and a Raspberry Pi 4", or None if one is unclear."""
+    out: list[Component] = []
+    for one in re.split(r"\s*(?:,|،|\band\b|(?<!\w)و(?=\s|\w))\s*", _english(what)):
+        name = re.sub(r"^(?:an?|the|one)\s+", "", one.strip(), flags=re.I)
+        if not name:
+            continue
+        rows = _components(name)
+        if not rows or (len(rows) > 1 and not re.search(r"\d", name)):
+            return None
+        out.append(rows[0])
+    return out
+
+
+def everything(line: str) -> Edit | None:
+    """ "Design a six-axis arm with a 260 mm upper arm for 0.5 kg, check its strength, simulate it,
+    render a picture and write the report": all of it in one run. Two jobs besides the design, or
+    "everything", make it one; anything not understood leaves it to the planner."""
+    t = line.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789."))
+    t = re.sub("[\u064b-\u0652]", "", t)
+    if not _AXES.search(t):
+        return None
+    picture = not _NO_PICTURE.search(t)
+    t = _NO_PICTURE.sub(" ", t)
+    if _NOT.search(t) or _ASK.search(_ALL.sub("it", t, 1) if _ALL.match(t) else t):
+        return None
+    jobs = {k for k, rx in _JOB.items() if rx.search(t)}
+    if len(jobs) < 2 and not _ALL.search(t):
+        return None
+    mounted = _MOUNTED.search(t)
+    parts: list[Component] = []
+    if mounted:
+        found = _listed(mounted["what"] or mounted["ar"])
+        if not found or len(found) > 4:
+            return None
+        parts = found
+        t = t[: mounted.start()] + " , " + t[mounted.end() :]
+    t = _AXES.sub(" ", _ALL.sub(" ", t))
+    load = _LOAD.search(t)
+    kg = None
+    if load:
+        n, unit = load["n"] or load["m"], (load["u"] or load["v"]).lower()
+        kg = _number(n) * (0.001 if unit[0] == "g" or unit in ("غرام", "جرام", "غ") else 1.0)
+        t = t[: load.start()] + " " + t[load.end() :]
+    for rx in _JOB.values():
+        t = rx.sub(" ", t)
+    got = _changes(ARM, t, {k: v[0] for k, v in arm6.PARAMS.items()})
+    sizes, missing, rest = got if got is not None else ({}, [], " ".join(_unknown(ARM, t)))
+    if missing:
+        return None
+    left = [w for w in re.findall(r"[^\W_]+", rest.lower())]
+    if any(w not in _CHAIN_WORDS and w[1:] not in _CHAIN_WORDS for w in left):
+        return None
+    if kg is not None and not 0 < kg <= _HEAVIEST:
+        return Edit({
+            "en": f"This arm is calculated for a payload up to {_HEAVIEST:g} kg, not {kg:g} kg; "
+            "nothing was started.",
+            "ar": f"تُحسب هذه الذراع لحمولة حتى {_HEAVIEST:g} كغ، لا {kg:g} كغ؛ لم يبدأ شيء.",
+        })  # fmt: skip
+    for name, v in sizes.items():
+        lo, hi = arm6.PARAMS[name][1:3]
+        if not lo <= v <= hi:
+            return Edit({
+                "en": f"{_label(ARM, name)} can be {_range(ARM, name)}; {_fmt(ARM, name, v)} is "
+                "outside that, so nothing was started.",
+                "ar": f"{ARM.arabic[name]}: المدى الممكن {_range(ARM, name)}، والقيمة "
+                f"{_fmt(ARM, name, v)} خارجه، لذلك لم يبدأ شيء.",
+            })  # fmt: skip
+    if parts and 0 < sizes.get("plate_size", 0) < 260:
+        return Edit({
+            "en": "Parts on the base plate need its widest size, 260 mm; nothing was started.",
+            "ar": "القطع على لوح القاعدة تحتاج أكبر مقاس له، 260 مم؛ لم يبدأ شيء.",
+        })  # fmt: skip
+    args: dict[str, Any] = {"params": sizes, "parts": [c.id for c in parts], "picture": picture}
+    if kg is not None:
+        args["payload_kg"] = kg
+    return Edit(
+        {
+            "en": "Six-axis arm in one go: design, collisions along its motion, strength, physics, "
+            + ("picture, " if picture else "") + "parts list and report (about two minutes)"
+            + (f". On the base plate: {', '.join(c.name for c in parts)}" if parts else ""),
+            "ar": "الذراع سداسية المحاور دفعة واحدة: التصميم والتصادم على طول الحركة والمتانة "
+            "والفيزياء" + (" والصورة" if picture else "") + " وقائمة القطع والتقرير (نحو دقيقتين)"
+            + (f". على لوح القاعدة: {', '.join(c.name for c in parts)}" if parts else ""),
+        },
+        args,
+        "machine.studio",
+        "CAD, finite elements, MuJoCo, Blender",
+    )  # fmt: skip
+
+
 def read(text: str, studio: dict[str, Any] | None = None) -> Edit | None:
     """The change this message asks for, or None when it is about something else."""
     if len(text) > MAX_TEXT:
         return None
     line = " ".join(text.split()).strip(" .!")
+    whole = everything(line)
+    if whole is not None:
+        return whole
     opened = _opened(studio)
     said = (
         ENCLOSURE

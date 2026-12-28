@@ -67,6 +67,12 @@ RESULT_SHAPES: dict[str, list[tuple[str, str]]] = {
         ("data.sheets", "number of sheets"),
         ("artifacts[0].name", "file name of the drawing"),
     ],
+    "machine.studio": [
+        ("text", "mass, time and how many checks are met, in words"),
+        ("data.ok", "true when every check is met"),
+        ("data.mass_kg", "mass of the arm, kg"),
+        ("data.drive.ratio", "gear ratio the motors need"),
+    ],
     "machine.arm": [
         ("text", "size, mass, cost and how many checks are met, in words"),
         ("data.ok", "true when every check is met"),
@@ -810,6 +816,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "forge.cad_assembly": {"template": "two_bar_linkage", "sweep_samples": 0},
     "forge.drawing": {"part": _PLATE},
     "machine.arm": {},
+    "machine.studio": {},
     "forge.make": {"part": _PLATE},
     "forge.slice": {"part": _PLATE},
     "forge.mill": {"part": _PLATE},
